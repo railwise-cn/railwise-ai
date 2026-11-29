@@ -1685,11 +1685,11 @@ const ALIASES: Record<keyof zInferMapping, string[]> = {
 }
 type zInferMapping = { project?: string; period?: string; monitoringItem?: string; point?: string; timestamp?: string; value?: string; unit?: string; cumulative?: string; rate?: string; warningThreshold?: string; alarmThreshold?: string; controlThreshold?: string; valid?: string; note?: string }
 function stripHeaderUnit(header: string): string {
-  return header.trim().replace(/\s*[(（\[【][^()（）\[【\]】]{1,20}[)）\]】]\s*$/, '').trim()
+  return header.trim().replace(/\s*[(（[【][^()（）[【\]】]{1,20}[)）\]】]\s*$/, '').trim()
 }
 function extractHeaderUnit(header: string | undefined): string | undefined {
   if (!header) return undefined
-  const match = /[(（\[【]\s*(mm|cm|m|km|°|″|rad|kpa|mpa|με)\s*[)）\]】]/i.exec(header)
+  const match = /[(（[【]\s*(mm|cm|m|km|°|″|rad|kpa|mpa|με)\s*[)）\]】]/i.exec(header)
   if (!match) return undefined
   const raw = match[1]!
   return /^(mm|cm|m|km|rad)$/i.test(raw) ? raw.toLowerCase() : raw
