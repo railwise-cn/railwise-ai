@@ -758,7 +758,11 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
       : visibleSurveyNetworks[0] ?? null
   const useGuidedControlWorkbench = Boolean(
     !forceLegacySingleSurvey &&
-    (controlPackageInfo?.package || (controlPackageInfo?.unmergedStationFileCount ?? 0) > 0)
+    controlPackageInfo !== null &&
+    'package' in controlPackageInfo &&
+    (Boolean(controlPackageInfo.package) ||
+      (controlPackageInfo.unmergedStationFileCount ?? 0) > 0 ||
+      (surveyNetworks.length === 0 && overview?.project.taskType !== 'deformation'))
   )
   const activeSurveyNetworkReferencesReady = activeSurveyNetwork ? surveyNetworkReferencesReady(activeSurveyNetwork) : false
   const surveyAdjustmentIsAdmitted = (item: SurveyAdjustmentSummary): boolean => {
@@ -1053,7 +1057,13 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
       }
       if (operationScope !== requestScope.current) return
       if (surveyFiles.length) {
-        if (shouldImportAsControlNetworkPackage(surveyFiles, importOptions?.isFolderImport)) {
+        if (
+          shouldImportAsControlNetworkPackage(surveyFiles, importOptions?.isFolderImport) ||
+          (controlPackageInfo !== null &&
+            (importKind === 'survey' ||
+              activeProject.taskType === 'control-network' ||
+              activeProject.taskType === 'leveling'))
+        ) {
           setBusy(true)
           try {
             const encodedFiles = await Promise.all(
@@ -1637,7 +1647,11 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
               <span className="shrink-0 text-ds-border-strong/50" aria-hidden="true">·</span>
               <span className="inline-flex min-w-0 items-center gap-1.5 overflow-hidden text-ds-muted">
                 <span className="shrink-0 text-ds-faint">{t('engineeringCurrentSource')}:</span>
-                <strong className="truncate font-medium text-ds-ink">{activeSurveyNetwork?.sourceFile?.name ?? activeDataset?.sourceFileName ?? t('engineeringSummaryNoDataset')}</strong>
+                <strong className="truncate font-medium text-ds-ink">
+                  {useGuidedControlWorkbench && controlPackageInfo?.package?.stationFiles?.length
+                    ? controlPackageInfo.package.stationFiles.map((f) => f.fileName).slice(0, 3).join(' · ')
+                    : activeSurveyNetwork?.sourceFile?.name ?? activeDataset?.sourceFileName ?? t('engineeringSummaryNoDataset')}
+                </strong>
               </span>
               <span className="hidden shrink-0 text-ds-border-strong/50 md:inline" aria-hidden="true">·</span>
               <span className="hidden min-w-0 shrink-0 items-center gap-1.5 text-ds-muted md:inline-flex">
@@ -2482,6 +2496,12 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                   onReloadAll={async () => {
                     await Promise.all([loadOverview(overview.project.id), loadSurveySummary(overview.project.id)])
                     setSurveyRefreshToken((v) => v + 1)
+                  }}
+                  onOpenAi={() => {
+                    setAiOpen(true)
+                    window.requestAnimationFrame(() =>
+                      document.querySelector<HTMLTextAreaElement>('.engineering-persistent-chat textarea')?.focus()
+                    )
                   }}
                   onSwitchLegacySingleView={() => setForceLegacySingleSurvey(true)}
                 />

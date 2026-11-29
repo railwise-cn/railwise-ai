@@ -120,16 +120,22 @@ export function inferEngineeringProjectNameFromFiles(
     return `测量控制网工程（${files.length}个文件）`
   }
 
-  // Single file: if it's a short station code `.suc` (e.g. `y7.suc`), give a clear CPIII title instead of bare `y7`
+  // Single file: give a clear engineering title instead of bare station code
   const singleStem = files[0]!.name.replace(/\.[^.]+$/, '').trim()
   if (/\.suc$/i.test(files[0]!.name) && /^[a-z0-9_-]{1,8}$/i.test(singleStem)) {
     return `CPIII控制网测站（${singleStem}）`
+  }
+  if (/\.in1$/i.test(files[0]!.name)) {
+    return `${singleStem || '高程水准控制网'}`
+  }
+  if (/\.in2$/i.test(files[0]!.name)) {
+    return `${singleStem || '平面控制网'}`
   }
   return singleStem ? singleStem.slice(0, 120) : null
 }
 
 /**
- * Determine whether a file selection should enter the unified Multi-Station
+ * Determine whether a file selection should enter the unified Dual-Network
  * Control-Network Package workflow (`/v1/engineering/survey/projects/:id/package/import`).
  */
 export function shouldImportAsControlNetworkPackage(
@@ -137,12 +143,10 @@ export function shouldImportAsControlNetworkPackage(
   isFolderImport = false
 ): boolean {
   if (!files.length) return false
-  if (files.some((f) => /\.suc$/i.test(f.name))) return true
-  if (
-    isFolderImport &&
-    files.length > 1 &&
-    files.some((f) => /\.(?:in2|gsi|sdr|sdr20|sdr33|rw5|raw)$/i.test(f.name))
-  ) {
+  if (files.some((f) => /\.(?:suc|in2|in1|gsi|dat|m5|sdr|sdr20|sdr33|rw5|raw|xyo)$/i.test(f.name))) {
+    return true
+  }
+  if (isFolderImport && files.length >= 1) {
     return true
   }
   return false

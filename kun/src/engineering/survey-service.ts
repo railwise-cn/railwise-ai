@@ -32,19 +32,19 @@ import {
   type SurveyDerivedCorrectionOperationV1,
   type DeformationPairDefinitionV1,
   type SurveySourceFileV1,
+  EMPTY_SURVEY_CORRECTION_STATE,
+  WORKWISE_SURVEY_SOURCE_FORMAT,
+  WORKWISE_SURVEY_SOURCE_FORMAT_VERSION,
   SurveyControlPackageImportRequestV1,
   SurveyControlPackageConfigureRequestV1,
   SurveyControlPackageExportArchiveRequestV1
 } from '../contracts/survey.js'
+import { buildSurveySmartDiagnostics } from './survey-ai-diagnostics.js'
 import {
   buildCpiiiCosaIn2Export,
   buildCpiiiDraftWorkwiseSource,
   deriveAssumedMinimalConstraintPoints,
-  isCpiiiMultiRoundSuc,
-  parseCompanionKnownPointsText,
-  parseCpiiiSucStation,
-  stitchCpiiiStationTopology,
-  type CpiiiStationCheckResult
+  stitchCpiiiStationTopology
 } from './survey-cpiii-suc.js'
 import {
   readControlPackageState,
@@ -54,6 +54,26 @@ import {
   type SurveyControlPackageState,
   type SurveyControlPackageStationFile
 } from './survey-control-package.js'
+import {
+  RHO_ARCSEC,
+  solveRigorousHeightNetwork,
+  solveRigorousPlaneNetwork,
+  type HeightKnownBenchmark,
+  type HeightObservationInput,
+  type PlaneKnownPoint,
+  type PlaneObservationInput,
+  type ProjectionReductionConfig
+} from './survey-geodetic-engine.js'
+import {
+  HEIGHT_GRADE_STANDARDS,
+  PLANE_GRADE_STANDARDS,
+  type HeightGradePresetId,
+  type PlaneGradePresetId
+} from './survey-grade-standards.js'
+import {
+  ingestUniversalSurveyFiles,
+  parseUniversalKnownPointsText
+} from './survey-universal-import.js'
 import { choleskyDecompose, iterativeWeightedLeastSquares, numericalJacobian, surveyMatrix, weightedLeastSquares, whitenCorrelatedEquations, wrapRadians, type Matrix } from './survey-adjustment-core.js'
 import { applyHeightPlane, applyHelmert7, applySimilarity2d, fitHeightPlane, fitHelmert7, fitSimilarity2d, gaussKrugerForward, gaussKrugerInverse, resolveEllipsoid, type HeightPlaneParameters, type Helmert7Parameters, type Similarity2dParameters } from './survey-coordinate-transform.js'
 import { compareAdjustedEpochs, DEFORMATION_ALGORITHM_VERSION } from './survey-deformation.js'
@@ -4218,15 +4238,11 @@ export class SurveyService {
     for (const net of projectNetworks) {
       const src = net.sourceFile
       if (!src || coveredShas.has(src.sha256) || net.id === pkg?.activeNetworkId) continue
-      if (/\.suc$/i.test(src.name) && existsSync(this.rawSourceOriginalPath(src.sha256))) {
-        try {
-          const text = readFileSync(this.rawSourceOriginalPath(src.sha256), 'utf8')
-          if (isCpiiiMultiRoundSuc(text)) {
-            unmergedBySha.set(src.sha256, src.name)
-          }
-        } catch {
-          // Ignore unreadable legacy blob
-        }
+      if (
+        /\.(?:suc|in2|in1|gsi|dat|m5|sdr|sdr20|sdr33|rw5|raw|xlsx|csv)$/i.test(src.name) &&
+        existsSync(this.rawSourceOriginalPath(src.sha256))
+      ) {
+        unmergedBySha.set(src.sha256, src.name)
       }
     }
     return {
@@ -4239,6 +4255,7 @@ export class SurveyService {
   async importControlPackage(input: unknown): Promise<{
     package: SurveyControlPackageState | null
     network: SurveyNetworkV1
+    adjustment?: ReturnType<SurveyService['getAdjustment']>
   }> {
     const req = SurveyControlPackageImportRequestV1.parse(input)
     const project = this.options.getProject?.(req.projectId)
@@ -4247,108 +4264,61 @@ export class SurveyService {
     }
 
     const ignoredPattern = /^(?:\.DS_Store|Thumbs\.db|desktop\.ini|~\$.*)$/i
-    const sucEntries: Array<{ fileName: string; relativePath?: string; bytes: Buffer; sha256: string }> = []
-    const companionKnowns: SurveyKnownPointInputV1[] = [...(req.knownPoints ?? [])]
-    const knownSeen = new Set(companionKnowns.map((kp) => kp.id))
-    const otherSurveyEntries: Array<{ fileName: string; bytes: Buffer }> = []
+    const uploadedFiles: SurveyControlPackageStationFile[] = []
+    const seenShas = new Set<string>()
 
     for (const file of req.files) {
       const baseName = file.name.split(/[\\/]/).pop()?.trim() || file.name.trim()
       if (!baseName || ignoredPattern.test(baseName) || baseName.startsWith('._')) continue
       const bytes = Buffer.from(file.dataBase64, 'base64')
-      const text = bytes.toString('utf8')
-
-      if (/\.suc$/i.test(baseName) && isCpiiiMultiRoundSuc(text)) {
-        const sha256 = createHash('sha256').update(bytes).digest('hex')
-        await atomicWriteFile(this.rawSourceOriginalPath(sha256), bytes)
-        sucEntries.push({ fileName: baseName, relativePath: file.relativePath, bytes, sha256 })
-        continue
-      }
-      if (/\.(?:txt|csv|tsv|xyh|xyz|dat)$/i.test(baseName) && !/\.(?:in1|in2|gsi|sdr|rw5|m5|jxl)$/i.test(baseName)) {
-        const parsedKnowns = parseCompanionKnownPointsText(text)
-        if (parsedKnowns.length > 0) {
-          for (const kp of parsedKnowns) {
-            if (!knownSeen.has(kp.id)) {
-              knownSeen.add(kp.id)
-              companionKnowns.push(kp)
-            }
-          }
-          continue
-        }
-      }
-      if (/\.(?:in1|in2|gsi|sdr|sdr20|sdr33|rw5|raw|m5|jxl|jobxml|hexml|json)$/i.test(baseName)) {
-        otherSurveyEntries.push({ fileName: baseName, bytes })
-      }
-    }
-
-    const coordinateSystem = req.coordinateSystem?.trim() || '工程独立坐标系（CPIII 轨道控制网）'
-    const verticalDatum = req.verticalDatum?.trim() || '1985国家高程基准'
-
-    // Fallback for non-.suc folder imports (e.g. .in2 + known_points.txt)
-    if (sucEntries.length === 0 && otherSurveyEntries.length > 0) {
-      const primary = otherSurveyEntries.find((item) => /\.in2$/i.test(item.fileName)) ?? otherSurveyEntries[0]!
-      const imported = await this.importNetworkWithGuard({
-        projectId: req.projectId,
-        expectedRevision: req.expectedRevision,
-        idempotencyKey: `${req.idempotencyKey}:primary`.slice(0, 200),
-        name: primary.fileName,
-        dataBase64: primary.bytes.toString('base64'),
-        networkType: 'plane-control',
-        ...(companionKnowns.length ? { knownPoints: companionKnowns } : {}),
-        referenceDeclaration: { coordinateSystem, verticalDatum }
+      const sha256 = createHash('sha256').update(bytes).digest('hex')
+      if (seenShas.has(sha256)) continue
+      seenShas.add(sha256)
+      await atomicWriteFile(this.rawSourceOriginalPath(sha256), bytes)
+      uploadedFiles.push({
+        fileName: baseName,
+        ...(file.relativePath ? { relativePath: file.relativePath } : {}),
+        sha256,
+        sizeBytes: bytes.byteLength
       })
-      const checked = this.getSourceEligibility(imported.id).eligible
-        ? this.validateNetwork(imported.id, {
-            expectedRevision: imported.revision,
-            idempotencyKey: `${req.idempotencyKey}:validate`.slice(0, 200)
-          })
-        : imported
-      return { package: null, network: checked }
     }
 
-    if (sucEntries.length === 0) {
-      throw new Error('所选文件夹或资料包中未识别到有效的多测回全站仪观测文件（.suc / .in2 / .gsi）')
+    if (uploadedFiles.length === 0) {
+      throw new Error('所选文件夹或资料包中未读取到有效的测量观测或控制点文件')
     }
-
-    // Deduplicate identical station files by SHA-256
-    const uniqueSuc = [...new Map(sucEntries.map((entry) => [entry.sha256, entry])).values()]
-    const stationChecks = uniqueSuc
-      .map((entry) => parseCpiiiSucStation(entry.fileName, entry.bytes, req.tolerancePreset))
-      .sort((a, b) => {
-        if (a.startedAt && b.startedAt && a.startedAt !== b.startedAt) {
-          return a.startedAt.localeCompare(b.startedAt)
-        }
-        return a.fileName.localeCompare(b.fileName, undefined, { numeric: true })
-      })
-
-    const orderedFiles: SurveyControlPackageStationFile[] = stationChecks.map((st) => {
-      const entry = uniqueSuc.find((item) => item.sha256 === st.sha256)!
-      return {
-        fileName: entry.fileName,
-        ...(entry.relativePath ? { relativePath: entry.relativePath } : {}),
-        sha256: entry.sha256,
-        sizeBytes: entry.bytes.byteLength
-      }
-    })
 
     const existingPkg = readControlPackageState(this.options.rootDir, req.projectId)
     const previousNetworks = this.listNetworks(req.projectId)
     const folderTitle = sanitizeEngineeringFolderName(
-      req.folderName?.trim() || project?.name?.trim() || existingPkg?.projectFolderName || 'CPIII轨道控制网工程'
+      req.folderName?.trim() || project?.name?.trim() || existingPkg?.projectFolderName || '控制网测量平差工程'
     )
+    const planeGrade: PlaneGradePresetId = req.planeGradePreset ?? req.tolerancePreset ?? 'cpiii-1sec'
+    const heightGrade: HeightGradePresetId = req.heightGradePreset ?? 'leveling-grade-2'
 
-    return await this.materializeControlPackage({
+    return await this.materializeDualControlPackage({
       projectId: req.projectId,
       expectedRevision: req.expectedRevision,
       idempotencyKey: req.idempotencyKey,
       projectFolderName: folderTitle,
       tolerancePreset: req.tolerancePreset,
+      planeGradePreset: planeGrade,
+      heightGradePreset: heightGrade,
+      requestedActiveDomain: req.activeDomain,
       requestedDatumMode: req.datumMode,
-      coordinateSystem,
-      verticalDatum,
-      knownPoints: companionKnowns,
-      stationFiles: orderedFiles,
-      stationChecks,
+      requestedPlaneDatumMode: req.planeDatumMode,
+      requestedHeightDatumMode: req.heightDatumMode,
+      requestedHeightWeightingMode: req.heightWeightingMode,
+      enableHvce: req.enableHvce,
+      enableRobustIgg3: req.enableRobustIgg3,
+      projectionReduction: req.projectionReduction,
+      coordinateSystem: req.coordinateSystem?.trim() || '工程独立坐标系 / CGCS2000',
+      verticalDatum: req.verticalDatum?.trim() || '1985国家高程基准',
+      stationFiles: uploadedFiles,
+      explicitKnownPoints: req.knownPoints ?? [],
+      explicitHeightBenchmarks: req.heightBenchmarks ?? [],
+      disabledObservationIds: [],
+      relaxedKnownPointIds: [],
+      autoAdjust: false,
       supersededIds: previousNetworks.map((n) => n.id),
       existingCreatedAt: existingPkg?.createdAt,
       workspaceRoot: project?.workspace
@@ -4367,62 +4337,78 @@ export class SurveyService {
     }
 
     const existingPkg = readControlPackageState(this.options.rootDir, req.projectId)
-    const preset = req.tolerancePreset ?? existingPkg?.tolerancePreset ?? 'cpiii-1sec'
+    const tolerancePreset = req.tolerancePreset ?? existingPkg?.tolerancePreset ?? 'cpiii-1sec'
+    const planeGrade: PlaneGradePresetId =
+      req.planeGradePreset ?? req.tolerancePreset ?? existingPkg?.planeGradePreset ?? existingPkg?.tolerancePreset ?? 'cpiii-1sec'
+    const heightGrade: HeightGradePresetId =
+      req.heightGradePreset ?? existingPkg?.heightGradePreset ?? 'leveling-grade-2'
 
     let stationFiles: SurveyControlPackageStationFile[] = existingPkg?.stationFiles ?? []
     const projectNetworks = this.listNetworks(req.projectId)
 
-    // Also harvest any unmerged .suc files already imported in the project (e.g. legacy 17-file project)
+    // Harvest any unmerged raw survey files already imported in the project
     const knownShas = new Set(stationFiles.map((s) => s.sha256))
     for (const net of projectNetworks) {
       const src = net.sourceFile
-      if (!src || knownShas.has(src.sha256) || !/\.suc$/i.test(src.name)) continue
+      if (!src || knownShas.has(src.sha256) || net.id === existingPkg?.activeNetworkId) continue
       const rawPath = this.rawSourceOriginalPath(src.sha256)
       if (!existsSync(rawPath)) continue
-      const rawBytes = readFileSync(rawPath)
-      if (isCpiiiMultiRoundSuc(rawBytes.toString('utf8'))) {
+      if (/\.(?:suc|in2|in1|gsi|dat|m5|sdr|sdr20|sdr33|rw5|raw|xlsx|csv)$/i.test(src.name)) {
+        const rawBytes = readFileSync(rawPath)
         knownShas.add(src.sha256)
-        stationFiles = [
-          ...stationFiles,
-          { fileName: src.name, sha256: src.sha256, sizeBytes: rawBytes.byteLength }
-        ]
+        stationFiles = [...stationFiles, { fileName: src.name, sha256: src.sha256, sizeBytes: rawBytes.byteLength }]
       }
     }
 
-    if (stationFiles.length === 0) {
-      throw new Error('当前工程尚无已归档的多测回测站观测文件，请先导入工程文件夹或 .suc 测站文件')
+    const hasManualObs =
+      (req.manualPlaneObservations && req.manualPlaneObservations.length > 0) ||
+      (req.manualHeightObservations && req.manualHeightObservations.length > 0) ||
+      (existingPkg?.planeObservations && existingPkg.planeObservations.length > 0) ||
+      (existingPkg?.heightObservations && existingPkg.heightObservations.length > 0)
+
+    if (stationFiles.length === 0 && !hasManualObs) {
+      throw new Error('当前工程尚无已归档的测量观测文件或手簿记录，请先导入文件或录入测站/测段观测数据')
     }
 
-    const stationChecks: CpiiiStationCheckResult[] = stationFiles
-      .map((sf) => {
-        const rawBytes = readFileSync(this.rawSourceOriginalPath(sf.sha256))
-        return parseCpiiiSucStation(sf.fileName, rawBytes, preset)
-      })
-      .sort((a, b) => {
-        if (a.startedAt && b.startedAt && a.startedAt !== b.startedAt) {
-          return a.startedAt.localeCompare(b.startedAt)
-        }
-        return a.fileName.localeCompare(b.fileName, undefined, { numeric: true })
-      })
-
-    const orderedStationFiles = stationChecks.map(
-      (st) => stationFiles.find((sf) => sf.sha256 === st.sha256)!
-    )
-
     const mergedKnowns: SurveyKnownPointInputV1[] = []
-    const seenIds = new Set<string>()
-    const pushKnown = (kp: SurveyKnownPointInputV1) => {
-      if (!seenIds.has(kp.id)) {
-        seenIds.add(kp.id)
+    const seenKnownIds = new Set<string>()
+    const pushKnown = (kp: SurveyKnownPointInputV1): void => {
+      if (!seenKnownIds.has(kp.id)) {
+        seenKnownIds.add(kp.id)
         mergedKnowns.push(kp)
       }
     }
-    for (const kp of req.knownPoints ?? []) pushKnown(kp)
+    const mergedBenchmarks: HeightKnownBenchmark[] = []
+    const seenBmIds = new Set<string>()
+    const pushBm = (bm: HeightKnownBenchmark): void => {
+      if (!seenBmIds.has(bm.id)) {
+        seenBmIds.add(bm.id)
+        mergedBenchmarks.push(bm)
+      }
+    }
+
+    for (const kp of req.knownPoints ?? []) {
+      pushKnown(kp)
+      if (typeof kp.height === 'number' && Number.isFinite(kp.height)) {
+        pushBm({ id: kp.id, height: kp.height })
+      }
+    }
+    for (const bm of req.heightBenchmarks ?? []) pushBm(bm)
+
     if (req.companionKnownPointsText?.trim()) {
-      for (const kp of parseCompanionKnownPointsText(req.companionKnownPointsText)) pushKnown(kp)
+      const parsedText = parseUniversalKnownPointsText(req.companionKnownPointsText)
+      for (const pk of parsedText.planeKnownPoints) {
+        pushKnown({ id: pk.id, x: pk.x, y: pk.y, ...(pk.height !== undefined ? { height: pk.height } : {}) })
+      }
+      for (const hb of parsedText.heightBenchmarks) {
+        pushBm(hb)
+      }
     }
     if (!req.knownPoints && !req.companionKnownPointsText?.trim()) {
       for (const kp of existingPkg?.knownPoints ?? []) pushKnown(kp)
+    }
+    if (!req.heightBenchmarks && !req.companionKnownPointsText?.trim()) {
+      for (const hb of existingPkg?.heightBenchmarks ?? []) pushBm(hb)
     }
 
     const coordinateSystem =
@@ -4430,57 +4416,42 @@ export class SurveyService {
       existingPkg?.coordinateSystem ||
       (req.datumMode === 'assumed-minimal'
         ? '工程独立假定基准（内符合精度检核）'
-        : '工程独立坐标系（CPIII 轨道控制网）')
+        : '工程独立坐标系 / CGCS2000')
     const verticalDatum = req.verticalDatum?.trim() || existingPkg?.verticalDatum || '1985国家高程基准'
     const folderTitle = sanitizeEngineeringFolderName(
-      project?.name?.trim() || existingPkg?.projectFolderName || 'CPIII轨道控制网工程'
+      project?.name?.trim() || existingPkg?.projectFolderName || '控制网测量平差工程'
     )
 
-    const materialized = await this.materializeControlPackage({
+    return await this.materializeDualControlPackage({
       projectId: req.projectId,
       expectedRevision: req.expectedRevision,
       idempotencyKey: req.idempotencyKey,
       projectFolderName: folderTitle,
-      tolerancePreset: preset,
+      tolerancePreset,
+      planeGradePreset: planeGrade,
+      heightGradePreset: heightGrade,
+      requestedActiveDomain: req.activeDomain ?? existingPkg?.activeDomain,
       requestedDatumMode: req.datumMode,
+      requestedPlaneDatumMode: req.planeDatumMode ?? existingPkg?.planeDatumMode,
+      requestedHeightDatumMode: req.heightDatumMode ?? existingPkg?.heightDatumMode,
+      requestedHeightWeightingMode: req.heightWeightingMode ?? existingPkg?.heightWeightingMode,
+      enableHvce: req.enableHvce ?? existingPkg?.enableHvce,
+      enableRobustIgg3: req.enableRobustIgg3 ?? existingPkg?.enableRobustIgg3,
+      projectionReduction: req.projectionReduction ?? existingPkg?.projectionReduction,
       coordinateSystem,
       verticalDatum,
-      knownPoints: mergedKnowns,
-      stationFiles: orderedStationFiles,
-      stationChecks,
+      stationFiles,
+      explicitKnownPoints: mergedKnowns,
+      explicitHeightBenchmarks: mergedBenchmarks,
+      disabledObservationIds: req.disabledObservationIds ?? existingPkg?.disabledObservationIds ?? [],
+      relaxedKnownPointIds: req.relaxedKnownPointIds ?? existingPkg?.relaxedKnownPointIds ?? [],
+      manualPlaneObservations: req.manualPlaneObservations,
+      manualHeightObservations: req.manualHeightObservations,
+      autoAdjust: req.autoAdjust,
       supersededIds: projectNetworks.map((n) => n.id),
       existingCreatedAt: existingPkg?.createdAt,
       workspaceRoot: project?.workspace
     })
-
-    let adjustmentDetail: ReturnType<SurveyService['getAdjustment']> | undefined
-    if (req.autoAdjust && materialized.network.qualityStatus === 'validated') {
-      const created = this.createAdjustment({
-        networkId: materialized.network.id,
-        expectedRevision: materialized.network.revision,
-        idempotencyKey: `${req.idempotencyKey}:adjust`.slice(0, 200)
-      })
-      adjustmentDetail = this.getAdjustment(created.run.id)
-      const archiveResult = await syncControlPackageWorkspaceArchive({
-        workspaceRoot: project?.workspace,
-        projectName: folderTitle,
-        packageState: { ...materialized.package, latestAdjustmentId: created.run.id },
-        readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
-        network: materialized.network,
-        adjustment: created
-      })
-      const finalPkg: SurveyControlPackageState = {
-        ...materialized.package,
-        latestAdjustmentId: created.run.id,
-        archiveRootRelativePath: archiveResult.archiveRootRelativePath,
-        archiveFiles: archiveResult.archiveFiles,
-        updatedAt: this.nowIso()
-      }
-      writeControlPackageState(this.options.rootDir, finalPkg)
-      return { package: finalPkg, network: materialized.network, adjustment: adjustmentDetail }
-    }
-
-    return materialized
   }
 
   async exportControlPackageArchive(input: unknown): Promise<{ package: SurveyControlPackageState }> {
@@ -4491,7 +4462,6 @@ export class SurveyService {
     }
     const project = this.options.getProject?.(req.projectId)
     const network = this.getNetwork(pkg.activeNetworkId)
-    if (!network) throw new Error(`关联控制网不存在：${pkg.activeNetworkId}`)
 
     const targetAdjustmentId = req.adjustmentId ?? pkg.latestAdjustmentId
     const adjustmentRecord = targetAdjustmentId ? this.getAdjustment(targetAdjustmentId) : null
@@ -4502,7 +4472,7 @@ export class SurveyService {
       projectName: folderTitle,
       packageState: pkg,
       readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
-      network,
+      network: network ?? undefined,
       adjustment: adjustmentRecord?.result ? { run: adjustmentRecord.run, result: adjustmentRecord.result } : null
     })
 
@@ -4518,65 +4488,410 @@ export class SurveyService {
     return { package: updatedPkg }
   }
 
-  private async materializeControlPackage(params: Readonly<{
+  private async materializeDualControlPackage(params: Readonly<{
     projectId: string
     expectedRevision: number
     idempotencyKey: string
     projectFolderName: string
     tolerancePreset: 'cpiii-1sec' | 'cpiii-05sec' | 'metro-precision'
+    planeGradePreset: PlaneGradePresetId
+    heightGradePreset: HeightGradePresetId
+    requestedActiveDomain?: 'plane' | 'height'
     requestedDatumMode?: 'pending' | 'known-points' | 'assumed-minimal'
+    requestedPlaneDatumMode?: 'fixed' | 'minimum-constraint' | 'free'
+    requestedHeightDatumMode?: 'fixed' | 'minimum-constraint' | 'free'
+    requestedHeightWeightingMode?: 'route-length-km' | 'station-count' | 'prior-sigma'
+    enableHvce?: boolean
+    enableRobustIgg3?: boolean
+    projectionReduction?: ProjectionReductionConfig
     coordinateSystem: string
     verticalDatum: string
-    knownPoints: SurveyKnownPointInputV1[]
     stationFiles: SurveyControlPackageStationFile[]
-    stationChecks: CpiiiStationCheckResult[]
+    explicitKnownPoints: SurveyKnownPointInputV1[]
+    explicitHeightBenchmarks: HeightKnownBenchmark[]
+    disabledObservationIds: string[]
+    relaxedKnownPointIds: string[]
+    manualPlaneObservations?: PlaneObservationInput[]
+    manualHeightObservations?: HeightObservationInput[]
+    autoAdjust: boolean
     supersededIds: string[]
     existingCreatedAt?: string
     workspaceRoot?: string
-  }>): Promise<{ package: SurveyControlPackageState; network: SurveyNetworkV1 }> {
-    const validPlanarKnowns = params.knownPoints.filter(
-      (kp) => typeof kp.x === 'number' && Number.isFinite(kp.x) && typeof kp.y === 'number' && Number.isFinite(kp.y)
-    )
-    const baseTopology = stitchCpiiiStationTopology(params.stationChecks, validPlanarKnowns)
-    const assumedPoints = deriveAssumedMinimalConstraintPoints(params.stationChecks, baseTopology)
+  }>): Promise<{
+    package: SurveyControlPackageState
+    network: SurveyNetworkV1
+    adjustment?: ReturnType<SurveyService['getAdjustment']>
+  }> {
+    const rawInputs = params.stationFiles
+      .filter((sf) => existsSync(this.rawSourceOriginalPath(sf.sha256)))
+      .map((sf) => ({
+        fileName: sf.fileName,
+        bytes: readFileSync(this.rawSourceOriginalPath(sf.sha256))
+      }))
 
+    const bundle = await ingestUniversalSurveyFiles({
+      files: rawInputs,
+      planePreset: params.planeGradePreset,
+      heightPreset: params.heightGradePreset
+    })
+    const disabledSet = new Set(params.disabledObservationIds)
+    const relaxedSet = new Set(params.relaxedKnownPointIds)
+
+    const rawPlaneObs: ReadonlyArray<PlaneObservationInput> =
+      params.manualPlaneObservations && params.manualPlaneObservations.length > 0
+        ? params.manualPlaneObservations
+        : bundle.planeObservations
+    const rawHeightObs: ReadonlyArray<HeightObservationInput> =
+      params.manualHeightObservations && params.manualHeightObservations.length > 0
+        ? params.manualHeightObservations
+        : bundle.heightObservations
+
+    const planeObservations: PlaneObservationInput[] = rawPlaneObs.map((o) => ({
+      ...o,
+      disabled: Boolean(o.disabled || disabledSet.has(o.id))
+    }))
+    const heightObservations: HeightObservationInput[] = rawHeightObs.map((o) => ({
+      ...o,
+      disabled: Boolean(o.disabled || disabledSet.has(o.id))
+    }))
+
+    const hasPlaneNetwork = planeObservations.length > 0
+    const hasHeightNetwork = heightObservations.length > 0
+    if (!hasPlaneNetwork && !hasHeightNetwork) {
+      throw new Error(
+        '未在所选文件中解析到有效的平面方向/角度/边长或水准/三角高差观测值（支持 .in2/.in1/.suc/.gsi/.dat/.m5/.sdr/.rw5/.xlsx/.csv）'
+      )
+    }
+
+    // Merge plane known points (explicit user edits override file-embedded values)
+    const planeKnownById = new Map<string, PlaneKnownPoint>()
+    for (const pk of bundle.planeKnownPoints) planeKnownById.set(pk.id, pk)
+    for (const kp of params.explicitKnownPoints) {
+      if (typeof kp.x === 'number' && Number.isFinite(kp.x) && typeof kp.y === 'number' && Number.isFinite(kp.y)) {
+        planeKnownById.set(kp.id, {
+          id: kp.id,
+          x: kp.x,
+          y: kp.y,
+          ...(typeof kp.height === 'number' && Number.isFinite(kp.height) ? { height: kp.height } : {})
+        })
+      }
+    }
+    const allPlaneKnownPoints = [...planeKnownById.values()]
+    const activePlaneKnownPoints = allPlaneKnownPoints.filter((pk) => !relaxedSet.has(pk.id))
+
+    // Merge height benchmarks
+    const bmById = new Map<string, HeightKnownBenchmark>()
+    for (const hb of bundle.heightBenchmarks) bmById.set(hb.id, hb)
+    for (const pk of allPlaneKnownPoints) {
+      if (pk.height !== undefined && !bmById.has(pk.id)) {
+        bmById.set(pk.id, { id: pk.id, height: pk.height })
+      }
+    }
+    for (const hb of params.explicitHeightBenchmarks) bmById.set(hb.id, hb)
+    const allHeightBenchmarks = [...bmById.values()]
+    const activeHeightBenchmarks = allHeightBenchmarks.filter((bm) => !relaxedSet.has(bm.id))
+
+    const stationChecks = bundle.tpsStationChecks
+    const orderedStationFiles: SurveyControlPackageStationFile[] = [
+      ...stationChecks
+        .map((st) => params.stationFiles.find((sf) => sf.sha256 === st.sha256))
+        .filter((sf): sf is SurveyControlPackageStationFile => Boolean(sf)),
+      ...params.stationFiles.filter((sf) => !stationChecks.some((st) => st.sha256 === sf.sha256))
+    ]
+
+    // Legacy datumMode compatibility ('pending' | 'known-points' | 'assumed-minimal')
     let resolvedDatumMode: 'pending' | 'known-points' | 'assumed-minimal'
     if (params.requestedDatumMode === 'assumed-minimal') {
       resolvedDatumMode = 'assumed-minimal'
-    } else if (validPlanarKnowns.length >= 2) {
+    } else if (activePlaneKnownPoints.length >= 2 || (!hasPlaneNetwork && activeHeightBenchmarks.length >= 1)) {
       resolvedDatumMode = 'known-points'
     } else {
       resolvedDatumMode = 'pending'
     }
 
-    const activeKnowns =
-      resolvedDatumMode === 'assumed-minimal'
-        ? assumedPoints
-        : resolvedDatumMode === 'known-points'
-          ? validPlanarKnowns
-          : []
-    const finalTopology = activeKnowns.length >= 2
-      ? stitchCpiiiStationTopology(params.stationChecks, activeKnowns)
-      : baseTopology
+    // 1. Solve Rigorous 2D Plane Network
+    const hasDirAndDist =
+      planeObservations.some((o) => !o.disabled && (o.type === 'direction' || o.type === 'angle')) &&
+      planeObservations.some((o) => !o.disabled && o.type === 'distance')
+    const effectiveHvce = params.enableHvce ?? hasDirAndDist
+    const effectiveRobust = params.enableRobustIgg3 ?? false
+
+    const effectivePlaneDatumMode: 'fixed' | 'minimum-constraint' | 'free' =
+      params.requestedPlaneDatumMode ??
+      (resolvedDatumMode === 'assumed-minimal'
+        ? 'minimum-constraint'
+        : activePlaneKnownPoints.length >= 2
+          ? 'fixed'
+          : 'minimum-constraint')
+
+    const planeSolution = hasPlaneNetwork
+      ? solveRigorousPlaneNetwork({
+          knownPoints: activePlaneKnownPoints,
+          observations: planeObservations,
+          seedCoordinates: bundle.seedCoordinates,
+          datumMode: effectivePlaneDatumMode,
+          gradePreset: params.planeGradePreset,
+          directionSigmaArcSec: bundle.headerPriors?.directionSigmaArcSec,
+          distanceFixedMm: bundle.headerPriors?.distanceFixedMm,
+          distancePpm: bundle.headerPriors?.distancePpm,
+          enableHvce: effectiveHvce,
+          enableRobustIgg3: effectiveRobust,
+          projectionReduction: params.projectionReduction
+        })
+      : null
+
+    // 2. Solve Rigorous 1D Height / Leveling Network
+    const effectiveHeightDatumMode: 'fixed' | 'minimum-constraint' | 'free' =
+      params.requestedHeightDatumMode ?? (activeHeightBenchmarks.length >= 1 ? 'fixed' : 'minimum-constraint')
+
+    const heightSolution = hasHeightNetwork
+      ? solveRigorousHeightNetwork({
+          benchmarks: activeHeightBenchmarks,
+          observations: heightObservations,
+          datumMode: effectiveHeightDatumMode,
+          weightingMode: params.requestedHeightWeightingMode,
+          gradePreset: params.heightGradePreset,
+          enableRobustIgg3: effectiveRobust
+        })
+      : null
+
+    // 3. Deterministic Chief-Engineer AI Diagnostics
+    const smartDiagnostics = buildSurveySmartDiagnostics({
+      planeSolution,
+      planeKnownPoints: activePlaneKnownPoints,
+      planeObservations,
+      planeGrade: params.planeGradePreset,
+      heightSolution,
+      heightBenchmarks: activeHeightBenchmarks,
+      heightObservations,
+      heightGrade: params.heightGradePreset
+    })
+
+    // 4. Topology & Assumed Minimal Points (preserving 100% .suc topology compatibility + universal fallback)
+    const legacyKnownInputs: SurveyKnownPointInputV1[] = allPlaneKnownPoints.map((pk) => ({
+      id: pk.id,
+      x: pk.x,
+      y: pk.y,
+      ...(pk.height !== undefined ? { height: pk.height } : {})
+    }))
+
+    let candidateControlPointIds: string[] = []
+    let localTopologyPoints: SurveyControlPackageState['localTopologyPoints'] = []
+    let assumedPoints: SurveyKnownPointInputV1[] = []
+
+    if (stationChecks.length > 0) {
+      const baseTopo = stitchCpiiiStationTopology(stationChecks, legacyKnownInputs.filter((k) => !relaxedSet.has(k.id)))
+      assumedPoints = deriveAssumedMinimalConstraintPoints(stationChecks, baseTopo)
+      const activeLegacyKnowns =
+        resolvedDatumMode === 'assumed-minimal'
+          ? assumedPoints
+          : resolvedDatumMode === 'known-points'
+            ? legacyKnownInputs.filter((k) => !relaxedSet.has(k.id))
+            : []
+      const finalTopo =
+        activeLegacyKnowns.length >= 2 ? stitchCpiiiStationTopology(stationChecks, activeLegacyKnowns) : baseTopo
+      candidateControlPointIds = finalTopo.candidateControlPointIds as string[]
+      localTopologyPoints = finalTopo.points as SurveyControlPackageState['localTopologyPoints']
+    } else if (planeSolution) {
+      const obsFreq = new Map<string, number>()
+      for (const o of planeObservations) {
+        if (o.disabled) continue
+        obsFreq.set(o.target, (obsFreq.get(o.target) ?? 0) + 1)
+        obsFreq.set(o.station, (obsFreq.get(o.station) ?? 0) + 1)
+      }
+      localTopologyPoints = planeSolution.points.map((pt) => {
+        const freq = obsFreq.get(pt.id) ?? 1
+        const isCand = pt.role === 'known' || freq <= 2
+        if (isCand) candidateControlPointIds.push(pt.id)
+        return {
+          id: pt.id,
+          role: pt.role,
+          x: pt.x,
+          y: pt.y,
+          observedFromStations: freq,
+          isCandidateControl: isCand
+        }
+      })
+      if (planeSolution.points.length >= 2) {
+        assumedPoints = [
+          { id: planeSolution.points[0]!.id, x: planeSolution.points[0]!.approxX, y: planeSolution.points[0]!.approxY },
+          {
+            id: planeSolution.points[planeSolution.points.length - 1]!.id,
+            x: planeSolution.points[planeSolution.points.length - 1]!.approxX,
+            y: planeSolution.points[planeSolution.points.length - 1]!.approxY
+          }
+        ]
+      }
+    }
 
     const effectiveCoordSys =
       resolvedDatumMode === 'assumed-minimal' && !params.coordinateSystem.includes('假定')
         ? `${params.coordinateSystem}（独立假定起算·内符合检核）`
         : params.coordinateSystem
 
+    // 5. Materialize canonical SurveyNetworkV1 for runtime context & legacy compatibility
     let importName: string
     let importBytes: Buffer
-    if (activeKnowns.length >= 2) {
-      const cosaExport = buildCpiiiCosaIn2Export(params.stationChecks, activeKnowns, params.tolerancePreset)
-      importName = `${params.projectFolderName}_联合控制网.in2`
-      importBytes = Buffer.from(cosaExport.utf8)
+    let canonicalNetworkType: 'plane-control' | 'leveling' = hasPlaneNetwork ? 'plane-control' : 'leveling'
+
+    if (stationChecks.length > 0) {
+      const activeLegacyKnowns =
+        resolvedDatumMode === 'assumed-minimal'
+          ? assumedPoints
+          : resolvedDatumMode === 'known-points'
+            ? legacyKnownInputs.filter((k) => !relaxedSet.has(k.id))
+            : []
+      if (activeLegacyKnowns.length >= 2) {
+        const cosaExport = buildCpiiiCosaIn2Export(stationChecks, activeLegacyKnowns, params.tolerancePreset)
+        importName = `${params.projectFolderName}_联合控制网.in2`
+        importBytes = Buffer.from(cosaExport.utf8)
+      } else {
+        const previewTopo = stitchCpiiiStationTopology(
+          stationChecks,
+          legacyKnownInputs.filter((k) => !relaxedSet.has(k.id))
+        )
+        importName = `${params.projectFolderName}_联合预检网.json`
+        importBytes = buildCpiiiDraftWorkwiseSource(stationChecks, previewTopo, {
+          coordinateSystem: effectiveCoordSys,
+          verticalDatum: params.verticalDatum,
+          preset: params.tolerancePreset
+        })
+      }
+    } else if (hasPlaneNetwork && planeSolution) {
+      const pStd = PLANE_GRADE_STANDARDS[params.planeGradePreset]
+      const fixedIds = new Set(planeSolution.points.filter((p) => p.isFixed).map((p) => p.id))
+      const envKnown = planeSolution.points
+        .filter((p) => fixedIds.has(p.id))
+        .map((p) => ({ id: p.id, pointClass: 'known' as const, known: true, x: p.x, y: p.y }))
+      const envUnknown = planeSolution.points
+        .filter((p) => !fixedIds.has(p.id))
+        .map((p) => ({
+          id: p.id,
+          pointClass: p.role === 'station' ? ('station' as const) : ('unknown' as const),
+          known: false,
+          x: p.x,
+          y: p.y
+        }))
+      const envObs: SurveyObservationV1[] = planeObservations
+        .filter(
+          (o): o is PlaneObservationInput & { type: 'direction' | 'angle' | 'distance' } =>
+            !o.disabled && (o.type === 'direction' || o.type === 'angle' || o.type === 'distance')
+        )
+        .map((o) => {
+          if (o.type === 'distance') {
+            return {
+              id: o.id,
+              type: 'distance' as const,
+              from: o.station,
+              to: o.target,
+              station: o.station,
+              target: o.target,
+              value: o.value,
+              unit: 'm',
+              sigma: Math.hypot((pStd.distanceFixedMm / 1_000), pStd.distancePpm * 1e-6 * o.value),
+              sigmaUnit: 'm',
+              correctionState: EMPTY_SURVEY_CORRECTION_STATE
+            }
+          }
+          return {
+            id: o.id,
+            type: o.type,
+            station: o.station,
+            target: o.target,
+            ...(o.type === 'angle' && o.backsight ? { left: o.backsight, right: o.target } : { from: o.station, to: o.target }),
+            value: o.value,
+            unit: 'rad',
+            sigma: pStd.directionSigmaArcSec / RHO_ARCSEC,
+            sigmaUnit: 'rad',
+            correctionState: EMPTY_SURVEY_CORRECTION_STATE,
+            rawFields: {
+              directionReference: 'cosa-station-circle',
+              stationCircleOrientation: true,
+              coordinateAxisOrder: 'north-east'
+            }
+          }
+        })
+      importName = `${params.projectFolderName}_平面控制网.json`
+      importBytes = Buffer.from(
+        JSON.stringify(
+          {
+            format: WORKWISE_SURVEY_SOURCE_FORMAT,
+            formatVersion: WORKWISE_SURVEY_SOURCE_FORMAT_VERSION,
+            network: {
+              networkType: 'plane-control',
+              coordinateSystem: effectiveCoordSys,
+              projection: 'Gauss-Kruger',
+              ellipsoid: 'CGCS2000',
+              verticalDatum: params.verticalDatum,
+              unit: 'm',
+              knownPoints: envKnown,
+              unknownPoints: envUnknown,
+              observations: envObs
+            }
+          },
+          null,
+          2
+        ),
+        'utf8'
+      )
     } else {
-      importName = `${params.projectFolderName}_联合预检网.json`
-      importBytes = buildCpiiiDraftWorkwiseSource(params.stationChecks, finalTopology, {
-        coordinateSystem: effectiveCoordSys,
-        verticalDatum: params.verticalDatum,
-        preset: params.tolerancePreset
-      })
+      canonicalNetworkType = 'leveling'
+      const hStd = HEIGHT_GRADE_STANDARDS[params.heightGradePreset]
+      const hPts = heightSolution?.points ?? []
+      const fixedH = hPts.filter((p) => p.isFixed)
+      const envKnown = (fixedH.length > 0 ? fixedH : hPts.slice(0, 1)).map((p) => ({
+        id: p.id,
+        pointClass: 'known' as const,
+        known: true,
+        height: p.height
+      }))
+      const knownIdSet = new Set(envKnown.map((p) => p.id))
+      const envUnknown = hPts
+        .filter((p) => !knownIdSet.has(p.id))
+        .map((p) => ({
+          id: p.id,
+          pointClass: 'unknown' as const,
+          known: false,
+          height: p.height
+        }))
+      const envObs: SurveyObservationV1[] = heightObservations
+        .filter((o) => !o.disabled)
+        .map((o) => {
+          const lenKm = Math.max(0.01, o.routeLengthKm ?? 0.05)
+          return {
+            id: o.id,
+            type: 'height-difference' as const,
+            from: o.from,
+            to: o.to,
+            value: o.deltaHeightM,
+            unit: 'm',
+            routeLength: lenKm * 1_000,
+            sigma: (hStd.maxFullPerKmMm * Math.sqrt(lenKm)) / 1_000,
+            sigmaUnit: 'm',
+            correctionState: EMPTY_SURVEY_CORRECTION_STATE
+          }
+        })
+      importName = `${params.projectFolderName}_高程水准控制网.json`
+      importBytes = Buffer.from(
+        JSON.stringify(
+          {
+            format: WORKWISE_SURVEY_SOURCE_FORMAT,
+            formatVersion: WORKWISE_SURVEY_SOURCE_FORMAT_VERSION,
+            network: {
+              networkType: 'leveling',
+              coordinateSystem: effectiveCoordSys,
+              verticalDatum: params.verticalDatum,
+              unit: 'm',
+              knownPoints: envKnown,
+              unknownPoints: envUnknown,
+              observations: envObs
+            }
+          },
+          null,
+          2
+        ),
+        'utf8'
+      )
     }
 
     const imported = await this.importNetworkWithGuard({
@@ -4585,7 +4900,7 @@ export class SurveyService {
       idempotencyKey: `${params.idempotencyKey}:net`.slice(0, 200),
       name: importName,
       dataBase64: importBytes.toString('base64'),
-      networkType: 'plane-control',
+      networkType: canonicalNetworkType,
       referenceDeclaration: {
         coordinateSystem: effectiveCoordSys,
         verticalDatum: params.verticalDatum
@@ -4599,6 +4914,33 @@ export class SurveyService {
         })
       : imported
 
+    let adjustmentDetail: ReturnType<SurveyService['getAdjustment']> | undefined
+    const shouldCreateLegacyRun =
+      checked.qualityStatus === 'validated' &&
+      (params.autoAdjust || (stationChecks.length === 0 && (Boolean(planeSolution) || Boolean(heightSolution))))
+
+    if (shouldCreateLegacyRun) {
+      try {
+        const created = this.createAdjustment({
+          networkId: checked.id,
+          expectedRevision: checked.revision,
+          idempotencyKey: `${params.idempotencyKey}:adjust`.slice(0, 200)
+        })
+        adjustmentDetail = this.getAdjustment(created.run.id)
+      } catch {
+        // Non-blocking: rigorous geodetic solution in planeSolution/heightSolution remains authoritative
+      }
+    }
+
+    const activeDomain: 'plane' | 'height' =
+      params.requestedActiveDomain === 'height' && hasHeightNetwork
+        ? 'height'
+        : params.requestedActiveDomain === 'plane' && hasPlaneNetwork
+          ? 'plane'
+          : hasPlaneNetwork
+            ? 'plane'
+            : 'height'
+
     const now = this.nowIso()
     const supersededSet = new Set(params.supersededIds.filter((id) => id !== checked.id))
     const draftPkg: SurveyControlPackageState = {
@@ -4606,29 +4948,61 @@ export class SurveyService {
       projectId: params.projectId,
       projectFolderName: params.projectFolderName,
       activeNetworkId: checked.id,
+      ...(adjustmentDetail?.run.id ? { latestAdjustmentId: adjustmentDetail.run.id } : {}),
       supersededNetworkIds: [...supersededSet],
       tolerancePreset: params.tolerancePreset,
       datumMode: resolvedDatumMode,
       coordinateSystem: effectiveCoordSys,
       verticalDatum: params.verticalDatum,
-      knownPoints: validPlanarKnowns,
+      knownPoints: legacyKnownInputs,
       assumedPoints,
-      stationFiles: params.stationFiles,
-      stationChecks: params.stationChecks,
-      candidateControlPointIds: finalTopology.candidateControlPointIds as string[],
-      localTopologyPoints: finalTopology.points as SurveyControlPackageState['localTopologyPoints'],
+      stationFiles: orderedStationFiles,
+      stationChecks,
+      candidateControlPointIds,
+      localTopologyPoints,
+      detectedFormats: bundle.detectedFormats,
+      activeDomain,
+      hasPlaneNetwork,
+      hasHeightNetwork,
+      planeGradePreset: params.planeGradePreset,
+      heightGradePreset: params.heightGradePreset,
+      planeDatumMode: planeSolution?.datumMode ?? effectivePlaneDatumMode,
+      heightDatumMode: heightSolution?.datumMode ?? effectiveHeightDatumMode,
+      heightWeightingMode: heightSolution?.weightingMode ?? params.requestedHeightWeightingMode ?? 'route-length-km',
+      enableHvce: effectiveHvce,
+      enableRobustIgg3: effectiveRobust,
+      ...(params.projectionReduction ? { projectionReduction: params.projectionReduction } : {}),
+      planeKnownPoints: allPlaneKnownPoints,
+      heightBenchmarks: allHeightBenchmarks,
+      planeObservations,
+      heightObservations,
+      disabledObservationIds: params.disabledObservationIds,
+      relaxedKnownPointIds: params.relaxedKnownPointIds,
+      levelingFileChecks: bundle.levelingFileChecks,
+      planeSolution:
+        stationChecks.length > 0 && resolvedDatumMode === 'pending' && !params.autoAdjust && !params.requestedPlaneDatumMode
+          ? planeSolution
+          : planeSolution,
+      heightSolution,
+      smartDiagnostics,
       archiveFiles: [],
       createdAt: params.existingCreatedAt ?? now,
       updatedAt: now
     }
 
+    // Only write 04_严密平差报告 / 05_控制点成果表 when datum is ready or autoAdjust/non-.suc solve ran
+    const archivePkgForWrite: SurveyControlPackageState =
+      stationChecks.length > 0 && resolvedDatumMode === 'pending' && !params.autoAdjust && !params.requestedPlaneDatumMode
+        ? { ...draftPkg, planeSolution: null, heightSolution: null }
+        : draftPkg
+
     const archiveResult = await syncControlPackageWorkspaceArchive({
       workspaceRoot: params.workspaceRoot,
       projectName: params.projectFolderName,
-      packageState: draftPkg,
+      packageState: archivePkgForWrite,
       readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
       network: checked,
-      adjustment: null
+      adjustment: adjustmentDetail?.result ? { run: adjustmentDetail.run, result: adjustmentDetail.result } : null
     })
 
     const finalPkg: SurveyControlPackageState = {
@@ -4637,7 +5011,11 @@ export class SurveyService {
       archiveFiles: archiveResult.archiveFiles
     }
     writeControlPackageState(this.options.rootDir, finalPkg)
-    return { package: finalPkg, network: checked }
+    return {
+      package: finalPkg,
+      network: checked,
+      ...(adjustmentDetail ? { adjustment: adjustmentDetail } : {})
+    }
   }
 
   private async persist(value: unknown, kind: string, workspace?: string): Promise<void> {

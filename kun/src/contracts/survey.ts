@@ -1164,17 +1164,78 @@ export const SurveyPackageFileInputV1 = z.object({
 }).strict()
 export type SurveyPackageFileInputV1 = z.infer<typeof SurveyPackageFileInputV1>
 
+export const SurveyPlaneGradePresetSchema = z.enum([
+  'cpiii-1sec',
+  'cpiii-05sec',
+  'metro-precision',
+  'grade-3-plane',
+  'grade-4-plane',
+  'order-1-traverse',
+  'order-2-traverse'
+])
+
+export const SurveyHeightGradePresetSchema = z.enum([
+  'leveling-grade-1',
+  'leveling-grade-2',
+  'metro-precision-leveling',
+  'monitoring-grade-2',
+  'leveling-grade-3',
+  'leveling-grade-4',
+  'trig-height-grade-4'
+])
+
+export const SurveyProjectionReductionRequestV1 = z.object({
+  enabled: z.boolean(),
+  ellipsoid: z.enum(['CGCS2000', 'XIAN80', 'BEIJING54', 'WGS84']).default('CGCS2000'),
+  meanLatitudeDeg: z.number().finite().optional(),
+  projectionSurfaceHeightM: z.number().finite().optional(),
+  defaultGroundHeightM: z.number().finite().optional(),
+  falseEastingM: z.number().finite().optional()
+}).strict()
+
+export const SurveyManualPlaneObservationRequestV1 = z.object({
+  id: z.string().min(1).max(200),
+  type: z.enum(['direction', 'angle', 'distance', 'azimuth']),
+  station: z.string().trim().min(1).max(200),
+  target: z.string().trim().min(1).max(200),
+  backsight: z.string().trim().min(1).max(200).optional(),
+  value: z.number().finite(),
+  sigmaOverride: z.number().positive().optional(),
+  meanHeightM: z.number().finite().optional(),
+  disabled: z.boolean().optional()
+}).strict()
+
+export const SurveyManualHeightObservationRequestV1 = z.object({
+  id: z.string().min(1).max(200),
+  from: z.string().trim().min(1).max(200),
+  to: z.string().trim().min(1).max(200),
+  deltaHeightM: z.number().finite(),
+  routeLengthKm: z.number().positive().optional(),
+  stationCount: z.number().int().positive().optional(),
+  disabled: z.boolean().optional()
+}).strict()
+
 export const SurveyControlPackageImportRequestV1 = z.object({
   projectId: z.string().min(1),
   expectedRevision: z.number().int().nonnegative(),
   idempotencyKey: z.string().min(8).max(200),
   folderName: z.string().trim().max(200).optional(),
   tolerancePreset: z.enum(['cpiii-1sec', 'cpiii-05sec', 'metro-precision']).default('cpiii-1sec'),
+  planeGradePreset: SurveyPlaneGradePresetSchema.optional(),
+  heightGradePreset: SurveyHeightGradePresetSchema.optional(),
+  activeDomain: z.enum(['plane', 'height']).optional(),
   datumMode: z.enum(['pending', 'known-points', 'assumed-minimal']).optional(),
+  planeDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
+  heightDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
+  heightWeightingMode: z.enum(['route-length-km', 'station-count', 'prior-sigma']).optional(),
+  enableHvce: z.boolean().optional(),
+  enableRobustIgg3: z.boolean().optional(),
+  projectionReduction: SurveyProjectionReductionRequestV1.optional(),
   coordinateSystem: z.string().trim().min(1).max(256).optional(),
   verticalDatum: z.string().trim().min(1).max(256).optional(),
   knownPoints: z.array(SurveyKnownPointInputV1).max(10_000).optional(),
-  files: z.array(SurveyPackageFileInputV1).min(1).max(256)
+  heightBenchmarks: z.array(z.object({ id: z.string().trim().min(1).max(200), height: z.number().finite() }).strict()).max(10_000).optional(),
+  files: z.array(SurveyPackageFileInputV1).min(1).max(512)
 }).strict()
 export type SurveyControlPackageImportRequestV1 = z.infer<typeof SurveyControlPackageImportRequestV1>
 
@@ -1183,11 +1244,25 @@ export const SurveyControlPackageConfigureRequestV1 = z.object({
   expectedRevision: z.number().int().nonnegative(),
   idempotencyKey: z.string().min(8).max(200),
   tolerancePreset: z.enum(['cpiii-1sec', 'cpiii-05sec', 'metro-precision']).optional(),
+  planeGradePreset: SurveyPlaneGradePresetSchema.optional(),
+  heightGradePreset: SurveyHeightGradePresetSchema.optional(),
+  activeDomain: z.enum(['plane', 'height']).optional(),
   datumMode: z.enum(['known-points', 'assumed-minimal']).default('known-points'),
+  planeDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
+  heightDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
+  heightWeightingMode: z.enum(['route-length-km', 'station-count', 'prior-sigma']).optional(),
+  enableHvce: z.boolean().optional(),
+  enableRobustIgg3: z.boolean().optional(),
+  projectionReduction: SurveyProjectionReductionRequestV1.optional(),
   coordinateSystem: z.string().trim().min(1).max(256).optional(),
   verticalDatum: z.string().trim().min(1).max(256).optional(),
   knownPoints: z.array(SurveyKnownPointInputV1).max(10_000).optional(),
+  heightBenchmarks: z.array(z.object({ id: z.string().trim().min(1).max(200), height: z.number().finite() }).strict()).max(10_000).optional(),
   companionKnownPointsText: z.string().max(2 * 1024 * 1024).optional(),
+  disabledObservationIds: z.array(z.string().min(1).max(200)).max(50_000).optional(),
+  relaxedKnownPointIds: z.array(z.string().min(1).max(200)).max(1_000).optional(),
+  manualPlaneObservations: z.array(SurveyManualPlaneObservationRequestV1).max(50_000).optional(),
+  manualHeightObservations: z.array(SurveyManualHeightObservationRequestV1).max(50_000).optional(),
   autoAdjust: z.boolean().default(false)
 }).strict()
 export type SurveyControlPackageConfigureRequestV1 = z.infer<typeof SurveyControlPackageConfigureRequestV1>

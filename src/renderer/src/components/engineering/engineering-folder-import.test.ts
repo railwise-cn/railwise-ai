@@ -39,9 +39,12 @@ describe('engineering-folder-import', () => {
     expect(inferEngineeringProjectNameFromFiles(files)).toBe('CPIII轨道控制网工程（17站）')
   })
 
-  it('routes .suc selections and multi-file survey folders to the control-network package pipeline', () => {
+  it('routes all native plane & leveling control-network files and folders to the dual-network package pipeline while keeping monitoring CSV separate', () => {
     expect(shouldImportAsControlNetworkPackage([new File(['a'], 'y7.suc')])).toBe(true)
-    expect(shouldImportAsControlNetworkPackage([new File(['a'], 'net.in2')], false)).toBe(false)
+    expect(shouldImportAsControlNetworkPackage([new File(['a'], 'net.in2')], false)).toBe(true)
+    expect(shouldImportAsControlNetworkPackage([new File(['a'], 'level.in1')], false)).toBe(true)
+    expect(shouldImportAsControlNetworkPackage([new File(['a'], 'dini.dat')], false)).toBe(true)
+    expect(shouldImportAsControlNetworkPackage([new File(['a'], 'monitor.csv')], false)).toBe(false)
     expect(
       shouldImportAsControlNetworkPackage(
         [new File(['a'], 'net.in2'), new File(['b'], 'known.txt')],

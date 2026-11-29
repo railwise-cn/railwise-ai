@@ -77,7 +77,8 @@ export class EngineeringContextService {
   constructor(
     private readonly engineering: EngineeringService,
     private readonly nowIso: () => string = () => new Date().toISOString(),
-    private readonly survey?: Pick<SurveyService, 'listNetworks' | 'listAdjustments'> & Partial<Pick<SurveyService, 'getProfessionalReview'>>
+    private readonly survey?: Pick<SurveyService, 'listNetworks' | 'listAdjustments'> &
+      Partial<Pick<SurveyService, 'getProfessionalReview' | 'getControlPackageOverview'>>
   ) {}
 
   async addWatchDraft(input: { projectId: string; name: string; expression: string; enabled?: boolean; idempotencyKey?: string }): Promise<EngineeringWatchRule> {
@@ -230,8 +231,54 @@ export class EngineeringContextService {
     const outputs = manifest?.outputs ?? preview?.files
     const selectedOutputs = selection?.outputSha256 ? outputs?.filter(item => item.sha256 === selection.outputSha256).slice(0, 20) : outputs?.slice(0, 20)
     if (selection?.outputSha256 && !selectedOutputs?.length) throw new Error('output hash is not in the selected manifest or preview')
+    const pkgOverview = this.survey?.getControlPackageOverview?.(projectId)
+    const pkg = pkgOverview?.package ?? null
     return {
       context: this.snapshot(projectId),
+      ...(pkg
+        ? {
+            controlNetworkPackage: {
+              projectFolderName: pkg.projectFolderName,
+              detectedFormats: pkg.detectedFormats ?? [],
+              activeDomain: pkg.activeDomain ?? 'plane',
+              hasPlaneNetwork: Boolean(pkg.hasPlaneNetwork),
+              hasHeightNetwork: Boolean(pkg.hasHeightNetwork),
+              planeGradePreset: pkg.planeGradePreset ?? pkg.tolerancePreset,
+              heightGradePreset: pkg.heightGradePreset,
+              planeSummary: pkg.planeSolution
+                ? {
+                    datumMode: pkg.planeSolution.datumMode,
+                    hvceEnabled: pkg.planeSolution.hvceEnabled,
+                    robustIgg3Enabled: pkg.planeSolution.robustIgg3Enabled,
+                    observationCount: pkg.planeSolution.observationCount,
+                    degreesOfFreedom: pkg.planeSolution.degreesOfFreedom,
+                    sigma0: pkg.planeSolution.sigma0,
+                    weakestPoint: pkg.planeSolution.weakestPoint,
+                    weakestAdjacentPair: pkg.planeSolution.weakestAdjacentPair,
+                    weakestRelativeEdge: pkg.planeSolution.weakestRelativeEdge,
+                    outlierCount: pkg.planeSolution.outlierCount,
+                    freeComparison: pkg.planeSolution.freeComparison ?? null
+                  }
+                : null,
+              heightSummary: pkg.heightSolution
+                ? {
+                    datumMode: pkg.heightSolution.datumMode,
+                    weightingMode: pkg.heightSolution.weightingMode,
+                    observationCount: pkg.heightSolution.observationCount,
+                    degreesOfFreedom: pkg.heightSolution.degreesOfFreedom,
+                    totalRouteLengthKm: pkg.heightSolution.totalRouteLengthKm,
+                    unitWeightMuMm: pkg.heightSolution.unitWeightMuMm,
+                    unitWeightLabel: pkg.heightSolution.unitWeightLabel,
+                    accidentalPerKmMm: pkg.heightSolution.accidentalPerKmMm,
+                    weakestPoint: pkg.heightSolution.weakestPoint,
+                    outlierCount: pkg.heightSolution.outlierCount,
+                    freeComparison: pkg.heightSolution.freeComparison ?? null
+                  }
+                : null,
+              smartDiagnostics: pkg.smartDiagnostics ?? null
+            }
+          }
+        : {}),
       ...(observation ? { selectedObservation: observation } : {}),
       ...(anchors[0] ? { selectedRawRecord: { ...anchors[0], rawSnippet: anchors[0].rawSnippet?.slice(0, 2000), snippetTruncated: (anchors[0].rawSnippet?.length ?? 0) > 2000 } } : {}),
       ...(point ? { selectedPoint: point } : {}),
