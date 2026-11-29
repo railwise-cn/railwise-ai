@@ -101,6 +101,37 @@ export type WorkspaceFileReadResult =
     }
   | { ok: false; message: string }
 
+export type WorkspacePptxReadPayload = {
+  workspaceRoot: string
+  path: string
+}
+
+export type WorkspacePptxReadResult =
+  | {
+      ok: true
+      path: string
+      bytes: Uint8Array
+      sha256: string
+      byteSize: number
+    }
+  | { ok: false; message: string }
+
+export type WorkspacePptxSavePayload = {
+  workspaceRoot: string
+  path: string
+  bytes: Uint8Array
+  expectedSha256: string
+}
+
+export type WorkspacePptxSaveResult =
+  | {
+      ok: true
+      path: string
+      sha256: string
+      byteSize: number
+    }
+  | { ok: false; message: string; conflict?: boolean }
+
 export type WorkspaceImageReadResult =
   | {
       ok: true

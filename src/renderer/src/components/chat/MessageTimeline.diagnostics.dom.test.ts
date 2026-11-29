@@ -122,14 +122,10 @@ describe('conversation execution details', () => {
     expect(container.querySelector('[class*="text-red-"]')).toBeNull()
 
     await act(async () => details.click())
-    const group = control('Used 2 tools')
-    expect(group.getAttribute('aria-expanded')).toBe('false')
-    expect(group.className).not.toContain('text-red-')
-    await act(async () => group.click())
     expect(container.textContent).not.toMatch(/First diagnostic|Second diagnostic/)
     expect(container.querySelector('[class*="text-red-"]')).toBeNull()
 
-    const firstFailure = control(viewMode === 'developer' ? 'Browser open' : 'Execution failed')
+    const firstFailure = control('Browser open')
     await act(async () => firstFailure.click())
     expect(firstFailure.getAttribute('aria-expanded')).toBe('true')
     expect(container.textContent).toContain('First diagnostic: token=[REDACTED]')
@@ -138,7 +134,7 @@ describe('conversation execution details', () => {
     await act(async () => firstFailure.click())
     expect(container.textContent).not.toContain('First diagnostic')
     await act(async () => details.click())
-    expect(container.textContent).not.toContain('Used 2 tools')
+    expect(container.textContent).not.toContain('Browser open')
     expect(container.textContent).toContain('Which document should I use?')
   })
 
@@ -178,11 +174,6 @@ describe('conversation execution details', () => {
     expect(container.textContent).not.toMatch(/执行失败|重试记录|检查点|cmd\.exe|raw tool prompt/)
 
     await act(async () => disclosure.click())
-    const group = control('运行了 1 条命令')
-    expect(group.getAttribute('aria-expanded')).toBe('false')
-    expect(container.textContent).not.toMatch(/重试记录|检查点|cmd\.exe|raw tool prompt/)
-
-    await act(async () => group.click())
     const retryRecord = control('重试记录')
     const command = control('cmd.exe /c echo shotcraft-test')
     expect(retryRecord.getAttribute('aria-expanded')).toBe('false')
@@ -240,8 +231,8 @@ describe('conversation execution details', () => {
     const cardB = container.querySelector<HTMLElement>('[data-approval-id="approval-b"][data-request-hash="hash-b"]')
     expect(container.querySelectorAll('[data-approval-id="approval-a"][data-request-hash="hash-a"]')).toHaveLength(1)
     expect(container.querySelectorAll('[data-approval-id="approval-b"][data-request-hash="hash-b"]')).toHaveLength(1)
-    expect(cardA?.querySelectorAll('button')).toHaveLength(2)
-    expect(cardB?.querySelectorAll('button')).toHaveLength(2)
+    expect(cardA?.querySelectorAll('button')).toHaveLength(4)
+    expect(cardB?.querySelectorAll('button')).toHaveLength(4)
     expect(cardA?.querySelector('[data-request-hash="hash-b"]')).toBeNull()
     expect(cardB?.querySelector('[data-request-hash="hash-a"]')).toBeNull()
   })

@@ -556,9 +556,19 @@
 
 .engineering-continuous-shell {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+
+.engineering-persistent-chat[hidden] {
+  display: none !important;
+}
+
+:root[data-platform='darwin'] .engineering-workspace-header.ds-window-controls-safe-inset {
+  padding-left: 96px;
 }
 
 /* Native dialogs contain focus and make the background inert while open. */
@@ -579,10 +589,6 @@
 }
 .engineering-detail-drawer.is-wide { width: min(100vw, 1000px); }
 .engineering-detail-drawer::backdrop { background: rgb(15 23 42 / 24%); }
-.engineering-workspace button:not([aria-hidden='true']),
-.engineering-workspace select,
-.engineering-workspace summary { min-height: 44px; }
-.engineering-workspace button[aria-label]:not([aria-hidden='true']) { min-width: 44px; }
 .engineering-workspace :is(button, select, summary, input, textarea):focus-visible {
   outline: 2px solid var(--ds-accent);
   outline-offset: 2px;

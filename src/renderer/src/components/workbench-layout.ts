@@ -65,6 +65,8 @@ export function useWorkbenchLayout({
   latestAutoOpenDevPreviewKey,
   latestAutoOpenDevPreviewUrl,
   latestDevPreviewUrl,
+  latestAutoOpenFileDeliverable,
+  defaultFilePreviewTarget,
   route,
   workspaceRoot,
   writeAssistantOpen
@@ -73,6 +75,8 @@ export function useWorkbenchLayout({
   latestAutoOpenDevPreviewKey?: string | null
   latestAutoOpenDevPreviewUrl: string | null
   latestDevPreviewUrl: string | null
+  latestAutoOpenFileDeliverable?: { key: string; target: WorkspaceFileTarget } | null
+  defaultFilePreviewTarget?: WorkspaceFileTarget | null
   route: AppRoute
   workspaceRoot: string
   writeAssistantOpen: boolean
@@ -95,11 +99,13 @@ export function useWorkbenchLayout({
   const leftSidebarCollapsed = compactNavigation ? !compactNavigationOpen : preferredLeftCollapsed
   const previewThreadId = useRef<string | null>(activeThreadId)
   const autoOpenedPreviewKeyRef = useRef<string | null>(null)
+  const autoOpenedFileKeyRef = useRef<string | null>(null)
   const dismissedPreviews = useRef(new Map<string | null, string>())
+  const dismissedFileDeliverables = useRef(new Map<string | null, string>())
   const currentPreviewKey = latestAutoOpenDevPreviewKey ?? latestAutoOpenDevPreviewUrl
   const rightPanelVisible = route === 'write'
     ? writeAssistantOpen || rightPanelMode === 'sdd-ai'
-    : ['chat', 'claw', 'tasks'].includes(route) && rightPanelMode !== null
+    : ['chat', 'claw', 'tasks', 'engineering'].includes(route) && rightPanelMode !== null
   const layout = computeWorkbenchLayout(containerWidth, preferredLeftWidth, preferredRightWidth,
     { leftVisible: !leftSidebarCollapsed, rightVisible: rightPanelVisible })
   const leftSidebarWidth = layout.left
@@ -156,12 +162,25 @@ export function useWorkbenchLayout({
     if (previewThreadId.current === activeThreadId) return
     previewThreadId.current = activeThreadId
     autoOpenedPreviewKeyRef.current = null
+    autoOpenedFileKeyRef.current = latestAutoOpenFileDeliverable?.key ?? null
     if (rightPanelMode === 'browser') setRightPanelMode(null)
-    if (rightPanelMode === 'file') {
-      setRightPanelMode(null)
-      setFilePreviewTarget(null)
-    }
-  }, [activeThreadId, rightPanelMode])
+    setFilePreviewTarget(null)
+    if (rightPanelMode === 'file') setRightPanelMode(null)
+  }, [activeThreadId, rightPanelMode, latestAutoOpenFileDeliverable?.key])
+
+  useEffect(() => {
+    if (!latestAutoOpenFileDeliverable || (route !== 'chat' && route !== 'engineering')) return
+    const { key, target } = latestAutoOpenFileDeliverable
+    if (dismissedFileDeliverables.current.get(activeThreadId) === key) return
+    if (autoOpenedFileKeyRef.current === key) return
+    autoOpenedFileKeyRef.current = key
+    setFilePreviewTarget({
+      ...target,
+      workspaceRoot: target.workspaceRoot ?? workspaceRoot
+    })
+    setRightSidebarWidth((width) => Math.max(width, CODE_PANEL_PREFERRED))
+    setRightPanelMode('file')
+  }, [activeThreadId, latestAutoOpenFileDeliverable, route, workspaceRoot])
 
   useEffect(() => {
     if (!latestAutoOpenDevPreviewUrl || !currentPreviewKey || route !== 'chat') return
@@ -192,6 +211,19 @@ export function useWorkbenchLayout({
   const toggleRightPanelMode = (nextMode: Exclude<RightPanelMode, null>): void => {
     if (rightPanelMode === 'browser' && currentPreviewKey) dismissedPreviews.current.set(activeThreadId, currentPreviewKey)
     if (nextMode === 'browser' && rightPanelMode !== 'browser') dismissedPreviews.current.delete(activeThreadId)
+    if (rightPanelMode === 'file' && latestAutoOpenFileDeliverable) {
+      dismissedFileDeliverables.current.set(activeThreadId, latestAutoOpenFileDeliverable.key)
+    }
+    if (nextMode === 'file' && rightPanelMode !== 'file') {
+      dismissedFileDeliverables.current.delete(activeThreadId)
+      if (!filePreviewTarget && defaultFilePreviewTarget) {
+        setFilePreviewTarget({
+          ...defaultFilePreviewTarget,
+          workspaceRoot: defaultFilePreviewTarget.workspaceRoot ?? workspaceRoot
+        })
+      }
+      setRightSidebarWidth((width) => Math.max(width, CODE_PANEL_PREFERRED))
+    }
     setRightPanelMode((current) => (current === nextMode ? null : nextMode))
   }
 

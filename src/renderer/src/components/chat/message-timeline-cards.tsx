@@ -301,12 +301,14 @@ export function WorkMetaRow({
   processing,
   durationMs,
   reasoningDurationMs,
+  stepCount,
   expanded,
   onToggle
 }: {
   processing: boolean
   durationMs?: number
   reasoningDurationMs?: number
+  stepCount?: number
   expanded: boolean
   onToggle: () => void
 }): ReactElement {
@@ -328,16 +330,21 @@ export function WorkMetaRow({
       {typeof durationMs === 'number' ? (
         <span className="tabular-nums text-ds-faint">· {formatDuration(durationMs)}</span>
       ) : null}
+      {typeof stepCount === 'number' && stepCount > 0 ? (
+        <span className="tabular-nums text-[13.5px] text-ds-faint">
+          · {t('workMetaStepsCount', { count: stepCount })}
+        </span>
+      ) : null}
       {showThoughtSuffix ? (
         <span className="text-ds-faint">
           · {t('thoughtFor', { duration: formatDuration(reasoningDurationMs!) })}
         </span>
       ) : null}
       {expanded ? (
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-45" strokeWidth={1.8} />
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-55" strokeWidth={1.8} />
       ) : (
         <ChevronRight
-          className="h-3.5 w-3.5 shrink-0 opacity-40 transition group-hover:opacity-65"
+          className="h-3.5 w-3.5 shrink-0 opacity-45 transition group-hover:opacity-75"
           strokeWidth={1.8}
         />
       )}

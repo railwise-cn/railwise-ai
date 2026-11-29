@@ -111,7 +111,7 @@ export function ConversationSources({ sources }: { sources: ConversationSource[]
           {sources.length}
         </span>
       </div>
-      <ol className="mt-1.5 flex min-w-0 flex-col gap-1.5">
+      <ol className="mt-1.5 flex min-w-0 list-none flex-col gap-1.5 pl-0">
         {visibleSources.map((source, index) => (
           <li key={source.url} className="min-w-0">
             <a

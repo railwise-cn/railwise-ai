@@ -395,6 +395,7 @@ export type CoreTurnItemJson = {
   callId?: string
   toolKind?: 'tool_call' | 'command_execution' | 'file_change'
   arguments?: Record<string, unknown>
+  argumentSummary?: string
   output?: unknown
   isError?: boolean
   approvalId?: string

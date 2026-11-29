@@ -3,11 +3,84 @@ import type { UserInputGate, UserInputRequest, UserInputResolution } from '../po
 import type { ApprovalRequest } from '../domain/approval.js'
 import type { TaskRun } from '../contracts/tasks.js'
 import type { DurableHumanRequest, TaskRunRepository } from '../services/task-run-repository.js'
+import { SessionApprovalStore, type ApprovalScope } from '../services/session-approval-rules.js'
 
 /** SQLite is authoritative; these maps only wake a currently live tool call. */
 export class PersistentApprovalGate implements ApprovalGate {
   private readonly resolvers = new Map<string, { promise: Promise<'allow' | 'deny'>; resolve: (decision: 'allow' | 'deny') => void }>()
+  private readonly sessionRules = new SessionApprovalStore()
   constructor(private readonly repository: TaskRunRepository, private readonly nowIso: () => string) {}
+
+  setSessionAllowAll(threadId: string, enabled: boolean): ApprovalRequest[] {
+    this.sessionRules.setSessionAllowAll(threadId, enabled, this.nowIso())
+    if (!enabled) return []
+    return this.resolveMatchingPendingForThread(threadId)
+  }
+
+  isSessionAllowAll(threadId: string): boolean {
+    if (this.sessionRules.isSessionAllowAll(threadId)) return true
+    const owner = this.repository.findActiveByThread(threadId)
+    return Boolean(owner?.originThreadId && this.sessionRules.isSessionAllowAll(owner.originThreadId))
+  }
+
+  autoAllowIfMatched(approval: ApprovalRequest): boolean {
+    const owner = this.repository.findByTurn(approval.turnId) ?? this.repository.findActiveByThread(approval.threadId)
+    const extraThreads = owner?.originThreadId && owner.originThreadId !== approval.threadId ? [owner.originThreadId] : []
+    const matched = this.sessionRules.matches(approval, extraThreads)
+    if (!matched) return false
+    const now = this.nowIso()
+    if (owner && owner.status === 'paused') return false
+    const temporaryGrant = owner?.authority?.taskApprovalGrant
+    if (owner && (owner.authority?.revokedAt || temporaryGrant && (
+      temporaryGrant.status !== 'active' || temporaryGrant.revokedAt || Date.parse(temporaryGrant.expiresAt) <= Date.parse(now)
+    ))) {
+      return false
+    }
+    const reason = matched.kind === 'session'
+      ? 'session_auto_allow'
+      : matched.kind === 'command_prefix'
+        ? `similar_command:${matched.prefix}`
+        : `similar_tool:${matched.toolName}`
+    let allowed = false
+    this.repository.transact(() => {
+      // Persist directly as answered so auto-allowed tool calls never create a
+      // pending attention item or flip the task status into waiting_approval.
+      const saved = this.repository.saveHumanRequest({
+        id: approval.id,
+        kind: 'approval',
+        threadId: approval.threadId,
+        turnId: approval.turnId,
+        message: approval.summary,
+        payload: { approval },
+        status: 'answered',
+        resolution: { decision: 'allow', reason },
+        createdAt: approval.createdAt,
+        updatedAt: now
+      })
+      if (saved.status === 'pending') {
+        this.repository.resolveHumanRequest(approval.id, { decision: 'allow', reason }, 'answered', now)
+        const pendingOwner = taskRequestOwner(this.repository, saved)
+        if (pendingOwner) markTaskHumanRequestDelivered(this.repository, pendingOwner, approval.id, now)
+        allowed = true
+      } else {
+        allowed = saved.status === 'answered' && approvalDecision(saved) === 'allow'
+      }
+      if (allowed && owner && owner.status === 'waiting_approval') {
+        markTaskHumanRequestDelivered(this.repository, owner, approval.id, now)
+      }
+      if (allowed && owner && approval.toolName === 'web_fetch' && approval.networkReadOrigin) {
+        this.repository.approveTaskWebReadOrigin({
+          taskId: owner.id,
+          threadId: approval.threadId,
+          turnId: approval.turnId,
+          approvalId: approval.id,
+          origin: approval.networkReadOrigin,
+          nowIso: now
+        })
+      }
+    })
+    return allowed
+  }
 
   request(approval: ApprovalRequest): Promise<'allow' | 'deny'> {
     const saved = this.repository.saveHumanRequest({ id: approval.id, kind: 'approval', threadId: approval.threadId, turnId: approval.turnId,
@@ -26,7 +99,7 @@ export class PersistentApprovalGate implements ApprovalGate {
     this.resolvers.set(approval.id, { promise, resolve })
     return promise
   }
-  decide(id: string, decision: 'allow' | 'deny', reason?: string): boolean {
+  decide(id: string, decision: 'allow' | 'deny', reason?: string, scope: ApprovalScope = 'once'): boolean {
     const saved = this.repository.humanRequest(id)
     if (!saved || saved.kind !== 'approval') return false
     if (saved.status !== 'pending') return saved.status === 'answered' && approvalDecision(saved) === decision
@@ -50,14 +123,58 @@ export class PersistentApprovalGate implements ApprovalGate {
     }
     const approval = saved.payload.approval as ApprovalRequest | undefined
     this.repository.transact(() => {
-      this.repository.resolveHumanRequest(id, { decision, ...(reason ? { reason } : {}) }, 'answered', now)
+      this.repository.resolveHumanRequest(id, { decision, ...(reason ? { reason } : {}), ...(scope !== 'once' ? { scope } : {}) }, 'answered', now)
       if (decision === 'allow' && owner && approval?.toolName === 'web_fetch' && approval.networkReadOrigin) {
         this.repository.approveTaskWebReadOrigin({ taskId: owner.id, threadId: approval.threadId, turnId: approval.turnId,
           approvalId: approval.id, origin: approval.networkReadOrigin, nowIso: now })
       }
     })
+    if (decision === 'allow' && approval && scope !== 'once') {
+      const extraThreads = owner?.originThreadId && owner.originThreadId !== approval.threadId ? [owner.originThreadId] : []
+      this.sessionRules.recordFromApproval(approval, scope, extraThreads, now)
+      this.resolveMatchingPendingForThread(approval.threadId, extraThreads)
+    }
     this.flush()
     return true
+  }
+
+  private resolveMatchingPendingForThread(threadId: string, extraThreadIds: readonly string[] = []): ApprovalRequest[] {
+    const scopeThreads = new Set([threadId, ...extraThreadIds].filter(Boolean))
+    const now = this.nowIso()
+    const resolved: ApprovalRequest[] = []
+    for (const item of this.repository.humanRequests('approval')) {
+      if (item.status !== 'pending') continue
+      const owner = taskRequestOwner(this.repository, item)
+      const relatedThreads = [item.threadId, ...(owner?.originThreadId ? [owner.originThreadId] : [])]
+      if (!relatedThreads.some((id) => scopeThreads.has(id))) continue
+      const pendingApproval = item.payload.approval as ApprovalRequest | undefined
+      if (!pendingApproval) continue
+      const matched = this.sessionRules.matches(pendingApproval, relatedThreads)
+      if (!matched) continue
+      if (owner === null || owner?.status === 'paused') continue
+      const temporaryGrant = owner?.authority?.taskApprovalGrant
+      if (owner && (owner.authority?.revokedAt || temporaryGrant && (
+        temporaryGrant.status !== 'active' || temporaryGrant.revokedAt || Date.parse(temporaryGrant.expiresAt) <= Date.parse(now)
+      ))) {
+        continue
+      }
+      this.repository.transact(() => {
+        this.repository.resolveHumanRequest(item.id, { decision: 'allow', reason: `auto_allowed:${matched.kind}` }, 'answered', now)
+        if (owner && pendingApproval.toolName === 'web_fetch' && pendingApproval.networkReadOrigin) {
+          this.repository.approveTaskWebReadOrigin({
+            taskId: owner.id,
+            threadId: pendingApproval.threadId,
+            turnId: pendingApproval.turnId,
+            approvalId: pendingApproval.id,
+            origin: pendingApproval.networkReadOrigin,
+            nowIso: now
+          })
+        }
+      })
+      resolved.push(pendingApproval)
+    }
+    this.flush()
+    return resolved
   }
   get(id: string): ApprovalRequest | undefined {
     const saved = this.repository.humanRequest(id)

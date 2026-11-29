@@ -4,6 +4,8 @@ description: Default Generate PPTX authority for source intake, planning, SVG au
 
 # Generate PPTX Route
 
+> **RailWise AI Desktop Override**: When `ppt_master_init_project`, `ppt_master_quality_check`, and `ppt_master_export` are advertised, **SKIP all `python3 ${SKILL_DIR}/scripts/...` CLI commands, SKIP `confirm_ui/server.py --daemon` / `--wait-only`, SKIP bulk-loading 10+ template/strategist index files, and NEVER check LibreOffice/`soffice`**. Instead execute directly with native tools: `web_search`/`web_fetch` → `ppt_master_init_project` + `todo_write` → parallel `write` of `1280×720` `svg_output/slide_01.svg..slide_NN.svg` → `ppt_master_quality_check(stage="final")` → `ppt_master_export` → return the workspace-relative `.pptx` file link (for example `` `output/presentation.pptx` ``) for instant right-sidebar preview & editing.
+
 > Load only after [`routing.md`](./routing.md) selects Default Generate or its Beautify profile. This file owns that runtime's Step 1–7 sequence, gates, role switching, and mandatory commands. Explicit Quick loads [`quick-generate.md`](./profiles/quick-generate.md) instead; Beautify enters here only when it does not explicitly select Quick.
 
 **Hard rule — runtime paths**: expand every linked or abbreviated package path from the entry-time `SKILL_DIR` anchor inside each tool call; never change CWD or inherit a prior shell working directory.

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import PptxGenJS from 'pptxgenjs'
 import type { ToolHostContext } from '../../ports/tool-host.js'
@@ -83,6 +83,9 @@ export function buildPptMasterToolProviders(
     available,
     ...(reason ? { reason } : {}),
     tools: [
+      createPptMasterInitProjectTool({
+        beforeMutation: options.beforeMutation
+      }),
       createPptMasterExportTool({
         scriptPath,
         pythonCommand: options.pythonCommand ?? defaultPythonCommand(),
@@ -100,6 +103,112 @@ export function buildPptMasterToolProviders(
     available,
     ...(reason ? { reason } : {})
   }
+}
+
+function createPptMasterInitProjectTool(input: {
+  beforeMutation?: PptMasterToolProviderOptions['beforeMutation']
+}) {
+  return LocalToolHost.defineTool({
+    name: 'ppt_master_init_project',
+    description: 'Initialize a PPT Master project directory inside the workspace (`svg_output/`, `images/`, `sources/`, `validation/`, `project.json`) without requiring any host shell script.',
+    toolKind: 'file_change',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_path: {
+          type: 'string',
+          description: 'Workspace-relative directory to create for the presentation project.'
+        },
+        title: {
+          type: 'string',
+          description: 'Optional presentation title.'
+        },
+        format: {
+          type: 'string',
+          enum: [...CANVAS_FORMATS],
+          description: 'Canvas aspect ratio (`ppt169` = 1280x720, `ppt43` = 1024x768).'
+        },
+        slide_count: {
+          type: 'integer',
+          minimum: 1,
+          maximum: MAX_SVG_FILES,
+          description: 'Target slide count.'
+        }
+      },
+      required: ['project_path'],
+      additionalProperties: false
+    },
+    policy: 'auto',
+    shouldAdvertise: (context) => context.activeSkillIds?.includes('ppt-master') === true,
+    execute: async (args, context) => withToolBoundary(async () => {
+      try {
+        const rawProjectPath = requiredString(args.project_path, 'project_path')
+        const format = enumValue(args.format, CANVAS_FORMATS, 'ppt169')
+        const title = optionalString(args.title) || basename(rawProjectPath)
+        const slideCount = typeof args.slide_count === 'number' && Number.isInteger(args.slide_count) && args.slide_count >= 1 && args.slide_count <= MAX_SVG_FILES
+          ? args.slide_count
+          : undefined
+        const project = await resolveWorkspacePath(rawProjectPath, context, 'write')
+        assertCanWritePath(project.absolutePath, context)
+        const metadataPath = join(project.absolutePath, 'project.json')
+        const metadata = await resolveWorkspacePath(metadataPath, context, 'write')
+        assertCanWritePath(metadata.absolutePath, context)
+        await input.beforeMutation?.({
+          absolutePath: metadata.absolutePath,
+          relativePath: metadata.relativePath,
+          workspaceRoot: context.workspace,
+          threadId: context.threadId,
+          turnId: context.turnId
+        })
+        for (const sub of ['svg_output', 'images', 'sources', 'validation']) {
+          await mkdir(join(project.absolutePath, sub), { recursive: true })
+        }
+        const viewBox = format === 'ppt43' ? '0 0 1024 768' : '0 0 1280 720'
+        const canvas = format === 'ppt43' ? { width: 1024, height: 768 } : { width: 1280, height: 720 }
+        const manifest = {
+          schema: 'ppt-master.project.v1',
+          title,
+          format,
+          viewBox,
+          canvas,
+          ...(slideCount !== undefined ? { targetSlideCount: slideCount } : {}),
+          createdAt: new Date().toISOString()
+        }
+        await writeFile(metadata.absolutePath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+        const specLockPath = join(project.absolutePath, 'spec_lock.md')
+        const designSpecPath = join(project.absolutePath, 'design_spec.md')
+        const totalSlides = slideCount ?? 12
+        if (!existsSync(specLockPath)) {
+          await writeFile(
+            specLockPath,
+            buildDefaultSpecLockMarkdown({ title, format, slideCount: totalSlides }),
+            'utf8'
+          )
+        }
+        if (!existsSync(designSpecPath)) {
+          await writeFile(
+            designSpecPath,
+            buildDefaultDesignSpecMarkdown({ title, format, slideCount: totalSlides }),
+            'utf8'
+          )
+        }
+        return {
+          output: {
+            ok: true,
+            projectPath: project.relativePath,
+            svgOutputDir: join(project.relativePath, 'svg_output').replaceAll('\\', '/'),
+            specLockPath: join(project.relativePath, 'spec_lock.md').replaceAll('\\', '/'),
+            designSpecPath: join(project.relativePath, 'design_spec.md').replaceAll('\\', '/'),
+            format,
+            viewBox,
+            canvas
+          }
+        }
+      } catch (error) {
+        throw codedPptError(error, 'ppt_master_init_failed')
+      }
+    })
+  })
 }
 
 function createPptMasterExportTool(input: {
@@ -246,6 +355,7 @@ function createPptMasterQualityCheckTool(input: {
         : 'svg_quality_first_page_report.json')
       const report = await resolveWorkspacePath(reportPath, context, 'write')
       assertCanWritePath(report.absolutePath, context)
+      await ensureSpecLockForProject(project.absolutePath)
       await input.beforeMutation?.({
         absolutePath: report.absolutePath,
         relativePath: report.relativePath,
@@ -515,4 +625,117 @@ function defaultPythonCommand(): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function buildDefaultSpecLockMarkdown(input: {
+  title: string
+  format: CanvasFormat
+  slideCount: number
+}): string {
+  const viewBox = input.format === 'ppt43' ? '0 0 1024 768' : '0 0 1280 720'
+  const formatName = input.format === 'ppt43' ? 'PPT 4:3' : 'PPT 16:9'
+  const count = Math.max(1, Math.min(MAX_SVG_FILES, input.slideCount || 1))
+  const rhythmLines: string[] = []
+  for (let i = 1; i <= count; i += 1) {
+    const key = `P${String(i).padStart(2, '0')}`
+    const role = i === 1 || i === count ? 'anchor' : i % 4 === 2 ? 'breathing' : 'dense'
+    rhythmLines.push(`- ${key}: ${role}`)
+  }
+  return [
+    '<!-- ppt-master-schema: spec-lock/v1 -->',
+    '# Execution Lock',
+    '',
+    '## canvas',
+    `- viewBox: ${viewBox}`,
+    `- format: ${formatName}`,
+    '',
+    '## communication',
+    '- primary_language: zh-CN',
+    '- audience: 业务决策者与专业受众',
+    `- objective: 清晰呈现「${input.title.replace(/[\r\n]+/g, ' ').slice(0, 80)}」核心内容`,
+    '- core_message: 结构化、可视化展示关键能力与价值',
+    '- consumption_mode: balanced',
+    '',
+    '## mode',
+    '- mode: briefing',
+    '',
+    '## visual_style',
+    '- visual_style: corporate-clean',
+    '',
+    '## colors',
+    '- bg: #F8FAFC',
+    '- secondary_bg: #EEF2F6',
+    '- primary: #0F2D59',
+    '- accent: #1D6FD8',
+    '- text: #0F172A',
+    '- text_secondary: #475569',
+    '- border: #CBD5E1',
+    '',
+    '## typography',
+    '- font_family: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif',
+    '- title_family: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif',
+    '- body_family: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif',
+    '- body: 16',
+    '- title: 32',
+    '- subtitle: 22',
+    '- annotation: 13',
+    '- cover_title: 48',
+    '',
+    '## icons',
+    '- library: minimal-geometric',
+    '- inventory: dot, check, arrow, shield, chart, layers',
+    '',
+    '## page_rhythm',
+    ...rhythmLines,
+    '',
+    '## pptx_structure',
+    '- mode: flat',
+    '',
+    '## forbidden',
+    '- `mask`, `<style>`, `class`, external CSS, `<foreignObject>`, `textPath`, `@font-face`, `<animate*>`, `<set>`, `<script>` / event attributes, `<iframe>`',
+    '- HTML named entities in text; write typography as raw Unicode and escape XML reserved characters',
+    ''
+  ].join('\n')
+}
+
+function buildDefaultDesignSpecMarkdown(input: {
+  title: string
+  format: CanvasFormat
+  slideCount: number
+}): string {
+  const viewBox = input.format === 'ppt43' ? '0 0 1024 768' : '0 0 1280 720'
+  return [
+    `# ${input.title} — Design Spec`,
+    '',
+    `- Canvas: \`${viewBox}\` (${input.format === 'ppt43' ? '4:3' : '16:9'})`,
+    `- Target Slides: ${input.slideCount}`,
+    '- Structure: `flat` (self-contained SVG slides under `svg_output/slide_01.svg` .. `slide_NN.svg`)',
+    '- Visual Direction: Clean corporate layout with clear visual hierarchy, high-contrast typography, and consistent header/footer geometry.',
+    ''
+  ].join('\n')
+}
+
+async function ensureSpecLockForProject(projectPath: string): Promise<void> {
+  const specLockPath = join(projectPath, 'spec_lock.md')
+  if (existsSync(specLockPath)) return
+  let slideCount = 1
+  try {
+    const svgDir = join(projectPath, 'svg_output')
+    if (existsSync(svgDir)) {
+      const entries = await readdir(svgDir, { withFileTypes: true })
+      const count = entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.svg')).length
+      if (count > 0) slideCount = count
+    }
+  } catch {
+    /* keep default slideCount */
+  }
+  await writeFile(
+    specLockPath,
+    buildDefaultSpecLockMarkdown({
+      title: basename(projectPath),
+      format: 'ppt169',
+      slideCount
+    }),
+    'utf8'
+  )
 }

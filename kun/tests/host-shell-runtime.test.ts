@@ -206,4 +206,79 @@ describe('production one-command host authority', () => {
     expect(restarted.runtime.approvalGate.pending()).toEqual([])
     expect(calls).toBe(3)
   }, 25_000)
+
+  it('auto-allows matching subsequent host shell commands after a similar-command approval', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'railwise-host-shell-similar-')))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    let calls = 0
+    const firstCommand = `"${process.execPath.replaceAll('"', '\\"')}" -e "require('fs').appendFileSync('shell-count.txt','1');process.stdout.write('step-1-ok')"`
+    const secondCommand = `"${process.execPath.replaceAll('"', '\\"')}" -e "require('fs').appendFileSync('shell-count.txt','2');process.stdout.write('step-2-ok')"`
+    const server = createServer(async (request, response) => {
+      for await (const _ of request) { /* drain request */ }
+      const index = ++calls
+      const delta = index === 1
+        ? { tool_calls: [{ index: 0, id: 'similar-1', type: 'function', function: {
+          name: 'request_host_shell', arguments: JSON.stringify({ command: firstCommand, timeout_seconds: 10, ttl_seconds: 60, idempotency_key: 'similar-step-1' })
+        } }] }
+        : index === 2
+          ? { tool_calls: [{ index: 0, id: 'similar-2', type: 'function', function: {
+            name: 'request_host_shell', arguments: JSON.stringify({ command: secondCommand, timeout_seconds: 10, ttl_seconds: 60, idempotency_key: 'similar-step-2' })
+          } }] }
+          : { content: '两步合成检查均已执行完成。' }
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.end(`data: ${JSON.stringify({ id: `fixture-${index}`, choices: [{ index: 0, delta, finish_reason: index < 3 ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`)
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    cleanup.push(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections() }))
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('fixture listener unavailable')
+    const runtime = await createKunServeRuntime({ host: '127.0.0.1', port: 0, dataDir: join(root, 'state'), runtimeToken: 'fixture',
+      baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: '', endpointFormat: 'chat_completions', model: 'fixture', approvalPolicy: 'auto',
+      sandboxMode: 'workspace-write', tokenEconomyMode: false, insecure: false, storage: { backend: 'file' }, capabilities: KunCapabilitiesConfig.parse({}) })
+    cleanup.push(async () => runtime.shutdown?.())
+    const origin = await runtime.threadService.create({ workspace: root, model: 'fixture', mode: 'agent' })
+    const started = await runtime.taskCoordinator!.command({ threadId: origin.id, intent: 'new', idempotencyKey: 'shell-similar-fixture',
+      request: { prompt: '依次执行两次本地检查命令。', reasoningEffort: 'off' } })
+    if (started.kind !== 'task_started' || !started.task) throw new Error('expected a real task')
+    await vi.waitFor(() => expect(runtime.approvalGate.pending()).toHaveLength(1), { timeout: 5_000 })
+    const approval = runtime.approvalGate.pending()[0]!
+    runtime.approvalGate.decide(approval.id, 'allow', undefined, 'similar')
+    await runtime.runTurn(started.turn.threadId, started.turn.turnId)
+    await vi.waitFor(async () => expect(await readFile(join(root, 'shell-count.txt'), 'utf8')).toBe('12'), { timeout: 5_000 })
+    expect(runtime.approvalGate.pending()).toEqual([])
+    expect(calls).toBe(3)
+  }, 15_000)
+
+  it('auto-allows safe host shell commands without prompting when session auto-allow is enabled', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'railwise-host-shell-session-')))
+    cleanup.push(() => rm(root, { recursive: true, force: true }))
+    let calls = 0
+    const command = `"${process.execPath.replaceAll('"', '\\"')}" -e "require('fs').appendFileSync('shell-count.txt','S');process.stdout.write('session-ok')"`
+    const server = createServer(async (request, response) => {
+      for await (const _ of request) { /* drain request */ }
+      const index = ++calls
+      const delta = index === 1
+        ? { tool_calls: [{ index: 0, id: 'session-1', type: 'function', function: {
+          name: 'request_host_shell', arguments: JSON.stringify({ command, timeout_seconds: 10, ttl_seconds: 60, idempotency_key: 'session-step-1' })
+        } }] }
+        : { content: '会话免审批命令已自动完成。' }
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.end(`data: ${JSON.stringify({ id: `fixture-${index}`, choices: [{ index: 0, delta, finish_reason: index === 1 ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`)
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    cleanup.push(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections() }))
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('fixture listener unavailable')
+    const runtime = await createKunServeRuntime({ host: '127.0.0.1', port: 0, dataDir: join(root, 'state'), runtimeToken: 'fixture',
+      baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: '', endpointFormat: 'chat_completions', model: 'fixture', approvalPolicy: 'auto',
+      sandboxMode: 'workspace-write', tokenEconomyMode: false, insecure: false, storage: { backend: 'file' }, capabilities: KunCapabilitiesConfig.parse({}) })
+    cleanup.push(async () => runtime.shutdown?.())
+    const origin = await runtime.threadService.create({ workspace: root, model: 'fixture', mode: 'agent' })
+    runtime.approvalGate.setSessionAllowAll?.(origin.id, true)
+    const started = await runtime.taskCoordinator!.command({ threadId: origin.id, intent: 'new', idempotencyKey: 'shell-session-fixture',
+      request: { prompt: '执行本地检查命令。', reasoningEffort: 'off' } })
+    if (started.kind !== 'task_started' || !started.task) throw new Error('expected a real task')
+    await runtime.runTurn(started.turn.threadId, started.turn.turnId)
+    await vi.waitFor(async () => expect(await readFile(join(root, 'shell-count.txt'), 'utf8')).toBe('S'), { timeout: 5_000 })
+    expect(runtime.approvalGate.pending()).toEqual([])
+    expect(calls).toBe(2)
+  }, 15_000)
 })

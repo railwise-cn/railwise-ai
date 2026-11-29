@@ -189,4 +189,36 @@ describe('automatic Skill relevance before instruction injection', () => {
     expect(result.activeSkillIds).toContain('control-network-review')
     expect(result.activeSkillIds.some(id => /dingtalk|feishu|lark/.test(id))).toBe(false)
   })
+
+  it('auto-activates ppt-master for colloquial Chinese PPT prompts and parses folded YAML descriptions', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'skill-ppt-match-')); roots.push(root)
+    const dir = join(root, 'ppt-master')
+    await mkdir(dir)
+    await writeFile(join(dir, 'SKILL.md'), [
+      '---',
+      'name: ppt-master',
+      'description: >',
+      '  AI-driven presentation workflow for generating editable PPTX decks and slides.',
+      '  Use when the user asks to create a PPT or presentation.',
+      '---',
+      '',
+      '# PPT Master Skill',
+      ''
+    ].join('\n'))
+    const runtime = await SkillRuntime.create({ enabled: true, roots: [root], legacySkillMd: true })
+    const chinesePrompt = runtime.resolveTurn({
+      prompt: '我做 PPT 介绍一下宁波睿威工程技术有限公司，相关信息去官网上查，大概 20 页左右',
+      workspace: root
+    })
+    expect(chinesePrompt.activeSkillIds).toContain('ppt-master')
+    expect(chinesePrompt.instructions.join('\n')).toContain('AI-driven presentation workflow')
+    expect(runtime.resolveTurn({
+      prompt: '帮我制作一份 15 页演示文稿介绍轨道监测',
+      workspace: root
+    }).activeSkillIds).toContain('ppt-master')
+    expect(runtime.resolveTurn({
+      prompt: SVG_REQUEST,
+      workspace: root
+    }).activeSkillIds).not.toContain('ppt-master')
+  })
 })

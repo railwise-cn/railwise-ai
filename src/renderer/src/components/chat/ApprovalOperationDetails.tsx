@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { TechnicalDetails } from '../ui/TechnicalDetails'
 import { redactRuntimeText } from './conversation-visibility'
+import { formatWorkspacePathForDisplay } from '../../lib/workspace-label'
 import { useTranslation } from 'react-i18next'
 import { BrowserApprovalDetails, browserApprovalFields } from './BrowserApprovalDetails'
 import { taskReasonKey } from '../../agent/ag-ui-activity'
@@ -52,7 +53,7 @@ export function ApprovalOperationDetails({ summary, toolName, presentation }: {
     </> : <p>{t(taskReasonKey(reason))}</p>}
     {folder ? <dl className="mt-2 flex flex-wrap gap-x-2 text-ds-muted">
       <dt>{t('approvalOperationWorkspace')}</dt>
-      <dd className="min-w-0 break-all">{redactRuntimeText(folder)}</dd>
+      <dd className="min-w-0 break-all">{formatWorkspacePathForDisplay(redactRuntimeText(folder))}</dd>
     </dl> : null}
     <TechnicalDetails detail={redactRuntimeText(summary)} label={t('approvalScopeDetails')} />
   </div>

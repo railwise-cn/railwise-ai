@@ -20,13 +20,21 @@ export type SpreadsheetPreview = {
 
 export type OpenSpreadsheetResult =
   | { kind: 'workbook'; content: string; sha256: string }
-  | { kind: 'xlsx'; preview: SpreadsheetPreview }
+  | { kind: 'xlsx'; preview: SpreadsheetPreview; sha256?: string }
+  | { kind: 'csv'; preview: SpreadsheetPreview; sha256?: string }
   | { kind: 'error'; message: string }
 
 export type SaveWorkbookRequest = {
   workspaceRoot: string
   path: string
   content: string
+  expectedSha256: string | null
+}
+
+export type SaveSpreadsheetFileRequest = {
+  workspaceRoot: string
+  path: string
+  sheets: SpreadsheetPreview['sheets']
   expectedSha256: string | null
 }
 

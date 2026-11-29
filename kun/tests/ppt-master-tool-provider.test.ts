@@ -55,7 +55,7 @@ describe('PPT Master export tool provider', () => {
     expect(await host.listTools(baseContext)).toEqual([])
     const context = { ...baseContext, activeSkillIds: ['ppt-master'] }
     expect((await host.listTools(context)).map((tool) => tool.name)).toEqual([
-      'ppt_master_export', 'ppt_master_quality_check'
+      'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check'
     ])
 
     const result = await host.execute({

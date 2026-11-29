@@ -4,6 +4,8 @@ import { SurveyCollaborationPanel } from './SurveyCollaborationPanel'
 import { engineeringImportKind, type EngineeringImportKind } from './engineering-import'
 import { SURVEY_FILE_ACCEPT } from './survey-file-selection'
 import { openGeneratedWorkspaceFile, saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
+import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
+import { MonitoringFieldMappingBar } from './MonitoringFieldMappingBar'
 import { SurveyQualityAssessmentWorkspace } from './SurveyQualityAssessmentWorkspace'
 import { SurveyQualityScoringWorkspace } from './SurveyQualityScoringWorkspace'
 import { SurveyQualitySamplingWorkspace } from './SurveyQualitySamplingWorkspace'
@@ -24,6 +26,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   Database,
+  ExternalLink,
   FileCheck2,
   FileSearch,
   FileOutput,
@@ -31,6 +34,7 @@ import {
   Info,
   LineChart,
   Loader2,
+  PanelRightOpen,
   Plus,
   Save,
   ShieldCheck,
@@ -63,7 +67,9 @@ import {
   activeEngineeringProjectId,
   chooseEngineeringProjectId,
   consumeRequestedEngineeringProject,
-  setActiveEngineeringProject
+  ENGINEERING_PROJECT_TEMPLATES,
+  setActiveEngineeringProject,
+  type EngineeringProjectTemplatePreset
 } from './engineering-project-navigation'
 
 type Project = {
@@ -77,6 +83,7 @@ type Project = {
   thresholds: Record<string, number>
   reportPeriod: { start?: string; end?: string }
   workspace: string
+  archived?: boolean
   revision: number
   updatedAt: string
 }
@@ -439,9 +446,13 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   const [discardedPreviewRunId, setDiscardedPreviewRunId] = useState<string | null>(null)
   const [comparisonPreviewBinding, setComparisonPreviewBinding] = useState<{ runId: string; scope: string } | null>(null)
   const [chart, setChart] = useState<Chart | null>(null)
+  const [inlineChartSvg, setInlineChartSvg] = useState<string | null>(null)
+  const [resultFilter, setResultFilter] = useState<'all' | 'warn-alarm' | 'anomaly'>('all')
+  const [dropActive, setDropActive] = useState(false)
+  const [advancedQaOpen, setAdvancedQaOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
-  const [aiOpen, setAiOpen] = useState(false)
+  const [aiOpen, setAiOpen] = useState(true)
   const aiTriggerRef = useRef<HTMLButtonElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const importingRef = useRef(false)
@@ -457,7 +468,6 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
       setNotice({ tone: 'warning', message: t('engineeringEvidenceUnavailable') })
       return
     }
-    setAiOpen(false)
     setEvidenceNavigation({ ...target })
     if (target.kind === 'survey') setTab(target.section === 'result' ? 'precision' : 'source')
     else if (target.kind === 'dataset') { setSelectedDatasetId(target.datasetId); setTab(target.findingId ? 'quality' : 'data', 'monitoring') }
@@ -617,7 +627,9 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     try {
       const result = await runtimeRequest<{ projects: Project[] }>('/v1/engineering/projects')
       if (token !== projectsRequest.current) return
-      const workspaceProjects = result.projects.filter((project) => project.workspace === workspaceRoot)
+      const workspaceProjects = result.projects.filter(
+        (project) => project.workspace === workspaceRoot && project.archived !== true
+      )
       setProjects(workspaceProjects)
       setSelectedProjectId((current) => chooseEngineeringProjectId(current, workspaceProjects, activeEngineeringProjectId()))
     } catch (error) {
@@ -755,17 +767,30 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     if (!preserveDraft) setNotice({ tone: 'info', message: t('engineeringNoticeRefreshed') })
   }
 
-  const createProject = useCallback(async (): Promise<void> => {
+  const createProject = useCallback(async (preset?: EngineeringProjectTemplatePreset | null): Promise<void> => {
     if (!runtimeReady || busy || creatingProject.current) return
     creatingProject.current = true
     const operationScope = requestScope.current
     setBusy(true)
     try {
+      const effectiveTaskType = preset?.taskType ?? 'deformation'
+      const effectiveMonitoringType = preset?.monitoringType ?? 'settlement'
+      const effectiveUnit = preset?.unit ?? 'mm'
+      const thresholds: Record<string, number> = {}
+      if (preset?.warningThreshold !== undefined) thresholds.warning = preset.warningThreshold
+      else if (!preset) thresholds.warning = 10
+      if (preset?.alarmThreshold !== undefined) thresholds.alarm = preset.alarmThreshold
+      else if (!preset) thresholds.alarm = 20
       const result = await runtimeRequest<{ project: Project }>('/v1/engineering/projects', 'POST', {
-        // Keep the legacy monitoringType field for Runtime compatibility while
-        // starting with a neutral engineering task template.
-        name: t('engineeringDefaultJobName'), taskType: 'control-network', monitoringType: 'control-network', unit: 'm', signConvention: 'positive', workspace: workspaceRoot,
-        expectedRevision: 0, idempotencyKey: `engineering-project-${Date.now()}`
+        name: preset?.name ?? t('engineeringDefaultJobName'),
+        taskType: effectiveTaskType,
+        monitoringType: effectiveMonitoringType,
+        unit: effectiveUnit,
+        signConvention: 'positive',
+        ...(Object.keys(thresholds).length ? { thresholds } : {}),
+        workspace: workspaceRoot,
+        expectedRevision: 0,
+        idempotencyKey: `engineering-project-${Date.now()}`
       })
       if (operationScope !== requestScope.current) return
       if (result.project.workspace !== workspaceRoot) return
@@ -779,9 +804,14 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
       setProjectDraft(projectToDraft(result.project))
       setPreview(null)
       setChart(null)
+      setInlineChartSvg(null)
       const createdScope = JSON.stringify([workspaceRoot, result.project.id])
-      setTabsByScope((current) => ({ ...current, [createdScope]: 'source' }))
-      writeBrowserStorageItem(`workwise.survey.stage.v1:${createdScope}`, 'source')
+      const initialTab: TabId = 'dashboard'
+      const initialSourceMode: 'monitoring' | 'survey' = result.project.taskType === 'deformation' ? 'monitoring' : 'survey'
+      setSourceModes((current) => ({ ...current, [createdScope]: initialSourceMode }))
+      writeBrowserStorageItem(`workwise.survey.source-kind.v1:${createdScope}`, initialSourceMode)
+      setTabsByScope((current) => ({ ...current, [createdScope]: initialTab }))
+      writeBrowserStorageItem(`workwise.survey.stage.v1:${createdScope}`, initialTab)
       setAiOpen(true)
       window.dispatchEvent(new CustomEvent('workwise:engineering-projects-changed'))
       setNotice({ tone: 'success', message: t('engineeringNoticeJobCreated') })
@@ -794,7 +824,10 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   useEffect(() => {
     // Creation is an event, not persistent state replayed when the selected
     // project, language or Runtime readiness changes.
-    const requestCreateProject = (): void => { void createProject() }
+    const requestCreateProject = (event: Event): void => {
+      const detail = (event as CustomEvent<EngineeringProjectTemplatePreset | null>).detail
+      void createProject(detail ?? null)
+    }
     window.addEventListener('workwise:engineering-create-project', requestCreateProject)
     return () => window.removeEventListener('workwise:engineering-create-project', requestCreateProject)
   }, [createProject])
@@ -914,7 +947,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     let importedMonitoring = 0
     try {
       for (const file of files) {
-        const kind = await engineeringImportKind(file, importKind)
+        const kind = await engineeringImportKind(file, importKind, overview.project.taskType)
         if (operationScope !== requestScope.current) return
         if (kind === 'monitoring') { if (await importDataset(file)) importedMonitoring++ }
         else surveyFiles.push(file)
@@ -941,7 +974,6 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
         setTab('source')
       }
       if (importedMonitoring) recordEngineeringUsage('firstImportMs', performance.now() - importStarted)
-      setAiOpen(false)
     } catch (error) {
       if (operationScope === requestScope.current) setNotice({ tone: 'error', message: engineeringUserError(error, locale) })
     } finally { importingRef.current = false }
@@ -954,6 +986,45 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
       : await saveGeneratedWorkspaceFileAs({ workspaceRoot, sourcePath: output.path, suggestedName: output.path.split(/[\\/]/).pop(), mimeType: output.mediaType })
     if (operationScope !== requestScope.current || (!result.ok && 'canceled' in result && result.canceled)) return
     setNotice({ tone: result.ok ? 'success' : 'error', message: result.ok ? t(open ? 'engineeringOutputOpened' : 'engineeringOutputSaved') : result.message ?? t('engineeringFileActionFailed') })
+  }
+
+  const acceptWarningsAndRunAnalysis = async (): Promise<void> => {
+    if (!runtimeReady || busy || !overview || !activeDataset || blockingFindings.length > 0) return
+    const operationScope = requestScope.current
+    let dataset = activeDataset
+    recordEngineeringUsage('primaryActions')
+    setBusy(true)
+    try {
+      for (const finding of warningFindings) {
+        const accepted = await runtimeRequest<{ dataset: Dataset }>(`/v1/engineering/datasets/${dataset.id}/findings/${finding.id}/accept`, 'POST', {
+          expectedRevision: dataset.revision,
+          idempotencyKey: `engineering-accept-${dataset.id}-${finding.id}-${dataset.revision}`
+        })
+        if (operationScope !== requestScope.current) return
+        dataset = accepted.dataset
+        replaceDataset(dataset)
+      }
+      const result = await runtimeRequest<{ analysis: Analysis }>('/v1/engineering/analyses', 'POST', {
+        projectId: overview.project.id,
+        datasetId: dataset.id,
+        expectedRevision: dataset.revision,
+        idempotencyKey: `engineering-analysis-${ENGINEERING_ANALYSIS_ALGORITHM_VERSION}-${dataset.id}-${dataset.revision}`
+      })
+      if (operationScope !== requestScope.current) return
+      recordEngineeringUsage('resultsReached')
+      setSelectedAnalysisId(result.analysis.id)
+      await loadOverview(overview.project.id)
+      if (operationScope !== requestScope.current) return
+      setTab('analysis')
+      setNotice({ tone: 'success', message: t('engineeringNoticeAnalysisComplete', { count: result.analysis.results.length }) })
+    } catch (error) {
+      if (operationScope === requestScope.current) {
+        recordEngineeringJourneyFailure()
+        setNotice({ tone: 'error', message: engineeringUserError(error, locale) })
+      }
+    } finally {
+      if (operationScope === requestScope.current) setBusy(false)
+    }
   }
 
   const runAnalysis = async (): Promise<void> => {
@@ -1013,6 +1084,12 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
       if (result.segmentComparisons?.length) throw new Error(t('surveyPeriodExportMismatch'))
       setPreview(result)
       setChart(result.charts[0] ?? chart)
+      const primaryDeliverable =
+        result.files.find((item) => !isInternalDeliveryOutput(item) && /\.(?:docx|pdf|xlsx|pptx|svg)$/i.test(item.path)) ??
+        result.files.find((item) => !isInternalDeliveryOutput(item))
+      if (primaryDeliverable) {
+        previewWorkspaceFile({ workspaceRoot, path: primaryDeliverable.path })
+      }
       await loadOverview(overview.project.id)
       if (operationScope !== requestScope.current) return
       setTab('deliverables')
@@ -1102,6 +1179,121 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   }
 
   const finalizationBlocked = previewComparisons.length ? !comparisonPreviewCurrent : !hasDeliveryInputs || !hasDeliveryAnalysis || blockingFindings.length > 0 || warningFindings.length > 0
+  const isProjectDraftDirty = useMemo(() => {
+    if (!overview || !projectDraft) return false
+    const clean = projectToDraft(overview.project)
+    return (
+      projectDraft.name !== clean.name ||
+      projectDraft.taskType !== clean.taskType ||
+      projectDraft.monitoringType !== clean.monitoringType ||
+      projectDraft.unit !== clean.unit ||
+      projectDraft.signConvention !== clean.signConvention ||
+      projectDraft.thresholdsText !== clean.thresholdsText ||
+      projectDraft.reportPeriod.start !== clean.reportPeriod.start ||
+      projectDraft.reportPeriod.end !== clean.reportPeriod.end
+    )
+  }, [overview, projectDraft])
+
+  const alignProjectUnitAndRevalidate = async (targetUnit: string): Promise<void> => {
+    if (!runtimeReady || busy || !overview) return
+    const operationScope = requestScope.current
+    setBusy(true)
+    try {
+      const updated = await runtimeRequest<{ project: Project }>(`/v1/engineering/projects/${overview.project.id}`, 'PATCH', {
+        name: overview.project.name,
+        ...(overview.project.taskType ? { taskType: overview.project.taskType } : {}),
+        monitoringType: overview.project.monitoringType,
+        unit: targetUnit,
+        signConvention: overview.project.signConvention,
+        thresholds: overview.project.thresholds,
+        reportPeriod: overview.project.reportPeriod,
+        expectedRevision: overview.project.revision,
+        idempotencyKey: `engineering-align-unit-${overview.project.id}-${overview.project.revision}-${targetUnit}`
+      })
+      if (operationScope !== requestScope.current) return
+      overviewRequest.current++
+      projectsRequest.current++
+      setOverview((current) => (current?.project.id === updated.project.id ? { ...current, project: updated.project } : current))
+      setProjects((current) => current.map((item) => (item.id === updated.project.id ? updated.project : item)))
+      setProjectDraft(projectToDraft(updated.project))
+      window.dispatchEvent(new CustomEvent('workwise:engineering-projects-changed'))
+      if (activeDataset) {
+        const checked = await runtimeRequest<{ dataset: Dataset }>(`/v1/engineering/datasets/${activeDataset.id}/validate`, 'POST', {
+          expectedRevision: activeDataset.revision,
+          idempotencyKey: `engineering-validate-align-${activeDataset.id}-${activeDataset.revision}-${Date.now()}`
+        })
+        if (operationScope !== requestScope.current) return
+        replaceDataset(checked.dataset)
+      }
+      setNotice({
+        tone: 'success',
+        message: locale.startsWith('zh') ? `已将项目计量单位同步为 ${targetUnit} 并完成重新校核。` : `Aligned project unit to ${targetUnit} and revalidated.`
+      })
+    } catch (error) {
+      if (operationScope === requestScope.current) setNotice({ tone: 'error', message: engineeringUserError(error, locale) })
+    } finally {
+      if (operationScope === requestScope.current) setBusy(false)
+    }
+  }
+
+  const previewAndFinalizeDeliverables = async (): Promise<void> => {
+    if (!runtimeReady || busy || !overview || !hasDeliveryInputs) return
+    const operationScope = requestScope.current
+    setDiscardedPreviewRunId(displayedPreview?.run.id ?? null)
+    setPreview(null)
+    setComparisonPreviewBinding(null)
+    setNotice(null)
+    setBusy(true)
+    try {
+      const previewResult = await runtimeRequest<ReportPreview>('/v1/engineering/reports/preview', 'POST', {
+        projectId: overview.project.id,
+        datasetId: activeDataset?.id,
+        analysisId: activeDataset ? activeAnalysis?.id : undefined,
+        adjustmentIds: surveyAdjustmentIds,
+        deformationIds: surveyDeformationIds,
+        segmentComparisonIds: [],
+        citations,
+        expectedRevision: activeDataset?.revision ?? overview.project.revision,
+        idempotencyKey: `engineering-preview-finalize-${overview.project.id}-${Date.now()}`
+      })
+      if (operationScope !== requestScope.current) return
+      setPreview(previewResult)
+      setChart(previewResult.charts[0] ?? chart)
+      const primaryDeliverable =
+        previewResult.files.find((item) => !isInternalDeliveryOutput(item) && /\.(?:docx|pdf|xlsx|pptx|svg)$/i.test(item.path)) ??
+        previewResult.files.find((item) => !isInternalDeliveryOutput(item))
+      if (primaryDeliverable) {
+        previewWorkspaceFile({ workspaceRoot, path: primaryDeliverable.path })
+      }
+      if (!finalizationBlocked) {
+        await runtimeRequest<{ manifest: Manifest }>('/v1/engineering/deliverables/finalize', 'POST', {
+          projectId: overview.project.id,
+          datasetId: activeDataset?.id,
+          analysisId: activeDataset ? activeAnalysis?.id : undefined,
+          adjustmentIds: surveyAdjustmentIds,
+          deformationIds: surveyDeformationIds,
+          segmentComparisonIds: [],
+          citations: previewResult.citations ?? citations,
+          acknowledgeWarnings: false,
+          expectedRevision: activeDataset?.revision ?? overview.project.revision,
+          idempotencyKey: `engineering-finalize-auto-${overview.project.id}-${Date.now()}`
+        })
+        if (operationScope !== requestScope.current) return
+        setPreview(null)
+      }
+      await loadOverview(overview.project.id)
+      if (operationScope !== requestScope.current) return
+      setTab('deliverables')
+      setNotice({
+        tone: 'success',
+        message: !finalizationBlocked ? t('engineeringNoticeManifestCreated') : t('engineeringNoticePreviewCreated')
+      })
+    } catch (error) {
+      if (operationScope === requestScope.current) setNotice({ tone: 'error', message: engineeringUserError(error, locale) })
+    } finally {
+      if (operationScope === requestScope.current) setBusy(false)
+    }
+  }
   const askAboutDelivery = (label: string, evidence: EngineeringEvidenceReference): void => {
     if (!overview) return
     prepareEngineeringQuestion(overview.project.workspace, overview.project.id,
@@ -1113,11 +1305,51 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   const manifestOutputs = displayedPreview?.files ?? latestManifest?.outputs ?? []
   const professionalOutputs = manifestOutputs.filter((output) => !isInternalDeliveryOutput(output))
   const internalOutputs = manifestOutputs.filter(isInternalDeliveryOutput)
+  const chartPath = useMemo(() => {
+    if (chart?.relativePath) return chart.relativePath
+    const svgOutput = professionalOutputs.find((item) => /\.svg$/i.test(item.path))
+    return svgOutput?.path ?? null
+  }, [chart?.relativePath, professionalOutputs])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!chartPath || typeof window === 'undefined' || typeof window.workwise?.readWorkspaceFile !== 'function') {
+      setInlineChartSvg(null)
+      return
+    }
+    void window.workwise
+      .readWorkspaceFile({ workspaceRoot, path: chartPath })
+      .then((fileData) => {
+        if (cancelled) return
+        if (fileData?.ok && fileData.content.includes('<svg')) {
+          setInlineChartSvg(fileData.content)
+        } else {
+          setInlineChartSvg(null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setInlineChartSvg(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [chartPath, workspaceRoot])
+
+  const filteredAnalysisResults = useMemo(() => {
+    const rows = activeAnalysis?.results ?? []
+    if (resultFilter === 'warn-alarm') {
+      return rows.filter((row) => ['warning', 'alarm', 'control'].includes(monitoringThresholdStatus(row)))
+    }
+    if (resultFilter === 'anomaly') {
+      return rows.filter((row) => row.anomaly)
+    }
+    return rows
+  }, [activeAnalysis?.results, resultFilter])
   const deliveryCitations = displayedPreview?.citations ?? latestManifest?.citations ?? citations
   const displayTab = ADVANCED_TABS.includes(tab) ? backgroundTab : tab
   const currentStage = stageForTab(displayTab)
   const primaryView = primaryViewForTab(displayTab)
-  const aiVisible = aiOpen || tab === 'ai-command'
+  const aiVisible = (aiOpen && overview !== null) || tab === 'ai-command'
   const closeAdvanced = (): void => { setAdvancedOpen(false); if (ADVANCED_TABS.includes(tab)) setTab(backgroundTab) }
   const closeAi = (): void => { setAiOpen(false); if (tab === 'ai-command') setTab('dashboard') }
   const detectedFormat = activeSurveyNetwork?.sourceFile?.detection?.format
@@ -1141,17 +1373,61 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   const renderDeliveryOutput = (output: Output): ReactElement => {
     const outputName = output.path.split(/[\\/]/).pop() ?? output.path
     const outputFormat = outputName.includes('.') ? outputName.split('.').pop()?.toUpperCase() ?? '' : output.mediaType.split('/').pop()?.toUpperCase() ?? ''
-    return <div key={output.path + output.sha256} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 px-3 py-3"><div className="min-w-0"><p className="break-all text-[13px] font-medium text-ds-ink">{outputName}</p><p className="mt-1 text-[11px] text-ds-muted">{outputFormat} · {formatBytes(output.sizeBytes, locale)}</p><div className="mt-2 flex gap-3"><button type="button" disabled={!runtimeReady} onClick={() => void exportOutput(output, true)} className="min-h-11 text-[12px] text-accent disabled:opacity-50">{t('engineeringPreviewFile')}</button><button type="button" disabled={!runtimeReady} onClick={() => void exportOutput(output)} className="min-h-11 text-[12px] text-accent disabled:opacity-50">{t('engineeringExportFile', { format: outputFormat })}</button></div><button type="button" aria-label={t('surveyAskEvidence', { label: outputName })} onClick={() => askAboutDelivery(outputName, { section: 'deliverables', runId: displayedPreview?.run.id ?? latestManifest?.runId, manifestId: displayedPreview ? undefined : latestManifest?.id, outputPath: output.path, outputSha256: output.sha256 })} className="mt-1 text-[11px] text-accent">{t('surveyAskAgent')}</button></div></div>
+    const isZh = locale.startsWith('zh')
+    return (
+      <div key={output.path + output.sha256} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 px-3 py-3">
+        <div className="min-w-0">
+          <p className="break-all text-[13px] font-medium text-ds-ink">{outputName}</p>
+          <p className="mt-1 text-[11px] text-ds-muted">{outputFormat} · {formatBytes(output.sizeBytes, locale)}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={!runtimeReady}
+              onClick={() => previewWorkspaceFile({ workspaceRoot, path: output.path })}
+              className="inline-flex min-h-9 items-center gap-1 text-[12px] font-medium text-accent hover:underline disabled:opacity-50"
+            >
+              <PanelRightOpen className="h-3.5 w-3.5" />
+              {t('engineeringPreviewFile')}
+            </button>
+            <button
+              type="button"
+              disabled={!runtimeReady}
+              onClick={() => void exportOutput(output)}
+              className="min-h-9 text-[12px] text-accent hover:underline disabled:opacity-50"
+            >
+              {t('engineeringExportFile', { format: outputFormat })}
+            </button>
+            <button
+              type="button"
+              disabled={!runtimeReady}
+              onClick={() => void exportOutput(output, true)}
+              className="inline-flex min-h-9 items-center gap-1 text-[11.5px] text-ds-muted hover:text-ds-ink disabled:opacity-50"
+            >
+              <ExternalLink className="h-3 w-3" />
+              {isZh ? '系统打开' : 'Open externally'}
+            </button>
+          </div>
+          <button
+            type="button"
+            aria-label={t('surveyAskEvidence', { label: outputName })}
+            onClick={() => askAboutDelivery(outputName, { section: 'deliverables', runId: displayedPreview?.run.id ?? latestManifest?.runId, manifestId: displayedPreview ? undefined : latestManifest?.id, outputPath: output.path, outputSha256: output.sha256 })}
+            className="mt-1 text-[11px] text-accent"
+          >
+            {t('surveyAskAgent')}
+          </button>
+        </div>
+      </div>
+    )
   }
 
   return <EngineeringEvidenceQuestions scope={overview ? { workspace: overview.project.workspace, projectId: overview.project.id, projectRevision: overview.project.revision, ready: runtimeReady, focus: () => { setAiOpen(true); window.requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.engineering-persistent-chat textarea')?.focus()) } } : null}><div ref={workspaceElement} className={`engineering-workspace ds-no-drag flex min-h-0 flex-1 flex-col bg-ds-main text-ds-ink ${tab === 'ai-command' ? 'engineering-agent-route' : 'engineering-classic-route'}`}>
-    <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted bg-ds-card px-3 py-2" data-testid="engineering-workspace-header">
-      {onToggleLeftSidebar ? <button type="button" onClick={onToggleLeftSidebar} title={t(leftSidebarCollapsed ? 'sidebarExpand' : 'sidebarCollapse')} aria-label={t(leftSidebarCollapsed ? 'sidebarExpand' : 'sidebarCollapse')} className="flex h-8 w-8 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover">{leftSidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}</button> : null}
+    <header className={`engineering-workspace-header ds-drag flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted bg-ds-card px-3 py-2 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`} data-testid="engineering-workspace-header">
+      {onToggleLeftSidebar ? <button type="button" onClick={onToggleLeftSidebar} title={t(leftSidebarCollapsed ? 'sidebarExpand' : 'sidebarCollapse')} aria-label={t(leftSidebarCollapsed ? 'sidebarExpand' : 'sidebarCollapse')} className="ds-no-drag flex h-8 w-8 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover">{leftSidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}</button> : null}
       <div className="mr-auto min-w-0">
         <h1 className="truncate text-[15px] font-semibold">{t('engineeringWorkbenchTitle')}</h1>
         <p className="truncate text-[10.5px] text-ds-muted">{t('engineeringWorkbenchSubtitle')}</p>
       </div>
-      <div className="engineering-header-task-controls flex min-w-0 items-center rounded-md border border-ds-border-muted bg-ds-subtle">
+      <div className={projects.length === 0 && overview === null ? 'sr-only' : 'engineering-header-task-controls ds-no-drag flex min-w-0 items-center rounded-md border border-ds-border-muted bg-ds-subtle'}>
         <label className="sr-only" htmlFor="engineering-project-select">{t('engineeringCurrentTask')}</label>
         <select id="engineering-project-select" value={selectedProjectId} disabled={!runtimeReady || busy} onChange={(event) => selectProject(event.target.value)} className="h-8 min-w-0 max-w-[220px] border-0 bg-transparent px-2 text-[12px] outline-none">
           <option value="">{t('engineeringNoProject')}</option>
@@ -1159,13 +1435,15 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
         </select>
         <button type="button" onClick={() => void createProject()} disabled={!runtimeReady || busy} title={t('engineeringNewProject')} aria-label={t('engineeringNewProject')} className="flex h-8 w-8 shrink-0 items-center justify-center border-l border-ds-border-muted text-ds-muted hover:bg-ds-hover disabled:opacity-50"><Plus className="h-4 w-4" /></button>
       </div>
-      <nav aria-label={t('engineeringViewLabel')} className="engineering-primary-nav flex items-center gap-0.5 rounded-lg border border-ds-border-muted bg-ds-subtle p-0.5">
-        {(['overview', 'process', 'results', 'delivery'] as PrimaryView[]).map((view) => {
-          const labelKey = `engineeringPrimary${view[0].toUpperCase()}${view.slice(1)}`
-          const active = primaryView === view
-          return <button key={view} type="button" aria-current={active ? 'step' : undefined} onClick={() => { recordEngineeringUsage('primaryActions'); if (['overview', 'process', 'results', 'delivery'].indexOf(view) < ['overview', 'process', 'results', 'delivery'].indexOf(primaryView)) recordEngineeringUsage('returnNavigation'); setTab(tabForPrimaryView(view, monitoringWorkflow, manifestOutputs.length > 0)) }} className={`min-h-8 rounded-md px-2.5 text-[12px] font-medium transition sm:px-3 ${active ? 'bg-ds-card text-ds-ink shadow-sm' : 'text-ds-muted hover:bg-ds-card/70 hover:text-ds-ink'}`}>{t(labelKey)}</button>
-        })}
-      </nav>
+      {overview !== null ? (
+        <nav aria-label={t('engineeringViewLabel')} className="engineering-primary-nav ds-no-drag flex items-center gap-0.5 rounded-lg border border-ds-border-muted bg-ds-subtle p-0.5">
+          {(['overview', 'process', 'results', 'delivery'] as PrimaryView[]).map((view) => {
+            const labelKey = `engineeringPrimary${view[0].toUpperCase()}${view.slice(1)}`
+            const active = primaryView === view
+            return <button key={view} type="button" aria-current={active ? 'step' : undefined} onClick={() => { recordEngineeringUsage('primaryActions'); if (['overview', 'process', 'results', 'delivery'].indexOf(view) < ['overview', 'process', 'results', 'delivery'].indexOf(primaryView)) recordEngineeringUsage('returnNavigation'); setTab(tabForPrimaryView(view, monitoringWorkflow, manifestOutputs.length > 0)) }} className={`h-7 rounded-md px-2.5 text-[12px] font-medium transition sm:px-3 ${active ? 'bg-ds-card text-ds-ink shadow-sm' : 'text-ds-muted hover:bg-ds-card/70 hover:text-ds-ink'}`}>{t(labelKey)}</button>
+          })}
+        </nav>
+      ) : null}
       <label className="sr-only" htmlFor="engineering-view-select">{t('engineeringViewLabel')}</label>
       <select id="engineering-view-select" value={currentStage.id} onChange={(event) => {
         const next = event.target.value as StageDefinition['id']
@@ -1176,8 +1454,8 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
       }} className="sr-only" aria-hidden="true" tabIndex={-1}>
         {STAGES.map((stage) => <option key={stage.id} value={stage.id}>{t(stage.labelKey, { defaultValue: stage.id })}</option>)}
       </select>
-      {tab !== 'ai-command' ? <button ref={aiTriggerRef} type="button" onClick={() => setAiOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/30 bg-accent/5 px-2.5 text-[12px] font-medium text-accent hover:bg-accent/10" aria-label={t('engineeringOpenAi')} aria-expanded={aiVisible} aria-controls="engineering-ai-drawer"><Sparkles className="h-3.5 w-3.5" />{t('engineeringOpenAi')}</button> : null}
-      <button type="button" onClick={() => { recordEngineeringUsage('advancedOpens'); setAdvancedOpen(true) }} className="engineering-advanced-trigger inline-flex min-h-11 items-center gap-2 rounded-md px-2.5 text-[12px] text-ds-muted hover:bg-ds-hover"><SlidersHorizontal className="h-4 w-4" />{t('engineeringAdvancedNavigation')}</button>
+      {overview !== null && tab !== 'ai-command' ? <button ref={aiTriggerRef} type="button" onClick={() => setAiOpen((value) => !value)} className={`ds-no-drag inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium transition ${aiVisible ? 'border-accent/50 bg-accent/15 text-accent' : 'border-accent/30 bg-accent/5 text-accent hover:bg-accent/10'}`} aria-label={t('engineeringOpenAi')} aria-expanded={aiVisible} aria-controls="engineering-ai-drawer"><Sparkles className="h-3.5 w-3.5" />{aiVisible && locale.startsWith('zh') ? '收起 AI' : t('engineeringOpenAi')}</button> : null}
+      {overview !== null ? <button type="button" onClick={() => { recordEngineeringUsage('advancedOpens'); setAdvancedOpen(true) }} className="engineering-advanced-trigger ds-no-drag inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[12px] text-ds-muted hover:bg-ds-hover"><SlidersHorizontal className="h-3.5 w-3.5" />{t('engineeringAdvancedNavigation')}</button> : null}
     </header>
 
     {tab !== 'ai-command' && !runtimeReady ? <div className="border-b border-amber-300/40 bg-amber-50 px-5 py-2 text-[12px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">{t('engineeringRuntimeOfflineNotice')}</div> : null}
@@ -1189,6 +1467,33 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
         <div className="bg-ds-card px-3 py-2.5"><span className="block text-ds-faint">{t('engineeringCurrentStatus')}</span><strong className={`mt-0.5 block truncate ${readiness === 'blocked' ? 'text-red-700 dark:text-red-300' : readiness === 'adjustment-ready' ? 'text-green-700 dark:text-green-300' : 'text-amber-700 dark:text-amber-300'}`}>{readinessLabel}</strong></div>
         <div className="bg-ds-card px-3 py-2.5"><span className="block text-ds-faint">{t('engineeringLatestResult')}</span><strong className="mt-0.5 block truncate text-ds-ink">{activeAnalysis ? t('engineeringSummaryResults', { count: activeAnalysis.results.length }) : manifestOutputs.length ? t('engineeringSummaryCandidate') : surveyResultCurrent ? t('engineeringReviewSurveyAnalysis') : surveyHistoricalResultAvailable ? t('engineeringSurveyHistoricalResult') : '—'}</strong></div>
       </div>
+      {overview.datasets.length > 0 && surveyNetworks.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-ds-border-muted bg-ds-subtle/60 px-3 py-1.5" data-testid="engineering-dual-source-switcher">
+          <span className="text-[11px] text-ds-faint">{locale.startsWith('zh') ? '当前活跃数据源：' : 'Active data source:'}</span>
+          <button
+            type="button"
+            onClick={() => setTab(primaryView === 'results' ? 'analysis' : 'data', 'monitoring')}
+            className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+              sourceMode !== 'survey'
+                ? 'bg-accent text-white shadow-sm'
+                : 'border border-ds-border bg-ds-card text-ds-muted hover:text-ds-ink'
+            }`}
+          >
+            {locale.startsWith('zh') ? `变形监测台账 (${overview.datasets.length})` : `Monitoring (${overview.datasets.length})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab(primaryView === 'results' ? 'precision' : 'source', 'survey')}
+            className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+              sourceMode === 'survey'
+                ? 'bg-accent text-white shadow-sm'
+                : 'border border-ds-border bg-ds-card text-ds-muted hover:text-ds-ink'
+            }`}
+          >
+            {locale.startsWith('zh') ? `控制网观测与平差 (${surveyNetworks.length})` : `Control Network (${surveyNetworks.length})`}
+          </button>
+        </div>
+      ) : null}
       {surveyDatumGateBlocked ? <p role="note" data-testid="engineering-survey-datum-gate" className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">{t('engineeringSurveyDatumGate')}</p> : null}
       <details className="engineering-advanced-metrics border-t border-ds-border-muted px-3 py-2">
         <summary className="cursor-pointer select-none text-[11px] font-medium text-ds-muted">{t('engineeringMoreMetrics')}</summary>
@@ -1209,9 +1514,20 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
       </details>
     </div> : null}
 
-    <div className={`engineering-continuous-shell min-h-0 flex-1 overflow-hidden  ${tab === 'ai-command' ? 'engineering-legacy-ai-route' : ''}`}>
-      <EngineeringDrawer open={aiVisible} title={t('engineeringOpenAi')} onClose={closeAi} fallbackFocusRef={aiTriggerRef}>
-        <div id="engineering-ai-drawer" className="engineering-persistent-chat h-full min-h-0" data-testid="engineering-persistent-chat">
+    <div className={`engineering-continuous-shell flex min-h-0 flex-1 overflow-hidden ${tab === 'ai-command' ? 'engineering-legacy-ai-route' : ''}`}>
+      <aside
+        id="engineering-ai-drawer"
+        aria-label={t('engineeringOpenAi')}
+        hidden={!aiVisible}
+        className={`engineering-persistent-chat h-full min-h-0 ${
+          !aiVisible
+            ? 'hidden'
+            : tab === 'ai-command'
+              ? 'flex w-full flex-1 flex-col bg-ds-main'
+              : 'order-2 flex w-[360px] shrink-0 flex-col border-l border-ds-border-muted bg-ds-main xl:w-[410px]'
+        }`}
+        data-testid="engineering-persistent-chat"
+      >
         <EngineeringAiCommandCenter
           workspaceRoot={workspaceRoot}
           runtimeReady={runtimeReady}
@@ -1221,67 +1537,553 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
           latestRun={latestRun}
           compact
           onCreateProject={() => void createProject()}
-          onImportData={() => { closeAi(); if (overview) setTab(monitoringWorkflow ? 'data' : 'source'); else void createProject() }}
+          onImportData={() => { if (overview) setTab(monitoringWorkflow ? 'data' : 'source'); else void createProject() }}
           onSurveyFiles={(files) => void importFiles(files)}
-          onOpenTab={(nextTab) => { closeAi(); setTab(nextTab) }}
+          onOpenTab={(nextTab) => { setTab(nextTab) }}
           onRefresh={() => void refreshCurrent()}
           onExecutionSettled={() => void refreshCurrent(true)}
+          onCollapse={tab !== 'ai-command' ? closeAi : undefined}
           navigationContext={navigationContext}
           onNavigateEvidence={openEvidence}
         />
-        </div>
-      </EngineeringDrawer>
-      {tab !== 'ai-command' ? <div className="engineering-classic-shell grid h-full min-h-0 min-w-0 grid-cols-1 overflow-hidden border border-ds-border-muted bg-ds-card" data-testid="engineering-classic-shell">
+      </aside>
+      {tab !== 'ai-command' ? <div className="engineering-classic-shell order-1 grid h-full min-h-0 min-w-0 flex-1 grid-cols-1 overflow-hidden border border-ds-border-muted bg-ds-card" data-testid="engineering-classic-shell">
 
 
         <main className="min-h-0 overflow-y-auto bg-ds-main">
           {/* Keep the legacy dashboard label discoverable for deep-link and
               keyboard automation callers while the visible nav says Overview. */}
           <button type="button" className="sr-only" aria-hidden="true" tabIndex={-1} onClick={() => setTab('dashboard')}>{t('engineeringTabDashboard')}</button>
-          {overview === null ? <EmptyState title={t('engineeringEmptyTitle')} detail={t('engineeringEmptyDetail')} action={<button type="button" onClick={() => void createProject()} disabled={!runtimeReady || busy} className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-[12px] font-semibold text-white hover:brightness-95 disabled:opacity-50"><Plus className="h-3.5 w-3.5" />{t('engineeringNewProject')}</button>} /> : <>
-            {displayTab === 'dashboard' ? <section className="mx-auto max-w-4xl p-6 sm:p-8">
-              <h2 className="text-xl font-semibold">{overview.project.name}</h2>
-              <p className="mt-2 text-sm text-ds-muted">{t('engineeringSimpleOverview')}</p>
-              <div className="mt-6 rounded-xl border border-ds-border bg-ds-card p-6">
-                <p className="text-sm text-ds-muted">{overviewSource ?? t('engineeringSummaryNoDataset')}</p>
-                <p role="status" className="mt-2 text-lg font-medium">{readinessLabel}</p>
-                <button type="button" onClick={() => {
-                  if (!overviewSource) setAiOpen(true)
-                  else setTab(activeAnalysis || surveyResultCurrent ? (monitoringWorkflow ? 'analysis' : 'precision') : monitoringWorkflow ? 'quality' : 'source')
-                }} className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold text-white"><ChevronRight className="h-4 w-4" />{t(!overviewSource ? 'engineeringDescribeGoal' : activeAnalysis || surveyResultCurrent ? 'engineeringViewResults' : 'engineeringContinueProcessing')}</button>
-                {!overviewSource ? <button type="button" onClick={() => setTab(monitoringWorkflow ? 'data' : 'source')} className="ml-3 min-h-11 px-3 text-sm text-accent">{t('engineeringUploadFiles')}</button> : null}
+          {overview === null ? (
+            <EmptyState
+              title={t('engineeringEmptyTitle')}
+              detail={t('engineeringEmptyDetail')}
+              action={
+                <div className="mt-2 flex w-full max-w-2xl flex-col items-center gap-5">
+                  <button type="button" onClick={() => void createProject()} disabled={!runtimeReady || busy} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[13px] font-semibold text-white shadow-sm transition hover:brightness-95 disabled:opacity-50"><Plus className="h-4 w-4" />{t('engineeringNewProject')}</button>
+                  <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+                    {ENGINEERING_PROJECT_TEMPLATES.map((tpl) => {
+                      const isZh = locale.startsWith('zh')
+                      const badge = tpl.warningThreshold && tpl.alarmThreshold
+                        ? (isZh ? `${tpl.unit} · 预警${tpl.warningThreshold} / 报警${tpl.alarmThreshold}` : `${tpl.unit} · W${tpl.warningThreshold}/A${tpl.alarmThreshold}`)
+                        : (isZh ? `${tpl.unit} · 控制网严密平差` : `${tpl.unit} · Network Adjustment`)
+                      const subtitle = tpl.id === 'di-bao'
+                        ? (isZh ? '沉降/收敛/位移台账导入、超限预警判别与地保快报周报输出' : 'Monitoring ledger import, threshold analysis & metro protection reports')
+                        : tpl.id === 'operational'
+                          ? (isZh ? '多期变形时序曲线、速率回归评估与运营期结构变形专报' : 'Long-term deformation curves, rate regression & operational reports')
+                          : tpl.id === 'leveling'
+                            ? (isZh ? '科傻 .in2 / 电子水准仪及多工作表观测导入、闭合差检核与高程平差' : 'COSA .in2 / digital level import, closure check & elevation adjustment')
+                            : (isZh ? '全站仪导线边角网、GNSS 基线导入、点位误差椭圆与精度评定' : 'Traverse / GNSS baseline import, error ellipse & precision grading')
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          disabled={!runtimeReady || busy}
+                          onClick={() => void createProject(tpl)}
+                          className="group flex flex-col items-start gap-1.5 rounded-xl border border-ds-border bg-ds-card p-3.5 text-left shadow-xs transition hover:border-accent/50 hover:bg-accent/[0.03] disabled:opacity-50"
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <span className="text-[13px] font-semibold text-ds-ink group-hover:text-accent">{isZh ? tpl.name : tpl.id}</span>
+                            <span className="shrink-0 rounded-md bg-accent/10 px-2 py-0.5 text-[10.5px] font-medium text-accent">{badge}</span>
+                          </div>
+                          <span className="text-[11.5px] leading-relaxed text-ds-muted">{subtitle}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              }
+            />
+          ) : <>
+            <input
+              ref={importInputRef}
+              type="file"
+              multiple
+              hidden
+              accept={SURVEY_FILE_ACCEPT}
+              aria-label={t('engineeringUnifiedImport')}
+              disabled={!runtimeReady || busy}
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? [])
+                event.target.value = ''
+                if (files.length) void importFiles(files)
+              }}
+            />
+
+            {displayTab === 'dashboard' ? <section className="mx-auto max-w-5xl space-y-5 p-5 sm:p-6">
+              {/* 1. 内联可折叠「项目资料与控制限差卡」 */}
+              <details
+                open={(overview.datasets.length === 0 && surveyNetworks.length === 0) || isProjectDraftDirty}
+                data-testid="engineering-inline-project-card"
+                className="overflow-hidden rounded-xl border border-ds-border bg-ds-card shadow-xs"
+              >
+                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3.5 hover:bg-ds-hover/40">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="truncate text-[16px] font-semibold text-ds-ink">{overview.project.name}</h2>
+                      <span className="rounded-md border border-ds-border-muted bg-ds-subtle px-2 py-0.5 text-[11px] font-medium text-ds-muted">
+                        {engineeringTaskLabel(overview.project.taskType ?? overview.project.monitoringType, t)} · {overview.project.unit}
+                      </span>
+                      {overview.project.thresholds?.warning !== undefined || overview.project.thresholds?.alarm !== undefined ? (
+                        <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
+                          {locale.startsWith('zh')
+                            ? `预警 ${overview.project.thresholds?.warning ?? '—'} / 报警 ${overview.project.thresholds?.alarm ?? '—'} ${overview.project.unit}`
+                            : `W ${overview.project.thresholds?.warning ?? '—'} / A ${overview.project.thresholds?.alarm ?? '—'} ${overview.project.unit}`}
+                        </span>
+                      ) : null}
+                      {isProjectDraftDirty ? (
+                        <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                          {locale.startsWith('zh') ? '参数已修改·待保存' : 'Unsaved changes'}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="mt-1 text-[12px] text-ds-muted">
+                      {t('engineeringSimpleOverview')}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    {isProjectDraftDirty ? (
+                      <button
+                        type="button"
+                        onClick={() => void saveProject()}
+                        disabled={!runtimeReady || busy || !projectDraft}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-white shadow-xs hover:brightness-95 disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {t('engineeringSaveConfig')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => { setTab('project'); setAdvancedOpen(true) }}
+                      className="rounded-md border border-ds-border bg-ds-main px-2.5 py-1 text-[11.5px] font-medium text-ds-muted hover:text-ds-ink"
+                    >
+                      {locale.startsWith('zh') ? '规范与基准详情' : 'Full Metadata'}
+                    </button>
+                  </div>
+                </summary>
+                {projectDraft ? (
+                  <div className="border-t border-ds-border-muted bg-ds-main/40 p-4">
+                    <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                      <label className="block text-[12px] font-medium text-ds-muted">
+                        {t('engineeringProjectName')}
+                        <input
+                          value={projectDraft.name}
+                          onChange={(event) => setProjectDraft((current) => (current ? { ...current, name: event.target.value } : current))}
+                          className="mt-1 h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none focus:border-accent"
+                        />
+                      </label>
+                      <label className="block text-[12px] font-medium text-ds-muted">
+                        {t('engineeringTaskType')}
+                        <select
+                          value={projectDraft.taskType ?? ''}
+                          onChange={(event) => {
+                            const nextType = event.target.value
+                            setProjectDraft((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    taskType: nextType,
+                                    unit: nextType === 'deformation' && current.unit === 'm' ? 'mm' : nextType !== 'deformation' && current.unit === 'mm' ? 'm' : current.unit
+                                  }
+                                : current
+                            )
+                          }}
+                          className="mt-1 h-8 w-full rounded-md border border-ds-border bg-ds-card px-2 text-[12.5px] text-ds-ink outline-none focus:border-accent"
+                        >
+                          <option value="" disabled>{projectDraft.monitoringType}</option>
+                          {engineeringTaskTypes.map((type) => (
+                            <option key={type} value={type}>{engineeringTaskLabel(type, t)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="block text-[12px] font-medium text-ds-muted">
+                        <div className="flex items-center justify-between">
+                          <span>{t('engineeringUnit')}</span>
+                          <span className="inline-flex gap-1">
+                            {(['mm', 'm'] as const).map((unitOpt) => (
+                              <button
+                                key={unitOpt}
+                                type="button"
+                                onClick={() => setProjectDraft((current) => (current ? { ...current, unit: unitOpt } : current))}
+                                className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold transition ${
+                                  projectDraft.unit === unitOpt ? 'bg-accent text-white' : 'bg-ds-card text-ds-muted hover:text-ds-ink'
+                                }`}
+                              >
+                                {unitOpt}
+                              </button>
+                            ))}
+                          </span>
+                        </div>
+                        <input
+                          value={projectDraft.unit}
+                          onChange={(event) => setProjectDraft((current) => (current ? { ...current, unit: event.target.value } : current))}
+                          className="mt-1 h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none focus:border-accent"
+                        />
+                      </div>
+                      <label className="block text-[12px] font-medium text-ds-muted">
+                        {t('engineeringSignConvention')}
+                        <select
+                          value={projectDraft.signConvention}
+                          onChange={(event) => setProjectDraft((current) => (current ? { ...current, signConvention: event.target.value } : current))}
+                          className="mt-1 h-8 w-full rounded-md border border-ds-border bg-ds-card px-2 text-[12.5px] text-ds-ink outline-none focus:border-accent"
+                        >
+                          <option value="positive">{t('engineeringSignPositiveOption')}</option>
+                          <option value="negative">{t('engineeringSignNegativeOption')}</option>
+                          <option value="custom">{t('engineeringSignCustomOption')}</option>
+                        </select>
+                      </label>
+                      <label className="block text-[12px] font-medium text-ds-muted">
+                        {t('engineeringReportStart')}
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={10}
+                          placeholder={t('engineeringDatePlaceholder')}
+                          value={projectDraft.reportPeriod.start ?? ''}
+                          onChange={(event) => setProjectDraft((current) => (current ? { ...current, reportPeriod: { ...current.reportPeriod, start: event.target.value || undefined } } : current))}
+                          className="mt-1 h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none focus:border-accent"
+                        />
+                      </label>
+                      <label className="block text-[12px] font-medium text-ds-muted">
+                        {t('engineeringReportEnd')}
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={10}
+                          placeholder={t('engineeringDatePlaceholder')}
+                          value={projectDraft.reportPeriod.end ?? ''}
+                          onChange={(event) => setProjectDraft((current) => (current ? { ...current, reportPeriod: { ...current.reportPeriod, end: event.target.value || undefined } } : current))}
+                          className="mt-1 h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none focus:border-accent"
+                        />
+                      </label>
+                    </div>
+                    <div className="mt-3">
+                      <ThresholdFields
+                        value={projectDraft.thresholdsText}
+                        unit={projectDraft.unit}
+                        onChange={(thresholdsText) => setProjectDraft((current) => (current ? { ...current, thresholdsText } : current))}
+                      />
+                    </div>
+                    <div className="mt-3 flex items-center justify-end gap-2 border-t border-ds-border-muted pt-3">
+                      <button
+                        type="button"
+                        onClick={() => void saveProject()}
+                        disabled={!runtimeReady || busy}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3.5 text-[12px] font-semibold text-white hover:brightness-95 disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {t('engineeringSaveConfig')}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </details>
+
+              {/* 2. 统一拖拽与一键资料导入区 */}
+              <div
+                data-testid="engineering-step1-dropzone"
+                onDragOver={(e) => { e.preventDefault(); setDropActive(true) }}
+                onDragLeave={() => setDropActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setDropActive(false)
+                  const dropped = Array.from(e.dataTransfer.files ?? [])
+                  if (dropped.length) void importFiles(dropped)
+                }}
+                className={`rounded-xl border-2 border-dashed p-5 transition ${
+                  dropActive ? 'border-accent bg-accent/5' : 'border-ds-border bg-ds-card'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Upload className="h-4 w-4 text-accent" />
+                      <h3 className="text-[14px] font-semibold text-ds-ink">
+                        {locale.startsWith('zh') ? '导入现场观测手簿或监测台账资料' : 'Import Survey Fieldbook or Monitoring Ledger'}
+                      </h3>
+                    </div>
+                    <p className="mt-1 text-[12px] leading-5 text-ds-muted">
+                      {locale.startsWith('zh')
+                        ? '支持直接拖入 Excel (.xlsx / .csv) 沉降收敛日报表（自动跳过合并标题行与解析序列日期），或科傻 .in1/.in2、徕卡 .gsi、天宝 .jxl、.sdr/.rw5 控制网源文件。'
+                        : 'Drag & drop .xlsx/.csv monitoring ledgers or .in1/.in2/.gsi/.jxl/.sdr/.rw5 survey control network files.'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <select
+                      aria-label={t('engineeringSourceKind')}
+                      value={importKind}
+                      onChange={(event) => setImportKind(event.target.value as EngineeringImportKind)}
+                      className="h-9 rounded-lg border border-ds-border bg-ds-main px-2.5 text-[12px] text-ds-ink"
+                    >
+                      <option value="auto">{t('engineeringSourceAuto')}</option>
+                      <option value="monitoring">{t('engineeringSourceMonitoring')}</option>
+                      <option value="survey">{t('engineeringSourceSurvey')}</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!runtimeReady || busy}
+                      onClick={() => importInputRef.current?.click()}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12.5px] font-semibold text-white shadow-xs hover:brightness-95 disabled:opacity-50"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {locale.startsWith('zh') ? '选择本地文件导入' : 'Choose Files'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab(monitoringWorkflow ? 'data' : 'source')}
+                      className="px-1.5 text-[11.5px] text-ds-muted underline-offset-2 hover:text-accent hover:underline"
+                    >
+                      {t('engineeringUploadFiles')}
+                    </button>
+                  </div>
+                </div>
               </div>
-              {activeAnalysis || surveyResultCurrent || manifestOutputs.length ? <div className="mt-6"><h3 className="text-sm font-medium">{t('engineeringLatestResult')}</h3>{overview.manifests.length ? <p className="mt-2 text-[12px] text-ds-muted">{t('engineeringManifestCountShort', { count: overview.manifests.length })} · {t('engineeringReviewPendingShort')}</p> : null}<p className="mt-2 text-sm text-ds-muted">{activeAnalysis ? t('engineeringSummaryResults', { count: activeAnalysis.results.length }) : t('engineeringReviewSurveyAnalysis')}</p><button type="button" onClick={() => setTab('deliverables')} className="mt-2 min-h-11 text-sm text-accent">{t('engineeringExportDraft')}</button></div> : null}
+
+              {/* 3. 直接展开显示的「监测数据台账表」与「测量控制网源文件表」 */}
+              <div className="space-y-4">
+                {overview.datasets.length > 0 ? (
+                  <div className="overflow-hidden rounded-xl border border-ds-border bg-ds-card">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-ds-subtle/60 px-4 py-3">
+                      <div>
+                        <h3 className="text-[13px] font-semibold text-ds-ink">
+                          {locale.startsWith('zh') ? `变形监测数据台账 (${overview.datasets.length})` : `Monitoring Datasets (${overview.datasets.length})`}
+                        </h3>
+                        <p className="text-[11px] text-ds-muted">{readinessLabel}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab(activeAnalysis ? 'analysis' : 'quality', 'monitoring')}
+                        className="inline-flex h-8 items-center gap-1 rounded-md bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-95"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                        {t(activeAnalysis ? 'engineeringViewResults' : 'engineeringContinueProcessing')}
+                      </button>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="min-w-full text-left text-[12px]">
+                        <thead className="bg-ds-subtle text-ds-muted">
+                          <tr>
+                            <th className="px-4 py-2.5 font-semibold">{t('engineeringTabData')}</th>
+                            <th className="px-4 py-2.5 font-semibold">{t('engineeringSummaryObservations')}</th>
+                            <th className="px-4 py-2.5 font-semibold">{t('surveyEpoch')}</th>
+                            <th className="px-4 py-2.5 font-semibold">{t('engineeringDatasetStatus')}</th>
+                            <th className="px-4 py-2.5 text-right font-semibold">{locale.startsWith('zh') ? '操作' : 'Action'}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-ds-border-muted">
+                          {overview.datasets.map((ds) => (
+                            <tr key={ds.id} className={ds.id === activeDataset?.id ? 'bg-accent/5' : 'hover:bg-ds-hover/40'}>
+                              <td className="px-4 py-3 font-medium text-ds-ink">{ds.sourceFileName}</td>
+                              <td className="px-4 py-3 tabular-nums text-ds-ink">{ds.observationCount.toLocaleString(locale)} / {ds.rowCount}</td>
+                              <td className="px-4 py-3 text-ds-muted">{ds.timeRange?.start ? `${formatDate(ds.timeRange.start, locale)} → ${formatDate(ds.timeRange.end, locale)}` : '—'}</td>
+                              <td className="px-4 py-3"><span className="rounded bg-ds-subtle px-2 py-0.5 text-[11px] text-ds-muted">{statusLabel(ds.status, t)}</span></td>
+                              <td className="px-4 py-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => { selectMonitoringDataset(ds.id); setTab('quality', 'monitoring') }}
+                                  className="text-[12px] font-medium text-accent hover:underline"
+                                >
+                                  {locale.startsWith('zh') ? '校核与计算 →' : 'Inspect →'}
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : null}
+
+                {surveyNetworks.length > 0 ? (
+                  <div className="overflow-hidden rounded-xl border border-ds-border bg-ds-card">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-ds-subtle/60 px-4 py-3">
+                      <h3 className="text-[13px] font-semibold text-ds-ink">
+                        {locale.startsWith('zh') ? `测量控制网观测资料 (${surveyNetworks.length})` : `Survey Control Networks (${surveyNetworks.length})`}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setTab(surveyResultCurrent ? 'precision' : 'source', 'survey')}
+                        className="inline-flex h-8 items-center gap-1 rounded-md bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-95"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                        {t(surveyResultCurrent ? 'engineeringViewResults' : 'engineeringContinueProcessing')}
+                      </button>
+                    </div>
+                    <div className="divide-y divide-ds-border-muted">
+                      {surveyNetworks.map((net) => (
+                        <div key={net.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[12px]">
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-ds-ink">{net.sourceFile?.name ?? surveyNetworkTypeLabel(net.networkType, t)}</p>
+                            <p className="mt-0.5 text-[11px] text-ds-muted">{surveyNetworkTypeLabel(net.networkType, t)} · {statusLabel(net.qualityStatus ?? 'imported', t)}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => { handleSurveyNetworkSelected(net.id, net.revision); setTab('source', 'survey') }}
+                            className="font-medium text-accent hover:underline"
+                          >
+                            {locale.startsWith('zh') ? '基准声明与平差 →' : 'Adjust →'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {overview.datasets.length === 0 && surveyNetworks.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ds-border-muted bg-ds-card px-4 py-3.5 text-[12px]">
+                    <div className="min-w-0">
+                      <span className="font-medium text-ds-ink">{overviewSource ?? t('engineeringSummaryNoDataset')}</span>
+                      <span className="mx-2 text-ds-faint">·</span>
+                      <span role="status" className="text-ds-muted">{readinessLabel}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAiOpen(true)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/35 bg-accent/5 px-3 text-[12px] font-medium text-accent hover:bg-accent/10"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {t('engineeringDescribeGoal')}
+                    </button>
+                  </div>
+                ) : null}
+
+                {activeAnalysis || surveyResultCurrent || manifestOutputs.length ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ds-border bg-ds-card px-4 py-3.5">
+                    <div>
+                      <h3 className="text-[13px] font-semibold text-ds-ink">{t('engineeringLatestResult')}</h3>
+                      {overview.manifests.length ? (
+                        <p className="mt-0.5 text-[11.5px] text-ds-muted">{t('engineeringManifestCountShort', { count: overview.manifests.length })} · {t('engineeringReviewPendingShort')}</p>
+                      ) : null}
+                      <p className="mt-0.5 text-[12px] text-ds-muted">{activeAnalysis ? t('engineeringSummaryResults', { count: activeAnalysis.results.length }) : t('engineeringReviewSurveyAnalysis')}</p>
+                    </div>
+                    <button type="button" onClick={() => setTab('deliverables')} className="inline-flex h-8 items-center rounded-md bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-95">
+                      {t('engineeringExportDraft')}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </section> : null}
 
-            {['source', 'survey', 'data', 'quality'].includes(displayTab) ? <section className="border-b border-ds-border-muted p-4" aria-label={t('engineeringUnifiedImport')}>
-              <div className="flex flex-wrap items-center gap-3">
-                <button type="button" disabled={!runtimeReady || busy} onClick={() => importInputRef.current?.click()} className="inline-flex min-h-11 items-center gap-2 rounded-md border border-accent/30 bg-ds-card px-4 text-sm font-medium text-accent disabled:opacity-50"><Upload className="h-4 w-4" />{t('engineeringUploadFiles')}</button>
-                <input ref={importInputRef} type="file" multiple hidden accept={SURVEY_FILE_ACCEPT} aria-label={t('engineeringUnifiedImport')} disabled={!runtimeReady || busy} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; if (files.length) void importFiles(files) }} />
-                <label className="flex items-center gap-2 text-[12px] text-ds-muted">{t('engineeringSourceKind')}<select value={importKind} onChange={event => setImportKind(event.target.value as EngineeringImportKind)} className="min-h-11 rounded-md border border-ds-border bg-ds-card px-3 text-ds-ink"><option value="auto">{t('engineeringSourceAuto')}</option><option value="monitoring">{t('engineeringSourceMonitoring')}</option><option value="survey">{t('engineeringSourceSurvey')}</option></select></label>
-                <button type="button" onClick={() => setAiOpen(true)} className="min-h-11 px-3 text-[12px] text-accent">{t('engineeringDescribeGoal')}</button>
+            {['source', 'survey', 'data', 'quality'].includes(displayTab) ? <section className="border-b border-ds-border-muted bg-ds-card px-4 py-3" aria-label={t('engineeringUnifiedImport')}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button type="button" disabled={!runtimeReady || busy} onClick={() => importInputRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-accent/35 bg-accent/5 px-3.5 text-[12.5px] font-semibold text-accent hover:bg-accent/10 disabled:opacity-50"><Upload className="h-3.5 w-3.5" />{t('engineeringUploadFiles')}</button>
+                  <label className="flex items-center gap-1.5 text-[12px] text-ds-muted">{t('engineeringSourceKind')}<select value={importKind} onChange={event => setImportKind(event.target.value as EngineeringImportKind)} className="h-9 rounded-lg border border-ds-border bg-ds-main px-2.5 text-[12px] text-ds-ink"><option value="auto">{t('engineeringSourceAuto')}</option><option value="monitoring">{t('engineeringSourceMonitoring')}</option><option value="survey">{t('engineeringSourceSurvey')}</option></select></label>
+                </div>
+                {/* 双作业引擎快速切换 */}
+                <div className="inline-flex items-center rounded-lg border border-ds-border-muted bg-ds-subtle p-0.5 text-[11.5px]" role="group" aria-label={locale.startsWith('zh') ? '计算作业模式' : 'Computation engine'}>
+                  <button
+                    type="button"
+                    onClick={() => setTab('quality', 'monitoring')}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      displayTab === 'data' || displayTab === 'quality'
+                        ? 'bg-ds-card text-ds-ink shadow-xs'
+                        : 'text-ds-muted hover:text-ds-ink'
+                    }`}
+                  >
+                    {locale.startsWith('zh') ? `变形监测校核 (${overview.datasets.length})` : `Monitoring (${overview.datasets.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('source', 'survey')}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      displayTab === 'source' || displayTab === 'survey'
+                        ? 'bg-ds-card text-ds-ink shadow-xs'
+                        : 'text-ds-muted hover:text-ds-ink'
+                    }`}
+                  >
+                    {locale.startsWith('zh') ? `控制网严密平差 (${surveyNetworks.length})` : `Control Network (${surveyNetworks.length})`}
+                  </button>
+                </div>
               </div>
-              <p className="mt-2 text-[12px] leading-5 text-ds-muted">{t('engineeringUnifiedImportHint')}</p>
+              <p className="mt-1.5 text-[11.5px] leading-5 text-ds-muted">{t('engineeringUnifiedImportHint')}</p>
             </section> : null}
 
-            {(displayTab === 'data' || displayTab === 'quality') ? <details className="m-4 rounded-lg border border-ds-border p-3"><summary className="min-h-11 cursor-pointer text-sm text-ds-muted">{t('engineeringImportedFilesDetails')}</summary><section>
+            {(displayTab === 'data' || displayTab === 'quality') ? <details open className="m-4 rounded-xl border border-ds-border bg-ds-card p-3"><summary className="cursor-pointer py-1 text-sm font-medium text-ds-ink">{t('engineeringImportedFilesDetails')}</summary><section>
               <PanelHeading title={t('engineeringDataPanelTitle')} description={t('engineeringDataPanelDescription')} />
-              <div className="p-5">{overview.datasets.length === 0 ? <EmptyState title={t('engineeringNoMonitoringData')} detail={t('engineeringDataEmptyDetail')} /> : <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_300px]"><div className="overflow-hidden border border-ds-border-muted"><div className="overflow-x-auto"><table className="min-w-full text-left text-[12px]"><thead className="bg-ds-subtle text-ds-muted"><tr><th className="px-3 py-2.5 font-semibold">{t('engineeringTabData')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringSummaryObservations')}</th><th className="px-3 py-2.5 font-semibold">{t('surveyEpoch')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringDatasetStatus')}</th></tr></thead><tbody className="divide-y divide-ds-border-muted">{overview.datasets.map((dataset) => <tr key={dataset.id} tabIndex={-1} data-evidence-key={JSON.stringify(['dataset', dataset.id])} onClick={() => selectMonitoringDataset(dataset.id)} className={`cursor-pointer transition hover:bg-accent/5 focus:outline focus:outline-2 focus:outline-accent ${dataset.id === activeDataset?.id ? 'bg-accent/8' : ''}`}><td className="max-w-[260px] px-3 py-3"><button type="button" onClick={() => selectMonitoringDataset(dataset.id)} aria-pressed={dataset.id === activeDataset?.id} className="max-w-full truncate rounded text-left font-medium text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{dataset.sourceFileName}</button><p className="mt-0.5 text-[10px] text-ds-faint">{t("engineeringSourceVerified")}</p></td><td className="px-3 py-3 tabular-nums text-ds-ink">{dataset.observationCount.toLocaleString(locale)}<span className="ml-1 text-[10px] text-ds-faint">/ {dataset.rowCount}</span></td><td className="px-3 py-3 text-ds-muted">{formatDate(dataset.timeRange.start, locale)}<br />{formatDate(dataset.timeRange.end, locale)}</td><td className="px-3 py-3"><span className="rounded px-1.5 py-0.5 text-[11px] bg-ds-subtle text-ds-muted">{statusLabel(dataset.status, t)}</span></td></tr>)}</tbody></table></div></div><div className="border border-ds-border-muted bg-ds-card">{activeDataset ? <><div className="border-b border-ds-border-muted px-3 py-3"><p className="text-[12px] font-semibold text-ds-ink">{t('engineeringColumnMapping')}</p><p className="mt-1 text-[11px] text-ds-faint">{activeDataset.columnCount} {t('engineeringUnit')} · {activeDataset.unknownColumns.length} {t('engineeringUnknownColumns')}</p></div><dl className="max-h-64 overflow-y-auto divide-y divide-ds-border-muted">{Object.entries(activeDataset.fieldMapping).map(([canonical, source]) => <div key={canonical} className="grid grid-cols-[110px_minmax(0,1fr)] gap-2 px-3 py-2 text-[11px]"><dt className="text-ds-faint">{monitoringFieldLabel(canonical, t)}</dt><dd className="truncate font-medium text-ds-ink">{source || t('engineeringStatusUnmapped')}</dd></div>)}</dl>{activeDataset.unknownColumns.length ? <div className="border-t border-ds-border-muted px-3 py-3"><p className="text-[11px] font-medium text-ds-muted">{t('engineeringUnknownColumns')}</p><p className="mt-1 break-words text-[11px] leading-4 text-ds-faint">{activeDataset.unknownColumns.join('、')}</p></div> : null}</> : null}</div></div>}</div>
+              <div className="p-4">{overview.datasets.length === 0 ? <EmptyState title={t('engineeringNoMonitoringData')} detail={t('engineeringDataEmptyDetail')} /> : <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_280px]"><div className="overflow-hidden rounded-lg border border-ds-border-muted"><div className="overflow-x-auto"><table className="min-w-full text-left text-[12px]"><thead className="bg-ds-subtle text-ds-muted"><tr><th className="px-3 py-2.5 font-semibold">{t('engineeringTabData')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringSummaryObservations')}</th><th className="px-3 py-2.5 font-semibold">{t('surveyEpoch')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringDatasetStatus')}</th></tr></thead><tbody className="divide-y divide-ds-border-muted">{overview.datasets.map((dataset) => <tr key={dataset.id} tabIndex={-1} data-evidence-key={JSON.stringify(['dataset', dataset.id])} onClick={() => selectMonitoringDataset(dataset.id)} className={`cursor-pointer transition hover:bg-accent/5 focus:outline focus:outline-2 focus:outline-accent ${dataset.id === activeDataset?.id ? 'bg-accent/8' : ''}`}><td className="max-w-[260px] px-3 py-3"><button type="button" onClick={() => selectMonitoringDataset(dataset.id)} aria-pressed={dataset.id === activeDataset?.id} className="max-w-full truncate rounded text-left font-medium text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{dataset.sourceFileName}</button><p className="mt-0.5 text-[10px] text-ds-faint">{t("engineeringSourceVerified")}</p></td><td className="px-3 py-3 tabular-nums text-ds-ink">{dataset.observationCount.toLocaleString(locale)}<span className="ml-1 text-[10px] text-ds-faint">/ {dataset.rowCount}</span></td><td className="px-3 py-3 text-ds-muted">{formatDate(dataset.timeRange.start, locale)}<br />{formatDate(dataset.timeRange.end, locale)}</td><td className="px-3 py-3"><span className="rounded bg-ds-subtle px-1.5 py-0.5 text-[11px] text-ds-muted">{statusLabel(dataset.status, t)}</span></td></tr>)}</tbody></table></div></div><div className="rounded-lg border border-ds-border-muted bg-ds-card">{activeDataset ? <><div className="border-b border-ds-border-muted px-3 py-2.5"><p className="text-[12px] font-semibold text-ds-ink">{t('engineeringColumnMapping')}</p><p className="mt-0.5 text-[11px] text-ds-faint">{activeDataset.columnCount} {t('engineeringUnit')} · {activeDataset.unknownColumns.length} {t('engineeringUnknownColumns')}</p></div><dl className="max-h-64 divide-y divide-ds-border-muted overflow-y-auto">{Object.entries(activeDataset.fieldMapping).map(([canonical, source]) => <div key={canonical} className="grid grid-cols-[100px_minmax(0,1fr)] gap-2 px-3 py-2 text-[11px]"><dt className="text-ds-faint">{monitoringFieldLabel(canonical, t)}</dt><dd className="truncate font-medium text-ds-ink">{source || t('engineeringStatusUnmapped')}</dd></div>)}</dl>{activeDataset.unknownColumns.length ? <div className="border-t border-ds-border-muted px-3 py-2.5"><p className="text-[11px] font-medium text-ds-muted">{t('engineeringUnknownColumns')}</p><p className="mt-1 break-words text-[11px] leading-4 text-ds-faint">{activeDataset.unknownColumns.join('、')}</p></div> : null}</> : null}</div></div>}</div>
             </section></details> : null}
 
             {(displayTab === 'quality' || displayTab === 'data') ? <section>
-              <details className="mx-4 my-2"><summary className="min-h-11 cursor-pointer text-[12px] text-ds-muted">{t('engineeringAdvancedDetails')}</summary><SurveyQualityScoringWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady} /></details>
+              {activeDataset ? (
+                <div className="mx-4 mt-3 space-y-2.5">
+                  <MonitoringFieldMappingBar
+                    dataset={{
+                      id: activeDataset.id,
+                      name: activeDataset.sourceFileName,
+                      revision: activeDataset.revision,
+                      observationCount: activeDataset.observationCount,
+                      fieldMapping: {
+                        pointId: activeDataset.fieldMapping.point ?? activeDataset.fieldMapping.pointId,
+                        observedAt: activeDataset.fieldMapping.timestamp ?? activeDataset.fieldMapping.observedAt,
+                        value: activeDataset.fieldMapping.value,
+                        unit: activeDataset.fieldMapping.unit,
+                        sensorType: activeDataset.fieldMapping.monitoringItem ?? activeDataset.fieldMapping.sensorType
+                      },
+                      unknownColumns: activeDataset.unknownColumns,
+                      findings: activeDataset.findings
+                    }}
+                    projectRevision={overview.project.revision}
+                    projectUnit={overview.project.unit}
+                    disabled={!runtimeReady || busy}
+                    onRemapped={() => refreshCurrent(true)}
+                  />
+                  {/* 单位冲突一键对齐 */}
+                  {(overview.project.unit === 'm' || activeDataset.findings.some((f) => /unit|单位/i.test(`${f.code ?? ''} ${f.message}`))) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/60 bg-amber-50/80 px-3.5 py-2.5 text-[12px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200" data-testid="engineering-unit-align-banner">
+                      <span>
+                        {locale.startsWith('zh')
+                          ? `当前项目单位为 ${overview.project.unit}，若导入台账为毫米（mm）变形量，可一键对齐项目单位并重新校核：`
+                          : `Current project unit is ${overview.project.unit}. Align project unit and revalidate in one click:`}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {overview.project.unit !== 'mm' ? (
+                          <button
+                            type="button"
+                            disabled={!runtimeReady || busy}
+                            onClick={() => void alignProjectUnitAndRevalidate('mm')}
+                            className="rounded-md bg-accent px-2.5 py-1 text-[11.5px] font-semibold text-white hover:brightness-95 disabled:opacity-50"
+                          >
+                            {locale.startsWith('zh') ? '同步项目单位为 mm 并重检' : 'Align unit to mm & recheck'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!runtimeReady || busy}
+                            onClick={() => void alignProjectUnitAndRevalidate('m')}
+                            className="rounded-md border border-amber-400/50 bg-ds-card px-2.5 py-1 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"
+                          >
+                            {locale.startsWith('zh') ? '切换为 m 并重检' : 'Align unit to m & recheck'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               <PanelHeading title={t('engineeringQualityPanelTitle')} description={t('engineeringQualityPanelDescription')} action={<button type="button" onClick={() => void validateDataset()} disabled={!runtimeReady || busy || !activeDataset} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"><ShieldCheck className="h-3.5 w-3.5" />{t('engineeringRecheck')}</button>} />
-              {!activeDataset ? <EmptyState title={t('engineeringSelectOrImportDataset')} detail={t('engineeringQualityEmptyDetail')} /> : <div className="p-5"><details><summary className="min-h-11 cursor-pointer text-[12px] text-ds-muted">{t('engineeringIssueCounts', { blocking: blockingFindings.length, warnings: warningFindings.length })}</summary><div className="grid grid-cols-2 gap-2 lg:grid-cols-4"><Metric label={t('engineeringFindingBlocking')} value={blockingFindings.length} detail={t('engineeringMustFixSource')} tone={blockingFindings.length ? 'danger' : 'success'} /><Metric label={t('engineeringFindingWarning')} value={warningFindings.length} detail={t('engineeringNeedsHumanConfirmation')} tone={warningFindings.length ? 'warning' : 'success'} /><Metric label={t('engineeringFindingAccepted')} value={acceptedWarnings} detail={t('engineeringIncludedInReview')} tone={acceptedWarnings ? 'warning' : 'neutral'} /><Metric label={t('engineeringDatasetStatus')} value={statusLabel(activeDataset.status, t)} detail={t('engineeringObservationCount', { count: activeDataset.observationCount })} /></div></details><div className="mt-5 overflow-hidden border border-ds-border-muted"><div className="overflow-x-auto"><table className="min-w-full text-left text-[12px]"><thead className="bg-ds-subtle text-ds-muted"><tr><th className="w-24 px-3 py-2.5 font-semibold">{t('engineeringFindingLevel')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringFindingProblem')}</th><th className="w-24 px-3 py-2.5 font-semibold">{t('engineeringSourceRow')}</th><th className="w-28 px-3 py-2.5 font-semibold">{t('engineeringDisposition')}</th></tr></thead><tbody className="divide-y divide-ds-border-muted">{activeDataset.findings.length ? activeDataset.findings.map((finding, index) => <tr key={finding.id} tabIndex={-1} data-evidence-key={JSON.stringify(['finding', finding.id])} className={`focus:bg-accent/10 focus:outline focus:outline-2 focus:outline-accent ${finding.status === 'open' && finding.severity === 'blocking' ? 'bg-red-50/60 dark:bg-red-500/5' : ''}`}><td className="px-3 py-3"><span className={`rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${findingTone[finding.severity]}`}>{finding.severity === 'blocking' ? t('engineeringFindingBlocking') : finding.severity === 'warning' ? t('engineeringFindingWarning') : t('engineeringFindingInfo')}</span></td><td className="min-w-[310px] px-3 py-3"><p className="text-ds-ink">{surveyDiagnosticText(finding, locale)}<EngineeringEvidenceQuestion label={surveyDiagnosticText(finding, locale)} reference={{ kind: 'monitoring-dataset', datasetId: activeDataset.id, datasetRevision: activeDataset.revision, sourceFileHash: activeDataset.sourceFileHash, selector: { path: ['findings', index], identity: { id: finding.id } } }} /></p><p className="mt-1 text-[11px] leading-4 text-ds-muted">{surveyDiagnosticText(finding, locale, 'action')}</p></td><td className="px-3 py-3 tabular-nums text-ds-muted">{finding.row ? t('engineeringRowNumber', { row: finding.row }) : '—'}</td><td className="px-3 py-3">{finding.status === 'resolved' ? <span className="text-[11px] text-ds-muted">{t('engineeringFindingResolved')}</span> : finding.status === 'accepted' ? <span className="inline-flex items-center gap-1 text-[11px] text-green-700 dark:text-green-300"><CheckCircle2 className="h-3.5 w-3.5" />{t('engineeringFindingAccepted')}</span> : finding.severity === 'warning' ? <span className="text-[11px] text-amber-800 dark:text-amber-200">{t('engineeringPendingConfirmation')}</span> : finding.severity === 'blocking' ? <button type="button" onClick={() => importInputRef.current?.click()} className="min-h-11 text-[11px] font-medium text-accent">{t('engineeringReplaceSource')}</button> : <span className="text-[11px] text-ds-faint">{t('engineeringNoActionShort')}</span>}</td></tr>) : <tr><td colSpan={4} className="px-3 py-10 text-center text-ds-muted">{t('engineeringNoIssuesShort')}</td></tr>}</tbody></table></div></div></div>}
-              {activeDataset ? <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t border-ds-border-muted bg-ds-card p-4">
+              {!activeDataset ? <EmptyState title={t('engineeringSelectOrImportDataset')} detail={t('engineeringQualityEmptyDetail')} /> : <div className="p-5"><details open><summary className="cursor-pointer py-1 text-[12px] font-medium text-ds-muted">{t('engineeringIssueCounts', { blocking: blockingFindings.length, warnings: warningFindings.length })}</summary><div className="mt-2 grid grid-cols-2 gap-2 lg:grid-cols-4"><Metric label={t('engineeringFindingBlocking')} value={blockingFindings.length} detail={t('engineeringMustFixSource')} tone={blockingFindings.length ? 'danger' : 'success'} /><Metric label={t('engineeringFindingWarning')} value={warningFindings.length} detail={t('engineeringNeedsHumanConfirmation')} tone={warningFindings.length ? 'warning' : 'success'} /><Metric label={t('engineeringFindingAccepted')} value={acceptedWarnings} detail={t('engineeringIncludedInReview')} tone={acceptedWarnings ? 'warning' : 'neutral'} /><Metric label={t('engineeringDatasetStatus')} value={statusLabel(activeDataset.status, t)} detail={t('engineeringObservationCount', { count: activeDataset.observationCount })} /></div></details><div className="mt-4 overflow-hidden rounded-lg border border-ds-border-muted"><div className="overflow-x-auto"><table className="min-w-full text-left text-[12px]"><thead className="bg-ds-subtle text-ds-muted"><tr><th className="w-24 px-3 py-2.5 font-semibold">{t('engineeringFindingLevel')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringFindingProblem')}</th><th className="w-24 px-3 py-2.5 font-semibold">{t('engineeringSourceRow')}</th><th className="w-28 px-3 py-2.5 font-semibold">{t('engineeringDisposition')}</th></tr></thead><tbody className="divide-y divide-ds-border-muted">{activeDataset.findings.length ? activeDataset.findings.map((finding, index) => <tr key={finding.id} tabIndex={-1} data-evidence-key={JSON.stringify(['finding', finding.id])} className={`focus:bg-accent/10 focus:outline focus:outline-2 focus:outline-accent ${finding.status === 'open' && finding.severity === 'blocking' ? 'bg-red-50/60 dark:bg-red-500/5' : ''}`}><td className="px-3 py-3"><span className={`rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${findingTone[finding.severity]}`}>{finding.severity === 'blocking' ? t('engineeringFindingBlocking') : finding.severity === 'warning' ? t('engineeringFindingWarning') : t('engineeringFindingInfo')}</span></td><td className="min-w-[310px] px-3 py-3"><p className="text-ds-ink">{surveyDiagnosticText(finding, locale)}<EngineeringEvidenceQuestion label={surveyDiagnosticText(finding, locale)} reference={{ kind: 'monitoring-dataset', datasetId: activeDataset.id, datasetRevision: activeDataset.revision, sourceFileHash: activeDataset.sourceFileHash, selector: { path: ['findings', index], identity: { id: finding.id } } }} /></p><p className="mt-1 text-[11px] leading-4 text-ds-muted">{surveyDiagnosticText(finding, locale, 'action')}</p></td><td className="px-3 py-3 tabular-nums text-ds-muted">{finding.row ? t('engineeringRowNumber', { row: finding.row }) : '—'}</td><td className="px-3 py-3">{finding.status === 'resolved' ? <span className="text-[11px] text-ds-muted">{t('engineeringFindingResolved')}</span> : finding.status === 'accepted' ? <span className="inline-flex items-center gap-1 text-[11px] text-green-700 dark:text-green-300"><CheckCircle2 className="h-3.5 w-3.5" />{t('engineeringFindingAccepted')}</span> : finding.severity === 'warning' ? <span className="text-[11px] text-amber-800 dark:text-amber-200">{t('engineeringPendingConfirmation')}</span> : finding.severity === 'blocking' ? <button type="button" onClick={() => importInputRef.current?.click()} className="h-8 text-[11px] font-medium text-accent">{t('engineeringReplaceSource')}</button> : <span className="text-[11px] text-ds-faint">{t('engineeringNoActionShort')}</span>}</td></tr>) : <tr><td colSpan={4} className="px-3 py-10 text-center text-ds-muted">{t('engineeringNoIssuesShort')}</td></tr>}</tbody></table></div></div></div>}
+              {activeDataset ? <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t border-ds-border-muted bg-ds-main px-4 py-3">
                 <p className="mr-auto text-[12px] text-ds-muted">{t('engineeringConfirmSourceUnit', { source: activeDataset.sourceFileName, unit: overview.project.unit })}</p>
-                <button type="button" onClick={() => setTab('project')} className="min-h-11 px-3 text-[12px] text-ds-muted">{t('engineeringEditBasis')}</button>
-                {warningFindings.length ? <button type="button" disabled={!runtimeReady || busy || blockingFindings.length > 0} onClick={() => void acceptWarnings()} className="min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50">{t('engineeringConfirmContinue', { count: warningFindings.length })}</button> : <button type="button" disabled={!runtimeReady || busy || blockingFindings.length > 0 || activeDataset.status !== 'validated'} onClick={() => void runAnalysis()} className="min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50">{t('surveyStartCalculation')}</button>}
+                <button type="button" onClick={() => setTab('dashboard')} className="h-9 px-3 text-[12px] text-ds-muted hover:text-ds-ink">{t('engineeringEditBasis')}</button>
+                {warningFindings.length ? (
+                  <>
+                    <button type="button" disabled={!runtimeReady || busy || blockingFindings.length > 0} onClick={() => void acceptWarnings()} className="h-9 rounded-lg border border-accent/40 bg-accent/10 px-3.5 text-[12.5px] font-semibold text-accent disabled:opacity-50">{t('engineeringConfirmContinue', { count: warningFindings.length })}</button>
+                    <button type="button" disabled={!runtimeReady || busy || blockingFindings.length > 0} onClick={() => void acceptWarningsAndRunAnalysis()} className="h-9 rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white disabled:opacity-50">{locale.startsWith('zh') ? '确认提示并立即计算' : 'Confirm & Calculate'}</button>
+                  </>
+                ) : <button type="button" disabled={!runtimeReady || busy || blockingFindings.length > 0 || activeDataset.status !== 'validated'} onClick={() => void runAnalysis()} className="h-9 rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white disabled:opacity-50">{t('surveyStartCalculation')}</button>}
               </div> : null}
             </section> : null}
 
-
             {(displayTab === 'source' || displayTab === 'survey' || displayTab === 'precision') ? <section>
+              {displayTab === 'precision' && overview.datasets.length > 0 ? (
+                <div className="flex items-center justify-end border-b border-ds-border-muted bg-ds-card px-4 py-2">
+                  <button type="button" onClick={() => setTab('analysis', 'monitoring')} className="text-[12px] font-medium text-accent hover:underline">
+                    {locale.startsWith('zh') ? '切换至变形监测统计与趋势曲线 →' : 'Switch to Monitoring Results →'}
+                  </button>
+                </div>
+              ) : null}
               <SurveyAdjustmentPanel key={surveyFileScope} project={overview.project} runtimeReady={runtimeReady}
                 compact
                 refreshToken={surveyRefreshToken}
@@ -1300,32 +2102,36 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                 onAdjustmentComplete={(id) => { recordEngineeringUsage('resultsReached'); setSurveyAdjustmentIds((current) => current.includes(id) ? current : [...current, id]); setTab('precision'); void Promise.all([loadOverview(selectedProjectId), loadSurveySummary(selectedProjectId)]) }} onDeformationComplete={(id) => setSurveyDeformationIds((current) => current.includes(id) ? current : [...current, id])} />
             </section> : null}
 
-
-
             {displayTab === 'analysis' ? <section tabIndex={-1} data-evidence-key={JSON.stringify(['analysis', activeAnalysis?.id])} className="focus:outline focus:outline-2 focus:outline-accent">
-              <PanelHeading title={t('engineeringAnalysisPanelTitle')} description={t('engineeringAnalysisPanelDescription')} action={<div className="flex items-center gap-2"><button type="button" onClick={() => void createChart()} disabled={!runtimeReady || busy || !activeAnalysis} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"><BarChart3 className="h-3.5 w-3.5" />{t('engineeringTrendChart')}</button><button type="button" onClick={() => void runAnalysis()} disabled={!runtimeReady || busy || !activeDataset || blockingFindings.length > 0 || warningFindings.length > 0 || activeDataset.status !== 'validated'} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-ds-border px-3 text-[12px] font-medium text-ds-muted disabled:opacity-50"><Activity className="h-3.5 w-3.5" />{t('engineeringRunAnalysis')}</button></div>} />
-              {!activeDataset ? <EmptyState title={t('engineeringNoMonitoringSelected')} detail={t('engineeringAnalysisEmptyDetail')} /> : !activeAnalysis ? <EmptyState title={t('engineeringNoAnalysis')} detail={t('engineeringAnalysisResultDetail')} action={<button type="button" onClick={() => void runAnalysis()} disabled={!runtimeReady || busy} className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-50"><Activity className="h-3.5 w-3.5" />{t('engineeringRunDeterministicAnalysis')}</button>} /> : <div className="p-5"><div className="grid grid-cols-2 gap-2 lg:grid-cols-5"><Metric label={t('engineeringStatusNormal')} value={analysisCounts.normal} detail={t('engineeringBelowWarningThreshold')} tone="success" /><Metric label={t('engineeringStatusWarning')} value={analysisCounts.warning} detail={t('engineeringAttentionRange')} tone={analysisCounts.warning ? 'warning' : 'neutral'} /><Metric label={t('engineeringStatusAlarm')} value={analysisCounts.alarm} detail={t('engineeringAtOrAboveThreshold')} tone={analysisCounts.alarm ? 'danger' : 'neutral'} /><Metric label={t('engineeringStatusControl')} value={analysisCounts.control} detail={t('engineeringControlState')} tone={analysisCounts.control ? 'danger' : 'neutral'} /><Metric label={t('engineeringStatusUnresolved')} value={analysisCounts.unresolved} detail={t('engineeringThresholdUnresolvedReason')} tone={analysisCounts.unresolved ? 'warning' : 'neutral'} /></div>{chart ? <div className="mt-4 flex items-center gap-2 border border-ds-border-muted bg-ds-card px-3 py-2 text-[12px]"><BarChart3 className="h-4 w-4 text-accent" /><span className="min-w-0 flex-1 truncate text-ds-muted">{t('engineeringChartCreated')}</span><span className="rounded bg-green-100 px-1.5 py-0.5 text-[10.5px] text-green-800 dark:bg-green-500/15 dark:text-green-300">{statusLabel(chart.validation, t)}</span></div> : null}<div className="mt-5 overflow-hidden border border-ds-border-muted"><div className="overflow-x-auto"><table className="min-w-full text-left text-[12px]"><thead className="sticky top-0 bg-ds-subtle text-ds-muted"><tr><th className="px-3 py-2.5 font-semibold">{t('engineeringAnalysisTableItemPoint')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringCurrentValue')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringCumulativeChange')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringChangeRate')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringTrend')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringThresholdStatus')}</th></tr></thead><tbody className="divide-y divide-ds-border-muted">{activeAnalysis.results.map((result, index) => <tr key={`${result.monitoringItem}-${result.point}`} className={monitoringThresholdStatus(result) === 'alarm' || monitoringThresholdStatus(result) === 'control' ? 'bg-red-50/60 dark:bg-red-500/5' : monitoringThresholdStatus(result) === 'warning' ? 'bg-amber-50/50 dark:bg-amber-500/5' : 'hover:bg-accent/5'}><td className="px-3 py-3"><p className="font-medium text-ds-ink">{result.point}<EngineeringEvidenceQuestion label={`${result.monitoringItem} / ${result.point}`} reference={{ kind: 'monitoring-analysis', analysisId: activeAnalysis.id, datasetId: activeAnalysis.datasetId, inputHash: activeAnalysis.inputHash, algorithmVersion: activeAnalysis.algorithmVersion, selector: { path: ['results', index], identity: { monitoringItem: result.monitoringItem, point: result.point } } }} /></p><p className="mt-0.5 text-[10.5px] text-ds-faint">{result.monitoringItem}</p></td><td className="px-3 py-3 tabular-nums font-medium text-ds-ink"><MonitoringResultValue value={result.currentValue} unit={result.unit} locale={locale} t={t} /></td><td className="px-3 py-3 tabular-nums text-ds-ink"><MonitoringResultValue value={result.cumulativeChange} unit={result.unit} locale={locale} t={t} /></td><td className="px-3 py-3 tabular-nums text-ds-ink"><MonitoringResultValue value={result.changeRate} unit={result.unit} perDay locale={locale} t={t} /></td><td className="px-3 py-3"><span className="text-ds-muted">{statusLabel(result.trend, t)}{result.anomaly ? <span className="ml-1.5 text-red-600 dark:text-red-300">{t('engineeringAnomaly')}</span> : null}</span></td><td className="px-3 py-3"><span className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium ${thresholdTone[monitoringThresholdStatus(result)]}`}>{statusLabel(monitoringThresholdStatus(result), t)}</span>{result.unitStatus === 'source-differs' ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringSourceUnitDiffers', { sourceUnit: result.unit, projectUnit: overview.project.unit })}</p> : result.unitStatus === 'conflict' ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringUnitConflict')}</p> : !result.unit?.trim() || !result.unitStatus ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringLegacyThreshold', { status: statusLabel(result.thresholdStatus, t) })}</p> : null}</td></tr>)}</tbody></table></div></div><p className="mt-3 text-[11px] text-ds-faint">{activeDataset.sourceFileName} · {formatDate(activeAnalysis.createdAt, locale)}</p><button type="button" onClick={() => setTab('deliverables')} className="mt-4 min-h-11 rounded-md bg-accent px-4 text-sm font-medium text-white">{t('engineeringExportDraft')}</button></div>}
+              <PanelHeading title={t('engineeringAnalysisPanelTitle')} description={t('engineeringAnalysisPanelDescription')} action={<div className="flex items-center gap-2">{surveyNetworks.length > 0 ? <button type="button" onClick={() => setTab('precision', 'survey')} className="inline-flex h-8 items-center rounded-md border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-accent hover:bg-ds-hover">{locale.startsWith('zh') ? '查看平差成果' : 'Survey Results'}</button> : null}<button type="button" onClick={() => void createChart()} disabled={!runtimeReady || busy || !activeAnalysis} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/5 px-2.5 text-[12px] font-semibold text-accent hover:bg-accent/10 disabled:opacity-50"><BarChart3 className="h-3.5 w-3.5" />{t('engineeringTrendChart')}</button><button type="button" onClick={() => void runAnalysis()} disabled={!runtimeReady || busy || !activeDataset || blockingFindings.length > 0 || warningFindings.length > 0 || activeDataset.status !== 'validated'} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-ds-border px-3 text-[12px] font-medium text-ds-muted disabled:opacity-50"><Activity className="h-3.5 w-3.5" />{t('engineeringRunAnalysis')}</button></div>} />
+              {!activeDataset ? <EmptyState title={t('engineeringNoMonitoringSelected')} detail={t('engineeringAnalysisEmptyDetail')} /> : !activeAnalysis ? <EmptyState title={t('engineeringNoAnalysis')} detail={t('engineeringAnalysisResultDetail')} action={<button type="button" onClick={() => void runAnalysis()} disabled={!runtimeReady || busy} className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-50"><Activity className="h-3.5 w-3.5" />{t('engineeringRunDeterministicAnalysis')}</button>} /> : <div className="p-5"><div className="grid grid-cols-2 gap-2 lg:grid-cols-5"><Metric label={t('engineeringStatusNormal')} value={analysisCounts.normal} detail={t('engineeringBelowWarningThreshold')} tone="success" /><Metric label={t('engineeringStatusWarning')} value={analysisCounts.warning} detail={t('engineeringAttentionRange')} tone={analysisCounts.warning ? 'warning' : 'neutral'} /><Metric label={t('engineeringStatusAlarm')} value={analysisCounts.alarm} detail={t('engineeringAtOrAboveThreshold')} tone={analysisCounts.alarm ? 'danger' : 'neutral'} /><Metric label={t('engineeringStatusControl')} value={analysisCounts.control} detail={t('engineeringControlState')} tone={analysisCounts.control ? 'danger' : 'neutral'} /><Metric label={t('engineeringStatusUnresolved')} value={analysisCounts.unresolved} detail={t('engineeringThresholdUnresolvedReason')} tone={analysisCounts.unresolved ? 'warning' : 'neutral'} /></div>{chart || inlineChartSvg ? <div className="mt-4 overflow-hidden rounded-xl border border-ds-border bg-ds-card"><div className="flex flex-wrap items-center gap-2 border-b border-ds-border-muted px-3.5 py-2.5 text-[12px]"><BarChart3 className="h-4 w-4 text-accent" /><span className="min-w-0 flex-1 truncate font-medium text-ds-ink">{t('engineeringChartCreated')}</span>{chartPath ? <button type="button" onClick={() => previewWorkspaceFile({ workspaceRoot, path: chartPath })} className="inline-flex items-center gap-1 text-[11.5px] font-medium text-accent hover:underline"><PanelRightOpen className="h-3.5 w-3.5" />{locale.startsWith('zh') ? '右侧大图预览' : 'Open in sidebar'}</button> : null}{chartPath ? <button type="button" onClick={() => void saveGeneratedWorkspaceFileAs({ workspaceRoot, sourcePath: chartPath, suggestedName: chartPath.split('/').pop(), mimeType: 'image/svg+xml' })} className="text-[11.5px] text-ds-muted hover:text-ds-ink">{locale.startsWith('zh') ? '导出 SVG' : 'Export SVG'}</button> : null}{chart ? <span className="rounded bg-green-100 px-1.5 py-0.5 text-[10.5px] text-green-800 dark:bg-green-500/15 dark:text-green-300">{statusLabel(chart.validation, t)}</span> : null}</div>{inlineChartSvg ? <div className="overflow-x-auto bg-white p-3 dark:bg-ds-card" data-testid="engineering-inline-trend-svg" dangerouslySetInnerHTML={{ __html: inlineChartSvg }} /> : null}</div> : <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-ds-border bg-ds-card px-4 py-3 text-[12px]"><span className="text-ds-muted">{locale.startsWith('zh') ? '已生成测点统计结果，可一键渲染多测点时序变形趋势 SVG 曲线图：' : 'Generate interactive SVG deformation trend curves for current monitoring results:'}</span><button type="button" disabled={!runtimeReady || busy} onClick={() => void createChart()} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-95 disabled:opacity-50"><BarChart3 className="h-3.5 w-3.5" />{t('engineeringTrendChart')}</button></div>}<div className="mt-4 flex flex-wrap items-center gap-1.5 text-[11.5px]">{([['all', locale.startsWith('zh') ? `全部测点 (${activeAnalysis.results.length})` : `All (${activeAnalysis.results.length})`], ['warn-alarm', locale.startsWith('zh') ? `预警与报警 (${analysisCounts.warning + analysisCounts.alarm + analysisCounts.control})` : `Alerts (${analysisCounts.warning + analysisCounts.alarm + analysisCounts.control})`], ['anomaly', locale.startsWith('zh') ? `异常突变 (${activeAnalysis.results.filter(r => r.anomaly).length})` : `Anomalies (${activeAnalysis.results.filter(r => r.anomaly).length})`]] as const).map(([filterKey, filterLabel]) => <button key={filterKey} type="button" onClick={() => setResultFilter(filterKey)} className={`rounded-md px-2.5 py-1 font-medium transition ${resultFilter === filterKey ? 'bg-accent text-white' : 'border border-ds-border bg-ds-card text-ds-muted hover:text-ds-ink'}`}>{filterLabel}</button>)}</div><div className="mt-3 overflow-hidden rounded-lg border border-ds-border-muted"><div className="overflow-x-auto"><table className="min-w-full text-left text-[12px]"><thead className="sticky top-0 bg-ds-subtle text-ds-muted"><tr><th className="px-3 py-2.5 font-semibold">{t('engineeringAnalysisTableItemPoint')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringCurrentValue')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringCumulativeChange')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringChangeRate')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringTrend')}</th><th className="px-3 py-2.5 font-semibold">{t('engineeringThresholdStatus')}</th></tr></thead><tbody className="divide-y divide-ds-border-muted">{filteredAnalysisResults.map((result, index) => <tr key={`${result.monitoringItem}-${result.point}`} className={monitoringThresholdStatus(result) === 'alarm' || monitoringThresholdStatus(result) === 'control' ? 'bg-red-50/60 dark:bg-red-500/5' : monitoringThresholdStatus(result) === 'warning' ? 'bg-amber-50/50 dark:bg-amber-500/5' : 'hover:bg-accent/5'}><td className="px-3 py-3"><p className="font-medium text-ds-ink">{result.point}<EngineeringEvidenceQuestion label={`${result.monitoringItem} / ${result.point}`} reference={{ kind: 'monitoring-analysis', analysisId: activeAnalysis.id, datasetId: activeAnalysis.datasetId, inputHash: activeAnalysis.inputHash, algorithmVersion: activeAnalysis.algorithmVersion, selector: { path: ['results', activeAnalysis.results.indexOf(result) >= 0 ? activeAnalysis.results.indexOf(result) : index], identity: { monitoringItem: result.monitoringItem, point: result.point } } }} /></p><p className="mt-0.5 text-[10.5px] text-ds-faint">{result.monitoringItem}</p></td><td className="px-3 py-3 tabular-nums font-medium text-ds-ink"><MonitoringResultValue value={result.currentValue} unit={result.unit} locale={locale} t={t} /></td><td className="px-3 py-3 tabular-nums text-ds-ink"><MonitoringResultValue value={result.cumulativeChange} unit={result.unit} locale={locale} t={t} /></td><td className="px-3 py-3 tabular-nums text-ds-ink"><MonitoringResultValue value={result.changeRate} unit={result.unit} perDay locale={locale} t={t} /></td><td className="px-3 py-3"><span className="text-ds-muted">{statusLabel(result.trend, t)}{result.anomaly ? <span className="ml-1.5 text-red-600 dark:text-red-300">{t('engineeringAnomaly')}</span> : null}</span></td><td className="px-3 py-3"><span className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium ${thresholdTone[monitoringThresholdStatus(result)]}`}>{statusLabel(monitoringThresholdStatus(result), t)}</span>{result.unitStatus === 'source-differs' ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringSourceUnitDiffers', { sourceUnit: result.unit, projectUnit: overview.project.unit })}</p> : result.unitStatus === 'conflict' ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringUnitConflict')}</p> : !result.unit?.trim() || !result.unitStatus ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringLegacyThreshold', { status: statusLabel(result.thresholdStatus, t) })}</p> : null}</td></tr>)}</tbody></table></div></div><p className="mt-3 text-[11px] text-ds-faint">{activeDataset.sourceFileName} · {formatDate(activeAnalysis.createdAt, locale)}</p><button type="button" onClick={() => setTab('deliverables')} className="mt-4 h-9 rounded-lg bg-accent px-4 text-sm font-medium text-white">{t('engineeringExportDraft')}</button></div>}
             </section> : null}
 
             {(displayTab === 'deliverables' || displayTab === 'review') ? <section>
               {previewComparisons.length ? <div role="status" tabIndex={-1} data-comparison-delivery className="border-b border-ds-border-muted px-5 py-3 text-[12px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"><p className="font-medium text-ds-ink">{t('surveyPeriodComparisonTitle')}</p>{previewComparisons.map(item => <p key={item.id} className="mt-1 break-words text-ds-muted">{t('surveyPeriodExportScope', { reference: item.referenceEpoch, current: item.currentEpoch, count: item.segments.length })}</p>)}{comparisonPreviewStale ? <p className="mt-2 text-amber-700 dark:text-amber-300">{t('surveyPeriodExportStale')}</p> : null}</div> : null}
-              <PanelHeading title={t('engineeringDeliverablesTitle')} description={t('engineeringDeliverablesDescription')} action={<button type="button" onClick={() => void previewDeliverables()} disabled={!runtimeReady || busy || !hasDeliveryInputs} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-white disabled:opacity-50"><FileOutput className="h-3.5 w-3.5" />{t('engineeringGeneratePreview')}</button>} />
-              <SurveyCollaborationPanel binding={{projectId:overview.project.id,projectRevision:overview.project.revision,workspaceRoot:overview.project.workspace}} manifestId={displayedPreview ? undefined : latestManifest?.id} manifests={overview.manifests} enabled={runtimeReady&&!busy} />
-              {!hasDeliveryInputs ? <EmptyState title={t('engineeringChooseDataset')} detail={t('engineeringDeliverablesEmptyDetail')} /> : <div className="p-5"><div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))] gap-5"><div><div className="border border-ds-border-muted"><div className="flex flex-wrap items-start justify-between gap-2 border-b border-ds-border-muted px-3 py-3"><div className="min-w-0 flex-1"><p className="text-[13px] font-semibold text-ds-ink">{t('engineeringPreviewOutput')}</p><p className="mt-0.5 text-[11px] text-ds-faint">{t(manifestOutputs.length ? displayedPreview && !preview ? 'engineeringDraftRestored' : 'engineeringDraftReady' : 'engineeringPreviewNotGenerated')}</p></div>{!displayedPreview && latestManifest ? <span className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-1.5 py-0.5 text-[10.5px] text-blue-800 dark:bg-blue-500/15 dark:text-blue-300">{t('engineeringReviewStatus')}: {statusLabel(latestManifest.reviewStatus, t)}</span> : displayedPreview ? <span className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-1.5 py-0.5 text-[10.5px] text-blue-800 dark:bg-blue-500/15 dark:text-blue-300">{t('engineeringNotArchived')}</span> : null}</div>{deliveryCitations.length ? <div className="border-b border-ds-border-muted px-3 py-3"><p className="mb-1 text-[11px] font-medium text-ds-muted">{t('engineeringSourceCitations')}</p>{deliveryCitations.map((citation) => <p key={citation.id} className="text-[11px] leading-5 text-ds-muted">{professionalCitationDisplay(citation.source, citation.sourceType, citation.locator, locale.startsWith('en'))}</p>)}</div> : null}{professionalOutputs.length ? <div className="divide-y divide-ds-border-muted">{professionalOutputs.map(renderDeliveryOutput)}</div> : <div className="px-3 py-12 text-center text-[12px] text-ds-muted">{t(overview.latestPreviewUnavailable ? 'engineeringRecordedPreviewUnavailable' : 'engineeringPreviewEmpty')}</div>}{internalOutputs.length ? <details className="border-t border-ds-border-muted px-3 py-3"><summary className="cursor-pointer text-[12px] font-medium text-ds-muted">{t('engineeringInternalRecords')}</summary><p className="mt-2 text-[11px] leading-5 text-ds-faint">{t('engineeringInternalRecordsDescription')}</p><div className="mt-2 divide-y divide-ds-border-muted">{internalOutputs.map(renderDeliveryOutput)}</div></details> : null}</div>{latestRun ? <details className="mt-4 border border-ds-border-muted px-3 py-3 text-[12px]"><summary className="cursor-pointer">{t('engineeringAdvancedDetails')}</summary><div><p className="font-medium text-ds-ink">{t('engineeringLatestRun')}</p><p className="mt-1 text-ds-muted">{statusLabel(latestRun.status, t)} · {formatDate(latestRun.updatedAt, locale)}</p>{latestRun.error ? <p className="mt-1 text-red-700 dark:text-red-300">{surveyRuntimeErrorText(latestRun.error, locale)}</p> : null}</div></details> : null}</div><details className="self-start border border-ds-border-muted bg-ds-card"><summary className="cursor-pointer px-3 py-3 text-sm text-ds-muted">{t('engineeringCitations')}</summary><div className="border-b border-ds-border-muted px-3 py-3"><p className="text-[13px] font-semibold text-ds-ink">{t('engineeringCitations')}</p><p className="mt-1 text-[11px] leading-4 text-ds-faint">{t('engineeringCitationsDescription')}</p></div><div className="space-y-2 px-3 py-3"><select aria-label={t('engineeringCitationType')} value={citationType} onChange={(event) => setCitationType(event.target.value as Citation['sourceType'])} className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink outline-none focus:border-accent"><option value="standard">{t('engineeringStandardClause')}</option><option value="knowledge-base">{t('engineeringKnowledgeBase')}</option><option value="attachment">{t('engineeringLocalAttachment')}</option><option value="other">{t('engineeringOtherSource')}</option></select><input aria-label={t('engineeringSourceNamePlaceholder')} value={citationSource} onChange={(event) => setCitationSource(event.target.value)} placeholder={t('engineeringSourceNamePlaceholder')} className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent" /><input aria-label={t('engineeringLocatorPlaceholder')} value={citationLocator} onChange={(event) => setCitationLocator(event.target.value)} placeholder={t('engineeringLocatorPlaceholder')} className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent" /><button type="button" onClick={addCitation} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-ds-border px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"><Plus className="h-3.5 w-3.5" />{t('engineeringAddCitation')}</button></div><div className="divide-y divide-ds-border-muted border-t border-ds-border-muted">{citations.length ? citations.map((citation) => <div key={citation.id} className="group flex gap-2 px-3 py-2.5"><FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" /><div className="min-w-0 flex-1"><p className="truncate text-[11px] font-medium text-ds-ink">{professionalCitationSource(citation.source, citation.sourceType, locale.startsWith('en'))}</p><p className="mt-0.5 truncate text-[10.5px] text-ds-faint">{t(({ standard: 'engineeringStandardClause', 'knowledge-base': 'engineeringKnowledgeBase', attachment: 'engineeringLocalAttachment', other: 'engineeringOtherSource' } as const)[citation.sourceType])}{professionalCitationLocator(citation.locator) ? ` · ${professionalCitationLocator(citation.locator)}` : ''}</p></div><button type="button" onClick={() => setCitations((current) => current.filter((item) => item.id !== citation.id))} className="text-ds-faint opacity-0 transition hover:text-red-600 group-hover:opacity-100 focus-visible:opacity-100" aria-label={t('engineeringRemoveCitation', { source: professionalCitationSource(citation.source, citation.sourceType, locale.startsWith('en')) })}>×</button></div>) : <p className="px-3 py-4 text-[11px] text-ds-faint">{t('engineeringNoCitations')}</p>}</div></details></div></div>}
+              <PanelHeading
+                title={t('engineeringDeliverablesTitle')}
+                description={t('engineeringDeliverablesDescription')}
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => void previewDeliverables()} disabled={!runtimeReady || busy || !hasDeliveryInputs} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/5 px-3 text-[12px] font-semibold text-accent hover:bg-accent/10 disabled:opacity-50"><FileOutput className="h-3.5 w-3.5" />{t('engineeringGeneratePreview')}</button>
+                    <button type="button" data-testid="engineering-preview-and-finalize" onClick={() => void previewAndFinalizeDeliverables()} disabled={!runtimeReady || busy || !hasDeliveryInputs} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-95 disabled:opacity-50"><FileCheck2 className="h-3.5 w-3.5" />{locale.startsWith('zh') ? '一键生成并归档固化' : 'Generate & Finalize'}</button>
+                  </div>
+                }
+              />
+              {!hasDeliveryInputs ? <EmptyState title={t('engineeringChooseDataset')} detail={t('engineeringDeliverablesEmptyDetail')} /> : <div className="p-5"><div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))] gap-5"><div><div className="rounded-xl border border-ds-border-muted bg-ds-card"><div className="flex flex-wrap items-start justify-between gap-2 border-b border-ds-border-muted px-3.5 py-3"><div className="min-w-0 flex-1"><p className="text-[13px] font-semibold text-ds-ink">{t('engineeringPreviewOutput')}</p><p className="mt-0.5 text-[11px] text-ds-faint">{t(manifestOutputs.length ? displayedPreview && !preview ? 'engineeringDraftRestored' : 'engineeringDraftReady' : 'engineeringPreviewNotGenerated')}</p></div>{!displayedPreview && latestManifest ? <span className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-1.5 py-0.5 text-[10.5px] text-blue-800 dark:bg-blue-500/15 dark:text-blue-300">{t('engineeringReviewStatus')}: {statusLabel(latestManifest.reviewStatus, t)}</span> : displayedPreview ? <span className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-1.5 py-0.5 text-[10.5px] text-blue-800 dark:bg-blue-500/15 dark:text-blue-300">{t('engineeringNotArchived')}</span> : null}</div>{deliveryCitations.length ? <div className="border-b border-ds-border-muted px-3.5 py-3"><p className="mb-1 text-[11px] font-medium text-ds-muted">{t('engineeringSourceCitations')}</p>{deliveryCitations.map((citation) => <p key={citation.id} className="text-[11px] leading-5 text-ds-muted">{professionalCitationDisplay(citation.source, citation.sourceType, citation.locator, locale.startsWith('en'))}</p>)}</div> : null}{professionalOutputs.length ? <div className="divide-y divide-ds-border-muted">{professionalOutputs.map(renderDeliveryOutput)}</div> : <div className="px-3 py-12 text-center text-[12px] text-ds-muted">{t(overview.latestPreviewUnavailable ? 'engineeringRecordedPreviewUnavailable' : 'engineeringPreviewEmpty')}</div>}{internalOutputs.length ? <details className="border-t border-ds-border-muted px-3.5 py-3"><summary className="cursor-pointer text-[12px] font-medium text-ds-muted">{t('engineeringInternalRecords')}</summary><p className="mt-2 text-[11px] leading-5 text-ds-faint">{t('engineeringInternalRecordsDescription')}</p><div className="mt-2 divide-y divide-ds-border-muted">{internalOutputs.map(renderDeliveryOutput)}</div></details> : null}</div>{latestRun ? <details className="mt-4 rounded-lg border border-ds-border-muted px-3 py-2.5 text-[12px]"><summary className="cursor-pointer">{t('engineeringAdvancedDetails')}</summary><div className="mt-2"><p className="font-medium text-ds-ink">{t('engineeringLatestRun')}</p><p className="mt-1 text-ds-muted">{statusLabel(latestRun.status, t)} · {formatDate(latestRun.updatedAt, locale)}</p>{latestRun.error ? <p className="mt-1 text-red-700 dark:text-red-300">{surveyRuntimeErrorText(latestRun.error, locale)}</p> : null}</div></details> : null}</div><details open className="self-start rounded-xl border border-ds-border-muted bg-ds-card"><summary className="cursor-pointer px-3.5 py-3 text-sm font-medium text-ds-ink">{t('engineeringCitations')}</summary><div className="border-t border-ds-border-muted px-3.5 py-2.5"><p className="text-[11px] leading-4 text-ds-faint">{t('engineeringCitationsDescription')}</p></div><div className="space-y-2 px-3.5 py-3"><select aria-label={t('engineeringCitationType')} value={citationType} onChange={(event) => setCitationType(event.target.value as Citation['sourceType'])} className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink outline-none focus:border-accent"><option value="standard">{t('engineeringStandardClause')}</option><option value="knowledge-base">{t('engineeringKnowledgeBase')}</option><option value="attachment">{t('engineeringLocalAttachment')}</option><option value="other">{t('engineeringOtherSource')}</option></select><input aria-label={t('engineeringSourceNamePlaceholder')} value={citationSource} onChange={(event) => setCitationSource(event.target.value)} placeholder={t('engineeringSourceNamePlaceholder')} className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent" /><input aria-label={t('engineeringLocatorPlaceholder')} value={citationLocator} onChange={(event) => setCitationLocator(event.target.value)} placeholder={t('engineeringLocatorPlaceholder')} className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent" /><button type="button" onClick={addCitation} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-ds-border px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"><Plus className="h-3.5 w-3.5" />{t('engineeringAddCitation')}</button></div><div className="divide-y divide-ds-border-muted border-t border-ds-border-muted">{citations.length ? citations.map((citation) => <div key={citation.id} className="group flex gap-2 px-3.5 py-2.5"><FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" /><div className="min-w-0 flex-1"><p className="truncate text-[11px] font-medium text-ds-ink">{professionalCitationSource(citation.source, citation.sourceType, locale.startsWith('en'))}</p><p className="mt-0.5 truncate text-[10.5px] text-ds-faint">{t(({ standard: 'engineeringStandardClause', 'knowledge-base': 'engineeringKnowledgeBase', attachment: 'engineeringLocalAttachment', other: 'engineeringOtherSource' } as const)[citation.sourceType])}{professionalCitationLocator(citation.locator) ? ` · ${professionalCitationLocator(citation.locator)}` : ''}</p></div><button type="button" onClick={() => setCitations((current) => current.filter((item) => item.id !== citation.id))} className="text-ds-faint opacity-0 transition hover:text-red-600 group-hover:opacity-100 focus-visible:opacity-100" aria-label={t('engineeringRemoveCitation', { source: professionalCitationSource(citation.source, citation.sourceType, locale.startsWith('en')) })}>×</button></div>) : <p className="px-3.5 py-4 text-[11px] text-ds-faint">{t('engineeringNoCitations')}</p>}</div></details></div></div>}
             </section> : null}
 
-            {(displayTab === 'review' || displayTab === 'deliverables') ? <details className="m-4 rounded-lg border border-ds-border p-3" open={evidenceNavigation?.kind === 'artifact' ? true : undefined}><summary className="min-h-11 cursor-pointer text-sm font-medium text-ds-muted">{t('engineeringArchiveDetails')}</summary><section>
+            {(displayTab === 'review' || displayTab === 'deliverables') ? <details className="m-4 rounded-xl border border-ds-border bg-ds-card p-3" open={displayTab === 'review' || evidenceNavigation?.kind === 'artifact' ? true : undefined}><summary className="cursor-pointer py-1 text-sm font-medium text-ds-muted">{t('engineeringArchiveDetails')}</summary><section>
               <PanelHeading
                 title={t('engineeringReviewTitle')}
                 description={t('engineeringReviewDescription')}
                 action={<button type="button" onClick={() => void finalizeDeliverables()} disabled={!runtimeReady || busy || finalizationBlocked} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-blue-700 px-3 text-[12px] font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"><FileCheck2 className="h-3.5 w-3.5" />{t('engineeringGenerateReviewManifest')}</button>}
               />
               <div className="p-5">
-                <SurveyQualitySamplingWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady} />
-                <SurveyQualityAssessmentWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady} manifests={overview.manifests} />
                 <div className="engineering-review-layout">
                   <div>
-                    <div className="overflow-hidden border border-ds-border-muted">
+                    <div className="overflow-hidden rounded-lg border border-ds-border-muted">
                       <div className="border-b border-ds-border-muted bg-ds-subtle px-3 py-2.5 text-[12px] font-semibold text-ds-muted">{t('engineeringReviewChecklist')}</div>
                       <div className="divide-y divide-ds-border-muted">
                         <ReviewRow ok={previewComparisons.length ? comparisonPreviewCurrent : hasDeliveryInputs} label={t('engineeringReviewDatasetSelected')} detail={previewComparisons.length ? t('engineeringReviewSurveyInputs', { adjustments: comparisonAdjustmentIds.length, deformations: 0 }) : activeDataset ? `${activeDataset.sourceFileName} · ${activeDataset.observationCount.toLocaleString(locale)} ${t('engineeringObservationUnit')}` : hasSurveyDeliveryInputs ? t('engineeringReviewSurveyInputs', { adjustments: surveyAdjustmentIds.length, deformations: surveyDeformationIds.length }) : t('engineeringReviewChooseDataset')} />
@@ -1335,7 +2141,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                         <ReviewRow ok={professionalOutputs.length > 0} label={t('engineeringReviewDeliverablesReady')} detail={professionalOutputs.length ? t('engineeringReviewableOutputs', { count: professionalOutputs.length }) : t('engineeringReviewGenerateDeliverables')} />
                       </div>
                     </div>
-                    <div className="mt-5 border border-ds-border-muted">
+                    <div className="mt-5 rounded-lg border border-ds-border-muted">
                       <div className="border-b border-ds-border-muted px-3 py-3">
                         <p className="text-[13px] font-semibold text-ds-ink">{t('engineeringReviewManifestTitle')}</p>
                         <p className="mt-1 text-[11px] text-ds-faint">{t('engineeringReviewManifestHint')}</p>
@@ -1347,8 +2153,11 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                         return <div key={manifest.id} className="px-3 py-3"><div className="flex items-start gap-2"><FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-300" /><div className="min-w-0"><p className="text-[12px] font-medium text-ds-ink">{t('engineeringReviewDraftLabel')}</p>{deliverableOutputs.map(renderArchivedOutput)}{recordOutputs.length ? <details className="mt-2"><summary className="cursor-pointer text-[11px] text-ds-muted">{t('engineeringInternalRecords')}</summary>{recordOutputs.map(renderArchivedOutput)}</details> : null}<button type="button" aria-label={t('surveyAskEvidence', { label: t('engineeringReviewDraftLabel') })} onClick={() => askAboutDelivery(t('engineeringReviewDraftLabel'), { section: 'review', manifestId: manifest.id, runId: manifest.runId, reviewStatus: manifest.reviewStatus })} className="mt-1 text-[11px] text-accent">{t('surveyAskAgent')}</button><p className="mt-1 text-[11px] text-ds-muted">{t('engineeringReviewOutputs', { count: deliverableOutputs.length })} · {statusLabel(manifest.reviewStatus, t)} · {formatDate(manifest.finalizedAt, locale)}</p><EngineeringManifestVerification projectId={overview.project.id} manifestId={manifest.id} reviewStatus={manifest.reviewStatus} contextRevision={overview.project.revision} runtimeReady={runtimeReady} request={runtimeRequest} /><SurveyQualityWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, manifestId: manifest.id, outputs: manifest.outputs }} runtimeReady={runtimeReady} />{manifest.validation.warnings.length ? <p className="mt-1 text-[10.5px] text-amber-700 dark:text-amber-300">{t('engineeringReviewNotes', { count: manifest.validation.warnings.length })}</p> : null}</div></div></div>
                       })}</div> : <p className="px-3 py-8 text-center text-[12px] text-ds-muted">{t('engineeringReviewNone')}</p>}
                     </div>
+                    <div className="mt-4">
+                      <SurveyQualitySamplingWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady} />
+                    </div>
                   </div>
-                  <aside className="border border-ds-border-muted bg-ds-card">
+                  <aside className="rounded-lg border border-ds-border-muted bg-ds-card">
                     <div className="border-b border-ds-border-muted px-3 py-3"><p className="text-[13px] font-semibold text-ds-ink">{t('engineeringReviewStatus')}</p></div>
                     <div className="space-y-3 px-3 py-4">
                       <div className={`flex items-center gap-2 text-[12px] ${finalizationBlocked ? 'text-amber-800 dark:text-amber-200' : 'text-blue-800 dark:text-blue-300'}`}>{finalizationBlocked ? <AlertTriangle className="h-4 w-4" /> : <FileCheck2 className="h-4 w-4" />}<span>{finalizationBlocked ? t('engineeringReviewGateBlocked') : t('engineeringReviewGateReady')}</span></div>
@@ -1375,10 +2184,39 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
             </section> : null}
             {tab === 'skills' ? <section>
               <PanelHeading title={t('engineeringSkillsPanelTitle')} description={t('engineeringSkillsPanelDescription')} />
-              <EngineeringSkillsPanel runtimeReady={runtimeReady} />
+              <EngineeringSkillsPanel
+                runtimeReady={runtimeReady}
+                onSelectScenario={(prompt) => {
+                  prepareEngineeringQuestion(overview.project.workspace, overview.project.id, prompt, {
+                    projectId: overview.project.id,
+                    projectRevision: overview.project.revision,
+                    section: 'skills'
+                  })
+                  closeAdvanced()
+                  setAiOpen(true)
+                  window.requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.engineering-persistent-chat textarea')?.focus())
+                }}
+              />
             </section> : null}
-            {tab === 'advanced-models' ? <SurveyAdvancedModelWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady}
-                sourceSelection={activeSurveyNetwork && latestSurveyAdjustment ? { adjustmentId: latestSurveyAdjustment.run.id, networkId: activeSurveyNetwork.id, networkRevision: activeSurveyNetwork.revision } : undefined} /> : null}      </> : null}
+            {tab === 'advanced-models' ? <div className="space-y-4 p-4">
+              <SurveyAdvancedModelWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady}
+                sourceSelection={activeSurveyNetwork && latestSurveyAdjustment ? { adjustmentId: latestSurveyAdjustment.run.id, networkId: activeSurveyNetwork.id, networkRevision: activeSurveyNetwork.revision } : undefined} />
+              <details
+                className="rounded-lg border border-ds-border bg-ds-card p-3"
+                onToggle={(event) => setAdvancedQaOpen((event.currentTarget as HTMLDetailsElement).open)}
+              >
+                <summary className="cursor-pointer text-[12.5px] font-semibold text-ds-ink">
+                  {locale.startsWith('zh') ? '高级质检：质量扣分、评定与多角色协同审签' : 'Advanced QA: Scoring, Assessment & Collaboration'}
+                </summary>
+                {advancedQaOpen ? (
+                  <div className="mt-3 space-y-4">
+                    <SurveyQualityScoringWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady} />
+                    <SurveyQualityAssessmentWorkspace binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot }} runtimeReady={runtimeReady} manifests={overview.manifests} />
+                    <SurveyCollaborationPanel binding={{ projectId: overview.project.id, projectRevision: overview.project.revision, workspaceRoot: overview.project.workspace }} manifestId={displayedPreview ? undefined : latestManifest?.id} manifests={overview.manifests} enabled={runtimeReady && !busy} />
+                  </div>
+                ) : null}
+              </details>
+            </div> : null}      </> : null}
     </EngineeringDrawer>
     {busy ? <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center"><span role="status" className="inline-flex items-center gap-2 rounded-md border border-ds-border bg-ds-card px-3 py-2 text-[12px] text-ds-muted shadow-panel"><Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />{t('engineeringRuntimeProcessing')}</span></div> : null}
   </div></EngineeringEvidenceQuestions>

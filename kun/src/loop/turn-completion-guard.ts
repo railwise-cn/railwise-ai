@@ -9,7 +9,7 @@ const DELIVERABLE_EXTENSIONS = new Set([
 ])
 
 const DELIVERY_ACTION_PATTERN =
-  /(?:形成|生成|创建|制作|编写|撰写|导出|保存|交付|转换).{0,40}(?:文档|文件|报告|方案|表格|演示|幻灯片|PPT|PDF|Word|Excel|Markdown)|(?:文档|文件|报告|方案|表格|演示|幻灯片|PPT|PDF|Word|Excel|Markdown).{0,40}(?:形成|生成|创建|制作|编写|撰写|导出|保存|交付|转换)|(?:create|write|draft|generate|export|save|deliver|convert).{0,60}(?:document|report|spreadsheet|presentation|markdown|pdf|docx|xlsx|pptx|csv)/i
+  /(?:形成|生成|创建|制作|做(?:出|个|一份|一个|份)?|弄(?:个|一份|一个)?|编写|撰写|整理|设计|汇总|导出|保存|交付|转换).{0,40}(?:文档|文件|报告|方案|表格|台账|手册|简历|演示|幻灯片|PPTX?|PDF|Word|DOCX?|Excel|XLSX?|CSV|Markdown)|(?:文档|文件|报告|方案|表格|台账|手册|演示|幻灯片|PPTX?|PDF|Word|DOCX?|Excel|XLSX?|CSV|Markdown).{0,40}(?:形成|生成|创建|制作|编写|撰写|导出|保存|交付|转换)|(?:create|make|write|draft|generate|build|produce|export|save|deliver|convert).{0,60}(?:document|report|spreadsheet|presentation|slide\s*deck|markdown|pdf|docx|xlsx|pptx|csv)/i
 
 const VIDEO_DELIVERY_PATTERN =
   /(?:制作|生成|渲染|剪辑|导出|交付|做(?:出)?)[^，,。！？；;\n]{0,36}?(?:视频|短片|成片|宣传片)(?![\s的]*(?:脚本|文案|策划|大纲|教程|方案|分镜|镜头表))|\b(?:create|make|produce|generate|render|export|deliver)\b[^,.;!?\n]{0,60}?\b(?:video|film|mp4|m4v|mov)\b(?![\s-]+(?:script|outline|tutorial|storyboard|plan|guide))/i

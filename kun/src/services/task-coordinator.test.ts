@@ -301,6 +301,38 @@ describe('task commands before Turn allocation',()=>{
     expect(classifyTaskInput('连接飞书',false)).toBe('new')
     expect(classifyTaskInput('如何使用钉钉审批',false)).toBe('chat')
     expect(classifyTaskInput('帮我处理飞书待办',true)).toBe('new')
+    expect(classifyTaskInput('帮我做个ppt，介绍一下宁波睿威工程技术有限公司，20页左右',false)).toBe('new')
+  })
+
+  it('runs interactive deliverable tasks directly on the origin thread and supersedes paused tasks when re-requested', async () => {
+    const f = await fixture()
+    const prompt = '帮我做个ppt，介绍一下宁波睿威工程技术有限公司，相关信息你自己去官网上找，20页左右'
+    const first = await f.coordinator.command({
+      threadId: f.origin.id,
+      idempotencyKey: 'ppt-run-1',
+      request: { prompt }
+    })
+    expect(first.kind).toBe('task_started')
+    if (first.kind !== 'task_started') throw new Error('expected task_started')
+    expect(first.turn.threadId).toBe(f.origin.id)
+    expect(first.task?.visibility).toBe('task')
+    await f.turns.finishTurn({ threadId: f.origin.id, turnId: first.turn.turnId, status: 'aborted' })
+
+    // Simulate app restart pausing the interrupted interactive task instead of silently running it
+    const paused = f.tasks.pauseTask(first.task!.id, first.task!.revision, '应用上次退出时该任务尚未完成。')
+    expect(paused.status).toBe('paused')
+
+    // Re-sending the same prompt must start a fresh task and cancel the paused one instead of hijacking it as supplement
+    const second = await f.coordinator.command({
+      threadId: f.origin.id,
+      idempotencyKey: 'ppt-run-2',
+      request: { prompt }
+    })
+    expect(second.kind).toBe('task_started')
+    if (second.kind !== 'task_started') throw new Error('expected fresh task_started')
+    expect(second.turn.threadId).toBe(f.origin.id)
+    expect(second.task?.id).not.toBe(first.task?.id)
+    expect(f.repository.get(first.task!.id)?.status).toBe('cancelled')
   })
 
   it('preflights external work before allocating a model turn', async()=>{

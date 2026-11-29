@@ -103,6 +103,33 @@ describe('deriveTurnSections', () => {
     expect(result.processBlocks.map((block) => block.id)).toEqual(['tool_read', 'tool_issue'])
   })
 
+  it('folds intermediate assistant narration before tool calls into processBlocks in concise mode while keeping the final answer visible', () => {
+    const result = deriveTurnSections({
+      turn: {
+        blocks: [
+          { kind: 'assistant', id: 'step_1', text: '正在检查工作区目录结构…' },
+          { kind: 'tool', id: 'tool_1', summary: 'read', status: 'success', toolKind: 'tool_call' },
+          { kind: 'assistant', id: 'step_2', text: '正在生成 20 页幻灯片…' },
+          { kind: 'tool', id: 'tool_2', summary: 'ppt_master_export', status: 'success', toolKind: 'file_change' },
+          { kind: 'assistant', id: 'final', text: '已为您生成 20 页 PPT：[宁波睿威介绍.pptx](宁波睿威介绍.pptx)' }
+        ]
+      },
+      isProcessing: false,
+      liveProcessText: '',
+      liveContent: '',
+      workspaceRoot: '/tmp',
+      foldIntermediateNarration: true
+    })
+
+    expect(result.assistantContentBlocks.map((block) => block.id)).toEqual(['final'])
+    expect(result.processBlocks.map((block) => block.id)).toEqual([
+      'step_1',
+      'tool_1',
+      'step_2',
+      'tool_2'
+    ])
+  })
+
   it('does not create assistant content from tool-only process work', () => {
     const result = sections([
       {

@@ -30,6 +30,7 @@ type DeriveTurnSectionsInput = {
   liveProcessText: string
   liveContent: string
   workspaceRoot: string
+  foldIntermediateNarration?: boolean
 }
 
 function fileChangeGroupKey(filePath: string): string {
@@ -89,13 +90,25 @@ export function deriveTurnSections({
   isProcessing,
   liveProcessText,
   liveContent,
-  workspaceRoot
+  workspaceRoot,
+  foldIntermediateNarration = false
 }: DeriveTurnSectionsInput): TurnSections {
   const processBlocks: ChatBlock[] = []
   const assistantContentBlocks: TurnAssistantBlock[] = []
   let latestAssistantContentBlock: TurnAssistantBlock | null = null
 
-  for (const block of turn.blocks) {
+  let lastToolBlockIndex = -1
+  if (foldIntermediateNarration) {
+    for (let index = turn.blocks.length - 1; index >= 0; index -= 1) {
+      if (turn.blocks[index]?.kind === 'tool') {
+        lastToolBlockIndex = index
+        break
+      }
+    }
+  }
+
+  for (let index = 0; index < turn.blocks.length; index += 1) {
+    const block = turn.blocks[index]!
     if (block.kind === 'assistant') {
       const split = splitThink(block.text)
       if (split.think) {
@@ -104,7 +117,17 @@ export function deriveTurnSections({
       if (split.content.trim() || block.capabilityCard || block.intentCard) {
         const contentBlock: TurnAssistantBlock = { ...block, text: split.content }
         latestAssistantContentBlock = contentBlock
-        assistantContentBlocks.push(contentBlock)
+        const hasInteractiveCard = Boolean(block.capabilityCard || block.intentCard || block.uiBlocks?.length)
+        const isIntermediateBeforeTool =
+          foldIntermediateNarration &&
+          !hasInteractiveCard &&
+          lastToolBlockIndex >= 0 &&
+          index < lastToolBlockIndex
+        if (isIntermediateBeforeTool) {
+          processBlocks.push(contentBlock)
+        } else {
+          assistantContentBlocks.push(contentBlock)
+        }
       }
       continue
     }
@@ -115,6 +138,8 @@ export function deriveTurnSections({
 
   if (!isProcessing && assistantContentBlocks.length === 0 && latestAssistantContentBlock) {
     assistantContentBlocks.push(latestAssistantContentBlock)
+    const foldedIndex = processBlocks.findIndex((item) => item.id === latestAssistantContentBlock!.id)
+    if (foldedIndex >= 0) processBlocks.splice(foldedIndex, 1)
   }
 
   if (liveProcessText.trim()) {

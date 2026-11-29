@@ -1,4 +1,5 @@
 import { describeRuntimeError, type RuntimeErrorView } from '../../lib/format-runtime-error'
+import { formatWorkspacePathForDisplay } from '../../lib/workspace-label'
 import { TechnicalDetails } from '../ui/TechnicalDetails'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -259,7 +260,7 @@ export function CapabilityRequiredCard({ card, workspaceRoot }: { card: External
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
         <dt className="text-ds-muted">{t(capability.provider === 'workspace' ? 'capabilityPermissionType' : 'capabilityProvider')}</dt><dd>{t(isLark ? 'capabilityLark' : isDingTalk ? 'capabilityDingTalk' : isBrowser ? 'connectorHubBrowserSkill' : isEgo ? 'pluginCliEgoTitle' : capability.provider === 'schedule' ? 'capabilitySchedule' : 'capabilityWorkspaceFiles')}</dd>
         <dt className="text-ds-muted">{t(interactive ? 'capabilityCurrentStatus' : 'capabilityRecordedStatus')}</dt><dd>{t(`capabilityStatus_${capability.status}`)}</dd>
-        <dt className="text-ds-muted">{t(interactive ? 'capabilityWorkspace' : 'capabilityRecordedWorkspace')}</dt><dd className="break-all">{displayedWorkspaceRoot || t('capabilityWorkspaceUnknown')}</dd>
+        <dt className="text-ds-muted">{t(interactive ? 'capabilityWorkspace' : 'capabilityRecordedWorkspace')}</dt><dd className="break-all">{displayedWorkspaceRoot ? formatWorkspacePathForDisplay(displayedWorkspaceRoot) : t('capabilityWorkspaceUnknown')}</dd>
         <dt className="text-ds-muted">{t(interactive ? 'capabilityRequestedScope' : 'capabilityRecordedScope')}</dt><dd>{capability.requiredScopes?.join(', ') || t(scopeFallbackKey)}</dd>
         {execution ? <>
           <dt className="text-ds-muted">{t('capabilityWorkspaceTrust')}</dt><dd>{t(`settings:agentCenterTrust_${execution.workspaceTrust}`)}</dd>

@@ -78,18 +78,24 @@ describe('conversation visibility', () => {
     }
   })
 
-  it('keeps only actionable interruptions in concise mode', () => {
-    expect(visibleProcessBlocksForMode(blocks, 'concise').map((block) => block.id)).toEqual([
+  it('keeps all operational tools and pending controls behind concise execution details with secrets redacted', () => {
+    const visible = visibleProcessBlocksForMode(blocks, 'concise')
+    expect(visible.map((block) => block.id)).toEqual([
+      'read',
       'failed',
       'approval'
     ])
+    expect(JSON.stringify(visible)).not.toContain('top-secret')
+    expect(JSON.stringify(visible)).not.toContain('/Users/alice')
   })
 
-  it('keeps semantic summaries without stdout in standard mode', () => {
+  it('preserves redacted tool summaries and inspectable outputs in standard mode', () => {
     const visible = visibleProcessBlocksForMode(blocks, 'standard')
     expect(visible.map((block) => block.id)).toEqual(['read', 'failed', 'approval'])
-    expect(visible.find((block) => block.kind === 'tool' && block.id === 'read'))
-      .toMatchObject({ detail: undefined })
+    const readBlock = visible.find((block) => block.kind === 'tool' && block.id === 'read')
+    expect(readBlock).toMatchObject({ summary: 'Read ~/project/secret.md' })
+    expect(readBlock && 'detail' in readBlock ? readBlock.detail : '').toContain('[REDACTED]')
+    expect(readBlock && 'detail' in readBlock ? readBlock.detail : '').not.toContain('top-secret')
   })
 
   it('redacts secrets and absolute user paths in developer mode', () => {
@@ -99,20 +105,21 @@ describe('conversation visibility', () => {
     expect(redactRuntimeText('C:\\Users\\alice\\file token=abc')).toBe('~\\file token=[REDACTED]')
   })
 
-  it('merges technical operations into a stable semantic progress phase', () => {
-    expect(deriveSemanticProgress([
+  it('merges technical operations into a stable semantic progress phase and surfaces active tool', () => {
+    const progress = deriveSemanticProgress([
       { kind: 'tool', id: 'read-1', summary: 'read file a', status: 'success', meta: { toolName: 'read' } },
       { kind: 'tool', id: 'read-2', summary: 'read file b', status: 'success', meta: { toolName: 'read' } },
       { kind: 'tool', id: 'validate', summary: 'validate presentation', status: 'running', meta: { toolName: 'validate_pptx' } }
-    ], true)).toEqual({ phase: 'validating', operationCount: 3, active: true })
+    ], true)
+    expect(progress).toMatchObject({ phase: 'validating', operationCount: 3, active: true })
+    expect(progress.activeTool?.id).toBe('validate')
   })
 })
 
-  it('uses semantic task status while keeping commands available only in developer details', () => {
+  it('keeps command summary visible while withholding outcomeUnknown raw output outside developer mode', () => {
     const input: ChatBlock[] = [{ kind: 'tool', id: 'shell', status: 'error', summary: 'request_host_shell curl.exe https://example.test', detail: 'curl.exe --verbose', meta: { toolName: 'request_host_shell', command: 'curl.exe --verbose', outcomeUnknown: true } }]
     const standard = visibleProcessBlocksForMode(input, 'standard')[0]!
     expect(standard).toMatchObject({ detail: undefined })
-    expect('summary' in standard && standard.summary).not.toContain('request_host_shell')
-    expect('summary' in standard && standard.summary).not.toContain('curl.exe')
+    expect('summary' in standard && standard.summary).toContain('curl.exe')
     expect(visibleProcessBlocksForMode(input, 'developer')[0]).toMatchObject({ detail: 'curl.exe --verbose' })
   })

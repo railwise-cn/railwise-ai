@@ -646,7 +646,7 @@ export function createMaintenanceActions(
     if (!sent && skillSelections.length) set({ blocks: state.blocks })
   },
 
-  resolveApproval: async (blockId, decision) => {
+  resolveApproval: async (blockId, decision, scope = 'once') => {
     const { blocks } = get()
     const block = blocks.find((b) => b.id === blockId)
     if (!block || block.kind !== 'approval' || block.status !== 'pending') return
@@ -659,11 +659,18 @@ export function createMaintenanceActions(
       await p.submitApprovalDecision(
         block.approvalId,
         decision === 'allow' ? 'allow' : 'deny',
-        false
+        scope !== 'once',
+        scope
       )
+      if (decision === 'allow' && scope === 'session' && typeof window !== 'undefined') {
+        const activeId = get().activeThreadId
+        window.dispatchEvent(new CustomEvent('railwise:session-approval-changed', {
+          detail: { threadId: activeId, allowAll: true }
+        }))
+      }
       set((s) => ({
         blocks: s.blocks.map((b) =>
-          b.id === blockId && b.kind === 'approval'
+          b.kind === 'approval' && (b.id === blockId || (decision === 'allow' && scope === 'session' && b.status === 'pending'))
             ? { ...b, status: decision === 'allow' ? ('allowed' as const) : ('denied' as const) }
             : b
         )
@@ -715,8 +722,10 @@ export function createMaintenanceActions(
         } catch (fallbackErr) {
           const activeThreadId = state.activeThreadId
           const currentTurnId = state.currentTurnId
+          const errorCode = getRuntimeErrorCode(fallbackErr)
+          const rawMessage = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr ?? '')
           if (
-            getRuntimeErrorCode(fallbackErr) === 'runtime_request_user_input_unsupported' &&
+            errorCode === 'runtime_request_user_input_unsupported' &&
             typeof p.interruptTurn === 'function' &&
             activeThreadId &&
             currentTurnId
@@ -732,7 +741,7 @@ export function createMaintenanceActions(
               ],
               blocks: s.blocks.map((b) =>
                 b.id === blockId && b.kind === 'user_input'
-                  ? { ...b, status: 'submitted' as const, answers: action.answers }
+                  ? { ...b, status: 'submitted' as const, answers: action.answers, errorMessage: undefined }
                   : b
               )
             }))
@@ -740,6 +749,37 @@ export function createMaintenanceActions(
             settleInterruptedTurn(set, get)
             void get().refreshThreads()
             void get().drainQueuedMessages()
+            return
+          }
+          const isExpiredOrDetachedQuestion =
+            errorCode === 'not_found' ||
+            errorCode === 'conflict' ||
+            errorCode === 'stale_request' ||
+            /\b(?:404|409)\b|user[\s_-]*input.*not[\s_-]*found|pending.*user[\s_-]*input/i.test(rawMessage)
+          if (isExpiredOrDetachedQuestion && activeThreadId) {
+            const followupText = buildFollowupMessageFromUserInput(block.questions, action.answers)
+            set((s) => ({
+              error: null,
+              blocks: s.blocks.map((b) =>
+                b.id === blockId && b.kind === 'user_input'
+                  ? { ...b, status: 'submitted' as const, answers: action.answers, errorMessage: undefined }
+                  : b
+              )
+            }))
+            if (get().busy) {
+              set((s) => ({
+                queuedMessages: [
+                  ...s.queuedMessages,
+                  {
+                    id: `q-${Date.now()}-${s.queuedMessages.length}`,
+                    text: followupText
+                  }
+                ]
+              }))
+              void get().drainQueuedMessages()
+            } else {
+              await get().sendMessage(followupText)
+            }
             return
           }
           throw fallbackErr
@@ -758,11 +798,24 @@ export function createMaintenanceActions(
       if (typeof p.cancelUserInput !== 'function') {
         throw new Error(i18n.t('common:runtimeUserInputUnsupported'))
       }
-      await p.cancelUserInput(block.requestId)
+      try {
+        await p.cancelUserInput(block.requestId)
+      } catch (cancelErr) {
+        const cancelCode = getRuntimeErrorCode(cancelErr)
+        const cancelRaw = cancelErr instanceof Error ? cancelErr.message : String(cancelErr ?? '')
+        if (
+          cancelCode !== 'not_found' &&
+          cancelCode !== 'conflict' &&
+          cancelCode !== 'stale_request' &&
+          !/\b(?:404|409)\b|user[\s_-]*input.*not[\s_-]*found/i.test(cancelRaw)
+        ) {
+          throw cancelErr
+        }
+      }
       set((s) => ({
         blocks: s.blocks.map((b) =>
           b.id === blockId && b.kind === 'user_input'
-            ? { ...b, status: 'cancelled' as const }
+            ? { ...b, status: 'cancelled' as const, errorMessage: undefined }
             : b
         )
       }))

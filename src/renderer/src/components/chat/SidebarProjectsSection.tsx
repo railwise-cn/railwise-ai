@@ -912,7 +912,7 @@ function workspaceContextLabel(workspacePath: string, folderName: string): strin
   const parts = normalized.split(/[/\\]/).filter(Boolean)
   if (parts.length < 2) return ''
   const parent = parts[parts.length - 2] ?? ''
-  if (!parent || parent.toLowerCase() === folderName.toLowerCase()) return ''
+  if (!parent || parent.startsWith('.') || parent.toLowerCase() === folderName.toLowerCase()) return ''
   return parent
 }
 

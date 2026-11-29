@@ -12,7 +12,7 @@ import { MessageTimelineEmptyHero, ThreadForkBanner, ThreadForkPoint } from './m
 import { GeneratedFilesPanel, MessageBubble } from './message-timeline-bubbles'
 import { sourcesForAssistantMessages } from './ConversationSources'
 import { ReviewPlanCard, ReviewSummaryCard, TurnChangeSummary, WorkMetaRow } from './message-timeline-cards'
-import { ProcessSectionRow, groupProcessSections } from './message-timeline-process'
+import { ProcessStackRows, summarizeToolBlock } from './message-timeline-process'
 import { AnimatedWorkLogo } from './AnimatedWorkLogo'
 import {
   groupTurns,
@@ -405,9 +405,10 @@ function MessageTurn({
         isProcessing,
         liveProcessText,
         liveContent,
-        workspaceRoot
+        workspaceRoot,
+        foldIntermediateNarration: viewMode === 'concise'
       }),
-    [turn, isProcessing, liveProcessText, liveContent, workspaceRoot]
+    [turn, isProcessing, liveProcessText, liveContent, workspaceRoot, viewMode]
   )
   const reviewBlocks = useMemo(
     () => turn.blocks.filter((block) => block.kind === 'review'),
@@ -439,15 +440,11 @@ function MessageTurn({
     () => deriveSemanticProgress(processBlocks, isProcessing),
     [processBlocks, isProcessing]
   )
-  const processSections = useMemo(
-    () => (workExpanded ? groupProcessSections(visibleProcessBlocks.filter(block => !isInlineProcessControl(block))) : []),
-    [visibleProcessBlocks, workExpanded]
+  const processStepBlocks = useMemo(
+    () => visibleProcessBlocks.filter((block) => !isInlineProcessControl(block)),
+    [visibleProcessBlocks]
   )
-  const reasoningSectionCount = useMemo(
-    () => processSections.filter((section) => section.kind === 'reasoning').length,
-    [processSections]
-  )
-  const hasProcess = isProcessing || visibleProcessBlocks.length > inlineControls.length
+  const hasProcess = isProcessing || processStepBlocks.length > 0
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -461,21 +458,13 @@ function MessageTurn({
               processing={isProcessing}
               durationMs={durationMs}
               reasoningDurationMs={reasoningDurationMs}
+              stepCount={processStepBlocks.length}
               expanded={workExpanded}
               onToggle={() => setWorkExpanded(value => !value)}
             />}
-          {!professionalSurface && workExpanded && processSections.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              {processSections.map((section) => (
-                <ProcessSectionRow
-                  key={section.id}
-                  section={section}
-                  processing={isProcessing}
-                  reasoningDurationMs={reasoningDurationMs}
-                  singleReasoningSection={reasoningSectionCount === 1}
-                  viewportRef={viewportRef}
-                />
-              ))}
+          {!professionalSurface && workExpanded && processStepBlocks.length > 0 ? (
+            <div className="mt-1 border-l-2 border-ds-border-muted/45 pl-3">
+              <ProcessStackRows blocks={processStepBlocks} processing={isProcessing} />
             </div>
           ) : null}
         </div>
@@ -483,6 +472,7 @@ function MessageTurn({
 
       {orderedMessages.map(block => (
         <MessageBubble key={block.id} block={block} nested={isInlineProcessControl(block)}
+          workspaceRoot={workspaceRoot}
           professionalSurface={professionalSurface} replyInComposer={block.id === replyQuestionId}
           sources={block.kind === 'assistant' && !professionalSurface
             ? conversationSources.byAssistantId.get(block.id) ?? (block.id === 'live-assistant' ? conversationSources.pendingSources : undefined)
@@ -532,6 +522,7 @@ function LiveTurnProgressRow({ progress, activity, restoredWaiting }: {
   const { t } = useTranslation('common')
   const waiting = activity?.status === 'waiting_approval' || activity?.status === 'waiting_user' ? activity.status : restoredWaiting
   const phase = activity?.status === 'running' && activity.phase !== 'working' ? activity.phase : progress.phase
+  const activeStepSummary = !waiting && progress.activeTool ? summarizeToolBlock(progress.activeTool, t) : ''
 
   return (
     <div role="status" className="flex w-fit max-w-full items-center gap-2 py-0.5 text-[14px] font-medium text-ds-muted">
@@ -541,6 +532,11 @@ function LiveTurnProgressRow({ progress, activity, restoredWaiting }: {
       <span className={waiting ? undefined : 'ds-shiny-text'}>
         {waiting ? t(`taskRunStatus_${waiting}`) : t(`semanticProgress_${phase}`, { count: progress.operationCount })}
       </span>
+      {activeStepSummary ? (
+        <span className="max-w-md truncate font-mono text-[12.5px] font-normal text-ds-faint">
+          · {activeStepSummary}
+        </span>
+      ) : null}
     </div>
   )
 }

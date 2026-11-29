@@ -9,10 +9,14 @@ import {
   Check,
   ChevronRight,
   Copy,
+  Edit3,
   ExternalLink,
+  Eye,
   FileCode2,
+  FolderOpen,
   Loader2,
-  PanelRightClose
+  PanelRightClose,
+  Save
 } from 'lucide-react'
 import {
   lazy,
@@ -28,6 +32,8 @@ import { WORKBOOK_SUFFIX } from '@shared/workspace-sheet'
 import { formatFilePathForDisplay } from '../lib/diff-stats'
 import { openWorkspacePathInEditor } from '../lib/open-workspace-path'
 import { languageFromFilePath } from '../lib/code-highlighting'
+import { isSlideDeckTargetPath, slideDeckDisplayName } from '../lib/session-deliverables'
+import { formatWorkspacePathForDisplay } from '../lib/workspace-label'
 import { WorkbenchPanelLoader } from './workbench-panel-loader'
 import {
   builtinWorkspaceFileViewers,
@@ -38,11 +44,16 @@ type Props = {
   target: WorkspaceFileTarget | null
   workspaceRoot: string
   className?: string
+  deliverables?: WorkspaceFileTarget[]
+  onSelectTarget?: (target: WorkspaceFileTarget) => void
+  onOpenPptxInDesign?: (target: WorkspaceFileTarget) => void | Promise<void>
   onClose: () => void
 }
 
 const COPY_RESET_MS = 1400
 const Spreadsheet = lazy(() => import('./WorkspaceSpreadsheet').then(module => ({ default: module.WorkspaceSpreadsheet })))
+const PptxViewer = lazy(() => import('./WorkspacePptxViewer').then(module => ({ default: module.WorkspacePptxViewer })))
+const SlideDeckViewer = lazy(() => import('./WorkspaceSlideDeckViewer').then(module => ({ default: module.WorkspaceSlideDeckViewer })))
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -78,14 +89,27 @@ export function WorkspaceFilePreviewPanel({
   target,
   workspaceRoot,
   className,
+  deliverables,
+  onSelectTarget,
+  onOpenPptxInDesign,
   onClose
 }: Props): ReactElement {
-  const { t } = useTranslation('common')
-  const isSpreadsheet = target?.path.toLowerCase().endsWith(WORKBOOK_SUFFIX) || /\.xlsx$/i.test(target?.path ?? '')
+  const { t, i18n } = useTranslation('common')
+  const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language || 'zh')
+  const isPptx = /\.pptx$/i.test(target?.path ?? '')
+  const isSlideDeck = Boolean(target?.path && isSlideDeckTargetPath(target.path))
+  const isSpreadsheet = target?.path.toLowerCase().endsWith(WORKBOOK_SUFFIX) || /\.(?:xlsx|csv)$/i.test(target?.path ?? '')
+  const isHtml = /\.html?$/i.test(target?.path ?? '')
+  const isEditableText = /\.(?:md|markdown|txt)$/i.test(target?.path ?? '')
   const [result, setResult] = useState<WorkspaceFileReadResult | null>(null)
   const [richResult, setRichResult] = useState<WorkspacePreviewResultV1 | null>(null)
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [htmlViewMode, setHtmlViewMode] = useState<'preview' | 'source'>('preview')
+  const [markdownEditMode, setMarkdownEditMode] = useState(false)
+  const [markdownDraft, setMarkdownDraft] = useState('')
+  const [markdownSaving, setMarkdownSaving] = useState(false)
+  const [markdownSaveMessage, setMarkdownSaveMessage] = useState('')
   const copyResetRef = useRef<number | null>(null)
   const activeParseIdRef = useRef<string | null>(null)
   const previewGenerationRef = useRef(0)
@@ -104,7 +128,10 @@ export function WorkspaceFilePreviewPanel({
   }
 
   useEffect(() => {
-    if (!target || isSpreadsheet) {
+    setMarkdownEditMode(false)
+    setMarkdownSaveMessage('')
+    setHtmlViewMode('preview')
+    if (!target || isSpreadsheet || isPptx || isSlideDeck) {
       setResult(null)
       setRichResult(null)
       setLoading(false)
@@ -134,8 +161,13 @@ export function WorkspaceFilePreviewPanel({
     void pending
       .then((next) => {
         if (cancelled || previewGenerationRef.current !== previewGeneration) return
-        if (rich) setRichResult(next as WorkspacePreviewResultV1)
-        else setResult(next as WorkspaceFileReadResult)
+        if (rich) {
+          const preview = next as WorkspacePreviewResultV1
+          setRichResult(preview)
+          if (preview.kind === 'markdown') setMarkdownDraft(preview.source)
+        } else {
+          setResult(next as WorkspaceFileReadResult)
+        }
       })
       .catch((error) => {
         if (!cancelled && previewGenerationRef.current === previewGeneration) {
@@ -154,7 +186,7 @@ export function WorkspaceFilePreviewPanel({
       cancelled = true
       cancelActiveParse()
     }
-  }, [target, workspaceRoot, isSpreadsheet])
+  }, [target, workspaceRoot, isSpreadsheet, isPptx, isSlideDeck])
 
   useEffect(
     () => () => {
@@ -174,11 +206,26 @@ export function WorkspaceFilePreviewPanel({
   const breadcrumbSegments = useMemo(() => {
     const path = result?.ok ? result.path : target?.path ?? ''
     if (!path) return []
-    const projectName = workspaceRoot ? fileNameFromPath(workspaceRoot) : 'Project'
-    return ['Project', projectName, ...relativePathSegments(path, workspaceRoot)]
-  }, [result, target, workspaceRoot])
-  const currentFileName = displayPath ? fileNameFromPath(displayPath) : t('filePreviewTitle')
-  const badge = extensionBadge(result?.ok ? result.path : target?.path ?? '', language)
+    const rootDisplay = workspaceRoot ? formatWorkspacePathForDisplay(workspaceRoot) : ''
+    const projectName = rootDisplay && !rootDisplay.includes('/') && !rootDisplay.includes('\\')
+      ? rootDisplay
+      : workspaceRoot
+        ? fileNameFromPath(workspaceRoot)
+        : 'Project'
+    const segments = relativePathSegments(path, workspaceRoot)
+    if (isSlideDeck && segments.length > 0) {
+      return [projectName, ...segments.slice(0, -1), zh ? '幻灯片预览' : 'Slide Preview']
+    }
+    return [projectName, ...segments]
+  }, [isSlideDeck, result, target, workspaceRoot, zh])
+  const currentFileName = isSlideDeck && target
+    ? slideDeckDisplayName(target.path, zh)
+    : displayPath
+      ? fileNameFromPath(displayPath)
+      : t('filePreviewTitle')
+  const badge = isSlideDeck
+    ? 'PPT'
+    : extensionBadge(result?.ok ? result.path : target?.path ?? '', language)
   const activeViewer = useMemo(() => {
     if (!richResult && !result?.ok) return null
     return resolveBuiltinWorkspaceFileViewer({
@@ -188,6 +235,39 @@ export function WorkspaceFilePreviewPanel({
         : {})
     })
   }, [result, richResult, target])
+
+  const revealInFolder = (): void => {
+    const path = result?.ok ? result.path : target?.path
+    if (!path || typeof window.workwise?.revealWorkspaceFile !== 'function') return
+    void window.workwise.revealWorkspaceFile({
+      path,
+      workspaceRoot: target?.workspaceRoot ?? workspaceRoot
+    }).catch(() => undefined)
+  }
+
+  const saveMarkdownEdit = async (): Promise<void> => {
+    if (!target || markdownSaving || typeof window.workwise?.writeWorkspaceFile !== 'function') return
+    const workspace = target.workspaceRoot ?? workspaceRoot
+    setMarkdownSaving(true)
+    setMarkdownSaveMessage('')
+    try {
+      const saved = await window.workwise.writeWorkspaceFile({
+        path: target.path,
+        workspaceRoot: workspace,
+        content: markdownDraft
+      })
+      if (!saved.ok) {
+        setMarkdownSaveMessage(saved.message)
+        return
+      }
+      setRichResult((prev) => (prev && prev.kind === 'markdown' ? { ...prev, source: markdownDraft, sizeBytes: new Blob([markdownDraft]).size } : prev))
+      setMarkdownSaveMessage(zh ? '已保存' : 'Saved')
+    } catch (error) {
+      setMarkdownSaveMessage(error instanceof Error ? error.message : String(error))
+    } finally {
+      setMarkdownSaving(false)
+    }
+  }
 
   const openInEditor = (): void => {
     const path = result?.ok ? result.path : target?.path
@@ -281,30 +361,66 @@ export function WorkspaceFilePreviewPanel({
         </button>
 
         <div className="ds-code-sidebar-actions">
+          {isEditableText && richResult?.kind === 'markdown' ? (
+            <button
+              type="button"
+              onClick={() => setMarkdownEditMode((value) => !value)}
+              className="ds-code-sidebar-icon-button"
+              title={markdownEditMode ? (zh ? '返回预览' : 'Preview') : (zh ? '编辑文档' : 'Edit')}
+              aria-label={markdownEditMode ? (zh ? '返回预览' : 'Preview') : (zh ? '编辑文档' : 'Edit')}
+            >
+              {markdownEditMode ? <Eye className="h-4 w-4" strokeWidth={1.75} /> : <Edit3 className="h-4 w-4" strokeWidth={1.75} />}
+            </button>
+          ) : null}
+          {isHtml && result?.ok ? (
+            <button
+              type="button"
+              onClick={() => setHtmlViewMode((value) => (value === 'preview' ? 'source' : 'preview'))}
+              className="ds-code-sidebar-icon-button"
+              title={htmlViewMode === 'preview' ? (zh ? '查看源码' : 'View source') : (zh ? '网页预览' : 'Preview HTML')}
+              aria-label={htmlViewMode === 'preview' ? (zh ? '查看源码' : 'View source') : (zh ? '网页预览' : 'Preview HTML')}
+            >
+              {htmlViewMode === 'preview' ? <FileCode2 className="h-4 w-4" strokeWidth={1.75} /> : <Eye className="h-4 w-4" strokeWidth={1.75} />}
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={openInEditor}
+            onClick={revealInFolder}
             disabled={!target}
             className="ds-code-sidebar-icon-button"
-            title={t('filePreviewOpenEditor')}
-            aria-label={t('filePreviewOpenEditor')}
+            title={t('generatedFileReveal')}
+            aria-label={t('generatedFileReveal')}
           >
-            <ExternalLink className="h-4 w-4" strokeWidth={1.75} />
+            <FolderOpen className="h-4 w-4" strokeWidth={1.75} />
           </button>
-          <button
-            type="button"
-            onClick={() => void copyPath()}
-            disabled={!target}
-            className="ds-code-sidebar-icon-button"
-            title={copied ? t('copySuccess') : t('filePreviewCopyPath')}
-            aria-label={copied ? t('copySuccess') : t('filePreviewCopyPath')}
-          >
-            {copied ? (
-              <Check className="h-4 w-4 text-emerald-600" strokeWidth={2} />
-            ) : (
-              <Copy className="h-4 w-4" strokeWidth={1.75} />
-            )}
-          </button>
+          {!isSlideDeck ? (
+            <button
+              type="button"
+              onClick={openInEditor}
+              disabled={!target}
+              className="ds-code-sidebar-icon-button"
+              title={t('filePreviewOpenEditor')}
+              aria-label={t('filePreviewOpenEditor')}
+            >
+              <ExternalLink className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          ) : null}
+          {!isSlideDeck ? (
+            <button
+              type="button"
+              onClick={() => void copyPath()}
+              disabled={!target}
+              className="ds-code-sidebar-icon-button"
+              title={copied ? t('copySuccess') : t('filePreviewCopyPath')}
+              aria-label={copied ? t('copySuccess') : t('filePreviewCopyPath')}
+            >
+              {copied ? (
+                <Check className="h-4 w-4 text-emerald-600" strokeWidth={2} />
+              ) : (
+                <Copy className="h-4 w-4" strokeWidth={1.75} />
+              )}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={closePreview}
@@ -346,6 +462,32 @@ export function WorkspaceFilePreviewPanel({
         ) : null}
       </div>
 
+      {deliverables && deliverables.length > 1 && onSelectTarget ? (
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-ds-border-muted bg-ds-subtle/60 px-2.5 py-1.5">
+          {deliverables.map((item) => {
+            const active = target?.path === item.path
+            const name = isSlideDeckTargetPath(item.path)
+              ? slideDeckDisplayName(item.path, zh)
+              : fileNameFromPath(item.path)
+            return (
+              <button
+                key={`${item.workspaceRoot ?? workspaceRoot}:${item.path}`}
+                type="button"
+                onClick={() => onSelectTarget(item)}
+                title={item.path}
+                className={`max-w-[180px] shrink-0 truncate rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                  active
+                    ? 'border-accent/40 bg-accent/10 text-accent'
+                    : 'border-ds-border-muted bg-ds-card text-ds-muted hover:text-ds-ink'
+                }`}
+              >
+                {name}
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+
       <div className="flex min-h-0 flex-1 flex-col">
         {!target ? (
           <div className="flex flex-1 items-center justify-center px-6 text-center text-[12px] leading-6 text-ds-muted">
@@ -356,13 +498,41 @@ export function WorkspaceFilePreviewPanel({
               {t('filePreviewEmpty')}
             </div>
           </div>
+        ) : isPptx ? (
+          <Suspense fallback={<p className="px-3 py-2 text-xs text-ds-muted">{t('filePreviewLoading')}</p>}>
+            <PptxViewer
+              key={`${target.workspaceRoot ?? workspaceRoot}:${target.path}`}
+              workspaceRoot={target.workspaceRoot ?? workspaceRoot}
+              path={target.path}
+              displayName={currentFileName}
+              onOpenInDesign={
+                onOpenPptxInDesign
+                  ? () => onOpenPptxInDesign({ path: target.path, workspaceRoot: target.workspaceRoot ?? workspaceRoot })
+                  : undefined
+              }
+              onOpenSystem={() => {
+                void window.workwise.openWorkspaceFile({ path: target.path, workspaceRoot: target.workspaceRoot ?? workspaceRoot })
+              }}
+            />
+          </Suspense>
+        ) : isSlideDeck ? (
+          <Suspense fallback={<p className="px-3 py-2 text-xs text-ds-muted">{t('filePreviewLoading')}</p>}>
+            <SlideDeckViewer
+              key={`${target.workspaceRoot ?? workspaceRoot}:${target.path}`}
+              workspaceRoot={target.workspaceRoot ?? workspaceRoot}
+              deckPath={target.path}
+              onSelectPptx={(pptxPath) =>
+                onSelectTarget?.({ path: pptxPath, workspaceRoot: target.workspaceRoot ?? workspaceRoot })
+              }
+            />
+          </Suspense>
         ) : isSpreadsheet ? (
           <Suspense fallback={<p className="px-3 py-2 text-xs text-ds-muted">{t('filePreviewLoading')}</p>}>
             <Spreadsheet
               key={`${target.workspaceRoot ?? workspaceRoot}:${target.path}`}
               target={{ workspaceRoot: target.workspaceRoot ?? workspaceRoot, path: target.path }}
               displayName={currentFileName}
-              onOpenSystem={/\.xlsx$/i.test(target.path) ? () => {
+              onOpenSystem={/\.(?:xlsx|csv)$/i.test(target.path) ? () => {
                 void window.workwise.openWorkspaceFile({ path: target.path, workspaceRoot: target.workspaceRoot ?? workspaceRoot })
               } : undefined}
             />
@@ -372,6 +542,52 @@ export function WorkspaceFilePreviewPanel({
             <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.8} />
             {t('filePreviewLoading')}
           </div>
+        ) : isEditableText && markdownEditMode && richResult?.kind === 'markdown' ? (
+          <div className="flex min-h-0 flex-1 flex-col bg-ds-main">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-2 text-xs">
+              <span className="text-ds-muted">{markdownSaveMessage || (zh ? '原位编辑模式' : 'Inline edit mode')}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMarkdownEditMode(false)}
+                  className="rounded-md border border-ds-border px-2 py-1 text-xs text-ds-ink hover:bg-ds-hover"
+                >
+                  {zh ? '返回预览' : 'Preview'}
+                </button>
+                <button
+                  type="button"
+                  disabled={markdownSaving}
+                  onClick={() => void saveMarkdownEdit()}
+                  className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {markdownSaving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')}
+                </button>
+              </div>
+            </div>
+            <textarea
+              aria-label={zh ? '编辑文档内容' : 'Edit document content'}
+              value={markdownDraft}
+              onChange={(event) => {
+                setMarkdownDraft(event.target.value)
+                setMarkdownSaveMessage('')
+              }}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+                  event.preventDefault()
+                  void saveMarkdownEdit()
+                }
+              }}
+              className="min-h-0 flex-1 resize-none bg-ds-main p-4 font-mono text-[13px] leading-6 text-ds-ink outline-none"
+            />
+          </div>
+        ) : isHtml && htmlViewMode === 'preview' && result?.ok ? (
+          <iframe
+            title={currentFileName}
+            sandbox="allow-scripts"
+            srcDoc={result.content}
+            className="h-full min-h-0 w-full flex-1 border-0 bg-white"
+          />
         ) : activeViewer && (richResult || result?.ok) ? (
           <WorkbenchPanelLoader
             registry={builtinWorkspaceFileViewers}

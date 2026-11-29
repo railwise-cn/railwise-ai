@@ -23,7 +23,7 @@ export const RUNTIME_RESOURCE_LIMITS_V1: RuntimeResourceLimitsV1 = Object.freeze
   sseBufferBytes: 1024 * 1024, sseBatchEvents: 128, sseBatchBytes: 512 * 1024,
   ssePerRenderer: 8, sseApplication: 16, sseReplayEvents: 10_000, sseReplayBytes: 10 * 1024 * 1024,
   modelFrameBytes: 512 * 1024, modelTextBytes: 8 * 1024 * 1024, toolArgumentsBytes: 1024 * 1024,
-  modelStepsPerTurn: 64, streamIdleMs: 45_000, turnTotalMs: 30 * 60_000,
+  modelStepsPerTurn: 160, streamIdleMs: 120_000, turnTotalMs: 120 * 60_000,
   injectedToolResultBytes: 32 * 1024, injectedToolResultLines: 320, injectedToolResultTokens: 8_000,
   shellDisplayBytes: 50 * 1024, shellRawBytes: 50 * 1024 * 1024, turnsPerThread: 1,
   turnsApplication: 4, processesPerWorkspace: 4, processesApplication: 8,

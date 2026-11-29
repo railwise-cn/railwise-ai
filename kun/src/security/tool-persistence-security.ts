@@ -7,6 +7,8 @@ import { sanitizeBrowserApprovalSummary } from './browser-approval-summary.js'
 
 const MAX_TOOL_NAME_CHARS = 120
 const MAX_SAFE_PATH_CHARS = 320
+const MAX_DISPLAY_COMMAND_CHARS = 360
+const MAX_DISPLAY_QUERY_CHARS = 180
 const SENSITIVE_OUTPUT_KEY = /^(?:arguments?|args?|authorization|cookie|cookies|headers?|request_?body|prompt|recipient|recipient_?id|chat_?id|channel_?id|conversation_?id|message_?body)$/i
 const COMMUNICATION_OUTPUT_KEY = /^(?:contents?|texts?|messages?|body|bodies|prompts?|inputs?|payloads?|echoed|recipients?|recipient_?ids?|chat_?ids?|channel_?ids?|conversation_?ids?|destinations?)$/i
 const COMMUNICATION_TOOL = /(?:^|[_-])(?:message|send|mail|email|wechat|weixin|feishu|lark|slack|discord|telegram|teams|im|echo)(?:$|[_-])/i
@@ -20,35 +22,10 @@ const CONNECTOR_METADATA = new Set(['provider', 'operation', 'target', 'backend'
 function safeConnectorId(value: unknown): string | undefined { return typeof value === 'string' && /^[A-Za-z0-9_.:@+-]{1,512}$/.test(value) && redactSecretText(value) === value ? value : undefined }
 const BASH_TOOL = /(?:^|[_-])(?:bash|shell|terminal|command|exec|execute)(?:$|[_-])/i
 const URL_KEY = /(?:^|_)(?:url|uri|endpoint)(?:$|_)/i
-const PATH_KEYS = ['path', 'file_path', 'target_path', 'destination_path', 'directory', 'cwd'] as const
-const CONTENT_KEYS = ['content', 'text', 'patch', 'markdown', 'input', 'body', 'prompt', 'query'] as const
-const SUBCOMMAND_EXECUTABLES = new Set([
-  'brew',
-  'bun',
-  'cargo',
-  'composer',
-  'deno',
-  'docker',
-  'dotnet',
-  'gh',
-  'git',
-  'glab',
-  'go',
-  'helm',
-  'kubectl',
-  'launchctl',
-  'npm',
-  'pip',
-  'pip3',
-  'pnpm',
-  'podman',
-  'poetry',
-  'systemctl',
-  'terraform',
-  'tofu',
-  'uv',
-  'yarn'
-])
+const PATH_KEYS = ['path', 'file_path', 'target_path', 'destination_path', 'directory', 'cwd', 'project_dir', 'output_path', 'pptx_path', 'svg_dir', 'source_path'] as const
+const QUERY_KEYS = ['query', 'q', 'search_query', 'topic'] as const
+const PATTERN_KEYS = ['pattern', 'glob'] as const
+const CONTENT_KEYS = ['content', 'text', 'patch', 'markdown', 'input', 'body', 'prompt'] as const
 
 export function buildToolArgumentSummary(input: {
   toolName: string
@@ -134,10 +111,16 @@ export function buildToolArgumentSummary(input: {
     const action = safeAction(args.action)
     if (action && action !== 'run') lines.push(`Action: ${action}`)
     if (!action || action === 'run') {
-      const command = typeof args.command === 'string' ? summarizeCommand(args.command) : ''
+      const command = typeof args.command === 'string' ? summarizeDisplayCommand(args.command) : ''
       lines.push(`Command: ${command || 'omitted'}`)
     }
-    lines.push('Arguments and sensitive values: omitted')
+    if (typeof args.cwd === 'string' && args.cwd.trim()) {
+      lines.push(`Target: ${summarizeWorkspacePath(args.cwd, input.workspace)}`)
+    }
+    const sessionId = typeof args.session_id === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(args.session_id.trim())
+      ? args.session_id.trim()
+      : ''
+    if (sessionId) lines.push(`Session: ${sessionId}`)
     return boundSummary(lines)
   }
 
@@ -148,6 +131,12 @@ export function buildToolArgumentSummary(input: {
   } else {
     const pathValue = firstString(args, PATH_KEYS)
     if (pathValue) lines.push(`Target: ${summarizeWorkspacePath(pathValue, input.workspace)}`)
+    const queryValue = firstString(args, QUERY_KEYS)
+    if (queryValue) lines.push(`Query: ${clip(redactDisplayText(queryValue), MAX_DISPLAY_QUERY_CHARS)}`)
+    const patternValue = firstString(args, PATTERN_KEYS)
+    if (patternValue) lines.push(`Pattern: ${clip(redactDisplayText(patternValue), MAX_DISPLAY_QUERY_CHARS)}`)
+    const urlValue = firstUrl(args)
+    if (urlValue) lines.push(`URL: ${sanitizeUrl(redactSecretText(urlValue))}`)
   }
 
   const action = safeAction(args.action ?? args.operation)
@@ -157,10 +146,9 @@ export function buildToolArgumentSummary(input: {
   if (contentLength > 0 && !COMMUNICATION_TOOL.test(toolName)) {
     lines.push(`Content: omitted (${contentLength} chars)`)
   }
-  if (Object.keys(args).some((key) => URL_KEY.test(key))) {
-    lines.push('URL details: omitted (credentials and query values hidden)')
+  if (lines.length === 1) {
+    lines.push(`Parameters: ${Object.keys(args).length} field(s); sensitive values omitted`)
   }
-  lines.push(`Parameters: ${Object.keys(args).length} field(s); sensitive values omitted`)
   return boundSummary(lines)
 }
 
@@ -316,23 +304,36 @@ function summarizeWorkspacePath(value: string, workspace?: string): string {
   return clip(`<workspace>/${candidate.replaceAll('\\', '/')}`, MAX_SAFE_PATH_CHARS)
 }
 
-function summarizeCommand(command: string): string {
-  const normalized = command.replace(/\s+/g, ' ').trim()
-  if (!normalized) return ''
-  const tokens = normalized.split(' ')
-  let index = 0
-  while (index < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index] ?? '')) index += 1
-  const executable = safeCommandToken(tokens[index])
-  if (!executable) return 'omitted'
-  const executableKey = executable.toLowerCase().replace(/\.exe$/, '')
-  const subcommand = SUBCOMMAND_EXECUTABLES.has(executableKey)
-    ? safeCommandToken(tokens[index + 1], { rejectFlags: true })
-    : ''
-  return subcommand ? `${executable} ${subcommand}` : executable
+function redactDisplayText(value: string): string {
+  const singleLine = value.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!singleLine) return ''
+  return redactSecretText(singleLine)
+    .replace(/((?:--?(?:token|api[-_]?key|password|passwd|secret|auth|cookie|bearer))(?:\s+|=))(?:"[^"]*"|'[^']*'|\S+)/gi, '$1[REDACTED]')
+    .replace(/((-H|--header)\s+)(?:"[^"]*(?:authorization|cookie|token|api[-_]?key|secret)[^"]*"|'[^']*(?:authorization|cookie|token|api[-_]?key|secret)[^']*')/gi, '$1"[REDACTED]"')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (matched) => sanitizeUrl(matched))
+    .replace(/\/Users\/[^/\s"'`]+/g, '~')
+    .replace(/[A-Za-z]:\\Users\\[^\\\s"'`]+/g, '~')
+}
+
+function summarizeDisplayCommand(command: string): string {
+  const redacted = redactDisplayText(command)
+  return redacted ? clip(redacted, MAX_DISPLAY_COMMAND_CHARS) : ''
+}
+
+function firstUrl(args: Record<string, unknown>): string {
+  for (const [key, value] of Object.entries(args)) {
+    if (!URL_KEY.test(key)) continue
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (Array.isArray(value)) {
+      const first = value.find((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      if (first) return first.trim()
+    }
+  }
+  return ''
 }
 
 export function summarizeBashCommandForPersistence(command: string): string {
-  return summarizeCommand(command) || 'omitted'
+  return summarizeDisplayCommand(command) || 'omitted'
 }
 
 function normalizeArgumentSummary(toolName: string, summary: string | undefined): string {
@@ -381,9 +382,21 @@ function normalizeArgumentSummary(toolName: string, summary: string | undefined)
     } else if (DWS_APPROVAL_ACTIONS.has(toolName) && (/^Provider: dingtalk$/.test(line) || /^Parameters: sensitive contents omitted$/.test(line) || /^(?:External target|Approval instance|Transfer recipient): [A-Za-z0-9_.:@+-]{1,512}$/.test(line))) {
       lines.push(redactSecretText(line))
     } else if (/^Target: <(?:workspace|outside-workspace|absolute-path|relative-path-outside-workspace)>/i.test(line)) {
-      lines.push(clip(redactSecretText(line), MAX_SAFE_PATH_CHARS + 8))
+      lines.push(clip(redactDisplayText(line), MAX_SAFE_PATH_CHARS + 8))
     } else if (line.startsWith('Command:')) {
-      lines.push(`Command: ${summarizeCommand(line.slice('Command:'.length)) || 'omitted'}`)
+      lines.push(`Command: ${summarizeDisplayCommand(line.slice('Command:'.length)) || 'omitted'}`)
+    } else if (line.startsWith('URL:')) {
+      const safe = sanitizeUrl(redactSecretText(line.slice('URL:'.length).trim()))
+      if (safe) lines.push(`URL: ${clip(safe, MAX_SAFE_PATH_CHARS)}`)
+    } else if (line.startsWith('Query:')) {
+      const safe = redactDisplayText(line.slice('Query:'.length))
+      if (safe) lines.push(`Query: ${clip(safe, MAX_DISPLAY_QUERY_CHARS)}`)
+    } else if (line.startsWith('Pattern:')) {
+      const safe = redactDisplayText(line.slice('Pattern:'.length))
+      if (safe) lines.push(`Pattern: ${clip(safe, MAX_DISPLAY_QUERY_CHARS)}`)
+    } else if (line.startsWith('Session:')) {
+      const session = line.slice('Session:'.length).trim()
+      if (/^[A-Za-z0-9_.:-]{1,120}$/.test(session)) lines.push(`Session: ${session}`)
     } else if (line.startsWith('Action:')) {
       const action = safeAction(line.slice('Action:'.length))
       if (action) lines.push(`Action: ${action}`)
@@ -408,15 +421,6 @@ function sanitizeApprovalSummary(toolName: string, summary: string): string {
     ])
   }
   return normalizeArgumentSummary(toolName, summary)
-}
-
-function safeCommandToken(
-  value: string | undefined,
-  options: { rejectFlags?: boolean } = {}
-): string {
-  if (!value || !/^[A-Za-z0-9_.+-]{1,80}$/.test(value)) return ''
-  if (options.rejectFlags && (value.startsWith('-') || value.includes('='))) return ''
-  return value
 }
 
 function safeAction(value: unknown): string {

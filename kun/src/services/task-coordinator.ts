@@ -173,13 +173,17 @@ export class TaskCoordinator {
     }
     const conversationTasks = task && !command.taskId ? this.deps.repository.listActiveByOrigin(origin.id, 2) : []
     const multipleTasks = conversationTasks.length > 1 && Boolean(conversationTasks[0]?.scheduledBy) === Boolean(conversationTasks[1]?.scheduledBy)
-    const focusedTask = task && !multipleTasks
-    if (intent === 'ambiguous' && focusedTask && task.status === 'waiting_user') intent = 'supplement'
+    const focusedTask = Boolean(task && !multipleTasks)
+    if (command.intent === 'auto' && intent === 'ambiguous' && focusedTask && task && task.status !== 'waiting_user' &&
+      looksLikeRepeatedOrIndependentGoal(userText, task)) {
+      intent = 'new'
+    }
+    if (intent === 'ambiguous' && focusedTask && task && task.status === 'waiting_user') intent = 'supplement'
     if (intent === 'ambiguous' && task && this.deps.classifyIntent) {
       try { intent = await this.deps.classifyIntent(userText,task) } catch { /* use the current conversation context */ }
     }
-    if (intent === 'ambiguous' && focusedTask) {
-      intent = 'supplement'
+    if (intent === 'ambiguous' && focusedTask && task) {
+      intent = ['paused', 'stalled'].includes(task.status) ? 'new' : 'supplement'
     }
     let result:TaskCommandResult
     if(intent==='ambiguous') {
@@ -289,13 +293,32 @@ export class TaskCoordinator {
     } else {
       const isTask=intent==='new'
       const suffix=createHash('sha256').update(`${command.threadId}:${command.idempotencyKey}`).digest('hex').slice(0,24)
-      const executionThreadId=isTask?`thr_task_${suffix}`:command.threadId
+      // Keep interactive workspace/deliverable tasks directly in the user's conversation thread
+      // so every tool call, command, approval, and streaming reply renders live without hidden side threads.
+      // Preserve side-thread isolation for scheduled jobs, external connector permission scopes,
+      // explicit programmatic `intent: 'new'` spawns, and concurrent runs.
+      const originHasRunningTurn = origin.turns.some(turn => turn.status === 'running' || turn.status === 'queued')
+      const isBrowserOrScheduledPrompt = /(?:使用|用|通过).{0,30}(?:browser[-\s]?skill|浏览器).{0,80}(?:获取|读取|采集|抓取|查询|搜索|检索|打开)|(?:每天|每日|定时|daily|every day).{0,80}(?:执行|运行|采集|汇报|报告|run|collect)/i.test(userText)
+      const needsSideThread = isTask && (
+        options.source === 'scheduled-occurrence' ||
+        command.intent === 'new' ||
+        Boolean(externalTaskIntent(userText)) ||
+        Boolean(explicitWorkspaceWrite(userText)) ||
+        isBrowserOrScheduledPrompt ||
+        originHasRunningTurn
+      )
+      if (isTask && !needsSideThread && task && !task.scheduledBy && ['paused', 'stalled', 'waiting_user'].includes(task.status)) {
+        try {
+          this.deps.tasks.cancelTask(task.id, task.revision, '已被当前对话新发起的任务替代。')
+        } catch { /* ignore concurrent revision conflict */ }
+      }
+      const executionThreadId = needsSideThread ? `thr_task_${suffix}` : command.threadId
       await this.validateReferences(command,origin.workspace,executionThreadId)
-      if(isTask && !await this.deps.threads.get(executionThreadId)) {
+      if(needsSideThread && !await this.deps.threads.get(executionThreadId)) {
         const created=await this.deps.threads.create({workspace:origin.workspace,model:command.request.model ?? origin.model,mode:origin.mode,approvalPolicy:origin.approvalPolicy,sandboxMode:origin.sandboxMode,domain:origin.domain,projectId:origin.projectId},{id:executionThreadId,title:command.request.prompt.slice(0,100)})
         await this.deps.threadStore.upsert({...created,relation:'side',parentThreadId:origin.id,agentId:origin.agentId,agentRevision:origin.agentRevision,agentProfile:origin.agentProfile})
       }
-      if (isTask && options.prepareExecutionThread) await options.prepareExecutionThread((await this.deps.threads.get(executionThreadId))!)
+      if (needsSideThread && options.prepareExecutionThread) await options.prepareExecutionThread((await this.deps.threads.get(executionThreadId))!)
       const executionThread = (await this.deps.threads.get(executionThreadId))!
       const capability = isTask ? this.deps.preflightExternalTask ? await this.deps.preflightExternalTask(userText, externalPreflightThreadContext(executionThread, command.request)) : preflightExternalTask(userText) : null
       if (capability && capability.status !== 'available') {
@@ -414,6 +437,7 @@ export class TaskCoordinator {
 
   private async recordResult(command:ReturnType<typeof TaskCommandSchema.parse>,result:TaskCommandResult,intent:ReturnType<typeof classifyTaskInput>,options:TaskCommandDispatchOptions,userSkillSelections?:TaskInput['skillSelections']):Promise<void> {
     if (result.kind === 'chat_started') return
+    if (result.kind === 'task_started' && result.turn?.threadId === command.threadId && intent !== 'resume') return
     const scheduled = options.source === 'scheduled-occurrence'
     if (scheduled && result.kind === 'task_started') return
     if (result.kind === 'capability_required' && result.task) {
@@ -473,4 +497,32 @@ export function classifyTaskInput(text:string,hasTask:boolean):'status'|'supplem
   if (promptRequiresFileDeliverable(value) || /(?:使用|用|通过).{0,30}(?:browser[-\s]?skill|浏览器).{0,80}(?:获取|读取|采集|抓取|查询|搜索|检索|打开)|(?:每天|每日|定时|daily|every day).{0,80}(?:执行|运行|采集|汇报|报告|run|collect)/i.test(value)) return 'new'
   if(!hasTask) return /(?:报告|投标|交付|文档|实现|完成.*计划|调研|research|implement|deliver|report|钉钉|飞书|dingtalk|lark|feishu).*(?:待办|审批|任务|工单|处理|todo|approval|task)|(?:处理|完成|查询|列出).*(?:钉钉|飞书|dingtalk|lark|feishu)/i.test(value)?'new':/(?:报告|投标|交付|文档|实现|完成.*计划|调研|research|implement|deliver|report)/i.test(value)?'new':'chat'
   return 'ambiguous'
+}
+
+function normalizeGoalForSimilarity(value: string | undefined): string {
+  return (value ?? '').toLowerCase().replace(/[\s，,。！？!?.、：:;；"'`~()（）【】[\]—-]+/g, '')
+}
+
+function looksLikeRepeatedOrIndependentGoal(userText: string, task: TaskRun): boolean {
+  const input = userText.trim()
+  if (!input) return false
+  if (/^(?:再(?:加|补)|补充|另外(?:加|补)|继续|请继续|还需要|把.*(?:也|一并)|also |add |continue\b)/i.test(input)) {
+    return false
+  }
+  if (promptRequiresFileDeliverable(input)) return true
+  const normInput = normalizeGoalForSimilarity(input)
+  const normGoal = normalizeGoalForSimilarity(task.goal)
+  if (normInput.length < 8 || normGoal.length < 8) return false
+  if (normInput === normGoal || normInput.includes(normGoal) || normGoal.includes(normInput)) return true
+  const inputBigrams = new Set<string>()
+  for (let i = 0; i < normInput.length - 1; i += 1) inputBigrams.add(normInput.slice(i, i + 2))
+  let overlap = 0
+  const goalBigrams = new Set<string>()
+  for (let i = 0; i < normGoal.length - 1; i += 1) {
+    const bg = normGoal.slice(i, i + 2)
+    goalBigrams.add(bg)
+    if (inputBigrams.has(bg)) overlap += 1
+  }
+  const union = inputBigrams.size + goalBigrams.size - overlap
+  return union > 0 && overlap / union >= 0.6
 }

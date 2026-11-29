@@ -12,6 +12,8 @@ import { projectTaskRunActivity, taskReasonKey } from '../../agent/ag-ui-activit
 import { getProvider } from '../../agent/registry'
 import type { ChatBlock, ThreadTodoList } from '../../agent/types'
 import { foregroundTaskArtifactPreview } from '../../lib/use-task-artifact-preview'
+import { isPptProcessArtifactPath } from '../../lib/session-deliverables'
+import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
 import { TaskAttentionCard, type TaskComposerQuestion } from '../tasks/TaskAttentionCard'
 import { TaskBudgetControl } from '../tasks/TaskBudgetControl'
 import { TaskExecutionEvidence } from '../tasks/TaskExecutionEvidence'
@@ -101,7 +103,8 @@ export function taskNeedsAttention(task: TaskRunV1): boolean {
 
 function pendingForBranch(members: TaskRunV1[], attention: readonly TaskAttentionV1[], allowThreadFallback = true): TaskAttentionV1[] {
   return attention.filter(item => item.status === 'pending' && members.some(owner => !TERMINAL_STATUSES.has(owner.status) &&
-    (item.taskId ? item.taskId === owner.id : allowThreadFallback && item.threadId && item.threadId === owner.threadId)))
+    (item.taskId ? item.taskId === owner.id : allowThreadFallback && item.threadId &&
+      (item.threadId === owner.threadId || (owner.originThreadId && item.threadId === owner.originThreadId)))))
 }
 
 function isInTimeline(item: TaskAttentionV1, { inlineRequests, inlineCapabilityCards }: Pick<Props, 'inlineRequests' | 'inlineCapabilityCards'>): boolean {
@@ -222,7 +225,13 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
     const owner = members.find(member => member.id === item.taskId)
     return Boolean(owner && taskProgressReason(owner, '') === item.message && isMatchingExecutionGrantExpiredAttention(item, owner))
   })
-  const artifacts = taskGroupArtifacts(group)
+  const allArtifacts = taskGroupArtifacts(group)
+  const visibleDeliverables = allArtifacts.filter(
+    ({ artifact }) => !isPptProcessArtifactPath(artifact.relativePath)
+  )
+  const artifacts = visibleDeliverables.length > 0 || task.status !== 'completed'
+    ? visibleDeliverables
+    : allArtifacts
   const legacyWorkerResponse = task.status === 'completed' && task.threadId !== threadId &&
     !visibleMessageIds?.has(`item_command_task_result_${task.id}_receipt`) ? task.finalResponse : undefined
   const sample = live.progress?.[task.id]
@@ -247,8 +256,13 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
   const needsReview = pending.length > 0
   const canReplyInComposer = isPrimary && composerReplies && task.status === 'waiting_user' && Boolean(task.activeTurnId) &&
     !hasUnrelatedConversationQuestion && (!task.presentation || task.presentation.reason === 'input_required') && pending.length === 1
+  const legacyBudgetCancelled =
+    task.status === 'cancelled' &&
+    (task.stalledReason === 'execution_budget_exhausted' ||
+      task.stalledReason === 'duration_budget_exhausted' ||
+      task.stalledReason === 'turn_total_timeout')
   const canResume = !verify && (task.status === 'paused' || !needsReview && (actions?.includes('resume') ?? ['stalled', 'waiting_user'].includes(task.status)))
-  const canRetry = !verify && !needsReview && (actions?.includes('retry') ?? task.status === 'failed')
+  const canRetry = !verify && !needsReview && (actions?.includes('retry') ?? (task.status === 'failed' || legacyBudgetCancelled))
   const canSupplement = !verify && !(pending.some(item => item.kind === 'question' || item.kind === 'approval')) &&
     (actions?.includes('supplement') || !actions && ['stalled', 'waiting_user', 'paused'].includes(task.status))
   const canPickSource = canSupplement || pending.some(item => item.kind === 'approval' &&
@@ -267,9 +281,19 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
   const acknowledge = (text: string): void => {
     setAcknowledgement({ text, taskId: task.id, turnId: task.activeTurnId, status: task.status })
   }
+  useEffect(() => {
+    if (!runtimeReady || task.status !== 'waiting_approval' || pending.length > 0) return
+    void refreshTaskState()
+  }, [runtimeReady, task.id, task.revision, task.status, pending.length])
   const disabled = !runtimeReady || Boolean(live.error) || Boolean(busy)
   const rawReason = taskProgressReason(task, t('taskApprovalReviewHint'))
-  const legacyReason = rawReason && !/\n|request_host_shell|SHA256|[a-f0-9]{48,}|(?:^|\s)\{/i.test(rawReason) ? redactRuntimeText(rawReason) : undefined
+  const normalizedRawReason =
+    rawReason === 'execution_budget_exhausted' ||
+    rawReason === 'duration_budget_exhausted' ||
+    rawReason === 'turn_total_timeout'
+      ? t('taskPresentation_execution_budget')
+      : rawReason
+  const legacyReason = normalizedRawReason && !/\n|request_host_shell|SHA256|[a-f0-9]{48,}|(?:^|\s)\{/i.test(normalizedRawReason) ? redactRuntimeText(normalizedRawReason) : undefined
   const capability = pending.find(item => item.taskId === task.id && item.payload?.kind === 'capability_required')?.payload?.capability
   const reason = pending.some(isInline) || remainingAttention.some(item => item.kind === 'question' || item.kind === 'approval') ? undefined :
     task.status === 'waiting_user' && isExecutionGrantExpiredCapability(capability) && rawReason === capability.message
@@ -311,7 +335,13 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
     setMessage('')
     try {
       if (/\.html?$/i.test(artifact.relativePath) && onOpenArtifact) await onOpenArtifact(owner, artifact)
-      else {
+      else if (
+        owner.workspaceRoot &&
+        artifact.storage !== 'task' &&
+        /\.(?:pptx?|docx?|xlsx?|csv|rwsheet|pdf|md|markdown|txt|png|jpe?g|gif|webp|svg)$/i.test(artifact.relativePath)
+      ) {
+        previewWorkspaceFile({ path: artifact.relativePath, workspaceRoot: owner.workspaceRoot })
+      } else {
         const result = artifact.absolutePath || artifact.storage === 'task'
           ? await window.workwise.openTaskArtifact({ taskId: owner.id, artifactId: artifact.id })
           : await window.workwise.openWorkspaceFile({ workspaceRoot: owner.workspaceRoot, path: artifact.relativePath })
@@ -378,7 +408,7 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
       </details> : null}
     </div> : null}
     <ConversationChecklistDetails checklist={checklist} />
-    {actions?.includes('extend_budget') ? <TaskBudgetControl task={task} onChanged={refreshTaskState} /> : null}
+    {(actions?.includes('extend_budget') || legacyBudgetCancelled) ? <TaskBudgetControl task={group.root} onChanged={refreshTaskState} /> : null}
     {notice || live.error ? <p role="status" className="pb-1 text-xs text-ds-muted">{notice || t('taskRunUnavailable')}</p> : null}
   </section>
 }

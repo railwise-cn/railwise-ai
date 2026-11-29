@@ -31,8 +31,9 @@ const EXTENSIONS = [
   'cpp',
   'cs',
   'css',
+  'csv',
   'dart',
-  'docx',
+  'docx?',
   'env',
   'fish',
   'gif',
@@ -54,10 +55,11 @@ const EXTENSIONS = [
   'php',
   'pdf',
   'png',
-  'pptx',
+  'pptx?',
   'py',
   'rb',
   'rs',
+  'rwsheet',
   'sass',
   'scss',
   'sh',
@@ -69,7 +71,7 @@ const EXTENSIONS = [
   'txt',
   'vue',
   'webp',
-  'xlsx',
+  'xlsx?',
   'ya?ml',
   'xml',
   'svg',
@@ -223,6 +225,23 @@ function linkifyTextNode(node: HastNode): HastNode[] {
   return next
 }
 
+const BARE_DELIVERABLE_FILENAME = new RegExp(
+  String.raw`^[\p{L}\p{N}\p{M}_@.+() -]+\.(?:${EXTENSIONS})$`,
+  'iu'
+)
+
+export function findInlineOrLinkFileReference(text: string): FileReferenceTarget | null {
+  const trimmed = text.trim()
+  if (!trimmed || trimmed.includes('://') || trimmed.startsWith('mailto:') || trimmed.startsWith('#')) return null
+  const matches = findFileReferences(trimmed)
+  const match = matches.length === 1 ? matches[0] : null
+  if (match && match.start === 0 && match.end === trimmed.length) return match.target
+  if (!trimmed.includes('/') && !trimmed.includes('\\') && !trimmed.includes('..') && BARE_DELIVERABLE_FILENAME.test(trimmed)) {
+    return { path: trimmed }
+  }
+  return null
+}
+
 function fileTargetFromMarkdownHref(href: unknown): FileReferenceTarget | null {
   if (typeof href !== 'string' || !href.trim()) return null
   let decoded = href.trim()
@@ -231,10 +250,7 @@ function fileTargetFromMarkdownHref(href: unknown): FileReferenceTarget | null {
   } catch {
     return null
   }
-
-  const matches = findFileReferences(decoded)
-  const match = matches.length === 1 ? matches[0] : null
-  return match && match.start === 0 && match.end === decoded.length ? match.target : null
+  return findInlineOrLinkFileReference(decoded)
 }
 
 function addFileReferenceClass(properties: Record<string, unknown>): void {

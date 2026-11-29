@@ -31,13 +31,13 @@ function redactUnknown(value: unknown, key = ''): unknown {
 
 function redactBlock(block: ChatBlock, includeDetail: boolean): ChatBlock {
   if (block.kind === 'tool') {
-    const includeOutput = includeDetail || (block.status === 'error' && !block.meta?.outcomeUnknown)
+    const includeOutput = includeDetail || !block.meta?.outcomeUnknown
     return {
       ...block,
-      summary: includeDetail ? redactRuntimeText(block.summary) : semanticToolSummary(block),
+      summary: redactRuntimeText(block.summary),
       detail: includeOutput && block.detail ? redactRuntimeText(block.detail) : undefined,
       ...(block.filePath ? { filePath: redactRuntimeText(block.filePath) } : {}),
-      meta: { ...(redactUnknown(block.meta) as Record<string, unknown> ?? {}), ...(!includeDetail ? { presentationSummary: semanticToolSummary(block) } : {}) }
+      meta: redactUnknown(block.meta) as Record<string, unknown> | undefined
     }
   }
   if (block.kind === 'compaction') {
@@ -69,14 +69,6 @@ function redactBlock(block: ChatBlock, includeDetail: boolean): ChatBlock {
     }
   }
   return block
-}
-
-function semanticToolSummary(block: Extract<ChatBlock, { kind: 'tool' }>): string {
-  if (block.meta?.outcomeUnknown) return i18n.t('common:taskReceiptStatus_outcome_unknown')
-  if (block.status === 'error') return i18n.t('common:taskReceiptStatus_failed')
-  if (block.status === 'success') return i18n.t('common:processed')
-  const phase = deriveSemanticProgress([block], true).phase
-  return i18n.t(`common:semanticProgress_${phase}`)
 }
 
 export function isPendingProcessControl(block: ChatBlock): boolean {
@@ -123,15 +115,17 @@ function isRuntimeRetryRecord(block: Extract<ChatBlock, { kind: 'system' }>): bo
 
 function isConciseProcessBlock(block: ChatBlock): boolean {
   if (isInlineProcessControl(block)) return true
-  if (block.kind === 'tool' || block.kind === 'compaction') return block.status === 'error'
+  if (block.kind === 'tool') return true
+  if (block.kind === 'assistant') return true
+  if (block.kind === 'compaction') return block.status === 'error'
   if (block.kind === 'system') return isRuntimeRetryRecord(block) || block.severity === 'warning' || block.severity === 'error'
   return false
 }
 
 /**
- * Removes private model reasoning in every view. Concise mode keeps controls
- * and exceptional diagnostics; standard mode adds semantic operation summaries.
- * Developer mode also includes redacted outputs from normal operations.
+ * Removes private model reasoning in every view while keeping operational
+ * tool calls, commands, and controls available behind the collapsed
+ * Execution Details disclosure so expanding it always reveals real steps.
  */
 export function visibleProcessBlocksForMode(
   blocks: ChatBlock[],
@@ -148,6 +142,7 @@ export type SemanticProgress = {
   phase: 'reading' | 'researching' | 'editing' | 'generating' | 'validating' | 'executing' | 'working'
   operationCount: number
   active: boolean
+  activeTool?: Extract<ChatBlock, { kind: 'tool' }>
 }
 
 /** Converts technical runtime events into one stable, user-facing progress state. */
@@ -158,5 +153,10 @@ export function deriveSemanticProgress(blocks: ChatBlock[], processing: boolean)
   if (!latest) return { phase: 'working', operationCount: 0, active: processing }
   const toolName = typeof latest.meta?.toolName === 'string' ? latest.meta.toolName : ''
   const phase = operationPhase(`${toolName} ${latest.summary}`, latest.toolKind)
-  return { phase, operationCount: tools.length, active: processing || latest.status === 'running' }
+  return {
+    phase,
+    operationCount: tools.length,
+    active: processing || latest.status === 'running',
+    ...(active ? { activeTool: redactBlock(active, false) as Extract<ChatBlock, { kind: 'tool' }> } : {})
+  }
 }

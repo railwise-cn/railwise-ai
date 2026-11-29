@@ -160,6 +160,47 @@ describe('persistent human gates', () => {
     } finally { reopened.close() }
   })
 
+  it('keeps task status running when autoAllowIfMatched approves a request and transitions waiting_approval back to running on setSessionAllowAll', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'railwise-gate-auto-allow-')); roots.push(root)
+    const repository = new TaskRunRepository(join(root, 'tasks.sqlite3'))
+    repository.create({ ...task(), activeTurnId: 'turn-1' })
+    const gate = new PersistentApprovalGate(repository, () => '2026-11-09T00:00:01Z')
+
+    // 1. Existing pending approval flips task to waiting_approval; toggling session allow-all resolves it and returns task to running.
+    const first = createApprovalRequest({
+      id: 'approval-pending-1',
+      threadId: 'thread-gate',
+      turnId: 'turn-1',
+      toolName: 'request_host_shell',
+      summary: 'Run request_host_shell\nCommand: python3 check.py',
+      createdAt: '2026-11-09T00:00:01Z'
+    })
+    const waitFirst = gate.request(first)
+    expect(repository.get('task-gate')?.status).toBe('waiting_approval')
+    expect(repository.inbox('/tmp/ws')).toHaveLength(1)
+
+    const resolved = gate.setSessionAllowAll('thread-gate', true)
+    expect(resolved.map((item) => item.id)).toEqual(['approval-pending-1'])
+    await expect(waitFirst).resolves.toBe('allow')
+    expect(repository.get('task-gate')?.status).toBe('running')
+    expect(repository.inbox('/tmp/ws')).toHaveLength(0)
+
+    // 2. Subsequent auto-allowed tool call must persist as answered without flipping task back to waiting_approval.
+    const second = createApprovalRequest({
+      id: 'approval-auto-2',
+      threadId: 'thread-gate',
+      turnId: 'turn-1',
+      toolName: 'request_host_shell',
+      summary: 'Run request_host_shell\nCommand: python3 build.py',
+      createdAt: '2026-11-09T00:00:02Z'
+    })
+    expect(gate.autoAllowIfMatched(second)).toBe(true)
+    expect(repository.humanRequest('approval-auto-2')?.status).toBe('answered')
+    expect(repository.get('task-gate')?.status).toBe('running')
+    expect(repository.inbox('/tmp/ws')).toHaveLength(0)
+    repository.close()
+  })
+
   it('persists structured question payloads for reconnecting UIs', async () => {
     const root = await mkdtemp(join(tmpdir(), 'railwise-question-')); roots.push(root)
     const repository = new TaskRunRepository(join(root, 'tasks.sqlite3')); repository.create(task())

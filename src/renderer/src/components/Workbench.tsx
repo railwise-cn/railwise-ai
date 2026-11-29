@@ -1,4 +1,5 @@
-import { refreshTaskState, requestTaskDetail, takeRequestedTask, updateTaskNavigation, usePausedTaskQuestionRequestIds } from '../store/task-live-store'
+import { refreshTaskState, registerNotificationFocusProvider, requestTaskDetail, takeRequestedTask, updateTaskNavigation, usePausedTaskQuestionRequestIds, useTaskState } from '../store/task-live-store'
+import { extractSessionDeliverables } from '../lib/session-deliverables'
 import { findTaskOriginConversation } from '../lib/task-conversation-navigation'
 import { listenToForegroundTask, useTaskArtifactPreview } from '../lib/use-task-artifact-preview'
 import type { ReactElement } from 'react'
@@ -20,7 +21,7 @@ import {
 import type { DesktopCommand, WriteKnowledgeSearchResult } from '@shared/workwise-api'
 import type { AgentProfileV1 } from '@shared/agent-workbench'
 import type { CallableCapabilityChoice, CallableCapabilityReference } from '@shared/callable-capabilities'
-import type { ClipboardImageReadResult } from '@shared/workspace-file'
+import type { ClipboardImageReadResult, WorkspaceFileTarget } from '@shared/workspace-file'
 import type { AttachmentReference, ChatBlock } from '../agent/types'
 import type { CoreRuntimeInfoJson, CoreRuntimeSkillJson } from '../agent/runtime-contract'
 import { getProvider } from '../agent/registry'
@@ -66,6 +67,7 @@ import {
   isDesignAssistantThread,
   requestDesignDocumentOpen
 } from '../design/design-thread-registry'
+import { useDesignWorkspaceStore } from '../design/design-workspace-store'
 import { createSddDraft, forgetRememberedSddDraft, useSddDraftStore } from '../sdd/sdd-draft-store'
 import type { SddDraft, SddDraftSaveStatus } from '../sdd/sdd-draft-store'
 import { saveActiveSddDraftToDisk } from '../sdd/sdd-draft-actions'
@@ -581,9 +583,31 @@ export function Workbench(): ReactElement {
     () => collectComposerChangeSummary(timelineBlocks, activeSkillWorkspace),
     [activeSkillWorkspace, timelineBlocks]
   )
+  const taskLiveState = useTaskState(runtimeConnection === 'ready')
   const taskArtifactPreview = useTaskArtifactPreview(activeThreadId, runtimeConnection === 'ready')
   const latestDevPreviewUrl = taskArtifactPreview.url ?? detectedDevPreviewUrls[0] ?? null
   const latestAutoOpenDevPreviewUrl = taskArtifactPreview.url ?? autoOpenDevPreviewUrls[0] ?? null
+  const {
+    deliverables: sessionDeliverables,
+    latestAutoOpen: latestAutoOpenFileDeliverable
+  } = useMemo(
+    () =>
+      extractSessionDeliverables({
+        blocks: timelineBlocks,
+        tasks: taskLiveState.tasks,
+        threadId: activeThreadId,
+        workspaceRoot: activeSkillWorkspace || workspaceRoot,
+        hasDevPreview: Boolean(latestAutoOpenDevPreviewUrl)
+      }),
+    [
+      activeSkillWorkspace,
+      activeThreadId,
+      latestAutoOpenDevPreviewUrl,
+      taskLiveState.tasks,
+      timelineBlocks,
+      workspaceRoot
+    ]
+  )
   const currentSideConversations = useMemo(
     () =>
       Object.values(sideConversations)
@@ -677,6 +701,8 @@ export function Workbench(): ReactElement {
     latestAutoOpenDevPreviewKey: taskArtifactPreview.key,
     latestAutoOpenDevPreviewUrl,
     latestDevPreviewUrl,
+    latestAutoOpenFileDeliverable,
+    defaultFilePreviewTarget: sessionDeliverables[0] ?? null,
     route,
     workspaceRoot,
     writeAssistantOpen
@@ -2014,7 +2040,22 @@ export function Workbench(): ReactElement {
     closeCompactNavigation()
     setRoute('chat')
     if (activeThreadId !== threadId) void selectThread(threadId)
+    window.setTimeout(() => {
+      const pendingControl = document.querySelector<HTMLElement>('[data-approval-id], [data-user-input-id]')
+      pendingControl?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 180)
   }
+
+  const notificationFocusRef = useRef({ threadId: activeThreadId, route })
+  notificationFocusRef.current = { threadId: activeThreadId, route }
+  useEffect(() => {
+    registerNotificationFocusProvider(() => ({
+      threadId: notificationFocusRef.current.threadId,
+      route: notificationFocusRef.current.route,
+      focused: typeof document !== 'undefined' ? document.hasFocus() : false
+    }))
+    return () => registerNotificationFocusProvider(null)
+  }, [])
 
   useEffect(() => {
     const queue = (id: unknown): void => {
@@ -2347,7 +2388,47 @@ export function Workbench(): ReactElement {
     },
     file: (module) => {
       const Panel = (module as typeof import('./WorkspaceFilePreviewPanel')).WorkspaceFilePreviewPanel
-      return <Panel target={filePreviewTarget} workspaceRoot={workspaceRoot} className="h-full max-h-full w-full" onClose={closeRightPanel} />
+      return (
+        <Panel
+          target={filePreviewTarget}
+          workspaceRoot={workspaceRoot}
+          deliverables={sessionDeliverables}
+          onSelectTarget={setFilePreviewTarget}
+          onOpenPptxInDesign={async (target: WorkspaceFileTarget) => {
+            const targetWorkspace = target.workspaceRoot || activeSkillWorkspace || workspaceRoot
+            if (!targetWorkspace || typeof window.workwise?.importPptxToDesign !== 'function') return
+            const result = await window.workwise.importPptxToDesign({
+              workspaceRoot: targetWorkspace,
+              sourcePath: target.path
+            })
+            if (!result.ok || !result.document) {
+              throw new Error(result.message || 'Failed to open PPTX in Design.')
+            }
+            useDesignWorkspaceStore.setState({ workspaceRoot: targetWorkspace })
+            useDesignWorkspaceStore.getState().loadDocument(result.document, {
+              activePageId: result.activePageId,
+              persistedRevision: null
+            })
+            if (typeof window.workwise.readDesignAsset === 'function') {
+              await Promise.all(
+                result.document.assets.map(async (asset) => {
+                  const assetResult = await window.workwise.readDesignAsset({
+                    workspaceRoot: targetWorkspace,
+                    documentId: result.document!.id,
+                    asset
+                  })
+                  if (assetResult.ok && assetResult.dataUrl) {
+                    useDesignWorkspaceStore.getState().setAssetDataUrl(asset.id, assetResult.dataUrl)
+                  }
+                })
+              )
+            }
+            openDesign()
+          }}
+          className="h-full max-h-full w-full"
+          onClose={closeRightPanel}
+        />
+      )
     }
   }
 
@@ -2611,6 +2692,7 @@ export function Workbench(): ReactElement {
                     rightPanelMode={rightPanelMode}
                     onToggleRightPanelMode={toggleRightPanelMode}
                     planPanelEnabled={Boolean(activeGuiPlan)}
+                    deliverableCount={sessionDeliverables.length}
                     sideChatCount={currentSideConversations.length}
                     sideChatRunningCount={currentSideRunningCount}
                     sideChatOpen={sidePanel.open}

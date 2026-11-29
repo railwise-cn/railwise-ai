@@ -511,6 +511,7 @@ export type WorkWiseApi = {
     expectedCurrentVersion: string
     reviewSha256: string
     permissions: InstalledPackagePermissionV1[]
+    scope?: 'user' | 'workspace' | 'team'
     workspaceRoot?: string
     idempotencyKey: string
   }) => Promise<InstalledPackageV1>
@@ -615,6 +616,7 @@ export type WorkWiseApi = {
   openSpreadsheet: (request: import('./workspace-sheet').SheetFileTarget) => Promise<import('./workspace-sheet').OpenSpreadsheetResult>
   pickWorkbook: (request: { workspaceRoot: string }) => Promise<WorkspacePickResult>
   saveWorkbook: (request: import('./workspace-sheet').SaveWorkbookRequest) => Promise<import('./workspace-sheet').SaveWorkbookResult>
+  saveSpreadsheetFile: (request: import('./workspace-sheet').SaveSpreadsheetFileRequest) => Promise<import('./workspace-sheet').SaveWorkbookResult>
   previewWorkspaceFile: (request: {
     workspaceRoot: string
     relativePath: string
@@ -665,6 +667,8 @@ export type WorkWiseApi = {
   listWorkspaceDirectory: (options: WorkspaceDirectoryTarget) => Promise<WorkspaceDirectoryListResult>
   resolveWorkspaceFile: (options: WorkspaceFileTarget) => Promise<WorkspaceFileResolveResult>
   readWorkspaceFile: (options: WorkspaceFileTarget) => Promise<WorkspaceFileReadResult>
+  readWorkspacePptx: (options: import('./workspace-file').WorkspacePptxReadPayload) => Promise<import('./workspace-file').WorkspacePptxReadResult>
+  saveWorkspacePptx: (payload: import('./workspace-file').WorkspacePptxSavePayload) => Promise<import('./workspace-file').WorkspacePptxSaveResult>
   readWorkspaceImage: (options: WorkspaceFileTarget) => Promise<WorkspaceImageReadResult>
   openWorkspaceFile: (options: WorkspaceFileTarget) => Promise<PathOpenResult>
   revealWorkspaceFile: (options: WorkspaceFileTarget) => Promise<PathOpenResult>

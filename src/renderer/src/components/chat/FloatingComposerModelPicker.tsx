@@ -259,6 +259,7 @@ export function FloatingComposerModelPicker({
         aria-label={t('composerModelControls')}
         title={t('composerModelControls')}
       >
+        <Brain className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.8} />
         <span className="min-w-0 truncate">{modelLabel}</span>
         {reasoningEnabled ? (
           <span className="shrink-0 text-ds-faint">

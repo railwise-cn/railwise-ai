@@ -204,6 +204,8 @@ const TOOL_KIND_BY_NAME: ReadonlyMap<string, ToolBlock['toolKind']> = new Map([
   ['terminal', 'command_execution'],
   ['run_command', 'command_execution'],
   ['exec', 'command_execution'],
+  ['request_host_shell', 'command_execution'],
+  ['host_shell_session', 'command_execution'],
   ['read', 'tool_call'],
   ['write', 'file_change'],
   ['edit', 'file_change'],
@@ -215,8 +217,62 @@ const TOOL_KIND_BY_NAME: ReadonlyMap<string, ToolBlock['toolKind']> = new Map([
   ['edit_file', 'file_change'],
   ['apply_patch', 'file_change'],
   ['create_file', 'file_change'],
-  ['create_plan', 'file_change']
+  ['create_plan', 'file_change'],
+  ['ppt_master_init_project', 'file_change'],
+  ['ppt_master_export', 'file_change']
 ])
+
+type ParsedArgumentSummary = {
+  command?: string
+  filePath?: string
+  url?: string
+  query?: string
+  pattern?: string
+  action?: string
+  sessionId?: string
+}
+
+function parseArgumentSummary(summary: string | undefined): ParsedArgumentSummary {
+  if (!summary?.trim()) return {}
+  const parsed: ParsedArgumentSummary = {}
+  for (const rawLine of summary.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    if (!parsed.command && line.startsWith('Command (JSON):')) {
+      try {
+        const decoded = JSON.parse(line.slice('Command (JSON):'.length).trim())
+        if (typeof decoded === 'string' && decoded.trim()) parsed.command = decoded.trim()
+      } catch { /* ignore malformed legacy JSON */ }
+    } else if (!parsed.command && line.startsWith('Command:')) {
+      const value = line.slice('Command:'.length).trim()
+      if (value && value !== 'omitted') parsed.command = value
+    } else if (!parsed.filePath && line.startsWith('Target:')) {
+      const rawTarget = line.slice('Target:'.length).trim()
+      if (rawTarget.startsWith('<workspace>/')) {
+        const rel = rawTarget.slice('<workspace>/'.length).trim()
+        if (rel) parsed.filePath = rel
+      } else if (rawTarget && !rawTarget.startsWith('<')) {
+        parsed.filePath = rawTarget
+      }
+    } else if (!parsed.url && line.startsWith('URL:')) {
+      const value = line.slice('URL:'.length).trim()
+      if (value) parsed.url = value
+    } else if (!parsed.query && line.startsWith('Query:')) {
+      const value = line.slice('Query:'.length).trim()
+      if (value) parsed.query = value
+    } else if (!parsed.pattern && line.startsWith('Pattern:')) {
+      const value = line.slice('Pattern:'.length).trim()
+      if (value) parsed.pattern = value
+    } else if (!parsed.action && line.startsWith('Action:')) {
+      const value = line.slice('Action:'.length).trim()
+      if (value) parsed.action = value
+    } else if (!parsed.sessionId && line.startsWith('Session:')) {
+      const value = line.slice('Session:'.length).trim()
+      if (value && !value.includes(' ')) parsed.sessionId = value
+    }
+  }
+  return parsed
+}
 
 function payloadFor(item: CoreTurnItemJson): Record<string, unknown> {
   if (item.kind === 'tool_result') {
@@ -503,10 +559,27 @@ function inferToolPresentation(item: CoreTurnItemJson): {
   toolKind: ToolBlock['toolKind']
   filePath?: string
   command?: string
+  url?: string
+  query?: string
+  pattern?: string
+  action?: string
 } {
   const payload = payloadFor(item)
-  const filePath = readStructuredString(payload, ...FILE_PATH_KEYS)
-  const command = readStructuredString(payload, ...COMMAND_KEYS)
+  const parsedSummary = parseArgumentSummary(item.argumentSummary)
+  const filePath = readStructuredString(payload, ...FILE_PATH_KEYS) ?? parsedSummary.filePath
+  const command = readStructuredString(payload, ...COMMAND_KEYS) ?? parsedSummary.command
+  const url = readStructuredString(payload, 'url', 'uri', 'endpoint') ?? parsedSummary.url
+  const query = readStructuredString(payload, 'query', 'q', 'search_query', 'topic') ?? parsedSummary.query
+  const pattern = readStructuredString(payload, 'pattern', 'glob') ?? parsedSummary.pattern
+  const action = readStructuredString(payload, 'action', 'operation') ?? parsedSummary.action
+  const extras = {
+    ...(filePath ? { filePath } : {}),
+    ...(command ? { command } : {}),
+    ...(url ? { url } : {}),
+    ...(query ? { query } : {}),
+    ...(pattern ? { pattern } : {}),
+    ...(action ? { action } : {})
+  }
 
   if (
     item.toolKind === 'tool_call' ||
@@ -515,8 +588,7 @@ function inferToolPresentation(item: CoreTurnItemJson): {
   ) {
     return {
       toolKind: item.toolKind,
-      ...(filePath ? { filePath } : {}),
-      ...(command ? { command } : {})
+      ...extras
     }
   }
 
@@ -525,8 +597,7 @@ function inferToolPresentation(item: CoreTurnItemJson): {
   if (byName) {
     return {
       toolKind: byName,
-      ...(filePath ? { filePath } : {}),
-      ...(command ? { command } : {})
+      ...extras
     }
   }
 
@@ -534,12 +605,12 @@ function inferToolPresentation(item: CoreTurnItemJson): {
   // on the payload; if both are present, the explicit command wins
   // (matches the previous heuristic and what the tests assert).
   if (command) {
-    return { toolKind: 'command_execution', command }
+    return { toolKind: 'command_execution', ...extras }
   }
   if (filePath) {
-    return { toolKind: 'file_change', filePath }
+    return { toolKind: 'file_change', ...extras }
   }
-  return { toolKind: 'tool_call' }
+  return { toolKind: 'tool_call', ...extras }
 }
 
 function isPlanItem(item: CoreTurnItemJson): boolean {
@@ -583,7 +654,12 @@ function extractPlanMetadata(item: CoreTurnItemJson): Record<string, unknown> | 
 }
 
 function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRuntimeMetadataJson): ToolBlock {
-  const detail = item.kind === 'tool_result' ? outputText(item.output) : outputText(item.arguments)
+  const rawDetail = item.kind === 'tool_result'
+    ? outputText(item.output)
+    : Object.keys(item.arguments ?? {}).length > 0
+      ? outputText(item.arguments)
+      : ''
+  const detail = rawDetail && rawDetail !== '{}' ? rawDetail : ''
   const isPlan = isPlanItem(item)
   const summary =
     item.summary?.trim() ||
@@ -594,6 +670,7 @@ function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRuntimeMetad
     sourceItemId: item.id,
     ...(item.callId ? { callId: item.callId } : {}),
     ...(item.toolName ? { toolName: item.toolName } : {}),
+    ...(item.finishedAt ? { finishedAt: item.finishedAt } : {}),
     ...(item.output && typeof item.output === 'object' && (item.output as { code?: unknown }).code === 'outcome_unknown' ? { outcomeUnknown: true } : {})
   }
   applyRuntimeDisclosureMeta(meta, item, child)
@@ -607,6 +684,10 @@ function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRuntimeMetad
   if (designCanvasCommand) meta.designCanvasCommand = designCanvasCommand
   const presentation = inferToolPresentation(item)
   if (presentation.command) meta.command = presentation.command
+  if (presentation.url) meta.url = presentation.url
+  if (presentation.query) meta.query = presentation.query
+  if (presentation.pattern) meta.pattern = presentation.pattern
+  if (presentation.action) meta.action = presentation.action
   if (presentation.toolKind === 'command_execution') applyCommandResultMeta(meta, item)
   if (isPlan) {
     const plan = extractPlanMetadata(item)
@@ -644,15 +725,27 @@ export function mergeChatBlocks(blocks: ChatBlock[]): ChatBlock[] {
       merged.push(block)
       continue
     }
+    const mergedMeta: Record<string, unknown> = { ...(existing.meta ?? {}), ...(block.meta ?? {}) }
+    const startMs = existing.createdAt ? Date.parse(existing.createdAt) : Number.NaN
+    const endRaw = typeof block.meta?.finishedAt === 'string' ? block.meta.finishedAt : block.createdAt
+    const endMs = endRaw ? Date.parse(endRaw) : Number.NaN
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+      mergedMeta.durationMs = endMs - startMs
+    }
+    const existingSummary = existing.summary?.trim() ?? ''
+    const nextSummary = block.summary?.trim() ?? ''
+    const preferExistingSummary =
+      existingSummary.length > nextSummary.length &&
+      (nextSummary === '' || nextSummary === 'tool result' || nextSummary === String(mergedMeta.toolName ?? ''))
     merged[existingIndex] = {
       ...existing,
       ...block,
       createdAt: existing.createdAt ?? block.createdAt,
-      summary: block.summary || existing.summary,
+      summary: preferExistingSummary ? existingSummary : nextSummary || existingSummary,
       detail: block.detail ?? existing.detail,
       filePath: block.filePath ?? existing.filePath,
       toolKind: block.toolKind ?? existing.toolKind,
-      meta: { ...(existing.meta ?? {}), ...(block.meta ?? {}) }
+      meta: mergedMeta
     }
   }
   return merged

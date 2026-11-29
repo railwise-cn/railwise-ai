@@ -160,10 +160,12 @@ import {
   readClipboardImage,
   readWorkspaceImage,
   readWorkspaceFile,
+  readWorkspacePptx,
   renameWorkspaceEntry,
   resolveOpenTargetPath,
   resolveWorkspaceFile,
   saveWorkspaceClipboardImage,
+  saveWorkspacePptx,
   writeWorkspaceFile
 } from '../services/workspace-service'
 import {
@@ -247,7 +249,7 @@ import { McpConfigService } from '../services/mcp-config-service'
 import { CatalogCredentialService } from '../services/catalog-credential-service'
 import { activatePluginPackage } from '../services/plugin-activation-service'
 import { openVerifiedTaskArtifact } from '../services/task-artifact-open'
-import { openSpreadsheet, saveWorkbook } from '../services/workspace-sheet-service'
+import { openSpreadsheet, saveSpreadsheetFile, saveWorkbook } from '../services/workspace-sheet-service'
 import { MAX_WORKBOOK_BYTES } from '../../shared/workspace-sheet'
 import { TaskArtifactPreviewService } from '../services/task-artifact-preview-service'
 import { MarketplaceCatalogService } from '../services/marketplace-catalog-service'
@@ -1037,6 +1039,20 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }).strict(), payload)
     return saveWorkbook(request)
   })
+  ipcMain.handle('spreadsheet:save-file', async (_, payload: unknown) => {
+    const request = parseIpcPayload('spreadsheet:save-file', spreadsheetPath.extend({
+      sheets: z.array(z.object({
+        name: z.string().min(1).max(255),
+        cells: z.array(z.object({
+          row: z.number().int().min(0).max(20_000),
+          column: z.number().int().min(0).max(512),
+          value: z.union([z.string().max(65_536), z.number().finite(), z.boolean()])
+        }).strict()).max(100_000)
+      }).strict()).min(1).max(64),
+      expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).nullable()
+    }).strict(), payload)
+    return saveSpreadsheetFile(request)
+  })
   ipcMain.handle('task-artifact:preview', async (_, payload: unknown) => {
     const request = parseIpcPayload('task-artifact:preview', z.object({ taskId: z.string().trim().min(1).max(256), artifactId: z.string().trim().min(1).max(256) }).strict(), payload)
     try { return { ok: true, ...await taskArtifactPreview.open(request) } }
@@ -1262,7 +1278,8 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
         mcpChanged = applied.mcpChanged
       }
     )
-    await notifyPluginCapabilitiesChanged(mcpChanged)
+    const skillNames = declaredMarketplaceSkills(entry.package.components, entry.package)
+    await notifyPluginCapabilitiesChanged(mcpChanged, updated, skillNames)
     return updated
   })
   ipcMain.handle('document-engine:list', async () => {
@@ -2113,6 +2130,24 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       parseIpcPayload('file:read-workspace', workspaceFileTargetPayloadSchema, payload)
     )
   )
+  ipcMain.handle('file:read-workspace-pptx', async (_, payload: unknown) =>
+    readWorkspacePptx(
+      parseIpcPayload('file:read-workspace-pptx', z.object({
+        workspaceRoot: z.string().trim().min(1).max(4096),
+        path: z.string().trim().min(1).max(4096)
+      }).strict(), payload)
+    )
+  )
+  ipcMain.handle('file:save-workspace-pptx', async (_, payload: unknown) =>
+    saveWorkspacePptx(
+      parseIpcPayload('file:save-workspace-pptx', z.object({
+        workspaceRoot: z.string().trim().min(1).max(4096),
+        path: z.string().trim().min(1).max(4096),
+        bytes: z.instanceof(Uint8Array),
+        expectedSha256: z.string().regex(/^[a-f0-9]{64}$/)
+      }).strict(), payload)
+    )
+  )
   ipcMain.handle('file:read-workspace-image', async (_, payload: unknown) =>
     readWorkspaceImage(
       parseIpcPayload('file:read-workspace-image', workspaceFileTargetPayloadSchema, payload)
@@ -2478,19 +2513,30 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
   ipcMain.handle('design:import-pptx', async (_, payload: unknown) => {
     const parsed = parseIpcPayload('design:import-pptx', designPptxImportPayloadSchema, payload)
-    const mainWindow = getMainWindow()
-    const dialogOptions: Electron.OpenDialogOptions = {
-      title: 'Import PPTX',
-      filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
-      properties: ['openFile']
+    let targetFilePath = ''
+    if (parsed.sourcePath) {
+      targetFilePath = await resolveOpenTargetPath(parsed.sourcePath, parsed.workspaceRoot, {
+        allowBasenameFallback: false
+      })
+      if (!/\.pptx$/i.test(targetFilePath)) {
+        return { ok: false, message: 'Only .pptx files can be imported into Design.' }
+      }
+    } else {
+      const mainWindow = getMainWindow()
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: 'Import PPTX',
+        filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
+        properties: ['openFile']
+      }
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (result.canceled || result.filePaths.length === 0) {
+        return { ok: false, canceled: true, message: 'Import canceled.' }
+      }
+      targetFilePath = result.filePaths[0]
     }
-    const result = mainWindow
-      ? await dialog.showOpenDialog(mainWindow, dialogOptions)
-      : await dialog.showOpenDialog(dialogOptions)
-    if (result.canceled || result.filePaths.length === 0) {
-      return { ok: false, canceled: true, message: 'Import canceled.' }
-    }
-    const imported = await importPptxToDesign(result.filePaths[0])
+    const imported = await importPptxToDesign(targetFilePath)
     if (!imported.ok) return imported
     try {
       const idMap = new Map<string, string>()

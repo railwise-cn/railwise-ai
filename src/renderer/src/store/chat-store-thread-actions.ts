@@ -554,6 +554,10 @@ export function createThreadActions(
       if(result.kind==='chat_started'){coordinatedTurn=result.turn;return false}
       if (result.kind === 'task_started' && result.task && result.turn?.turnId) {
         foregroundTaskArtifactPreview(threadId, result.task.id)
+        if (result.turn.threadId === threadId) {
+          coordinatedTurn = result.turn
+          return false
+        }
       }
       const localText=result.kind==='snapshot'?(result.task?`${result.task.goal}\n${i18n.t(`common:taskRunStatus_${result.task.status}`)}${result.task.waitingReason?`\n${result.task.waitingReason}`:''}`:i18n.t('common:taskCommandNoTask')):result.kind==='task_updated'?i18n.t(`common:taskRunStatus_${result.task.status}`):result.kind==='input_queued'?i18n.t('common:taskCommandQueued'):result.kind==='task_started'?i18n.t('common:taskCommandStarted'):('message' in result?result.message:i18n.t('common:taskCommandStarted'))
       set(state=>{

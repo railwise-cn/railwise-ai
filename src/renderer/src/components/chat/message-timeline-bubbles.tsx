@@ -17,6 +17,7 @@ import {
   saveGeneratedWorkspaceFileAs
 } from '../../lib/generated-file-actions'
 import { resolveGeneratedFileWorkspaceRoot } from '../../lib/generated-file-path'
+import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
 import { safeMediaPreviewUrl } from '../../lib/safe-media-preview-url'
 import { projectDshUiText } from '../../lib/dsh-ui-stream'
 import { DshUiBlocks } from './DshUiBlocks'
@@ -24,6 +25,7 @@ import { ApprovalOperationDetails } from './ApprovalOperationDetails'
 import { CapabilityRequiredCard } from './CapabilityRequiredCard'
 import { TaskIntentChoiceCard } from './TaskIntentChoiceCard'
 import { DiffView } from '../DiffView'
+import { isPptProcessArtifactPath } from '../../lib/session-deliverables'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { AttachmentFileName } from './FloatingComposerAttachments'
 import { ModelMetaTag, WritePromptMetaDisclosure } from './message-timeline-cards'
@@ -664,6 +666,15 @@ function MediaPreviewTile({
       }).catch(() => undefined)
     }
   }
+  const handlePreviewInSidebar = (): void => {
+    if (!filePath) return
+    if (!owningWorkspaceRoot) {
+      setActionError(t('generatedFileWorkspaceUnavailable'))
+      return
+    }
+    setActionError(null)
+    previewWorkspaceFile({ path: filePath, workspaceRoot: owningWorkspaceRoot })
+  }
   const handleOpenInEditor = async (): Promise<void> => {
     if (!filePath) return
     if (!owningWorkspaceRoot) {
@@ -774,7 +785,12 @@ function MediaPreviewTile({
   }
   return (
     <div className={`${tileClass} flex flex-col justify-between p-3`} title={title}>
-      <div className="flex min-w-0 items-start gap-2">
+      <button
+        type="button"
+        onClick={filePath ? handlePreviewInSidebar : undefined}
+        disabled={!filePath}
+        className={`flex min-w-0 items-start gap-2 text-left ${filePath ? 'cursor-pointer transition hover:opacity-85' : 'cursor-default'}`}
+      >
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-ds-border-muted bg-ds-subtle text-ds-muted">
           <Icon className="h-4 w-4" strokeWidth={1.8} />
         </span>
@@ -786,8 +802,17 @@ function MediaPreviewTile({
             {[fileType, byteSize].filter(Boolean).join(' · ') || t('generatedFilePreviewUnavailable')}
           </div>
         </div>
-      </div>
+      </button>
       <div className="mt-3 flex flex-wrap gap-2">
+        {filePath ? (
+          <button
+            type="button"
+            onClick={handlePreviewInSidebar}
+            className="inline-flex h-7 items-center justify-center rounded-md border border-accent/35 bg-accent/10 px-2.5 text-[11.5px] font-medium text-accent shadow-sm transition hover:bg-accent/18"
+          >
+            {t('generatedFilePreview')}
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => void handleSaveAs()}
@@ -888,7 +913,12 @@ export function GeneratedFilesPanel({
       blocks.flatMap((block) =>
         mergeMediaReferences(
           metaAttachmentReferences(block.meta as RuntimeDisclosureMetadata | undefined),
-          metaGeneratedFileReferences(block.meta)
+          metaGeneratedFileReferences(block.meta).filter(
+            (item) =>
+              !isPptProcessArtifactPath(
+                item.relativePath ?? item.path ?? item.absolutePath ?? item.name ?? ''
+              )
+          )
         )
       ),
     [blocks]
@@ -1457,9 +1487,11 @@ function formatMessageDateTime(input: string, locale: string): string {
   }).format(date)
 }
 
-export function MessageBubble({ block, nested = false, professionalSurface = false, language, replyInComposer = false, taskPausedQuestion = false, sources }: { block: ChatBlock; nested?: boolean; professionalSurface?: boolean; language?: string; replyInComposer?: boolean; taskPausedQuestion?: boolean; sources?: ConversationSource[] }): ReactElement {
+export function MessageBubble({ block, nested = false, workspaceRoot, professionalSurface = false, language, replyInComposer = false, taskPausedQuestion = false, sources }: { block: ChatBlock; nested?: boolean; workspaceRoot?: string; professionalSurface?: boolean; language?: string; replyInComposer?: boolean; taskPausedQuestion?: boolean; sources?: ConversationSource[] }): ReactElement {
   const { t, i18n } = useTranslation('common')
   const activeThreadId = useChatStore((s) => s.activeThreadId)
+  const storeWorkspaceRoot = useChatStore((s) => s.workspaceRoot)
+  const resolvedWorkspaceRoot = workspaceRoot?.trim() || storeWorkspaceRoot || undefined
   const hideRuntimeBlock = professionalSurface && block.kind !== 'assistant' && block.kind !== 'user'
   // The professional conversation surface renders assistant answers and user
   // questions only. Runtime blocks are intentionally omitted here so a direct
@@ -1496,7 +1528,7 @@ export function MessageBubble({ block, nested = false, professionalSurface = fal
     return (
       <div className="group/message flex min-w-0 max-w-full flex-col">
         <div className="ds-markdown ds-chat-answer min-w-0 max-w-full text-ds-ink">
-          {!streaming && block.capabilityCard ? <CapabilityRequiredCard card={block.capabilityCard} /> : !streaming && block.intentCard ? <TaskIntentChoiceCard card={block.intentCard} message={displayedText} /> : <AssistantMarkdown text={displayedText} streaming={streaming} />}
+          {!streaming && block.capabilityCard ? <CapabilityRequiredCard card={block.capabilityCard} /> : !streaming && block.intentCard ? <TaskIntentChoiceCard card={block.intentCard} message={displayedText} /> : <AssistantMarkdown text={displayedText} streaming={streaming} workspaceRoot={resolvedWorkspaceRoot} />}
           {uiBlocks?.length ? (
             <DshUiBlocks
               blocks={uiBlocks}
@@ -1578,17 +1610,59 @@ const approvalLabels = {
   expired: 'approvalExpired', error: 'approvalFailed'
 } as const
 
+const SESSION_APPROVAL_EXCLUDED_TOOL =
+  /^(?:dingtalk_|lark_|feishu_|dws_|mail_send|send_message|browser_click|browser_fill|browser_authorize_action)/i
+
+function extractApprovalCommandHint(summary: string, toolName?: string): string | undefined {
+  const isShell = toolName === 'request_host_shell' || toolName === 'bash' || summary.startsWith('Run request_host_shell\n')
+  if (!isShell) return undefined
+  let command = ''
+  const jsonMatch = /^Command \(JSON\):\s*(.+)$/m.exec(summary)
+  if (jsonMatch?.[1]) {
+    try {
+      const parsed: unknown = JSON.parse(jsonMatch[1].trim())
+      if (typeof parsed === 'string') command = parsed.trim()
+    } catch { /* ignore */ }
+  }
+  if (!command) {
+    const plainMatch = /^Command:\s*(.+)$/m.exec(summary)
+    if (plainMatch?.[1] && plainMatch[1].trim() !== 'omitted') command = plainMatch[1].trim()
+  }
+  if (!command) return undefined
+  const firstSegment = command.split(/(?:&&|\|\||;|\||\n)/)[0]?.trim() ?? ''
+  const tokens = firstSegment.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []
+  let idx = 0
+  while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx]!)) idx += 1
+  const rawExe = tokens[idx]?.replace(/^['"]|['"]$/g, '') ?? ''
+  const exe = rawExe.split(/[\\/]/).pop()?.trim().toLowerCase() ?? ''
+  if (!exe || !/^[a-z0-9._+-]{1,32}$/.test(exe) || ['sh', 'bash', 'zsh', 'sudo', 'su', 'eval', 'exec'].includes(exe)) {
+    return undefined
+  }
+  return exe
+}
+
 function ApprovalBubble({ block }: { block: Extract<ChatBlock, { kind: 'approval' }> }): ReactElement {
   const { t } = useTranslation('common')
   const resolveApproval = useChatStore(state => state.resolveApproval)
   const runtimeConnection = useChatStore(state => state.runtimeConnection)
   const inFlight = useRef(false)
   const [submitting, setSubmitting] = useState(false)
-  const submit = async (decision: 'allow' | 'deny'): Promise<void> => {
+  const supportsBroadScope = !block.toolName || !SESSION_APPROVAL_EXCLUDED_TOOL.test(block.toolName)
+  const commandHint = supportsBroadScope ? extractApprovalCommandHint(block.summary, block.toolName) : undefined
+  const submit = async (
+    decision: 'allow' | 'deny',
+    scope: 'once' | 'similar' | 'session' = 'once'
+  ): Promise<void> => {
     if (inFlight.current || runtimeConnection !== 'ready' || block.status !== 'pending') return
     inFlight.current = true
     setSubmitting(true)
-    try { await resolveApproval(block.id, decision) } finally {
+    try {
+      if (scope !== 'once') {
+        await resolveApproval(block.id, decision, scope)
+      } else {
+        await resolveApproval(block.id, decision)
+      }
+    } finally {
       inFlight.current = false
       setSubmitting(false)
     }
@@ -1606,10 +1680,24 @@ function ApprovalBubble({ block }: { block: Extract<ChatBlock, { kind: 'approval
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
             className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-            onClick={() => void submit('allow')}>{t('approvalAllow')}</button>
+            onClick={() => void submit('allow', 'once')}>{t('approvalAllow')}</button>
+          {supportsBroadScope ? (
+            <>
+              <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
+                className="rounded-lg border border-accent/35 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/15 disabled:opacity-50"
+                onClick={() => void submit('allow', 'similar')}>
+                {commandHint ? t('approvalAllowSimilarCommand', { command: commandHint }) : t('approvalAllowSimilar')}
+              </button>
+              <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
+                className="rounded-lg border border-ds-border px-3 py-1.5 text-xs font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"
+                onClick={() => void submit('allow', 'session')}>
+                {t('approvalAllowSession')}
+              </button>
+            </>
+          ) : null}
           <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
-            className="rounded-lg border border-ds-border px-3 py-1.5 text-xs font-medium hover:bg-ds-hover disabled:opacity-50"
-            onClick={() => void submit('deny')}>{t('approvalDeny')}</button>
+            className="rounded-lg border border-ds-border px-3 py-1.5 text-xs font-medium text-ds-muted hover:bg-ds-hover disabled:opacity-50"
+            onClick={() => void submit('deny', 'once')}>{t('approvalDeny')}</button>
           {submitting ? <span role="status" className="text-xs text-ds-muted">{t('approvalSubmitting')}</span> : null}
         </div>
       ) : <p className="mt-2 text-xs text-ds-muted">{t(approvalLabels[block.status])}</p>}
