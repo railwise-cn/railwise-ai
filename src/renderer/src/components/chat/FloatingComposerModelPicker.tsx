@@ -238,10 +238,8 @@ export function FloatingComposerModelPicker({
 
   return (
     <div
-      className={`ds-composer-model-picker ds-no-drag relative h-9 min-w-0 max-w-full shrink items-center rounded-lg transition ${
+      className={`ds-composer-model-picker ds-no-drag relative ${compact ? 'h-7 max-w-[148px] rounded-full' : 'h-9 max-w-[260px] rounded-lg'} min-w-0 shrink items-center transition ${
         canChangeModel ? 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink' : 'text-ds-faint'
-      } ${
-        compact ? 'max-w-[220px]' : 'max-w-[260px]'
       }`}
     >
       <button
@@ -249,7 +247,7 @@ export function FloatingComposerModelPicker({
         type="button"
         disabled={!canChangeModel}
         onClick={() => setMenuOpen((open) => !open)}
-        className={`flex h-9 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-card px-2.5 text-[12.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed ${
+        className={`flex ${compact ? 'h-7 gap-1 rounded-full px-2 text-[11.5px]' : 'h-9 gap-1.5 rounded-lg px-2.5 text-[12.5px]'} min-w-0 max-w-full items-center border border-ds-border-muted bg-ds-card/80 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed ${
           canChangeModel ? 'hover:bg-ds-hover' : ''
         }`}
         aria-expanded={menuOpen}

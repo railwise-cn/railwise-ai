@@ -498,35 +498,64 @@
   }
 }
 
-/* Engineering surfaces are an instrument panel, not a translucent web dashboard. */
+/* Engineering surfaces: calm precision-instrument studio, crisp hierarchy, opaque work surfaces. */
 .engineering-workspace {
-  --engineering-grid-line: color-mix(in srgb, var(--ds-text) 5%, transparent);
+  position: relative;
+  background-color: #f6f8fb;
   background-image:
-    linear-gradient(90deg, var(--engineering-grid-line) 1px, transparent 1px),
-    linear-gradient(var(--engineering-grid-line) 1px, transparent 1px);
-  background-size: 24px 24px;
-  background-position: -1px -1px;
+    radial-gradient(ellipse 68% 220px at 36% 0%, rgba(0, 136, 255, 0.045), transparent 74%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(246, 248, 251, 0) 180px);
 }
 
 .engineering-workspace > header,
-.engineering-workspace > .engineering-command-strip,
-.engineering-workspace > .engineering-command-strip + .grid,
-.engineering-workspace > .engineering-command-strip + .h-full {
+.engineering-workspace > .engineering-continuous-shell {
   position: relative;
   z-index: 1;
 }
 
 .engineering-eyebrow {
   color: var(--ds-text-faint);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   line-height: 1.2;
   text-transform: uppercase;
 }
 
+.engineering-studio-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.085);
+  border-radius: 14px;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 20px rgba(15, 23, 42, 0.024);
+}
+
+.engineering-step-pill::before {
+  content: attr(data-step-index);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--ds-text-faint);
+}
+
+.engineering-step-pill[aria-current='step']::before {
+  background: rgba(0, 136, 255, 0.14);
+  color: var(--ds-accent);
+}
+
 .engineering-command-strip {
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--ds-text) 5%, transparent);
+  box-shadow: none;
 }
 
 .engineering-command-action {
@@ -535,7 +564,7 @@
 }
 
 .engineering-workspace table th {
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   text-transform: none;
 }
 
@@ -546,7 +575,28 @@
 }
 
 [data-theme='dark'] .engineering-workspace {
-  --engineering-grid-line: color-mix(in srgb, var(--ds-text) 7%, transparent);
+  background-color: #131519;
+  background-image:
+    radial-gradient(ellipse 68% 220px at 36% 0%, rgba(51, 156, 255, 0.07), transparent 74%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.02) 0%, rgba(19, 21, 25, 0) 180px);
+}
+
+[data-theme='dark'] .engineering-studio-card {
+  background: #191c22;
+  border-color: rgba(255, 255, 255, 0.085);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+[data-theme='dark'] .engineering-step-pill::before {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.56);
+}
+
+[data-theme='dark'] .engineering-step-pill[aria-current='step']::before {
+  background: rgba(51, 156, 255, 0.22);
+  color: var(--ds-accent);
 }
 
 /* Classic engineering pages retain a compact instrument-console rhythm. */
@@ -604,7 +654,11 @@
 }
 
 .engineering-classic-route {
-  background: var(--ds-bg-canvas);
+  background-color: #f6f8fb;
+}
+
+[data-theme='dark'] .engineering-classic-route {
+  background-color: #131519;
 }
 
 .engineering-classic-route .engineering-classic-shell {
@@ -618,7 +672,7 @@
 }
 
 .engineering-classic-route .engineering-classic-shell > main {
-  background: var(--ds-bg-canvas);
+  background: transparent;
 }
 
 .engineering-classic-route .engineering-classic-shell > aside nav button {
@@ -632,19 +686,35 @@
 
 
 
-/* Survey is a measurement instrument panel: flat tables, explicit baselines, no decorative card grid. */
+/* Survey is a precision measurement instrument panel: crisp cards, explicit baselines. */
 .survey-adjustment-panel {
   color: var(--ds-text);
 }
 
 .survey-workbench-surface {
-  border-color: var(--ds-border) !important;
-  border-radius: 0;
-  box-shadow: none;
+  border-color: rgba(15, 23, 42, 0.085) !important;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 20px rgba(15, 23, 42, 0.024);
+  overflow: hidden;
+}
+
+[data-theme='dark'] .survey-workbench-surface {
+  border-color: rgba(255, 255, 255, 0.085) !important;
+  background: #191c22;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 8px 24px rgba(0, 0, 0, 0.2);
 }
 
 .survey-workbench-header {
-  background: color-mix(in srgb, var(--ds-accent) 4%, var(--ds-card));
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.9), rgba(255, 255, 255, 0.6));
+}
+
+[data-theme='dark'] .survey-workbench-header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01));
 }
 
 .survey-instrument-strip {

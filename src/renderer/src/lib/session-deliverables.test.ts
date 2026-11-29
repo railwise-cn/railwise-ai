@@ -169,4 +169,41 @@ describe('extractSessionDeliverables', () => {
       workspaceRoot: '/workspace'
     })
   })
+
+  it('ignores read-only tool blocks and skill workflow/reference markdown paths', () => {
+    const blocks: ChatBlock[] = [
+      {
+        kind: 'tool',
+        id: 'read_ref',
+        summary: 'read_file .agents/skills/di-bao-monitoring/references/report-workflow.md',
+        status: 'success',
+        filePath: '/Users/demo/.agents/skills/di-bao-monitoring/references/report-workflow.md'
+      },
+      {
+        kind: 'tool',
+        id: 'write_ref',
+        summary: 'write_file',
+        status: 'success',
+        filePath: 'report-workflow.md'
+      },
+      {
+        kind: 'tool',
+        id: 'write_doc',
+        summary: 'write_file',
+        status: 'success',
+        filePath: 'output/地保监测日报_第08期.docx'
+      }
+    ]
+
+    const result = extractSessionDeliverables({
+      blocks,
+      tasks: [],
+      threadId: 'thr_1',
+      workspaceRoot: '/workspace'
+    })
+
+    expect(result.deliverables).toEqual([
+      { path: 'output/地保监测日报_第08期.docx', workspaceRoot: '/workspace' }
+    ])
+  })
 })

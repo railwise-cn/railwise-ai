@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
 import {
+  Activity,
   Archive,
   ArchiveRestore,
   Bot,
   Check,
+  Compass,
   Database,
   FolderKanban,
   FolderOpen,
@@ -19,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { engineeringTaskLabel } from './engineering-task-types'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import type { NormalizedThread } from '../../agent/types'
+import { workspaceLabelFromPath } from '../../lib/workspace-label'
 import { useChatStore } from '../../store/chat-store'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
 import { surveyRuntimeErrorText } from './survey-diagnostic-text'
@@ -49,11 +52,12 @@ type Props = {
   runtimeReady: boolean
 }
 
-function workspaceFolderLabel(path: string): string {
+function workspaceFolderLabel(path: string, isZh = true): string {
   const normalized = path.replace(/[\\/]+$/, '')
   if (!normalized) return '—'
-  const parts = normalized.split(/[\\/]/)
-  return parts[parts.length - 1] || normalized
+  const resolved = workspaceLabelFromPath(normalized)
+  if (resolved === 'default') return isZh ? '默认工作区' : 'Default workspace'
+  return resolved
 }
 
 async function loadEngineeringProjects(translate: (key: string, options?: Record<string, unknown>) => string): Promise<EngineeringProject[]> {
@@ -324,14 +328,14 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
               const count = projects.filter((item) => item.workspace === root && item.archived !== true).length
               return (
                 <option key={root} value={root}>
-                  {workspaceFolderLabel(root)} ({count})
+                  {workspaceFolderLabel(root, isZh)} ({count})
                 </option>
               )
             })}
           </select>
         ) : (
           <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-ds-ink" title={workspaceRoot}>
-            {workspaceFolderLabel(workspaceRoot)}
+            {workspaceFolderLabel(workspaceRoot, isZh)}
           </span>
         )}
         <button
@@ -512,24 +516,32 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                   </div>
                 ) : (
                   <div
-                    className={`group flex min-h-[50px] w-full min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 transition ${
+                    className={`group flex min-h-[44px] w-full min-w-0 items-center gap-1 rounded-xl px-2 py-1.5 transition ${
                       active
-                        ? 'bg-[var(--ds-sidebar-field-focus)] text-ds-ink shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)]'
+                        ? 'bg-[var(--ds-sidebar-field-focus)] text-ds-ink shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring),0_1px_2px_rgba(15,23,42,0.03)]'
                         : 'text-ds-muted hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink'
                     }`}
                   >
                     <button
                       type="button"
-                      onClick={() => dispatchEngineeringProjectOpen(project.id)}
+                      onClick={() => {
+                        const primaryThread = engineeringThreads.find((thread) => thread.projectId === project.id)
+                        if (primaryThread) void selectThread(primaryThread.id)
+                        dispatchEngineeringProjectOpen(project.id)
+                      }}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       aria-current={active ? 'page' : undefined}
                     >
-                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${active ? 'bg-accent/15 text-accent' : 'bg-ds-main text-ds-faint group-hover:text-accent'}`}>
-                        <FolderKanban className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-accent/14 text-accent' : 'bg-ds-main/80 text-ds-faint group-hover:text-accent'}`}>
+                        {(project.taskType ?? project.monitoringType) === 'deformation' || (project.taskType ?? project.monitoringType) === 'settlement' ? (
+                          <Activity className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        ) : (
+                          <Compass className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        )}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
-                          <span className="truncate text-[12px] font-medium">{project.name}</span>
+                          <span className="truncate text-[12px] font-medium tracking-[-0.01em]">{project.name}</span>
                           {project.archived ? (
                             <span className="shrink-0 rounded bg-ds-main px-1 py-0.5 text-[9.5px] text-ds-faint">
                               {isZh ? '已归档' : 'Archived'}
@@ -548,7 +560,7 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                         setMenuProjectId((current) => (current === project.id ? null : project.id))
                       }}
                       aria-label={isZh ? '项目操作菜单' : 'Project actions'}
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink ${
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink ${
                         isMenuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
                       }`}
                     >
@@ -558,7 +570,7 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                 )}
 
                 {isMenuOpen && !isRenaming && !isConfirmingDelete ? (
-                  <div className="mt-1 rounded-lg border border-ds-border-muted bg-ds-card p-1 shadow-md">
+                  <div className="mt-1 rounded-xl border border-ds-border-muted bg-ds-card p-1 shadow-md">
                     <button
                       type="button"
                       onClick={() => {
@@ -566,7 +578,7 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                         setRenameDraft(project.name)
                         setRenamingProjectId(project.id)
                       }}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11.5px] text-ds-ink hover:bg-ds-hover"
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-ds-ink hover:bg-ds-hover"
                     >
                       <Pencil className="h-3.5 w-3.5 text-ds-muted" />
                       <span>{isZh ? '重命名项目' : 'Rename project'}</span>
@@ -575,7 +587,7 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                       type="button"
                       disabled={isMutating}
                       onClick={() => void handleToggleArchive(project)}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11.5px] text-ds-ink hover:bg-ds-hover"
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-ds-ink hover:bg-ds-hover"
                     >
                       {project.archived ? (
                         <>
@@ -595,7 +607,7 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                         setMenuProjectId(null)
                         setConfirmDeleteProjectId(project.id)
                       }}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11.5px] text-red-600 hover:bg-red-500/10 dark:text-red-300"
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-rose-600 hover:bg-rose-500/10 dark:text-rose-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>{isZh ? '移除项目' : 'Remove project'}</span>
@@ -603,8 +615,8 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                   </div>
                 ) : null}
 
-                {active ? (
-                  <div className="ml-5 border-l border-ds-border-muted pl-2">
+                {active && engineeringThreads.filter((thread) => thread.projectId === project.id).length > 1 ? (
+                  <div className="ml-5 mt-0.5 border-l border-ds-border-muted pl-2">
                     {engineeringThreads
                       .filter((thread) => thread.projectId === project.id)
                       .map((thread) => (
@@ -617,10 +629,10 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                             dispatchEngineeringProjectOpen(project.id)
                             dispatchEngineeringAiOpen()
                           }}
-                          className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[11.5px] text-ds-muted hover:bg-ds-hover"
+                          className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[11px] text-ds-muted hover:bg-ds-hover"
                           aria-current={thread.id === activeThreadId ? 'page' : undefined}
                         >
-                          <MessageSquareText className="h-3.5 w-3.5 shrink-0" />
+                          <MessageSquareText className="h-3 w-3 shrink-0" />
                           <span className="min-w-0 truncate">
                             {thread.title && !thread.title.startsWith('Survey AI ·') ? thread.title : t('engineeringContinueConversation')}
                           </span>

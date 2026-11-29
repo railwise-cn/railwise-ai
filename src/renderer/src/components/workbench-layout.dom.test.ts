@@ -43,8 +43,18 @@ async function click(id: string) { await act(async () => host.querySelector<HTML
 async function resize(next: number) { width = next; await act(async () => notifyResize()) }
 
 beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   width = 1440
-  window.localStorage.clear()
+  const storage = new Map<string, string>()
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, String(value)) },
+      removeItem: (key: string) => { storage.delete(key) },
+      clear: () => { storage.clear() }
+    }
+  })
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.id === 'layout-host' ? width : 0 })
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: () => void) { notifyResize = callback }
@@ -171,7 +181,17 @@ describe('measured workbench resize and navigation preferences', () => {
     expect(read()).toMatchObject({
       rightVisible: true,
       rightPanelMode: 'file',
+      collapsed: true,
       filePath: '.workwise/deliverables/run-1/report.docx'
+    })
+    expect(window.localStorage.getItem('workwise.layout.leftSidebarCollapsed')).toBe('0')
+
+    // Closing the right file preview restores the left sidebar automatically
+    await click('file-panel')
+    expect(read()).toMatchObject({
+      rightVisible: false,
+      rightPanelMode: null,
+      collapsed: false
     })
   })
 })

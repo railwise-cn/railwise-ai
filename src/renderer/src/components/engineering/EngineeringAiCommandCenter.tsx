@@ -2,7 +2,7 @@ import { recordEngineeringJourneyFailure, recordEngineeringUsage } from './engin
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { AlertTriangle, Bot, CheckCircle2, ChevronDown, Circle, ClipboardList, Compass, Eye, FileCheck2, FileText, Loader2, LocateFixed, MessageSquareText, PanelRightClose, Play, Plus, RefreshCw, Sparkles, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronDown, Circle, ClipboardList, Compass, Eye, FileCheck2, FileText, Loader2, LocateFixed, PanelRightClose, Play, Plus, RefreshCw, Sparkles, Upload } from 'lucide-react'
 import { ENGINEERING_SCENARIO_CARDS } from './EngineeringSkillsPanel'
 import type { TaskRunStatus, TaskRunV1 } from '@shared/agent-workbench'
 import appI18n from '../../i18n'
@@ -415,67 +415,88 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     : sessionReadStatus === 'partial'
       ? sessionReadErrors.length ? t('engineeringSessionPartialError', { detail: sessionReadErrors.join('；') }) : t('engineeringSessionPartialLoading')
       : sessionReadStatus === 'error' ? t('engineeringSessionReadError', { detail: sessionReadErrors.join('；') }) : ''
-  const iconButton = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50'
+  const iconButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-slate-100 hover:text-ds-ink disabled:opacity-50 dark:hover:bg-white/[0.06]'
 
-  return <section className="engineering-conversation-surface flex h-full min-h-0 min-w-0 flex-col bg-ds-main" aria-label={t('engineeringSession')}>
-    <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-ds-border-muted px-3">
-      <MessageSquareText className="h-4 w-4 shrink-0 text-accent" />
-      <div className="min-w-0 flex-1"><h2 className="truncate text-[13px] font-semibold">{t('engineeringSession')}</h2><p className="truncate text-[11px] text-ds-muted">{project?.name ?? t('engineeringWorkbenchTitle')}</p></div>
-      <button type="button" className={iconButton} title={t('engineeringUnifiedImport')} aria-label={t('engineeringUnifiedImport')} disabled={!connected} onClick={onImportData}><Upload className="h-4 w-4" /></button>
-      <button type="button" className={iconButton} title={t(computationLabel)} aria-label={t(computationLabel)} onClick={() => onOpenTab(computationTab)}><Compass className="h-4 w-4" /></button>
-      <button type="button" className={iconButton} title={t('engineeringRefreshContext')} aria-label={t('engineeringRefreshContext')} onClick={onRefresh}><RefreshCw className="h-4 w-4" /></button>
-      {onCollapse ? <button type="button" className={iconButton} title={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} aria-label={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} onClick={onCollapse}><PanelRightClose className="h-4 w-4" /></button> : null}
+  return <section className="engineering-conversation-surface flex h-full min-h-0 min-w-0 flex-col bg-white dark:bg-[#16181d]" aria-label={t('engineeringSession')}>
+    <header className="flex min-h-[40px] shrink-0 items-center gap-2 border-b border-slate-200/75 px-3.5 py-2 dark:border-white/[0.07]">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
+        <Sparkles className="h-3.5 w-3.5" strokeWidth={1.9} />
+      </span>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <h2 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-ds-ink">{t('engineeringSession')}</h2>
+        {project ? (
+          <span className="max-w-[120px] truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-ds-faint dark:bg-white/[0.06]">
+            {project.name}
+          </span>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <button type="button" className={iconButton} title={t('engineeringUnifiedImport')} aria-label={t('engineeringUnifiedImport')} disabled={!connected} onClick={onImportData}><Upload className="h-3.5 w-3.5" /></button>
+        <button type="button" className={iconButton} title={t(computationLabel)} aria-label={t(computationLabel)} onClick={() => onOpenTab(computationTab)}><Compass className="h-3.5 w-3.5" /></button>
+        <button type="button" className={iconButton} title={t('engineeringRefreshContext')} aria-label={t('engineeringRefreshContext')} onClick={onRefresh}><RefreshCw className="h-3.5 w-3.5" /></button>
+        {onCollapse ? <button type="button" className={iconButton} title={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} aria-label={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} onClick={onCollapse}><PanelRightClose className="h-3.5 w-3.5" /></button> : null}
+      </div>
     </header>
-    {!connected || notice || error ? <div role="status" className="shrink-0 border-b border-ds-border-muted px-3 py-2 text-[12px] text-amber-700 dark:text-amber-300">
+    {!connected || notice || error ? <div role="status" className="shrink-0 border-b border-amber-200/70 bg-amber-50/70 px-3.5 py-2 text-[12px] text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-200">
       <p className="flex items-start gap-2 break-words"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{notice || (error ? surveyRuntimeErrorText(error, i18n.language) : connectionMessage)}</p>
-      <div className="mt-1 flex flex-wrap gap-3"><button type="button" onClick={retryRuntime}>{t('engineeringRuntimeRetry')}</button><button type="button" onClick={() => openSettings('agents')}>{t('engineeringCheckConfig')}</button></div>
+      <div className="mt-1 flex flex-wrap gap-3 font-medium"><button type="button" onClick={retryRuntime} className="hover:underline">{t('engineeringRuntimeRetry')}</button><button type="button" onClick={() => openSettings('agents')} className="hover:underline">{t('engineeringCheckConfig')}</button></div>
     </div> : null}
     {connected && projectId && timelineThreadId && sessionReadStatus !== 'ready' ? <div
       role={sessionReadStatus === 'error' ? 'alert' : 'status'}
       aria-live={sessionReadStatus === 'error' ? 'assertive' : 'polite'}
       data-testid="engineering-session-read-state"
       data-state={sessionReadStatus}
-      className={`shrink-0 border-b px-3 py-2 text-[12px] ${sessionReadStatus === 'error' ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'}`}
+      className={`shrink-0 border-b px-3.5 py-2 text-[12px] ${sessionReadStatus === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'}`}
     >
       <p className="flex items-start gap-2 break-words">{sessionReadLoading && !sessionReadErrors.length ? <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}{sessionReadMessage}</p>
       {sessionReadErrors.length ? <button type="button" data-testid="engineering-session-retry" onClick={retrySessionRead} className="mt-1 font-medium underline underline-offset-2">{t('engineeringSessionRetry')}</button> : null}
     </div> : null}
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {timelineHasActivity ? <MessageTimeline blocks={timelineBlocks} professionalSurface liveReasoning="" live={engineeringThreadActive ? engineeringProfessionalAnswerText(liveAssistant, i18n.language) : ''} activeThreadId={timelineThreadId} runtimeConnection={runtimeConnection} runtimeError={error ? engineeringProfessionalAnswerText(surveyRuntimeErrorText(error, i18n.language), i18n.language) : error} onRetryConnection={retryRuntime} onOpenSettings={() => openSettings('agents')} onSelectSuggestion={setGoal} /> :
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-5 text-center" data-testid="engineering-ai-empty-state">
-          <Bot className="h-7 w-7 shrink-0 text-accent" />
-          <h2 className="mt-2.5 text-[16px] font-semibold">{project ? t('engineeringAiTitle') : t('engineeringNoProject')}</h2>
-          {project ? <p className="mt-1.5 max-w-sm text-[12px] leading-5 text-ds-muted">{t('engineeringSimpleOverview')}</p> : null}
-          {!project ? (
-            <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button>
-          ) : (
-            <div className="mt-4 grid w-full max-w-md grid-cols-1 gap-2 text-left" data-testid="engineering-ai-scenario-cards">
-              {ENGINEERING_SCENARIO_CARDS.map((card) => (
-                <button
-                  key={card.id}
-                  type="button"
-                  onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
-                  className="group flex items-start gap-2.5 rounded-lg border border-ds-border-muted bg-ds-card px-3 py-2.5 text-left transition hover:border-accent/50 hover:bg-accent/5"
-                >
-                  <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[12px] font-semibold text-ds-ink group-hover:text-accent">
-                      {isZh ? card.titleZh : card.titleEn}
-                    </span>
-                    <span className="mt-0.5 line-clamp-2 block text-[11px] leading-4 text-ds-muted">
-                      {isZh ? card.descZh : card.descEn}
-                    </span>
-                  </span>
-                </button>
-              ))}
+        <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-5" data-testid="engineering-ai-empty-state">
+          <div className="mx-auto w-full max-w-md">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/85 bg-gradient-to-b from-white to-slate-50 text-accent shadow-2xs dark:border-white/10 dark:from-white/10 dark:to-white/[0.04]">
+                <Sparkles className="h-4 w-4" strokeWidth={1.85} />
+              </span>
+              <div className="min-w-0">
+                <h2 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-ds-ink">{project ? t('engineeringAiTitle') : t('engineeringNoProject')}</h2>
+                <p className="mt-0.5 truncate text-[11.5px] text-ds-muted">
+                  {project ? (isZh ? '基于确定性测量证据编制成果与复核意见' : 'Deterministic survey & monitoring copilot') : t('engineeringSimpleOverview')}
+                </p>
+              </div>
             </div>
-          )}
+            {!project ? (
+              <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-zinc-900 px-3.5 text-[12px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button>
+            ) : (
+              <div className="mt-4 grid w-full grid-cols-1 gap-1.5 text-left" data-testid="engineering-ai-scenario-cards">
+                {ENGINEERING_SCENARIO_CARDS.map((card) => (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
+                    className="group flex items-start justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 px-3 py-2.5 text-left transition hover:border-slate-300 hover:bg-white hover:shadow-2xs dark:border-white/[0.07] dark:bg-white/[0.025] dark:hover:border-white/15 dark:hover:bg-white/[0.05]"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12px] font-semibold text-ds-ink transition group-hover:text-accent">
+                        {isZh ? card.titleZh : card.titleEn}
+                      </span>
+                      <span className="mt-0.5 line-clamp-1 block text-[11px] leading-4 text-ds-muted">
+                        {isZh ? card.descZh : card.descEn}
+                      </span>
+                    </span>
+                    <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ds-faint opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent group-hover:opacity-100" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>}
     </div>
     {engineeringThreadActive && (processToolSteps.length > 0 || sessionDeliverables.length > 0) ? (
       <div
         data-testid="engineering-process-fold"
-        className="shrink-0 border-t border-ds-border-muted bg-ds-subtle/40 px-3 py-1.5 text-[11.5px]"
+        className="mx-3 mb-1.5 shrink-0 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3 py-2 text-[11.5px] dark:border-white/[0.08] dark:bg-white/[0.03]"
       >
         {processToolSteps.length > 0 ? (
           <details className="group">
@@ -594,24 +615,24 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     </section> : null}
     {selectedEvidence ? <div className="shrink-0 border-t border-ds-border-muted px-3 py-1 text-[11px]"><span>{t('engineeringEvidenceLocated')}</span>{navigationButton(selectedTarget)}</div> : null}
     {evidenceCards.length ? <details className="max-h-[20%] shrink-0 overflow-y-auto border-t border-ds-border-muted px-3 py-2 text-[11px]"><summary className="cursor-pointer text-ds-muted"><FileCheck2 className="mr-1 inline h-3.5 w-3.5" />{t('engineeringEvidenceReturn')} ({evidenceCards.length})</summary>{evidenceCards.map((card) => <div key={card.id} className="mt-2 break-words"><p className="font-medium">{engineeringProfessionalAnswerText(surveyLegacyDiagnosticText(card.title, i18n.language), i18n.language)}</p><p className="text-ds-muted">{engineeringProfessionalAnswerText(surveyLegacyDiagnosticText(card.summary, i18n.language), i18n.language)}</p>{navigationButton(navigationContext ? evidenceCardNavigationTarget(navigationContext, card) : null)}</div>)}</details> : null}
-    {project && timelineHasActivity ? (
+    {project && timelineHasActivity && !busy ? (
       <div
         data-testid="engineering-ai-scenario-quickbar"
-        className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-ds-border-muted px-3 py-1.5"
+        className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pr-7 pt-1 pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {ENGINEERING_SCENARIO_CARDS.map((card) => (
+        {ENGINEERING_SCENARIO_CARDS.slice(0, 4).map((card) => (
           <button
             key={card.id}
             type="button"
             onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-ds-border-muted bg-ds-card px-2.5 text-[11px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50/70 px-2.5 text-[11px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent dark:border-white/[0.08] dark:bg-white/[0.03]"
           >
-            <Sparkles className="h-3 w-3 shrink-0 text-accent" />
+            <Sparkles className="h-2.5 w-2.5 shrink-0 text-accent" />
             <span>{isZh ? card.titleZh : card.titleEn}</span>
           </button>
         ))}
       </div>
     ) : null}
-    <div className="flex shrink-0 justify-center px-3 pb-3 pt-2"><EngineeringComposer workspaceRoot={workspaceRoot} projectId={projectId} ready={connected} threadId={timelineThreadId} unavailableReason={connectionMessage} onSurveyFiles={onSurveyFiles} /></div>
+    <div className="flex shrink-0 justify-center px-3 pb-3 pt-1.5"><EngineeringComposer workspaceRoot={workspaceRoot} projectId={projectId} ready={connected} threadId={timelineThreadId} unavailableReason={connectionMessage} onSurveyFiles={onSurveyFiles} /></div>
   </section>
 }
