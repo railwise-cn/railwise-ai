@@ -219,7 +219,8 @@ export class TaskCoordinator {
       const retried = await this.controls.mutate(root.id, 'retry', {
         expectedRevision: latestCurrent.revision,
         idempotencyKey: `command:${command.idempotencyKey}`,
-        model: command.request.model
+        model: command.request.model,
+        displayText: userText
       })
       if (retried.capability) {
         result = {
@@ -489,7 +490,7 @@ export class TaskCoordinator {
 
   private async recordResult(command:ReturnType<typeof TaskCommandSchema.parse>,result:TaskCommandResult,intent:ReturnType<typeof classifyTaskInput>,options:TaskCommandDispatchOptions,userSkillSelections?:TaskInput['skillSelections'],autoExtendedBudget=false):Promise<void> {
     if (result.kind === 'chat_started') return
-    if (result.kind === 'task_started' && result.turn?.threadId === command.threadId && intent !== 'resume') return
+    if (result.kind === 'task_started' && result.turn?.threadId === command.threadId && (Boolean(result.task?.retryOfTaskId) || intent !== 'resume')) return
     const scheduled = options.source === 'scheduled-occurrence'
     if (scheduled && result.kind === 'task_started') return
     if (result.kind === 'capability_required' && result.task) {

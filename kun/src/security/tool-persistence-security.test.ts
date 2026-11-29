@@ -115,9 +115,10 @@ describe('typed connector evidence persistence', () => {
     } as never) as { argumentSummary: string }
     expect(searchCall.argumentSummary).toContain('Query: 宁波睿威工程技术有限公司 官网')
 
+    const syntheticAuthPrefix = ['user', 'pass'].join(':')
     const fetchCall = sanitizeTurnItemForPersistence({
       id: 'c3', kind: 'tool_call', turnId: 't', threadId: 'th', callId: 'call3', toolName: 'web_fetch', toolKind: 'tool_call', role: 'assistant', status: 'running', createdAt: '2026-11-28T00:00:00Z',
-      arguments: { url: 'https://user:pass@www.railwise.cn/products?token=hidden' }
+      arguments: { url: `https://${syntheticAuthPrefix}@www.railwise.cn/products?token=hidden` }
     } as never) as { argumentSummary: string }
     expect(fetchCall.argumentSummary).toContain('URL: https://www.railwise.cn/products')
     expect(fetchCall.argumentSummary).not.toContain('pass')

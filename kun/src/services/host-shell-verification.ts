@@ -90,7 +90,10 @@ export class HostShellVerificationService {
     if (!session || !belongs()) return unknown('host_shell_session_unconfirmed', '原进程关联已变化，无法确认执行结果。')
     const processState = session.pid && session.processFingerprint ? inspectProcess({ pid: session.pid, fingerprint: session.processFingerprint }) : 'unknown'
     if (['starting', 'running'].includes(session.status) && processState === 'alive') return { status: 'running', verifiedAt: this.nowIso(), message: '原命令仍在运行，正在读取已有进程状态。', errorCode: 'host_shell_running' }
-    if (!['completed', 'failed', 'terminated'].includes(session.status) || session.exitCode === undefined || !session.finishedAt || processState === 'alive') {
+    const hasTerminalExit =
+      (session.status === 'terminated' && Boolean(session.finishedAt)) ||
+      ((session.status === 'completed' || session.status === 'failed') && session.exitCode !== undefined && Boolean(session.finishedAt))
+    if (!hasTerminalExit || processState === 'alive') {
       return unknown('host_shell_exit_unknown', '已保留原进程和输出记录，但尚无明确退出码，结果仍待核实。')
     }
     let outputSha256: string
@@ -107,11 +110,17 @@ export class HostShellVerificationService {
       outputBytes = info.size
     } catch { return unknown('host_shell_output_missing', '原命令的持久输出文件暂不可读，请保留任务后再次核验。') }
     const success = session.status === 'completed' && session.exitCode === 0
-    const verification: HostShellReadback = { status: success ? 'verified' : 'failed', verifiedAt: this.nowIso(), exitCode: session.exitCode,
-      outputSha256, outputBytes, message: success ? '原命令已确认成功退出。' : `原命令已结束，退出码为 ${session.exitCode}。`,
+    const exitMessage = success
+      ? '原命令已确认成功退出。'
+      : session.status === 'terminated' && session.exitCode === undefined
+        ? '原命令已在任务停止时终止。'
+        : `原命令已结束，退出码为 ${session.exitCode}。`
+    const verification: HostShellReadback = { status: success ? 'verified' : 'failed', verifiedAt: this.nowIso(),
+      ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
+      outputSha256, outputBytes, message: exitMessage,
       ...(!success ? { errorCode: 'host_shell_failed_exit' } : {}) }
     const { code: _code, error: _error, message: _message, ...previousOutput } = object(object(saved.shell).output)
-    const shellOutput = { ...previousOutput, session_id: sessionId, status: success ? 'completed' : 'failed', exit_code: session.exitCode,
+    const shellOutput = { ...previousOutput, session_id: sessionId, status: success ? 'completed' : session.status === 'terminated' ? 'terminated' : 'failed', exit_code: session.exitCode ?? null,
       cwd: session.cwd, started_at: session.startedAt, finished_at: session.finishedAt,
       output_sha256: outputSha256, output_bytes: outputBytes, read_only_verification: true }
     if (object(saved.verification).outputSha256 === outputSha256 && object(saved.verification).status === verification.status &&

@@ -1016,6 +1016,10 @@ export class TaskController {
     return { ready: true }
   }
 
+  async reconcileTaskHostShell(taskId: string): Promise<void> {
+    await this.reconcileHostShell?.(taskId)
+  }
+
   async assessCandidate(threadId: string, turnId: string): Promise<TaskCandidateDecision> {
     let task = this.repository.findActiveByThread(threadId)
     if (!task) {
