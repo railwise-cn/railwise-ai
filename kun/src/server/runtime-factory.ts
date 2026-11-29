@@ -1376,11 +1376,25 @@ export async function createKunServeRuntime(
   })
   const startupReconciled = backgroundTaskScheduling
     ? taskController.reconcileStartup(new Set(), undefined, {
-        pauseInteractiveOnStartup: (task) =>
-          !task.scheduledBy &&
-          !task.flowRunId &&
-          !task.engineeringPlanId &&
-          !engineeringAi.planForTask(task.threadId, task.id)
+        pauseInteractiveOnStartup: (task) => {
+          if (
+            task.scheduledBy ||
+            task.flowRunId ||
+            task.engineeringPlanId ||
+            engineeringAi.planForTask(task.threadId, task.id)
+          ) {
+            return false
+          }
+          const lastToolOp = taskRepository.operations(task.id, 'tool').at(-1)
+          const lastToolCode = (
+            (lastToolOp?.result as { item?: { output?: { code?: string } } } | undefined)?.item?.output
+          )?.code
+          const hasPendingTransferredApproval =
+            lastToolOp?.status === 'failed' &&
+            lastToolCode === 'operation_not_dispatched' &&
+            taskRepository.operations(task.id, 'approval_transfer').some(op => op.status === 'succeeded')
+          return !hasPendingTransferredApproval
+        }
       })
     : []
   const pausedInteractiveTasks = startupReconciled.filter(task => task.status === 'paused' && !task.scheduledBy)
