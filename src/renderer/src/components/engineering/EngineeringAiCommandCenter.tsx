@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from 'rea
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronDown, Circle, ClipboardList, Compass, Eye, FileCheck2, FileText, Loader2, LocateFixed, PanelRightClose, Play, Plus, RefreshCw, Sparkles, Upload } from 'lucide-react'
-import { ENGINEERING_SCENARIO_CARDS } from './EngineeringSkillsPanel'
+import { ENGINEERING_SCENARIO_CARDS, scenarioCardsForTaskType } from './EngineeringSkillsPanel'
 import type { TaskRunStatus, TaskRunV1 } from '@shared/agent-workbench'
 import appI18n from '../../i18n'
 import { formatRuntimeError } from '../../lib/format-runtime-error'
@@ -470,7 +470,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
               <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-zinc-900 px-3.5 text-[12px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button>
             ) : (
               <div className="mt-4 grid w-full grid-cols-1 gap-1.5 text-left" data-testid="engineering-ai-scenario-cards">
-                {ENGINEERING_SCENARIO_CARDS.map((card) => (
+                {scenarioCardsForTaskType(project.taskType).map((card) => (
                   <button
                     key={card.id}
                     type="button"
@@ -620,7 +620,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         data-testid="engineering-ai-scenario-quickbar"
         className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pr-7 pt-1 pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {ENGINEERING_SCENARIO_CARDS.slice(0, 4).map((card) => (
+        {scenarioCardsForTaskType(project.taskType).slice(0, 4).map((card) => (
           <button
             key={card.id}
             type="button"

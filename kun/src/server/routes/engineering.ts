@@ -171,6 +171,57 @@ export async function redeclareSurveyNetwork(service: SurveyService | undefined,
   } catch (error) { return mapSurveyError(error) }
 }
 
+export function getSurveyControlPackage(service: SurveyService | undefined, projectId: string): JsonResponse {
+  if (!service) return ERRORS.unavailable('survey adjustment service is unavailable')
+  try {
+    return jsonResponse(service.getControlPackageOverview(projectId))
+  } catch (error) { return mapSurveyError(error) }
+}
+
+export async function importSurveyControlPackage(service: SurveyService | undefined, request: Request, projectId: string): Promise<JsonResponse | Response> {
+  if (!service) return ERRORS.unavailable('survey adjustment service is unavailable')
+  const body = await readJsonBody(request, 96 * 1024 * 1024); if (!body.ok) return body.response
+  try {
+    const payload = { ...(body.value as Record<string, unknown>), projectId }
+    const imported = await service.importControlPackage(payload)
+    return jsonResponse({
+      package: imported.package,
+      network: {
+        ...imported.network,
+        rawSourceIntegrity: service.getRawSourceIntegrity(imported.network.id),
+        sourceEligibility: service.getSourceEligibility(imported.network.id)
+      }
+    }, 201)
+  } catch (error) { return mapSurveyError(error) }
+}
+
+export async function configureSurveyControlPackage(service: SurveyService | undefined, request: Request, projectId: string): Promise<JsonResponse | Response> {
+  if (!service) return ERRORS.unavailable('survey adjustment service is unavailable')
+  const body = await readJsonBody(request, 16 * 1024 * 1024); if (!body.ok) return body.response
+  try {
+    const payload = { ...(body.value as Record<string, unknown>), projectId }
+    const configured = await service.configureControlPackage(payload)
+    return jsonResponse({
+      package: configured.package,
+      network: {
+        ...configured.network,
+        rawSourceIntegrity: service.getRawSourceIntegrity(configured.network.id),
+        sourceEligibility: service.getSourceEligibility(configured.network.id)
+      },
+      ...(configured.adjustment ? { adjustment: configured.adjustment } : {})
+    }, 201)
+  } catch (error) { return mapSurveyError(error) }
+}
+
+export async function exportSurveyControlPackageArchive(service: SurveyService | undefined, request: Request, projectId: string): Promise<JsonResponse | Response> {
+  if (!service) return ERRORS.unavailable('survey adjustment service is unavailable')
+  const body = await readJsonBody(request); if (!body.ok) return body.response
+  try {
+    const payload = { ...(body.value as Record<string, unknown>), projectId }
+    return jsonResponse(await service.exportControlPackageArchive(payload), 201)
+  } catch (error) { return mapSurveyError(error) }
+}
+
 /** Read-only evidence endpoint; correction writes remain server-trusted only. */
 export function getSurveyDerivedCorrections(service: SurveyService | undefined, networkId: string): JsonResponse {
   if (!service) return ERRORS.unavailable('survey adjustment service is unavailable')

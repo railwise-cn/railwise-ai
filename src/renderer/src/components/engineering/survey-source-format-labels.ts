@@ -8,7 +8,7 @@ export function surveySourceFormatLabel(t: TFunction, value: string, locale = 'z
     'leica-gsi8': 'Leica GSI-8', 'leica-gsi16': 'Leica GSI-16', 'leica-hexml': 'Leica HeXML',
     'trimble-jobxml': 'Trimble JobXML / JXL', 'trimble-m5': 'Trimble / Zeiss M5',
     'tds-raw': 'TDS RAW', 'carlson-rw5': 'Carlson RW5', 'sokkia-sdr': 'Sokkia SDR2x / SDR33',
-    'topcon-gts7': 'Topcon GTS-7', 'topcon-fc5': 'Topcon FC-5', 'nikon-raw': 'Nikon RAW', 'spectra-survey-pro': 'Spectra Survey Pro', landxml: 'LandXML', 'survey-cloud-suc': t('surveySucArchive'),
+    'topcon-gts7': 'Topcon GTS-7', 'topcon-fc5': 'Topcon FC-5', 'nikon-raw': 'Nikon RAW', 'spectra-survey-pro': 'Spectra Survey Pro', landxml: 'LandXML', 'survey-cloud-suc': locale.startsWith('en') ? 'Total Station Multi-Round (.suc)' : '全站仪多测回测站 (.suc)',
     'rinex-observation': t('surveyRinexObservation'), 'rinex-navigation': t('surveyRinexNavigation'), 'rinex-meteorological': t('surveyRinexMeteorological'), 'rinex-clock': t('surveyRinexClock'), 'hatanaka-rinex': 'Hatanaka / CRINEX',
     sinex: 'SINEX', 'nmea-0183': 'NMEA 0183', rtcm2: 'RTCM 2', rtcm3: 'RTCM 3', sp3: t('surveySp3'), ionex: 'IONEX', antex: 'ANTEX',
     'ublox-ubx': 'u-blox UBX', 'novatel-oem': 'NovAtel OEM', 'septentrio-sbf': 'Septentrio SBF', binex: 'BINEX', 'javad-jps': 'Javad JPS', 'topcon-tps': 'Topcon TPS',

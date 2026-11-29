@@ -35,12 +35,22 @@ import { lexLeicaGsi, type LeicaGsiLexAnchor, type LeicaGsiLexRecord, type Leica
 import { toMetres, toRadians } from './survey-units.js'
 import { SurveyTabularMappingV1 } from '../contracts/survey-tabular.js'
 import { parseSurveyTabular, SURVEY_TABULAR_PARSER_ID } from './survey-tabular-import.js'
+import {
+  CPIII_TOLERANCE_PRESETS,
+  isCpiiiMultiRoundSuc,
+  parseCpiiiSucStation
+} from './survey-cpiii-suc.js'
 
 const REGISTRY_VERSION = 'workwise-survey-formats-25'
 const COSA_IN2_PARSER_ID = 'cosa-in2-parser'
 const COSA_IN2_PARSER_VERSION = '0.3.0'
 const SURVEY_CLOUD_SUC_PARSER_ID = 'survey-cloud-suc-archive-adapter'
 const SURVEY_CLOUD_SUC_PARSER_VERSION = '0.1.1'
+const CPIII_MULTI_ROUND_SUC_PARSER_ID = 'cpiii-multi-round-suc-parser'
+const CPIII_MULTI_ROUND_SUC_PARSER_VERSION = '1.0.0'
+const CPIII_MULTI_ROUND_SUC_PARSER_SOURCE_HASH = createHash('sha256')
+  .update(`cpiii-multi-round-suc:${CPIII_MULTI_ROUND_SUC_PARSER_VERSION}`)
+  .digest('hex')
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024
 const MAX_UNWRAPPED_BYTES = 128 * 1024 * 1024
 const MAX_ARCHIVE_RATIO = 200
@@ -853,30 +863,41 @@ function probeSurveyCloudSuc(text: string): Detection | null {
 
   const fieldsFor = (line: string): SurveyCloudSucField[] | null => surveyCloudSucStructuralFields(line)
   const header = fieldsFor(lines[firstNonEmpty]!)
-  const headerValid = header?.length === 4
+  const opaqueFourFieldHeader = header?.length === 4
     // NAS inspection shows several upper-case exporter record codes. They are
     // retained as opaque syntax, not mapped to a station, point, or role.
     && /^[A-Z][A-Z0-9]{0,15}$/.test(header[0]!.value)
     && /^\d+$/.test(header[1]!.value)
     && /^\d+$/.test(header[2]!.value)
     && isFiniteNumber(header[3]!.value)
-  if (!headerValid) return null
+  const cpiiiStationHeader = Boolean(
+    header
+    && header.length >= 4
+    && header.length <= 8
+    && /^[A-Za-z0-9_.-]{1,32}$/.test(header[0]!.value)
+    && /^\d+$/.test(header[1]!.value)
+    && /^\d+$/.test(header[2]!.value)
+    && header.slice(3).every((field) => isFiniteNumber(field.value))
+  )
+  if (!opaqueFourFieldHeader && !cpiiiStationHeader) return null
 
+  const instrumentTag = (token: string): boolean => /^[A-Za-z][A-Za-z0-9._/-]{1,31}$/.test(token)
   const lifecycleRecord = (line: string, label: 'Start' | 'End') => {
     const fields = fieldsFor(line)
     if (!fields || fields.length < 2 || fields.length > 4 || fields[0]!.value !== label) return false
     const values = fields.slice(1).map((field) => field.value)
     // Published NAS samples use separate date/time fields. The probe also
-    // accepts dotted dates, a merged date-time token, and an optional Z field.
+    // accepts dotted dates, a merged date-time token, an optional Z field,
+    // and total-station instrument tags (e.g. TPS1200, TS30, TS60).
     if (values.length === 1) return sucDateTimeValue(values[0]!)
-    if (values.length === 2 && sucDateTimeValue(values[0]!) && /^Z$/i.test(values[1]!)) return true
+    if (values.length === 2 && sucDateTimeValue(values[0]!) && (/^Z$/i.test(values[1]!) || instrumentTag(values[1]!))) return true
     if (values.length === 2 && sucDateValue(values[0]!) && sucTimeValue(values[1]!)) return true
     // Some NAS exports concatenate the date and first clock token without a
     // separator, then repeat the clock token as a second field (for example
     // `YYYY.MM.DDHH:MM:SS,HH:MM:SS`).  Treat this only as a bounded lifecycle
     // shape; the values remain opaque and are never converted to an epoch.
     if (values.length === 2 && sucDateTimeValue(values[0]!) && sucTimeValue(values[1]!, true)) return true
-    return values.length === 3 && sucDateValue(values[0]!) && sucTimeValue(values[1]!) && /^Z$/i.test(values[2]!)
+    return values.length === 3 && sucDateValue(values[0]!) && sucTimeValue(values[1]!) && (/^Z$/i.test(values[2]!) || instrumentTag(values[2]!))
   }
   const measurementLike = (line: string) => {
     const fields = fieldsFor(line)
@@ -918,11 +939,16 @@ function probeSurveyCloudSuc(text: string): Detection | null {
   }
   if (startLine < 0 || endLine < 0 || !hasMeasurement) return null
 
+  const cpiiiMultiRound = isCpiiiMultiRoundSuc(text)
   return {
     format: 'survey-cloud-suc',
-    vendor: '测量云',
+    vendor: cpiiiMultiRound ? 'Leica/CPIII' : '测量云',
     confidence: 0.98,
-    signatures: ['SUC four-field header + Start/End lifecycle records + six-field measurement record'],
+    signatures: [
+      cpiiiMultiRound
+        ? 'CPIII multi-round dual-face station SUC header + Start/End lifecycle + paired Hz/V/SD observations'
+        : 'SUC four-field header + Start/End lifecycle records + six-field measurement record'
+    ],
     method: 'structural-probe'
   }
 }
@@ -1163,6 +1189,9 @@ function nonP0RuntimePolicy(
   diagnostic: SurveyImportDiagnosticV1
 }> | undefined {
   if (format === 'unknown' || findP0SurveyFormatEntry(format) || isAcceptedOpenSurveyInputFormat(format)) return undefined
+  if (format === 'survey-cloud-suc' && !options.hardArchive && options.parserDisposition === 'adjustment-ready' && options.hasAuditableParse) {
+    return undefined
+  }
 
   if (isMappingRequiredOpenSurveyInputFormat(format)) {
     if (!options.hardArchive && options.confirmedTabularMapping && options.parserDisposition === 'adjustment-ready') return undefined
@@ -3556,11 +3585,161 @@ function parseFieldReviewSource(format: SurveyFormatIdV1): ParsedSource {
 }
 
 /**
- * Preserve the syntactically recognized SUC source without assigning semantics
- * to any record or numeric field. The source attachment and physical anchors
- * remain the review authority until a published format contract is available.
+ * Parse a recognized `.suc` source:
+ * - When multi-round dual-face CPIII station structure is verified (`isCpiiiMultiRoundSuc`),
+ *   decode the station, reduced direction/distance observations, local polar coordinates,
+ *   and field tolerance metrics as an `adjustment-ready` control-network station source.
+ * - Otherwise, preserve opaque single-face SurveyCloud records without assigning
+ *   measurement semantics (`archive-only`).
  */
-function parseSurveyCloudSuc(text: string): ParsedSource {
+function parseSurveyCloudSuc(text: string, sourceName = 'station.suc'): ParsedSource {
+  if (isCpiiiMultiRoundSuc(text)) {
+    const stationCheck = parseCpiiiSucStation(sourceName, text, 'cpiii-1sec')
+    const spec = CPIII_TOLERANCE_PRESETS['cpiii-1sec']
+    const radPerArcSec = Math.PI / (180 * 3_600)
+    const anchors: SurveyRawRecordAnchorV1[] = []
+    for (const [index, line] of boundedLines(text).entries()) {
+      if (!line.trim()) continue
+      const lineNumber = index + 1
+      anchors.push(anchor(lineNumber, 'SUC', 'survey-cloud-suc', `survey-cloud-suc-line-${lineNumber}`))
+    }
+    const stationPoint = SurveyPointV1.parse({
+      id: stationCheck.stationId,
+      pointClass: 'station',
+      known: false,
+      x: 1_000,
+      y: 1_000,
+      sourceRow: 1,
+      sourceLocator: `SUC:1`,
+      rawFields: {
+        role: 'station',
+        instrumentModel: stationCheck.instrumentModel,
+        observedRounds: stationCheck.observedRounds,
+        observedDirections: stationCheck.observedDirections,
+        instrumentHeightM: stationCheck.instrumentHeightM,
+        pressureHpa: stationCheck.pressureHpa,
+        temperatureC: stationCheck.temperatureC
+      }
+    })
+    const targetPoints = stationCheck.targets.map((target) => SurveyPointV1.parse({
+      id: target.targetId,
+      pointClass: 'unknown',
+      known: false,
+      x: Number((1_000 + target.meanHorizontalDistanceM * Math.cos(target.meanDirectionRad)).toFixed(5)),
+      y: Number((1_000 + target.meanHorizontalDistanceM * Math.sin(target.meanDirectionRad)).toFixed(5)),
+      sourceRow: target.firstSourceLine,
+      sourceLocator: `SUC:${target.firstSourceLine}`,
+      rawFields: {
+        role: 'target',
+        roundsObserved: target.roundsObserved,
+        isZeroDirection: target.isZeroDirection
+      }
+    }))
+    const dirSigmaRad = (spec.priorDirectionSigmaArcSec / Math.sqrt(Math.max(1, stationCheck.observedRounds))) * radPerArcSec
+    const observations: SurveyObservation[] = []
+    for (const target of stationCheck.targets) {
+      const anchorId = `survey-cloud-suc-line-${target.firstSourceLine}`
+      observations.push(SurveyObservationV1.parse({
+        id: `${stationCheck.stationId}-${target.targetId}-dir`,
+        type: 'direction',
+        from: stationCheck.stationId,
+        to: target.targetId,
+        station: stationCheck.stationId,
+        target: target.targetId,
+        value: target.meanDirectionRad,
+        unit: 'rad',
+        sigma: dirSigmaRad,
+        sigmaUnit: 'rad',
+        round: stationCheck.observedRounds,
+        correctionState: EMPTY_SURVEY_CORRECTION_STATE,
+        sourceRow: target.firstSourceLine,
+        sourceLocator: `SUC:${target.firstSourceLine}`,
+        sourceRecordId: anchorId,
+        rawFields: {
+          directionReference: 'cosa-station-circle',
+          stationCircleOrientation: true,
+          coordinateAxisOrder: 'north-east',
+          cosaDms: target.meanDirectionCosaDms,
+          displayDms: target.meanDirectionDisplayDms,
+          meanTwoCArcSec: Number(target.meanTwoCArcSec.toFixed(2)),
+          directionSpreadArcSec: Number(target.directionSpreadArcSec.toFixed(2))
+        }
+      }))
+      const distSigmaM = Math.hypot(
+        (spec.priorDistanceConstantMm / 1_000) / Math.sqrt(Math.max(1, stationCheck.observedRounds)),
+        spec.priorDistancePpm * 1e-6 * target.meanHorizontalDistanceM
+      )
+      observations.push(SurveyObservationV1.parse({
+        id: `${stationCheck.stationId}-${target.targetId}-dist`,
+        type: 'distance',
+        from: stationCheck.stationId,
+        to: target.targetId,
+        station: stationCheck.stationId,
+        target: target.targetId,
+        value: Number(target.meanHorizontalDistanceM.toFixed(5)),
+        unit: 'm',
+        sigma: distSigmaM,
+        sigmaUnit: 'm',
+        round: stationCheck.observedRounds,
+        correctionState: EMPTY_SURVEY_CORRECTION_STATE,
+        sourceRow: target.firstSourceLine,
+        sourceLocator: `SUC:${target.firstSourceLine}`,
+        sourceRecordId: anchorId,
+        rawFields: {
+          coordinateAxisOrder: 'north-east',
+          slopeDistanceM: Number(target.meanSlopeDistanceM.toFixed(5)),
+          heightDiffM: Number(target.meanHeightDiffM.toFixed(5)),
+          distanceSpreadMm: Number(target.horizontalDistanceSpreadMm.toFixed(2))
+        }
+      }))
+    }
+    const diagnostics: SurveyImportDiagnosticV1[] = stationCheck.passed ? [] : [{
+      code: 'invalid_record',
+      severity: 'warning',
+      message: `测站 ${stationCheck.stationId} 外业多测回限差存在超限项：${stationCheck.exceededChecks.join('；')}`,
+      suggestedAction: '请核查超限测回原始读数决定是否重测或剔除。'
+    }]
+    return {
+      networkType: 'plane-control',
+      knownPoints: [],
+      unknownPoints: [stationPoint, ...targetPoints],
+      observations,
+      anchors,
+      diagnostics,
+      disposition: 'adjustment-ready',
+      dispositionReason: 'CPIII 全站仪多测回自由设站观测文件已完成盘左/盘右归零及平距归算，可参与单站后方交会或多站联合严密平差。',
+      requiresManualConfirmation: false,
+      unit: 'm',
+      linearUnitRaw: 'm',
+      angularUnitRaw: 'cosa-degree-dot-mmss',
+      canonicalUnitsVerified: true,
+      parserId: CPIII_MULTI_ROUND_SUC_PARSER_ID,
+      parserVersion: CPIII_MULTI_ROUND_SUC_PARSER_VERSION,
+      parserSourceHash: CPIII_MULTI_ROUND_SUC_PARSER_SOURCE_HASH,
+      ...(stationCheck.startedAt ? { observationEpoch: stationCheck.startedAt } : {}),
+      summaryOverride: {
+        pointCount: 1 + targetPoints.length,
+        stationCount: 1,
+        observationCount: observations.length,
+        recordCount: anchors.length,
+        skippedRecordCount: 0
+      },
+      sourceRawFields: {
+        'cpiii:station-id': stationCheck.stationId,
+        'cpiii:instrument-model': stationCheck.instrumentModel ?? '',
+        'cpiii:rounds': stationCheck.observedRounds,
+        'cpiii:directions': stationCheck.observedDirections,
+        'cpiii:passed': stationCheck.passed,
+        'cpiii:max-zero-closure-arcsec': Number(stationCheck.maxHalfRoundZeroClosureArcSec.toFixed(2)),
+        'cpiii:max-2c-spread-arcsec': Number(stationCheck.maxTwoCSpreadArcSec.toFixed(2)),
+        'cpiii:max-index-spread-arcsec': Number(stationCheck.maxIndexSpreadArcSec.toFixed(2)),
+        'cpiii:max-dir-spread-arcsec': Number(stationCheck.maxDirectionSpreadArcSec.toFixed(2)),
+        'cpiii:max-dist-spread-mm': Number(stationCheck.maxDistanceSpreadMm.toFixed(2)),
+        'cpiii:station-check-json': JSON.stringify(stationCheck)
+      }
+    }
+  }
+
   const sourceRawFields: Record<string, RawField> = {}
   const anchors: SurveyRawRecordAnchorV1[] = []
   let preservedFieldCount = 0
@@ -3963,11 +4142,11 @@ function parseSafeExtensionFallbackSource(format: SurveyFormatIdV1): ParsedSourc
   }
 }
 
-function parseDetected(format: SurveyFormatIdV1, bytes: Buffer, text: TextResult | null, cosaIn1Mapping?: CosaIn1Mapping): ParsedSource {
+function parseDetected(format: SurveyFormatIdV1, bytes: Buffer, text: TextResult | null, cosaIn1Mapping?: CosaIn1Mapping, sourceName?: string): ParsedSource {
   if (format === 'workwise-json') return parseWorkwiseSurveySource(text!, bytes)
   if (format === 'cosa-in1') return parseCosaIn1Source(bytes, cosaIn1Mapping)
   if (format === 'cosa-in2') return parseCosaIn2Source(bytes)
-  if (format === 'survey-cloud-suc') return parseSurveyCloudSuc(text!.text)
+  if (format === 'survey-cloud-suc') return parseSurveyCloudSuc(text!.text, sourceName)
   if (format === 'south-dat') return parseSouthDat(text!.text)
   if (SAFE_EXTENSION_FALLBACK_FORMATS.has(format)) return parseSafeExtensionFallbackSource(format)
   if (format === 'leica-gsi8' || format === 'leica-gsi16') return parseLeicaGsi(text!.text, format, bytes)
@@ -4043,7 +4222,7 @@ export class SurveyFormatRegistry {
           if (!['xlsx', 'delimited-text'].includes(detection.format)) throw new SurveySourceParseError('invalid_record', 'Confirmed tabular mapping cannot be applied to a vendor format')
           if (input.networkType && input.networkType !== input.tabularMapping.networkType) throw new SurveySourceParseError('invalid_record', 'Network type contradicts the confirmed tabular mapping')
           parsed = parsedWithinLimits(await parseSurveyTabular(input.name, unpacked.bytes, input.tabularMapping))
-        } else parsed = parsedWithinLimits(parseDetected(detection.format, unpacked.bytes, text, input.cosaIn1Mapping))
+        } else parsed = parsedWithinLimits(parseDetected(detection.format, unpacked.bytes, text, input.cosaIn1Mapping, unpacked.name))
       } catch (error) {
         parseBlocked = true
         if (isCosaIn2ParseError(error)) {
