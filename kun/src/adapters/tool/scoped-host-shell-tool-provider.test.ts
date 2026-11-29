@@ -325,3 +325,29 @@ it('keeps an exited or reused PID unknown when the original session has no exit 
     expect(f.execute).toHaveBeenCalledOnce()
   } finally { kill.mockRestore() }
 })
+
+it('reconciles a signal-terminated session (exitCode undefined) to failed so budget-stopped tasks can retry', async () => {
+  const f = await fixture()
+  await f.run('terminated-on-budget')
+  const receipt = f.repository.operations(f.task.id, 'host_shell')[0]!
+  const saved = receipt.result as { authorization: unknown; sessionId: string }
+  const session = f.repository.getShellSession(saved.sessionId)!
+  f.repository.updateShellSession(session.id, session.revision, value => ({
+    ...value,
+    status: 'terminated',
+    exitCode: undefined,
+    finishedAt: '2026-11-29T01:23:01.491Z',
+    pid: 999999,
+    processFingerprint: 'darwin-utc:Sun Nov 29 01:22:56 2026'
+  }))
+  f.repository.finishOperation(f.task.id, receipt.idempotencyKey, {
+    status: 'running',
+    result: { ...saved, shell: { output: { session_id: saved.sessionId, status: 'running', partial: true } } }
+  })
+  const service = new HostShellVerificationService(f.repository, join(f.root, 'shell-output'), () => '2026-11-29T09:00:00.000Z')
+  await service.reconcile(f.task.id)
+  expect(f.repository.operation(f.task.id, receipt.idempotencyKey)).toMatchObject({
+    status: 'failed',
+    result: { verification: { status: 'failed', message: '原命令已在任务停止时终止。' } }
+  })
+})

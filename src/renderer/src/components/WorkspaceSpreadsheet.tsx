@@ -62,6 +62,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
   const [saving, setSaving] = useState(false)
   const [ready, setReady] = useState(false)
   const [saveAs, setSaveAs] = useState<string | null>(null)
+  const [sheetEditMode, setSheetEditMode] = useState(false)
   const container = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const workbookRef = useRef<Workbook | null>(null)
@@ -78,6 +79,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
     setLoadError('')
     setStatus('')
     setSaveAs(null)
+    setSheetEditMode(false)
     saveLocation.current = null
     const request: SheetFileTarget | null = taskId && artifactId ? { taskId, artifactId }
       : workspaceRoot && path ? { workspaceRoot, path } : null
@@ -85,12 +87,18 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       void window.workwise.openSpreadsheet(request).then(result => {
         if (!live) return
         if (result.kind === 'error') { setLoadError(result.message); return }
-        if (result.kind === 'workbook' && path) saveLocation.current = { path, sha256: result.sha256 }
+        if (path && 'sha256' in result && result.sha256) {
+          saveLocation.current = { path, sha256: result.sha256 }
+        }
         setLoaded(result)
       }).catch(error => { if (live) setLoadError(messageFrom(error)) })
     }
     return () => { live = false }
   }, [workspaceRoot, path, taskId, artifactId])
+
+  const canEditWorkspaceSheet = Boolean(
+    workspaceRoot && path && loaded && (loaded.kind === 'xlsx' || loaded.kind === 'csv') && loaded.sha256
+  )
 
   useEffect(() => {
     if (!loaded || !container.current) return
@@ -103,7 +111,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         : await import('@univerjs/preset-sheets-core/locales/en-US')
       if (!live) return
       const locale = zh ? LocaleType.ZH_CN : LocaleType.EN_US
-      const readOnly = loaded.kind === 'xlsx'
+      const readOnly = loaded.kind !== 'workbook' && !sheetEditMode
       const { univer, univerAPI } = createUniver({
         locale, locales: { [locale]: mergeLocales(localeMessages.default) },
         override: [[IHTTPImplementation, { useValue: {
@@ -119,8 +127,9 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         })]
       })
       dispose = () => univer.dispose()
-      const data = loaded.kind === 'xlsx' ? previewData(displayName, loaded.preview)
-        : safeWorkbookSnapshot(JSON.parse(loaded.content).workbook)
+      const data = loaded.kind === 'workbook'
+        ? safeWorkbookSnapshot(JSON.parse(loaded.content).workbook)
+        : previewData(displayName, loaded.preview)
       const workbook = univerAPI.createWorkbook(data)
       if (readOnly) await workbook.getWorkbookPermission().setReadOnly()
       if (!live) return
@@ -132,7 +141,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       workbookRef.current = null
       dispose?.()
     }
-  }, [loaded, displayName, zh])
+  }, [loaded, displayName, zh, sheetEditMode])
 
   async function save(copyName?: string): Promise<void> {
     const workbook = workbookRef.current
@@ -207,6 +216,57 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
     } catch (error) { setStatus(messageFrom(error)) }
   }
 
+  async function saveSpreadsheet(): Promise<void> {
+    const workbook = workbookRef.current
+    const previous = saveLocation.current
+    if (!workspaceRoot || !workbook || !previous || saving || typeof window.workwise?.saveSpreadsheetFile !== 'function') return
+    setSaving(true)
+    setStatus('')
+    try {
+      const snap = safeWorkbookSnapshot(workbook.save())
+      const order = snap.sheetOrder ?? Object.keys(snap.sheets ?? {})
+      const sheets: SpreadsheetPreview['sheets'] = order.flatMap((id, index) => {
+        const sheet = snap.sheets?.[id]
+        if (!sheet) return []
+        const cells: SpreadsheetPreview['sheets'][number]['cells'] = []
+        for (const [rKey, rowData] of Object.entries(sheet.cellData ?? {})) {
+          const row = Number(rKey)
+          if (!Number.isInteger(row) || !rowData) continue
+          for (const [cKey, rawCell] of Object.entries(rowData)) {
+            const column = Number(cKey)
+            const cell = rawCell as { t?: number; v?: string | number | boolean | null } | null | undefined
+            if (!Number.isInteger(column) || !cell || cell.v === undefined || cell.v === null || cell.v === '') continue
+            const value = cell.t === CellValueType.BOOLEAN
+              ? Boolean(cell.v)
+              : cell.t === CellValueType.NUMBER && typeof cell.v === 'number'
+                ? cell.v
+                : typeof cell.v === 'boolean' || typeof cell.v === 'number'
+                  ? cell.v
+                  : String(cell.v)
+            cells.push({ row, column, value })
+          }
+        }
+        return [{ name: sheet.name || `Sheet${index + 1}`, cells }]
+      })
+      const result = await window.workwise.saveSpreadsheetFile({
+        workspaceRoot,
+        path: previous.path,
+        sheets: sheets.length ? sheets : [{ name: 'Sheet1', cells: [] }],
+        expectedSha256: previous.sha256
+      })
+      if (!result.ok) {
+        setStatus(result.message)
+        return
+      }
+      saveLocation.current = { path: result.path, sha256: result.sha256 }
+      setStatus(`${label('已保存', 'Saved')} · ${previous.path.split(/[/\\]/).at(-1)}`)
+    } catch (error) {
+      setStatus(messageFrom(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const editable = loaded?.kind === 'workbook'
   return <section className="ds-no-drag flex min-h-[260px] min-w-0 flex-1 flex-col overflow-hidden">
     <div className="flex flex-wrap items-center gap-2 border-b border-ds-border px-3 py-2 text-xs">
@@ -221,7 +281,26 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         }} />
         <button type="button" className={buttonClass} disabled={!ready} onClick={exportCsv}>{label('导出当前表为 CSV', 'Export active sheet as CSV')}</button>
       </> : <>
-        {loaded?.kind === 'xlsx' ? <span className="text-ds-muted">{loaded.preview.simplified ? label('只读预览 · 显示存储值', 'Read-only preview · stored values') : label('只读预览', 'Read-only preview')}</span> : null}
+        {canEditWorkspaceSheet ? (
+          <>
+            <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => setSheetEditMode((v) => !v)}>
+              {sheetEditMode ? label('返回预览', 'Preview mode') : label('编辑表格', 'Edit sheet')}
+            </button>
+            {sheetEditMode ? (
+              <button
+                type="button"
+                className="rounded-md bg-accent px-2.5 py-1 font-medium text-white hover:brightness-110 disabled:opacity-50"
+                disabled={!ready || saving}
+                onClick={() => void saveSpreadsheet()}
+              >
+                {saving ? label('保存中…', 'Saving…') : label('保存修改', 'Save changes')}
+              </button>
+            ) : null}
+            <button type="button" className={buttonClass} disabled={!ready} onClick={exportCsv}>{label('导出 CSV', 'Export CSV')}</button>
+          </>
+        ) : loaded?.kind === 'xlsx' ? (
+          <span className="text-ds-muted">{loaded.preview.simplified ? label('只读预览 · 显示存储值', 'Read-only preview · stored values') : label('只读预览', 'Read-only preview')}</span>
+        ) : null}
         {onOpenSystem ? <button type="button" className={buttonClass} onClick={onOpenSystem}>{label('在系统应用打开', 'Open in system app')}</button> : null}
       </>}
     </div>

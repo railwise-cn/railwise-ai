@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { defaultWorkspaceTrustManifestPath } from '../../../kun/src/services/workspace-trust-reader'
+import { defaultWorkspaceTrustManifestPath, isManagedDefaultWorkspaceRoot } from '../../../kun/src/services/workspace-trust-reader'
 import type { SandboxMode } from '../../shared/app-settings'
 import type { WorkspaceTrustLevel, WorkspaceTrustV1 } from '../../shared/agent-workbench'
 import { atomicWriteFile, readRecoveredFile, recoverAtomicFile, runSerialized } from './durable-file'
@@ -154,10 +154,11 @@ export class WorkspaceTrustService {
         revision: 0
       }
     }
+    const managedDefault = options?.createdByWorkWise || isManagedDefaultWorkspaceRoot(canonicalRoot)
     return {
       canonicalRoot,
-      level: options?.createdByWorkWise ? 'workspace-write' : 'read-only',
-      source: options?.createdByWorkWise ? 'workwise-created' : 'external',
+      level: managedDefault ? 'workspace-write' : 'read-only',
+      source: managedDefault ? 'workwise-created' : 'external',
       revision: 0
     }
   }

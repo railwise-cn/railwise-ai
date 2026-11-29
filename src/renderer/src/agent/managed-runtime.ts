@@ -529,12 +529,14 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
 
   async submitApprovalDecision(
     approvalId: string,
-    decision: 'allow' | 'deny'
+    decision: 'allow' | 'deny',
+    _remember?: boolean,
+    scope?: 'once' | 'similar' | 'session'
   ): Promise<void> {
     const response = await rendererRuntimeClient.runtimeRequest(
       runtimeApprovalPath(approvalId),
       'POST',
-      JSON.stringify({ decision })
+      JSON.stringify({ decision, ...(scope && scope !== 'once' ? { scope } : {}) })
     )
     if (!response.ok) {
       throw runtimeErrorToError(readRuntimeError(response.body, 'approval decision failed'))
@@ -886,13 +888,17 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
   private async handleApprovalRequest(event: CoreRuntimeEventJson, sink: ThreadEventSink): Promise<void> {
     const approvalId = event.approvalId ?? event.itemId ?? ''
     if (!approvalId) return
+    const explicitOnly = requiresExplicitHumanApproval(event)
     try {
       const eventPolicy = normalizeApprovalPolicy(event.approvalPolicy)
       const policy = eventPolicy ?? getManagedRuntimeSettings(await rendererRuntimeClient.getSettings()).approvalPolicy
       switch (policy) {
         case 'auto':
-          await this.submitApprovalDecision(approvalId, 'allow')
-          return
+          if (!explicitOnly) {
+            await this.submitApprovalDecision(approvalId, 'allow')
+            return
+          }
+          break
         case 'never':
           await this.submitApprovalDecision(approvalId, 'deny')
           return
@@ -914,6 +920,27 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
       ...(event.child ? { meta: { child: event.child } } : {})
     })
   }
+}
+
+const EXPLICIT_APPROVAL_REQUIRED_TOOLS = new Set([
+  'request_host_shell',
+  'confirm_external_effect_scope',
+  'lark_mail_send',
+  'lark_im_send',
+  'lark_drive_upload',
+  'lark_approval_approve',
+  'lark_approval_reject',
+  'dingtalk_approve',
+  'dingtalk_reject',
+  'dingtalk_transfer',
+  'browser_authorize_action'
+])
+
+function requiresExplicitHumanApproval(event: CoreRuntimeEventJson): boolean {
+  const toolName = event.toolName?.trim() ?? ''
+  if (EXPLICIT_APPROVAL_REQUIRED_TOOLS.has(toolName)) return true
+  const summary = event.summary?.trim() ?? ''
+  return summary.startsWith('Run request_host_shell\n')
 }
 
 export { runtimeThreadEventsPath }

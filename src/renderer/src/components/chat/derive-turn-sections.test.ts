@@ -103,6 +103,33 @@ describe('deriveTurnSections', () => {
     expect(result.processBlocks.map((block) => block.id)).toEqual(['tool_read', 'tool_issue'])
   })
 
+  it('folds intermediate assistant narration before tool calls into processBlocks in concise mode while keeping the final answer visible', () => {
+    const result = deriveTurnSections({
+      turn: {
+        blocks: [
+          { kind: 'assistant', id: 'step_1', text: '正在检查工作区目录结构…' },
+          { kind: 'tool', id: 'tool_1', summary: 'read', status: 'success', toolKind: 'tool_call' },
+          { kind: 'assistant', id: 'step_2', text: '正在生成 20 页幻灯片…' },
+          { kind: 'tool', id: 'tool_2', summary: 'ppt_master_export', status: 'success', toolKind: 'file_change' },
+          { kind: 'assistant', id: 'final', text: '已为您生成 20 页 PPT：[宁波睿威介绍.pptx](宁波睿威介绍.pptx)' }
+        ]
+      },
+      isProcessing: false,
+      liveProcessText: '',
+      liveContent: '',
+      workspaceRoot: '/tmp',
+      foldIntermediateNarration: true
+    })
+
+    expect(result.assistantContentBlocks.map((block) => block.id)).toEqual(['final'])
+    expect(result.processBlocks.map((block) => block.id)).toEqual([
+      'step_1',
+      'tool_1',
+      'step_2',
+      'tool_2'
+    ])
+  })
+
   it('does not create assistant content from tool-only process work', () => {
     const result = sections([
       {
@@ -288,5 +315,38 @@ describe('deriveTurnSections', () => {
       { kind: 'assistant', id: 'answer', text: '读完了，下一步继续查。' }
     ])
     expect(result.processBlocks.map((block) => block.id)).toEqual(['tool_1', 'tool_2'])
+  })
+
+  it('flags budget-exhausted and dangling-colon interrupted turns for concise footer closure', () => {
+    const budgetTurn = deriveTurnSections({
+      turn: {
+        blocks: [
+          { kind: 'assistant', id: 'pre', text: '改走整文件重写方式给脚本加重试：' },
+          { kind: 'tool', id: 't1', summary: 'write_file', status: 'error', toolKind: 'file_change', detail: 'execution_budget_exhausted' },
+          { kind: 'system', id: 'sys1', text: '任务已达到执行时间上限。', severity: 'warning' }
+        ]
+      },
+      isProcessing: false,
+      liveProcessText: '',
+      liveContent: '',
+      workspaceRoot: '/tmp',
+      foldIntermediateNarration: true
+    })
+    expect(budgetTurn.interruptionKind).toBe('budget')
+
+    const colonInterruptedTurn = deriveTurnSections({
+      turn: {
+        blocks: [
+          { kind: 'assistant', id: 'pre2', text: '直接在本地副本分段读取全文：' },
+          { kind: 'tool', id: 't2', summary: 'read_file', status: 'success', toolKind: 'tool_call' }
+        ]
+      },
+      isProcessing: false,
+      liveProcessText: '',
+      liveContent: '',
+      workspaceRoot: '/tmp',
+      foldIntermediateNarration: true
+    })
+    expect(colonInterruptedTurn.interruptionKind).toBe('interrupted')
   })
 })

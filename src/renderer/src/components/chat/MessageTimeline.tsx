@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Clock } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ChatBlock, RuntimeConnectionStatus } from '../../agent/types'
 import type { ThreadRunActivity } from '../../agent/ag-ui-activity'
@@ -12,7 +13,7 @@ import { MessageTimelineEmptyHero, ThreadForkBanner, ThreadForkPoint } from './m
 import { GeneratedFilesPanel, MessageBubble } from './message-timeline-bubbles'
 import { sourcesForAssistantMessages } from './ConversationSources'
 import { ReviewPlanCard, ReviewSummaryCard, TurnChangeSummary, WorkMetaRow } from './message-timeline-cards'
-import { ProcessSectionRow, groupProcessSections } from './message-timeline-process'
+import { ProcessStackRows, summarizeToolBlock } from './message-timeline-process'
 import { AnimatedWorkLogo } from './AnimatedWorkLogo'
 import {
   groupTurns,
@@ -257,6 +258,7 @@ export function MessageTimeline({
               {showForkPoint ? <ThreadForkPoint parentTitle={forkedFromTitle} /> : null}
               <MemoMessageTurn
                 turn={turn}
+                isLatestTurn={isLatestTurn}
                 activeControlIds={activeControlIds}
                 replyQuestionId={replyQuestionId}
                 pausedTaskQuestionRequestIds={pausedTaskQuestionRequestIds}
@@ -339,6 +341,7 @@ export function MessageTimeline({
 
 function MessageTurn({
   turn,
+  isLatestTurn = false,
   activeControlIds,
   replyQuestionId,
   pausedTaskQuestionRequestIds,
@@ -360,6 +363,7 @@ function MessageTurn({
   professionalSurface
 }: {
   turn: Turn
+  isLatestTurn?: boolean
   activeControlIds?: ReadonlySet<string>
   replyQuestionId?: string
   pausedTaskQuestionRequestIds?: ReadonlySet<string>
@@ -398,16 +402,17 @@ function MessageTurn({
   const liveProcessText = [liveReasoning, liveThink].filter(Boolean).join('\n\n')
   const [workExpanded, setWorkExpanded] = useState(false)
 
-  const { processBlocks, assistantContentBlocks, generatedFileBlocks, turnFileChanges } = useMemo(
+  const { processBlocks, assistantContentBlocks, generatedFileBlocks, turnFileChanges, interruptionKind } = useMemo(
     () =>
       deriveTurnSections({
         turn,
         isProcessing,
         liveProcessText,
         liveContent,
-        workspaceRoot
+        workspaceRoot,
+        foldIntermediateNarration: viewMode === 'concise'
       }),
-    [turn, isProcessing, liveProcessText, liveContent, workspaceRoot]
+    [turn, isProcessing, liveProcessText, liveContent, workspaceRoot, viewMode]
   )
   const reviewBlocks = useMemo(
     () => turn.blocks.filter((block) => block.kind === 'review'),
@@ -439,15 +444,11 @@ function MessageTurn({
     () => deriveSemanticProgress(processBlocks, isProcessing),
     [processBlocks, isProcessing]
   )
-  const processSections = useMemo(
-    () => (workExpanded ? groupProcessSections(visibleProcessBlocks.filter(block => !isInlineProcessControl(block))) : []),
-    [visibleProcessBlocks, workExpanded]
+  const processStepBlocks = useMemo(
+    () => visibleProcessBlocks.filter((block) => !isInlineProcessControl(block)),
+    [visibleProcessBlocks]
   )
-  const reasoningSectionCount = useMemo(
-    () => processSections.filter((section) => section.kind === 'reasoning').length,
-    [processSections]
-  )
-  const hasProcess = isProcessing || visibleProcessBlocks.length > inlineControls.length
+  const hasProcess = isProcessing || processStepBlocks.length > 0
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -461,21 +462,13 @@ function MessageTurn({
               processing={isProcessing}
               durationMs={durationMs}
               reasoningDurationMs={reasoningDurationMs}
+              stepCount={processStepBlocks.length}
               expanded={workExpanded}
               onToggle={() => setWorkExpanded(value => !value)}
             />}
-          {!professionalSurface && workExpanded && processSections.length > 0 ? (
-            <div className="flex flex-col gap-1">
-              {processSections.map((section) => (
-                <ProcessSectionRow
-                  key={section.id}
-                  section={section}
-                  processing={isProcessing}
-                  reasoningDurationMs={reasoningDurationMs}
-                  singleReasoningSection={reasoningSectionCount === 1}
-                  viewportRef={viewportRef}
-                />
-              ))}
+          {!professionalSurface && workExpanded && processStepBlocks.length > 0 ? (
+            <div className="mt-1 border-l-2 border-ds-border-muted/45 pl-3">
+              <ProcessStackRows blocks={processStepBlocks} processing={isProcessing} />
             </div>
           ) : null}
         </div>
@@ -483,12 +476,24 @@ function MessageTurn({
 
       {orderedMessages.map(block => (
         <MessageBubble key={block.id} block={block} nested={isInlineProcessControl(block)}
+          workspaceRoot={workspaceRoot}
           professionalSurface={professionalSurface} replyInComposer={block.id === replyQuestionId}
           sources={block.kind === 'assistant' && !professionalSurface
             ? conversationSources.byAssistantId.get(block.id) ?? (block.id === 'live-assistant' ? conversationSources.pendingSources : undefined)
             : undefined}
           taskPausedQuestion={block.kind === 'user_input' && pausedTaskQuestionRequestIds?.has(block.requestId)} />
       ))}
+
+      {!isProcessing && !professionalSurface && interruptionKind && (!isLatestTurn || interruptionKind === 'interrupted') ? (
+        <div
+          role="status"
+          data-testid="turn-interruption-notice"
+          className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50/85 px-2.5 py-1 text-[12px] text-ds-muted dark:border-white/[0.08] dark:bg-white/[0.03]"
+        >
+          <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>{t(interruptionKind === 'budget' ? 'turnInterruptedBudgetNotice' : 'turnInterruptedGenericNotice')}</span>
+        </div>
+      ) : null}
 
       <GeneratedFilesPanel
         blocks={generatedFileBlocks}
@@ -532,6 +537,7 @@ function LiveTurnProgressRow({ progress, activity, restoredWaiting }: {
   const { t } = useTranslation('common')
   const waiting = activity?.status === 'waiting_approval' || activity?.status === 'waiting_user' ? activity.status : restoredWaiting
   const phase = activity?.status === 'running' && activity.phase !== 'working' ? activity.phase : progress.phase
+  const activeStepSummary = !waiting && progress.activeTool ? summarizeToolBlock(progress.activeTool, t) : ''
 
   return (
     <div role="status" className="flex w-fit max-w-full items-center gap-2 py-0.5 text-[14px] font-medium text-ds-muted">
@@ -541,12 +547,18 @@ function LiveTurnProgressRow({ progress, activity, restoredWaiting }: {
       <span className={waiting ? undefined : 'ds-shiny-text'}>
         {waiting ? t(`taskRunStatus_${waiting}`) : t(`semanticProgress_${phase}`, { count: progress.operationCount })}
       </span>
+      {activeStepSummary ? (
+        <span className="max-w-md truncate font-mono text-[12.5px] font-normal text-ds-faint">
+          · {activeStepSummary}
+        </span>
+      ) : null}
     </div>
   )
 }
 
 const MemoMessageTurn = memo(MessageTurn, (prev, next) => (
   sameTurnContent(prev.turn, next.turn) &&
+  prev.isLatestTurn === next.isLatestTurn &&
   prev.activeControlIds === next.activeControlIds &&
   prev.replyQuestionId === next.replyQuestionId &&
   prev.pausedTaskQuestionRequestIds === next.pausedTaskQuestionRequestIds &&

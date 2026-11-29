@@ -97,7 +97,11 @@ export class TaskCoordinator {
   }
   private resolveTask(threadId:string, taskId?:string):TaskRun|null {
     if(taskId) return this.deps.repository.currentExecution(taskId)
-    return this.deps.repository.findActiveByOrigin(threadId) ?? this.deps.repository.findActiveByThread(threadId)
+    const byOrigin = this.deps.repository.findActiveByOrigin(threadId)
+    if (byOrigin) return byOrigin
+    const byThread = this.deps.repository.findActiveByThread(threadId)
+    if (!byThread || byThread.visibility === 'chat' || byThread.visibility === 'internal') return null
+    return byThread
   }
   private async execute(command: ReturnType<typeof TaskCommandSchema.parse>, options: TaskCommandDispatchOptions): Promise<TaskCommandResult> {
     const origin = await this.deps.threads.get(command.threadId)
@@ -119,6 +123,12 @@ export class TaskCoordinator {
     }
     const attachmentLabel = /^(?:已附加图片|attached images?)[。.!！\s]*$/i.test(command.request.displayText?.trim() ?? '')
     const userText = attachmentLabel && command.request.attachmentIds?.length ? command.request.prompt : command.request.displayText ?? command.request.prompt
+    const recoverable = !task && !command.taskId && !command.resolveAttentionId && (command.intent === 'auto' || command.intent === 'resume') && isExplicitTaskContinuationPrompt(userText)
+      ? this.deps.repository.findLatestRecoverableByOrigin(command.threadId)
+      : null
+    if (recoverable && recoverable.root.workspaceRoot !== origin.workspace) {
+      throw Object.assign(new Error('task belongs to another workspace'), { code: 'scope_conflict' })
+    }
     let intent = command.intent === 'auto' ? classifyTaskInput(userText,Boolean(task)) : command.intent
     if (command.intent === 'auto' && task && command.request.attachmentIds?.length &&
       /^(?:请根据已附加的图片继续处理[。.!！]?|已附加图片|attached images?)[。.!！\s]*$/i.test(userText.trim())) intent = 'supplement'
@@ -173,15 +183,62 @@ export class TaskCoordinator {
     }
     const conversationTasks = task && !command.taskId ? this.deps.repository.listActiveByOrigin(origin.id, 2) : []
     const multipleTasks = conversationTasks.length > 1 && Boolean(conversationTasks[0]?.scheduledBy) === Boolean(conversationTasks[1]?.scheduledBy)
-    const focusedTask = task && !multipleTasks
-    if (intent === 'ambiguous' && focusedTask && task.status === 'waiting_user') intent = 'supplement'
+    const focusedTask = Boolean(task && !multipleTasks)
+    if (command.intent === 'auto' && intent === 'ambiguous' && focusedTask && task && task.status !== 'waiting_user' &&
+      looksLikeRepeatedOrIndependentGoal(userText, task)) {
+      intent = 'new'
+    }
+    if (intent === 'ambiguous' && focusedTask && task && task.status === 'waiting_user') intent = 'supplement'
     if (intent === 'ambiguous' && task && this.deps.classifyIntent) {
       try { intent = await this.deps.classifyIntent(userText,task) } catch { /* use the current conversation context */ }
     }
-    if (intent === 'ambiguous' && focusedTask) {
-      intent = 'supplement'
+    if (intent === 'ambiguous' && focusedTask && task) {
+      intent = ['paused', 'stalled'].includes(task.status) ? 'new' : 'supplement'
     }
     let result:TaskCommandResult
+    let autoExtendedBudget = false
+    if (!task && recoverable && recoverable.current.blockCode !== 'outcome_unknown') {
+      const { root, current } = recoverable
+      const budgetExhausted =
+        current.nodes.some(node => node.errorCode === 'execution_budget_exhausted' || node.errorCode === 'duration_budget_exhausted') ||
+        ['execution_budget_exhausted', 'duration_budget_exhausted', 'turn_total_timeout'].includes(current.stalledReason ?? '') ||
+        (root.budget.version === 2 &&
+          this.deps.repository.execution.usedExecutionMs(root.id, Date.parse(this.deps.nowIso())) >= (root.budget.maxExecutionMs ?? root.budget.maxDurationMs))
+      if (budgetExhausted && root.budget.version === 2) {
+        const before = root.budget.maxExecutionMs ?? root.budget.maxDurationMs
+        if (before + 600_000 <= 28_800_000) {
+          await this.controls.mutate(root.id, 'extend_budget', {
+            expectedRevision: root.revision,
+            idempotencyKey: `command-budget:${command.idempotencyKey}`,
+            additionalExecutionMs: 600_000
+          })
+          autoExtendedBudget = true
+        }
+      }
+      const latestCurrent = this.deps.repository.currentExecution(root.id) ?? current
+      const retried = await this.controls.mutate(root.id, 'retry', {
+        expectedRevision: latestCurrent.revision,
+        idempotencyKey: `command:${command.idempotencyKey}`,
+        model: command.request.model,
+        displayText: userText
+      })
+      if (retried.capability) {
+        result = {
+          kind: 'capability_required',
+          task: retried.task,
+          attentionId: `capability_${retried.task.id}`,
+          capability: retried.capability,
+          message: retried.capability.message,
+          ...(retried.receipt ? { receipt: retried.receipt } : {})
+        }
+      } else {
+        if (!retried.turn) throw new Error('task retry did not create a Turn')
+        result = { kind: 'task_started', task: retried.task, turn: retried.turn }
+      }
+      this.deps.repository.execution.finishCommand(command.threadId, command.idempotencyKey, result)
+      await this.recordResult(command, result, intent, options, skillSelections, autoExtendedBudget)
+      return result
+    }
     if(intent==='ambiguous') {
       const id = `input_intent_${createHash('sha256').update(`${command.threadId}:${command.idempotencyKey}`).digest('hex').slice(0,32)}`
       const now = this.deps.nowIso()
@@ -289,13 +346,32 @@ export class TaskCoordinator {
     } else {
       const isTask=intent==='new'
       const suffix=createHash('sha256').update(`${command.threadId}:${command.idempotencyKey}`).digest('hex').slice(0,24)
-      const executionThreadId=isTask?`thr_task_${suffix}`:command.threadId
+      // Keep interactive workspace/deliverable tasks directly in the user's conversation thread
+      // so every tool call, command, approval, and streaming reply renders live without hidden side threads.
+      // Preserve side-thread isolation for scheduled jobs, external connector permission scopes,
+      // explicit programmatic `intent: 'new'` spawns, and concurrent runs.
+      const originHasRunningTurn = origin.turns.some(turn => turn.status === 'running' || turn.status === 'queued')
+      const isBrowserOrScheduledPrompt = /(?:使用|用|通过).{0,30}(?:browser[-\s]?skill|浏览器).{0,80}(?:获取|读取|采集|抓取|查询|搜索|检索|打开)|(?:每天|每日|定时|daily|every day).{0,80}(?:执行|运行|采集|汇报|报告|run|collect)/i.test(userText)
+      const needsSideThread = isTask && (
+        options.source === 'scheduled-occurrence' ||
+        command.intent === 'new' ||
+        Boolean(externalTaskIntent(userText)) ||
+        Boolean(explicitWorkspaceWrite(userText)) ||
+        isBrowserOrScheduledPrompt ||
+        originHasRunningTurn
+      )
+      if (isTask && !needsSideThread && task && !task.scheduledBy && ['paused', 'stalled', 'waiting_user'].includes(task.status)) {
+        try {
+          this.deps.tasks.cancelTask(task.id, task.revision, '已被当前对话新发起的任务替代。')
+        } catch { /* ignore concurrent revision conflict */ }
+      }
+      const executionThreadId = needsSideThread ? `thr_task_${suffix}` : command.threadId
       await this.validateReferences(command,origin.workspace,executionThreadId)
-      if(isTask && !await this.deps.threads.get(executionThreadId)) {
+      if(needsSideThread && !await this.deps.threads.get(executionThreadId)) {
         const created=await this.deps.threads.create({workspace:origin.workspace,model:command.request.model ?? origin.model,mode:origin.mode,approvalPolicy:origin.approvalPolicy,sandboxMode:origin.sandboxMode,domain:origin.domain,projectId:origin.projectId},{id:executionThreadId,title:command.request.prompt.slice(0,100)})
         await this.deps.threadStore.upsert({...created,relation:'side',parentThreadId:origin.id,agentId:origin.agentId,agentRevision:origin.agentRevision,agentProfile:origin.agentProfile})
       }
-      if (isTask && options.prepareExecutionThread) await options.prepareExecutionThread((await this.deps.threads.get(executionThreadId))!)
+      if (needsSideThread && options.prepareExecutionThread) await options.prepareExecutionThread((await this.deps.threads.get(executionThreadId))!)
       const executionThread = (await this.deps.threads.get(executionThreadId))!
       const capability = isTask ? this.deps.preflightExternalTask ? await this.deps.preflightExternalTask(userText, externalPreflightThreadContext(executionThread, command.request)) : preflightExternalTask(userText) : null
       if (capability && capability.status !== 'available') {
@@ -412,8 +488,9 @@ export class TaskCoordinator {
     }
   }
 
-  private async recordResult(command:ReturnType<typeof TaskCommandSchema.parse>,result:TaskCommandResult,intent:ReturnType<typeof classifyTaskInput>,options:TaskCommandDispatchOptions,userSkillSelections?:TaskInput['skillSelections']):Promise<void> {
+  private async recordResult(command:ReturnType<typeof TaskCommandSchema.parse>,result:TaskCommandResult,intent:ReturnType<typeof classifyTaskInput>,options:TaskCommandDispatchOptions,userSkillSelections?:TaskInput['skillSelections'],autoExtendedBudget=false):Promise<void> {
     if (result.kind === 'chat_started') return
+    if (result.kind === 'task_started' && result.turn?.threadId === command.threadId && (Boolean(result.task?.retryOfTaskId) || intent !== 'resume')) return
     const scheduled = options.source === 'scheduled-occurrence'
     if (scheduled && result.kind === 'task_started') return
     if (result.kind === 'capability_required' && result.task) {
@@ -434,10 +511,35 @@ export class TaskCoordinator {
     }
     const commandId=createHash('sha256').update(`${command.threadId}:${command.idempotencyKey}`).digest('hex').slice(0,32)
     result.receipt={userMessageItemId:`item_command_${commandId}_user`,resultMessageItemId:`item_command_${commandId}_receipt`}
+    const isRecoveredRetry = Boolean(result.kind === 'task_started' && result.task?.retryOfTaskId)
     // A resume command retains its original request for execution and audit,
     // but its conversation receipt describes the control instead of resending the goal.
-    const userText = scheduled ? undefined : intent === 'resume' ? '继续任务' : command.request.displayText ?? command.request.prompt
-    const assistantText=intent==='resume'&&result.kind==='task_started'?'正在继续任务。':result.kind==='snapshot' ? result.task ? `${result.task.goal}\n${taskStatusSummary(result.task)}` : '当前没有进行中的任务。' : result.kind==='input_queued' ? result.task.status==='paused'?'补充已保存，将在你继续任务后送达。':'补充已保存，将送达当前任务。' : result.kind==='task_updated'?result.action==='pause'?'任务已暂停，补充会继续保存。':'任务已取消，已有成果和记录已保留。': result.kind==='attention_required'?result.message:result.kind==='capability_required'?result.capability.message:'开始处理。'
+    const userText = scheduled
+      ? undefined
+      : intent === 'resume' && !isRecoveredRetry && result.kind !== 'snapshot'
+        ? '继续任务'
+        : command.request.displayText ?? command.request.prompt
+    const assistantText = isRecoveredRetry
+      ? (autoExtendedBudget ? '已自动追加 10 分钟执行时间，正在继续未完成任务。' : '正在继续未完成任务。')
+      : intent === 'resume' && result.kind === 'task_started'
+        ? '正在继续任务。'
+        : result.kind === 'snapshot'
+          ? result.task
+            ? intent === 'resume' && result.task.status === 'waiting_approval'
+              ? '当前任务有一项待确认的操作授权，请在当前对话的授权卡片中点击「允许此操作」或「拒绝」后继续执行。'
+              : intent === 'resume' && result.task.status === 'waiting_user'
+                ? '当前任务正在等待你补充信息，请先回复待处理问题后继续执行。'
+                : `${result.task.goal}\n${taskStatusSummary(result.task)}`
+            : '当前没有进行中的任务。'
+          : result.kind === 'input_queued'
+            ? result.task.status === 'paused' ? '补充已保存，将在你继续任务后送达。' : '补充已保存，将送达当前任务。'
+            : result.kind === 'task_updated'
+              ? result.action === 'pause' ? '任务已暂停，补充会继续保存。' : '任务已取消，已有成果和记录已保留。'
+              : result.kind === 'attention_required'
+                ? result.message
+                : result.kind === 'capability_required'
+                  ? result.capability.message
+                  : '开始处理。'
     this.deps.repository.enqueueOutbox({id:`command-message:${commandId}`,ownerId:command.threadId,kind:'task_command_message',payload:{threadId:command.threadId,commandId,userText,assistantText,
       ...(userText !== undefined && intent !== 'resume' ? { userAttachmentIds: command.request.attachmentIds, userWorkspaceReferences: command.request.workspaceReferences, userSkillSelections } : {}),
       ...(result.intentCard ? { intentCard: result.intentCard } : {}),...(result.kind==='capability_required'&&result.task?{capabilityCard:{threadId:command.threadId,taskId:result.task.id,attentionId:result.attentionId,prompt:command.request.prompt,capability:result.capability}}:{}),createdAt:this.deps.nowIso()},createdAt:this.deps.nowIso()})
@@ -459,11 +561,16 @@ export class TaskCoordinator {
     try { await this.flushingMessages } finally { this.flushingMessages=undefined }
   }
 }
+export function isExplicitTaskContinuationPrompt(text: string): boolean {
+  const value = text.trim()
+  return /^(?:(?:请|先|现在|帮我|麻烦)\s*)?(?:继续(?:推进|完成|执行|处理|做|当前任务|这个任务|任务|未完成任务|刚才的任务|上面的任务)?|恢复(?:当前|这个|未完成)?任务|接着(?:做|推进|完成|处理|执行)(?:下去|未完成任务|任务)?|重试(?:当前|这个|未完成|刚才的)?(?:任务)?|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?(?:task|work|progress))?|retry(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value)
+}
+
 export function classifyTaskInput(text:string,hasTask:boolean):'status'|'supplement'|'new'|'chat'|'ambiguous'|'pause'|'resume'|'cancel' {
   const value=text.trim()
   if(/^(?:现在)?(?:做到哪(?:里|了)?|进度(?:如何|怎样|怎么样)?|任务状态|目前进展|现在做到哪了)[？?！!。\s]*$|^(?:status|progress|how is (?:it|the task) going)[?!.\s]*$/i.test(value)) return 'status'
   if(/^(?:(?:请|先|现在)\s*)?(?:暂停(?:一下)?(?:当前|这个)?(?:任务)?|pause(?:\s+(?:the\s+)?(?:task|it))?)[？?！!。\s]*$/i.test(value))return 'pause'
-  if(/^(?:(?:请|先|现在)\s*)?(?:继续(?:当前|这个)?(?:任务)?|恢复(?:当前|这个)?任务|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value))return 'resume'
+  if(hasTask ? isExplicitTaskContinuationPrompt(value) : /^(?:(?:请|先|现在)\s*)?(?:继续(?:当前|这个)?(?:任务)?|恢复(?:当前|这个)?任务|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value))return 'resume'
   if(/^(?:(?:请|先|现在)\s*)?(?:取消(?:当前|这个)?(?:任务)?|停止(?:当前|这个)?任务|cancel(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value))return 'cancel'
   if(/^(?:新建(?:一个)?任务|另(?:起|开)(?:一个)?任务|独立任务|new task)/i.test(value)) return 'new'
   if(hasTask && /^(?:再(?:加|补)|补充|另外(?:加|补)|继续|请继续|还需要|把.*(?:也|一并)|also |add |continue\b)/i.test(value)) return 'supplement'
@@ -473,4 +580,32 @@ export function classifyTaskInput(text:string,hasTask:boolean):'status'|'supplem
   if (promptRequiresFileDeliverable(value) || /(?:使用|用|通过).{0,30}(?:browser[-\s]?skill|浏览器).{0,80}(?:获取|读取|采集|抓取|查询|搜索|检索|打开)|(?:每天|每日|定时|daily|every day).{0,80}(?:执行|运行|采集|汇报|报告|run|collect)/i.test(value)) return 'new'
   if(!hasTask) return /(?:报告|投标|交付|文档|实现|完成.*计划|调研|research|implement|deliver|report|钉钉|飞书|dingtalk|lark|feishu).*(?:待办|审批|任务|工单|处理|todo|approval|task)|(?:处理|完成|查询|列出).*(?:钉钉|飞书|dingtalk|lark|feishu)/i.test(value)?'new':/(?:报告|投标|交付|文档|实现|完成.*计划|调研|research|implement|deliver|report)/i.test(value)?'new':'chat'
   return 'ambiguous'
+}
+
+function normalizeGoalForSimilarity(value: string | undefined): string {
+  return (value ?? '').toLowerCase().replace(/[\s，,。！？!?.、：:;；"'`~()（）【】[\]—-]+/g, '')
+}
+
+function looksLikeRepeatedOrIndependentGoal(userText: string, task: TaskRun): boolean {
+  const input = userText.trim()
+  if (!input) return false
+  if (/^(?:再(?:加|补)|补充|另外(?:加|补)|继续|请继续|还需要|把.*(?:也|一并)|also |add |continue\b)/i.test(input)) {
+    return false
+  }
+  if (promptRequiresFileDeliverable(input)) return true
+  const normInput = normalizeGoalForSimilarity(input)
+  const normGoal = normalizeGoalForSimilarity(task.goal)
+  if (normInput.length < 8 || normGoal.length < 8) return false
+  if (normInput === normGoal || normInput.includes(normGoal) || normGoal.includes(normInput)) return true
+  const inputBigrams = new Set<string>()
+  for (let i = 0; i < normInput.length - 1; i += 1) inputBigrams.add(normInput.slice(i, i + 2))
+  let overlap = 0
+  const goalBigrams = new Set<string>()
+  for (let i = 0; i < normGoal.length - 1; i += 1) {
+    const bg = normGoal.slice(i, i + 2)
+    goalBigrams.add(bg)
+    if (inputBigrams.has(bg)) overlap += 1
+  }
+  const union = inputBigrams.size + goalBigrams.size - overlap
+  return union > 0 && overlap / union >= 0.6
 }

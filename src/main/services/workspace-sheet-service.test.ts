@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { newWorkbookContent } from '../../shared/workspace-sheet'
-import { openSpreadsheet, saveWorkbook } from './workspace-sheet-service'
+import { openSpreadsheet, saveSpreadsheetFile, saveWorkbook } from './workspace-sheet-service'
 
 vi.mock('./write-document-index', () => ({ invalidateWriteDocumentIndex: vi.fn() }))
 
@@ -61,5 +61,87 @@ describe('built-in spreadsheets', () => {
     expect(await readFile(absolutePath)).toEqual(bytes)
     await writeFile(absolutePath, Buffer.concat([bytes, Buffer.from('changed')]))
     expect(await openSpreadsheet(target, reader)).toMatchObject({ kind: 'error' })
+  })
+
+  it('opens and writes back workspace .xlsx and .csv files with conflict checks', async () => {
+    const xlsxTarget = { workspaceRoot: root, path: '报表.xlsx' }
+    await writeFile(join(root, xlsxTarget.path), await makeWorkbook())
+    const openedXlsx = await openSpreadsheet(xlsxTarget, vi.fn())
+    expect(openedXlsx.kind).toBe('xlsx')
+    if (openedXlsx.kind !== 'xlsx' || !openedXlsx.sha256) throw new Error('Expected editable xlsx')
+
+    const savedXlsx = await saveSpreadsheetFile({
+      workspaceRoot: root,
+      path: xlsxTarget.path,
+      expectedSha256: openedXlsx.sha256,
+      sheets: [
+        {
+          name: '监测点',
+          cells: [
+            { row: 0, column: 0, value: '站点' },
+            { row: 0, column: 1, value: 42 }
+          ]
+        }
+      ]
+    })
+    expect(savedXlsx.ok).toBe(true)
+    if (!savedXlsx.ok) throw new Error(savedXlsx.message)
+
+    const reopenedXlsx = await openSpreadsheet(xlsxTarget, vi.fn())
+    expect(reopenedXlsx).toMatchObject({
+      kind: 'xlsx',
+      sha256: savedXlsx.sha256,
+      preview: {
+        sheets: [{ name: '监测点', cells: [{ row: 0, column: 0, value: '站点' }, { row: 0, column: 1, value: 42 }] }]
+      }
+    })
+    const staleXlsx = await saveSpreadsheetFile({
+      workspaceRoot: root,
+      path: xlsxTarget.path,
+      expectedSha256: openedXlsx.sha256,
+      sheets: [{ name: '监测点', cells: [] }]
+    })
+    expect(staleXlsx).toMatchObject({ ok: false, conflict: true })
+
+    const csvTarget = { workspaceRoot: root, path: '台账.csv' }
+    await writeFile(join(root, csvTarget.path), '名称,数值,备注\n"A,1",12.5,正常\n', 'utf8')
+    const openedCsv = await openSpreadsheet(csvTarget, vi.fn())
+    expect(openedCsv).toMatchObject({
+      kind: 'csv',
+      preview: {
+        sheets: [
+          {
+            name: '台账',
+            cells: [
+              { row: 0, column: 0, value: '名称' },
+              { row: 0, column: 1, value: '数值' },
+              { row: 0, column: 2, value: '备注' },
+              { row: 1, column: 0, value: 'A,1' },
+              { row: 1, column: 1, value: 12.5 },
+              { row: 1, column: 2, value: '正常' }
+            ]
+          }
+        ]
+      }
+    })
+    if (openedCsv.kind !== 'csv' || !openedCsv.sha256) throw new Error('Expected editable csv')
+    const savedCsv = await saveSpreadsheetFile({
+      workspaceRoot: root,
+      path: csvTarget.path,
+      expectedSha256: openedCsv.sha256,
+      sheets: [
+        {
+          name: '台账',
+          cells: [
+            { row: 0, column: 0, value: '名称' },
+            { row: 0, column: 1, value: '数值' },
+            { row: 1, column: 0, value: 'B,2' },
+            { row: 1, column: 1, value: 99 }
+          ]
+        }
+      ]
+    })
+    expect(savedCsv.ok).toBe(true)
+    expect(await readFile(join(root, csvTarget.path), 'utf8')).toBe('名称,数值\n"B,2",99\n')
   })
 })

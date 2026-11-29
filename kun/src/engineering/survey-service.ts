@@ -17,6 +17,7 @@ import {
   DeformationComparisonRequestV1,
   DeformationComparisonV1,
   SurveyNetworkImportRequest,
+  SurveyNetworkRedeclareRequest,
   SurveyNetworkReimportRequest,
   SurveyNetworkV1,
   SurveyNetworkValidateRequest,
@@ -2949,6 +2950,93 @@ export class SurveyService {
     return this.importNetworkWithGuard({ projectId: req.projectId, expectedRevision: req.expectedRevision, idempotencyKey: req.idempotencyKey,
       name: source.sourceFile!.name, dataBase64: bytes.toString('base64'), networkType: req.networkType,
       knownPoints: [{ id: req.knownPointId, height: req.knownPointHeight }], referenceDeclaration: { verticalDatum: req.verticalDatum } }, assertCurrentSource)
+  }
+
+  /** Re-import an existing verified source with updated reference declarations, known points, or network type without re-uploading from disk. */
+  async redeclareNetwork(input: unknown): Promise<SurveyNetworkV1> {
+    const req = SurveyNetworkRedeclareRequest.parse(input)
+    const source = this.getNetwork(req.sourceNetworkId)
+    if (!source || source.projectId !== req.projectId) throw new Error('source network does not belong to the selected project')
+    if (source.revision !== req.sourceNetworkRevision || source.sourceFile?.sha256 !== req.sourceSha256) throw new Error('source network reference is stale')
+    if (this.getRawSourceIntegrity(source.id).status !== 'verified') throw new Error('source raw bytes are not verified for re-declaration')
+    const bytes = readFileSync(this.rawSourceOriginalPath(req.sourceSha256))
+    if (createHash('sha256').update(bytes).digest('hex') !== req.sourceSha256) throw new Error('preserved source bytes do not match the recorded source hash')
+
+    const nextNetworkType = req.networkType ?? source.networkType
+    const nextTransformType = req.transformType ?? source.transformType
+    const nextCoord = req.referenceDeclaration?.coordinateSystem?.trim()
+      || (surveyReferenceDeclared(source.coordinateSystem) ? source.coordinateSystem : undefined)
+    const nextVert = req.referenceDeclaration?.verticalDatum?.trim()
+      || (surveyReferenceDeclared(source.verticalDatum) ? source.verticalDatum : undefined)
+    const mergedRef = {
+      ...(nextCoord ? { coordinateSystem: nextCoord } : {}),
+      ...(nextVert ? { verticalDatum: nextVert } : {})
+    }
+    const fallbackKnownPoints: SurveyKnownPointInputV1[] = source.knownPoints
+      .filter(point => point.known && (point.x !== undefined || point.y !== undefined || point.height !== undefined || point.latitude !== undefined || point.longitude !== undefined))
+      .map(point => ({
+        id: point.id,
+        ...(point.x !== undefined ? { x: point.x } : {}),
+        ...(point.y !== undefined ? { y: point.y } : {}),
+        ...(point.height !== undefined ? { height: point.height } : {}),
+        ...(point.latitude !== undefined ? { latitude: point.latitude } : {}),
+        ...(point.longitude !== undefined ? { longitude: point.longitude } : {})
+      }))
+    const effectiveKnownPoints = req.knownPoints ?? fallbackKnownPoints
+
+    let tabularMapping: SurveyTabularMappingV1 | undefined
+    const existingTabular = source.sourceFile?.tabularMapping
+      ?? (typeof source.sourceFile?.preservedRawFields?.['tabular.mapping'] === 'string' && source.sourceFile.preservedRawFields['tabular.mapping'].trim()
+        ? SurveyTabularMappingV1.parse(JSON.parse(source.sourceFile.preservedRawFields['tabular.mapping']))
+        : undefined)
+    if (existingTabular) {
+      const parsedTabular = SurveyTabularMappingV1.parse(existingTabular)
+      const tabNetType = nextNetworkType === 'leveling' || nextNetworkType === 'plane-control' ? nextNetworkType : parsedTabular.networkType
+      tabularMapping = SurveyTabularMappingV1.parse({
+        ...parsedTabular,
+        revision: parsedTabular.revision + 1,
+        networkType: tabNetType,
+        ...(tabNetType === 'leveling' ? { observationType: 'height-difference' as const } : {}),
+        coordinateSystem: nextCoord ?? parsedTabular.coordinateSystem,
+        verticalDatum: nextVert ?? parsedTabular.verticalDatum,
+        ...(effectiveKnownPoints.length ? {
+          knownPoints: effectiveKnownPoints.map(point => ({
+            id: point.id,
+            ...(point.x !== undefined ? { x: point.x } : {}),
+            ...(point.y !== undefined ? { y: point.y } : {}),
+            ...(point.height !== undefined ? { height: point.height } : {})
+          }))
+        } : {})
+      })
+    }
+
+    const assertCurrentSource = () => {
+      const current = this.getNetwork(source.id)
+      if (current?.revision !== req.sourceNetworkRevision || current.sourceFile?.sha256 !== req.sourceSha256 || this.getRawSourceIntegrity(source.id).status !== 'verified') {
+        throw new Error('source changed during re-declaration; refresh and try again')
+      }
+    }
+
+    const reimported = await this.importNetworkWithGuard({
+      projectId: req.projectId,
+      expectedRevision: req.expectedRevision,
+      idempotencyKey: req.idempotencyKey,
+      name: source.sourceFile!.name,
+      dataBase64: bytes.toString('base64'),
+      networkType: tabularMapping ? tabularMapping.networkType : nextNetworkType,
+      ...(nextTransformType ? { transformType: nextTransformType } : {}),
+      ...(!tabularMapping && effectiveKnownPoints.length ? { knownPoints: effectiveKnownPoints } : {}),
+      ...(tabularMapping ? { tabularMapping } : {}),
+      ...(Object.keys(mergedRef).length ? { referenceDeclaration: mergedRef } : {})
+    }, assertCurrentSource)
+
+    if (this.getSourceEligibility(reimported.id).eligible) {
+      return this.validateNetwork(reimported.id, {
+        expectedRevision: reimported.revision,
+        idempotencyKey: `${req.idempotencyKey}:auto-validate`.slice(0, 200)
+      })
+    }
+    return reimported
   }
 
   async importNetwork(input: unknown): Promise<SurveyNetworkV1> {

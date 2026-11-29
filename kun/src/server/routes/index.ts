@@ -13,6 +13,7 @@ import { registerSurveyStandardBasisRoutes } from './survey-standard-basis.js'
 import { registerSurveyQualityScoringWorkspaceRoutes } from './survey-quality-scoring-workspace.js'
 import { Router } from '../router.js'
 import { jsonResponse } from '../response.js'
+import { readJsonBody } from '../read-json-body.js'
 import { registerSurveyMonitoringRoutes } from './survey-monitoring.js'
 import { getStatisticalDiagnostics } from './survey-statistics.js'
 import * as freeLevelingRoutes from './survey-free-leveling.js'
@@ -239,7 +240,9 @@ export function buildRouter(runtime: ServerRuntime): Router {
   router.add('POST', '/v1/engineering/projects', async (request) => authorize(request, runtime) ? engineeringRoutes.createProject(runtime.engineeringService, request) : ERRORS.unauthorized())
   router.add('GET', '/v1/engineering/projects/:id/overview', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.getProjectOverview(runtime.engineeringService, ctx.params.id) : ERRORS.unauthorized())
   router.add('PATCH', '/v1/engineering/projects/:id', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.updateProject(runtime.engineeringService, ctx.params.id, request) : ERRORS.unauthorized())
+  router.add('DELETE', '/v1/engineering/projects/:id', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.deleteProject(runtime.engineeringService, ctx.params.id, request) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/datasets/import', async (request) => authorize(request, runtime) ? engineeringRoutes.importDataset(runtime.engineeringService, request) : ERRORS.unauthorized())
+  router.add('POST', '/v1/engineering/datasets/:id/remap', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.remapDataset(runtime.engineeringService, request, ctx.params.id) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/datasets/:id/validate', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.validateDataset(runtime.engineeringService, request, ctx.params.id) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/datasets/:id/findings/:findingId/accept', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.acceptWarningFinding(runtime.engineeringService, request, ctx.params.id, ctx.params.findingId) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/analyses', async (request) => authorize(request, runtime) ? engineeringRoutes.createAnalysis(runtime.engineeringService, request) : ERRORS.unauthorized())
@@ -270,6 +273,7 @@ export function buildRouter(runtime: ServerRuntime): Router {
   router.add('POST', '/v1/engineering/survey/networks/import', async (request) => authorize(request, runtime) ? engineeringRoutes.importSurveyNetwork(runtime.surveyService, request) : ERRORS.unauthorized())
   router.add('GET', '/v1/engineering/survey/networks', async (request) => authorize(request, runtime) ? engineeringRoutes.listSurveyNetworks(runtime.surveyService, new URL(request.url).searchParams.get('projectId') ?? undefined) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/survey/networks/:id/validate', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.validateSurveyNetwork(runtime.surveyService, request, ctx.params.id) : ERRORS.unauthorized())
+  router.add('POST', '/v1/engineering/survey/networks/:id/redeclare', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.redeclareSurveyNetwork(runtime.surveyService, request, ctx.params.id) : ERRORS.unauthorized())
   router.add('GET', '/v1/engineering/survey/networks/:id/corrections/replay', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.replaySurveyDerivedCorrections(runtime.surveyService, ctx.params.id, new URL(request.url).searchParams.get('head') ?? undefined) : ERRORS.unauthorized())
   router.add('GET', '/v1/engineering/survey/networks/:id/corrections', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.getSurveyDerivedCorrections(runtime.surveyService, ctx.params.id) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/adjustments', async (request) => authorize(request, runtime) ? engineeringRoutes.createAdjustment(runtime.surveyService, request) : ERRORS.unauthorized())
@@ -610,6 +614,49 @@ export function buildRouter(runtime: ServerRuntime): Router {
       gate: runtime.approvalGate,
       events: runtime.events,
       continueDetachedApproval: approval => runtime.taskControlService?.continueDetachedApproval(approval) ?? Promise.resolve()
+    })
+  })
+  router.add('GET', '/v1/threads/:id/session-approvals', (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    return jsonResponse({
+      threadId: ctx.params.id,
+      allowAll: runtime.approvalGate.isSessionAllowAll?.(ctx.params.id) ?? false
+    })
+  })
+  router.add('POST', '/v1/threads/:id/session-approvals', async (request, ctx) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const body = await readJsonBody(request)
+    if (!body.ok) return body.response
+    const raw = body.value && typeof body.value === 'object' ? body.value as Record<string, unknown> : {}
+    if (typeof raw.allowAll !== 'boolean') {
+      return ERRORS.validation('allowAll boolean is required')
+    }
+    const detachedIds = new Set(
+      runtime.approvalGate.pending()
+        .filter((item) => runtime.approvalGate.hasLiveResolver?.(item.id) === false)
+        .map((item) => item.id)
+    )
+    const resolved = runtime.approvalGate.setSessionAllowAll?.(ctx.params.id, raw.allowAll) ?? []
+    for (const approval of resolved) {
+      await runtime.events.record({
+        kind: 'approval_resolved',
+        threadId: approval.threadId,
+        turnId: approval.turnId,
+        itemId: undefined,
+        approvalId: approval.id,
+        requestHash: approval.requestHash,
+        toolName: approval.toolName,
+        status: 'allowed',
+        summary: approval.summary
+      })
+      if (detachedIds.has(approval.id)) {
+        await runtime.taskControlService?.continueDetachedApproval(approval)
+      }
+    }
+    return jsonResponse({
+      threadId: ctx.params.id,
+      allowAll: runtime.approvalGate.isSessionAllowAll?.(ctx.params.id) ?? raw.allowAll,
+      resolvedApprovalIds: resolved.map((approval) => approval.id)
     })
   })
   router.add('POST', '/v1/user-inputs/:id', async (request, ctx) => {

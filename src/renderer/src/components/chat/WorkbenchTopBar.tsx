@@ -7,6 +7,7 @@ import {
   Code2,
   ClipboardList,
   FileEdit,
+  FileText,
   FolderOpen,
   Globe2,
   MessageCircleMore,
@@ -22,6 +23,7 @@ type Props = {
   rightPanelMode: RightPanelMode
   onToggleRightPanelMode: (mode: Exclude<RightPanelMode, null>) => void
   planPanelEnabled?: boolean
+  deliverableCount?: number
   sideChatCount?: number
   sideChatRunningCount?: number
   sideChatOpen?: boolean
@@ -35,6 +37,7 @@ export function WorkbenchTopBar({
   rightPanelMode,
   onToggleRightPanelMode,
   planPanelEnabled = false,
+  deliverableCount = 0,
   sideChatCount = 0,
   sideChatRunningCount = 0,
   sideChatOpen = false,
@@ -49,8 +52,9 @@ export function WorkbenchTopBar({
   const [editorMenuOpen, setEditorMenuOpen] = useState(false)
   const [failedIconIds, setFailedIconIds] = useState<Set<string>>(() => new Set())
   const editorMenuRef = useRef<HTMLDivElement>(null)
-  const items = [
+  const items: Array<{ mode: Exclude<RightPanelMode, null>; label: string; icon: typeof FileEdit; badgeCount?: number }> = [
     ...(planPanelEnabled ? [{ mode: 'plan' as const, label: t('rightPanelPlan'), icon: ClipboardList }] : []),
+    { mode: 'file' as const, label: t('rightPanelFiles'), icon: FileText, badgeCount: deliverableCount },
     { mode: 'changes' as const, label: t('rightPanelChanges'), icon: FileEdit },
     { mode: 'browser' as const, label: t('rightPanelBrowser'), icon: Globe2 }
   ]
@@ -228,7 +232,7 @@ export function WorkbenchTopBar({
             key={item.mode}
             type="button"
             onClick={() => onToggleRightPanelMode(item.mode)}
-            className={`rounded-full border px-2.5 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] transition dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] ${
+            className={`relative rounded-full border px-2.5 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] transition dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] ${
               active
                 ? 'border-ds-border-strong bg-white/70 text-ds-ink dark:bg-white/10'
                 : 'border-transparent bg-white/38 text-ds-faint opacity-90 hover:border-ds-border-muted hover:bg-white/55 hover:text-ds-ink hover:opacity-100 dark:bg-white/4 dark:hover:bg-white/8'
@@ -238,6 +242,11 @@ export function WorkbenchTopBar({
             title={item.label}
           >
             <Icon className="h-4 w-4" strokeWidth={1.75} />
+            {item.badgeCount && item.badgeCount > 0 ? (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-white">
+                {Math.min(item.badgeCount, 9)}
+              </span>
+            ) : null}
           </button>
         )
       })}

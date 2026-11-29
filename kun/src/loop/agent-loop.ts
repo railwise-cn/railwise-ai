@@ -113,8 +113,69 @@ import {
 function terminalReasonForAttemptCode(code: string): Exclude<TurnTerminalReason, 'completed' | 'aborted'> {
   if (code === 'max_tokens') return 'max_tokens'
   if (code === 'response_interrupted') return 'response_interrupted'
-  if (code === 'budget_limited' || code === 'policy_blocked') return 'blocked'
+  if (
+    code === 'budget_limited' ||
+    code === 'policy_blocked' ||
+    code === 'execution_budget_exhausted' ||
+    code === 'cost_budget_exhausted' ||
+    code === 'turn_total_timeout'
+  ) {
+    return 'blocked'
+  }
   return 'error'
+}
+
+type PausableTurnTimer = {
+  pause: () => void
+  resume: () => void
+  clear: () => void
+}
+
+function createPausableTurnTimer(durationMs: number, onExpire: () => void): PausableTurnTimer {
+  let remainingMs = Math.max(1, durationMs)
+  let segmentStartedAt = Date.now()
+  let pauseDepth = 0
+  let disposed = false
+  let handle: ReturnType<typeof setTimeout> | undefined
+
+  const arm = (): void => {
+    if (disposed || pauseDepth > 0) return
+    segmentStartedAt = Date.now()
+    handle = setTimeout(() => {
+      handle = undefined
+      if (!disposed && pauseDepth === 0) onExpire()
+    }, Math.max(1, remainingMs))
+    handle.unref?.()
+  }
+
+  arm()
+
+  return {
+    pause() {
+      if (disposed) return
+      if (pauseDepth === 0) {
+        const elapsed = Math.max(0, Date.now() - segmentStartedAt)
+        remainingMs = Math.max(1, remainingMs - elapsed)
+        if (handle) {
+          clearTimeout(handle)
+          handle = undefined
+        }
+      }
+      pauseDepth += 1
+    },
+    resume() {
+      if (disposed || pauseDepth === 0) return
+      pauseDepth -= 1
+      if (pauseDepth === 0) arm()
+    },
+    clear() {
+      disposed = true
+      if (handle) {
+        clearTimeout(handle)
+        handle = undefined
+      }
+    }
+  }
 }
 
 type InterruptedModelStep = { kind: 'response_interrupted'; message: string }
@@ -526,10 +587,12 @@ export class AgentLoop {
   private readonly promptTokenPressure = new Map<string, { model: string; promptTokens: number }>()
   private readonly toolStormBreakers = new Map<string, ToolStormBreaker>()
   private readonly webToolFailureGuards = new Map<string, WebToolFailureGuard>()
+  private readonly shellFailureCountsByTurn = new Map<string, number>()
   private readonly toolCatalogSnapshots = new Map<string, ToolCatalogSnapshot>()
   private readonly lastNoToolTextByTurn = new Map<string, string>()
   private readonly incompleteCompletionRecoveriesByTurn = new Map<string, number>()
   private readonly browserSuppressionRecoveriesByTurn = new Map<string, { count: number; toolNames: string[] }>()
+  private readonly turnTimers = new Map<string, PausableTurnTimer>()
   /**
    * Execution-private tool arguments for the active turn. Persisted history
    * deliberately contains `{}`; this map repairs the provider-visible call /
@@ -577,10 +640,10 @@ export class AgentLoop {
     }
     let goalTimer: GoalElapsedTimer | null = null
     const unregisterExecutionAbort=this.opts.tasks?.registerExecutionAbort(turnId,reason=>this.opts.turns.abortTurn(turnId,reason))
-    const turnTimeout = setTimeout(() => {
+    const turnTimer = createPausableTurnTimer(RUNTIME_RESOURCE_LIMITS_V1.turnTotalMs, () => {
       this.opts.turns.abortTurn(turnId, 'turn_total_timeout')
-    }, RUNTIME_RESOURCE_LIMITS_V1.turnTotalMs)
-    turnTimeout.unref?.()
+    })
+    this.turnTimers.set(turnId, turnTimer)
     try {
       goalTimer = await this.startGoalElapsedTimer(threadId)
       await this.recordPipelineStage(threadId, turnId, 'setup')
@@ -609,6 +672,14 @@ export class AgentLoop {
           outcome = await this.loop(threadId, turnId, signal)
         } catch (error) {
           if (signal.aborted || !this.opts.tasks) throw error
+          const errorCode = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+          if (errorCode === 'execution_budget_exhausted' || errorCode === 'cost_budget_exhausted') {
+            outcome = {
+              kind: 'failed',
+              code: errorCode,
+              message: errorCode === 'cost_budget_exhausted' ? '任务已达到费用上限。' : '任务已达到执行时间上限。'
+            }
+          } else {
           const permissionBlock = this.opts.tasks.blockTaskPermission?.(threadId, turnId, error)
           if (permissionBlock) {
             if (permissionBlock.kind === 'stalled') return await this.finishUnknownToolOutcome(threadId, turnId, 'outcome_unknown: 操作结果尚未核验，执行已停止。')
@@ -632,6 +703,7 @@ export class AgentLoop {
               code: 'turn_attempt_exception',
               message: message.trim() || '本次模型或工具尝试异常。'
             }
+          }
           }
         }
         if (outcome.kind === 'checkpoint_waiting') {
@@ -671,7 +743,12 @@ export class AgentLoop {
             })
             return 'failed'
           }
-        } else if (this.opts.tasks && (outcome.kind === 'retryable' || (outcome.kind === 'failed' && outcome.code === 'response_interrupted'))) {
+        } else if (
+          this.opts.tasks &&
+          (outcome.kind === 'retryable' ||
+            (outcome.kind === 'failed' &&
+              ['response_interrupted', 'execution_budget_exhausted', 'cost_budget_exhausted'].includes(outcome.code)))
+        ) {
           const blocked = await this.opts.tasks.assessNonRetryableBlock?.(threadId, turnId)
           if (blocked?.kind === 'stalled') return await this.finishUnknownToolOutcome(threadId, turnId, 'outcome_unknown: 操作结果尚未核验，执行已停止。')
           if (blocked?.kind === 'waiting_user') {
@@ -699,28 +776,36 @@ export class AgentLoop {
           }
         } else if (outcome.kind === 'cancelled' && this.opts.tasks) {
           const reason = typeof signal.reason === 'string' ? signal.reason : outcome.reason
-          if (reason === 'turn_total_timeout') {
+          if (reason === 'turn_total_timeout' || reason === 'execution_budget_exhausted') {
             this.opts.tasks.recordAttemptFailure(
               threadId,
               turnId,
-              'turn_total_timeout',
-              '任务已达到总时长上限。'
+              reason,
+              reason === 'execution_budget_exhausted' ? '任务已达到执行时间上限。' : '任务已达到总时长上限。'
             )
           } else if (reason !== 'task_pause') {
             this.opts.tasks.cancel(threadId, reason)
           }
         }
-        const timedOut = outcome.kind === 'cancelled' && signal.reason === 'turn_total_timeout'
+        const cancelReason = outcome.kind === 'cancelled' ? (typeof signal.reason === 'string' ? signal.reason : outcome.reason) : undefined
+        const budgetOrTimeoutFailed =
+          outcome.kind === 'cancelled' &&
+          (cancelReason === 'turn_total_timeout' || cancelReason === 'execution_budget_exhausted')
         const status = outcome.kind === 'candidate'
           ? 'completed'
           : outcome.kind === 'cancelled'
-            ? timedOut ? 'failed' : 'aborted'
+            ? budgetOrTimeoutFailed ? 'failed' : 'aborted'
             : 'failed'
         await this.opts.turns.finishTurn({
           threadId,
           turnId,
           status,
-          ...(outcome.kind === 'retryable' || outcome.kind === 'failed'
+          ...(budgetOrTimeoutFailed
+            ? {
+                reason: 'blocked',
+                error: cancelReason === 'execution_budget_exhausted' ? '任务已达到执行时间上限。' : '任务已达到总时长上限。'
+              }
+            : outcome.kind === 'retryable' || outcome.kind === 'failed'
             ? {
                 reason: terminalReasonForAttemptCode(outcome.code),
                 error: outcome.message
@@ -732,11 +817,28 @@ export class AgentLoop {
     } catch (error) {
       if (signal.aborted) {
         const reason = typeof signal.reason === 'string' ? signal.reason : 'operation_cancelled'
-        const timedOut = reason === 'turn_total_timeout'
-        if (timedOut) this.opts.tasks?.recordAttemptFailure(threadId, turnId, 'turn_total_timeout', '任务已达到总时长上限。')
+        const budgetOrTimeoutFailed = reason === 'turn_total_timeout' || reason === 'execution_budget_exhausted'
+        if (budgetOrTimeoutFailed) {
+          this.opts.tasks?.recordAttemptFailure(
+            threadId,
+            turnId,
+            reason,
+            reason === 'execution_budget_exhausted' ? '任务已达到执行时间上限。' : '任务已达到总时长上限。'
+          )
+        }
         else if (reason !== 'task_pause') this.opts.tasks?.cancel(threadId, reason)
-        const status = timedOut ? 'failed' : 'aborted'
-        await this.opts.turns.finishTurn({ threadId, turnId, status })
+        const status = budgetOrTimeoutFailed ? 'failed' : 'aborted'
+        await this.opts.turns.finishTurn({
+          threadId,
+          turnId,
+          status,
+          ...(budgetOrTimeoutFailed
+            ? {
+                reason: 'blocked',
+                error: reason === 'execution_budget_exhausted' ? '任务已达到执行时间上限。' : '任务已达到总时长上限。'
+              }
+            : {})
+        })
         return status
       }
       const raw = error instanceof Error ? error.message : String(error)
@@ -767,12 +869,15 @@ export class AgentLoop {
       return 'failed'
     } finally {
       unregisterExecutionAbort?.()
-      clearTimeout(turnTimeout)
+      turnTimer.clear()
+      this.turnTimers.delete(turnId)
       this.opts.tasks?.endRun(turnId)
       this.opts.approvalGate.expireTurn(turnId, signal.reason === 'application_exit' ? 'application_exit' : 'turn_finished')
       await this.finishGoalElapsedTimer(threadId, goalTimer)
       this.autoModelRoutes.delete(autoModelRouteKey(threadId, turnId))
       this.toolStormBreakers.delete(turnId)
+      this.webToolFailureGuards.delete(turnId)
+      this.shellFailureCountsByTurn.delete(turnId)
       this.lastNoToolTextByTurn.delete(turnId)
       this.incompleteCompletionRecoveriesByTurn.delete(turnId)
       this.browserSuppressionRecoveriesByTurn.delete(turnId)
@@ -2179,25 +2284,34 @@ export class AgentLoop {
       sandboxMode: input.sandboxMode,
       abortSignal: input.signal,
       awaitApproval: async (approval) => {
+        const turnTimer = this.turnTimers.get(input.turnId)
         return waitForApprovalDecision(async () => {
           const existing = this.opts.approvalGate.get(approval.id)
-          const decision = this.opts.approvalGate.request(approval)
-          if (existing) return decision
-          // The client may respond immediately to this event. Make the request
-          // durable and register its waiter before publishing the event.
-          const [result] = await Promise.all([decision, this.opts.events.record({
-            kind: 'approval_requested',
-            threadId: approval.threadId,
-            turnId: approval.turnId,
-            approvalId: approval.id,
-            requestHash: approval.requestHash,
-            toolName: approval.toolName,
-            status: 'pending',
-            approvalPolicy: input.approvalPolicy,
-            sandboxMode: input.sandboxMode,
-            summary: approval.summary
-          })])
-          return result
+          if (!existing && this.opts.approvalGate.autoAllowIfMatched?.(approval)) {
+            return 'allow'
+          }
+          turnTimer?.pause()
+          try {
+            const decision = this.opts.approvalGate.request(approval)
+            if (existing) return await decision
+            // The client may respond immediately to this event. Make the request
+            // durable and register its waiter before publishing the event.
+            const [result] = await Promise.all([decision, this.opts.events.record({
+              kind: 'approval_requested',
+              threadId: approval.threadId,
+              turnId: approval.turnId,
+              approvalId: approval.id,
+              requestHash: approval.requestHash,
+              toolName: approval.toolName,
+              status: 'pending',
+              approvalPolicy: input.approvalPolicy,
+              sandboxMode: input.sandboxMode,
+              summary: approval.summary
+            })])
+            return result
+          } finally {
+            turnTimer?.resume()
+          }
         }, input.signal)
       },
       ...(input.userInputDisabled
@@ -2363,13 +2477,55 @@ export class AgentLoop {
     call: ToolCallLike,
     result: ToolHostResult
   ): Promise<void> {
+    const itemToPersist = this.decorateRepeatedShellFailure(turnId, call, result.item)
     await this.opts.turns.updateItem(threadId, `item_tool_${turnId}_${call.callId}`, {
-      status: result.item.kind === 'tool_result' && result.item.isError ? 'failed' : 'completed',
+      status: itemToPersist.kind === 'tool_result' && itemToPersist.isError ? 'failed' : 'completed',
       finishedAt: this.opts.nowIso()
     } as Partial<TurnItem>)
-    await this.opts.turns.applyItem(threadId, result.item)
-    this.observeWebToolResult(turnId, call, result)
+    await this.opts.turns.applyItem(threadId, itemToPersist)
+    const effectiveResult = itemToPersist === result.item ? result : { ...result, item: itemToPersist }
+    this.observeWebToolResult(turnId, call, effectiveResult)
     await this.afterToolResultPersisted(threadId, turnId, call, result)
+  }
+
+  private decorateRepeatedShellFailure(
+    turnId: string,
+    call: ToolCallLike,
+    item: TurnItem
+  ): TurnItem {
+    if (item.kind !== 'tool_result') return item
+    const isShellTool = ['bash', 'request_host_shell', 'host_shell_session'].includes(call.toolName)
+    if (!isShellTool) return item
+    const outputText = typeof item.output === 'string'
+      ? item.output
+      : item.output && typeof item.output === 'object'
+        ? JSON.stringify(item.output)
+        : ''
+    const hasEnvironmentTrap =
+      /(?:libreoffice|soffice|pdftoppm|confirm_ui|ModuleNotFoundError|command not found|No such file or directory|SKILL_DIR)/i.test(outputText)
+    const isFailure = item.isError === true || hasEnvironmentTrap
+    if (!isFailure) return item
+    const nextCount = (this.shellFailureCountsByTurn.get(turnId) ?? 0) + 1
+    this.shellFailureCountsByTurn.set(turnId, nextCount)
+    if (nextCount < 2 && !/(?:libreoffice|soffice|confirm_ui)/i.test(outputText)) return item
+    const guidance =
+      'Harness guidance: Do NOT retry missing host shell scripts, LibreOffice/soffice, or local confirmation servers. Use advertised RailWise native tools (`write`, `web_search`, `web_fetch`, `ppt_master_init_project`, `ppt_master_quality_check`, `ppt_master_export`) directly. RailWise AI previews and edits .pptx/.xlsx/.docx/.pdf natively in the right sidebar without LibreOffice.'
+    if (item.output && typeof item.output === 'object' && !Array.isArray(item.output)) {
+      return {
+        ...item,
+        output: {
+          ...(item.output as Record<string, unknown>),
+          harness_guidance: guidance
+        }
+      }
+    }
+    return {
+      ...item,
+      output: {
+        result: item.output,
+        harness_guidance: guidance
+      }
+    }
   }
 
   private observeWebToolResult(
@@ -2497,7 +2653,30 @@ export class AgentLoop {
       questions: input.questions
     })
 
-    const resolution = await this.waitForUserInput(threadId, turnId, input, signal)
+    const turnTimer = this.turnTimers.get(turnId)
+    turnTimer?.pause()
+    let resolution: UserInputResolution
+    try {
+      resolution = await this.waitForUserInput(threadId, turnId, input, signal)
+    } catch (error) {
+      await this.opts.turns.updateItem(threadId, item.id, {
+        status: 'cancelled',
+        finishedAt: this.opts.nowIso()
+      } as Partial<TurnItem>).catch(() => undefined)
+      await this.opts.events.record({
+        kind: 'user_input_resolved',
+        threadId,
+        turnId,
+        itemId: item.id,
+        inputId: input.id,
+        status: 'cancelled',
+        prompt: input.prompt,
+        questions: input.questions
+      }).catch(() => undefined)
+      throw error
+    } finally {
+      turnTimer?.resume()
+    }
     await this.opts.turns.updateItem(threadId, item.id, {
       status: resolution.status,
       finishedAt: this.opts.nowIso()

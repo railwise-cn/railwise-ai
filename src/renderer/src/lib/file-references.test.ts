@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createFileReferenceHref,
   findFileReferences,
+  findInlineOrLinkFileReference,
   parseFileReferenceHref
 } from './file-references'
 
@@ -48,5 +49,14 @@ describe('workspace file references', () => {
     }
 
     expect(parseFileReferenceHref(createFileReferenceHref(target))).toEqual(target)
+  })
+
+  it('recognizes root-level inline deliverable filenames and rejects URLs or code expressions', () => {
+    expect(findInlineOrLinkFileReference('宁波智威介绍.pptx')).toEqual({ path: '宁波智威介绍.pptx' })
+    expect(findInlineOrLinkFileReference('月度台账.xlsx')).toEqual({ path: '月度台账.xlsx' })
+    expect(findInlineOrLinkFileReference('监测数据.csv')).toEqual({ path: '监测数据.csv' })
+    expect(findInlineOrLinkFileReference('工作簿.rwsheet')).toEqual({ path: '工作簿.rwsheet' })
+    expect(findInlineOrLinkFileReference('https://example.com/deck.pptx')).toBeNull()
+    expect(findInlineOrLinkFileReference('console.log("hi")')).toBeNull()
   })
 })

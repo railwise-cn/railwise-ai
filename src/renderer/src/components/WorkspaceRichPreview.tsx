@@ -28,15 +28,18 @@ export function WorkspaceRichPreview({ result, onRequestAccuratePdf }: {
   }
   if (result.kind === 'markdown') return <MarkdownPreview source={result.source} />
   if (result.kind === 'office') {
+    const isDocx = result.format === 'docx'
     return (
-      <div className="h-full overflow-auto px-6 py-5">
-        <div className="mb-3 flex flex-wrap gap-2 text-[11px] text-ds-muted">
-          <span className="rounded border border-ds-border-muted px-2 py-0.5 uppercase">{result.format}</span>
-          {result.pageCount ? <span>{result.pageCount} 页</span> : null}
-          {result.sheetNames?.length ? <span>{result.sheetNames.length} 个工作表</span> : null}
+      <div className={`h-full overflow-auto ${isDocx ? 'bg-ds-subtle/70 p-4 sm:p-6' : 'px-6 py-5'}`}>
+        <div className={isDocx ? 'mx-auto max-w-[760px] rounded-xl border border-ds-border bg-ds-card px-7 py-6 shadow-sm' : ''}>
+          <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-ds-border-muted pb-3 text-[11px] text-ds-muted">
+            <span className="rounded bg-accent/10 px-2 py-0.5 font-semibold uppercase text-accent">{result.format}</span>
+            {result.pageCount ? <span>{result.pageCount} 页</span> : null}
+            {result.sheetNames?.length ? <span>{result.sheetNames.length} 个工作表</span> : null}
+          </div>
+          {result.warnings.map((warning) => <div key={warning} className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{warning}</div>)}
+          <MarkdownBody source={result.markdown} />
         </div>
-        {result.warnings.map((warning) => <div key={warning} className="mb-2 rounded bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{warning}</div>)}
-        <MarkdownBody source={result.markdown} />
       </div>
     )
   }

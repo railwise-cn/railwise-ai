@@ -474,8 +474,10 @@ export function createNavigationActions(
       // through to the fallback selection below, or the global
       // workspaceRoot and the active thread would diverge.
       const activeThreadId = get().activeThreadId
+      const activeThread = activeThreadId ? get().threads.find((thread) => thread.id === activeThreadId) : null
+      const keepRouteOnWorkspaceSwitch = get().route === 'engineering' || activeThread?.domain === 'engineering' || Boolean(activeThread?.projectId)
       let movedActiveThread = false
-      if (activeThreadId && workspaceRoot) {
+      if (activeThreadId && workspaceRoot && !keepRouteOnWorkspaceSwitch) {
         const p = getProvider()
         if (typeof p.updateThreadWorkspace === 'function') {
           try {

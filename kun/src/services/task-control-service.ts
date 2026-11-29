@@ -23,7 +23,7 @@ import type { ApprovalRequest } from '../domain/approval.js'
 
 export type TaskControlAction = 'resume' | 'retry' | 'pause' | 'cancel' | 'extend_budget' | 'revalidate_artifacts' | 'prepare_public_query_recovery' | 'revoke_public_query_recovery'
 export type TaskResumeAttention = { id: string; revision: number; threadId: string }
-export type TaskControlRequest = { expectedRevision:number; idempotencyKey:string; model?:string; reason?:string; additionalExecutionMs?:number; confirmed?:boolean; publicQueryRecoveryReceiptId?:string; scopeConfirmation?:import('../contracts/browser-public-query-recovery.js').OneOffScopeConfirmation; consentReceiptId?:string; resumeAttention?: TaskResumeAttention }
+export type TaskControlRequest = { expectedRevision:number; idempotencyKey:string; model?:string; displayText?:string; reason?:string; additionalExecutionMs?:number; confirmed?:boolean; publicQueryRecoveryReceiptId?:string; scopeConfirmation?:import('../contracts/browser-public-query-recovery.js').OneOffScopeConfirmation; consentReceiptId?:string; resumeAttention?: TaskResumeAttention }
 export type TaskControlResult = { task:TaskRun; corrected?:boolean; completed?:boolean; reason?:string; turn?:StartTurnResponse; capability?:ExternalTaskCapability; attentionId?:string; receipt?:{userMessageItemId:string;resultMessageItemId:string} }
 
 /** One deterministic mutation path for chat commands and the task HTTP API. */
@@ -333,7 +333,7 @@ export class TaskControlService {
       const started=await turns.startTurn({threadId:current.threadId,...(externalTaskProvider?{externalTaskProvider}:{}),continuationTaskId:current.id,
         ...(data.resumeAttention ? { assertMayStart: () => this.assertResumeAttention(taskToStart, data.resumeAttention) } : {}), request:{
         prompt:action==='resume'?['Continue the persisted task from its last verified checkpoint.',`Goal: ${current.goal}`,checkpoint?.resumeSummary?`Checkpoint: ${checkpoint.resumeSummary}`:'',resumeQuestionPrompt,egoSiteResume,observedFeedResume,'Read persisted task inputs. Reuse completed artifacts and operation receipts. Do not repeat external side effects.'].filter(Boolean).join('\n'):[`Retry the failed persisted task and satisfy its original acceptance contract.\nGoal: ${current.goal}`,tasks.retryHistory(current.id) || (retryHistory ? `Read-only ancestor drafts (read_artifact with source_task_id/path): ${retryHistory}. These are not this Task's writer or source verification. Publish your own corrected file at the same relative filename, re-read source pages and verify it. Do not replay external side effects.` : '')].filter(Boolean).join('\n'),
-        displayText:action==='resume'?'继续未完成任务':'重试未完成任务',idempotencyKey:turnKey,model:data.model ?? current.model,providerId:current.providerId,reasoningEffort:current.reasoningEffort,mode:'agent',attachmentIds,
+        displayText:data.displayText?.trim() || (action==='resume'?'继续未完成任务':'重试未完成任务'),idempotencyKey:turnKey,model:data.model ?? current.model,providerId:current.providerId,reasoningEffort:current.reasoningEffort,mode:'agent',attachmentIds,
         ...(action === 'resume' ? { capabilityReferences: (oldTurn ?? previousTurn)?.capabilityReferences } : {})
       }})
       const next=repository.findByTurn(started.turnId)
@@ -419,6 +419,7 @@ export class TaskControlService {
     while(task){
       if(visited.has(task.id))throw Object.assign(new Error('任务重试历史存在循环，请先核对原始执行记录。'),{code:'outcome_unknown'})
       visited.add(task.id)
+      await this.deps.tasks.reconcileTaskHostShell?.(task.id)
       for(const receipt of repository.operations(task.id)) {
         if(!['tool','host_shell'].includes(receipt.kind))continue
         const resolution=repository.verifiedOperationResolution(receipt)
@@ -458,12 +459,14 @@ function trustedLocalHostOutput(task: TaskRun, receipt: OperationReceipt, provid
 /** Reading a spill object or updating local progress never writes an external platform. */
 function trustedLocalBookkeepingReceipt(task: TaskRun, receipt: OperationReceipt): boolean {
   const todo = trustedLocalHostOutput(task, receipt, 'todo', ['todo_list', 'todo_write'])
-  if (todo && receipt.status === 'succeeded' && !todo.isError && ThreadTodoListSchema.nullable().safeParse(todo.output.todos).success) return true
+  if (todo && ((receipt.status === 'succeeded' && !todo.isError && ThreadTodoListSchema.nullable().safeParse(todo.output.todos).success) ||
+    (receipt.status === 'failed' && todo.isError))) return true
   const context = trustedLocalHostOutput(task, receipt, 'document-delivery', ['read_task_context'])
-  return Boolean(context && receipt.status === 'succeeded' && !context.isError && context.output.untrusted === true &&
+  return Boolean(context && ((receipt.status === 'succeeded' && !context.isError && context.output.untrusted === true &&
     typeof context.output.bundleId === 'string' && typeof context.output.objectId === 'string' && typeof context.output.text === 'string' &&
     typeof context.output.sha256 === 'string' && /^[a-f0-9]{64}$/.test(context.output.sha256) &&
-    Number.isInteger(context.output.offset) && Number.isInteger(context.output.totalBytes))
+    Number.isInteger(context.output.offset) && Number.isInteger(context.output.totalBytes)) ||
+    (receipt.status === 'failed' && context.isError)))
 }
 
 /** Local persisted plans have their own idempotent server ledger, not a remote write. Same-name MCP tools never qualify. */

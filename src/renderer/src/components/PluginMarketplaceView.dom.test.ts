@@ -283,6 +283,7 @@ beforeEach(async () => {
       }]),
       listMcpServers: vi.fn(async () => []),
       listSkills: vi.fn(async () => ({ ok: true as const, generation: 1, skills: [], validationErrors: [] })),
+      refreshSkills: vi.fn(async () => ({ ok: true as const, generation: 2, skills: [], validationErrors: [] })),
       onSkillsChanged: vi.fn(() => () => undefined),
       pickPluginPackage: vi.fn(async () => ({ canceled: false, path: '/tmp/example.wwx' })),
       preparePluginImport: vi.fn(async (): Promise<PreparedPluginImportV1> => ({
@@ -734,7 +735,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     await act(async () => install.click())
     await settle()
     expect(installPrepared).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ preparedId: `prepared-${id}`,
-      reviewSha256: 'd'.repeat(64), expectedCurrentVersion: null, scope: 'workspace', workspaceRoot: '/tmp/workwise-marketplace-qa',
+      reviewSha256: 'd'.repeat(64), expectedCurrentVersion: null, scope: 'user',
       permissions: item.permissions.map(permission => ({ permissionId: permission.id, decision: permission.id === 'filesystem.read' ? 'granted' : 'denied' })) }))
     expect(window.workwise.cancelPluginImport).toHaveBeenCalledWith(`prepared-${id}`)
     expect(container.textContent).toContain(`已安装 ${item.name}`)
@@ -902,7 +903,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     expect(installPrepared).toHaveBeenCalledWith(expect.objectContaining({
       preparedId: 'prepared-1',
       expectedCurrentVersion: null,
-      scope: 'workspace',
+      scope: 'user',
       permissions: []
     }))
   })
@@ -1002,5 +1003,49 @@ describe('PluginMarketplaceView unified catalog', () => {
     await act(async () => exactButton('Clear').click())
     await settle()
     expect(window.workwise.clearCatalogSourceCredential).toHaveBeenCalledWith(PRIVATE_SOURCE.id)
+  })
+
+  it('promotes a skill installed in another workspace to global user scope in one click', async () => {
+    const videoShotcraft = pinnedSkillPackage('video-shotcraft')
+    const installedInOtherWorkspace: InstalledPackageV1 = {
+      ...INSTALLED,
+      packageId: videoShotcraft.id,
+      version: videoShotcraft.version,
+      source: videoShotcraft.source,
+      sources: videoShotcraft.sources,
+      components: videoShotcraft.components.map((component) => ({ componentId: component.id, sourceId: component.sourceId })),
+      scope: 'workspace',
+      workspaceRoot: '/tmp/other-workspace'
+    }
+    vi.mocked(window.workwise.listCatalogPackages).mockResolvedValue({
+      packages: [{
+        key: `${SOURCE.id}:${videoShotcraft.id}`,
+        sourceId: SOURCE.id,
+        package: videoShotcraft,
+        reviewSha256: installedInOtherWorkspace.reviewSha256,
+        conflicted: false
+      }],
+      conflicts: []
+    })
+    vi.mocked(window.workwise.listInstalledPlugins).mockResolvedValue([installedInOtherWorkspace])
+    vi.mocked(window.workwise.updatePluginPermissions).mockResolvedValue({
+      ...installedInOtherWorkspace,
+      scope: 'user',
+      workspaceRoot: undefined
+    })
+
+    await act(async () => iconButton('Refresh').click())
+    await settle()
+
+    const promoteButton = exactButton('Use globally')
+    await act(async () => promoteButton.click())
+    await settle()
+
+    expect(window.workwise.updatePluginPermissions).toHaveBeenCalledWith(expect.objectContaining({
+      packageId: videoShotcraft.id,
+      expectedCurrentVersion: videoShotcraft.version,
+      scope: 'user'
+    }))
+    expect(window.workwise.refreshSkills).toHaveBeenCalled()
   })
 })

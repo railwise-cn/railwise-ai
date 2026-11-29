@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { getTaskState, refreshTaskState, resetTaskStateForTests, retainTaskState, updateTaskNavigation } from './task-live-store'
+import { getTaskState, refreshTaskState, registerNotificationFocusProvider, resetTaskStateForTests, retainTaskState, updateTaskNavigation } from './task-live-store'
 let event: (payload: { streamId: string; events: unknown[] }) => void
 let ended: (payload: { streamId: string }) => void
 let failed: (payload: { streamId: string; message?: string }) => void
@@ -15,7 +15,7 @@ beforeEach(() => {
     onSseEnd: vi.fn(cb => { ended=cb;return () => undefined }), onSseError: vi.fn(cb => { failed=cb;return () => undefined })
   } })
 })
-afterEach(() => { for (const release of releases.splice(0)) release(); resetTaskStateForTests(); Reflect.deleteProperty(window, 'workwise');vi.useRealTimers() })
+afterEach(() => { registerNotificationFocusProvider(null); for (const release of releases.splice(0)) release(); resetTaskStateForTests(); Reflect.deleteProperty(window, 'workwise');vi.useRealTimers() })
 it('shares one stream and ignores repeated event sequence numbers', async () => {
   releases.push(retainTaskState(), retainTaskState())
   await refreshTaskState(); await Promise.resolve()
@@ -55,13 +55,18 @@ it('preserves notifications for an ordinary HTML file that has no web-source req
     artifacts: [{ id: 'html', relativePath: 'calculator.html', sha256: 'local-hash', validation: 'valid' }] } }] })
   expect(window.workwise.notifyTask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'artifact', body: 'calculator.html' }))
 })
-it('applies resolved attention and leaves OS deduplication to the persistent ledger', async () => {
+it('applies resolved attention and suppresses OS popups while focused on the same conversation', async () => {
   releases.push(retainTaskState()); await refreshTaskState(); await Promise.resolve()
   const streamId = vi.mocked(window.workwise.startTaskSse).mock.calls[0][1]!
-  event({ streamId, events: [{ seq: 5, kind: 'attention_changed', payload: { id: 'a', taskId: 'root', status: 'pending', title: '缺少阈值', message: '请选择规范', createdAt: 'now' } }] })
+  registerNotificationFocusProvider(() => ({ threadId: 'thr_active', route: 'chat', focused: true }))
+  event({ streamId, events: [{ seq: 5, kind: 'attention_changed', payload: { id: 'a_focused', taskId: 'root', threadId: 'thr_active', status: 'pending', title: '确认命令', message: '运行 python3 build.py', createdAt: 'now' } }] })
   expect(getTaskState().attention).toHaveLength(1)
+  expect(window.workwise.notifyTask).not.toHaveBeenCalled()
+  registerNotificationFocusProvider(() => ({ threadId: 'thr_other', route: 'chat', focused: true }))
+  event({ streamId, events: [{ seq: 6, kind: 'attention_changed', payload: { id: 'a', taskId: 'root', threadId: 'thr_active', status: 'pending', title: '缺少阈值', message: '请选择规范', createdAt: 'now' } }] })
   expect(window.workwise.notifyTask).toHaveBeenCalledTimes(1)
-  event({ streamId, events: [{ seq: 6, kind: 'attention_changed', payload: { id: 'a', status: 'answered' } }] })
+  expect(vi.mocked(window.workwise.notifyTask).mock.calls[0][0]).toMatchObject({ title: '缺少阈值', body: '缺少阈值：请选择规范' })
+  event({ streamId, events: [{ seq: 7, kind: 'attention_changed', payload: { id: 'a', status: 'answered' } }, { seq: 8, kind: 'attention_changed', payload: { id: 'a_focused', status: 'answered' } }] })
   expect(getTaskState().attention).toEqual([])
 })
 

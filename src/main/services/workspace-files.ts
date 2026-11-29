@@ -10,12 +10,12 @@ import {
   unlink,
   writeFile
 } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { relocateDocumentSidecars } from './write-document-service'
 import { readWriteImageResource } from './write-image-resource'
 import { invalidateWriteDocumentIndex } from './write-document-index'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type {
   WorkspaceClipboardImageSavePayload,
   WorkspaceClipboardImageSaveResult,
@@ -35,7 +35,11 @@ import type {
   WorkspaceFileTarget,
   WorkspaceFileWritePayload,
   WorkspaceFileWriteResult,
-  WorkspaceImageReadResult
+  WorkspaceImageReadResult,
+  WorkspacePptxReadPayload,
+  WorkspacePptxReadResult,
+  WorkspacePptxSavePayload,
+  WorkspacePptxSaveResult
 } from '../../shared/workspace-file'
 import {
   canonicalPath,
@@ -50,11 +54,13 @@ import {
   resolveWorkspaceDirectory,
   validateEntryName
 } from './workspace-paths'
-import { recheckContainedParent } from './canonical-containment'
+import { recheckContainedParent, resolveContainedPath } from './canonical-containment'
 import { atomicWriteFile } from './durable-file'
+import { inspectOfficeArchive } from './office-archive-security'
 
 const MAX_FILE_PREVIEW_BYTES = 1_500_000
 const MAX_IMAGE_PREVIEW_BYTES = 12 * 1024 * 1024
+const MAX_PPTX_BYTES = 200 * 1024 * 1024
 const WORKSPACE_IMAGE_DIR = 'img'
 
 function requiredWorkspaceRoot(workspaceRoot?: string): string {
@@ -133,6 +139,93 @@ export async function readWorkspaceFile(payload: WorkspaceFileTarget): Promise<W
     return {
       ok: false,
       message: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+export async function readWorkspacePptx(
+  payload: WorkspacePptxReadPayload
+): Promise<WorkspacePptxReadResult> {
+  try {
+    const workspaceRoot = requiredWorkspaceRoot(payload.workspaceRoot)
+    const targetPath = await resolveContainedPath({
+      root: workspaceRoot,
+      target: payload.path,
+      mustExist: true,
+      expect: 'file',
+      rejectFinalLink: true
+    })
+    if (extname(targetPath).toLowerCase() !== '.pptx') {
+      return { ok: false, message: '仅支持打开 .pptx 演示文稿文件。' }
+    }
+    const info = await stat(targetPath)
+    if (info.size === 0 || info.size > MAX_PPTX_BYTES) {
+      return { ok: false, message: 'PPTX 文件为空或超出内置预览大小上限（200 MB）。' }
+    }
+    const bytes = await readFile(targetPath)
+    if (bytes.byteLength < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+      return { ok: false, message: 'PPTX 文件格式无效。' }
+    }
+    inspectOfficeArchive(bytes)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    return {
+      ok: true,
+      path: targetPath,
+      bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      sha256,
+      byteSize: bytes.byteLength
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+export async function saveWorkspacePptx(
+  payload: WorkspacePptxSavePayload
+): Promise<WorkspacePptxSaveResult> {
+  try {
+    const workspaceRoot = requiredWorkspaceRoot(payload.workspaceRoot)
+    const targetPath = await resolveContainedPath({
+      root: workspaceRoot,
+      target: payload.path,
+      mustExist: true,
+      expect: 'file',
+      rejectFinalLink: true
+    })
+    if (extname(targetPath).toLowerCase() !== '.pptx') {
+      return { ok: false, message: '仅支持保存 .pptx 演示文稿文件。' }
+    }
+    const buffer = Buffer.from(payload.bytes)
+    if (buffer.byteLength < 4 || buffer.byteLength > MAX_PPTX_BYTES || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
+      return { ok: false, message: '待保存的 PPTX 数据无效或超出大小上限。' }
+    }
+    inspectOfficeArchive(buffer)
+    await atomicWriteFile(targetPath, buffer, {
+      async beforeReplace() {
+        await recheckContainedParent(workspaceRoot, targetPath)
+        const existingBytes = await readFile(targetPath)
+        const currentSha = createHash('sha256').update(existingBytes).digest('hex')
+        if (currentSha !== payload.expectedSha256) {
+          throw new Error('PPTX 文件已在外部被修改，请刷新后再保存。')
+        }
+      }
+    })
+    invalidateWriteDocumentIndex(workspaceRoot)
+    const nextSha = createHash('sha256').update(buffer).digest('hex')
+    return {
+      ok: true,
+      path: targetPath,
+      sha256: nextSha,
+      byteSize: buffer.byteLength
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+      ...(error instanceof Error && error.message.includes('已在外部被修改') ? { conflict: true } : {})
     }
   }
 }

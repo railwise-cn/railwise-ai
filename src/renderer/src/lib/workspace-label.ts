@@ -39,6 +39,18 @@ function isDefaultWorkspacePath(path: string): boolean {
     || isLegacyDefaultWorkspacePath(normalized)
 }
 
+export function formatWorkspacePathForDisplay(path: string): string {
+  const trimmed = path?.trim() ?? ''
+  if (!trimmed) return ''
+  if (isDefaultWorkspacePath(trimmed)) {
+    const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language || 'zh')
+    return zh ? '默认工作区' : 'Default workspace'
+  }
+  return trimmed
+    .replace(/\/Users\/[^/\s]+/g, '~')
+    .replace(/[A-Za-z]:\\Users\\[^\\\s]+/g, '~')
+}
+
 export function workspaceLabelFromPath(path: string): string {
   const p = path?.trim() ?? ''
   if (!p) return i18n.t('common:workingDirectory')

@@ -19,6 +19,8 @@ import {
 describe('turn completion guard', () => {
   it('detects explicit Chinese and English file deliverables', () => {
     expect(promptRequiresFileDeliverable('形成一份针对宁波睿威的产品介绍文档')).toBe(true)
+    expect(promptRequiresFileDeliverable('帮我做个ppt，介绍一下宁波睿威工程技术有限公司，相关信息你自己去官网上找，20页左右')).toBe(true)
+    expect(requiredFileExtensionsForPrompt('帮我做个ppt，介绍一下宁波睿威工程技术有限公司，相关信息你自己去官网上找，20页左右')).toEqual(['ppt', 'pptx'])
     expect(promptRequiresFileDeliverable('Please create a DOCX report and save it.')).toBe(true)
     expect(promptRequiresFileDeliverable('解释一下这段代码')).toBe(false)
     expect(promptRequiresFileDeliverable('请只输出四个普通相对路径，不要使用 Markdown 链接。')).toBe(false)

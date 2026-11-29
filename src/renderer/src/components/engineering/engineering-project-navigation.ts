@@ -73,8 +73,64 @@ export function chooseEngineeringProjectId(
   return projects[0]?.id ?? ''
 }
 
-export function dispatchEngineeringProjectCreate(): void {
-  window.dispatchEvent(new CustomEvent('workwise:engineering-create-project'))
+export type EngineeringProjectTemplatePreset = {
+  id: 'di-bao' | 'operational' | 'leveling' | 'plane-control'
+  name: string
+  taskType: 'deformation' | 'leveling-network' | 'control-network' | 'traverse-network' | 'gnss' | 'resection'
+  monitoringType: string
+  unit: string
+  warningThreshold?: number
+  alarmThreshold?: number
+}
+
+export const ENGINEERING_PROJECT_TEMPLATES: ReadonlyArray<EngineeringProjectTemplatePreset> = [
+  {
+    id: 'di-bao',
+    name: '地铁保护区第三方监测',
+    taskType: 'deformation',
+    monitoringType: 'settlement',
+    unit: 'mm',
+    warningThreshold: 10,
+    alarmThreshold: 20
+  },
+  {
+    id: 'operational',
+    name: '运营期结构长期变形监测',
+    taskType: 'deformation',
+    monitoringType: 'settlement',
+    unit: 'mm',
+    warningThreshold: 5,
+    alarmThreshold: 10
+  },
+  {
+    id: 'leveling',
+    name: '水准高程控制网复测',
+    taskType: 'leveling-network',
+    monitoringType: 'settlement',
+    unit: 'm'
+  },
+  {
+    id: 'plane-control',
+    name: '平面导线控制网测量',
+    taskType: 'control-network',
+    monitoringType: 'displacement',
+    unit: 'm'
+  }
+]
+
+function isTemplatePreset(value: unknown): value is EngineeringProjectTemplatePreset {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    'taskType' in value &&
+    'unit' in value &&
+    typeof (value as EngineeringProjectTemplatePreset).taskType === 'string'
+  )
+}
+
+export function dispatchEngineeringProjectCreate(preset?: EngineeringProjectTemplatePreset | unknown): void {
+  const detail = isTemplatePreset(preset) ? preset : null
+  window.dispatchEvent(new CustomEvent('workwise:engineering-create-project', { detail }))
 }
 
 export function dispatchEngineeringAiOpen(): void {

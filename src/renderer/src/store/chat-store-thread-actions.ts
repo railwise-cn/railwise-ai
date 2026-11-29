@@ -6,6 +6,9 @@ import { applyTheme, applyUiFontScale } from '../lib/apply-theme'
 import { formatWorkspacePickerError } from '../lib/format-workspace-picker-error'
 import { formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { foregroundTaskArtifactPreview } from '../lib/use-task-artifact-preview'
+import { taskProgressReason } from '@shared/task-presentation'
+import { redactRuntimeText } from '../components/chat/conversation-visibility'
+import { refreshTaskState } from './task-live-store'
 import {
   deriveThreadTitleFromPrompt,
   getDefaultThreadTitle,
@@ -552,10 +555,46 @@ export function createThreadActions(
         }
       })
       if(result.kind==='chat_started'){coordinatedTurn=result.turn;return false}
+      if (result.kind === 'snapshot' || result.kind === 'task_started' || result.kind === 'task_updated' || result.kind === 'input_queued' || result.kind === 'capability_required') {
+        void refreshTaskState().catch(() => undefined)
+      }
       if (result.kind === 'task_started' && result.task && result.turn?.turnId) {
         foregroundTaskArtifactPreview(threadId, result.task.id)
+        if (result.turn.threadId === threadId) {
+          coordinatedTurn = result.turn
+          return false
+        }
       }
-      const localText=result.kind==='snapshot'?(result.task?`${result.task.goal}\n${i18n.t(`common:taskRunStatus_${result.task.status}`)}${result.task.waitingReason?`\n${result.task.waitingReason}`:''}`:i18n.t('common:taskCommandNoTask')):result.kind==='task_updated'?i18n.t(`common:taskRunStatus_${result.task.status}`):result.kind==='input_queued'?i18n.t('common:taskCommandQueued'):result.kind==='task_started'?i18n.t('common:taskCommandStarted'):('message' in result?result.message:i18n.t('common:taskCommandStarted'))
+      const formatSnapshotReplyText = (): string => {
+        if (result.kind !== 'snapshot') return ''
+        const snapTask = result.task
+        if (!snapTask) return i18n.t('common:taskCommandNoTask')
+        const isContinueDirective = /^(?:(?:请|先|现在|帮我|麻烦)\s*)?(?:继续|恢复|接着|重试|resume|continue|retry)/i.test(trimmedText)
+        if (isContinueDirective && snapTask.status === 'waiting_approval') {
+          return i18n.t('common:taskSnapshotWaitingApprovalHint')
+        }
+        if (isContinueDirective && snapTask.status === 'waiting_user') {
+          return i18n.t('common:taskSnapshotWaitingUserHint')
+        }
+        const rawReason = taskProgressReason(snapTask, i18n.t('common:taskApprovalReviewHint'))
+        const safeReason =
+          rawReason && !/\n|request_host_shell|SHA256|[a-f0-9]{48,}|(?:^|\s)\{/i.test(rawReason)
+            ? redactRuntimeText(rawReason)
+            : snapTask.status === 'waiting_approval'
+              ? i18n.t('common:taskApprovalReviewHint')
+              : undefined
+        return `${snapTask.goal}\n${i18n.t(`common:taskRunStatus_${snapTask.status}`)}${safeReason ? `\n${safeReason}` : ''}`
+      }
+      const localText =
+        result.kind === 'snapshot'
+          ? formatSnapshotReplyText()
+          : result.kind === 'task_updated'
+            ? i18n.t(`common:taskRunStatus_${result.task.status}`)
+            : result.kind === 'input_queued'
+              ? i18n.t('common:taskCommandQueued')
+              : result.kind === 'task_started'
+                ? i18n.t('common:taskCommandStarted')
+                : ('message' in result ? result.message : i18n.t('common:taskCommandStarted'))
       set(state=>{
         const userId=result.receipt?.userMessageItemId??`task-command-user-${crypto.randomUUID()}`
         const resultId=result.receipt?.resultMessageItemId??`task-command-result-${crypto.randomUUID()}`

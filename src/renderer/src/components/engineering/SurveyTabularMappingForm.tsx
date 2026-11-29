@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactElement } from 'react'
-import { FileSpreadsheet } from 'lucide-react'
+import { FileSpreadsheet, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { SurveyTabularMappingV1, SurveyTabularProbeV1 } from '@shared/survey-tabular'
 
@@ -13,6 +13,32 @@ const templateKey = 'railwise-survey-tabular-mapping/v2'
 const legacyTemplateKey = 'railwise-survey-tabular-mapping/v1'
 type MappingTemplate = { columns: string[]; mapping: Omit<SurveyTabularMapping, 'sourceSha256' | 'tableId' | 'confirmed' | 'mappingId' | 'revision'> }
 type MappingProfile = MappingTemplate & { id: string; label: string }
+
+const HEIGHT_DATUM_CHIPS = ['1985国家高程基准', '吴淞高程基准', '黄海高程系', '工程独立高程基准'] as const
+const COORDINATE_DATUM_CHIPS = ['CGCS2000', '工程独立坐标系', '轨道交通施工坐标系', '西安80'] as const
+
+function suggestColumnBindings(columns: string[]): Record<Field, number> {
+  const next: Record<Field, number> = { ...emptyFields }
+  const used = new Set<number>()
+  const rules: Array<[Field, RegExp]> = [
+    ['from', /(?:^from$|起点|后视|测站|station|backsight|start)/i],
+    ['to', /(?:^to$|终点|前视|目标|照准|target|foresight|end)/i],
+    ['value', /(?:^value$|高差|观测高差|观测值|实测值|平距|斜距|边长|方向值|height.?diff|distance|direction|delta)/i],
+    ['routeLength', /(?:测段长|路线长|距离|水准路线|route.?len|length)/i],
+    ['sigma', /(?:中误差|先验误差|标准差|sigma|std)/i],
+    ['stationCount', /(?:测站数|站数|station.?count)/i],
+    ['id', /(?:^id$|编号|观测号|序号|测段号)/i]
+  ]
+  for (const [field, pattern] of rules) {
+    const index = columns.findIndex((raw, idx) => !used.has(idx) && pattern.test(raw.trim()))
+    if (index >= 0) {
+      next[field] = index
+      used.add(index)
+    }
+  }
+  return next
+}
+
 function parseTemplate(mapping: unknown): MappingTemplate['mapping'] | undefined {
   if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) return undefined
   const parsed = SurveyTabularMappingV1.safeParse({ ...(mapping as Record<string, unknown>), sourceSha256: '0'.repeat(64), tableId: 'template', confirmed: true, mappingId: 'template', revision: 0 })
@@ -51,7 +77,8 @@ function parseKnownPoints(text: string, networkType: SurveyTabularMapping['netwo
 }
 
 export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm, onCancel, onDelimiterChange }: { fileName: string; probe: SurveyTabularProbe; disabled: boolean; onConfirm: (mapping: SurveyTabularMapping) => void; onCancel: () => void; onDelimiterChange?: (delimiter: ',' | '\t' | ';') => void }): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const isZh = i18n.language.startsWith('zh')
   const visibleTables = probe.tables.filter(item => item.visibility === 'visible' && item.importable)
   const hiddenTables = probe.tables.filter(item => item.visibility !== 'visible')
   const unsupportedTables = probe.tables.filter(item => item.visibility === 'visible' && !item.importable)
@@ -78,22 +105,47 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
   const [columns, setColumns] = useState<Record<Field, number>>(() => ({ ...emptyFields, ...Object.fromEntries(profileMapping?.bindings.map(binding => [binding.field, binding.columnIndex]) ?? []) }))
   const control = 'min-h-11 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent'
   const selectedTable = useMemo(() => visibleTables.find(item => item.id === tableId) ?? table, [visibleTables, table, tableId])
+  const previewPointIds = useMemo(() => {
+    if (!selectedTable) return []
+    const ids = new Set<string>()
+    for (const row of selectedTable.previewRows) {
+      for (const colIdx of [columns.from, columns.to]) {
+        if (colIdx >= 0) {
+          const val = (row[colIdx] ?? '').trim()
+          if (val) ids.add(val)
+        }
+      }
+    }
+    return [...ids].slice(0, 12)
+  }, [columns.from, columns.to, selectedTable])
   const applyProfile = (profile: MappingProfile | undefined): void => {
     setSelectedProfileId(profile?.id ?? '')
     const mapping = profile?.mapping
     if (!mapping) { setColumns(emptyFields); setProfileName(t('surveyTabularProfileNameDefault')); return }
     setNetworkType(mapping.networkType); setObservationType(mapping.observationType); setLinearUnit(mapping.linearUnit); setAngularUnit(mapping.angularUnit); setRouteLengthUnit(mapping.routeLengthUnit)
-    setCoordinateSystem(mapping.coordinateSystem); setVerticalDatum(mapping.verticalDatum); setProjection(mapping.projection ?? ''); setEllipsoid(mapping.ellipsoid ?? '')
+    setCoordinateSystem(mapping.coordinateSystem ?? ''); setVerticalDatum(mapping.verticalDatum); setProjection(mapping.projection ?? ''); setEllipsoid(mapping.ellipsoid ?? '')
     setKnownPoints(mapping.knownPoints.map(point => mapping.networkType === 'leveling' ? `${point.id}, ${point.height}` : [point.id, point.x, point.y, point.height].filter(value => value !== undefined).join(', ')).join('\n'))
     setUnknownPoints((mapping.unknownPoints ?? []).map(point => [point.id, point.x, point.y, point.height].filter(value => value !== undefined).join(', ')).join('\n'))
     setColumns({ ...emptyFields, ...Object.fromEntries(mapping.bindings.map(binding => [binding.field, binding.columnIndex])) }); setProfileName(profile.label)
   }
   const setField = (field: Field, value: string): void => setColumns(current => ({ ...current, [field]: Number(value) }))
+  const appendSamplePoint = (pointId: string): void => {
+    const sample = networkType === 'leveling' ? `${pointId}, 100.000` : `${pointId}, 1000.000, 2000.000`
+    setKnownPoints((prev) => {
+      const existingIds = new Set(prev.split(/\r?\n/).map((line) => line.trim().split(/[,;\s]+/)[0]).filter(Boolean))
+      if (existingIds.has(pointId)) return prev
+      return prev.trim() ? `${prev.trim()}\n${sample}` : sample
+    })
+  }
   const known = parseKnownPoints(knownPoints, networkType)
   const unknown = networkType === 'plane-control' ? parseKnownPoints(unknownPoints, networkType) : []
   const mapped = fieldKeys.filter(field => columns[field] >= 0)
-  const candidate = selectedTable ? SurveyTabularMappingV1.safeParse({ schemaVersion: 'survey-tabular-mapping/v1', mappingId: 'mapping-validation', revision: 0, sourceSha256: probe.sourceSha256, tableId: selectedTable.id, headerRow: 1, delimiter, networkType, observationType, linearUnit, angularUnit, routeLengthUnit, coordinateSystem, verticalDatum, ...(projection.trim() ? { projection: projection.trim() } : {}), ...(ellipsoid.trim() ? { ellipsoid: ellipsoid.trim() } : {}), bindings: mapped.map(field => ({ field, columnIndex: columns[field] })), knownPoints: known ?? [], ...(unknown?.length ? { unknownPoints: unknown } : {}), confirmed: true }) : null
-  const valid = Boolean(candidate?.success && selectedTable && coordinateSystem.trim() && verticalDatum.trim() && known && known.length && unknown
+  const normalizedCoord = coordinateSystem.trim()
+  const candidate = selectedTable ? SurveyTabularMappingV1.safeParse({ schemaVersion: 'survey-tabular-mapping/v1', mappingId: 'mapping-validation', revision: 0, sourceSha256: probe.sourceSha256, tableId: selectedTable.id, headerRow: 1, delimiter, networkType, observationType, linearUnit, angularUnit, routeLengthUnit, coordinateSystem: normalizedCoord, verticalDatum: verticalDatum.trim(), ...(projection.trim() ? { projection: projection.trim() } : {}), ...(ellipsoid.trim() ? { ellipsoid: ellipsoid.trim() } : {}), bindings: mapped.map(field => ({ field, columnIndex: columns[field] })), knownPoints: known ?? [], ...(unknown?.length ? { unknownPoints: unknown } : {}), confirmed: true }) : null
+  const referenceValid = networkType === 'leveling'
+    ? Boolean(verticalDatum.trim())
+    : Boolean(normalizedCoord && verticalDatum.trim())
+  const valid = Boolean(candidate?.success && selectedTable && referenceValid && known && known.length && unknown
     && columns.from >= 0 && columns.to >= 0 && columns.value >= 0 && new Set(mapped.map(field => columns[field])).size === mapped.length
     && mapped.every(field => Number.isInteger(columns[field]) && columns[field] < selectedTable.columns.length)
     && (networkType === 'leveling' ? observationType === 'height-difference' : observationType === 'distance' || observationType === 'direction'))
@@ -120,13 +172,92 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
     {!visibleTables.length ? <p className="text-[12px] text-red-700 dark:text-red-300" role="alert">{t('surveyTabularNoVisibleSheets')}</p> : null}
     <fieldset disabled={disabled} className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{profiles.length ? <label className="space-y-1 text-[12px]">{t('surveyTabularProfile')}<select className={control} value={selectedProfileId} onChange={event => applyProfile(profiles.find(profile => profile.id === event.target.value))}><option value="">{t('surveyTabularManualProfile')}</option>{profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.label}</option>)}</select></label> : null}<label className="space-y-1 text-[12px]">{t('surveyTabularProfileName')}<input className={control} value={profileName} onChange={event => setProfileName(event.target.value)} /></label><label className="space-y-1 text-[12px]">{t('surveyTabularTable')}<select className={control} value={selectedTable?.id ?? ''} disabled={!visibleTables.length} onChange={event => { setTableId(event.target.value); setColumns(emptyFields); setSelectedProfileId('') }}>{visibleTables.map(item => <option key={item.id} value={item.id}>{item.name} · {item.rowCount} {t('surveyTabularRows')}</option>)}</select></label><label className="space-y-1 text-[12px]">{t('surveyNetworkType')}<select className={control} value={networkType} onChange={event => { const value = event.target.value as typeof networkType; setSelectedProfileId(''); setNetworkType(value); setObservationType(value === 'leveling' ? 'height-difference' : 'distance'); setKnownPoints('') }}><option value="leveling">{t('surveyLeveling')}</option><option value="plane-control">{t('surveyPlaneControl')}</option></select></label><label className="space-y-1 text-[12px]">{t('surveyTabularObservationType')}<select className={control} value={observationType} onChange={event => { setSelectedProfileId(''); setObservationType(event.target.value as typeof observationType) }}>{networkType === 'leveling' ? <option value="height-difference">{t('surveyTabularHeightDifference')}</option> : <><option value="distance">{t('surveyTabularDistance')}</option><option value="direction">{t('surveyTabularDirection')}</option></>}</select></label></div>
-      <div><p className="mb-2 text-[12px] font-medium">{t('surveyTabularColumnBindings')}</p><div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">{fieldKeys.map(field => <label key={field} className="space-y-1 text-[12px] text-ds-muted">{t(`surveyTabularField.${field}`)}<select className={control} value={columns[field]} onChange={event => setField(field, event.target.value)}><option value={-1}>{t('surveyTabularUnmapped')}</option>{(selectedTable?.columns ?? []).map((column, index) => <option key={`${column}-${index}`} value={index}>{index + 1}. {column}</option>)}</select></label>)}</div></div>
+      <div>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="text-[12px] font-medium">{t('surveyTabularColumnBindings')}</p>
+          {selectedTable ? (
+            <button
+              type="button"
+              onClick={() => setColumns(suggestColumnBindings(selectedTable.columns))}
+              className="inline-flex items-center gap-1 rounded border border-accent/35 bg-accent/5 px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent/10"
+            >
+              <Sparkles className="h-3 w-3" />
+              {isZh ? '智能匹配列名' : 'Auto-match columns'}
+            </button>
+          ) : null}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">{fieldKeys.map(field => <label key={field} className="space-y-1 text-[12px] text-ds-muted">{t(`surveyTabularField.${field}`)}<select className={control} value={columns[field]} onChange={event => setField(field, event.target.value)}><option value={-1}>{t('surveyTabularUnmapped')}</option>{(selectedTable?.columns ?? []).map((column, index) => <option key={`${column}-${index}`} value={index}>{index + 1}. {column}</option>)}</select></label>)}</div>
+      </div>
       {selectedTable ? <div className="overflow-x-auto border border-ds-border-muted"><table className="min-w-full text-left text-[11px]"><thead className="bg-ds-subtle"><tr>{selectedTable.columns.map((column, index) => <th key={`${column}-${index}`} className="whitespace-nowrap px-2 py-1.5">{index + 1}. {column}</th>)}</tr></thead><tbody className="divide-y divide-ds-border-muted">{selectedTable.previewRows.slice(0, 3).map((row, rowIndex) => <tr key={rowIndex}>{selectedTable.columns.map((_, index) => <td key={index} className="whitespace-nowrap px-2 py-1.5 text-ds-muted">{row[index] ?? ''}</td>)}</tr>)}</tbody></table></div> : null}
       <div className="grid gap-3 sm:grid-cols-3"><label className="space-y-1 text-[12px]">{t('surveyTabularLinearUnit')}<select className={control} value={linearUnit} onChange={event => setLinearUnit(event.target.value as typeof linearUnit)}><option value="m">m</option><option value="mm">mm</option><option value="cm">cm</option><option value="km">km</option></select></label><label className="space-y-1 text-[12px]">{t('surveyTabularAngularUnit')}<select className={control} value={angularUnit} onChange={event => setAngularUnit(event.target.value as typeof angularUnit)}><option value="degree-decimal">{t('surveyTabularDegree')}</option><option value="gon">gon</option><option value="rad">rad</option></select></label><label className="space-y-1 text-[12px]">{t('surveyTabularRouteUnit')}<select className={control} value={routeLengthUnit} onChange={event => setRouteLengthUnit(event.target.value as typeof routeLengthUnit)}><option value="m">m</option><option value="km">km</option></select></label></div>
-      <div className="grid gap-3 sm:grid-cols-2"><label className="space-y-1 text-[12px]">{t('surveyCoordinateSystem')}<input className={control} value={coordinateSystem} onChange={event => setCoordinateSystem(event.target.value)} placeholder={t('surveyTabularRequired')} /></label><label className="space-y-1 text-[12px]">{t('surveyHeightDatum')}<input className={control} value={verticalDatum} onChange={event => setVerticalDatum(event.target.value)} placeholder={t('surveyTabularRequired')} /></label></div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <label className="block space-y-1 text-[12px]">
+            {t('surveyCoordinateSystem')}
+            <input
+              className={control}
+              value={coordinateSystem}
+              onChange={event => setCoordinateSystem(event.target.value)}
+              placeholder={networkType === 'leveling' ? (isZh ? '可选（水准高程网可留空）' : 'Optional for leveling') : t('surveyTabularRequired')}
+            />
+          </label>
+          <div className="flex flex-wrap gap-1">
+            {COORDINATE_DATUM_CHIPS.map(chip => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => setCoordinateSystem(chip)}
+                className="rounded border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[10.5px] text-ds-muted hover:border-accent/40 hover:text-accent"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-1.5">
+          <label className="block space-y-1 text-[12px]">
+            {t('surveyHeightDatum')}
+            <input
+              className={control}
+              value={verticalDatum}
+              onChange={event => setVerticalDatum(event.target.value)}
+              placeholder={t('surveyTabularRequired')}
+            />
+          </label>
+          <div className="flex flex-wrap gap-1">
+            {HEIGHT_DATUM_CHIPS.map(chip => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => setVerticalDatum(chip)}
+                className="rounded border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[10.5px] text-ds-muted hover:border-accent/40 hover:text-accent"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
       {networkType === 'plane-control' ? <div className="grid gap-3 sm:grid-cols-2"><label className="space-y-1 text-[12px]">{t('surveyProfessionalProjection')}<input className={control} value={projection} onChange={event => setProjection(event.target.value)} /></label><label className="space-y-1 text-[12px]">{t('surveyProfessionalEllipsoid')}<input className={control} value={ellipsoid} onChange={event => setEllipsoid(event.target.value)} /></label></div> : null}
       {probe.formatId === 'delimited-text' ? <label className="block max-w-xs space-y-1 text-[12px]">{t('surveyMappingDelimiter')}<select className={control} value={delimiter} disabled={disabled || !onDelimiterChange} onChange={event => onDelimiterChange?.(event.target.value as typeof delimiter)}><option value=",">{t('surveyMappingComma')}</option><option value=";">{t('surveyTabularSemicolon')}</option><option value={'\t'}>{t('surveyTabularTab')}</option></select></label> : null}
-      <label className="block space-y-1 text-[12px]">{t('surveyKnownPoints')}<textarea className={`${control} min-h-20`} value={knownPoints} onChange={event => setKnownPoints(event.target.value)} placeholder={t(networkType === 'leveling' ? 'surveyTabularKnownPointsHeightHint' : 'surveyTabularKnownPointsPlaneHint')} /></label>
+      <div className="space-y-1.5">
+        <label className="block space-y-1 text-[12px]">{t('surveyKnownPoints')}<textarea className={`${control} min-h-20`} value={knownPoints} onChange={event => setKnownPoints(event.target.value)} placeholder={t(networkType === 'leveling' ? 'surveyTabularKnownPointsHeightHint' : 'surveyTabularKnownPointsPlaneHint')} /></label>
+        {previewPointIds.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+            <span className="text-ds-faint">{isZh ? '点选填入已知点：' : 'Pick known point:'}</span>
+            {previewPointIds.map(id => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => appendSamplePoint(id)}
+                className="rounded border border-ds-border-muted bg-ds-card px-1.5 py-0.5 font-mono text-ds-muted hover:border-accent/40 hover:text-accent"
+              >
+                + {id}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
       {networkType === 'plane-control' ? <label className="block space-y-1 text-[12px]">{t('surveyTabularApproximatePoints')}<textarea className={`${control} min-h-20`} value={unknownPoints} onChange={event => setUnknownPoints(event.target.value)} placeholder={t('surveyTabularKnownPointsPlaneHint')} /></label> : null}
       <label className="flex min-h-11 items-center gap-2 text-[12px]"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />{t('surveyTabularRemember')}</label>
     </fieldset>

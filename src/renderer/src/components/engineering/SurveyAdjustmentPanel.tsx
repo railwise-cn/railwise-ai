@@ -840,6 +840,95 @@ export function SurveyAdjustmentPanel({ project, runtimeReady, refreshToken = 0,
     setSection(/weight|unit|observation|closure/i.test(finding.code ?? '') ? 'observations' : 'network')
     setAdvancedOpen(true)
   }
+  const canServerRedeclare = Boolean(
+    network?.sourceFile?.sha256 &&
+    rawSourceIntegrity?.status === 'verified' &&
+    network.sourceFile.disposition !== 'archive-only'
+  )
+  const redeclareFromServer = async (): Promise<void> => {
+    if (!runtimeReady || busy || !network?.sourceFile?.sha256 || !canServerRedeclare) return
+    setBusy(true); setMessage('')
+    try {
+      let parsedKnown: ReturnType<typeof parseSurveyKnownPoints> = []
+      if (knownPointsText.trim()) {
+        try {
+          parsedKnown = parseSurveyKnownPoints(knownPointsText)
+        } catch (error) {
+          throw new Error(t('surveyKnownPointsInvalid', { row: error instanceof Error ? error.message : '?' }))
+        }
+      }
+      const referenceDeclaration = {
+        ...(coordinateSystem.trim() ? { coordinateSystem: coordinateSystem.trim() } : {}),
+        ...(verticalDatum.trim() ? { verticalDatum: verticalDatum.trim() } : {})
+      }
+      const result = await request<{ network: Network }>(
+        `/v1/engineering/survey/networks/${encodeURIComponent(network.id)}/redeclare`,
+        'POST',
+        {
+          projectId: project.id,
+          expectedProjectRevision: project.revision,
+          sourceSha256: network.sourceFile.sha256,
+          networkType,
+          ...(networkType === 'coordinate-transform' ? { transformType } : {}),
+          ...(parsedKnown.length ? { knownPoints: parsedKnown } : {}),
+          ...(Object.keys(referenceDeclaration).length ? { referenceDeclaration } : {}),
+          idempotencyKey: `survey-redeclare-${network.id}-${Date.now()}`
+        }
+      )
+      setNetworks((current) => [result.network, ...current.filter((item) => item.id !== result.network.id)])
+      setNetwork(result.network)
+      setNetworkType(result.network.networkType)
+      setAdjustment(null)
+      setSelectedResidualSourceRecordId(null)
+      setSection('network')
+      setMessage(
+        appI18n.language.startsWith('en')
+          ? 'Applied reference datum and known points from retained original file.'
+          : '已根据归档原始资料更新基准与已知点并完成校核。'
+      )
+    } catch (error) {
+      recordEngineeringJourneyFailure()
+      setMessage(surveyRuntimeErrorText(error instanceof Error ? error.message : String(error), appI18n.language))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const appendKnownPointSample = (point: SurveyPoint): void => {
+    const isLevelingLike = networkType === 'leveling' || networkType === 'height-control'
+    const sample = isLevelingLike
+      ? `${point.id},${typeof point.height === 'number' && Number.isFinite(point.height) ? point.height.toFixed(4) : '100.0000'}`
+      : `${point.id},${typeof point.x === 'number' && Number.isFinite(point.x) ? point.x.toFixed(4) : '1000.0000'},${typeof point.y === 'number' && Number.isFinite(point.y) ? point.y.toFixed(4) : '2000.0000'}`
+    setKnownPointsText((prev) => {
+      const existingIds = new Set(
+        prev
+          .split(/\r?\n/)
+          .map((line) => line.trim().split(/[,;\s]+/)[0])
+          .filter(Boolean)
+      )
+      if (existingIds.has(point.id)) return prev
+      return prev.trim() ? `${prev.trim()}\n${sample}` : sample
+    })
+  }
+  const uniquePickerPoints = useMemo(() => [...new Map(points.map((point) => [point.id, point])).values()], [points])
+  const knownPointPickerPills = uniquePickerPoints.length > 0 ? (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10.5px]" data-testid="survey-known-point-picker">
+      <span className="text-ds-faint">
+        {appI18n.language.startsWith('en') ? 'Quick pick parsed point:' : '从已解析点号点选起算点：'}
+      </span>
+      {uniquePickerPoints.slice(0, 14).map((point) => (
+        <button
+          key={point.id}
+          type="button"
+          disabled={busy || !runtimeReady}
+          onClick={() => appendKnownPointSample(point)}
+          className="rounded border border-ds-border-muted bg-ds-card px-1.5 py-0.5 font-mono text-ds-muted hover:border-accent/40 hover:text-accent disabled:opacity-50"
+        >
+          + {point.id}
+        </button>
+      ))}
+    </div>
+  ) : null
+
   const blockingActionLabel = (finding: typeof blockingFindings[number]): string => finding.code === 'reference_undeclared'
     ? referenceText('surveyReferenceDeclarationRepair', '补充基准声明', 'Declare the reference')
     : finding.code === 'missing_datum' ? t('surveyBlockingSupplyControlPoints') : t('engineeringFixIssue')
@@ -848,8 +937,48 @@ export function SurveyAdjustmentPanel({ project, runtimeReady, refreshToken = 0,
     <p className="text-[11px] leading-5 text-ds-muted sm:col-span-2">{referenceRepair
       ? referenceText('surveyReferenceDeclarationRetainedHint', '按测量资料填写实际使用的坐标与高程基准；未使用的基准可留空。本次上传的原文件可用于补充基准声明。', 'Enter the coordinate and height references used by the survey data; unused references may be left blank. The file uploaded in this session can be used to complete the declaration.')
       : referenceText('surveyReferenceDeclarationHint', '按测量资料填写实际使用的坐标与高程基准；未使用的基准可留空。确认基准后重新选择原文件导入，原记录保留。', 'Enter the coordinate and height references used by the survey data; unused references may be left blank. Reimport the original file after confirming the reference. The existing record is retained.')}</p>
-    <label className="text-[12px] font-medium text-ds-ink">{t('surveyCoordinateSystem')}<input ref={coordinateReferenceInputRef} aria-label={t('surveyCoordinateSystem')} value={coordinateSystem} onChange={event => setCoordinateSystem(event.target.value)} placeholder={referenceText('surveyCoordinatePlaceholder', '例如：CGCS2000 / 工程独立坐标系', 'For example: CGCS2000 / local engineering coordinate system')} className="mt-1 min-h-11 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[12px]" /></label>
-    <label className="text-[12px] font-medium text-ds-ink">{t('surveyHeightDatum')}<input ref={verticalReferenceInputRef} aria-label={t('surveyHeightDatum')} value={verticalDatum} onChange={event => setVerticalDatum(event.target.value)} placeholder={referenceText('surveyHeightPlaceholder', '例如：1985 国家高程基准 / 项目高程基准', 'For example: national height datum / project height datum')} className="mt-1 min-h-11 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[12px]" /></label>
+    <div className="space-y-1.5">
+      <label className="block text-[12px] font-medium text-ds-ink">
+        <span>{t('surveyCoordinateSystem')}</span>
+        {networkType === 'leveling' || networkType === 'height-control' ? (
+          <span className="ml-1.5 rounded bg-ds-subtle px-1.5 py-0.5 text-[10px] font-normal text-ds-muted">
+            {appI18n.language.startsWith('en') ? 'Optional for leveling' : '水准高程网可留空'}
+          </span>
+        ) : null}
+        <input ref={coordinateReferenceInputRef} aria-label={t('surveyCoordinateSystem')} value={coordinateSystem} onChange={event => setCoordinateSystem(event.target.value)} placeholder={referenceText('surveyCoordinatePlaceholder', '例如：CGCS2000 / 工程独立坐标系', 'For example: CGCS2000 / local engineering coordinate system')} className="mt-1 min-h-11 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[12px]" />
+      </label>
+      <div className="flex flex-wrap gap-1">
+        {(['CGCS2000', '工程独立坐标系', '北京54', '西安80', '轨道交通施工坐标系'] as const).map(chip => (
+          <button key={chip} type="button" onClick={() => setCoordinateSystem(chip)} className="rounded border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[10.5px] text-ds-muted hover:border-accent/40 hover:text-accent">{chip}</button>
+        ))}
+      </div>
+    </div>
+    <div className="space-y-1.5">
+      <label className="block text-[12px] font-medium text-ds-ink">{t('surveyHeightDatum')}<input ref={verticalReferenceInputRef} aria-label={t('surveyHeightDatum')} value={verticalDatum} onChange={event => setVerticalDatum(event.target.value)} placeholder={referenceText('surveyHeightPlaceholder', '例如：1985 国家高程基准 / 项目高程基准', 'For example: national height datum / project height datum')} className="mt-1 min-h-11 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[12px]" /></label>
+      <div className="flex flex-wrap gap-1">
+        {(['1985国家高程基准', '吴淞高程基准', '工程假定高程基准'] as const).map(chip => (
+          <button key={chip} type="button" onClick={() => setVerticalDatum(chip)} className="rounded border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[10.5px] text-ds-muted hover:border-accent/40 hover:text-accent">{chip}</button>
+        ))}
+      </div>
+    </div>
+    {canServerRedeclare ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent/25 bg-accent/5 px-3 py-2 sm:col-span-2">
+        <span className="text-[11px] text-ds-muted">
+          {appI18n.language.startsWith('en')
+            ? 'Original survey file is retained — update datum & known points directly without re-selecting the file.'
+            : '原始资料已归档留存，可直接更新基准与起算已知点并重新校核（免重新选择文件）。'}
+        </span>
+        <button
+          type="button"
+          data-testid="survey-server-redeclare"
+          disabled={busy || !runtimeReady}
+          onClick={() => void redeclareFromServer()}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-[11.5px] font-semibold text-white hover:brightness-95 disabled:opacity-50"
+        >
+          {appI18n.language.startsWith('en') ? 'Apply Datum & Revalidate' : '应用基准与已知点并重检'}
+        </button>
+      </div>
+    ) : null}
   </fieldset>
   const advancedContent = <div className="survey-workbench-surface overflow-hidden border border-ds-border-muted bg-ds-card">
       <div className="survey-workbench-header flex flex-wrap items-start justify-between gap-4 border-b border-ds-border-muted px-4 py-4"><div className="min-w-0"><div className="flex items-center gap-2"><Compass className="h-4 w-4 text-accent" /><h3 className="text-[15px] font-semibold">{t('surveyWorkbenchTitle')}</h3><span className="border border-accent/25 bg-accent/5 px-2 py-0.5 text-[10px] font-medium text-accent">{t('surveyRuntimeDeterministic')}</span></div></div><div className="flex shrink-0 flex-wrap items-center justify-end gap-2"><button type="button" onClick={() => setAdvancedOpen(false)} className="inline-flex h-8 items-center gap-1.5 border border-ds-border px-2.5 text-[11px] font-medium text-ds-muted hover:bg-ds-hover" aria-label={t('surveyCloseAdvanced')}><X className="h-3.5 w-3.5" />{t('surveyCloseAdvanced')}</button><button type="button" onClick={onOpenAi} disabled={!onOpenAi} className="inline-flex h-8 items-center gap-1.5 border border-accent/40 bg-accent/5 px-2.5 text-[11px] font-semibold text-accent hover:bg-accent/10 disabled:cursor-not-allowed disabled:opacity-50"><Bot className="h-3.5 w-3.5" />{t('surveyAskAgent')}</button>{networks.length ? <><label className="sr-only" htmlFor="survey-existing-network">{t('surveyExistingNetwork')}</label><select id="survey-existing-network" aria-label={t('surveyExistingNetwork')} value={filteredNetworks.some((item) => item.id === network?.id) ? network?.id : ''} onChange={(event) => selectExistingNetwork(event.target.value)} className="h-8 max-w-64 rounded-md border border-ds-border bg-ds-card px-2 text-[11px] text-ds-ink outline-none focus:border-accent"><option value="" disabled>{filteredNetworks.length ? t('surveySelectNetwork') : t('surveyFilterEmpty')}</option>{filteredNetworks.map((item) => <option key={item.id} value={item.id}>{item.sourceFile ? `${item.sourceFile.name} · ${surveySourceFormatLabel(t, item.sourceFile.detection.format, appI18n.language)} · ${dispositionLabel(t, item.sourceFile.disposition)}` : surveyNetworkTypeLabel(item.networkType, t)}</option>)}</select></> : null}<label className="sr-only" htmlFor="survey-network-type">{t('surveyNetworkType')}</label><select id="survey-network-type" aria-label={t('surveyNetworkType')} value={networkType} onChange={(event) => setNetworkType(event.target.value)} className="h-8 rounded-md border border-ds-border bg-ds-card px-2 text-[11px] text-ds-ink outline-none focus:border-accent"><option value="leveling">{t('surveyLeveling')}</option><option value="traverse">{t('surveyTraverse')}</option><option value="plane-control">{t('surveyPlaneControl')}</option><option value="triangulation">{t('surveyTriangulation')}</option><option value="cpiii-free-station">{t('surveyCpiiiStation')}</option><option value="cpiii-resection">{t('surveyCpiiiResection')}</option><option value="gnss">{t('surveyGnssBaseline')}</option><option value="coordinate-transform">{t('surveyCoordinateTransform')}</option></select>{networkType === 'coordinate-transform' ? <><label className="sr-only" htmlFor="survey-transform-type">{t('surveyTransformType')}</label><select id="survey-transform-type" aria-label={t('surveyTransformType')} value={transformType} onChange={(event) => setTransformType(event.target.value)} className="h-8 rounded-md border border-ds-border bg-ds-card px-2 text-[11px] text-ds-ink outline-none focus:border-accent"><option value="similarity-2d">{t('surveySimilarity2d')}</option><option value="helmert-7">{t('surveyHelmert7')}</option><option value="gauss-kruger-forward">{t('surveyGaussForward')}</option><option value="gauss-kruger-inverse">{t('surveyGaussInverse')}</option><option value="height-fit">{t('surveyHeightFit')}</option></select></> : null}<span className={`inline-flex h-8 items-center gap-1.5 px-2.5 text-[10.5px] font-medium ${runtimeReady ? 'bg-green-100 text-green-800 dark:bg-green-500/15 dark:text-green-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200'}`}><span className={`h-1.5 w-1.5 rounded-full ${runtimeReady ? 'bg-green-600' : 'bg-amber-500'}`} />{runtimeReady ? t('engineeringRuntimeOnline') : t('surveyRuntimeWaiting')}</span></div></div>
@@ -865,7 +994,10 @@ export function SurveyAdjustmentPanel({ project, runtimeReady, refreshToken = 0,
 
           {section === 'network' ? <div className="p-4"><div className="grid gap-3 2xl:grid-cols-[minmax(0,1fr)_260px]"><div className="border border-ds-border-muted bg-ds-main p-3"><div className="flex items-center justify-between gap-2"><div><p className="text-[12px] font-semibold">{t('surveyImportTitle')}</p><p className="mt-0.5 text-[10.5px] text-ds-muted">{t('surveyImportHint')}</p></div><FileUp className="h-4 w-4 text-accent" /></div><div className="mt-3 flex flex-wrap gap-2"><button type="button" aria-label={t('surveyChooseFilesAria')} disabled={!runtimeReady || busy} onClick={() => fileInputRef.current?.click()} className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-ds-border bg-ds-card px-2.5 text-[11px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"><FileUp className="h-3.5 w-3.5" />{t('surveyChooseFiles')}</button><input ref={fileInputRef} key={fileInputKey} type="file" multiple accept={SURVEY_FILE_ACCEPT} aria-label={t('surveyChooseFilesAria')} hidden aria-hidden="true" tabIndex={-1} disabled={!runtimeReady || busy} onChange={(event) => { const files = Array.from(event.target.files ?? []); if (files.length) void importFiles(files) }} /></div><div className="mt-3 border border-dashed border-ds-border-muted px-3 py-3 text-[10.5px] leading-4 text-ds-muted">{t('surveyImportBoundary')}</div></div><div className="border border-ds-border-muted bg-ds-main p-3"><div className="flex items-center gap-2"><SlidersHorizontal className="h-4 w-4 text-accent" /><p className="text-[12px] font-semibold">{t('surveyProjectDatum')}</p></div><dl className="mt-3 space-y-2 text-[10.5px]"><div className="flex justify-between gap-3"><dt className="text-ds-faint">{t('surveyNetworkType')}</dt><dd className="text-right font-medium text-ds-ink">{selectedType}</dd></div><div className="flex justify-between gap-3"><dt className="text-ds-faint">{t('surveyCoordinateSystem')}</dt><dd className="text-right text-ds-ink">{surveyDatumLabel(network?.coordinateSystem, t)}</dd></div><div className="flex justify-between gap-3"><dt className="text-ds-faint">{t('surveyHeightDatum')}</dt><dd className="text-right text-ds-ink">{surveyDatumLabel(network?.verticalDatum ?? network?.heightDatum, t)}</dd></div></dl></div></div>
             <div className="mt-3 border border-ds-border-muted bg-ds-main p-3">{referenceDeclarationInputs}</div>
-            <label className="mt-3 block text-[11px] text-ds-muted">{t('surveyKnownPointsInput')}<textarea ref={advancedKnownPointsInputRef} aria-label={t('surveyKnownPointsInput')} value={knownPointsText} onChange={(event) => setKnownPointsText(event.target.value)} spellCheck={false} placeholder="BM-01,100.000" className="mt-1 min-h-20 w-full rounded border border-ds-border bg-ds-card p-2 font-mono text-[11px] text-ds-ink" /><span className="mt-1 block">{t('surveyKnownPointsHint')}</span></label>
+            <div className="mt-3">
+              <label className="block text-[11px] text-ds-muted">{t('surveyKnownPointsInput')}<textarea ref={advancedKnownPointsInputRef} aria-label={t('surveyKnownPointsInput')} value={knownPointsText} onChange={(event) => setKnownPointsText(event.target.value)} spellCheck={false} placeholder="BM-01,100.000" className="mt-1 min-h-20 w-full rounded border border-ds-border bg-ds-card p-2 font-mono text-[11px] text-ds-ink" /><span className="mt-1 block">{t('surveyKnownPointsHint')}</span></label>
+              {knownPointPickerPills}
+            </div>
             {cosaFileGroupInspection ? <CosaFileGroupInspectionPanel inspection={cosaFileGroupInspection} /> : null}
             <div className="mt-3 flex flex-wrap items-center gap-2 border border-ds-border-muted bg-ds-main px-3 py-2" aria-label={t('surveySourceFilterAria')}><span className="text-[10px] font-semibold text-ds-muted">{t('surveyExistingSourceFilter')}</span><label className="sr-only" htmlFor="survey-format-filter">{t('surveyFormat')}</label><select id="survey-format-filter" aria-label={t('surveyFormatFilterAria')} value={formatFilter} onChange={(event) => setFormatFilter(event.target.value)} className="h-7 border border-ds-border bg-ds-card px-2 text-[10.5px] text-ds-ink"><option value="all">{t('surveyAllFormats', { count: networks.length })}</option>{formatOptions.map((format) => <option key={format} value={format}>{surveySourceFormatLabel(t, format, appI18n.language)}</option>)}</select><label className="sr-only" htmlFor="survey-readiness-filter">{t('surveyReadiness')}</label><select id="survey-readiness-filter" aria-label={t('surveyReadinessFilterAria')} value={readinessFilter} onChange={(event) => setReadinessFilter(event.target.value as typeof readinessFilter)} className="h-7 border border-ds-border bg-ds-card px-2 text-[10.5px] text-ds-ink"><option value="all">{t('surveyAllStatuses')}</option><option value="adjustment-ready">{t('surveyAdjustmentReady')}</option><option value="gnss-processing-required">{t('surveyGnssPending')}</option><option value="converter-required">{t('surveyConverterRequired')}</option><option value="archive-only">{t('surveyArchiveOnly')}</option></select><span className="ml-auto text-[10px] text-ds-faint">{t('surveyShowing', { shown: filteredNetworks.length, total: networks.length })}</span></div>
             <RawSourceIntegrityNote integrity={rawSourceIntegrity} />
@@ -962,11 +1094,44 @@ export function SurveyAdjustmentPanel({ project, runtimeReady, refreshToken = 0,
           <button type="button" onClick={() => { recordEngineeringUsage('advancedOpens'); setAdvancedOpen(true) }} className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-ds-border px-3 text-[12px] font-medium text-ds-muted hover:bg-ds-hover"><SlidersHorizontal className="h-3.5 w-3.5" />{t('surveyOpenAdvanced')}</button>
         </div>
       </div>
+      {!network && !advancedOpen ? (
+        <div
+          data-testid="survey-empty-step-guide"
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-border-muted bg-accent/[0.04] px-4 py-3"
+        >
+          <div className="min-w-0">
+            <p className="text-[12.5px] font-semibold text-ds-ink">
+              {appI18n.language.startsWith('en')
+                ? 'Step 1: Import survey source file (.in2 / .gsi / .jxl / .sdr / .rw5 / .xlsx)'
+                : '第一步：上传控制网观测源文件（支持科傻 .in2、徕卡 .gsi、天宝 .jxl、索佳 .sdr、手簿 .xlsx）'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-ds-muted">
+              {appI18n.language.startsWith('en')
+                ? 'You may upload first to auto-parse point IDs, then pick known control points and datum without re-selecting the file.'
+                : '可先上传文件自动识别全部点号，随后在下方一键点选起算已知点与基准声明（原文件留存免重传）。'}
+            </p>
+          </div>
+          {onChooseFiles ? (
+            <button
+              type="button"
+              disabled={!runtimeReady || busy}
+              onClick={onChooseFiles}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-white hover:brightness-95 disabled:opacity-50"
+            >
+              <FileUp className="h-3.5 w-3.5" />
+              {appI18n.language.startsWith('en') ? 'Select Observation File' : '选择观测文件导入'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {!advancedOpen ? <fieldset disabled={busy || !runtimeReady} className="grid gap-3 border-b border-ds-border-muted px-4 py-3 sm:grid-cols-[minmax(160px,220px)_minmax(0,1fr)]">
         <label className="text-[12px] font-medium text-ds-ink">{t('surveyNetworkType')}<select aria-label={t('surveyNetworkType')} value={networkType} onChange={event => setNetworkType(event.target.value)} className="mt-1 min-h-11 w-full rounded-md border border-ds-border bg-ds-card px-2 text-[12px]">
           <option value="leveling">{t('surveyLeveling')}</option><option value="traverse">{t('surveyTraverse')}</option><option value="plane-control">{t('surveyPlaneControl')}</option><option value="triangulation">{t('surveyTriangulation')}</option><option value="cpiii-free-station">{t('surveyCpiiiStation')}</option><option value="cpiii-resection">{t('surveyCpiiiResection')}</option><option value="gnss">{t('surveyGnssBaseline')}</option><option value="coordinate-transform">{t('surveyCoordinateTransform')}</option>
         </select></label>
-        <label className="text-[12px] font-medium text-ds-ink">{t('surveyKnownPointsInput')}<textarea ref={compactKnownPointsInputRef} aria-label={t('surveyKnownPointsInput')} value={knownPointsText} onChange={event => setKnownPointsText(event.target.value)} spellCheck={false} placeholder="BM-01,100.000" rows={2} className="mt-1 min-h-11 w-full rounded-md border border-ds-border bg-ds-card p-2 font-mono text-[12px]" /><span className="mt-1 block text-[11px] font-normal text-ds-muted">{t('surveyKnownPointsHint')}</span></label>
+        <div>
+          <label className="block text-[12px] font-medium text-ds-ink">{t('surveyKnownPointsInput')}<textarea ref={compactKnownPointsInputRef} aria-label={t('surveyKnownPointsInput')} value={knownPointsText} onChange={event => setKnownPointsText(event.target.value)} spellCheck={false} placeholder="BM-01,100.000" rows={2} className="mt-1 min-h-11 w-full rounded-md border border-ds-border bg-ds-card p-2 font-mono text-[12px]" /><span className="mt-1 block text-[11px] font-normal text-ds-muted">{t('surveyKnownPointsHint')}</span></label>
+          {knownPointPickerPills}
+        </div>
       </fieldset> : null}
       {!advancedOpen ? <div className="border-b border-ds-border-muted px-4 py-3">{referenceDeclarationInputs}</div> : null}
       <div className="grid gap-px border-b border-ds-border-muted bg-ds-border-muted sm:grid-cols-2 lg:grid-cols-4">

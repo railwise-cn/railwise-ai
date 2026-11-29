@@ -12,11 +12,14 @@ import {
 
 export type TurnAssistantBlock = Extract<ChatBlock, { kind: 'assistant' }>
 
+export type TurnInterruptionKind = 'budget' | 'interrupted'
+
 export type TurnSections = {
   processBlocks: ChatBlock[]
   assistantContentBlocks: TurnAssistantBlock[]
   generatedFileBlocks: ToolBlock[]
   turnFileChanges: ToolBlock[]
+  interruptionKind?: TurnInterruptionKind
 }
 
 type ResolvedFileChangeBlock = ToolBlock & {
@@ -30,6 +33,7 @@ type DeriveTurnSectionsInput = {
   liveProcessText: string
   liveContent: string
   workspaceRoot: string
+  foldIntermediateNarration?: boolean
 }
 
 function fileChangeGroupKey(filePath: string): string {
@@ -89,13 +93,25 @@ export function deriveTurnSections({
   isProcessing,
   liveProcessText,
   liveContent,
-  workspaceRoot
+  workspaceRoot,
+  foldIntermediateNarration = false
 }: DeriveTurnSectionsInput): TurnSections {
   const processBlocks: ChatBlock[] = []
   const assistantContentBlocks: TurnAssistantBlock[] = []
   let latestAssistantContentBlock: TurnAssistantBlock | null = null
 
-  for (const block of turn.blocks) {
+  let lastToolBlockIndex = -1
+  if (foldIntermediateNarration) {
+    for (let index = turn.blocks.length - 1; index >= 0; index -= 1) {
+      if (turn.blocks[index]?.kind === 'tool') {
+        lastToolBlockIndex = index
+        break
+      }
+    }
+  }
+
+  for (let index = 0; index < turn.blocks.length; index += 1) {
+    const block = turn.blocks[index]!
     if (block.kind === 'assistant') {
       const split = splitThink(block.text)
       if (split.think) {
@@ -104,7 +120,17 @@ export function deriveTurnSections({
       if (split.content.trim() || block.capabilityCard || block.intentCard) {
         const contentBlock: TurnAssistantBlock = { ...block, text: split.content }
         latestAssistantContentBlock = contentBlock
-        assistantContentBlocks.push(contentBlock)
+        const hasInteractiveCard = Boolean(block.capabilityCard || block.intentCard || block.uiBlocks?.length)
+        const isIntermediateBeforeTool =
+          foldIntermediateNarration &&
+          !hasInteractiveCard &&
+          lastToolBlockIndex >= 0 &&
+          index < lastToolBlockIndex
+        if (isIntermediateBeforeTool) {
+          processBlocks.push(contentBlock)
+        } else {
+          assistantContentBlocks.push(contentBlock)
+        }
       }
       continue
     }
@@ -113,8 +139,62 @@ export function deriveTurnSections({
     }
   }
 
+  let promotedDanglingNarration = false
   if (!isProcessing && assistantContentBlocks.length === 0 && latestAssistantContentBlock) {
     assistantContentBlocks.push(latestAssistantContentBlock)
+    promotedDanglingNarration = true
+    const foldedIndex = processBlocks.findIndex((item) => item.id === latestAssistantContentBlock!.id)
+    if (foldedIndex >= 0) processBlocks.splice(foldedIndex, 1)
+  }
+
+  let interruptionKind: TurnInterruptionKind | undefined
+  if (!isProcessing && turn.blocks.length > 0) {
+    let lastVisibleAssistantTurnIdx = -1
+    for (let index = turn.blocks.length - 1; index >= 0; index -= 1) {
+      const candidate = turn.blocks[index]
+      if (candidate?.kind === 'assistant' && splitThink(candidate.text).content.trim()) {
+        lastVisibleAssistantTurnIdx = index
+        break
+      }
+    }
+    const trailingBlocks = lastVisibleAssistantTurnIdx >= 0
+      ? turn.blocks.slice(lastVisibleAssistantTurnIdx + 1)
+      : turn.blocks
+    const hasBudgetSignal = trailingBlocks.some((block) => {
+      if (block.kind === 'system') {
+        return (
+          block.code === 'execution_budget_exhausted' ||
+          block.code === 'duration_budget_exhausted' ||
+          block.code === 'turn_total_timeout' ||
+          /执行时间上限|总时长上限|execution_budget_exhausted|turn_total_timeout/i.test(block.text)
+        )
+      }
+      if (block.kind === 'tool' && block.status === 'error') {
+        const hay = `${block.summary} ${block.detail ?? ''}`
+        return /execution_budget_exhausted|duration_budget_exhausted|turn_total_timeout|执行时间上限|总时长上限/i.test(hay)
+      }
+      return false
+    })
+    if (hasBudgetSignal) {
+      interruptionKind = 'budget'
+    } else {
+      const hasInterruptSignal = trailingBlocks.some((block) => {
+        if (block.kind !== 'system') return false
+        if (block.code === 'turn_attempt_exception' || block.code === 'task_acceptance_retry') return false
+        return (
+          block.code === 'turn_interrupted' ||
+          block.code === 'aborted' ||
+          /已中断|已停止|interrupted|aborted/i.test(block.text)
+        )
+      })
+      const endsWithColonBeforeTools =
+        promotedDanglingNarration &&
+        lastToolBlockIndex > lastVisibleAssistantTurnIdx &&
+        /[：:]\s*$/.test(latestAssistantContentBlock?.text.trim() ?? '')
+      if (hasInterruptSignal || endsWithColonBeforeTools) {
+        interruptionKind = 'interrupted'
+      }
+    }
   }
 
   if (liveProcessText.trim()) {
@@ -157,5 +237,11 @@ export function deriveTurnSections({
     ? []
     : turn.blocks.filter((block): block is ToolBlock => block.kind === 'tool' && hasGeneratedFiles(block))
 
-  return { processBlocks, assistantContentBlocks, generatedFileBlocks, turnFileChanges }
+  return {
+    processBlocks,
+    assistantContentBlocks,
+    generatedFileBlocks,
+    turnFileChanges,
+    ...(interruptionKind ? { interruptionKind } : {})
+  }
 }

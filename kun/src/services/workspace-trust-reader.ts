@@ -34,6 +34,26 @@ export function defaultWorkspaceTrustManifestPath(env: NodeJS.ProcessEnv = proce
   return manifest
 }
 
+/** Managed default workspace folders created by RailWise/WorkWise are writable by default unless explicitly restricted in workspace-trust.json. */
+export function isManagedDefaultWorkspaceRoot(canonicalRoot: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.WORKWISE_CANDIDATE === '1' || !canonicalRoot) return false
+  const home = homedir()
+  const managedParents = ['.workwise', '.kun', '.workgpt', '.deepseekgui']
+  const normalizedTarget = normalizedRoot(canonicalRoot)
+  if (!normalizedTarget) return false
+  for (const parent of managedParents) {
+    const candidate = normalizedRoot(join(home, parent, 'default_workspace'))
+    if (candidate && normalizedTarget === candidate) return true
+    try {
+      const realCandidate = normalizedRoot(realpathSync(join(home, parent, 'default_workspace')))
+      if (realCandidate && normalizedTarget === realCandidate) return true
+    } catch {
+      /* directory may not exist yet */
+    }
+  }
+  return false
+}
+
 /** Reads the same versioned manifest written by Electron WorkspaceTrustService.
  * Reads are deliberately uncached: revocation must reach already-running Turns. */
 export class FileWorkspaceTrustReader implements WorkspaceTrustReader {
@@ -42,6 +62,7 @@ export class FileWorkspaceTrustReader implements WorkspaceTrustReader {
   async get(workspaceRoot: string): Promise<WorkspaceTrustSnapshot> {
     if (!workspaceRoot.trim()) return { canonicalRoot: '', level: 'read-only', revision: 0 }
     const canonicalRoot = await canonicalTrustRoot(workspaceRoot)
+    const fallbackLevel: WorkspaceTrustLevel = isManagedDefaultWorkspaceRoot(canonicalRoot) ? 'workspace-write' : 'read-only'
     let raw: unknown
     try {
       raw = JSON.parse(await readFile(this.manifestPath, 'utf8'))
@@ -49,7 +70,7 @@ export class FileWorkspaceTrustReader implements WorkspaceTrustReader {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         // An unregistered external folder is never inferred to be trusted from
         // the selected agent or a legacy danger-full-access setting.
-        return { canonicalRoot, level: 'read-only', revision: 0 }
+        return { canonicalRoot, level: fallbackLevel, revision: 0 }
       }
       throw Object.assign(new Error('Workspace trust manifest is unreadable; reconnect workspace permissions.'), { code: 'workspace_trust_unavailable', cause: error })
     }
@@ -59,7 +80,7 @@ export class FileWorkspaceTrustReader implements WorkspaceTrustReader {
     const matches = manifest.workspaces.filter(entry => entry && typeof entry === 'object' && normalizedRoot((entry as { canonicalRoot?: unknown }).canonicalRoot) === normalizedRoot(canonicalRoot))
     if (matches.length > 1) throw invalidManifest()
     const entry = matches[0] as { level?: unknown; revision?: unknown } | undefined
-    if (!entry) return { canonicalRoot, level: 'read-only', revision: 0 }
+    if (!entry) return { canonicalRoot, level: fallbackLevel, revision: 0 }
     const level = WorkspaceTrustLevelSchema.safeParse(entry.level)
     if (!level.success || typeof entry.revision !== 'number' || !Number.isInteger(entry.revision) || entry.revision < 0) throw invalidManifest()
     return { canonicalRoot, level: level.data, revision: entry.revision }

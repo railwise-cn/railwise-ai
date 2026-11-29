@@ -13,7 +13,7 @@ import { AssistantMarkdown } from './AssistantMarkdown'
 import { MessageBubble } from './message-timeline-bubbles'
 import { blockHasPendingRuntimeWork, splitThink } from './message-timeline-turns'
 import { formatDuration, formatToolTitle } from './message-timeline-tools'
-import { isPendingProcessControl } from './conversation-visibility'
+import { isPendingProcessControl, redactRuntimeText } from './conversation-visibility'
 
 export type ProcessSection = {
   id: string
@@ -150,9 +150,9 @@ export function ProcessSectionRow({
         >
           <span>{title}</span>
           {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-45" strokeWidth={1.8} />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-55" strokeWidth={1.8} />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-0 transition group-hover:opacity-55" strokeWidth={1.8} />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-45 transition group-hover:opacity-75" strokeWidth={1.8} />
           )}
         </button>
       ) : (
@@ -182,7 +182,7 @@ function processBlockIsRunningTool(block: ChatBlock, processing: boolean): boole
   return processing && block.kind === 'tool' && block.status === 'running'
 }
 
-function ProcessStackRows({
+export function ProcessStackRows({
   blocks,
   processing
 }: {
@@ -193,7 +193,7 @@ function ProcessStackRows({
   const [openBlockId, setOpenBlockId] = useState<string | null>(null)
 
   return (
-    <div className="ds-work-stack">
+    <div className="ds-work-stack flex flex-col gap-0.5">
       {blocks.map((block) => {
         const summary = describeProcessBlock(block, t)
         const detail = getProcessDetail(block, summary)
@@ -201,6 +201,14 @@ function ProcessStackRows({
         const forceOpen = isPendingProcessControl(block)
         const open = canExpand && (forceOpen || openBlockId === block.id)
         const canToggle = canExpand && !forceOpen
+        const isRunning = processBlockIsRunningTool(block, processing)
+        const durationMs = block.kind === 'tool' && typeof block.meta?.durationMs === 'number'
+          ? block.meta.durationMs
+          : undefined
+        const exitCode = block.kind === 'tool' && typeof block.meta?.exit_code === 'number'
+          ? block.meta.exit_code
+          : undefined
+        const { verb, rest } = splitVerb(summary)
         const handleToggle = (): void => {
           if (!canToggle) return
           setOpenBlockId((id) => (id === block.id ? null : block.id))
@@ -220,16 +228,44 @@ function ProcessStackRows({
               tabIndex={canToggle ? 0 : undefined}
               onClick={handleToggle}
               onKeyDown={handleKeyDown}
-              className={`group flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[13.5px] leading-6 text-ds-muted transition ${canToggle ? 'cursor-pointer hover:bg-ds-hover/45' : 'cursor-default'}`}
+              className={`group flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left text-[13px] leading-6 text-ds-muted transition ${canToggle ? 'cursor-pointer hover:bg-ds-hover/55' : 'cursor-default'}`}
             >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  isRunning
+                    ? 'animate-pulse bg-accent'
+                    : block.kind === 'tool' && block.status === 'error'
+                      ? 'bg-amber-500/75'
+                      : 'bg-ds-faint/45'
+                }`}
+              />
               <span className="min-w-0 flex-1 truncate">
-                <ProcessSummaryText block={block} summary={summary} />
+                <span className="font-medium text-ds-ink/80">{verb}</span>
+                {rest ? (
+                  <>
+                    {' '}
+                    <span className="font-mono text-[12.5px] text-ds-muted">
+                      <ProcessSummaryText block={block} summary={rest} />
+                    </span>
+                  </>
+                ) : null}
               </span>
+              {typeof exitCode === 'number' && exitCode !== 0 ? (
+                <span className="shrink-0 rounded bg-ds-subtle px-1.5 py-0.5 font-mono text-[11px] text-ds-faint">
+                  exit {exitCode}
+                </span>
+              ) : null}
+              {typeof durationMs === 'number' && durationMs >= 100 ? (
+                <span className="shrink-0 tabular-nums text-[11.5px] text-ds-faint">
+                  {formatDuration(durationMs)}
+                </span>
+              ) : null}
               {canExpand ? (
                 open ? (
-                  <ChevronDown className="h-3 w-3 shrink-0 opacity-35" strokeWidth={2} />
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-50" strokeWidth={2} />
                 ) : (
-                  <ChevronRight className="h-3 w-3 shrink-0 opacity-35" strokeWidth={2} />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-45 transition group-hover:opacity-75" strokeWidth={2} />
                 )
               ) : null}
             </div>
@@ -239,7 +275,7 @@ function ProcessStackRows({
                   <ProcessEntryDetail block={block} detail={detail} processing={processing} />
                 </div>
               ) : (
-                <div className="ds-work-timeline-detail ml-1">
+                <div className="ds-work-timeline-detail ml-3">
                   <ProcessEntryDetail block={block} detail={detail} processing={processing} />
                 </div>
               )
@@ -557,6 +593,21 @@ function builtInToolLabel(
     case 'bash':
     case 'shell':
       return t('toolBuiltinBash')
+    case 'request_host_shell':
+    case 'host_shell_session':
+      return t('toolBuiltinHostShell')
+    case 'web_search':
+      return t('toolBuiltinWebSearch')
+    case 'web_fetch':
+      return t('toolBuiltinWebFetch')
+    case 'todo_write':
+      return t('toolBuiltinTodoWrite')
+    case 'ppt_master_init_project':
+      return t('toolBuiltinPptInit')
+    case 'ppt_master_quality_check':
+      return t('toolBuiltinPptCheck')
+    case 'ppt_master_export':
+      return t('toolBuiltinPptExport')
     default:
       return undefined
   }
@@ -688,9 +739,11 @@ export function summarizeToolBlock(
   const sourceText = [rawSummary, block.detail ?? ''].filter(Boolean).join('\n')
   const filePath = toolFilePath(block)
   const pattern =
+    readMetaString(block.meta, 'pattern') ||
+    readMetaString(block.meta, 'query') ||
     extractQuotedField(sourceText, 'pattern') ||
-    extractQuotedField(sourceText, 'query') ||
-    readMetaString(block.meta, 'pattern')
+    extractQuotedField(sourceText, 'query')
+  const url = readMetaString(block.meta, 'url')
   const command = readMetaString(block.meta, 'command')
 
   if ((toolName === 'read_file' || toolName === 'read') && filePath) {
@@ -702,22 +755,37 @@ export function summarizeToolBlock(
   if ((toolName === 'grep_files' || toolName === 'search_files' || toolName === 'grep' || toolName === 'find') && pattern) {
     return filePath ? `${label} ${pattern} · ${filePath}` : `${label} ${pattern}`
   }
+  if (toolName === 'web_search' && pattern) {
+    return `${label} ${summarizeProcessText(pattern, 96)}`
+  }
+  if ((toolName === 'web_fetch' || toolName.startsWith('browser_')) && url) {
+    return `${label} ${summarizeProcessText(url, 96)}`
+  }
   if (toolName === 'ls' && filePath) {
     return `${label} ${filePath}`
   }
   if (command && block.toolKind === 'command_execution') {
-    return `${formatToolTitle(block, t)} ${summarizeProcessText(command, 72)}`
+    return `${formatToolTitle(block, t)} ${summarizeProcessText(command, 96)}`
+  }
+  if (command) {
+    return `${label} ${summarizeProcessText(command, 96)}`
+  }
+  if (url) {
+    return `${label} ${summarizeProcessText(url, 96)}`
   }
   if (filePath) {
     return `${label} ${filePath}`
   }
   if (pattern) {
-    return `${label} ${pattern}`
+    return `${label} ${summarizeProcessText(pattern, 96)}`
   }
   if (rawSummary) {
     const compact = toolName ? rawSummary.replace(/^([a-z0-9_-]+)\s*:\s*/i, '') : rawSummary
-    const summary = summarizeProcessText(compact, 72)
-    return summary ? `${label} ${summary}` : label
+    const summary = summarizeProcessText(compact, 96)
+    if (summary && summary.toLowerCase() !== toolName.toLowerCase() && summary !== 'tool result') {
+      return `${label} ${summary}`
+    }
+    return label
   }
   return label
 }
@@ -825,7 +893,13 @@ function describeProcessBlock(
     return t('thinkingLabel')
   }
   if (block.kind === 'assistant') {
-    return t('processTextLabel')
+    const firstLine = redactRuntimeText(block.text)
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^#+\s*/, '').trim())
+      .find(Boolean)
+    if (!firstLine) return t('processTextLabel')
+    const clipped = firstLine.length > 96 ? `${firstLine.slice(0, 95)}…` : firstLine
+    return `${t('processTextLabel')} ${clipped}`
   }
   if (block.kind === 'tool') {
     if (typeof block.meta?.presentationSummary === 'string') return block.meta.presentationSummary

@@ -655,8 +655,18 @@ export function evaluateMarketplaceLicense(
   return { disposition: 'external-only', license: normalized, reason: 'not-allowlisted' }
 }
 
+const BUNDLED_MARKETPLACE_PACKAGE_IDS = new Set([
+  'superpowers',
+  'antv-chart-skill',
+  'browser-skill',
+  'arch-diagram-skill',
+  'blender-skills',
+  'video-shotcraft'
+])
+
 /** A shipped mirror archive still follows the official catalog install flow. */
 export function marketplaceHasBundledPayload(item: MarketplacePackageV1): boolean {
   return item.source.catalogSourceId === 'workwise-official' &&
-    item.installation.mode === 'direct-mirror' && item.id === 'superpowers'
+    item.installation.mode === 'direct-mirror' &&
+    BUNDLED_MARKETPLACE_PACKAGE_IDS.has(item.id)
 }

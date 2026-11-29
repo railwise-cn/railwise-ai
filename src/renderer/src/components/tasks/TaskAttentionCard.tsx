@@ -102,13 +102,18 @@ export function TaskAttentionCard({ item, ownerTask, conversationThreadId, works
       onResolved()
     } catch (nextError) { setError(describeRuntimeError(nextError, t('taskWorkspaceActionFailed'))) } finally { setBusy(false) }
   }
-  const resolve = async (decision?: 'allow' | 'deny'): Promise<void> => {
+  const resolve = async (
+    decision?: 'allow' | 'deny',
+    scope: 'once' | 'similar' | 'session' = 'once'
+  ): Promise<void> => {
     if (!item.requestId || busy || submitted) return
     setBusy(true)
     setError(undefined)
     try {
       const path = decision ? `/v1/approvals/${encodeURIComponent(item.requestId)}` : `/v1/user-inputs/${encodeURIComponent(item.requestId)}`
-      const body = decision ? { decision } : { answers: questions.map(question => ({ id: question.id, label: question.label, value: answers[question.id] ?? '' })) }
+      const body = decision
+        ? { decision, ...(scope !== 'once' ? { scope } : {}) }
+        : { answers: questions.map(question => ({ id: question.id, label: question.label, value: answers[question.id] ?? '' })) }
       const result = await window.workwise.runtimeRequest(path, 'POST', JSON.stringify(body))
       if (result.status === 404 || result.status === 409 || result.status === 410) {
         onResolved(t('taskWorkspaceDecisionRefresh'))
@@ -142,8 +147,18 @@ export function TaskAttentionCard({ item, ownerTask, conversationThreadId, works
       {item.ownerKind === 'flow' && onOpenFlow ? <button type="button" onClick={() => onOpenFlow(item.flowId, item.flowRunId)} className="rounded-lg border border-current/20 px-3 py-1.5 text-xs">{t('taskWorkspaceOpenFlow')}</button> : null}
       {item.payload?.kind === 'task_input_intent' ? <>{(!Array.isArray(item.payload.choices) || item.payload.choices.includes('supplement')) ? <button type="button" disabled={busy} onClick={() => void resolveIntent('supplement')} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{t('taskCommandChooseSupplement')}</button> : null}{(!Array.isArray(item.payload.choices) || item.payload.choices.includes('new')) ? <button type="button" disabled={busy} onClick={() => void resolveIntent('new')} className="rounded-lg border border-current/20 px-3 py-1.5 text-xs disabled:opacity-50">{t('taskCommandChooseNew')}</button> : null}</> : null}
       {item.kind === 'approval' && item.requestId ? <>
-        {!item.presentation || item.presentation.actions.includes('approve') ? <button type="button" disabled={busy || submitted} onClick={() => void resolve('allow')} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{t('taskWorkspaceAllow')}</button> : null}
-        {!item.presentation || item.presentation.actions.includes('deny') ? <button type="button" disabled={busy || submitted} onClick={() => void resolve('deny')} className="rounded-lg border border-current/20 px-3 py-1.5 text-xs disabled:opacity-50">{t('taskWorkspaceDeny')}</button> : null}
+        {!item.presentation || item.presentation.actions.includes('approve') ? (
+          <>
+            <button type="button" disabled={busy || submitted} onClick={() => void resolve('allow', 'once')} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{t('taskWorkspaceAllow')}</button>
+            {item.presentation?.scope !== 'browser' ? (
+              <>
+                <button type="button" disabled={busy || submitted} onClick={() => void resolve('allow', 'similar')} className="rounded-lg border border-current/25 px-3 py-1.5 text-xs font-medium disabled:opacity-50">{t('approvalAllowSimilar')}</button>
+                <button type="button" disabled={busy || submitted} onClick={() => void resolve('allow', 'session')} className="rounded-lg border border-current/25 px-3 py-1.5 text-xs font-medium disabled:opacity-50">{t('approvalAllowSession')}</button>
+              </>
+            ) : null}
+          </>
+        ) : null}
+        {!item.presentation || item.presentation.actions.includes('deny') ? <button type="button" disabled={busy || submitted} onClick={() => void resolve('deny', 'once')} className="rounded-lg border border-current/20 px-3 py-1.5 text-xs disabled:opacity-50">{t('taskWorkspaceDeny')}</button> : null}
       </> : null}
       {item.kind === 'question' && item.requestId && questions.length ? <button type="button" disabled={busy || submitted || questions.some(question => !answers[question.id]?.trim())} onClick={() => void resolve()} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">{t('taskWorkspaceSubmitAnswer')}</button> : null}
       {conversationThreadId && onOpenThread ? <button type="button" onClick={() => onOpenThread(conversationThreadId)} className="rounded-lg border border-current/20 px-3 py-1.5 text-xs">{t(item.kind === 'approval' && (item.presentation?.scope === 'host' || item.message.startsWith('Run request_host_shell\n')) ? 'taskWorkspaceFileFromConversation' : 'taskWorkspaceOpenConversation')}</button> : null}

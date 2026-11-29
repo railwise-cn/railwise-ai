@@ -47,14 +47,48 @@ function emit(patch: Partial<State>): void {
   state = { ...state, ...patch }
   for (const listener of listeners) listener()
 }
+export type NotificationFocusContext = {
+  threadId: string | null
+  route: string
+  focused: boolean
+}
+let notificationFocusProvider: (() => NotificationFocusContext) | null = null
+export function registerNotificationFocusProvider(provider: (() => NotificationFocusContext) | null): void {
+  notificationFocusProvider = provider
+}
+function shouldSuppressDesktopNotification(threadIds: Array<string | undefined>): boolean {
+  const context = notificationFocusProvider?.()
+  if (!context || !context.focused || context.route !== 'chat' || !context.threadId) return false
+  return threadIds.some((id) => Boolean(id && id === context.threadId))
+}
+function formatAttentionNotificationBody(item: TaskAttentionV1): string {
+  const fallback = i18n.t(`common:${taskReasonKey(item.presentation?.reason ??
+    (item.kind === 'approval' ? 'approval_required' : item.kind === 'question' ? 'input_required' : 'blocked'))}`)
+  if (
+    item.kind === 'approval' ||
+    item.presentation?.reason === 'approval_host_shell' ||
+    item.presentation?.scope === 'host'
+  ) {
+    return item.title?.trim() ? `${item.title.trim()}：${fallback}` : fallback
+  }
+  const detail = item.message?.replace(/\s+/g, ' ').trim()
+  if (!detail || /(?:Command\s*\(JSON\)|Request SHA256|request_host_shell)/i.test(detail)) {
+    return fallback
+  }
+  const bounded = detail.length > 180 ? `${detail.slice(0, 179)}…` : detail
+  return item.title?.trim() && item.title.trim() !== bounded
+    ? `${item.title.trim()}：${bounded}`
+    : bounded
+}
 function notifyAttention(item: TaskAttentionV1): void {
   if (item.status !== 'pending' || (!item.taskId && !item.flowRunId)) return
+  const ownerTask = item.taskId ? state.tasks.find((task) => task.id === item.taskId) : undefined
+  if (shouldSuppressDesktopNotification([item.threadId, ownerTask?.originThreadId, ownerTask?.threadId])) return
   void window.workwise.notifyTask({
     key: `attention:${item.id}:${item.createdAt}`, taskId: item.taskId, flowId:item.flowId,flowRunId:item.flowRunId,
     kind: 'attention',
-    title: i18n.t('common:taskWorkspaceTitle'),
-    body: i18n.t(`common:${taskReasonKey(item.presentation?.reason ??
-      (item.kind === 'approval' ? 'approval_required' : item.kind === 'question' ? 'input_required' : 'blocked'))}`)
+    title: item.title?.trim() || i18n.t('common:taskWorkspaceTitle'),
+    body: formatAttentionNotificationBody(item)
   }).catch(() => undefined)
 }
 export async function refreshTaskState(): Promise<void> {
@@ -105,8 +139,10 @@ function apply(value: unknown): void {
   if (event.kind === 'task_changed') {
     const task = event.payload as unknown as TaskRunV1
     if (typeof task.id !== 'string') return
+    const suppressArtifactNotice = shouldSuppressDesktopNotification([task.originThreadId, task.threadId])
     for (const artifact of task.artifacts ?? []) {
       if (artifact.validation !== 'valid' || taskArtifactSourceEvidenceState(task, artifact) === 'draft') continue
+      if (suppressArtifactNotice) continue
       void window.workwise.notifyTask({
         key: `artifact:${task.id}:${artifact.id}:${artifact.sha256 ?? artifact.createdAt}`,
         taskId: task.rootTaskId ?? task.id, kind: 'artifact', title: 'RailWise AI', body: artifact.relativePath

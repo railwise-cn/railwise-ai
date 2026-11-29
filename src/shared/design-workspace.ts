@@ -111,6 +111,8 @@ export type DesignAssetReadResult = {
 
 export type DesignPptxImportPayload = {
   workspaceRoot: string
+  /** Optional workspace-relative or absolute PPTX path to import directly without a file picker. */
+  sourcePath?: string
 }
 
 export type DesignPptxImportResult = {

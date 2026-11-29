@@ -52,23 +52,18 @@ use CWD, or assume a repo checkout. If unavailable, ask; never search or guess.
 | Create Template | [`workflows/create-template.md`](workflows/create-template.md) |
 | Edit Native PPTX | [`workflows/edit-native-pptx.md`](workflows/edit-native-pptx.md) |
 
-### RailWise Runtime Tools
+### RailWise Runtime Tools (Desktop Native Execution — Authoritative on RailWise AI)
 
-In RailWise, read linked Skill files with `read_skill_resource`, using the
-relative path from this package and `skill_id="ppt-master"`. Do not pass an
-absolute path or a repository-relative path. When a resource read fails, use
-the returned relative path and error code to correct that reference; do not
-search the package with a host command.
+When running inside **RailWise AI Desktop**, follow this lean native pipeline instead of shell CLI workflows:
 
-RailWise provides `ppt_master_quality_check` for the workflow's SVG quality
-gate. Run it with `stage="first-page"` for the first-page gate and
-`stage="final"` after the final SVG roster is complete. Repair only the
-reported project files, rerun the relevant gate, and proceed to the export
-tool after the final gate passes. Use `ppt_master_export` for SVG-to-PPTX
-export. These tools invoke the packaged runtime and preserve the current
-workspace authorization. Use them instead of shell commands for the SVG quality
-gate and PPTX export. Other workflow stages continue to use the tools and
-authorization available in the host application.
+1. **Integrity check (native, no shell)**: call `ppt_master_env` with `action="verify_integrity"`. Stop immediately if `verified: false`.
+2. **Resource reads (native, no shell)**: read linked Skill files ONLY on demand with `read_skill_resource(skill_id="ppt-master", path="<relative-path>")`. Do NOT bulk-load 8–10 strategist/template index docs upfront for ordinary deck requests — keep context compact!
+3. **Topic research (native, no shell)**: when the user asks to gather company/topic facts from a website or the web, use `web_search` and `web_fetch` directly (2–4 targeted calls). Never run `source_to_md.py` or shell `curl`.
+4. **Project initialization (native, no shell)**: call `ppt_master_init_project(project_path, title, format="ppt169", slide_count=...)` directly. Never invoke `project_manager.py` via host shell.
+5. **No blocking confirmation daemons or preview servers**: NEVER launch `confirm_ui/server.py`, `svg_editor/server.py`, `--daemon`, `--wait-only`, or `visual_review.py`. Plan the deck outline cleanly, publish stage progress with `todo_write`, and if the user already gave clear topic + page count, execute end-to-end without blocking on unnecessary multi-stage confirmation UIs.
+6. **Parallel slide authoring**: write clean `1280×720` (`viewBox="0 0 1280 720"`) SVG slides (`<project_path>/svg_output/slide_01.svg` … `slide_NN.svg`) using native `write`, batching 3–4 slides in parallel per turn for speed and visual consistency.
+7. **Quality gate & export (native, no shell)**: run `ppt_master_quality_check(project_path, stage="final")`, fix blocking issues if any, then run `ppt_master_export(project_path, output_path="<clear-name>.pptx", source="output", format="ppt169")`.
+8. **Native in-app preview (NO LibreOffice needed)**: RailWise AI renders and edits `.pptx` files natively inside its right sidebar via `pptx-vanilla-viewer`. NEVER invoke or check for `soffice` / LibreOffice / `pdftoppm`, and NEVER claim the user cannot preview the deck without LibreOffice. Include a workspace-relative Markdown link `[<filename>.pptx](<relative/path.pptx>)` in your final summary.
 
 **Hard rule — selected authority only**: Do not load another top-level route's
 procedure after routing. Image to PPTX and Beautify are mutually exclusive;

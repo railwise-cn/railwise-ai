@@ -38,6 +38,7 @@ import {
   RotateCcw,
   SearchCode,
   Send,
+  ShieldCheck,
   Sparkles,
   Square,
   Target,
@@ -52,6 +53,7 @@ import type { WorkspaceEntry } from '@shared/workspace-file'
 import type { AttachmentReference, ReviewTarget } from '../../agent/types'
 import { isChatDocumentAttachment } from '../../lib/attachment-selection'
 import { useChatStore } from '../../store/chat-store'
+import { refreshTaskState } from '../../store/task-live-store'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import {
   filterWorkspaceFileMentionSuggestions,
@@ -746,10 +748,10 @@ export function FloatingComposer({
   // Attachments must stay reachable outside the chat route (e.g. the Write
   // assistant panel), so any enabled attachment upload shows the "+" control
   // regardless of the compact variant.
-  const showComposerMenuButton = showIntentToolbar || attachmentUploadEnabled
+  const showComposerMenuButton = showIntentToolbar || attachmentUploadEnabled || (route === 'engineering' && Boolean(onSelectCapability))
   const canTogglePlanMode = canCompose && Boolean(onPlanCommand)
   const canOpenGoalPanel = !compact && canCompose && route !== 'claw'
-  const canOpenSkillPicker = showIntentToolbar && canCompose && !agentSelectionApplying
+  const canOpenSkillPicker = (showIntentToolbar || (route === 'engineering' && Boolean(onSelectCapability))) && canCompose && !agentSelectionApplying
   const isUnavailableSkill = (reference: CallableCapabilityReference): boolean =>
     reference.kind === 'skill' && !skillsLoading && !callableCapabilitiesError &&
     !skillCommands.some(skill => skill.id === reference.id)
@@ -777,6 +779,71 @@ export function FloatingComposer({
     maxHeight: composerMaxHeight
   })
   const [composerMenu, setComposerMenu] = useState<ComposerMenu | null>(null)
+  const [sessionAutoApprove, setSessionAutoApprove] = useState(false)
+  const [sessionAutoApproveBusy, setSessionAutoApproveBusy] = useState(false)
+  useEffect(() => {
+    let active = true
+    if (!runtimeReady || !activeThreadId || typeof window.workwise?.runtimeRequest !== 'function') {
+      setSessionAutoApprove(false)
+      return
+    }
+    void window.workwise
+      .runtimeRequest(`/v1/threads/${encodeURIComponent(activeThreadId)}/session-approvals`, 'GET')
+      .then((res) => {
+        if (!active || !res.ok) return
+        const parsed = JSON.parse(res.body) as { allowAll?: boolean }
+        setSessionAutoApprove(Boolean(parsed.allowAll))
+      })
+      .catch(() => undefined)
+    const onChanged = (event: Event): void => {
+      const detail = (event as CustomEvent<{ threadId?: string | null; allowAll?: boolean }>).detail
+      if (detail?.threadId && detail.threadId === activeThreadId && typeof detail.allowAll === 'boolean') {
+        setSessionAutoApprove(detail.allowAll)
+      }
+    }
+    window.addEventListener('railwise:session-approval-changed', onChanged)
+    return () => {
+      active = false
+      window.removeEventListener('railwise:session-approval-changed', onChanged)
+    }
+  }, [activeThreadId, runtimeReady])
+  const toggleSessionAutoApprove = async (): Promise<void> => {
+    if (!runtimeReady || !activeThreadId || sessionAutoApproveBusy || typeof window.workwise?.runtimeRequest !== 'function') return
+    const next = !sessionAutoApprove
+    setSessionAutoApproveBusy(true)
+    try {
+      const res = await window.workwise.runtimeRequest(
+        `/v1/threads/${encodeURIComponent(activeThreadId)}/session-approvals`,
+        'POST',
+        JSON.stringify({ allowAll: next })
+      )
+      if (res.ok) {
+        const parsed = (() => {
+          try {
+            return JSON.parse(res.body) as { allowAll?: boolean; resolvedApprovalIds?: string[] }
+          } catch {
+            return {}
+          }
+        })()
+        setSessionAutoApprove(typeof parsed.allowAll === 'boolean' ? parsed.allowAll : next)
+        const resolvedIds = Array.isArray(parsed.resolvedApprovalIds) ? new Set(parsed.resolvedApprovalIds) : null
+        if (next && resolvedIds && resolvedIds.size > 0) {
+          useChatStore.setState((s) => ({
+            blocks: s.blocks.map((b) =>
+              b.kind === 'approval' && b.status === 'pending' && resolvedIds.has(b.approvalId)
+                ? { ...b, status: 'allowed' as const }
+                : b
+            )
+          }))
+        }
+        void refreshTaskState()
+      }
+    } catch {
+      /* ignore network hiccup */
+    } finally {
+      setSessionAutoApproveBusy(false)
+    }
+  }
   const [menuSearch, setMenuSearch] = useState('')
   const [goalPanelOpen, setGoalPanelOpen] = useState(false)
   const [dismissedSlashInput, setDismissedSlashInput] = useState<string | null>(null)
@@ -805,6 +872,7 @@ export function FloatingComposer({
   const skillListRef = useRef<HTMLDivElement | null>(null)
   const fileListRef = useRef<HTMLDivElement | null>(null)
   const composerMenuButtonRef = useRef<HTMLButtonElement | null>(null)
+  const skillsShortcutButtonRef = useRef<HTMLButtonElement | null>(null)
   const composerMenuPanelRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -862,6 +930,7 @@ export function FloatingComposer({
       const dynamicSkillCommands = skillCommands
         .filter((skill) => skill.id.trim() && skill.name.trim())
         .sort((left, right) => {
+          if (route === 'engineering') return 0
           const leftProject = isProjectSkill(left, effectiveWorkspaceRoot)
           const rightProject = isProjectSkill(right, effectiveWorkspaceRoot)
           if (leftProject !== rightProject) return leftProject ? -1 : 1
@@ -1176,6 +1245,7 @@ export function FloatingComposer({
       const target = event.target
       if (!(target instanceof Node)) return
       if (composerMenuButtonRef.current?.contains(target)) return
+      if (skillsShortcutButtonRef.current?.contains(target)) return
       if (composerMenuPanelRef.current?.contains(target)) return
       if (goalPanelRef.current?.contains(target)) return
       setComposerMenu(null)
@@ -1790,7 +1860,7 @@ export function FloatingComposer({
                 onClick={handleAttachmentMenuClick}
               />
             ) : null}
-            {showIntentToolbar ? (
+            {showIntentToolbar || (route === 'engineering' && Boolean(onSelectCapability)) ? (
               <ComposerActionItem
                 label={t('composerMenuSkills')}
                 icon={Sparkles}
@@ -2266,12 +2336,12 @@ export function FloatingComposer({
             />
           ) : null}
           <div
-            className={`ds-composer-toolbar flex min-h-9 items-center gap-2 ${
+            className={`ds-composer-toolbar flex min-h-9 items-center gap-1.5 ${
               showToolbarStartControls ? 'justify-between' : 'justify-end'
             }`}
           >
             {showToolbarStartControls ? (
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overflow-y-hidden">
+              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {showComposerMenuButton ? (
                   <>
                     <button
@@ -2279,7 +2349,7 @@ export function FloatingComposer({
                       type="button"
                       disabled={!canOpenComposerMenu}
                       onClick={handleComposerMenuButtonClick}
-                      className={`ds-no-drag flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-45 ${
+                      className={`ds-no-drag flex ${compact ? 'h-7 w-7' : 'h-9 w-9'} shrink-0 items-center justify-center rounded-full text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-45 ${
                         composerMenuOpen ? 'bg-ds-hover text-ds-ink' : ''
                       }`}
                       aria-label={t('composerMenuTitle')}
@@ -2288,8 +2358,34 @@ export function FloatingComposer({
                       aria-controls={composerMenuOpen ? toolbarPicker ? composerPickerId : composerActionsId : undefined}
                       title={t('composerMenuTitle')}
                     >
-                      <Plus className="h-5 w-5" strokeWidth={1.8} />
+                      <Plus className={compact ? 'h-4 w-4' : 'h-5 w-5'} strokeWidth={1.8} />
                     </button>
+                    {route === 'engineering' && Boolean(onSelectCapability) ? (
+                      <button
+                        ref={skillsShortcutButtonRef}
+                        type="button"
+                        data-testid="engineering-composer-skills-btn"
+                        disabled={!canOpenSkillPicker}
+                        onClick={() => {
+                          if (composerMenu === 'skills') {
+                            setComposerMenu(null)
+                            draft.focusComposer()
+                          } else {
+                            openToolbarPicker('skills')
+                          }
+                        }}
+                        aria-expanded={composerMenu === 'skills'}
+                        title={t('composerMenuSkills')}
+                        className={`ds-no-drag inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-[11.5px] font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                          composerMenu === 'skills'
+                            ? 'border-accent/40 bg-accent/10 text-accent'
+                            : 'border-ds-border-muted bg-ds-card/80 text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                        }`}
+                      >
+                        <Sparkles className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.85} />
+                        <span>/{t('composerMenuSkills')}</span>
+                      </button>
+                    ) : null}
                     {mode === 'plan' ? (
                       <span
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-ds-hover px-2.5 text-[13px] font-medium text-ds-muted"
@@ -2313,10 +2409,28 @@ export function FloatingComposer({
               </div>
             ) : null}
             <div
-              className={`ds-composer-selectors flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 ${
+              className={`ds-composer-selectors flex min-w-0 max-w-full ${compact ? 'flex-nowrap' : 'flex-wrap'} items-center justify-end gap-1 ${
                 stretchModelPicker ? 'flex-1' : 'flex-[0_1_auto]'
               }`}
             >
+              {(route === 'chat' ? !compact && Boolean(activeThreadId) : route === 'engineering') ? (
+                <button
+                  type="button"
+                  data-testid="composer-session-auto-approve"
+                  disabled={!runtimeReady || !activeThreadId || sessionAutoApproveBusy}
+                  onClick={() => void toggleSessionAutoApprove()}
+                  aria-pressed={sessionAutoApprove}
+                  title={t(sessionAutoApprove ? 'approvalSessionAutoTitleOn' : 'approvalSessionAutoTitleOff')}
+                  className={`ds-no-drag inline-flex ${compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'} shrink-0 items-center gap-1 rounded-full border font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                    sessionAutoApprove
+                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-400/35 dark:border-emerald-300'
+                      : 'border-ds-border-muted bg-ds-card/80 text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                  }`}
+                >
+                  <ShieldCheck className={compact ? 'h-3 w-3 shrink-0' : 'h-3.5 w-3.5 shrink-0'} strokeWidth={1.9} />
+                  <span>{t(sessionAutoApprove ? 'approvalSessionAutoOn' : 'approvalSessionAutoOff')}</span>
+                </button>
+              ) : null}
               {onAgentChange && agentProfiles.length > 0 ? (
                 <FloatingComposerAgentPicker
                   profiles={agentProfiles}
@@ -2345,27 +2459,29 @@ export function FloatingComposer({
                 <button
                   type="button"
                   onClick={() => onInterrupt()}
-                  className="ds-no-drag flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white shadow-[0_10px_22px_rgba(15,23,42,0.22)] transition hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+                  className={`ds-no-drag flex ${compact ? 'h-8 w-8' : 'h-10 w-10'} shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)] transition hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200`}
                   aria-label={t('interrupt')}
                   title={t('interrupt')}
                 >
-                  <Square className="h-3.5 w-3.5 fill-current" strokeWidth={2.4} />
+                  <Square className={compact ? 'h-3 w-3 fill-current' : 'h-3.5 w-3.5 fill-current'} strokeWidth={2.4} />
                 </button>
               ) : null}
-              <button
-                type="button"
-                disabled={primaryActionDisabled}
-                onClick={handlePrimaryAction}
-                className="ds-no-drag flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white shadow-[0_10px_22px_rgba(15,23,42,0.22)] transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-ds-card disabled:text-ds-faint disabled:shadow-none dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 dark:disabled:bg-ds-card dark:disabled:text-ds-faint"
-                aria-label={primaryActionLabel}
-                title={primaryActionLabel}
-              >
-                {primaryActionLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} />
-                ) : (
-                  <Send className="h-4 w-4" strokeWidth={2.2} />
-                )}
-              </button>
+              {!busy || canSend ? (
+                <button
+                  type="button"
+                  disabled={primaryActionDisabled}
+                  onClick={handlePrimaryAction}
+                  className={`ds-no-drag flex ${compact ? 'h-8 w-8' : 'h-10 w-10'} shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)] transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-ds-card disabled:text-ds-faint disabled:shadow-none dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 dark:disabled:bg-ds-card dark:disabled:text-ds-faint`}
+                  aria-label={primaryActionLabel}
+                  title={primaryActionLabel}
+                >
+                  {primaryActionLoading ? (
+                    <Loader2 className={compact ? 'h-3.5 w-3.5 animate-spin' : 'h-4 w-4 animate-spin'} strokeWidth={2.2} />
+                  ) : (
+                    <Send className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} strokeWidth={2.2} />
+                  )}
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

@@ -98,4 +98,30 @@ describe('typed connector evidence persistence', () => {
     expect(persisted.summary).toBe(summary)
     expect(persisted.summary).not.toContain('private')
   })
+
+  it('preserves redacted bash commands, search queries, and sanitized URLs across persistence', () => {
+    const bashCall = sanitizeTurnItemForPersistence({
+      id: 'c1', kind: 'tool_call', turnId: 't', threadId: 'th', callId: 'call1', toolName: 'bash', toolKind: 'command_execution', role: 'assistant', status: 'running', createdAt: '2026-11-28T00:00:00Z',
+      arguments: { command: 'python3 /Users/alice/run.py --token=top-secret https://www.railwise.cn/about?api_key=abc' }
+    } as never) as { argumentSummary: string; arguments: Record<string, unknown> }
+    expect(bashCall.arguments).toEqual({})
+    expect(bashCall.argumentSummary).toContain('Command: python3 ~/run.py --token=[REDACTED] https://www.railwise.cn/about')
+    expect(bashCall.argumentSummary).not.toContain('top-secret')
+    expect(bashCall.argumentSummary).not.toContain('api_key=abc')
+
+    const searchCall = sanitizeTurnItemForPersistence({
+      id: 'c2', kind: 'tool_call', turnId: 't', threadId: 'th', callId: 'call2', toolName: 'web_search', toolKind: 'tool_call', role: 'assistant', status: 'running', createdAt: '2026-11-28T00:00:00Z',
+      arguments: { query: '宁波睿威工程技术有限公司 官网' }
+    } as never) as { argumentSummary: string }
+    expect(searchCall.argumentSummary).toContain('Query: 宁波睿威工程技术有限公司 官网')
+
+    const syntheticAuthPrefix = ['user', 'pass'].join(':')
+    const fetchCall = sanitizeTurnItemForPersistence({
+      id: 'c3', kind: 'tool_call', turnId: 't', threadId: 'th', callId: 'call3', toolName: 'web_fetch', toolKind: 'tool_call', role: 'assistant', status: 'running', createdAt: '2026-11-28T00:00:00Z',
+      arguments: { url: `https://${syntheticAuthPrefix}@www.railwise.cn/products?token=hidden` }
+    } as never) as { argumentSummary: string }
+    expect(fetchCall.argumentSummary).toContain('URL: https://www.railwise.cn/products')
+    expect(fetchCall.argumentSummary).not.toContain('pass')
+    expect(fetchCall.argumentSummary).not.toContain('hidden')
+  })
 })

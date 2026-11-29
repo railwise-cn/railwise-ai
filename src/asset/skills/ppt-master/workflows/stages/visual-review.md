@@ -4,6 +4,8 @@ description: Optional quality-gate stage for per-page rubric-based visual review
 
 # Visual Review Stage
 
+> **RailWise AI Desktop Override**: Do NOT launch `svg_editor/server.py`, `visual_review.py`, Playwright, or LibreOffice/`soffice` inside RailWise AI Desktop. RailWise AI previews and edits exported `.pptx` slides visually inside the right sidebar natively. Skip this stage and export directly via `ppt_master_export` after `ppt_master_quality_check`.
+
 > Optional Generate-PPTX quality stage. Goal: reduce human iteration by letting AI subagents visually self-check each rendered slide against a fixed rubric and apply atomic position/spacing fixes.
 >
 > Reads `<project>/svg_output/<page>.svg` and a pre-rendered PNG of each slide, then either applies a fix or flags `needs_human`. **Never touches** brand decisions, layout structure, or other files.

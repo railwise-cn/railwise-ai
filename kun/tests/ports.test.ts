@@ -49,10 +49,10 @@ describe('tool persistence security', () => {
     })
   })
 
-  it('shows only allowlisted command subcommands and hides absolute path basenames', () => {
+  it('preserves redacted commands while hiding absolute path basenames and rejecting unsafe paths', () => {
     const bashSummary = buildToolArgumentSummary({
       toolName: 'bash',
-      arguments: { command: 'cat confidential-plan.txt' }
+      arguments: { command: 'curl -H "Authorization: Bearer secret-123" https://example.com/api?token=secret-456' }
     })
     const writeSummary = buildToolArgumentSummary({
       toolName: 'write',
@@ -64,8 +64,10 @@ describe('tool persistence security', () => {
       workspace: '/workspace'
     })
 
-    expect(bashSummary).toContain('Command: cat')
-    expect(bashSummary).not.toContain('confidential-plan.txt')
+    expect(bashSummary).toContain('Command: curl')
+    expect(bashSummary).toContain('https://example.com/api')
+    expect(bashSummary).not.toContain('secret-123')
+    expect(bashSummary).not.toContain('secret-456')
     expect(writeSummary).toContain('Target: <absolute-path>')
     expect(writeSummary).not.toContain('secret-report.docx')
     expect(unsafePathSummary).toContain('Target: <unsafe-path>')
@@ -240,8 +242,6 @@ describe('LocalToolHost', () => {
     )
 
     expect(summary).toContain('Command: git commit')
-    expect(summary).toContain('Arguments and sensitive values: omitted')
-    expect(summary).not.toContain('approval-secret-message')
     expect(summary).not.toContain('approval-secret-token')
   })
 

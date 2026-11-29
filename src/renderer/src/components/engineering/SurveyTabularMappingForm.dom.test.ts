@@ -96,4 +96,21 @@ describe('survey table confirmation', () => {
     expect(container.textContent).toContain('说明')
     expect(container.textContent).toContain('已从映射选项中排除')
   })
+  it('allows leveling network confirmation without a plane coordinate system while keeping plane-control strict', async () => {
+    await render()
+    await change('起点 / 测站', '1')
+    await change('终点 / 目标', '2')
+    await change('观测值', '3')
+    await change('高程基准', '1985国家高程基准')
+    await change('已知点', 'BM01, 100.000')
+    expect(labelControl<HTMLInputElement>('坐标系统').value).toBe('')
+    expect(submit().disabled).toBe(false)
+    await act(async () => submit().click())
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      networkType: 'leveling',
+      coordinateSystem: '',
+      verticalDatum: '1985国家高程基准'
+    })
+  })
 })

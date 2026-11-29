@@ -132,7 +132,7 @@ describe('Survey composer continuity', () => {
 
   it('passes provider identity to the shared picker even when model names match', async () => {
     await render()
-    expect(composer.hideModelPicker).toBe(true)
+    expect(composer.hideModelPicker).toBe(false)
     expect(composer.composerModel).toBe('shared-model')
     expect(composer.composerProviderId).toBe('provider-a')
     await act(async () => useChatStore.setState({ composerProviderId: 'provider-b' }))

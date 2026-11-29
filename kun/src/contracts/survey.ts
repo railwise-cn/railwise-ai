@@ -1126,6 +1126,24 @@ export const SurveyNetworkReimportRequest = z.object({
 }).strict()
 export type SurveyNetworkReimportRequest = z.infer<typeof SurveyNetworkReimportRequest>
 
+/** User-triggered re-declaration of datum/known points/networkType from preserved authenticated bytes. */
+export const SurveyNetworkRedeclareRequest = z.object({
+  projectId: z.string().min(1),
+  expectedRevision: z.number().int().nonnegative(),
+  idempotencyKey: z.string().min(8).max(200),
+  sourceNetworkId: z.string().min(1),
+  sourceNetworkRevision: z.number().int().positive(),
+  sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  networkType: SurveyNetworkTypeV1.optional(),
+  transformType: CoordinateTransformTypeV1.optional(),
+  knownPoints: z.array(SurveyKnownPointInputV1).max(10_000).optional(),
+  referenceDeclaration: z.object({
+    coordinateSystem: z.string().trim().min(1).max(256).optional(),
+    verticalDatum: z.string().trim().min(1).max(256).optional()
+  }).strict().refine(value => Boolean(value.coordinateSystem || value.verticalDatum), { message: 'at least one reference declaration is required' }).optional()
+}).strict()
+export type SurveyNetworkRedeclareRequest = z.infer<typeof SurveyNetworkRedeclareRequest>
+
 export const SurveyNetworkValidateRequest = z.object({ expectedRevision: z.number().int().nonnegative(), idempotencyKey: z.string().min(8).max(200) }).strict()
 export const AdjustmentRequestV1 = z.object({ networkId: z.string().min(1), expectedRevision: z.number().int().nonnegative(), idempotencyKey: z.string().min(8).max(200), method: AdjustmentRunV1.shape.method.optional(), constraint: AdjustmentRunV1.shape.constraint.optional() }).strict()
 export const AdjustmentMutationRequestV1 = z.object({ expectedRevision: z.number().int().nonnegative(), idempotencyKey: z.string().min(8).max(200), reason: z.string().max(500).optional() }).strict()

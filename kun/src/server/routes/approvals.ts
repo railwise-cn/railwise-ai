@@ -30,9 +30,11 @@ export async function decideApproval(input: {
   if (!approval) {
     return ERRORS.notFound(`approval not found: ${input.approvalId}`)
   }
+  const scope = parsed.data.scope ?? 'once'
   const response: ApprovalDecisionResponse = {
     approvalId: input.approvalId,
     decision: parsed.data.decision,
+    ...(scope !== 'once' ? { scope } : {}),
     status: parsed.data.decision === 'allow' ? 'allowed' : 'denied'
   }
   const detached = input.gate.hasLiveResolver?.(input.approvalId) === false
@@ -49,7 +51,7 @@ export async function decideApproval(input: {
   if (approval.status !== 'pending') {
     return ERRORS.conflict('This approval is no longer available. Refresh the task to see its current state.')
   }
-  const accepted = input.gate.decide(input.approvalId, parsed.data.decision, parsed.data.reason)
+  const accepted = input.gate.decide(input.approvalId, parsed.data.decision, parsed.data.reason, scope)
   const expired = !accepted && input.gate.get(input.approvalId)?.status === 'expired'
   if (!accepted && !expired) return ERRORS.conflict('This approval is no longer available. Refresh the task to see its current state.')
   await input.events.record({

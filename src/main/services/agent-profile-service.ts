@@ -30,7 +30,7 @@ const BUILT_IN_PROFILES: AgentProfileV1[] = [
     toolAllowlist: ['*'],
     mcpAllowlist: ['*'],
     trustLevel: 'workspace-write',
-    budget: { maxAttempts: 8, maxDurationMs: 30 * 60 * 1000 },
+    budget: { maxAttempts: 16, maxDurationMs: 120 * 60 * 1000 },
     builtIn: true,
     source: 'built-in',
     revision: 1
@@ -184,8 +184,8 @@ function parseProfile(
     ...(stringArray(raw.skills).length ? { preferredSkillIds: stringArray(raw.skills) } : {}),
     trustLevel,
     budget: {
-      maxAttempts: positiveInt(budget.maxAttempts, 8),
-      maxDurationMs: positiveInt(budget.maxDurationMs, 30 * 60 * 1000),
+      maxAttempts: positiveInt(budget.maxAttempts, 16),
+      maxDurationMs: positiveInt(budget.maxDurationMs, 120 * 60 * 1000),
       ...(maxCostUsd ? { maxCostUsd } : {})
     },
     builtIn: false,

@@ -1,16 +1,45 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
+import type { ApprovalPolicy, SandboxMode } from '@shared/app-settings'
+import type { CallableCapabilityChoice, CallableCapabilityReference } from '@shared/callable-capabilities'
 import { getProvider } from '../../agent/registry'
+import { rendererRuntimeClient } from '../../agent/runtime-client'
 import type { CoreRuntimeInfoJson } from '../../agent/runtime-contract'
 import { prepareImageAttachmentUpload } from '../../lib/image-attachment-upload'
 import { attachmentImportErrorKey, selectFilesForAvailableAttachmentSlots } from '../../lib/attachment-selection'
 import { useChatStore } from '../../store/chat-store'
-import { FloatingComposer } from '../chat/FloatingComposer'
+import { FloatingComposer, type ComposerExecutionSettings } from '../chat/FloatingComposer'
 import { composerReasoningEffortRequestValue, type ComposerReasoningEffort } from '../chat/FloatingComposerModelPicker'
 import { EMPTY_ENGINEERING_DRAFT, useEngineeringConversationDrafts } from './engineering-conversation-drafts'
 import { isSurveyImportFile, SURVEY_FILE_ACCEPT } from './survey-file-selection'
 import { engineeringProfessionalText } from './engineering-professional-text'
+
+type RuntimeSkillItem = {
+  id: string
+  name: string
+  description?: string
+  root?: string
+  scope?: 'project' | 'global'
+  legacy?: boolean
+  triggers?: {
+    commands?: string[]
+    fileTypes?: string[]
+    promptPatterns?: string[]
+  }
+}
+
+const PRIORITY_ENGINEERING_SKILL_IDS = new Set([
+  'di-bao-monitoring',
+  'operational-monitoring',
+  'rail-any-station-control-network',
+  'engineering-delivery',
+  'third-party-monitoring',
+  'tender-master',
+  'ppt-master',
+  'antv-chart-skill',
+  'arch-diagram-skill'
+])
 
 function professionalAttachmentError(error: unknown, fallback: string): string {
   const raw = error instanceof Error ? error.message : String(error)
@@ -25,13 +54,33 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
   const scope = JSON.stringify([workspaceRoot, projectId])
   const draft = useEngineeringConversationDrafts((state) => state.drafts[scope] ?? EMPTY_ENGINEERING_DRAFT)
   const update = useEngineeringConversationDrafts((state) => state.update)
-  const { busy, queuedMessages, composerModel, composerProviderId, composerPickList, composerModelGroups, setComposerModel, sendMessage, interrupt, removeQueuedMessage } = useChatStore(useShallow((state) => ({
+  const { busy, queuedMessages, composerModel, composerProviderId, composerPickList, composerModelGroups, setComposerModel, sendMessage, interrupt, removeQueuedMessage, probeRuntime } = useChatStore(useShallow((state) => ({
     busy: state.busy, queuedMessages: state.queuedMessages,
     composerModel: state.composerModel, composerPickList: state.composerPickList, composerModelGroups: state.composerModelGroups,
     composerProviderId: state.composerProviderId,
-    setComposerModel: state.setComposerModel, sendMessage: state.sendMessage, interrupt: state.interrupt, removeQueuedMessage: state.removeQueuedMessage
+    setComposerModel: state.setComposerModel, sendMessage: state.sendMessage, interrupt: state.interrupt, removeQueuedMessage: state.removeQueuedMessage,
+    probeRuntime: state.probeRuntime
   })))
   const [runtimeInfo, setRuntimeInfo] = useState<CoreRuntimeInfoJson | null>(null)
+  const [executionSettings, setExecutionSettings] = useState<ComposerExecutionSettings | null>(null)
+  const [executionApplying, setExecutionApplying] = useState(false)
+  const [rawSkills, setRawSkills] = useState<RuntimeSkillItem[] | undefined>(undefined)
+  const [selectedCapabilitiesByScope, setSelectedCapabilitiesByScope] = useState<Record<string, CallableCapabilityChoice[]>>({})
+  const selectedCapabilities = selectedCapabilitiesByScope[scope] ?? []
+  const selectCapability = (choice: CallableCapabilityChoice): void => {
+    setSelectedCapabilitiesByScope((prev) => {
+      const current = prev[scope] ?? []
+      if (current.some((item) => item.kind === choice.kind && item.id === choice.id)) return prev
+      return { ...prev, [scope]: [...current, choice] }
+    })
+  }
+  const removeCapability = (reference: CallableCapabilityReference): void => {
+    setSelectedCapabilitiesByScope((prev) => {
+      const current = prev[scope] ?? []
+      return { ...prev, [scope]: current.filter((item) => !(item.kind === reference.kind && item.id === reference.id)) }
+    })
+  }
+
   const effort = draft.reasoningEffort ?? 'max'
   const setEffort = (reasoningEffort: ComposerReasoningEffort): void => update(scope, value => ({ ...value, reasoningEffort }))
   const isCurrentThread = (): boolean => {
@@ -39,12 +88,81 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
     const thread = state.threads.find((item) => item.id === threadId)
     return state.route === 'engineering' && state.activeThreadId === threadId && thread?.domain === 'engineering' && thread.projectId === projectId && thread.workspace === workspaceRoot
   }
+
   useEffect(() => {
     let cancelled = false
     if (!ready) { setRuntimeInfo(null); return }
     void getProvider().getRuntimeInfo?.().then((info) => { if (!cancelled) setRuntimeInfo(info) }).catch(() => { if (!cancelled) setRuntimeInfo(null) })
     return () => { cancelled = true }
   }, [ready])
+
+  useEffect(() => {
+    let cancelled = false
+    if (typeof window === 'undefined' || typeof window.workwise?.getSettings !== 'function') return
+    void rendererRuntimeClient.getSettings()
+      .then((settings) => {
+        if (cancelled || !settings?.agents?.kun) return
+        setExecutionSettings({
+          approvalPolicy: settings.agents.kun.approvalPolicy,
+          sandboxMode: settings.agents.kun.sandboxMode
+        })
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!ready || typeof window === 'undefined' || typeof window.workwise?.runtimeRequest !== 'function') {
+      setRawSkills(undefined)
+      return
+    }
+    const query = workspaceRoot ? `?workspace=${encodeURIComponent(workspaceRoot)}` : ''
+    void rendererRuntimeClient.runtimeRequest(`/v1/skills${query}`)
+      .then((response) => {
+        if (cancelled || !response.ok) return
+        const parsed = JSON.parse(response.body) as { skills?: RuntimeSkillItem[] }
+        if (Array.isArray(parsed.skills)) setRawSkills(parsed.skills)
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [ready, workspaceRoot])
+
+  const skillCommands = useMemo(() => {
+    if (!rawSkills) return undefined
+    return [...rawSkills].sort((left, right) => {
+      const leftPriority = PRIORITY_ENGINEERING_SKILL_IDS.has(left.id) ? 0 : 1
+      const rightPriority = PRIORITY_ENGINEERING_SKILL_IDS.has(right.id) ? 0 : 1
+      if (leftPriority !== rightPriority) return leftPriority - rightPriority
+      return left.name.localeCompare(right.name)
+    })
+  }, [rawSkills])
+
+  const handleExecutionSettingsChange = (patch: Partial<ComposerExecutionSettings>): void => {
+    if (!executionSettings || executionApplying || typeof window.workwise?.setSettings !== 'function') return
+    const previous = executionSettings
+    const next = { ...previous, ...patch }
+    setExecutionSettings(next)
+    setExecutionApplying(true)
+    void rendererRuntimeClient.setSettings({
+      agents: {
+        kun: {
+          ...(patch.approvalPolicy ? { approvalPolicy: patch.approvalPolicy as ApprovalPolicy } : {}),
+          ...(patch.sandboxMode ? { sandboxMode: patch.sandboxMode as SandboxMode } : {})
+        }
+      }
+    }).then((saved) => {
+      if (saved?.agents?.kun) {
+        setExecutionSettings({
+          approvalPolicy: saved.agents.kun.approvalPolicy,
+          sandboxMode: saved.agents.kun.sandboxMode
+        })
+      }
+      void probeRuntime?.('background')
+    }).catch(() => {
+      setExecutionSettings(previous)
+    }).finally(() => setExecutionApplying(false))
+  }
 
   const pickAttachments = async (files: File[]): Promise<void> => {
     const provider = getProvider()
@@ -104,18 +222,25 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
     if (draft.attachments.some((item) => item.state && !['ready', 'degraded'].includes(item.state))) {
       update(scope, (value) => ({ ...value, error: t('engineeringAttachmentNotReady') })); return
     }
-    if (!draft.input.trim() && !draft.attachments.length) return
-    const text = draft.input.trim() || t('engineeringAttachmentOnlyPrompt')
+    if (!draft.input.trim() && !draft.attachments.length && !selectedCapabilities.length) return
+    const text = draft.input.trim() || (selectedCapabilities.length ? `/${selectedCapabilities.map((item) => item.id).join(' /')}` : t('engineeringAttachmentOnlyPrompt'))
     const context = draft.evidenceContext ?? draft.viewContext
     const prompt = context?.typedEvidence
       ? `${text}\n\nSelected Survey evidence (reference only, not execution approval): ${JSON.stringify(context)}\nRead this exact typedEvidence using survey_read_evidence before answering. Do not substitute another record or execute a calculation. If unavailable or stale, report that limitation.`
       : context ? `${text}\n\nSelected Survey evidence (reference IDs only, not execution approval; resolve current records before answering): ${JSON.stringify(context)}\nRead these exact legacy selectors using survey_read_context before answering. This selection has no typedEvidence; do not invent a typed reference or pass it to survey_read_evidence. Preserve every supplied ID, revision, hash and row selector. Do not substitute another record or execute a calculation. If unavailable or stale, report that limitation.` : text
+    const capabilityReferences = selectedCapabilities.map(({ kind, id }) => ({ kind, id }))
     const sent = await sendMessage(prompt, 'agent', {
       displayText: text,
       attachments: draft.attachments, attachmentIds: draft.attachments.map((item) => item.id),
+      ...(capabilityReferences.length ? { capabilityReferences } : {}),
       reasoningEffort: composerReasoningEffortRequestValue(effort)
     })
-    if (sent) update(scope, (value) => ({ ...value, input: value.input === draft.input ? '' : value.input, evidenceContext: value.evidenceContext === draft.evidenceContext ? undefined : value.evidenceContext, viewContext: draft.evidenceContext && value.viewContext === draft.evidenceContext ? undefined : value.viewContext, attachments: value.attachments.filter((item) => !draft.attachments.some((sentItem) => sentItem.id === item.id)), error: null }))
+    if (sent) {
+      if (selectedCapabilities.length) {
+        setSelectedCapabilitiesByScope((prev) => ({ ...prev, [scope]: [] }))
+      }
+      update(scope, (value) => ({ ...value, input: value.input === draft.input ? '' : value.input, evidenceContext: value.evidenceContext === draft.evidenceContext ? undefined : value.evidenceContext, viewContext: draft.evidenceContext && value.viewContext === draft.evidenceContext ? undefined : value.viewContext, attachments: value.attachments.filter((item) => !draft.attachments.some((sentItem) => sentItem.id === item.id)), error: null }))
+    }
   }
 
   const selected = draft.evidenceContext
@@ -136,27 +261,34 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
       <button type="button" aria-label={t('surveyClearEvidence')} className="shrink-0 text-accent" onClick={() => update(scope, value => ({ ...value, viewContext: value.viewContext === value.evidenceContext ? undefined : value.viewContext, evidenceContext: undefined }))}>{t('surveyClearEvidence')}</button>
     </div> : null}
     <FloatingComposer
-    variant="compact" forceToolbarRow workspaceRootOverride={workspaceRoot}
-    input={draft.input} setInput={(input) => update(scope, (value) => ({ ...value, input }))}
-    mode="agent" setMode={() => undefined} busy={Boolean(threadId) && busy}
-    runtimeReady={ready && Boolean(threadId)} hasActiveThread={Boolean(threadId)}
-    unavailableReason={!ready ? unavailableReason : !projectId ? t('engineeringCreateProjectBind') : !threadId ? t('engineeringConversationPreparing') : undefined}
-    composerModel={composerModel} composerPickList={composerPickList} composerModelGroups={composerModelGroups}
-    composerProviderId={composerProviderId}
-    composerReasoningEffort={effort} onComposerModelChange={setComposerModel} onComposerReasoningEffortChange={setEffort}
-    hideModelPicker
-    queuedMessages={threadId ? queuedMessages : []} onRemoveQueuedMessage={removeQueuedMessage}
-    attachments={draft.attachments} attachmentUploadEnabled={runtimeInfo?.capabilities.attachments.available === true}
-    attachmentAccept={`${SURVEY_FILE_ACCEPT},.pdf,.docx,.pptx,.md,.markdown,image/png,image/jpeg,image/gif,image/webp`}
-    isAdditionalAttachment={isSurveyImportFile}
-    attachmentUploadBusy={draft.uploading} attachmentUploadError={draft.error}
-    onPickAttachments={(files) => void pickAttachments(files)}
-    onRemoveAttachment={(id) => {
-      const item = draft.attachments.find((attachment) => attachment.id === id)
-      if (item?.state === 'parsing') void window.workwise.cancelChatAttachmentImport(id)
-      update(scope, (value) => ({ ...value, attachments: value.attachments.filter((attachment) => attachment.id !== id) }))
-    }}
-    onRetryAttachment={(id) => void retryAttachment(id)}
-    onSend={() => void send()} onInterrupt={(options) => { if (isCurrentThread()) void interrupt(options) }}
-  /></div>
+      variant="compact" forceToolbarRow workspaceRootOverride={workspaceRoot}
+      input={draft.input} setInput={(input) => update(scope, (value) => ({ ...value, input }))}
+      mode="agent" setMode={() => undefined} busy={Boolean(threadId) && busy}
+      runtimeReady={ready && Boolean(threadId)} hasActiveThread={Boolean(threadId)}
+      unavailableReason={!ready ? unavailableReason : !projectId ? t('engineeringCreateProjectBind') : !threadId ? t('engineeringConversationPreparing') : undefined}
+      composerModel={composerModel} composerPickList={composerPickList} composerModelGroups={composerModelGroups}
+      composerProviderId={composerProviderId}
+      composerReasoningEffort={effort} onComposerModelChange={setComposerModel} onComposerReasoningEffortChange={setEffort}
+      hideModelPicker={false}
+      executionSettings={executionSettings}
+      executionSettingsApplying={executionApplying}
+      onExecutionSettingsChange={executionSettings ? handleExecutionSettingsChange : undefined}
+      skillCommands={skillCommands}
+      selectedCapabilities={selectedCapabilities}
+      onSelectCapability={selectCapability}
+      onRemoveCapability={removeCapability}
+      queuedMessages={threadId ? queuedMessages : []} onRemoveQueuedMessage={removeQueuedMessage}
+      attachments={draft.attachments} attachmentUploadEnabled={runtimeInfo?.capabilities.attachments.available === true}
+      attachmentAccept={`${SURVEY_FILE_ACCEPT},.pdf,.docx,.pptx,.md,.markdown,image/png,image/jpeg,image/gif,image/webp`}
+      isAdditionalAttachment={isSurveyImportFile}
+      attachmentUploadBusy={draft.uploading} attachmentUploadError={draft.error}
+      onPickAttachments={(files) => void pickAttachments(files)}
+      onRemoveAttachment={(id) => {
+        const item = draft.attachments.find((attachment) => attachment.id === id)
+        if (item?.state === 'parsing') void window.workwise.cancelChatAttachmentImport(id)
+        update(scope, (value) => ({ ...value, attachments: value.attachments.filter((attachment) => attachment.id !== id) }))
+      }}
+      onRetryAttachment={(id) => void retryAttachment(id)}
+      onSend={() => void send()} onInterrupt={(options) => { if (isCurrentThread()) void interrupt(options) }}
+    /></div>
 }

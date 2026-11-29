@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -500,6 +500,47 @@ describe('PluginManagementService', () => {
       idempotencyKey: 'expired-review'
     })).rejects.toThrow(/expired/i)
     await expect(service.cancelPrepared(prepared.id)).resolves.toBe(false)
+  })
+
+  it('promotes a workspace-scoped plugin to global user scope without re-downloading its artifact', async () => {
+    const root = await tempRoot('promote-global-scope')
+    const sourcePath = join(root, 'fixture.wwx')
+    await writeArchive(sourcePath)
+    const service = createService(root)
+    const prepared = await service.prepareImport({ sourcePath })
+    const workspaceRoot = join(root, 'workspace-a')
+    await mkdir(workspaceRoot, { recursive: true })
+
+    const installed = await service.installPrepared({
+      preparedId: prepared.id,
+      reviewSha256: prepared.reviewSha256,
+      expectedCurrentVersion: null,
+      scope: 'workspace',
+      workspaceRoot,
+      permissions: [{ permissionId: 'workspace-read', decision: 'granted' }],
+      idempotencyKey: 'promote-install'
+    })
+    expect(installed.scope).toBe('workspace')
+    expect(installed.workspaceRoot).toBe(await realpath(workspaceRoot))
+
+    const promoted = await service.updatePermissions(prepared.package, {
+      packageId: installed.packageId,
+      expectedCurrentVersion: installed.version,
+      reviewSha256: prepared.reviewSha256,
+      scope: 'user',
+      permissions: [{ permissionId: 'workspace-read', decision: 'granted' }],
+      idempotencyKey: 'promote-to-global'
+    })
+    expect(promoted.scope).toBe('user')
+    expect(promoted.workspaceRoot).toBeUndefined()
+    expect(promoted.artifact.location).toBe(installed.artifact.location)
+    expect(promoted.artifact.sha256).toBe(installed.artifact.sha256)
+    await expect(service.listInstalled()).resolves.toEqual([
+      expect.objectContaining({
+        packageId: installed.packageId,
+        scope: 'user'
+      })
+    ])
   })
 
   it('removes expired UUID staging directories left by a previous process', async () => {

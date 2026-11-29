@@ -137,7 +137,10 @@ export class TaskRunRepository {
       const task = this.get(taskId)
       if (!task) throw Object.assign(new Error('task not found'), { code: 'not_found' })
       if (task.revision !== expectedRevision) throw new TaskRevisionConflictError(expectedRevision, task.revision)
-      if (task.parentTaskId || task.retryOfTaskId || task.rootTaskId && task.rootTaskId !== task.id || !['paused', 'failed'].includes(task.status) || task.budget.version !== 2) {
+      const isLegacyBudgetCancelled =
+        task.status === 'cancelled' &&
+        ['execution_budget_exhausted', 'duration_budget_exhausted', 'turn_total_timeout'].includes(task.stalledReason ?? '')
+      if (task.parentTaskId || task.retryOfTaskId || task.rootTaskId && task.rootTaskId !== task.id || (!['paused', 'failed'].includes(task.status) && !isLegacyBudgetCancelled) || task.budget.version !== 2) {
         throw Object.assign(new Error('请先暂停根任务或等待其失败停止；仅支持追加新版任务的执行时间。'), { code: 'invalid_state' })
       }
       const before = task.budget.maxExecutionMs ?? task.budget.maxDurationMs
@@ -210,6 +213,30 @@ export class TaskRunRepository {
 
   findActiveByOrigin(threadId: string): TaskRun | null {
     return this.listActiveByOrigin(threadId, 1)[0] ?? null
+  }
+
+  findLatestRecoverableByOrigin(threadId: string): { root: TaskRun; current: TaskRun } | null {
+    const rows = this.db.prepare(`SELECT * FROM task_runs
+      WHERE (thread_id = ? OR json_extract(data_json,'$.originThreadId') = ?)
+      AND json_extract(data_json,'$.parentTaskId') IS NULL
+      AND json_extract(data_json,'$.retryOfTaskId') IS NULL
+      AND json_extract(data_json,'$.scheduledBy') IS NULL
+      AND COALESCE(json_extract(data_json,'$.visibility'),'task') NOT IN ('chat','internal')
+      ORDER BY updated_at DESC,id DESC LIMIT 5`).all(threadId, threadId) as TaskRunRow[]
+    for (const row of rows) {
+      const root = this.parseRun(row)
+      const current = this.currentExecution(root.id) ?? root
+      if (current.status === 'completed') return null
+      if (
+        current.status === 'failed' ||
+        (current.status === 'cancelled' &&
+          ['execution_budget_exhausted', 'duration_budget_exhausted', 'turn_total_timeout'].includes(current.stalledReason ?? ''))
+      ) {
+        return { root, current }
+      }
+      if (!['completed', 'failed', 'cancelled'].includes(current.status)) return null
+    }
+    return null
   }
 
   listActiveByOrigin(threadId: string, limit: number): TaskRun[] {

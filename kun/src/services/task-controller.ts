@@ -71,7 +71,7 @@ import { currentEgoTaskSpaceBinding, validEgoDocumentEvidence, verifiedEgoTaskSp
 import { EGO_PERMISSION_CODES, taskPermissionCapability, taskPermissionFailure } from './task-permission-recovery.js'
 
 const DEFAULT_MAX_ATTEMPTS = 8
-const DEFAULT_MAX_DURATION_MS = 30 * 60 * 1000
+const DEFAULT_MAX_DURATION_MS = 120 * 60 * 1000
 const TERMINAL = new Set<TaskRunStatus>(['completed', 'failed', 'cancelled'])
 const BARE_TASK_CONTINUATION_PATTERN = /^(?:(?:请)?继续(?:执行|完成|处理|推进|做|生成|制作|重试|下一步)?|继续(?:完成)?(?:尚未完成的)?(?:任务|工作)(?:，|,|\s)*(?:推进)?|重试|再试(?:一次|一下)?|重新尝试|(?:确认|同意(?:授权)?|允许|可以(?:了)?)(?:，|,|\s)*(?:开始(?:执行|处理|推进)?|继续(?:执行|完成|处理|推进|做|生成|制作|重试)?|执行|推进|启动)|go\s+ahead|continue|resume|retry|try\s+again|proceed)[。.!！\s]*$/i
 const AUTOMATIC_RECOVERY_PATTERN = /^Continue the persisted task automatically after an application restart\./i
@@ -196,8 +196,19 @@ export class TaskController {
     engineeringPlanId?: string
     continuationTaskId?: string
   }): TaskRun {
-    const active = this.repository.findActiveByThread(input.thread.id)
+    let active = this.repository.findActiveByThread(input.thread.id)
     const now = this.nowIso()
+    if (active?.visibility === 'chat' && !input.continuationTaskId) {
+      const activeTurn = active.activeTurnId ? input.thread.turns.find(turn => turn.id === active!.activeTurnId) : undefined
+      if (
+        !activeTurn ||
+        ['aborted', 'failed', 'completed'].includes(activeTurn.status) ||
+        (!this.attemptTokens.has(active.activeTurnId ?? '') && ['waiting_approval', 'waiting_user', 'paused', 'stalled'].includes(active.status))
+      ) {
+        this.settleOrphanedChatTask(active, 'superseded_by_new_turn', now)
+        active = this.repository.findActiveByThread(input.thread.id)
+      }
+    }
     const consultation = input.thread.domain === 'engineering' && !input.engineeringExecution
     if (input.continuationTaskId && active?.id !== input.continuationTaskId) {
       throw Object.assign(new Error('the task to resume is no longer active for this thread'), { code: 'invalid_state' })
@@ -1005,6 +1016,10 @@ export class TaskController {
     return { ready: true }
   }
 
+  async reconcileTaskHostShell(taskId: string): Promise<void> {
+    await this.reconcileHostShell?.(taskId)
+  }
+
   async assessCandidate(threadId: string, turnId: string): Promise<TaskCandidateDecision> {
     let task = this.repository.findActiveByThread(threadId)
     if (!task) {
@@ -1405,8 +1420,16 @@ export class TaskController {
     const hostShell = this.hostShellState(task)
     const unsettled = [...this.repository.unsettledOperations(task.id).filter(operation => operation.kind === 'tool'), ...hostShell.unknown]
     if (unsettled.length) return this.stallUnknown(task,unsettled.map(operation=>operation.id))
-    if (code === 'operation_cancelled' || code === 'turn_total_timeout') {
-      return this.finish(task, code === 'operation_cancelled' ? 'cancelled' : 'failed', message)
+    if (code === 'operation_cancelled') {
+      return this.finish(task, 'cancelled', message)
+    }
+    if (code === 'turn_total_timeout' || code === 'execution_budget_exhausted' || code === 'cost_budget_exhausted') {
+      const nodeErrorCode = code === 'execution_budget_exhausted'
+        ? 'execution_budget_exhausted'
+        : code === 'turn_total_timeout'
+          ? 'duration_budget_exhausted'
+          : 'cost_budget_exhausted'
+      return this.finish(task, 'failed', message, undefined, nodeErrorCode)
     }
     if (code === 'web_access_exhausted' || code === 'max_tokens' || code === 'tool_storm_recovery_exhausted') {
       return this.finish(task, 'failed', message, code === 'tool_storm_recovery_exhausted' ? 'tool_repeated_failure' : undefined)
@@ -2215,8 +2238,52 @@ export class TaskController {
     return this.finish(task, 'cancelled', reason).task
   }
 
-  reconcileStartup(excludeTaskIds: ReadonlySet<string> = new Set(), onlyTaskIds?: ReadonlySet<string>): TaskRun[] {
+  private settleOrphanedChatTask(task: TaskRun, reason: string, now: string): void {
+    if (task.visibility !== 'chat' || TERMINAL.has(task.status)) return
+    this.repository.transact(() => {
+      for (const req of this.repository.humanRequests()) {
+        if (req.status !== 'pending') continue
+        if (req.threadId === task.threadId && (!task.activeTurnId || req.turnId === task.activeTurnId)) {
+          this.repository.resolveHumanRequest(req.id, { decision: 'deny', reason }, 'expired', now)
+        }
+      }
+      const latest = this.repository.get(task.id)
+      if (latest && !TERMINAL.has(latest.status)) {
+        this.repository.update(latest.id, latest.revision, (current) => ({
+          ...current,
+          status: 'cancelled',
+          waitingReason: undefined,
+          stalledReason: reason,
+          activeTurnId: undefined,
+          updatedAt: now
+        }), {
+          key: `chat-wrapper-settled:${latest.revision}:${now}`,
+          kind: 'task_cancelled',
+          payload: { reason },
+          createdAt: now
+        })
+      }
+    })
+  }
+
+  reconcileStartup(
+    excludeTaskIds: ReadonlySet<string> = new Set(),
+    onlyTaskIds?: ReadonlySet<string>,
+    options?: { pauseInteractiveOnStartup?: boolean | ((task: TaskRun) => boolean) }
+  ): TaskRun[] {
     const now = this.nowIso()
+    if (!onlyTaskIds) {
+      for (const item of this.repository.list({ limit: 500 })) {
+        if (
+          item.visibility === 'chat' &&
+          !TERMINAL.has(item.status) &&
+          !excludeTaskIds.has(item.id) &&
+          !this.attemptTokens.has(item.activeTurnId ?? '')
+        ) {
+          this.settleOrphanedChatTask(item, 'application_restarted', now)
+        }
+      }
+    }
     const recovered = this.repository.reconcileExpired(now)
       .filter((task) => !excludeTaskIds.has(task.id) && (!onlyTaskIds || onlyTaskIds.has(task.id)))
       .map((task) => {
@@ -2238,6 +2305,29 @@ export class TaskController {
       const hostShell = this.hostShellState(task)
       if (hostShell.lastFailed) {
         return this.repository.update(task.id,task.revision,current=>({...current,status:'waiting_user',waitingReason:'上次已授权命令没有执行成功。请先处理失败原因，再明确授权新的检查命令；系统不会自动重放。',stalledReason:undefined,updatedAt:now}),{key:`recovery-shell-failed:${hostShell.lastFailed.id}`,kind:'task_waiting_user',payload:{operationId:hostShell.lastFailed.id},createdAt:now})
+      }
+      const shouldPauseInteractive = typeof options?.pauseInteractiveOnStartup === 'function'
+        ? options.pauseInteractiveOnStartup(task)
+        : Boolean(options?.pauseInteractiveOnStartup && !task.scheduledBy && !task.flowRunId && !task.engineeringPlanId)
+      if (shouldPauseInteractive) {
+        const paused = this.repository.update(task.id, task.revision, (current) => ({
+          ...current,
+          status: 'paused',
+          waitingReason: '应用上次退出时该任务尚未完成。你可以点击「继续」接着执行，或直接发送新消息开始新任务。',
+          stalledReason: undefined,
+          updatedAt: now
+        }), {
+          key: `startup-paused:${task.revision}`,
+          kind: 'task_paused',
+          payload: { reason: 'application_restarted' },
+          createdAt: now
+        })
+        this.saveCheckpoint(
+          paused,
+          paused.waitingReason ?? '应用退出时已暂停，等待用户确认是否继续。',
+          `startup-paused:${task.revision}`
+        )
+        return paused
       }
       const recovered = this.repository.update(task.id, task.revision, (current) => ({
         ...current,
@@ -2469,7 +2559,7 @@ export class TaskController {
     return { kind: 'waiting_user', task: next, reason }
   }
 
-  private finish(task: TaskRun, status: Extract<TaskRunStatus, 'failed' | 'cancelled'>, reason: string, blockCode?: TaskRun['blockCode']): Extract<TaskCandidateDecision, { kind: 'failed' }> {
+  private finish(task: TaskRun, status: Extract<TaskRunStatus, 'failed' | 'cancelled'>, reason: string, blockCode?: TaskRun['blockCode'], nodeErrorCode?: string): Extract<TaskCandidateDecision, { kind: 'failed' }> {
     const now = this.nowIso()
     const next = this.updateExecution(task.id, task.revision, (current) => ({
       ...current,
@@ -2480,7 +2570,7 @@ export class TaskController {
       executionStartedAt: undefined,
       stalledReason: reason,
       nodes: current.nodes.map((node) =>
-        node.status === 'completed' ? node : { ...node, status: node.dependsOn.length ? 'blocked' : 'failed', errorMessage: reason, finishedAt: now, revision: node.revision + 1 }
+        node.status === 'completed' ? node : { ...node, status: node.dependsOn.length ? 'blocked' : 'failed', ...(nodeErrorCode ? { errorCode: nodeErrorCode } : {}), errorMessage: reason, finishedAt: now, revision: node.revision + 1 }
       ),
       updatedAt: now,
       finishedAt: now

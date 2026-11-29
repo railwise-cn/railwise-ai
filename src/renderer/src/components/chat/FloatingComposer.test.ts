@@ -682,6 +682,29 @@ describe('FloatingComposer capability controls', () => {
     expect(html).not.toContain('lucide-trash-2')
     expect(html).not.toContain('lucide-zap')
     expect(html).not.toContain('Default (thread)')
+
+    const emptyBusyHtml = renderToStaticMarkup(
+      createElement(FloatingComposer, {
+        input: '',
+        setInput: () => undefined,
+        mode: 'agent',
+        setMode: () => undefined,
+        busy: true,
+        runtimeReady: true,
+        hasActiveThread: true,
+        composerModel: 'deepseek-flash',
+        composerPickList: ['deepseek-flash'],
+        onComposerModelChange: () => undefined,
+        queuedMessages: [],
+        onRemoveQueuedMessage: () => undefined,
+        onSend: () => undefined,
+        onInterrupt: () => undefined,
+        attachmentUploadEnabled: false,
+        webAccessAvailable: false
+      })
+    )
+    expect(emptyBusyHtml).toContain('Stop')
+    expect(emptyBusyHtml).not.toContain('lucide-send')
   })
 
   it('renders the model control chip without an empty default option', () => {

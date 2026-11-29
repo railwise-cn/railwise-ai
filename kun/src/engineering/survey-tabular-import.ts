@@ -305,7 +305,7 @@ export async function parseSurveyTabular(name: string, bytes: Buffer, mappingInp
     formatId: parsed.formatId, networkType: mapping.networkType,
     tabularMapping: mapping,
     knownPoints: [...points.values()].filter((point) => point.known), unknownPoints: [...points.values()].filter((point) => !point.known), observations, anchors,
-    coordinateSystem: mapping.coordinateSystem, verticalDatum: mapping.verticalDatum, projection: mapping.projection ?? 'LOCAL', ellipsoid: mapping.ellipsoid ?? 'LOCAL', unit: 'm',
+    coordinateSystem: mapping.coordinateSystem.trim() || '待确认', verticalDatum: mapping.verticalDatum, projection: mapping.projection ?? 'LOCAL', ellipsoid: mapping.ellipsoid ?? 'LOCAL', unit: 'm',
     linearUnitRaw: mapping.linearUnit, angularUnitRaw: mapping.angularUnit, canonicalUnitsVerified: true,
     parserId: SURVEY_TABULAR_PARSER_ID, parserVersion: SURVEY_TABULAR_PARSER_VERSION,
     parserSourceHash: sha256(`survey-tabular:${SURVEY_TABULAR_PARSER_VERSION}`),

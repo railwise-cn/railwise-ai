@@ -19,10 +19,16 @@ function taskPresentation(task: TaskRun): TaskUserPresentation | undefined {
       if (task.blockCode === 'outcome_unknown') return { reason: 'outcome_unknown', actions: ['verify', 'open_thread'] }
       return { reason: task.blockCode ?? 'stalled', actions: ['resume', 'supplement', 'open_thread'] }
     case 'failed':
-      if (task.nodes.some(node => node.errorCode === 'duration_budget_exhausted' || node.errorCode === 'execution_budget_exhausted')) {
+      if (task.nodes.some(node => node.errorCode === 'duration_budget_exhausted' || node.errorCode === 'execution_budget_exhausted') ||
+          task.stalledReason === 'execution_budget_exhausted' || task.stalledReason === 'duration_budget_exhausted') {
         return { reason: 'execution_budget', actions: ['extend_budget', 'retry', 'open_thread'] }
       }
       return { reason: task.blockCode ?? 'execution_failed', actions: ['retry', 'open_thread'] }
+    case 'cancelled':
+      if (task.stalledReason === 'execution_budget_exhausted' || task.stalledReason === 'duration_budget_exhausted' || task.stalledReason === 'turn_total_timeout') {
+        return { reason: 'execution_budget', actions: ['extend_budget', 'retry', 'open_thread'] }
+      }
+      return undefined
   }
 }
 

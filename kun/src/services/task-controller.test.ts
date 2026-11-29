@@ -1179,4 +1179,32 @@ describe('TaskController reliability boundaries', () => {
     expect(repository.latestCheckpoint(task.id)?.resumeSummary).toContain('配置可用的图片生成提供商')
     repository.close()
   })
+
+  it('marks execution_budget_exhausted as failed with execution_budget presentation instead of cancelling', async () => {
+    const { presentTaskRun } = await import('./task-user-presentation.js')
+    const { repository, controller, task } = await fixture('制作一支 2 分钟企业宣传片')
+    controller.beginAttempt(task.threadId, 'turn_reliability')
+    const decision = controller.recordAttemptFailure(
+      task.threadId,
+      'turn_reliability',
+      'execution_budget_exhausted',
+      '任务已达到执行时间上限。'
+    )
+    expect(decision).toMatchObject({
+      kind: 'failed',
+      task: {
+        status: 'failed',
+        stalledReason: '任务已达到执行时间上限。'
+      }
+    })
+    const stored = repository.get(task.id)!
+    expect(stored.status).toBe('failed')
+    expect(stored.authority?.revokedAt).toBeUndefined()
+    expect(stored.nodes.some((node) => node.errorCode === 'execution_budget_exhausted')).toBe(true)
+    expect(presentTaskRun(stored).presentation).toEqual({
+      reason: 'execution_budget',
+      actions: ['extend_budget', 'retry', 'open_thread']
+    })
+    repository.close()
+  })
 })

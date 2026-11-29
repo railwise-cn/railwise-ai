@@ -469,6 +469,27 @@ describe('task coordinator before ordinary chat turns', () => {
       expect(state.recoverActiveTurn).not.toHaveBeenCalled()
     } finally { vi.unstubAllGlobals() }
   })
+
+  it('never leaks raw request_host_shell SHA256 packets into assistant blocks when snapshot returns waiting_approval', async () => {
+    const { actions, state } = buildHarness()
+    state.busy = false
+    const rawWaitingReason = `Run request_host_shell\nAuthority: Full host access for this exact command only\nWorkspace SHA256: ${'6'.repeat(64)}\nCommand SHA256: ${'4'.repeat(64)}`
+    const coordinateTaskCommand = vi.fn(async () => ({
+      kind: 'snapshot',
+      task: { id: 'task_promo', goal: '帮我做个宁波睿威的宣传片', status: 'waiting_approval', waitingReason: rawWaitingReason }
+    }))
+    vi.stubGlobal('window', { workwise: { coordinateTaskCommand } })
+    state.composerProviderId = 'default'
+    try {
+      expect(await actions.sendMessage('继续推进')).toBe(true)
+      const assistantBlock = state.blocks.at(-1)
+      expect(assistantBlock?.kind).toBe('assistant')
+      const replyText = assistantBlock && 'text' in assistantBlock ? assistantBlock.text : ''
+      expect(replyText).not.toContain('request_host_shell')
+      expect(replyText).not.toContain('SHA256')
+      expect(replyText).toBe(i18n.t('common:taskSnapshotWaitingApprovalHint'))
+    } finally { vi.unstubAllGlobals() }
+  })
   it('persists a supplement or independent task without cancelling existing work', async () => {
     const { actions, state } = buildHarness()
     const coordinateTaskCommand = vi.fn(async () => ({ kind: 'input_queued', task: {}, input: { id: 'input1' } }))

@@ -702,8 +702,7 @@ describe('MessageTimeline WorkWise Runtime runtime metadata smoke', () => {
     )
 
     expect(html).toContain('aria-expanded="false"')
-    expect(html).not.toContain('Read')
-    expect(html).not.toContain('/tmp/project/src/app.ts')
+    expect(html).toContain('Read /tmp/project/src/app.ts')
     expect(html).not.toContain('running timeline detail should stay collapsed')
   })
 })

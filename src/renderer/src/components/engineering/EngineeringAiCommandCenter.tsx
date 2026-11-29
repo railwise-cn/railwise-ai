@@ -2,10 +2,13 @@ import { recordEngineeringJourneyFailure, recordEngineeringUsage } from './engin
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { AlertTriangle, Bot, CheckCircle2, ChevronDown, Circle, ClipboardList, Compass, FileCheck2, Loader2, LocateFixed, MessageSquareText, Play, Plus, RefreshCw, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronDown, Circle, ClipboardList, Compass, Eye, FileCheck2, FileText, Loader2, LocateFixed, PanelRightClose, Play, Plus, RefreshCw, Sparkles, Upload } from 'lucide-react'
+import { ENGINEERING_SCENARIO_CARDS } from './EngineeringSkillsPanel'
 import type { TaskRunStatus, TaskRunV1 } from '@shared/agent-workbench'
 import appI18n from '../../i18n'
 import { formatRuntimeError } from '../../lib/format-runtime-error'
+import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
+import { extractSessionDeliverables, isSlideDeckTargetPath, slideDeckDisplayName } from '../../lib/session-deliverables'
 import { surveyLegacyDiagnosticText, surveyRuntimeErrorText } from './survey-diagnostic-text'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { useChatStore } from '../../store/chat-store'
@@ -39,6 +42,7 @@ type Props = {
   onOpenTab: (tab: 'project' | 'data' | 'quality' | 'survey' | 'analysis' | 'deliverables' | 'review' | 'skills') => void
   onRefresh: () => void
   onExecutionSettled?: () => void
+  onCollapse?: () => void
   navigationContext?: EngineeringNavigationContext | null
   onNavigateEvidence?: (target: EngineeringEvidenceNavigationTarget) => void
 }
@@ -47,6 +51,27 @@ type PlanStep = { title: string; detail: string; state: 'ready' | 'active' | 'do
 type SessionResourceState = { status: 'idle' | 'loading' | 'ready' | 'empty' | 'error'; error?: string }
 
 const IDLE_RESOURCE_STATE: SessionResourceState = { status: 'idle' }
+
+function friendlyEngineeringToolLabel(rawSummary: string, isZh: boolean, locale: string): string {
+  const normalized = rawSummary.trim().toLowerCase()
+  if (normalized.includes('survey_read_context')) return isZh ? '读取工程项目与台账上下文' : 'Read project & ledger context'
+  if (normalized.includes('survey_read_evidence')) return isZh ? '核查观测与结果证据记录' : 'Inspect survey evidence record'
+  if (normalized.includes('survey_request_plan')) return isZh ? '编制确定性计算与交付步骤' : 'Prepare computation & delivery plan'
+  if (normalized.includes('survey_propose_project_change')) return isZh ? '生成项目参数调整建议' : 'Propose project parameter update'
+  if (normalized.includes('ppt_master')) return isZh ? '构建汇报演示文稿' : 'Build presentation slides'
+  if (normalized.includes('standard_query') || normalized.includes('norm_cite')) return isZh ? '检索工程技术规范条款' : 'Query engineering standard'
+  if (normalized.includes('activate_skill') || normalized.includes('skill')) return isZh ? '加载内业专业技能' : 'Load specialist engineering skill'
+  if (normalized.includes('write_file') || normalized.includes('edit_file') || normalized.includes('publish_artifact')) {
+    return isZh ? '生成并写入成果报告文档' : 'Write deliverable document'
+  }
+  if (normalized.includes('read_file') || normalized.includes('list_dir') || normalized.includes('glob') || normalized.includes('grep')) {
+    return isZh ? '读取工作区工程资料' : 'Read workspace documents'
+  }
+  if (/^[a-z0-9_.:/-]+$/i.test(rawSummary.trim()) || /[=\\/]/.test(rawSummary)) {
+    return isZh ? '执行内业辅助处理步骤' : 'Run engineering helper step'
+  }
+  return engineeringProfessionalStepText(rawSummary, locale) || (isZh ? '执行内业辅助处理步骤' : 'Run engineering helper step')
+}
 
 function readRuntimeMessage(body: string, fallback: string): string {
   return body.trim() || fallback
@@ -82,8 +107,9 @@ export function projectAiPlanSteps(plan: AiPlan, taskStatus?: TaskRunStatus, t?:
   }))
 }
 
-export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, project, dataset, compact = false, onCreateProject, onImportData, onSurveyFiles, onOpenTab, onRefresh, onExecutionSettled, navigationContext, onNavigateEvidence }: Props): ReactElement {
+export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, project, dataset, compact = false, onCreateProject, onImportData, onSurveyFiles, onOpenTab, onRefresh, onExecutionSettled, onCollapse, navigationContext, onNavigateEvidence }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
+  const isZh = i18n.language.startsWith('zh')
   const { activeThreadId, threads, blocks, liveAssistant, busy, runtimeConnection, error, lastSeq, refreshThreads, selectThread, probeRuntime, openSettings, composerModel } = useChatStore(useShallow((state) => ({
     activeThreadId: state.activeThreadId, threads: state.threads, blocks: state.blocks,
     liveAssistant: state.liveAssistant, busy: state.busy,
@@ -137,6 +163,24 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       : { ...block, modelLabel: undefined, meta: professionalUserMeta(block.meta), text: engineeringProfessionalUserText(block.text) })
     : []
   const timelineThreadId = engineeringThreadActive ? activeThreadId : null
+  const processToolSteps = engineeringThreadActive
+    ? blocks
+        .filter((block): block is Extract<typeof blocks[number], { kind: 'tool' }> => block.kind === 'tool')
+        .map((block) => ({
+          id: block.id,
+          status: block.status,
+          label: friendlyEngineeringToolLabel(block.summary, isZh, i18n.language)
+        }))
+    : []
+  const sessionDeliverables = engineeringThreadActive
+    ? extractSessionDeliverables({
+        blocks,
+        tasks: taskRun && Array.isArray(taskRun.artifacts) ? [taskRun] : [],
+        threadId: timelineThreadId,
+        workspaceRoot
+      }).deliverables
+    : []
+  const runningProcessStep = processToolSteps.find((step) => step.status === 'running') ?? null
   const refreshRef = useRef(onExecutionSettled ?? onRefresh)
   refreshRef.current = onExecutionSettled ?? onRefresh
   const refreshedExecutions = useRef(new Set<string>())
@@ -240,7 +284,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   const requiresSeparateConfirmation = (step: AiPlan['steps'][number]): boolean => step.risk !== 'read'
     && (!compact || !['write', 'export'].includes(step.risk) || !['revisioned-write', 'append-only'].includes(step.reversibility ?? ''))
 
-  const approveAndStartPlan = async (): Promise<void> => {
+  const approveAndStartPlan = async (autoApproveAll = false): Promise<void> => {
     if (!scopedPlan || scopedPlan.parameterIssues?.length || !scopedPlan.steps.every(step => step.parameters && step.parameterBindings && step.expectedOutputs?.length && step.reversibility) || !connected || !engineeringThreadActive || busy || planBusy) return
     recordEngineeringUsage('primaryActions')
     setPlanBusy(true); setNotice(null)
@@ -248,7 +292,9 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     try {
       let approved = scopedPlan
       if (scopedPlan.status === 'awaiting_approval') {
-        if (!scopedPlan.approval || scopedPlan.steps.some((step) => requiresSeparateConfirmation(step) && !approvedSteps.includes(step.id))) return
+        const effectiveApproved = autoApproveAll ? scopedPlan.steps.map(step => step.id) : approvedSteps
+        if (autoApproveAll) setApprovedSteps(effectiveApproved)
+        if (!scopedPlan.approval || scopedPlan.steps.some((step) => requiresSeparateConfirmation(step) && !effectiveApproved.includes(step.id))) return
         const response = await rendererRuntimeClient.runtimeRequest(`/v1/engineering/ai/plans/${encodeURIComponent(scopedPlan.id)}/approve`, 'POST', JSON.stringify({ expectedRevision: scopedPlan.revision, contextHash: scopedPlan.contextHash, stepIds: scopedPlan.approval.stepIds, token: scopedPlan.approval.token, idempotencyKey: `engineering-approve-${crypto.randomUUID()}` }))
         if (!response.ok) throw new Error(readRuntimeMessage(response.body, t('engineeringNoticeApprovalFailed')))
         approved = JSON.parse(response.body) as AiPlan
@@ -369,39 +415,145 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     : sessionReadStatus === 'partial'
       ? sessionReadErrors.length ? t('engineeringSessionPartialError', { detail: sessionReadErrors.join('；') }) : t('engineeringSessionPartialLoading')
       : sessionReadStatus === 'error' ? t('engineeringSessionReadError', { detail: sessionReadErrors.join('；') }) : ''
-  const iconButton = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50'
+  const iconButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-slate-100 hover:text-ds-ink disabled:opacity-50 dark:hover:bg-white/[0.06]'
 
-  return <section className="engineering-conversation-surface flex h-full min-h-0 min-w-0 flex-col bg-ds-main" aria-label={t('engineeringSession')}>
-    <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-ds-border-muted px-3">
-      <MessageSquareText className="h-4 w-4 shrink-0 text-accent" />
-      <div className="min-w-0 flex-1"><h2 className="truncate text-[13px] font-semibold">{t('engineeringSession')}</h2><p className="truncate text-[11px] text-ds-muted">{project?.name ?? t('engineeringWorkbenchTitle')}</p></div>
-      <button type="button" className={iconButton} title={t('engineeringUnifiedImport')} aria-label={t('engineeringUnifiedImport')} disabled={!connected} onClick={onImportData}><Upload className="h-4 w-4" /></button>
-      <button type="button" className={iconButton} title={t(computationLabel)} aria-label={t(computationLabel)} onClick={() => onOpenTab(computationTab)}><Compass className="h-4 w-4" /></button>
-      <button type="button" className={iconButton} title={t('engineeringRefreshContext')} aria-label={t('engineeringRefreshContext')} onClick={onRefresh}><RefreshCw className="h-4 w-4" /></button>
+  return <section className="engineering-conversation-surface flex h-full min-h-0 min-w-0 flex-col bg-white dark:bg-[#16181d]" aria-label={t('engineeringSession')}>
+    <header className="flex min-h-[40px] shrink-0 items-center gap-2 border-b border-slate-200/75 px-3.5 py-2 dark:border-white/[0.07]">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
+        <Sparkles className="h-3.5 w-3.5" strokeWidth={1.9} />
+      </span>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <h2 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-ds-ink">{t('engineeringSession')}</h2>
+        {project ? (
+          <span className="max-w-[120px] truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-ds-faint dark:bg-white/[0.06]">
+            {project.name}
+          </span>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <button type="button" className={iconButton} title={t('engineeringUnifiedImport')} aria-label={t('engineeringUnifiedImport')} disabled={!connected} onClick={onImportData}><Upload className="h-3.5 w-3.5" /></button>
+        <button type="button" className={iconButton} title={t(computationLabel)} aria-label={t(computationLabel)} onClick={() => onOpenTab(computationTab)}><Compass className="h-3.5 w-3.5" /></button>
+        <button type="button" className={iconButton} title={t('engineeringRefreshContext')} aria-label={t('engineeringRefreshContext')} onClick={onRefresh}><RefreshCw className="h-3.5 w-3.5" /></button>
+        {onCollapse ? <button type="button" className={iconButton} title={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} aria-label={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} onClick={onCollapse}><PanelRightClose className="h-3.5 w-3.5" /></button> : null}
+      </div>
     </header>
-    {!connected || notice || error ? <div role="status" className="shrink-0 border-b border-ds-border-muted px-3 py-2 text-[12px] text-amber-700 dark:text-amber-300">
+    {!connected || notice || error ? <div role="status" className="shrink-0 border-b border-amber-200/70 bg-amber-50/70 px-3.5 py-2 text-[12px] text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-200">
       <p className="flex items-start gap-2 break-words"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{notice || (error ? surveyRuntimeErrorText(error, i18n.language) : connectionMessage)}</p>
-      <div className="mt-1 flex flex-wrap gap-3"><button type="button" onClick={retryRuntime}>{t('engineeringRuntimeRetry')}</button><button type="button" onClick={() => openSettings('agents')}>{t('engineeringCheckConfig')}</button></div>
+      <div className="mt-1 flex flex-wrap gap-3 font-medium"><button type="button" onClick={retryRuntime} className="hover:underline">{t('engineeringRuntimeRetry')}</button><button type="button" onClick={() => openSettings('agents')} className="hover:underline">{t('engineeringCheckConfig')}</button></div>
     </div> : null}
     {connected && projectId && timelineThreadId && sessionReadStatus !== 'ready' ? <div
       role={sessionReadStatus === 'error' ? 'alert' : 'status'}
       aria-live={sessionReadStatus === 'error' ? 'assertive' : 'polite'}
       data-testid="engineering-session-read-state"
       data-state={sessionReadStatus}
-      className={`shrink-0 border-b px-3 py-2 text-[12px] ${sessionReadStatus === 'error' ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'}`}
+      className={`shrink-0 border-b px-3.5 py-2 text-[12px] ${sessionReadStatus === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200' : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'}`}
     >
       <p className="flex items-start gap-2 break-words">{sessionReadLoading && !sessionReadErrors.length ? <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}{sessionReadMessage}</p>
       {sessionReadErrors.length ? <button type="button" data-testid="engineering-session-retry" onClick={retrySessionRead} className="mt-1 font-medium underline underline-offset-2">{t('engineeringSessionRetry')}</button> : null}
     </div> : null}
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {timelineHasActivity ? <MessageTimeline blocks={timelineBlocks} professionalSurface liveReasoning="" live={engineeringThreadActive ? engineeringProfessionalAnswerText(liveAssistant, i18n.language) : ''} activeThreadId={timelineThreadId} runtimeConnection={runtimeConnection} runtimeError={error ? engineeringProfessionalAnswerText(surveyRuntimeErrorText(error, i18n.language), i18n.language) : error} onRetryConnection={retryRuntime} onOpenSettings={() => openSettings('agents')} onSelectSuggestion={setGoal} /> :
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-6 text-center" data-testid="engineering-ai-empty-state">
-          <Bot className="h-7 w-7 shrink-0 text-accent" />
-          <h2 className="mt-3 text-[18px] font-semibold">{project ? t('engineeringAiTitle') : t('engineeringNoProject')}</h2>
-          {compact && project ? <p className="mt-3 max-w-sm text-[13px] leading-6 text-ds-muted">{t('engineeringSimpleOverview')}</p> : null}
-          {!project ? <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button> : !compact ? <div className="mt-4 flex flex-wrap justify-center gap-2"><button type="button" onClick={() => setGoal(t('engineeringQuestionPrecision'))} className="px-2 py-1 text-[12px] text-ds-muted hover:text-accent">{t('engineeringQuestionPrecision')}</button><button type="button" onClick={() => setGoal(t('engineeringQuestionResults'))} className="px-2 py-1 text-[12px] text-ds-muted hover:text-accent">{t('engineeringQuestionResults')}</button></div> : null}
+        <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-5" data-testid="engineering-ai-empty-state">
+          <div className="mx-auto w-full max-w-md">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/85 bg-gradient-to-b from-white to-slate-50 text-accent shadow-2xs dark:border-white/10 dark:from-white/10 dark:to-white/[0.04]">
+                <Sparkles className="h-4 w-4" strokeWidth={1.85} />
+              </span>
+              <div className="min-w-0">
+                <h2 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-ds-ink">{project ? t('engineeringAiTitle') : t('engineeringNoProject')}</h2>
+                <p className="mt-0.5 truncate text-[11.5px] text-ds-muted">
+                  {project ? (isZh ? '基于确定性测量证据编制成果与复核意见' : 'Deterministic survey & monitoring copilot') : t('engineeringSimpleOverview')}
+                </p>
+              </div>
+            </div>
+            {!project ? (
+              <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-zinc-900 px-3.5 text-[12px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button>
+            ) : (
+              <div className="mt-4 grid w-full grid-cols-1 gap-1.5 text-left" data-testid="engineering-ai-scenario-cards">
+                {ENGINEERING_SCENARIO_CARDS.map((card) => (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
+                    className="group flex items-start justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 px-3 py-2.5 text-left transition hover:border-slate-300 hover:bg-white hover:shadow-2xs dark:border-white/[0.07] dark:bg-white/[0.025] dark:hover:border-white/15 dark:hover:bg-white/[0.05]"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12px] font-semibold text-ds-ink transition group-hover:text-accent">
+                        {isZh ? card.titleZh : card.titleEn}
+                      </span>
+                      <span className="mt-0.5 line-clamp-1 block text-[11px] leading-4 text-ds-muted">
+                        {isZh ? card.descZh : card.descEn}
+                      </span>
+                    </span>
+                    <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ds-faint opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-accent group-hover:opacity-100" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>}
     </div>
+    {engineeringThreadActive && (processToolSteps.length > 0 || sessionDeliverables.length > 0) ? (
+      <div
+        data-testid="engineering-process-fold"
+        className="mx-3 mb-1.5 shrink-0 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3 py-2 text-[11.5px] dark:border-white/[0.08] dark:bg-white/[0.03]"
+      >
+        {processToolSteps.length > 0 ? (
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 text-ds-muted hover:text-ds-ink">
+              {runningProcessStep ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              )}
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {runningProcessStep
+                  ? runningProcessStep.label
+                  : isZh
+                    ? `已完成 ${processToolSteps.length} 项处理步骤`
+                    : `${processToolSteps.length} steps completed`}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 transition group-open:rotate-180" />
+            </summary>
+            <ol className="mt-1.5 max-h-28 space-y-1 overflow-y-auto border-t border-ds-border-muted/70 pt-1.5 text-[11px] text-ds-muted">
+              {processToolSteps.map((step, index) => (
+                <li key={step.id} className="flex items-center gap-1.5">
+                  {step.status === 'running' ? (
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
+                  ) : step.status === 'error' ? (
+                    <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  <span className="truncate">{index + 1}. {step.label}</span>
+                </li>
+              ))}
+            </ol>
+          </details>
+        ) : null}
+        {sessionDeliverables.length > 0 ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {sessionDeliverables.slice(0, 4).map((target) => {
+              const label = isSlideDeckTargetPath(target.path)
+                ? slideDeckDisplayName(target.path, isZh)
+                : target.path.split(/[\\/]/).pop() || target.path
+              return (
+                <button
+                  key={`${target.workspaceRoot ?? workspaceRoot}:${target.path}`}
+                  type="button"
+                  onClick={() => previewWorkspaceFile({ workspaceRoot: target.workspaceRoot ?? workspaceRoot, path: target.path })}
+                  className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-accent/35 bg-accent/5 px-2 text-[11px] font-medium text-accent hover:bg-accent/10"
+                >
+                  <FileText className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{label}</span>
+                  <Eye className="h-3 w-3 shrink-0 opacity-80" />
+                </button>
+              )
+            })}
+          </div>
+        ) : null}
+      </div>
+    ) : null}
     <EngineeringProjectSuggestions key={`${projectId}:${timelineThreadId}`} projectId={projectId} threadId={timelineThreadId} connected={connected} busy={busy} refreshKey={lastSeq} onRefresh={onRefresh} />
     {(planThreadId === timelineThreadId && planHistory.length > 1) || selectedPlanId ? <details className="shrink-0 border-t border-ds-border-muted px-3 py-2 text-[11px]"><summary className="cursor-pointer text-ds-muted">{t('engineeringPlanHistory')}</summary><label className="mt-2 flex items-center gap-2 text-[11px] text-ds-muted"><span className="sr-only">{t('engineeringPlanHistory')}</span><select aria-label={t('engineeringPlanHistory')} value={selectedPlanId} disabled={!connected || busy || planBusy} onChange={event => {
       setPlanSelection({ scope: actionScope, id: event.target.value }); setAiPlan(null); setTaskRun(null); setApprovedSteps([]); setNotice(null)
@@ -444,13 +596,43 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       {parameterIssues.length ? <div role="status" data-testid="engineering-plan-parameter-issues" className="border-t border-ds-border-muted px-3 py-2.5 text-[11px] text-amber-700 dark:text-amber-300"><p>{t('engineeringPlanParametersBlocked')}</p><button type="button" data-testid="engineering-repair-plan" disabled={busy || !engineeringThreadActive} onClick={() => prepareEngineeringQuestion(workspaceRoot, projectId, t('engineeringPlanRepairQuestion', { id: '', goal: engineeringProfessionalText(scopedPlan.goal), issues: t('engineeringPlanParametersBlocked') }), { projectId, projectRevision: project?.revision, section: 'plan' })} className="mt-2 min-h-8 text-accent disabled:opacity-50">{t('engineeringPlanRepair')}</button></div> : null}
       {compact && needsApproval ? <div className="px-3 pb-2">{scopedPlan.steps.filter(requiresSeparateConfirmation).map(step => <label key={step.id} className="flex min-h-11 items-center gap-2 text-[12px] text-amber-800 dark:text-amber-200"><input type="checkbox" checked={approvedSteps.includes(step.id)} onChange={event => setApprovedSteps(current => event.target.checked ? [...current, step.id] : current.filter(id => id !== step.id))} />{t('engineeringPlanConfirmRisk', { action: engineeringProfessionalStepText(step.title, i18n.language) })}</label>)}</div> : null}
       <div className="flex flex-wrap gap-2 px-3 pb-3">
-        {planReviewComplete && (needsApproval || scopedPlan.status === 'approved') ? <button type="button" onClick={() => void approveAndStartPlan()} disabled={planBusy || busy || !connected || !engineeringThreadActive || (needsApproval && !riskConfirmed)} className="inline-flex h-8 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{t('engineeringApproveAndStart')}</button> : null}
+        {planReviewComplete && (needsApproval || scopedPlan.status === 'approved') ? <button type="button" onClick={() => void approveAndStartPlan(false)} disabled={planBusy || busy || !connected || !engineeringThreadActive || (needsApproval && !riskConfirmed)} className="inline-flex h-8 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{t('engineeringApproveAndStart')}</button> : null}
+        {planReviewComplete && needsApproval && !riskConfirmed ? (
+          <button
+            type="button"
+            data-testid="engineering-approve-all-and-start"
+            onClick={() => void approveAndStartPlan(true)}
+            disabled={planBusy || busy || !connected || !engineeringThreadActive}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-3 text-[12px] font-semibold text-accent hover:bg-accent/15 disabled:opacity-50"
+          >
+            {planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+            {isZh ? '一键确认全部并执行' : 'Confirm all & start'}
+          </button>
+        ) : null}
         {canResumePlan ? <button type="button" data-testid="engineering-resume" onClick={() => void resumeExecutionPlan()} disabled={planBusy} className="inline-flex h-8 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{t('engineeringResumePlan')}</button> : null}
         {canReplan ? <button type="button" data-testid="engineering-replan" onClick={() => void replanStalePlan()} disabled={planBusy || busy || !connected || !engineeringThreadActive} className="inline-flex h-8 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}{planBusy ? t('engineeringReplanning') : t('engineeringReplan')}</button> : null}
       </div>
     </section> : null}
     {selectedEvidence ? <div className="shrink-0 border-t border-ds-border-muted px-3 py-1 text-[11px]"><span>{t('engineeringEvidenceLocated')}</span>{navigationButton(selectedTarget)}</div> : null}
     {evidenceCards.length ? <details className="max-h-[20%] shrink-0 overflow-y-auto border-t border-ds-border-muted px-3 py-2 text-[11px]"><summary className="cursor-pointer text-ds-muted"><FileCheck2 className="mr-1 inline h-3.5 w-3.5" />{t('engineeringEvidenceReturn')} ({evidenceCards.length})</summary>{evidenceCards.map((card) => <div key={card.id} className="mt-2 break-words"><p className="font-medium">{engineeringProfessionalAnswerText(surveyLegacyDiagnosticText(card.title, i18n.language), i18n.language)}</p><p className="text-ds-muted">{engineeringProfessionalAnswerText(surveyLegacyDiagnosticText(card.summary, i18n.language), i18n.language)}</p>{navigationButton(navigationContext ? evidenceCardNavigationTarget(navigationContext, card) : null)}</div>)}</details> : null}
-    <div className="flex shrink-0 justify-center px-3 pb-3 pt-2"><EngineeringComposer workspaceRoot={workspaceRoot} projectId={projectId} ready={connected} threadId={timelineThreadId} unavailableReason={connectionMessage} onSurveyFiles={onSurveyFiles} /></div>
+    {project && timelineHasActivity && !busy ? (
+      <div
+        data-testid="engineering-ai-scenario-quickbar"
+        className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pr-7 pt-1 pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {ENGINEERING_SCENARIO_CARDS.slice(0, 4).map((card) => (
+          <button
+            key={card.id}
+            type="button"
+            onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50/70 px-2.5 text-[11px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent dark:border-white/[0.08] dark:bg-white/[0.03]"
+          >
+            <Sparkles className="h-2.5 w-2.5 shrink-0 text-accent" />
+            <span>{isZh ? card.titleZh : card.titleEn}</span>
+          </button>
+        ))}
+      </div>
+    ) : null}
+    <div className="flex shrink-0 justify-center px-3 pb-3 pt-1.5"><EngineeringComposer workspaceRoot={workspaceRoot} projectId={projectId} ready={connected} threadId={timelineThreadId} unavailableReason={connectionMessage} onSurveyFiles={onSurveyFiles} /></div>
   </section>
 }

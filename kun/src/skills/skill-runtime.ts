@@ -959,7 +959,10 @@ function searchableSkillText(skill: LoadedSkill): string {
     skill.name,
     skill.description ?? '',
     entryLead,
-    skill.name === 'browser-skill' ? '浏览器 网页自动化 操作网页 读取网页 网页截图 提取网页 填写网页 Chrome Edge' : ''
+    skill.name === 'browser-skill' ? '浏览器 网页自动化 操作网页 读取网页 网页截图 提取网页 填写网页 Chrome Edge' : '',
+    skill.id === 'ppt-master' || skill.name === 'ppt-master'
+      ? 'ppt pptx 幻灯片 演示文稿 做ppt 做个ppt 制作ppt 生成ppt 演示 slides powerpoint slide deck'
+      : ''
   ].join('\n'))
 }
 
@@ -991,7 +994,19 @@ function addKeyword(out: Set<string>, keyword: string): void {
   out.add(value)
 }
 
+const HIGH_SIGNAL_DOMAIN_TOKENS = new Set([
+  'ppt',
+  'pptx',
+  'powerpoint',
+  '幻灯片',
+  '演示文稿',
+  '做ppt',
+  '制作ppt',
+  '生成ppt'
+])
+
 function keywordScore(keyword: string): number {
+  if (HIGH_SIGNAL_DOMAIN_TOKENS.has(keyword)) return 5
   if (/^\p{Script=Han}+$/u.test(keyword)) {
     return Math.min(8, Math.max(2, keyword.length))
   }
@@ -1059,8 +1074,32 @@ function readFrontmatter(content: string): { id?: string; name?: string; descrip
 }
 
 function frontmatterString(yaml: string, key: string): string | undefined {
-  const match = new RegExp(`^${key}:\\s*(.+?)\\s*$`, 'm').exec(yaml)
-  return match ? stripQuotes(match[1] ?? '').trim() || undefined : undefined
+  const lines = yaml.split(/\r?\n/)
+  const pattern = new RegExp(`^${key}:\\s*(.*)$`)
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = pattern.exec(lines[i] ?? '')
+    if (!match) continue
+    const raw = (match[1] ?? '').trim()
+    if (/^[>|][+-]?$/.test(raw)) {
+      const collected: string[] = []
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const nextLine = lines[j] ?? ''
+        if (/^[ \t]+/.test(nextLine)) {
+          collected.push(nextLine.trim())
+        } else if (nextLine.trim() === '') {
+          collected.push('')
+        } else {
+          break
+        }
+      }
+      const joined = raw.startsWith('>')
+        ? collected.join(' ').replace(/\s+/g, ' ').trim()
+        : collected.join('\n').trim()
+      return joined || undefined
+    }
+    return stripQuotes(raw).trim() || undefined
+  }
+  return undefined
 }
 
 function stripQuotes(value: string): string {

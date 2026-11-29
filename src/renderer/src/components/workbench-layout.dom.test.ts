@@ -2,17 +2,39 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { previewWorkspaceFile } from '../lib/workspace-file-preview'
 import { useWorkbenchLayout } from './workbench-layout'
 
 let host: HTMLDivElement, root: Root, width: number, notifyResize: () => void
-function Harness({ route = 'chat' as 'chat' | 'plugins' }) {
-  const layout = useWorkbenchLayout({ route, workspaceRoot: '/workspace', activeThreadId: 'thread',
-    latestAutoOpenDevPreviewUrl: null, latestDevPreviewUrl: 'http://127.0.0.1/report.html', writeAssistantOpen: false })
+function Harness(props: {
+  route?: 'chat' | 'plugins' | 'engineering'
+  threadId?: string
+  latestAutoOpenFileDeliverable?: { key: string; target: { path: string; workspaceRoot?: string } } | null
+  defaultFilePreviewTarget?: { path: string; workspaceRoot?: string } | null
+}) {
+  const {
+    route = 'chat',
+    threadId = 'thread',
+    latestAutoOpenFileDeliverable = null,
+    defaultFilePreviewTarget = null
+  } = props
+  const layout = useWorkbenchLayout({
+    route,
+    workspaceRoot: '/workspace',
+    activeThreadId: threadId,
+    latestAutoOpenDevPreviewUrl: null,
+    latestDevPreviewUrl: 'http://127.0.0.1/report.html',
+    latestAutoOpenFileDeliverable,
+    defaultFilePreviewTarget,
+    writeAssistantOpen: false
+  })
   return createElement('div', { ref: layout.shellRef, id: 'layout-host' },
     createElement('output', null, JSON.stringify({ left: layout.leftSidebarWidth, right: layout.rightSidebarWidth,
-      collapsed: layout.leftSidebarCollapsed, overlay: layout.activeOverlay, rightVisible: layout.rightPanelVisible })),
+      collapsed: layout.leftSidebarCollapsed, overlay: layout.activeOverlay, rightVisible: layout.rightPanelVisible,
+      rightPanelMode: layout.rightPanelMode, filePath: layout.filePreviewTarget?.path ?? null })),
     createElement('button', { id: 'navigation', onClick: layout.toggleLeftSidebar }, 'navigation'),
     createElement('button', { id: 'preview', onClick: layout.openDevPreview }, 'preview'),
+    createElement('button', { id: 'file-panel', onClick: () => layout.toggleRightPanelMode('file') }, 'file'),
     createElement('button', { id: 'wide-inspector', onClick: () => layout.setRightSidebarWidth(700) }, 'wide'),
     createElement('div', { id: 'resize-left', onPointerDown: layout.beginLeftResize }))
 }
@@ -21,8 +43,18 @@ async function click(id: string) { await act(async () => host.querySelector<HTML
 async function resize(next: number) { width = next; await act(async () => notifyResize()) }
 
 beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   width = 1440
-  window.localStorage.clear()
+  const storage = new Map<string, string>()
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, String(value)) },
+      removeItem: (key: string) => { storage.delete(key) },
+      clear: () => { storage.clear() }
+    }
+  })
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.id === 'layout-host' ? width : 0 })
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: () => void) { notifyResize = callback }
@@ -88,5 +120,78 @@ describe('measured workbench resize and navigation preferences', () => {
     expect(document.body.style.cursor).toBe('')
     await act(async () => window.dispatchEvent(new PointerEvent('pointermove', { clientX: 800 })))
     expect(read().left).toBe(before + 80)
+  })
+
+  it('auto-opens the right sidebar for new deliverables without auto-popping old deliverables on thread switch', async () => {
+    await act(async () => root.render(createElement(Harness, { threadId: 'thread-a' })))
+    expect(read()).toMatchObject({ rightVisible: false, filePath: null })
+
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          threadId: 'thread-a',
+          latestAutoOpenFileDeliverable: {
+            key: 'deck-v1',
+            target: { path: 'output/intro.pptx', workspaceRoot: '/workspace' }
+          },
+          defaultFilePreviewTarget: { path: 'output/intro.pptx', workspaceRoot: '/workspace' }
+        })
+      )
+    )
+    expect(read()).toMatchObject({ rightVisible: true, rightPanelMode: 'file', filePath: 'output/intro.pptx' })
+
+    // Dismissing keeps it closed until user re-opens or a newer deliverable arrives
+    await click('file-panel')
+    expect(read()).toMatchObject({ rightVisible: false, rightPanelMode: null })
+
+    // Switching to another thread that already had an older deliverable should NOT auto-pop
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          threadId: 'thread-b',
+          latestAutoOpenFileDeliverable: {
+            key: 'old-report',
+            target: { path: 'report.docx', workspaceRoot: '/workspace' }
+          },
+          defaultFilePreviewTarget: { path: 'report.docx', workspaceRoot: '/workspace' }
+        })
+      )
+    )
+    expect(read()).toMatchObject({ rightVisible: false, rightPanelMode: null })
+
+    // Manually toggling the files button opens the default deliverable for thread-b
+    await click('file-panel')
+    expect(read()).toMatchObject({ rightVisible: true, rightPanelMode: 'file', filePath: 'report.docx' })
+  })
+
+  it('opens the native right file preview panel on the engineering route for deliverables and preview events', async () => {
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          route: 'engineering',
+          threadId: 'eng-thread-1'
+        })
+      )
+    )
+    expect(read()).toMatchObject({ rightVisible: false, filePath: null })
+
+    await act(async () => {
+      previewWorkspaceFile({ path: '.workwise/deliverables/run-1/report.docx', workspaceRoot: '/workspace' })
+    })
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      rightPanelMode: 'file',
+      collapsed: true,
+      filePath: '.workwise/deliverables/run-1/report.docx'
+    })
+    expect(window.localStorage.getItem('workwise.layout.leftSidebarCollapsed')).toBe('0')
+
+    // Closing the right file preview restores the left sidebar automatically
+    await click('file-panel')
+    expect(read()).toMatchObject({
+      rightVisible: false,
+      rightPanelMode: null,
+      collapsed: false
+    })
   })
 })

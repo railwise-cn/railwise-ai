@@ -285,6 +285,7 @@ const api = {
   openSpreadsheet: (request) => ipcRenderer.invoke('spreadsheet:open', request),
   pickWorkbook: (request) => ipcRenderer.invoke('spreadsheet:pick', request),
   saveWorkbook: (request) => ipcRenderer.invoke('spreadsheet:save', request),
+  saveSpreadsheetFile: (request) => ipcRenderer.invoke('spreadsheet:save-file', request),
   openSkillRoot: (rootPath) =>
     ipcRenderer.invoke('skill:open-root', rootPath),
   getRuntimeConfigFile: () =>
@@ -314,6 +315,10 @@ const api = {
     ipcRenderer.invoke('file:resolve-workspace', options),
   readWorkspaceFile: (options) =>
     ipcRenderer.invoke('file:read-workspace', options),
+  readWorkspacePptx: (options) =>
+    ipcRenderer.invoke('file:read-workspace-pptx', options),
+  saveWorkspacePptx: (payload) =>
+    ipcRenderer.invoke('file:save-workspace-pptx', payload),
   readWorkspaceImage: (options) =>
     ipcRenderer.invoke('file:read-workspace-image', options),
   openWorkspaceFile: (options) =>

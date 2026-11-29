@@ -301,6 +301,38 @@ describe('task commands before Turn allocation',()=>{
     expect(classifyTaskInput('连接飞书',false)).toBe('new')
     expect(classifyTaskInput('如何使用钉钉审批',false)).toBe('chat')
     expect(classifyTaskInput('帮我处理飞书待办',true)).toBe('new')
+    expect(classifyTaskInput('帮我做个ppt，介绍一下宁波睿威工程技术有限公司，20页左右',false)).toBe('new')
+  })
+
+  it('runs interactive deliverable tasks directly on the origin thread and supersedes paused tasks when re-requested', async () => {
+    const f = await fixture()
+    const prompt = '帮我做个ppt，介绍一下宁波睿威工程技术有限公司，相关信息你自己去官网上找，20页左右'
+    const first = await f.coordinator.command({
+      threadId: f.origin.id,
+      idempotencyKey: 'ppt-run-1',
+      request: { prompt }
+    })
+    expect(first.kind).toBe('task_started')
+    if (first.kind !== 'task_started') throw new Error('expected task_started')
+    expect(first.turn.threadId).toBe(f.origin.id)
+    expect(first.task?.visibility).toBe('task')
+    await f.turns.finishTurn({ threadId: f.origin.id, turnId: first.turn.turnId, status: 'aborted' })
+
+    // Simulate app restart pausing the interrupted interactive task instead of silently running it
+    const paused = f.tasks.pauseTask(first.task!.id, first.task!.revision, '应用上次退出时该任务尚未完成。')
+    expect(paused.status).toBe('paused')
+
+    // Re-sending the same prompt must start a fresh task and cancel the paused one instead of hijacking it as supplement
+    const second = await f.coordinator.command({
+      threadId: f.origin.id,
+      idempotencyKey: 'ppt-run-2',
+      request: { prompt }
+    })
+    expect(second.kind).toBe('task_started')
+    if (second.kind !== 'task_started') throw new Error('expected fresh task_started')
+    expect(second.turn.threadId).toBe(f.origin.id)
+    expect(second.task?.id).not.toBe(first.task?.id)
+    expect(f.repository.get(first.task!.id)?.status).toBe('cancelled')
   })
 
   it('preflights external work before allocating a model turn', async()=>{
@@ -818,6 +850,92 @@ describe('task commands before Turn allocation',()=>{
     expect(followup).toMatchObject({ kind: 'input_queued', task: { id: started.task!.id } })
     expect(f.repository.inputs(started.task!.id, true)).toHaveLength(1)
     expect(f.runTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it('auto-extends execution budget and retries the stopped task when the user types 继续推进 after budget exhaustion', async () => {
+    const f = await fixture(true)
+    const started = await f.coordinator.command({
+      threadId: f.origin.id, intent: 'new', idempotencyKey: 'video-root', request: { prompt: '帮我制作一份完整的公司宣传片报告文档' }
+    })
+    if (started.kind !== 'task_started' || !started.task) throw new Error('expected started task')
+    const rootId = started.task.id
+    const initialBudget = started.task.budget.maxExecutionMs ?? started.task.budget.maxDurationMs
+    await f.turns.finishTurn({ threadId: started.turn.threadId, turnId: started.turn.turnId, status: 'aborted' })
+    f.repository.update(rootId, f.repository.get(rootId)!.revision, current => ({
+      ...current,
+      status: 'failed',
+      stalledReason: 'execution_budget_exhausted',
+      activeTurnId: undefined
+    }))
+
+    const resumed = await f.coordinator.command({
+      threadId: f.origin.id, idempotencyKey: 'continue-after-budget', request: { prompt: '继续推进', displayText: '继续推进' }
+    })
+    expect(resumed).toMatchObject({
+      kind: 'task_started',
+      task: { retryOfTaskId: rootId, status: 'queued' }
+    })
+    const updatedRoot = f.repository.get(rootId)!
+    expect(updatedRoot.budget.maxExecutionMs).toBe(initialBudget + 600_000)
+    expect(f.runTurn).toHaveBeenCalledTimes(2)
+    const history = await f.sessionStore.loadItems(f.origin.id)
+    expect(history.filter(item => item.kind === 'user_message').at(-1)?.text).toBe('继续推进')
+    expect(history.filter(item => item.kind === 'assistant_text').at(-1)?.text).toContain('已自动追加 10 分钟执行时间')
+  })
+
+  it('ignores orphaned chat-visibility waiting_approval wrappers and heals them on startup so 继续推进 recovers the real task', async () => {
+    const f = await fixture(true)
+    const started = await f.coordinator.command({
+      threadId: f.origin.id, intent: 'new', idempotencyKey: 'promo-video-root', request: { prompt: '帮我做个宁波睿威的宣传片报告文档' }
+    })
+    if (started.kind !== 'task_started' || !started.task) throw new Error('expected started task')
+    const rootId = started.task.id
+    await f.turns.finishTurn({ threadId: started.turn.threadId, turnId: started.turn.turnId, status: 'aborted' })
+    f.repository.update(rootId, f.repository.get(rootId)!.revision, current => ({
+      ...current,
+      status: 'failed',
+      stalledReason: 'execution_budget_exhausted',
+      activeTurnId: undefined
+    }))
+
+    // Simulate a legacy chat-visibility wrapper stuck in waiting_approval on the origin thread
+    const chatTurn = await f.turns.startTurn({
+      threadId: f.origin.id,
+      request: { prompt: '继续推进', displayText: '继续推进', taskVisibility: 'chat' }
+    })
+    const chatWrapper = f.repository.findByTurn(chatTurn.turnId)!
+    expect(chatWrapper.visibility).toBe('chat')
+    const now = new Date().toISOString()
+    const rawHostShellReason = `Run request_host_shell\nAuthority: Full host access\nWorkspace SHA256: ${'6'.repeat(64)}\nCommand SHA256: ${'4'.repeat(64)}`
+    f.repository.update(chatWrapper.id, chatWrapper.revision, current => ({
+      ...current,
+      status: 'waiting_approval',
+      waitingReason: rawHostShellReason,
+      updatedAt: now
+    }))
+    f.repository.saveHumanRequest({
+      id: 'orphan-approval-1',
+      threadId: f.origin.id,
+      turnId: chatTurn.turnId,
+      kind: 'approval',
+      message: rawHostShellReason,
+      payload: { approval: { id: 'orphan-approval-1', threadId: f.origin.id, turnId: chatTurn.turnId, toolName: 'request_host_shell', summary: rawHostShellReason, status: 'pending', createdAt: now } },
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now
+    })
+
+    // Even before reconcileStartup runs, sending 继续推进 must ignore the chat wrapper and retry the real task
+    const resumed = await f.coordinator.command({
+      threadId: f.origin.id, idempotencyKey: 'continue-despite-orphan-chat', request: { prompt: '继续推进', displayText: '继续推进' }
+    })
+    expect(resumed.kind).toBe('task_started')
+    expect(resumed.task?.retryOfTaskId).toBe(rootId)
+
+    // And reconcileStartup settles the orphaned chat wrapper + expires its pending approval
+    f.tasks.reconcileStartup()
+    expect(f.repository.get(chatWrapper.id)?.status).toBe('cancelled')
+    expect(f.repository.humanRequest('orphan-approval-1')?.status).toBe('expired')
   })
 })
 

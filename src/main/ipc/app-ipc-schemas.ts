@@ -1606,7 +1606,8 @@ export const designAssetReadPayloadSchema = z
 
 export const designPptxImportPayloadSchema = z
   .object({
-    workspaceRoot: trimmedString(MAX_PATH_LENGTH)
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    sourcePath: trimmedString(MAX_PATH_LENGTH).optional()
   })
   .strict()
 
@@ -2073,6 +2074,7 @@ export const pluginPermissionsUpdatePayloadSchema = z.object({
   expectedCurrentVersion: trimmedString(256),
   reviewSha256: z.string().regex(/^[0-9a-f]{64}$/i),
   permissions: z.array(installedPermissionDecisionSchema).max(128),
+  scope: z.enum(['user', 'workspace', 'team']).optional(),
   workspaceRoot: optionalTrimmedString(MAX_PATH_LENGTH),
   idempotencyKey: trimmedString(MAX_ID_LENGTH)
 }).strict()
