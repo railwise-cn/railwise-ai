@@ -385,12 +385,28 @@ export class EngineeringAiOrchestrator {
         `Current project ID: ${projectId}.`,
         executable ? `Only the tools in the approved plan ${plan.id} are executable in THIS turn. Runtime-verified step receipts: ${JSON.stringify({ ...execution, receipts: verifiedReceipts })}. Continue only the pending steps in dependency order, using prior receipt handles. Do not repeat successful side effects or claim completion before every approved step has a successful receipt.`
           : executionPaused ? `Execution of plan ${plan!.id} is paused (${plan!.status}). Explain the recorded failure and stop. Do not retry tools, create a replacement plan or propose project changes in this execution turn. Existing successful receipts are retained. The user must explicitly resume the original plan in the UI after addressing the failure.`
-            : 'This is a consultation turn. Computation, export, shell, file writes and external tools are unavailable.',
+            : [
+              'This is an interactive engineering consultation and document-authoring turn.',
+              '1) For numerical adjustment, network validation, deformation rate calculation, or deterministic evidence-bundle export on project datasets/networks, always inspect context with survey_read_context and propose a deterministic plan via survey_request_plan; never compute adjustment/deformation numbers yourself.',
+              '2) For authoring engineering schemes, daily/weekly/monthly/period monitoring reports, crossing fast reports (15min/2h/4h total-station or static-leveling), warning/alarm/clearance bulletins, expert review reply tables, project summaries, or presentation decks, use activated specialist skills (read_skill_resource for di-bao-monitoring, operational-monitoring, rail-any-station-control-network, tender-master, ppt-master) and workspace document/PPT tools to generate deliverables directly in the project workspace.',
+              '3) Every numerical figure cited in authored documents must come verbatim from deterministic project records or user-supplied source files; clearly mark AI-authored commentary and conclusions as "AI 辅助审阅草稿，须经专业工程师复核签认".'
+            ].join(' '),
       ].join('\n'),
       allowedToolNames: executable
         ? ['survey_read_context', 'survey_read_evidence', ...plan.steps.map((step) => step.tool)]
         : executionPaused ? ['survey_read_context', 'survey_read_evidence']
-          : ['survey_read_context', 'survey_read_evidence', 'survey_request_plan', 'survey_propose_project_change', 'list_attachment_sections', 'search_attachment', 'read_attachment_section']
+          : [
+            'survey_read_context', 'survey_read_evidence', 'survey_request_plan', 'survey_propose_project_change',
+            'standard_query', 'tool_norm_cite',
+            'list_attachment_sections', 'search_attachment', 'read_attachment_section',
+            'read_skill_resource',
+            'read', 'write', 'edit', 'ls', 'find', 'grep',
+            'propose_document', 'read_delivery_sources', 'export_document', 'analyze_delivery_monitoring', 'read_task_context',
+            'publish_artifact', 'read_artifact',
+            'ppt_master', 'ppt_master_env', 'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check',
+            'web_fetch', 'web_search',
+            'todo_list', 'todo_write'
+          ]
     }
   }
 

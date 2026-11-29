@@ -21,8 +21,8 @@ import { calculateMonitoringAnalysisV2 } from './monitoring-analysis.js'
 import { buildMonitoringProfessionalReport } from './engineering-monitoring-report.js'
 import { MonitoringReplayAudit } from './monitoring-replay-audit.js'
 import {
-  AnalysisRequest, ChartArtifactV1, ChartRequest, DatasetImportRequest, DatasetValidateRequest, ENGINEERING_TREND_RENDERER_VERSION, ENGINEERING_ANALYSIS_ALGORITHM_VERSION,
-  DeliverableManifestV1, DeliverableVerificationV1, EngineeringProjectCreateRequest, EngineeringProjectUpdateRequest, AcceptQualityFindingRequest, FieldMappingV1, FinalizeDeliverableRequest,
+  AnalysisRequest, ChartArtifactV1, ChartRequest, DatasetImportRequest, DatasetRemapRequest, DatasetValidateRequest, ENGINEERING_TREND_RENDERER_VERSION, ENGINEERING_ANALYSIS_ALGORITHM_VERSION,
+  DeliverableManifestV1, DeliverableVerificationV1, EngineeringProjectCreateRequest, EngineeringProjectDeleteRequest, EngineeringProjectUpdateRequest, AcceptQualityFindingRequest, FieldMappingV1, FinalizeDeliverableRequest,
   KnowledgeCitationV1, MonitoringAnalysisV1, MonitoringDatasetV1, MonitoringObservationV1, MonitoringReplayVerificationV1,
   QualityFindingV1, RailwiseProjectV1, inferEngineeringTaskType, ReportPreviewRequest, RunMutationRequest, SurveySourceEvidenceV1
 } from '../contracts/engineering.js'
@@ -326,6 +326,19 @@ export class EngineeringService {
     this.remember(req.idempotencyKey, next)
     return next
   }
+  deleteProject(id: string, input: unknown): { deleted: true; id: string } {
+    const req = EngineeringProjectDeleteRequest.parse(input)
+    const replay = this.replay(req.idempotencyKey)
+    if (replay) return replay as { deleted: true; id: string }
+    const project = this.mustProject(id)
+    if (req.expectedRevision !== 0 && req.expectedRevision !== project.revision) {
+      throw new EngineeringRevisionConflictError(`project revision conflict: expected ${req.expectedRevision}, actual ${project.revision}`)
+    }
+    this.db.prepare('DELETE FROM engineering_projects WHERE id = ?').run(project.id)
+    const result = { deleted: true as const, id: project.id }
+    this.remember(req.idempotencyKey, result)
+    return result
+  }
   getProjectOverview(id: string): { project: RailwiseProjectV1; datasets: Array<Omit<StoredDataset, 'observations'>>; analyses: MonitoringAnalysisV1[]; runs: StoredRun[]; manifests: DeliverableManifestV1[]; latestPreview?: NonNullable<ReturnType<EngineeringService['getPreviewEvidence']>>; latestPreviewUnavailable?: boolean } {
     const project = this.mustProject(id)
     const datasets = (this.db.prepare('SELECT data_json FROM engineering_datasets WHERE project_id = ? ORDER BY updated_at DESC').all(project.id) as Array<{ data_json: string }>).map((row) => {
@@ -388,6 +401,77 @@ export class EngineeringService {
       await this.persistMetadata(project.workspace, 'datasets', parsed.id, parsed)
       this.remember(req.idempotencyKey, parsed)
       return parsed
+    })
+  }
+
+  async remapDataset(input: unknown): Promise<{ dataset: StoredDataset; project: RailwiseProjectV1 }> {
+    const req = DatasetRemapRequest.parse(input)
+    return this.withIdempotencyLock(req.idempotencyKey, async () => {
+      const replay = this.replay(req.idempotencyKey)
+      if (replay) return replay as { dataset: StoredDataset; project: RailwiseProjectV1 }
+      const existing = this.mustDataset(req.datasetId)
+      let project = this.mustProject(existing.projectId)
+      if (req.expectedRevision !== 0 && req.expectedRevision !== existing.revision) {
+        throw new EngineeringRevisionConflictError(`dataset revision conflict: expected ${req.expectedRevision}, actual ${existing.revision}`)
+      }
+      const sourceRow = this.db.prepare('SELECT source_hash, source_bytes FROM engineering_monitoring_sources WHERE dataset_id = ? AND project_id = ?')
+        .get(existing.id, project.id) as { source_hash: string; source_bytes: Buffer } | undefined
+      if (!sourceRow || sourceRow.source_hash !== existing.sourceFileHash || createHash('sha256').update(sourceRow.source_bytes).digest('hex') !== existing.sourceFileHash) {
+        throw new Error('monitoring raw source bytes are unavailable or mismatched for remapping')
+      }
+      const rows = await parseTabular(existing.sourceFileName, sourceRow.source_bytes, req.fieldMapping)
+      const cleanedRequested = Object.fromEntries(Object.entries(req.fieldMapping).filter(([, value]) => Boolean(value && value.trim())))
+      const mapping = FieldMappingV1.parse({ ...inferMapping(rows[0] ?? {}), ...cleanedRequested })
+      let normalized = normalizeRows(rows, mapping, project, existing.sourceFileHash)
+      if (req.syncProjectUnit) {
+        const units = [...new Set(normalized.observations.map(item => item.unit?.trim()).filter((u): u is string => Boolean(u)))]
+        if (units.length === 1 && units[0] !== project.unit) {
+          project = this.updateProject(project.id, {
+            unit: units[0],
+            expectedRevision: project.revision,
+            idempotencyKey: `${req.idempotencyKey}:sync-unit`.slice(0, 200)
+          })
+          normalized = normalizeRows(rows, mapping, project, existing.sourceFileHash)
+        }
+      }
+      const now = this.nowIso()
+      const id = `dataset_${randomUUID()}`
+      const observations = normalized.observations.map((observation) => ({ ...observation, datasetId: id }))
+      const mergedFindings = mergeFindings(
+        normalized.findings.map((item) => ({ ...item, datasetId: id })),
+        runQualityChecks(observations, project, this.nowIso)
+      ).map((item) => ({ ...item, datasetId: id }))
+      const dataset: StoredDataset = validateStoredDataset({
+        schemaVersion: 1 as const,
+        id,
+        projectId: project.id,
+        ...(existing.sourceAttachmentId ? { sourceAttachmentId: existing.sourceAttachmentId } : {}),
+        sourceFileName: existing.sourceFileName,
+        sourceFileHash: existing.sourceFileHash,
+        fieldMapping: mapping,
+        unknownColumns: normalized.unknownColumns,
+        rowCount: rows.length,
+        columnCount: normalized.columnCount,
+        observationCount: observations.length,
+        timeRange: normalized.timeRange,
+        status: 'validated' as const,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+        observations,
+        findings: mergedFindings
+      })
+      const sourceContext = JSON.stringify({ datasetId: id, project, requestedMapping: cleanedRequested, fieldMapping: mapping, sourceFileName: existing.sourceFileName, sourceFileHash: existing.sourceFileHash })
+      if (Buffer.byteLength(sourceContext) > 256 * 1024) throw new Error('monitoring source context exceeds 256 KiB limit')
+      this.db.transaction(() => {
+        this.db.prepare('INSERT INTO engineering_datasets(id, project_id, revision, data_json, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, project.id, 1, JSON.stringify(dataset), now)
+        this.db.prepare('INSERT INTO engineering_monitoring_sources(dataset_id,project_id,source_hash,source_bytes,context_json,context_hash) VALUES(?,?,?,?,?,?)')
+          .run(id, project.id, existing.sourceFileHash, sourceRow.source_bytes, sourceContext, createHash('sha256').update(sourceContext).digest('hex'))
+      }).immediate()
+      await this.persistMetadata(project.workspace, 'datasets', dataset.id, dataset)
+      const outcome = { dataset, project }
+      this.remember(req.idempotencyKey, outcome)
+      return outcome
     })
   }
 
@@ -1584,10 +1668,78 @@ export class EngineeringService {
 function validateStoredDataset(value: unknown): StoredDataset { return value as StoredDataset }
 
 const ALIASES: Record<keyof zInferMapping, string[]> = {
-  project: ['project', '项目', '工程'], period: ['period', '周期', '期次'], monitoringItem: ['monitoringItem', '监测项', '监测项目', '类型'], point: ['point', '测点', '测点编号', '点号'], timestamp: ['timestamp', 'time', '时间', '日期'], value: ['value', '当前变化', '数值', '观测值'], unit: ['unit', '单位'], cumulative: ['cumulative', '累计变化'], rate: ['rate', '速率'], warningThreshold: ['warningThreshold', '预警阈值', '预警'], alarmThreshold: ['alarmThreshold', '报警阈值', '报警'], controlThreshold: ['controlThreshold', '控制阈值', '控制'], valid: ['valid', '有效性'], note: ['note', '备注']
+  project: ['project', '项目', '工程', '项目名称', '工程名称'],
+  period: ['period', '周期', '期次', '监测期次', '观测期次'],
+  monitoringItem: ['monitoringItem', '监测项', '监测项目', '类型', '项目类型', '测项'],
+  point: ['point', '测点', '测点编号', '点号', '测点名称', '点名', '监测点', '监测点号', '孔号', '断面点号', '断面/点号'],
+  timestamp: ['timestamp', 'time', '时间', '日期', '观测时间', '观测日期', '测量日期', '测量时间', '采集时间', '本期日期', '测试日期', '监测日期', '监测时间'],
+  value: ['value', '当前变化', '数值', '观测值', '本次变化', '本次变化量', '本期变化', '本期变化量', '单次变化', '单次变化量', '本次沉降', '单次沉降', '沉降量', '本期值', '当前值', '实测值', '收敛值', '位移量', '本次位移'],
+  unit: ['unit', '单位', '量纲'],
+  cumulative: ['cumulative', '累计变化', '累计变化量', '累计沉降', '累计沉降量', '累计位移', '累计值', '总变化', '总变化量'],
+  rate: ['rate', '速率', '变化速率', '本次速率', '沉降速率', '变形速率', '日变化速率', '速率(mm/d)'],
+  warningThreshold: ['warningThreshold', '预警阈值', '预警', '预警值', '预警限值'],
+  alarmThreshold: ['alarmThreshold', '报警阈值', '报警', '报警值', '报警限值'],
+  controlThreshold: ['controlThreshold', '控制阈值', '控制', '控制值', '控制限值'],
+  valid: ['valid', '有效性'],
+  note: ['note', '备注', '说明']
 }
 type zInferMapping = { project?: string; period?: string; monitoringItem?: string; point?: string; timestamp?: string; value?: string; unit?: string; cumulative?: string; rate?: string; warningThreshold?: string; alarmThreshold?: string; controlThreshold?: string; valid?: string; note?: string }
-function inferMapping(row: Row): FieldMappingV1 { const keys = Object.keys(row); const out: Record<string, string> = {}; for (const [canonical, aliases] of Object.entries(ALIASES)) { const found = keys.find((key) => aliases.some((alias) => key.trim().toLowerCase() === alias.toLowerCase())); if (found) out[canonical] = found } return FieldMappingV1.parse(out) }
+function stripHeaderUnit(header: string): string {
+  return header.trim().replace(/\s*[(（\[【][^()（）\[【\]】]{1,20}[)）\]】]\s*$/, '').trim()
+}
+function extractHeaderUnit(header: string | undefined): string | undefined {
+  if (!header) return undefined
+  const match = /[(（\[【]\s*(mm|cm|m|km|°|″|rad|kpa|mpa|με)\s*[)）\]】]/i.exec(header)
+  if (!match) return undefined
+  const raw = match[1]!
+  return /^(mm|cm|m|km|rad)$/i.test(raw) ? raw.toLowerCase() : raw
+}
+function inferMapping(row: Row): FieldMappingV1 {
+  const keys = Object.keys(row).filter(key => !key.startsWith('__'))
+  const out: Record<string, string> = {}
+  for (const [canonical, aliases] of Object.entries(ALIASES)) {
+    const exact = keys.find((key) => aliases.some((alias) => key.trim().toLowerCase() === alias.toLowerCase()))
+    const stripped = exact ?? keys.find((key) => {
+      const base = stripHeaderUnit(key).toLowerCase()
+      return Boolean(base) && aliases.some((alias) => base === alias.toLowerCase())
+    })
+    if (stripped) out[canonical] = stripped
+  }
+  return FieldMappingV1.parse(out)
+}
+function normalizeMonitoringTimestamp(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  // Already ISO-8601 date or timestamp
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(trimmed)) {
+    return trimmed
+  }
+  // Unambiguous 4-digit-year-first Chinese / slash / dot / hyphen dates (e.g. 2026/11/8, 2026.11.08, 2026年11月8日 9:05)
+  const yearFirst = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:[T\s]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/.exec(trimmed)
+  if (yearFirst) {
+    const [, y, m, d, hh, mm, ss] = yearFirst
+    const datePart = `${y}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}`
+    if (hh !== undefined && mm !== undefined) {
+      return `${datePart}T${hh.padStart(2, '0')}:${mm.padStart(2, '0')}:${(ss ?? '00').padStart(2, '0')}`
+    }
+    return datePart
+  }
+  return trimmed
+}
+function extractDateFromText(text: string | undefined): string | undefined {
+  if (!text) return undefined
+  const match = /(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/.exec(text)
+  if (match) {
+    const candidate = `${match[1]}-${match[2]!.padStart(2, '0')}-${match[3]!.padStart(2, '0')}`
+    try { monitoringTrendInstant(candidate); return candidate } catch { /* ignore invalid date */ }
+  }
+  const compact = /(?:^|\D)(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:\D|$)/.exec(text)
+  if (compact) {
+    const candidate = `${compact[1]}-${compact[2]}-${compact[3]}`
+    try { monitoringTrendInstant(candidate); return candidate } catch { /* ignore invalid date */ }
+  }
+  return undefined
+}
 function parseMonitoringNumber(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim() === '') return undefined
   const value = Number(raw)
@@ -1595,19 +1747,32 @@ function parseMonitoringNumber(raw: string | undefined): number | undefined {
 }
 function normalizeRows(rows: Row[], mapping: FieldMappingV1, project: RailwiseProjectV1, sourceHash: string): { observations: MonitoringObservationV1[]; findings: QualityFindingV1[]; unknownColumns: string[]; columnCount: number; timeRange: { start?: string; end?: string } } {
   const known = new Set(Object.values(mapping).filter(Boolean)); const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))]; const unknownColumns = columns.filter((key) => !known.has(key) && !key.startsWith('__')); const observations: MonitoringObservationV1[] = []; const findings: QualityFindingV1[] = []; let start: string | undefined; let end: string | undefined; let firstInstant = Infinity; let lastInstant = -Infinity; const seen = new Set<string>();
+  const headerUnit = extractHeaderUnit(mapping.value)
+  const fallbackSheetDate = !mapping.timestamp
+    ? (rows.map(r => r.__sheetDate).find(Boolean) || project.reportPeriod.end || project.reportPeriod.start || '')
+    : ''
   for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]; const point = mapping.point ? row[mapping.point] : ''; const item = mapping.monitoringItem ? row[mapping.monitoringItem] : project.monitoringType; const timestamp = mapping.timestamp ? row[mapping.timestamp] : ''; const rawValue = mapping.value ? row[mapping.value] : ''; const value = parseMonitoringNumber(rawValue);
-    if (!point || !timestamp) findings.push(finding(`missing-${i}`, 'missing_identifier', 'blocking', i + 2, '缺少测点或时间', '补齐测点编号和时间'));
-    if (!rawValue?.trim()) findings.push(finding(`missing-value-${i}`, 'missing_value', 'blocking', i + 2, '缺少观测数值', '补齐数值字段'));
-    else if (value === undefined) findings.push(finding(`number-${i}`, 'invalid_number', 'blocking', i + 2, '数值无效', '修正数值字段'));
+    const row = rows[i]; const sourceRow = Number(row.__sourceRow) > 0 ? Number(row.__sourceRow) : i + 2;
+    const point = (mapping.point ? row[mapping.point] : '')?.trim() ?? '';
+    const item = (mapping.monitoringItem ? row[mapping.monitoringItem] : '')?.trim() || project.monitoringType;
+    const rawTimestamp = mapping.timestamp ? (row[mapping.timestamp] ?? '') : fallbackSheetDate;
+    const timestamp = normalizeMonitoringTimestamp(rawTimestamp);
+    const rawValue = mapping.value ? row[mapping.value] : '';
+    const value = parseMonitoringNumber(rawValue);
+    // Skip trailing blank/remark/signature rows introduced beneath engineering tables when header offset > 0
+    if (row.__headerOffset && !point && !rawValue?.trim()) continue;
+    if (!point || !timestamp) findings.push(finding(`missing-${i}`, 'missing_identifier', 'blocking', sourceRow, '缺少测点或时间', mapping.timestamp ? '补齐测点编号和时间，或在列映射中指定测点与时间列' : '该表未包含逐行时间列，请在项目资料卡填写报告日期或在列映射中指定时间列'));
+    if (!rawValue?.trim()) findings.push(finding(`missing-value-${i}`, 'missing_value', 'blocking', sourceRow, '缺少观测数值', '补齐数值字段或在列映射中重新指定数值列'));
+    else if (value === undefined) findings.push(finding(`number-${i}`, 'invalid_number', 'blocking', sourceRow, '数值无效', '修正数值字段'));
     let instant: number | undefined
     if (timestamp) {
       try { instant = monitoringTrendInstant(timestamp).instant }
-      catch { findings.push(finding(`time-invalid-${i}`, 'time_order', 'blocking', i + 2, '时间格式无效', '使用 ISO 8601 日期或时间；未标时区按 UTC')) }
+      catch { findings.push(finding(`time-invalid-${i}`, 'time_order', 'blocking', sourceRow, '时间格式无效', '使用 YYYY-MM-DD / YYYY/MM/DD / YYYY年MM月DD日 日期或时间')) }
     }
-    const key = JSON.stringify([item, point, instant ?? timestamp]); if (seen.has(key)) findings.push(finding(`duplicate-${i}`, 'duplicate_observation', 'warning', i + 2, '存在重复观测', '确认是否保留其中一条')); seen.add(key);
+    const key = JSON.stringify([item, point, instant ?? timestamp]); if (seen.has(key)) findings.push(finding(`duplicate-${i}`, 'duplicate_observation', 'warning', sourceRow, '存在重复观测', '确认是否保留其中一条')); seen.add(key);
     if (value !== undefined && point && timestamp) {
-      const obs = MonitoringObservationV1.parse({ schemaVersion: 1, id: `obs_${sourceHash.slice(0, 12)}_${i}`, projectId: project.id, datasetId: 'pending', monitoringItem: item || project.monitoringType, point, timestamp, value, unit: mapping.unit ? row[mapping.unit] : project.unit, cumulative: mapping.cumulative ? parseMonitoringNumber(row[mapping.cumulative]) : undefined, rate: mapping.rate ? parseMonitoringNumber(row[mapping.rate]) : undefined, sourceRow: i + 2, sourceFields: row }); observations.push(obs)
+      const publicFields = Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('__') || k === '__worksheet'))
+      const obs = MonitoringObservationV1.parse({ schemaVersion: 1, id: `obs_${sourceHash.slice(0, 12)}_${i}`, projectId: project.id, datasetId: 'pending', monitoringItem: item || project.monitoringType, point, timestamp, value, unit: mapping.unit ? row[mapping.unit] : (headerUnit ?? project.unit), cumulative: mapping.cumulative ? parseMonitoringNumber(row[mapping.cumulative]) : undefined, rate: mapping.rate ? parseMonitoringNumber(row[mapping.rate]) : undefined, sourceRow, sourceFields: publicFields }); observations.push(obs)
       if (instant !== undefined && instant < firstInstant) { start = timestamp; firstInstant = instant }
       if (instant !== undefined && instant > lastInstant) { end = timestamp; lastInstant = instant }
     }
@@ -1670,9 +1835,9 @@ function runQualityChecks(observations: MonitoringObservationV1[], project: Rail
  */
 async function parseTabular(name: string, bytes: Buffer, requestedMapping?: FieldMappingV1): Promise<Row[]> {
   const extension = extname(name).toLowerCase()
-  if (extension === '.xlsx') return parseXlsx(bytes, requestedMapping)
+  if (extension === '.xlsx') return parseXlsx(bytes, requestedMapping, name)
   if (extension === '.json') return parseJsonRows(bytes)
-  return parseCsv(bytes)
+  return parseCsv(bytes, requestedMapping, name)
 }
 
 function parseJsonRows(bytes: Buffer): Row[] {
@@ -1702,13 +1867,98 @@ function parseJsonRows(bytes: Buffer): Row[] {
     typeof value === 'string' ? value : value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
   ])))
 }
-function parseCsv(bytes: Buffer): Row[] { const text = decodeText(bytes).replace(/^\uFEFF/, ''); const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0); if (!lines.length) return []; const rows = lines.map(parseCsvLine); const headers = rows[0].map((h) => h.trim()); return rows.slice(1).map((cells) => Object.fromEntries(headers.map((h, i) => [h, cells[i] ?? '']))) }
+function detectHeaderRowIndex(rows: string[][], requestedMapping?: FieldMappingV1): number {
+  if (!rows.length) return 0
+  const scoreRow = (cells: string[]): { complete: boolean; pointAndValue: boolean; matchedCount: number; nonEmpty: number } => {
+    const headers = Array.from({ length: cells.length }, (_, i) => (cells[i] ?? '').trim() || `column_${i + 1}`)
+    const headerObj = Object.fromEntries(headers.map((h) => [h, '']))
+    const mapping = FieldMappingV1.parse({ ...inferMapping(headerObj), ...(requestedMapping ?? {}) })
+    const headerSet = new Set(headers)
+    const hasPoint = Boolean(mapping.point && headerSet.has(mapping.point))
+    const hasValue = Boolean(mapping.value && headerSet.has(mapping.value))
+    const hasTime = Boolean(mapping.timestamp && headerSet.has(mapping.timestamp))
+    const matchedCount = Object.values(mapping).filter(col => Boolean(col && headerSet.has(col))).length
+    const nonEmpty = Array.from({ length: cells.length }, (_, i) => cells[i] ?? '').filter(c => Boolean(c.trim())).length
+    return { complete: hasPoint && hasValue && hasTime, pointAndValue: hasPoint && hasValue, matchedCount, nonEmpty }
+  }
+  const first = scoreRow(rows[0]!)
+  const firstNonEmpty = Array.from({ length: rows[0]?.length ?? 0 }, (_, i) => rows[0]?.[i] ?? '').filter(c => Boolean(c.trim())).length
+  // Preserve 100% compatibility when row 0 is already a normal header row
+  if (first.complete || first.pointAndValue || first.matchedCount >= 2 || (firstNonEmpty >= 3 && rows.length <= 2)) {
+    return 0
+  }
+  const limit = Math.min(rows.length, 15)
+  let bestIdx = 0
+  let bestScore = -1
+  for (let idx = 1; idx < limit; idx += 1) {
+    const s = scoreRow(rows[idx]!)
+    const score = (s.complete ? 100 : s.pointAndValue ? 60 : 0) + s.matchedCount * 10 + Math.min(s.nonEmpty, 8)
+    if ((s.complete || s.pointAndValue || s.matchedCount >= 2) && score > bestScore) {
+      bestScore = score
+      bestIdx = idx
+    }
+  }
+  return bestIdx
+}
+
+function parseCsv(bytes: Buffer, requestedMapping?: FieldMappingV1, fileName?: string): Row[] {
+  const text = decodeText(bytes).replace(/^\uFEFF/, '')
+  const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0)
+  if (!lines.length) return []
+  const delimiter: ',' | '\t' | ';' = lines[0]!.includes('\t') && !lines[0]!.includes(',') ? '\t' : lines[0]!.includes(';') && !lines[0]!.includes(',') ? ';' : ','
+  const rows = lines.map((line) => delimiter === ',' ? parseCsvLine(line) : line.split(delimiter).map(cell => cell.trim().replace(/^"|"$/g, '')))
+  const headerIdx = detectHeaderRowIndex(rows, requestedMapping)
+  const bannerDate = headerIdx > 0
+    ? extractDateFromText(rows.slice(0, headerIdx).map(r => r.join(' ')).join(' ')) ?? extractDateFromText(fileName)
+    : extractDateFromText(fileName)
+  const headers = rows[headerIdx]!.map((h, i) => h.trim() || `column_${i + 1}`)
+  return rows.slice(headerIdx + 1).map((cells, idx) => ({
+    ...Object.fromEntries(headers.map((h, i) => [h, cells[i] ?? ''])),
+    ...(headerIdx > 0 ? { __sourceRow: String(headerIdx + idx + 2), __headerOffset: String(headerIdx) } : {}),
+    ...(bannerDate ? { __sheetDate: bannerDate } : {})
+  }))
+}
 function parseCsvLine(line: string): string[] { const out: string[] = []; let current = ''; let quoted = false; for (let i = 0; i < line.length; i += 1) { const c = line[i]; if (c === '"' && line[i + 1] === '"') { current += '"'; i += 1 } else if (c === '"') quoted = !quoted; else if (c === ',' && !quoted) { out.push(current); current = '' } else current += c } out.push(current); return out }
 function decodeText(bytes: Buffer): string { const utf8 = bytes.toString('utf8').replace(/^\uFEFF/, ''); if (!utf8.includes('\uFFFD')) return utf8; try { return new TextDecoder('gb18030').decode(bytes) } catch { return utf8 } }
+function parseOoxmlDateStyleIndices(stylesXml: string): Set<number> {
+  const dateStyleIndices = new Set<number>()
+  if (!stylesXml) return dateStyleIndices
+  const builtinDateNumFmts = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58])
+  const customDateNumFmts = new Set<number>()
+  for (const fmt of stylesXml.matchAll(/<numFmt\b([^>]*)\/?>/g)) {
+    const id = Number(fmt[1]!.match(/\bnumFmtId="(\d+)"/)?.[1])
+    const code = decodeXml(fmt[1]!.match(/\bformatCode="([^"]*)"/)?.[1] ?? '')
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/"[^"]*"/g, '')
+    if (Number.isInteger(id) && /[ymdhs]/i.test(code) && !/[#0]\.[0#]+/.test(code)) {
+      customDateNumFmts.add(id)
+    }
+  }
+  const cellXfsBlock = stylesXml.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] ?? ''
+  let xfIndex = 0
+  for (const xf of cellXfsBlock.matchAll(/<xf\b([^>]*)(?:\/>|>[\s\S]*?<\/xf>)/g)) {
+    const numFmtId = Number(xf[1]!.match(/\bnumFmtId="(\d+)"/)?.[1])
+    if (builtinDateNumFmts.has(numFmtId) || customDateNumFmts.has(numFmtId)) {
+      dateStyleIndices.add(xfIndex)
+    }
+    xfIndex += 1
+  }
+  return dateStyleIndices
+}
+function excelSerialToIso(raw: string): string | undefined {
+  const serial = Number(raw)
+  if (!Number.isFinite(serial) || serial < 25000 || serial > 80000) return undefined
+  // Excel 1900 epoch (25569 = 1970-01-01 UTC)
+  const utcMs = Math.round((serial - 25569) * 86_400_000)
+  const date = new Date(utcMs)
+  if (Number.isNaN(date.getTime())) return undefined
+  const iso = date.toISOString()
+  return Math.abs(serial - Math.round(serial)) < 1e-6 ? iso.slice(0, 10) : iso.slice(0, 19)
+}
 class MonitoringSourceResourceLimitError extends Error {
   constructor() { super('monitoring XLSX exceeds the resource limit (32 MiB expanded, 200:1 compression, 2048 entries, 16384 columns)') }
 }
-async function parseXlsx(bytes: Buffer, requestedMapping?: FieldMappingV1): Promise<Row[]> {
+async function parseXlsx(bytes: Buffer, requestedMapping?: FieldMappingV1, fileName?: string): Promise<Row[]> {
   const zip = await JSZip.loadAsync(bytes, { createFolders: false })
   if (Object.keys(zip.files).length > 2048) throw new MonitoringSourceResourceLimitError()
   let expandedBytes = 0
@@ -1737,39 +1987,73 @@ async function parseXlsx(bytes: Buffer, requestedMapping?: FieldMappingV1): Prom
   const shared = [...sharedText.matchAll(/<si[^>]*>([\s\S]*?)<\/si>/g)].map((item) =>
     [...item[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((text) => decodeXml(text[1])).join('')
   )
+  const stylesText = zip.file('xl/styles.xml') ? await readText(zip.file('xl/styles.xml')!) : ''
+  const dateStyleIndices = parseOoxmlDateStyleIndices(stylesText)
   const sheetNames = Object.keys(zip.files).filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name)).sort()
   if (!sheetNames.length) throw new Error('xlsx has no worksheet')
   const output: Row[] = []
   let observationSheetCount = 0
+  let fallbackRows: Row[] | null = null
   for (const sheetName of sheetNames) {
     const sheet = zip.file(sheetName)
     if (!sheet) continue
     const xml = await readText(sheet)
     const rows: string[][] = []
-    for (const rowMatch of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
+    const rowNumbers: number[] = []
+    for (const rowMatch of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
+      const explicitRowNum = Number(rowMatch[1]!.match(/\br="(\d+)"/)?.[1])
       const cells: string[] = []
-      for (const cell of rowMatch[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
+      for (const cell of rowMatch[2]!.matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
         const reference = cell[1].match(/\br="([A-Z]+)\d+"/)?.[1]
         if (!reference) continue
         if (reference.length > 3) throw new MonitoringSourceResourceLimitError()
         const col = lettersToIndex(reference)
         if (col >= 16384) throw new MonitoringSourceResourceLimitError()
-        const type = cell[1].match(/\bt="([^"]+)"/)?.[1]; const body = cell[2]
-        const value = decodeXml(body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? body.match(/<t[^>]*>([\s\S]*?)<\/t>/)?.[1] ?? '')
-        cells[col] = type === 's' ? (shared[Number(value)] ?? value) : value
+        const type = cell[1].match(/\bt="([^"]+)"/)?.[1]
+        const styleIdx = Number(cell[1].match(/\bs="(\d+)"/)?.[1])
+        const body = cell[2]
+        const rawVal = decodeXml(body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? body.match(/<t[^>]*>([\s\S]*?)<\/t>/)?.[1] ?? '')
+        if (type === 's') {
+          cells[col] = shared[Number(rawVal)] ?? rawVal
+        } else if ((!type || type === 'n') && Number.isInteger(styleIdx) && dateStyleIndices.has(styleIdx)) {
+          cells[col] = excelSerialToIso(rawVal) ?? rawVal
+        } else {
+          cells[col] = rawVal
+        }
       }
       rows.push(cells)
+      rowNumbers.push(Number.isInteger(explicitRowNum) && explicitRowNum > 0 ? explicitRowNum : rows.length)
     }
-    const headers = (rows[0] ?? []).map((v, i) => v.trim() || `column_${i + 1}`)
+    if (!rows.length) continue
+    const headerIdx = detectHeaderRowIndex(rows, requestedMapping)
+    const rawHeaderRow = rows[headerIdx] ?? []
+    const headers = Array.from({ length: rawHeaderRow.length }, (_, i) => (rawHeaderRow[i] ?? '').trim() || `column_${i + 1}`)
     const headerRow = Object.fromEntries(headers.map((header) => [header, '']))
     const sheetMapping = FieldMappingV1.parse({ ...inferMapping(headerRow), ...(requestedMapping ?? {}) })
-    if (!hasRequiredObservationColumns(headers, sheetMapping)) continue
-    observationSheetCount += 1
-    for (const cells of rows.slice(1)) {
-      output.push({ ...Object.fromEntries(headers.map((h, i) => [h, cells[i] ?? ''])), __worksheet: sheetName })
+    const bannerText = headerIdx > 0 ? rows.slice(0, headerIdx).map(r => r.filter(Boolean).join(' ')).join(' ') : ''
+    const sheetDate = extractDateFromText(bannerText) ?? extractDateFromText(fileName)
+    const hasPointAndValue = Boolean(sheetMapping.point && headers.includes(sheetMapping.point) && sheetMapping.value && headers.includes(sheetMapping.value))
+    const sheetRows = rows.slice(headerIdx + 1).map((cells, idx) => ({
+      ...Object.fromEntries(headers.map((h, i) => [h, cells[i] ?? ''])),
+      __worksheet: sheetName,
+      ...(headerIdx > 0 ? { __sourceRow: String(rowNumbers[headerIdx + 1 + idx] ?? headerIdx + idx + 2), __headerOffset: String(headerIdx) } : {}),
+      ...(sheetDate ? { __sheetDate: sheetDate } : {})
+    }))
+    if (hasRequiredObservationColumns(headers, sheetMapping) || (hasPointAndValue && Boolean(sheetDate))) {
+      observationSheetCount += 1
+      output.push(...sheetRows)
+      continue
+    }
+    if (!fallbackRows && (hasPointAndValue || sheetRows.length > 0)) {
+      fallbackRows = sheetRows
     }
   }
-  if (observationSheetCount === 0) throw new Error('xlsx has no worksheet containing point, timestamp, and value columns')
+  if (observationSheetCount === 0) {
+    // Instead of throwing an unrecoverable error when column headers use custom project names,
+    // return the best candidate worksheet rows so the UI can let the engineer bind columns interactively!
+    if (fallbackRows && fallbackRows.length > 0) return fallbackRows
+    throw new Error('xlsx has no worksheet containing point, timestamp, and value columns')
+  }
   return output
 }
 function hasRequiredObservationColumns(headers: string[], mapping: FieldMappingV1): boolean {

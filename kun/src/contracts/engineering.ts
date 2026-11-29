@@ -48,6 +48,7 @@ export const RailwiseProjectV1 = z.object({
   signConvention: z.string().min(1).default('positive'),
   thresholds: z.record(z.string(), z.number().finite()).default({}),
   reportPeriod: z.object({ start: z.string().optional(), end: z.string().optional() }).strict().default({}),
+  archived: z.boolean().optional(),
   workspace: z.string().min(1),
   revision: z.number().int().positive(),
   createdAt: z.string(),
@@ -201,9 +202,16 @@ export const EngineeringProjectCreateRequest = RevisionMutationV1.extend({
 }).strict()
 export const EngineeringProjectUpdateRequest = RevisionMutationV1.extend({
   name: z.string().min(1).max(200).optional(), taskType: EngineeringTaskTypeV1.optional(), taskContext: EngineeringTaskContextV1.optional(), monitoringType: z.string().min(1).optional(), unit: z.string().min(1).optional(), signConvention: z.string().min(1).optional(),
-  thresholds: z.record(z.string(), z.number().finite()).optional(), reportPeriod: z.object({ start: z.string().optional(), end: z.string().optional() }).strict().optional()
+  thresholds: z.record(z.string(), z.number().finite()).optional(), reportPeriod: z.object({ start: z.string().optional(), end: z.string().optional() }).strict().optional(),
+  archived: z.boolean().optional()
 }).strict()
+export const EngineeringProjectDeleteRequest = RevisionMutationV1
 export const DatasetImportRequest = RevisionMutationV1.extend({ projectId: z.string().min(1), attachmentId: z.string().optional(), name: z.string().min(1).optional(), dataBase64: z.string().min(1).optional(), fieldMapping: FieldMappingV1.optional() }).strict().refine((v) => Boolean(v.attachmentId || (v.name && v.dataBase64)), { message: 'attachmentId or name/dataBase64 is required' })
+export const DatasetRemapRequest = RevisionMutationV1.extend({
+  datasetId: z.string().min(1),
+  fieldMapping: FieldMappingV1,
+  syncProjectUnit: z.boolean().optional()
+}).strict()
 export const DatasetValidateRequest = RevisionMutationV1.extend({ datasetId: z.string().min(1) }).strict()
 export const AcceptQualityFindingRequest = RevisionMutationV1.extend({ datasetId: z.string().min(1), findingId: z.string().min(1) }).strict()
 export const AnalysisRequest = RevisionMutationV1.extend({ projectId: z.string().min(1), datasetId: z.string().min(1) }).strict()

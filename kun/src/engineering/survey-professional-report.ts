@@ -148,14 +148,16 @@ export function buildProfessionalReportModel(input: {
       { item: row.monitoringItem, point: row.point, period: '本期', timestamp: row.currentTimestamp, value: row.currentValue, unit: row.unit, source: row.sourceRows.at(-1) }
     ]), note: '保留各期数值、原始单位和原始行；未进行单位换算，变化、速率及阈值判断均待确认。完整原始记录保留在 normalized_data 中。' })
   }
-  tables.push({
-    id: 'source-binding', title: '资料与版本绑定',
-    columns: [
-      { key: 'networkId', label: '网络编号' }, { key: 'source', label: '源文件' },
-      { key: 'status', label: '绑定状态' }, { key: 'integrity', label: '原件完整性' }
-    ], rows: input.reviews.map(({ review, source }) => ({ networkId: review.networkId, source: review.source.name ?? source?.source.name ?? '不可用', status: label(review.source.status), integrity: label(review.source.integrity) })),
-    note: '完整输入、结果和投影摘要在版本附录及专业成果 JSON 中保留。'
-  })
+  if (input.reviews.length > 0 || !input.monitoringReport) {
+    tables.push({
+      id: 'source-binding', title: '资料与版本绑定',
+      columns: [
+        { key: 'networkId', label: '网络编号' }, { key: 'source', label: '源文件' },
+        { key: 'status', label: '绑定状态' }, { key: 'integrity', label: '原件完整性' }
+      ], rows: input.reviews.map(({ review, source }) => ({ networkId: review.networkId, source: review.source.name ?? source?.source.name ?? '不可用', status: label(review.source.status), integrity: label(review.source.integrity) })),
+      note: '完整输入、结果和投影摘要在版本附录及专业成果 JSON 中保留。'
+    })
+  }
   for (const { review, adjustment } of input.reviews) {
     const prefix = input.reviews.length > 1 ? `${review.networkId} · ` : ''
     const heightOnly = review.summary.networkType === 'leveling' || review.summary.networkType === 'height-control'
@@ -374,7 +376,23 @@ export function buildProfessionalReportModel(input: {
       : column.unit === 'mm' || column.unit === 'mm/day' || ['correction', 'residual'].includes(column.key) ? 4
       : ['observed', 'adjusted'].includes(column.key) && table.id.endsWith('-observations') ? 10 : 6
   }
+  const monitoringSummaryNote = (() => {
+    if (!input.monitoringReport?.rows.length) return undefined
+    const rows = input.monitoringReport.rows
+    const withPeriod = rows.filter((row): row is typeof row & { periodChange: number } => typeof row.periodChange === 'number' && Number.isFinite(row.periodChange))
+    const withCumulative = rows.filter((row): row is typeof row & { cumulativeChange: number } => typeof row.cumulativeChange === 'number' && Number.isFinite(row.cumulativeChange))
+    const maxPeriod = withPeriod.reduce<typeof withPeriod[number] | undefined>((best, cur) => !best || Math.abs(cur.periodChange) > Math.abs(best.periodChange) ? cur : best, undefined)
+    const maxCum = withCumulative.reduce<typeof withCumulative[number] | undefined>((best, cur) => !best || Math.abs(cur.cumulativeChange) > Math.abs(best.cumulativeChange) ? cur : best, undefined)
+    const alarms = rows.filter(r => r.thresholdStatus === 'alarm' || r.thresholdStatus === 'control').length
+    const warnings = rows.filter(r => r.thresholdStatus === 'warning').length
+    const parts = [`本期共统计 ${rows.length} 个测点`]
+    if (maxPeriod) parts.push(`最大本次变化测点 ${maxPeriod.point}（${maxPeriod.periodChange.toFixed(4)} ${maxPeriod.unit ?? ''}）`)
+    if (maxCum) parts.push(`最大累计变化测点 ${maxCum.point}（${maxCum.cumulativeChange.toFixed(4)} ${maxCum.unit ?? ''}）`)
+    parts.push(alarms > 0 || warnings > 0 ? `报警/控制 ${alarms} 处、预警提示 ${warnings} 处，建议加密复测并结合现场巡视核查` : '当前已核对测点未超设定预警/报警限值')
+    return `本期监测统计摘要（AI 辅助审阅草稿，待专业工程师签认）：${parts.join('；')}。`
+  })()
   const notes = [
+    ...(monitoringSummaryNote ? [monitoringSummaryNote] : []),
     '本成果由确定性计算结果投影生成，数值未由 AI 改写。',
     '“未评估/不可用”表示当前资料或合同不足，不代表通过、合格或安全。',
     '本稿未完成专业复核、审核、批准和签名；签认栏保留空白。',
@@ -382,7 +400,10 @@ export function buildProfessionalReportModel(input: {
     ...(input.monitoringReport ? [`符号约定：${input.project.signConvention === 'positive' ? '正值为正向变形' : input.project.signConvention === 'negative' ? '负值为正向变形' : input.project.signConvention === 'custom' ? '自定义（以项目约定为准）' : input.project.signConvention ?? '未声明，请复核资料的正负方向'}。变化速率单位为各行所列单位/天。`] : []),
     ...(deformations.length ? ['变形成果表中的线性变形量和速率分别以 mm、mm/day 显示；距离和基线保留 m。'] : [])
   ]
-  return { title: input.title ?? `${input.project.name} 测量平差专业成果册`, projectName: input.project.name, taskType, generatedAt, reviewStatus: 'unsigned', reportStatus: 'draft', sourceBinding, ...(comparisonBinding.length ? { comparisonBinding } : {}), ...(input.segmentContinuity ? { segmentContinuity: input.segmentContinuity } : {}), ...(input.monitoringReport ? { monitoringReport: input.monitoringReport } : {}), tables, notes, signoff: [{ role: '编制', name: '', date: '', signature: '' }, { role: '复核', name: '', date: '', signature: '' }, { role: '批准', name: '', date: '', signature: '' }], ...(input.appendix ? { appendix: input.appendix } : {}) }
+  const defaultReportTitle = input.monitoringReport && !input.reviews.length
+    ? `${input.project.name} 变形监测专业成果报告`
+    : `${input.project.name} 测量平差专业成果册`
+  return { title: input.title ?? defaultReportTitle, projectName: input.project.name, taskType, generatedAt, reviewStatus: 'unsigned', reportStatus: 'draft', sourceBinding, ...(comparisonBinding.length ? { comparisonBinding } : {}), ...(input.segmentContinuity ? { segmentContinuity: input.segmentContinuity } : {}), ...(input.monitoringReport ? { monitoringReport: input.monitoringReport } : {}), tables, notes, signoff: [{ role: '编制', name: '', date: '', signature: '' }, { role: '复核', name: '', date: '', signature: '' }, { role: '批准', name: '', date: '', signature: '' }], ...(input.appendix ? { appendix: input.appendix } : {}) }
 }
 
 function xml(value: string): string { return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;') }

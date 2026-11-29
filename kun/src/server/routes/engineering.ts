@@ -26,10 +26,23 @@ export async function updateProject(service: EngineeringService | undefined, id:
   const body = await readJsonBody(request); if (!body.ok) return body.response
   try { return jsonResponse({ project: service.updateProject(id, body.value) }) } catch (error) { return mapError(error) }
 }
+export async function deleteProject(service: EngineeringService | undefined, id: string, request: Request): Promise<JsonResponse | Response> {
+  if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
+  const body = await readJsonBody(request); if (!body.ok) return body.response
+  try { return jsonResponse(service.deleteProject(id, body.value)) } catch (error) { return mapError(error) }
+}
 export async function importDataset(service: EngineeringService | undefined, request: Request): Promise<JsonResponse | Response> {
   if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
   const body = await readJsonBody(request); if (!body.ok) return body.response
   try { return jsonResponse({ dataset: await service.importDataset(body.value) }, 201) } catch (error) { return mapError(error) }
+}
+export async function remapDataset(service: EngineeringService | undefined, request: Request, pathDatasetId?: string): Promise<JsonResponse | Response> {
+  if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
+  const body = await readJsonBody(request); if (!body.ok) return body.response
+  try {
+    const result = await service.remapDataset({ ...(body.value as Record<string, unknown>), ...(pathDatasetId ? { datasetId: pathDatasetId } : {}) })
+    return jsonResponse(result)
+  } catch (error) { return mapError(error) }
 }
 export async function validateDataset(service: EngineeringService | undefined, request: Request, pathDatasetId?: string): Promise<JsonResponse | Response> {
   if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
@@ -145,6 +158,16 @@ export async function validateSurveyNetwork(service: SurveyService | undefined, 
   try {
     const network = service.validateNetwork(networkId, body.value)
     return jsonResponse({ network: { ...network, rawSourceIntegrity: service.getRawSourceIntegrity(network.id), sourceEligibility: service.getSourceEligibility(network.id) } })
+  } catch (error) { return mapSurveyError(error) }
+}
+
+export async function redeclareSurveyNetwork(service: SurveyService | undefined, request: Request, networkId: string): Promise<JsonResponse | Response> {
+  if (!service) return ERRORS.unavailable('survey adjustment service is unavailable')
+  const body = await readJsonBody(request); if (!body.ok) return body.response
+  try {
+    const payload = { ...(body.value as Record<string, unknown>), sourceNetworkId: networkId }
+    const network = await service.redeclareNetwork(payload)
+    return jsonResponse({ network: { ...network, rawSourceIntegrity: service.getRawSourceIntegrity(network.id), sourceEligibility: service.getSourceEligibility(network.id) } }, 201)
   } catch (error) { return mapSurveyError(error) }
 }
 
