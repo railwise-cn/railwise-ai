@@ -131,6 +131,7 @@ export type UpdatePackagePermissionsRequestV1 = {
   packageId: string
   expectedCurrentVersion: string
   reviewSha256: string
+  scope?: InstalledPackageV1['scope']
   workspaceRoot?: string
   declaredPermissionIds: string[]
   permissions: InstalledPackagePermissionV1[]
@@ -890,7 +891,13 @@ export class PackageInstallationService {
               marketplacePackagePermissionUpdateIdentity(request.package)) {
           throw new Error('Package runtime metadata changed without a version update.')
         }
-        if (record.current.scope === 'workspace') {
+        const promotingWorkspaceToUser = record.current.scope === 'workspace' && request.scope === 'user'
+        const nextScope: InstalledPackageV1['scope'] = promotingWorkspaceToUser ? 'user' : record.current.scope
+        if (promotingWorkspaceToUser) {
+          if (request.workspaceRoot !== undefined) {
+            throw new Error('Only workspace-scoped packages may use a workspace root.')
+          }
+        } else if (record.current.scope === 'workspace') {
           const workspaceRoot = request.workspaceRoot
             ? await canonicalizeContainmentRoot(request.workspaceRoot)
             : undefined
@@ -901,8 +908,11 @@ export class PackageInstallationService {
           throw new Error('Only workspace-scoped packages may use a workspace root.')
         }
         const now = this.now().toISOString()
+        const { workspaceRoot: existingWorkspaceRoot, ...recordWithoutWorkspace } = record.current
         const current: StoredInstalledPackageV1 = {
-          ...record.current,
+          ...recordWithoutWorkspace,
+          scope: nextScope,
+          ...(nextScope === 'workspace' && existingWorkspaceRoot ? { workspaceRoot: existingWorkspaceRoot } : {}),
           reviewSha256: request.reviewSha256.toLowerCase(),
           reviewedPackage: clone(request.package),
           permissions: [...decisions.values()],

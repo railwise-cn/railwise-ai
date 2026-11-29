@@ -405,6 +405,7 @@ export class PluginManagementService {
           packageId: current.packageId,
           expectedCurrentVersion: current.version,
           reviewSha256: current.reviewSha256,
+          scope: current.scope,
           ...(current.workspaceRoot ? { workspaceRoot: current.workspaceRoot } : {}),
           declaredPermissionIds: previous.permissions.map((permission) => permission.id),
           permissions: current.permissions,

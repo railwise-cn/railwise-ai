@@ -20,6 +20,19 @@ export async function systemFetch(
   return fetch(input, init)
 }
 
+/**
+ * Direct Node fetch bypassing the operating-system proxy. Domestic first-party
+ * endpoints such as www.railwise.cn can suffer TLS drops or high latency when
+ * routed through local overseas proxy rules; callers can pair directFetch with
+ * systemFetch fallback for both domestic and corporate-proxy networks.
+ */
+export async function directFetch(
+  input: string | URL | Request,
+  init?: RequestInit
+): Promise<Response> {
+  return fetch(input, init)
+}
+
 export function describeNetworkFailure(error: unknown, target = 'GitHub'): string {
   const value = error as { message?: unknown; cause?: { code?: unknown; message?: unknown } }
   const message = typeof value?.message === 'string' ? value.message.trim() : String(error)

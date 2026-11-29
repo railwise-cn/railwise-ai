@@ -13,7 +13,8 @@ import { SkillRuntime } from '../../../kun/src/skills/skill-runtime'
 import { declaredMarketplaceSkills, marketplaceSkillReadiness } from '../../shared/marketplace-skill-readiness'
 import { marketplacePackageSkillRoots } from './skill-service'
 
-const packageItem = getOfficialMarketplaceCatalog().find(item => item.id === 'video-shotcraft')!
+const packageItem = getOfficialMarketplaceCatalog().find(item => item.id === 'diagram-design')!
+const videoShotcraftItem = getOfficialMarketplaceCatalog().find(item => item.id === 'video-shotcraft')!
 const SUPERPOWERS_PREVIOUS_COMMIT = '44c9b2d6e889982ac18c27d05a19fefe335194e1'
 const SUPERPOWERS_PREVIOUS_WINDOWS_MIRROR: MirroredPackage = {
   packageId: 'superpowers',
@@ -161,9 +162,66 @@ describe('official marketplace mirror', () => {
     expect(await readFile(join(workspace, 'existing.md'), 'utf8')).toBe('Existing user file')
   }, 30_000)
 
+  it('retries transient network errors and reuses the local SHA-256 part cache', async () => {
+    const main = await archive('SKILL.md', '# Cached Skill')
+    const record = {
+      packageId: packageItem.id,
+      reviewSha256: marketplacePackageReviewSha256(packageItem),
+      platform: process.platform,
+      arch: process.arch,
+      parts: [main.part]
+    }
+    const cacheDir = await target()
+    let calls = 0
+    const flakyDownload = vi.fn<typeof fetch>(async () => {
+      calls += 1
+      if (calls === 1) throw new Error('SSL_ERROR_SYSCALL')
+      return new Response(new Uint8Array(main.bytes))
+    })
+
+    const firstDir = await target()
+    await materializeMarketplaceMirror(packageItem, record, firstDir, flakyDownload, {
+      cacheDirectory: cacheDir,
+      retryDelayMs: () => 0
+    })
+    expect(flakyDownload).toHaveBeenCalledTimes(2)
+    expect(await readFile(join(firstDir, 'SKILL.md'), 'utf8')).toBe('# Cached Skill')
+
+    const offlineDownload = vi.fn<typeof fetch>(async () => {
+      throw new Error('should hit cache without network')
+    })
+    const secondDir = await target()
+    await materializeMarketplaceMirror(packageItem, record, secondDir, offlineDownload, {
+      cacheDirectory: cacheDir,
+      retryDelayMs: () => 0
+    })
+    expect(offlineDownload).not.toHaveBeenCalled()
+    expect(await readFile(join(secondDir, 'SKILL.md'), 'utf8')).toBe('# Cached Skill')
+  })
+
+  it.each([
+    ['video-shotcraft', 'darwin', 'arm64'],
+    ['video-shotcraft', 'win32', 'x64'],
+    ['arch-diagram-skill', 'darwin', 'arm64'],
+    ['blender-skills', 'darwin', 'arm64'],
+    ['browser-skill', 'darwin', 'arm64'],
+    ['antv-chart-skill', 'darwin', 'arm64']
+  ] as const)('materializes bundled offline featured skill %s on %s %s without network', async (id, platform, arch) => {
+    const item = getOfficialMarketplaceCatalog().find(entry => entry.id === id)!
+    const record = mirrorRecordFor(item, undefined, platform, arch)!
+    const download = vi.fn<typeof fetch>(async () => { throw new Error('offline') })
+    const directory = await target()
+    await materializeMarketplaceMirror(item, record, directory, download)
+    expect(download).not.toHaveBeenCalled()
+    const roots = await marketplacePackageSkillRoots(directory)
+    const skills = (await SkillRuntime.create({ enabled: true, roots, legacySkillMd: true })).diagnostics()
+    expect(skills.skills.length).toBeGreaterThanOrEqual(1)
+    expect(marketplaceSkillReadiness(skills, directory, declaredMarketplaceSkills(item.components, item)!)).toBe('loaded')
+  })
+
   it('uses no upstream fallback when the shipped lock lacks the package', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('unexpected upstream') }))
-    const unknownRevision = { ...packageItem, version: 'missing-from-lock' }
+    const unknownRevision = { ...videoShotcraftItem, version: 'missing-from-lock' }
     await expect(materializeCatalogPackage(unknownRevision, await target())).rejects.toThrow('睿威官方镜像')
     expect(fetch).not.toHaveBeenCalled()
   })
