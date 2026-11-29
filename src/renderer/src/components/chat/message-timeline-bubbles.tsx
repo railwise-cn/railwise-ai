@@ -30,7 +30,7 @@ import { AssistantMarkdown } from './AssistantMarkdown'
 import { AttachmentFileName } from './FloatingComposerAttachments'
 import { ModelMetaTag, WritePromptMetaDisclosure } from './message-timeline-cards'
 import { readNumber, formatDuration } from './message-timeline-tools'
-import { redactRuntimeText } from './conversation-visibility'
+import { redactRuntimeText, stripHallucinatedRuntimeRecords } from './conversation-visibility'
 import { engineeringProfessionalAnswerText, engineeringProfessionalUserSurfaceText } from '../engineering/engineering-professional-text'
 import { ConversationSources, type ConversationSource } from './ConversationSources'
 
@@ -1500,7 +1500,8 @@ export function MessageBubble({ block, nested = false, workspaceRoot, profession
   const dshUiProjection = useMemo(() => {
     if (block.kind !== 'assistant') return null
     const streaming = block.id === 'live-assistant'
-    return projectDshUiText(block.text, {
+    const sanitizedText = stripHallucinatedRuntimeRecords(block.text)
+    return projectDshUiText(sanitizedText, {
       settled: !streaming,
       ...(streaming
         ? {}
@@ -1518,10 +1519,14 @@ export function MessageBubble({ block, nested = false, workspaceRoot, profession
   }
   if (block.kind === 'assistant') {
     const streaming = block.id === 'live-assistant'
+    const sanitizedText = stripHallucinatedRuntimeRecords(block.text)
     const uiBlocks = professionalSurface ? undefined : streaming ? dshUiProjection?.blocks : block.uiBlocks
     const displayedText = professionalSurface
-      ? engineeringProfessionalAnswerText(block.text, i18n.language)
-      : dshUiProjection?.markdown ?? block.text
+      ? engineeringProfessionalAnswerText(sanitizedText, i18n.language)
+      : dshUiProjection?.markdown ?? sanitizedText
+    if (!streaming && !displayedText.trim() && !block.capabilityCard && !block.intentCard && !uiBlocks?.length) {
+      return <></>
+    }
     const createdAtLabel = block.createdAt
       ? formatMessageDateTime(block.createdAt, i18n.language)
       : null

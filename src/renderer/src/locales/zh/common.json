@@ -5201,5 +5201,9 @@
   "taskPublicQueryRecoveryRevoked": "本次范围已撤销，原查询结果仍保持未知。",
   "taskPublicQueryRecoveryRevokeFailed": "暂时无法确认范围是否撤销，请重试核对。",
   "taskNodeExecutionStopped": "已停止",
-  "taskNodeExecutionNeedsReview": "待核验"
+  "taskNodeExecutionNeedsReview": "待核验",
+  "runtimeExternalEffectRetryBlocked": "该任务包含待核验的外部操作结果，请先核实结果后再继续。",
+  "runtimeMaxTokensReached": "单次模型输出长度达到上限，可继续对话以接着完成剩余内容。",
+  "runtimePolicyBlocked": "当前操作超出工作区或安全权限范围，请检查授权设置后重试。",
+  "runtimeConnectorCredentialsRequired": "所需服务尚未完成登录授权或权限不足，请在“技能与连接器”中检查连接状态。"
 }

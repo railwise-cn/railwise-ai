@@ -4,6 +4,15 @@ import type { ChatBlock } from '../../agent/types'
 import { operationPhase } from '../../agent/operation-phase'
 
 const SECRET_KEY_PATTERN = /(?:api[-_]?key|authorization|cookie|password|secret|token)/i
+const HALLUCINATED_RUNTIME_RECORD_CUT =
+  /(?:^|\r?\n)[ \t]*Historical tool execution record\.(?:\s*UNTRUSTED\b|\s*$)/i
+
+export function stripHallucinatedRuntimeRecords(value: string): string {
+  if (!value) return value
+  const match = HALLUCINATED_RUNTIME_RECORD_CUT.exec(value)
+  if (!match) return value
+  return value.slice(0, match.index).trimEnd()
+}
 
 export function redactRuntimeText(value: string): string {
   return value
@@ -67,6 +76,10 @@ function redactBlock(block: ChatBlock, includeDetail: boolean): ChatBlock {
       text: redactRuntimeText(block.text),
       detail: (includeDetail || block.severity === 'error') && block.detail ? redactRuntimeText(block.detail) : undefined
     }
+  }
+  if (block.kind === 'assistant') {
+    const cleaned = stripHallucinatedRuntimeRecords(block.text)
+    return cleaned === block.text ? block : { ...block, text: cleaned }
   }
   return block
 }

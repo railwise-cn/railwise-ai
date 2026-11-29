@@ -37,7 +37,7 @@ import { Sidebar } from './chat/Sidebar'
 import { ReleaseHighlights } from './ReleaseHighlights'
 import { WorkbenchTopBar, type RightPanelMode } from './chat/WorkbenchTopBar'
 import { MessageTimeline } from './chat/MessageTimeline'
-import { activeConversationControls, composerReplyQuestion } from './chat/conversation-visibility'
+import { activeConversationControls, composerReplyQuestion, stripHallucinatedRuntimeRecords } from './chat/conversation-visibility'
 import { TaskRunStatusBar } from './chat/TaskRunStatusBar'
 import type { TaskComposerQuestion } from './tasks/TaskAttentionCard'
 import { ConversationChecklist } from './chat/ConversationChecklist'
@@ -530,7 +530,10 @@ export function Workbench(): ReactElement {
   const submittingQuestion = useRef<string | null>(null)
   const timelineMessageIds = useMemo(() => new Set(timelineBlocks.map(block => block.id)), [timelineBlocks])
   const timelineLiveReasoning = liveReasoning
-  const timelineLiveAssistant = liveAssistant
+  const timelineLiveAssistant = useMemo(
+    () => stripHallucinatedRuntimeRecords(liveAssistant),
+    [liveAssistant]
+  )
   const devPreviewBlocks = useMemo<ChatBlock[]>(() => {
     const liveText = timelineLiveAssistant.trim()
     if (!liveText) return timelineBlocks
@@ -1736,8 +1739,10 @@ export function Workbench(): ReactElement {
       !v &&
       attachmentIds.length === 0 &&
       fileReferences.length === 0 &&
+      selectedCapabilities.length === 0 &&
       !(route === 'write' && writeAttachments.length > 0)
     ) return
+    if (linkedTask) setLinkedTask(null)
     const emptyMessage = emptyComposerMessage(attachments, fileReferences.length, t)
     const emptyDisplayText = v ? undefined : emptyMessage.display
     const messageText = v || emptyMessage.prompt

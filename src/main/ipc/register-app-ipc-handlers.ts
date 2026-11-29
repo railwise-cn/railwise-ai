@@ -1,6 +1,7 @@
 import { claimTaskNotification } from '../services/task-notification-service'
 import { openDingTalkDesktop } from '../services/dingtalk-desktop-service'
 import { reviewDocumentCandidate, decideDocumentCandidate } from '../services/document-candidate-service'
+import { redactSecretText } from '../../shared/secret-redaction'
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, shell, type WebContents } from 'electron'
 import brand from '../../shared/product-brand.json'
 import { createHash, randomUUID } from 'node:crypto'
@@ -2698,7 +2699,9 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const settings=await store.load()
     if(!settings.notifications.turnComplete || !Notification.isSupported()) return {shown:false}
     if(!await claimTaskNotification(join(app.getPath('userData'),'task-notification-ledger.json'),data.key))return {shown:false}
-    const notification=new Notification({title:data.title,body:data.body})
+    const safeTitle=redactSecretText(data.title).replace(/\/Users\/[^/\s]+/g,'~').replace(/[A-Za-z]:\\Users\\[^\\\s]+/g,'~')
+    const safeBody=redactSecretText(data.body).replace(/\/Users\/[^/\s]+/g,'~').replace(/[A-Za-z]:\\Users\\[^\\\s]+/g,'~')
+    const notification=new Notification({title:safeTitle,body:safeBody})
     notification.on('click',()=>{const win=getMainWindow();if(!win)return;if(win.isMinimized())win.restore();win.show();win.focus();if(data.taskId)win.webContents.send('notification:open-task',data.taskId);else win.webContents.send('notification:open-flow',{flowId:data.flowId,flowRunId:data.flowRunId})})
     notification.show()
     return {shown:true}

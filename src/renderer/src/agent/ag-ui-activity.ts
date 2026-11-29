@@ -6,6 +6,7 @@ import {
   RunStartedEventSchema
 } from '@ag-ui/core/schemas'
 import { TASK_RUN_STATUSES, type TaskAttentionV1, type TaskProgressV1, type TaskRunV1, type TaskUserPresentation } from '@shared/agent-workbench'
+import { isBudgetExhaustedTask } from '@shared/task-presentation'
 import { z } from 'zod'
 import type { CoreRuntimeEventJson } from './runtime-contract'
 import { operationPhase } from './operation-phase'
@@ -149,7 +150,17 @@ export function projectTaskRunActivity(
     sample.turnId === task.activeTurnId && ['running', 'retrying'].includes(task.status) && Date.parse(sample.leaseExpiresAt) > Date.now()
       ? sample : undefined
   const pending = attention.filter(item => item.status === 'pending')
-  const presentation = pending.find(item => item.taskId === task.id)?.presentation ?? task.presentation
+  const budgetFallback: TaskUserPresentation | undefined = !task.presentation && isBudgetExhaustedTask(task)
+    ? {
+        reason: 'execution_budget',
+        actions: [
+          ...(task.budget?.version === 2 && !task.parentTaskId && (!task.rootTaskId || task.rootTaskId === task.id) ? ['extend_budget' as const] : []),
+          ...(task.status === 'paused' ? ['resume' as const] : ['retry' as const]),
+          'open_thread'
+        ]
+      }
+    : undefined
+  const presentation = pending.find(item => item.taskId === task.id)?.presentation ?? task.presentation ?? budgetFallback
   const fallback = waitingReasons[task.status as keyof typeof waitingReasons]
   return activityContent(`railwise:task:${task.id}`, 'railwise.task.v1', {
     status: task.status, phase: currentSample?.activity?.phase, artifactCount,

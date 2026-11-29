@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TaskOperationReceiptV1, TaskOperationVerificationV1, TaskResultEvidenceV1, TaskRunV1 } from '@shared/agent-workbench'
+import { formatRuntimeError } from '../../lib/format-runtime-error'
 import { BrowserOperationEvidence } from './BrowserOperationEvidence'
 
 function dateLabel(value: string): string {
@@ -28,8 +29,8 @@ export function TaskExecutionEvidence({ task, relatedTasks, receipts, onVerify, 
     setMessages(current => ({ ...current, [receipt.id]: '' }))
     try {
       const result = await onVerify(receipt)
-      setMessages(current => ({ ...current, [receipt.id]: result.shell?.message ?? (result.status === 'verified' ? t('taskEffectReadbackVerified') : `${t('taskEffectReadbackUnconfirmed')}${result.errorCode ? ` (${result.errorCode})` : ''}`) }))
-    } catch (error) { setMessages(current => ({ ...current, [receipt.id]: error instanceof Error ? error.message : String(error) })) }
+      setMessages(current => ({ ...current, [receipt.id]: result.shell?.message ?? (result.status === 'verified' ? t('taskEffectReadbackVerified') : t('taskEffectReadbackUnconfirmed')) }))
+    } catch (error) { setMessages(current => ({ ...current, [receipt.id]: formatRuntimeError(error, t('taskEffectReadbackUnconfirmed')) })) }
     finally { setVerifying(null) }
   }, [onVerify, t, verifying])
   useEffect(() => {

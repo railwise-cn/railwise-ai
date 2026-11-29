@@ -80,15 +80,25 @@ function payloadMessage(payload: RuntimeErrorPayload | null): string {
   return ''
 }
 
+function redactHomePaths(value: string): string {
+  return value
+    .replace(/\/Users\/[^/\s]+/g, '~')
+    .replace(/[A-Za-z]:\\Users\\[^\\\s]+/g, '~')
+}
+
 function detailString(value: unknown): string {
   if (value === undefined) return ''
   const redacted = redactSecrets(value)
-  if (typeof redacted === 'string') return redactSecretText(redacted)
+  if (typeof redacted === 'string') return redactHomePaths(redactSecretText(redacted))
   try {
-    return JSON.stringify(redacted, null, 2)
+    return redactHomePaths(JSON.stringify(redacted, null, 2))
   } catch {
-    return String(redacted)
+    return redactHomePaths(String(redacted))
   }
+}
+
+export function hasLocalizedRuntimeSummary(code: string | null | undefined, text = ''): boolean {
+  return Boolean(localizedRuntimeSummary(code ? code.trim().toLowerCase() : null, text))
 }
 
 function localizedRuntimeSummary(code: string | null, text: string): string | null {
@@ -98,6 +108,47 @@ function localizedRuntimeSummary(code: string | null, text: string): string | nu
   if (code === 'runtime_timeout') return i18n.t('common:runtimeTimeoutTryAgain')
   if (code === 'local_tool_start_failed') return i18n.t('common:runtimeLocalToolStartFailed')
   if (code === 'response_interrupted') return i18n.t('common:runtimeResponseInterrupted')
+  if (
+    code === 'execution_budget_exhausted' ||
+    code === 'duration_budget_exhausted' ||
+    code === 'turn_total_timeout' ||
+    code === 'budget_limited'
+  ) {
+    return i18n.t('common:taskPresentation_execution_budget')
+  }
+  if (code === 'outcome_unknown') return i18n.t('common:taskPresentation_outcome_unknown')
+  if (code === 'approval_expired') return i18n.t('common:taskPresentation_approval_expired')
+  if (code === 'tool_repeated_failure' || code === 'tool_storm_suppressed') {
+    return i18n.t('common:taskPresentation_tool_repeated_failure')
+  }
+  if (
+    code === 'execution_grant_expired' ||
+    code === 'execution_grant_revoked' ||
+    code === 'execution_grant_scope'
+  ) {
+    return i18n.t('common:capabilityExecutionGrantExpiredSummary')
+  }
+  if (code === 'external_effect_retry_blocked') {
+    return i18n.t('common:runtimeExternalEffectRetryBlocked')
+  }
+  if (code === 'max_tokens') return i18n.t('common:runtimeMaxTokensReached')
+  if (
+    code === 'policy_blocked' ||
+    code === 'approval_policy_blocked' ||
+    code === 'workspace_path_blocked'
+  ) {
+    return i18n.t('common:runtimePolicyBlocked')
+  }
+  if (code === 'approval_not_pending' || code === 'stale_request') {
+    return i18n.t('common:taskWorkspaceDecisionRefresh')
+  }
+  if (
+    code === 'missing_credentials' ||
+    code === 'invalid_credentials' ||
+    code === 'insufficient_scope'
+  ) {
+    return i18n.t('common:runtimeConnectorCredentialsRequired')
+  }
   if (code === 'capability_reference_unavailable') return i18n.t('common:composerCapabilitySelectionUnavailable')
   if (code === 'engineering_plan_stale') return i18n.t('common:runtimeEngineeringPlanStale')
   if (code === 'engineering_plan_execution_failed') return i18n.t('common:runtimeEngineeringPlanExecutionFailed')
@@ -168,7 +219,7 @@ export function describeRuntimeError(error: unknown, fallback?: string): Runtime
   const errorCode = runtimeErrorCode(payload, raw)
   const payloadText = payloadMessage(payload)
   const text = stripIpcPrefix(payloadText || raw)
-  const redactedText = redactSecretText(text)
+  const redactedText = redactHomePaths(redactSecretText(text))
   const summary = localizedRuntimeSummary(errorCode, redactedText) ||
     fallback ||
     i18n.t('common:runtimeRequestFailed')
@@ -181,7 +232,7 @@ export function describeRuntimeError(error: unknown, fallback?: string): Runtime
   const payloadDetails = detailString(payload?.details)
   if (payloadDetails) details.push(`Details:\n${payloadDetails}`)
   if (!payload && raw && raw !== redactedText) {
-    details.push(`Raw:\n${redactSecretText(raw)}`)
+    details.push(`Raw:\n${redactHomePaths(redactSecretText(raw))}`)
   }
   return {
     summary,

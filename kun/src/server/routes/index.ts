@@ -525,10 +525,14 @@ export function buildRouter(runtime: ServerRuntime): Router {
       const prompt = parsed.data.displayText ?? parsed.data.prompt
       const statusQuery = classifyTaskInput(prompt, false) === 'status'
       const capability = statusQuery ? null : await runtime.preflightExternalTask?.(prompt)
+      const byThread = runtime.taskRepository?.findActiveByThread(ctx.params.id)
       const activeTask = runtime.taskRepository?.findActiveByOrigin(ctx.params.id)
-        ?? runtime.taskRepository?.findActiveByThread(ctx.params.id)
+        ?? (byThread && byThread.visibility !== 'chat' && byThread.visibility !== 'internal' ? byThread : null)
+      const recoverableContinuation = !activeTask && classifyTaskInput(prompt, false) === 'resume'
+        ? runtime.taskRepository?.findLatestRecoverableByOrigin(ctx.params.id)
+        : null
       const explicitTaskCommand = parsed.data.taskIntent === 'new' || parsed.data.taskIntent === 'supplement'
-      if (statusQuery || capability || activeTask || explicitTaskCommand || externalProviderAmbiguity(prompt)) {
+      if (statusQuery || capability || activeTask || recoverableContinuation || explicitTaskCommand || externalProviderAmbiguity(prompt)) {
         if (!runtime.taskCoordinator) return ERRORS.unavailable('task coordinator is unavailable for external work')
         const result = await runtime.taskCoordinator.command({
           threadId: ctx.params.id,
@@ -537,7 +541,7 @@ export function buildRouter(runtime: ServerRuntime): Router {
           request: parsed.data
         }).catch((error: unknown) => {
           const code = (error as { code?: unknown })?.code
-          if (code === 'skill_unavailable' || code === 'capability_reference_unavailable') {
+          if (code === 'skill_unavailable' || code === 'capability_reference_unavailable' || code === 'external_effect_retry_blocked') {
             return { kind: 'selection_unavailable' as const, code, message: (error as Error).message }
           }
           throw error

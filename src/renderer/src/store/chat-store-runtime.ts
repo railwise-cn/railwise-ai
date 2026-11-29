@@ -508,19 +508,19 @@ function runtimeStatusText(event: RuntimeStatusEventPayload): string {
   if (event.kind === 'tool_result_upload_wait') {
     return i18n.t('common:toolUploadWaitStatus', { count: event.toolResultCount ?? 0 })
   }
-	  if (event.kind === 'tool_catalog_changed') {
-	    return event.message?.trim() || i18n.t('common:toolCatalogChangedStatus')
-	  }
-	  if (event.kind === 'tool_storm_suppressed') {
-	    return event.message?.trim() || i18n.t('common:toolStormSuppressedStatus', {
-	      tool: event.toolName ?? 'tool'
-	    })
-	  }
-  if (event.kind === 'compaction_summary_fallback') {
-    return event.message?.trim() || i18n.t('common:compactionSummaryFallbackStatus')
+  if (event.kind === 'tool_catalog_changed') {
+    return i18n.t('common:toolCatalogChangedStatus')
   }
-	  return event.message?.trim() || ''
-	}
+  if (event.kind === 'tool_storm_suppressed') {
+    return i18n.t('common:toolStormSuppressedStatus', {
+      tool: event.toolName ?? 'tool'
+    })
+  }
+  if (event.kind === 'compaction_summary_fallback') {
+    return i18n.t('common:compactionSummaryFallbackStatus')
+  }
+  return event.message?.trim() || ''
+}
 
 function runtimeErrorPayloadToError(event: {
   message: string
@@ -727,7 +727,8 @@ export function buildThreadEventSink(
             ...s.turnStartedAtByUserId,
             [ev.itemId]: s.turnStartedAtByUserId[ev.itemId] ?? startedAt
           },
-          error: clearRuntimeStreamRecoveringError(s.error)
+          error: null,
+          runtimeErrorDetail: null
         }
       }),
     onDeltas: (rawDeltas) => {
@@ -743,13 +744,13 @@ export function buildThreadEventSink(
       if (deltas.length === 0) return
       set((s) => {
         resetBusyRecoveryAttempts()
-        const nextError = clearRuntimeStreamRecoveringError(s.error)
         const seqs = deltas
           .map((delta) => delta.seq)
           .filter((value): value is number => typeof value === 'number')
         const nextLastSeq = seqs.length > 0 ? Math.max(s.lastSeq, ...seqs) : s.lastSeq
         const base: Partial<ChatState> = {
-          error: nextError,
+          error: null,
+          runtimeErrorDetail: null,
           ...(nextLastSeq !== s.lastSeq ? { lastSeq: nextLastSeq } : {})
         }
         // When deltas arrive but busy is false (e.g. switching back to a running
@@ -835,7 +836,8 @@ export function buildThreadEventSink(
           return {
             ...base,
             blocks,
-            error: clearRuntimeStreamRecoveringError(s.error)
+            error: null,
+            runtimeErrorDetail: null
           }
         }
         // New tool — flush pending live reasoning/assistant first so each
@@ -858,7 +860,8 @@ export function buildThreadEventSink(
           ...base,
           ...flushed,
           blocks: [...baseBlocks, block],
-          error: clearRuntimeStreamRecoveringError(s.error)
+          error: null,
+          runtimeErrorDetail: null
         }
       })
     },

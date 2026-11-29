@@ -23,6 +23,7 @@ import type {
 } from './types'
 import { terminalReasonForFailure } from '../store/terminal-notification-projection'
 import { safeMediaPreviewUrl } from '../lib/safe-media-preview-url'
+import { describeRuntimeError, hasLocalizedRuntimeSummary } from '../lib/format-runtime-error'
 import { redactSecrets, redactSecretText } from '@shared/secret-redaction'
 import { isConversationReceiptItem } from '@shared/agent-workbench'
 import { canonicalSkillDisplayName } from '@shared/callable-capabilities'
@@ -1042,11 +1043,14 @@ function runtimeErrorDetail(message: string, code?: string, details?: unknown): 
 function systemErrorBlockFromItem(item: CoreTurnItemJson): ChatBlock {
   const message = item.message ?? 'Runtime error'
   const detail = runtimeErrorDetail(message, item.code, item.details)
+  const localized = hasLocalizedRuntimeSummary(item.code, message)
+    ? describeRuntimeError(JSON.stringify({ code: item.code, message })).summary
+    : null
   return {
     kind: 'system',
     id: item.id,
     createdAt: itemCreatedAt(item),
-    text: redactSecretText(message),
+    text: localized || redactSecretText(message),
     ...(item.code ? { code: item.code } : {}),
     ...(detail ? { detail } : {}),
     severity: errorSeverity(item.severity, item.code)

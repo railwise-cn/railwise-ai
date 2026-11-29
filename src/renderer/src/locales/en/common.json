@@ -5202,5 +5202,9 @@
   "taskPublicQueryRecoveryRevoked": "This scope was revoked. The old query result remains unknown.",
   "taskPublicQueryRecoveryRevokeFailed": "The scope revocation could not be confirmed. Try again to check it.",
   "taskNodeExecutionStopped": "Stopped",
-  "taskNodeExecutionNeedsReview": "Needs review"
+  "taskNodeExecutionNeedsReview": "Needs review",
+  "runtimeExternalEffectRetryBlocked": "This task has an unverified external operation result. Verify the outcome before continuing.",
+  "runtimeMaxTokensReached": "Single response reached the token limit. Send a continuation to finish the remaining output.",
+  "runtimePolicyBlocked": "This operation is outside the current workspace or security permission scope. Check permissions and try again.",
+  "runtimeConnectorCredentialsRequired": "The required service needs sign-in or additional permissions. Check its status in Skills & Connectors."
 }

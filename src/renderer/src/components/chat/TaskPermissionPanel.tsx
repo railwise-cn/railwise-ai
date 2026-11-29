@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentProfileV1, TaskPermissionSnapshotV1, TaskRunV1 } from '@shared/agent-workbench'
 import { runtimeTaskPermissionsPath, runtimeThreadPath } from '@shared/runtime-endpoints'
+import { formatRuntimeError } from '../../lib/format-runtime-error'
+import { redactRuntimeText } from './conversation-visibility'
 
 /** Explicit task-scoped confirmation. Reading this panel never changes authority or resumes work. */
 export function TaskPermissionPanel({ taskId, onConfirmed, onContinue, autoLoad = false, revision, workspaceWriteRequired = false }: { taskId: string; onConfirmed: (message: string) => void; onContinue?: (task: TaskRunV1, permission: TaskPermissionSnapshotV1) => Promise<void>; autoLoad?: boolean; revision?: number; workspaceWriteRequired?: boolean }): ReactElement {
@@ -25,7 +27,13 @@ export function TaskPermissionPanel({ taskId, onConfirmed, onContinue, autoLoad 
   const run = async (operation: () => Promise<void>): Promise<void> => {
     if (pending) return
     setPending(true); setError('')
-    try { await operation() } catch (next) { setError(next instanceof Error ? next.message : String(next)) }
+    try { await operation() } catch (next) {
+      const candidate = next instanceof Error ? next.message.trim() : ''
+      const safeFallback = candidate && !/^Error invoking remote method|\{|^[a-z0-9]+(?:_[a-z0-9]+)+$/i.test(candidate)
+        ? redactRuntimeText(candidate)
+        : t('taskPermissionReadFailed')
+      setError(formatRuntimeError(next, safeFallback))
+    }
     finally { setPending(false) }
   }
   const load = async (): Promise<void> => {
@@ -100,7 +108,7 @@ export function TaskPermissionPanel({ taskId, onConfirmed, onContinue, autoLoad 
     <button type="button" disabled={pending} onClick={() => void run(load)} className="rounded-md border border-ds-border px-3 py-1.5 disabled:opacity-50">{t('taskPermissionReview')}</button>
     {snapshot ? <div className="mt-2 space-y-2">
       <p className="font-medium">{snapshot.taskTitle}</p>
-      <p className="break-all">{t('capabilityWorkspace')}: {snapshot.workspaceRoot || t('capabilityWorkspaceUnknown')}</p>
+      <p className="break-all">{t('capabilityWorkspace')}: {snapshot.workspaceRoot ? redactRuntimeText(snapshot.workspaceRoot) : t('capabilityWorkspaceUnknown')}</p>
       <p className="text-ds-muted">{t('taskPermissionCeilingNotice')}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt className="text-ds-muted">{t('capabilityWorkspaceTrust')}</dt><dd>{t(`settings:agentCenterTrust_${snapshot.workspaceTrust}`)}</dd>

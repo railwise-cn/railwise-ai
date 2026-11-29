@@ -1,15 +1,48 @@
 import type { AttentionItem, TaskRun, TaskUserPresentation } from '../contracts/tasks.js'
 
-export function presentTaskRun(task: TaskRun): TaskRun & { presentation?: TaskUserPresentation } {
-  const presentation = taskPresentation(task)
+const BUDGET_EXHAUSTED_REASONS = new Set([
+  'execution_budget_exhausted',
+  'duration_budget_exhausted',
+  'turn_total_timeout',
+  'budget_limited',
+  '任务已达到总时长上限。',
+  '任务已达到执行时间上限。'
+])
+
+export function isTaskBudgetExhausted(task: TaskRun, usedExecutionMs?: number): boolean {
+  if (task.nodes.some(node => node.errorCode === 'duration_budget_exhausted' || node.errorCode === 'execution_budget_exhausted')) {
+    return true
+  }
+  const reason = task.stalledReason?.trim() ?? ''
+  if (BUDGET_EXHAUSTED_REASONS.has(reason)) return true
+  if (usedExecutionMs !== undefined && task.budget.version === 2) {
+    const limit = task.budget.maxExecutionMs ?? task.budget.maxDurationMs
+    if (limit > 0 && usedExecutionMs >= limit) return true
+  }
+  return false
+}
+
+export function presentTaskRun(
+  task: TaskRun,
+  options?: { usedExecutionMs?: number; currentExecution?: TaskRun }
+): TaskRun & { presentation?: TaskUserPresentation } {
+  const presentation = taskPresentation(task, options)
   return presentation ? { ...task, presentation } : task
 }
 
-function taskPresentation(task: TaskRun): TaskUserPresentation | undefined {
+function taskPresentation(
+  task: TaskRun,
+  options?: { usedExecutionMs?: number; currentExecution?: TaskRun }
+): TaskUserPresentation | undefined {
+  const effective = options?.currentExecution && options.currentExecution.id !== task.id ? options.currentExecution : undefined
   switch (task.status) {
     case 'queued': return { reason: 'queued', actions: ['open_thread'] }
     case 'retrying': return { reason: 'retrying', actions: ['open_thread'] }
-    case 'paused': return { reason: 'paused', actions: ['resume', 'supplement', 'open_thread'] }
+    case 'paused':
+      if (isTaskBudgetExhausted(task, options?.usedExecutionMs)) {
+        return { reason: 'execution_budget', actions: ['extend_budget', 'resume', 'supplement', 'open_thread'] }
+      }
+      return { reason: 'paused', actions: ['resume', 'supplement', 'open_thread'] }
     case 'waiting_approval': return { reason: 'approval_required', actions: ['open_thread'] }
     case 'waiting_user':
       if (task.blockCode === 'approval_expired') return { reason: 'approval_expired', actions: ['resume', 'supplement', 'open_thread'] }
@@ -17,15 +50,20 @@ function taskPresentation(task: TaskRun): TaskUserPresentation | undefined {
       return { reason: 'input_required', actions: ['supplement', 'open_thread'] }
     case 'stalled':
       if (task.blockCode === 'outcome_unknown') return { reason: 'outcome_unknown', actions: ['verify', 'open_thread'] }
+      if (isTaskBudgetExhausted(task, options?.usedExecutionMs)) {
+        return { reason: 'execution_budget', actions: ['extend_budget', 'resume', 'supplement', 'open_thread'] }
+      }
       return { reason: task.blockCode ?? 'stalled', actions: ['resume', 'supplement', 'open_thread'] }
     case 'failed':
-      if (task.nodes.some(node => node.errorCode === 'duration_budget_exhausted' || node.errorCode === 'execution_budget_exhausted') ||
-          task.stalledReason === 'execution_budget_exhausted' || task.stalledReason === 'duration_budget_exhausted') {
+      if (isTaskBudgetExhausted(task, options?.usedExecutionMs) || (effective && isTaskBudgetExhausted(effective, options?.usedExecutionMs))) {
         return { reason: 'execution_budget', actions: ['extend_budget', 'retry', 'open_thread'] }
+      }
+      if (task.nodes.some(node => node.errorCode === 'cost_budget_exhausted') || task.stalledReason === '任务已达到费用上限。') {
+        return { reason: 'execution_failed', actions: ['open_thread'] }
       }
       return { reason: task.blockCode ?? 'execution_failed', actions: ['retry', 'open_thread'] }
     case 'cancelled':
-      if (task.stalledReason === 'execution_budget_exhausted' || task.stalledReason === 'duration_budget_exhausted' || task.stalledReason === 'turn_total_timeout') {
+      if (isTaskBudgetExhausted(task, options?.usedExecutionMs) || (effective && isTaskBudgetExhausted(effective, options?.usedExecutionMs))) {
         return { reason: 'execution_budget', actions: ['extend_budget', 'retry', 'open_thread'] }
       }
       return undefined

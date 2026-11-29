@@ -1326,6 +1326,8 @@ export async function createKunServeRuntime(
       const tasks = taskRepository.listUnfinished()
       const active: UpdateActiveWork[] = []
       for (const task of tasks) {
+        if (task.visibility === 'internal') continue
+        if (task.visibility === 'chat' && (!task.activeTurnId || !turnService.getAbortController(task.activeTurnId))) continue
         const pendingWrite = taskRepository.operations(task.id, 'tool').some(receipt => receipt.status === 'running' && receipt.request?.mutation === true)
         if (['queued', 'running', 'retrying'].includes(task.status) || pendingWrite) {
           active.push({ kind: 'agent', id: task.id, label: task.goal, status: task.status, recoverable: !pendingWrite })

@@ -4,6 +4,8 @@ import { pausedTaskQuestionRequestIds, type TaskFilter } from '@shared/task-work
 import { taskArtifactSourceEvidenceState } from '@shared/task-artifact-source-evidence'
 import i18n from '../i18n'
 import { taskReasonKey } from '../agent/ag-ui-activity'
+import { redactRuntimeText } from '../components/chat/conversation-visibility'
+import { isPptProcessArtifactPath } from '../lib/session-deliverables'
 
 export type TaskNavigation = { selectedTaskId: string | null; selectedAttentionId: string | null; filter: TaskFilter; search: string; allWorkspaces: boolean }
 type State = {
@@ -56,9 +58,11 @@ let notificationFocusProvider: (() => NotificationFocusContext) | null = null
 export function registerNotificationFocusProvider(provider: (() => NotificationFocusContext) | null): void {
   notificationFocusProvider = provider
 }
-function shouldSuppressDesktopNotification(threadIds: Array<string | undefined>): boolean {
+function shouldSuppressDesktopNotification(threadIds: Array<string | undefined>, taskId?: string): boolean {
   const context = notificationFocusProvider?.()
-  if (!context || !context.focused || context.route !== 'chat' || !context.threadId) return false
+  if (!context || !context.focused) return false
+  if (context.route === 'tasks' && taskId && state.navigation.selectedTaskId === taskId) return true
+  if (!context.threadId || !['chat', 'claw', 'engineering', 'write', 'design'].includes(context.route)) return false
   return threadIds.some((id) => Boolean(id && id === context.threadId))
 }
 function formatAttentionNotificationBody(item: TaskAttentionV1): string {
@@ -71,7 +75,7 @@ function formatAttentionNotificationBody(item: TaskAttentionV1): string {
   ) {
     return item.title?.trim() ? `${item.title.trim()}：${fallback}` : fallback
   }
-  const detail = item.message?.replace(/\s+/g, ' ').trim()
+  const detail = redactRuntimeText(item.message ?? '').replace(/\s+/g, ' ').trim()
   if (!detail || /(?:Command\s*\(JSON\)|Request SHA256|request_host_shell)/i.test(detail)) {
     return fallback
   }
@@ -83,11 +87,11 @@ function formatAttentionNotificationBody(item: TaskAttentionV1): string {
 function notifyAttention(item: TaskAttentionV1): void {
   if (item.status !== 'pending' || (!item.taskId && !item.flowRunId)) return
   const ownerTask = item.taskId ? state.tasks.find((task) => task.id === item.taskId) : undefined
-  if (shouldSuppressDesktopNotification([item.threadId, ownerTask?.originThreadId, ownerTask?.threadId])) return
+  if (shouldSuppressDesktopNotification([item.threadId, ownerTask?.originThreadId, ownerTask?.threadId], item.taskId)) return
   void window.workwise.notifyTask({
     key: `attention:${item.id}:${item.createdAt}`, taskId: item.taskId, flowId:item.flowId,flowRunId:item.flowRunId,
     kind: 'attention',
-    title: item.title?.trim() || i18n.t('common:taskWorkspaceTitle'),
+    title: redactRuntimeText(item.title?.trim() || i18n.t('common:taskWorkspaceTitle')),
     body: formatAttentionNotificationBody(item)
   }).catch(() => undefined)
 }
@@ -96,6 +100,8 @@ export async function refreshTaskState(): Promise<void> {
   const capturedEpoch = epoch
   refreshPromise = (async () => {
     try {
+      const wasReady = state.ready
+      const previousPendingIds = new Set(state.attention.filter(item => item.status === 'pending').map(item => item.id))
       const loaded = new Map<string, TaskRunV1>()
       let cursor: string | undefined
       let attention: TaskAttentionV1[] = []
@@ -110,7 +116,11 @@ export async function refreshTaskState(): Promise<void> {
       if (capturedEpoch !== epoch || watermark < state.watermark) return
       // Keep one fixed query snapshot across all pages; newer live events win.
       emit({ tasks: [...loaded.values()], attention, watermark, ready: true, error: null, generation: state.generation + 1 })
-      for (const item of attention) notifyAttention(item)
+      if (wasReady) {
+        for (const item of attention) {
+          if (!previousPendingIds.has(item.id)) notifyAttention(item)
+        }
+      }
     } catch (error) {
       if (capturedEpoch === epoch) emit({ error: error instanceof Error ? error.message : String(error), ready: true })
     }
@@ -139,13 +149,14 @@ function apply(value: unknown): void {
   if (event.kind === 'task_changed') {
     const task = event.payload as unknown as TaskRunV1
     if (typeof task.id !== 'string') return
-    const suppressArtifactNotice = shouldSuppressDesktopNotification([task.originThreadId, task.threadId])
+    const suppressArtifactNotice = shouldSuppressDesktopNotification([task.originThreadId, task.threadId], task.rootTaskId ?? task.id)
     for (const artifact of task.artifacts ?? []) {
       if (artifact.validation !== 'valid' || taskArtifactSourceEvidenceState(task, artifact) === 'draft') continue
+      if (isPptProcessArtifactPath(artifact.relativePath)) continue
       if (suppressArtifactNotice) continue
       void window.workwise.notifyTask({
         key: `artifact:${task.id}:${artifact.id}:${artifact.sha256 ?? artifact.createdAt}`,
-        taskId: task.rootTaskId ?? task.id, kind: 'artifact', title: 'RailWise AI', body: artifact.relativePath
+        taskId: task.rootTaskId ?? task.id, kind: 'artifact', title: 'RailWise AI', body: redactRuntimeText(artifact.relativePath)
       }).catch(() => undefined)
     }
     const progress = { ...state.progress }

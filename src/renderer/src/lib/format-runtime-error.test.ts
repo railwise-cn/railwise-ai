@@ -95,4 +95,16 @@ describe('format runtime error', () => {
     expect(getRuntimeErrorCode(error)).toBe('fetch_failed')
     expect(formatRuntimeError(error)).toBe(i18n.t('common:runtimeFetchFailed'))
   })
+
+  it.each(['en', 'zh'])('localizes task budget, external-effect retry, outcome-unknown, and redacts home paths in %s', async language => {
+    await i18n.changeLanguage(language)
+    expect(formatRuntimeError(new Error(JSON.stringify({ code: 'execution_budget_exhausted', message: 'Task exhausted budget' }))))
+      .toBe(i18n.t('common:taskPresentation_execution_budget'))
+    expect(formatRuntimeError(new Error(JSON.stringify({ code: 'external_effect_retry_blocked', message: 'Unverified receipt in /Users/alice/work' }))))
+      .toBe(i18n.t('common:runtimeExternalEffectRetryBlocked'))
+    const detailed = describeRuntimeError(new Error(JSON.stringify({ code: 'outcome_unknown', message: 'Check /Users/alice/project/out.mp4' })))
+    expect(detailed.summary).toBe(i18n.t('common:taskPresentation_outcome_unknown'))
+    expect(detailed.detail).toContain('~/project/out.mp4')
+    expect(detailed.detail).not.toContain('/Users/alice')
+  })
 })
