@@ -73,10 +73,28 @@ export const ENGINEERING_SCENARIO_CARDS: ReadonlyArray<EngineeringScenarioCard> 
     id: 'survey-adjustment',
     titleZh: '控制网平差复核与精度评定',
     titleEn: 'Control Network Adjustment Review',
-    descZh: '核查水准网/导线平面网基准声明、闭合差、单位权中误差及最弱点精度并准备成果报告',
+    descZh: '核查水准网/导线/CPIII基准声明、闭合差、单位权中误差及最弱点精度并准备成果报告',
     descEn: 'Review datum, closure, unit weight std error, weakest-point precision, and report',
     promptZh: '请读取当前项目的控制网观测资料与平差结果，逐项复核坐标/高程基准声明、路线闭合差、单位权中误差及最弱点点位中误差是否满足规范要求，并给出下一步校核或成果编制建议。',
     promptEn: 'Read the current control network observations and adjustment results, review datum declarations, closures, unit weight standard deviation, and weakest-point precision, and advise next steps.'
+  },
+  {
+    id: 'cpiii-station-check',
+    titleZh: 'CPIII 外业多测回限差复核',
+    titleEn: 'CPIII Multi-Round Station Check',
+    descZh: '逐站核查半测回归零差、2C 互差、竖盘指标差互差及各测回方向与距离较差',
+    descEn: 'Review half-round zero closure, 2C spread, index error, and inter-round spreads',
+    promptZh: '请结合当前工程导入的全站仪多测回测站检核数据，按 TB 10601 / GB 50308 规范逐项复核各测站的半测回归零差、同测回 2C 互差、指标差互差及各测回方向/平距较差，指出最弱测站并给出处理建议。',
+    promptEn: 'Inspect the multi-round total-station check metrics against TB 10601 / GB 50308 tolerances, highlight any marginal stations, and provide engineering recommendations.'
+  },
+  {
+    id: 'control-network-report',
+    titleZh: '编制控制网平差技术报告',
+    titleEn: 'Draft Control Network Technical Report',
+    descZh: '基于外业测站检核、起算基准、最小二乘平差与点位误差椭圆起草技术总结初稿',
+    descEn: 'Draft a control network technical report from station checks and adjustment results',
+    promptZh: '请结合当前控制网工程的外业测站检核统计、起算控制点配置、验后单位权中误差、自由度及各待定点平差坐标精度，编制一份结构规范的《轨道控制网测量与严密平差技术报告》初稿（标注 AI 辅助草稿，待测量工程师复核签认）。',
+    promptEn: 'Based on the station checks, datum constraints, posterior sigma0, degrees of freedom, and adjusted point precisions, draft a structured Control Network Adjustment Technical Report (labeled as AI review draft).'
   },
   {
     id: 'expert-ppt',
@@ -88,6 +106,34 @@ export const ENGINEERING_SCENARIO_CARDS: ReadonlyArray<EngineeringScenarioCard> 
     promptEn: 'Using the current engineering project records and key metrics, prepare a structured project review briefing outline or presentation deck.'
   }
 ]
+
+const CONTROL_NETWORK_CARD_IDS = new Set([
+  'cpiii-station-check',
+  'survey-adjustment',
+  'control-network-report',
+  'expert-ppt'
+])
+
+const MONITORING_CARD_IDS = new Set([
+  'dibao-report',
+  'crossing-express',
+  'monitoring-plan',
+  'alarm-clearance',
+  'expert-ppt'
+])
+
+export function scenarioCardsForTaskType(taskType?: string): ReadonlyArray<EngineeringScenarioCard> {
+  if (
+    taskType &&
+    ['control-network', 'leveling', 'height-control', 'traverse', 'plane-control', 'triangulation', 'cpiii-free-station', 'cpiii-resection', 'gnss', 'coordinate-transform'].includes(taskType)
+  ) {
+    const order = ['cpiii-station-check', 'survey-adjustment', 'control-network-report', 'expert-ppt']
+    return order
+      .map((id) => ENGINEERING_SCENARIO_CARDS.find((card) => card.id === id))
+      .filter((card): card is EngineeringScenarioCard => Boolean(card && CONTROL_NETWORK_CARD_IDS.has(card.id)))
+  }
+  return ENGINEERING_SCENARIO_CARDS.filter((card) => MONITORING_CARD_IDS.has(card.id))
+}
 
 function capabilityLabel(item: Capability, t: TFunction, language: string): string {
   if (Object.prototype.hasOwnProperty.call(capabilityLabelKeys, item.id)) return t(capabilityLabelKeys[item.id])

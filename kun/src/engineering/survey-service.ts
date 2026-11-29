@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { SurveySourceFixedModelRequestV1, SurveySourceFixedModelV1 } from '../contracts/survey-source-fixed-model.js'
 import { mkdir } from 'node:fs/promises'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, existsSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import Database from 'better-sqlite3'
 import { SurveyImportAudit, SurveyImportAuditError, type SurveyImportAttempt, type ImportRejection } from './survey-import-audit.js'
@@ -31,8 +31,29 @@ import {
   type SurveyDerivedCorrectionBasisV1,
   type SurveyDerivedCorrectionOperationV1,
   type DeformationPairDefinitionV1,
-  type SurveySourceFileV1
+  type SurveySourceFileV1,
+  SurveyControlPackageImportRequestV1,
+  SurveyControlPackageConfigureRequestV1,
+  SurveyControlPackageExportArchiveRequestV1
 } from '../contracts/survey.js'
+import {
+  buildCpiiiCosaIn2Export,
+  buildCpiiiDraftWorkwiseSource,
+  deriveAssumedMinimalConstraintPoints,
+  isCpiiiMultiRoundSuc,
+  parseCompanionKnownPointsText,
+  parseCpiiiSucStation,
+  stitchCpiiiStationTopology,
+  type CpiiiStationCheckResult
+} from './survey-cpiii-suc.js'
+import {
+  readControlPackageState,
+  sanitizeEngineeringFolderName,
+  syncControlPackageWorkspaceArchive,
+  writeControlPackageState,
+  type SurveyControlPackageState,
+  type SurveyControlPackageStationFile
+} from './survey-control-package.js'
 import { choleskyDecompose, iterativeWeightedLeastSquares, numericalJacobian, surveyMatrix, weightedLeastSquares, whitenCorrelatedEquations, wrapRadians, type Matrix } from './survey-adjustment-core.js'
 import { applyHeightPlane, applyHelmert7, applySimilarity2d, fitHeightPlane, fitHelmert7, fitSimilarity2d, gaussKrugerForward, gaussKrugerInverse, resolveEllipsoid, type HeightPlaneParameters, type Helmert7Parameters, type Similarity2dParameters } from './survey-coordinate-transform.js'
 import { compareAdjustedEpochs, DEFORMATION_ALGORITHM_VERSION } from './survey-deformation.js'
@@ -66,7 +87,7 @@ import {
   type SurveyDerivedCorrectionReplay
 } from './survey-derived-correction-ledger.js'
 
-type SurveyProjectLookup = (id: string) => { id: string; workspace: string; revision: number } | null
+type SurveyProjectLookup = (id: string) => { id: string; name?: string; workspace: string; revision: number } | null
 export class SurveyFreeLevelingServiceError extends Error {
   constructor(readonly reason: 'source-ineligible' | 'stale' | 'unsupported-network' | 'unsupported-observations' | 'mixed-weights' | 'dimension-limit' | 'idempotency-conflict') {
     super(`free_leveling_${reason}`)
@@ -4185,6 +4206,440 @@ export class SurveyService {
       .run(key, JSON.stringify(stored), this.nowIso())
   }
   private remember(key: string, value: unknown): void { this.db.prepare('INSERT OR IGNORE INTO survey_idempotency(key, result_json, created_at) VALUES (?, ?, ?)').run(key, JSON.stringify(value), this.nowIso()) }
+  getControlPackageOverview(projectId: string): {
+    package: SurveyControlPackageState | null
+    unmergedStationFileCount: number
+    unmergedStationNames: string[]
+  } {
+    const pkg = readControlPackageState(this.options.rootDir, projectId)
+    const projectNetworks = this.listNetworks(projectId)
+    const coveredShas = new Set((pkg?.stationFiles ?? []).map((item) => item.sha256))
+    const unmergedBySha = new Map<string, string>()
+    for (const net of projectNetworks) {
+      const src = net.sourceFile
+      if (!src || coveredShas.has(src.sha256) || net.id === pkg?.activeNetworkId) continue
+      if (/\.suc$/i.test(src.name) && existsSync(this.rawSourceOriginalPath(src.sha256))) {
+        try {
+          const text = readFileSync(this.rawSourceOriginalPath(src.sha256), 'utf8')
+          if (isCpiiiMultiRoundSuc(text)) {
+            unmergedBySha.set(src.sha256, src.name)
+          }
+        } catch {
+          // Ignore unreadable legacy blob
+        }
+      }
+    }
+    return {
+      package: pkg,
+      unmergedStationFileCount: unmergedBySha.size,
+      unmergedStationNames: [...unmergedBySha.values()]
+    }
+  }
+
+  async importControlPackage(input: unknown): Promise<{
+    package: SurveyControlPackageState | null
+    network: SurveyNetworkV1
+  }> {
+    const req = SurveyControlPackageImportRequestV1.parse(input)
+    const project = this.options.getProject?.(req.projectId)
+    if (project && req.expectedRevision !== 0 && req.expectedRevision !== project.revision) {
+      throw new SurveyRevisionConflictError(`project revision conflict: expected ${req.expectedRevision}, actual ${project.revision}`)
+    }
+
+    const ignoredPattern = /^(?:\.DS_Store|Thumbs\.db|desktop\.ini|~\$.*)$/i
+    const sucEntries: Array<{ fileName: string; relativePath?: string; bytes: Buffer; sha256: string }> = []
+    const companionKnowns: SurveyKnownPointInputV1[] = [...(req.knownPoints ?? [])]
+    const knownSeen = new Set(companionKnowns.map((kp) => kp.id))
+    const otherSurveyEntries: Array<{ fileName: string; bytes: Buffer }> = []
+
+    for (const file of req.files) {
+      const baseName = file.name.split(/[\\/]/).pop()?.trim() || file.name.trim()
+      if (!baseName || ignoredPattern.test(baseName) || baseName.startsWith('._')) continue
+      const bytes = Buffer.from(file.dataBase64, 'base64')
+      const text = bytes.toString('utf8')
+
+      if (/\.suc$/i.test(baseName) && isCpiiiMultiRoundSuc(text)) {
+        const sha256 = createHash('sha256').update(bytes).digest('hex')
+        await atomicWriteFile(this.rawSourceOriginalPath(sha256), bytes)
+        sucEntries.push({ fileName: baseName, relativePath: file.relativePath, bytes, sha256 })
+        continue
+      }
+      if (/\.(?:txt|csv|tsv|xyh|xyz|dat)$/i.test(baseName) && !/\.(?:in1|in2|gsi|sdr|rw5|m5|jxl)$/i.test(baseName)) {
+        const parsedKnowns = parseCompanionKnownPointsText(text)
+        if (parsedKnowns.length > 0) {
+          for (const kp of parsedKnowns) {
+            if (!knownSeen.has(kp.id)) {
+              knownSeen.add(kp.id)
+              companionKnowns.push(kp)
+            }
+          }
+          continue
+        }
+      }
+      if (/\.(?:in1|in2|gsi|sdr|sdr20|sdr33|rw5|raw|m5|jxl|jobxml|hexml|json)$/i.test(baseName)) {
+        otherSurveyEntries.push({ fileName: baseName, bytes })
+      }
+    }
+
+    const coordinateSystem = req.coordinateSystem?.trim() || '工程独立坐标系（CPIII 轨道控制网）'
+    const verticalDatum = req.verticalDatum?.trim() || '1985国家高程基准'
+
+    // Fallback for non-.suc folder imports (e.g. .in2 + known_points.txt)
+    if (sucEntries.length === 0 && otherSurveyEntries.length > 0) {
+      const primary = otherSurveyEntries.find((item) => /\.in2$/i.test(item.fileName)) ?? otherSurveyEntries[0]!
+      const imported = await this.importNetworkWithGuard({
+        projectId: req.projectId,
+        expectedRevision: req.expectedRevision,
+        idempotencyKey: `${req.idempotencyKey}:primary`.slice(0, 200),
+        name: primary.fileName,
+        dataBase64: primary.bytes.toString('base64'),
+        networkType: 'plane-control',
+        ...(companionKnowns.length ? { knownPoints: companionKnowns } : {}),
+        referenceDeclaration: { coordinateSystem, verticalDatum }
+      })
+      const checked = this.getSourceEligibility(imported.id).eligible
+        ? this.validateNetwork(imported.id, {
+            expectedRevision: imported.revision,
+            idempotencyKey: `${req.idempotencyKey}:validate`.slice(0, 200)
+          })
+        : imported
+      return { package: null, network: checked }
+    }
+
+    if (sucEntries.length === 0) {
+      throw new Error('所选文件夹或资料包中未识别到有效的多测回全站仪观测文件（.suc / .in2 / .gsi）')
+    }
+
+    // Deduplicate identical station files by SHA-256
+    const uniqueSuc = [...new Map(sucEntries.map((entry) => [entry.sha256, entry])).values()]
+    const stationChecks = uniqueSuc
+      .map((entry) => parseCpiiiSucStation(entry.fileName, entry.bytes, req.tolerancePreset))
+      .sort((a, b) => {
+        if (a.startedAt && b.startedAt && a.startedAt !== b.startedAt) {
+          return a.startedAt.localeCompare(b.startedAt)
+        }
+        return a.fileName.localeCompare(b.fileName, undefined, { numeric: true })
+      })
+
+    const orderedFiles: SurveyControlPackageStationFile[] = stationChecks.map((st) => {
+      const entry = uniqueSuc.find((item) => item.sha256 === st.sha256)!
+      return {
+        fileName: entry.fileName,
+        ...(entry.relativePath ? { relativePath: entry.relativePath } : {}),
+        sha256: entry.sha256,
+        sizeBytes: entry.bytes.byteLength
+      }
+    })
+
+    const existingPkg = readControlPackageState(this.options.rootDir, req.projectId)
+    const previousNetworks = this.listNetworks(req.projectId)
+    const folderTitle = sanitizeEngineeringFolderName(
+      req.folderName?.trim() || project?.name?.trim() || existingPkg?.projectFolderName || 'CPIII轨道控制网工程'
+    )
+
+    return await this.materializeControlPackage({
+      projectId: req.projectId,
+      expectedRevision: req.expectedRevision,
+      idempotencyKey: req.idempotencyKey,
+      projectFolderName: folderTitle,
+      tolerancePreset: req.tolerancePreset,
+      requestedDatumMode: req.datumMode,
+      coordinateSystem,
+      verticalDatum,
+      knownPoints: companionKnowns,
+      stationFiles: orderedFiles,
+      stationChecks,
+      supersededIds: previousNetworks.map((n) => n.id),
+      existingCreatedAt: existingPkg?.createdAt,
+      workspaceRoot: project?.workspace
+    })
+  }
+
+  async configureControlPackage(input: unknown): Promise<{
+    package: SurveyControlPackageState
+    network: SurveyNetworkV1
+    adjustment?: ReturnType<SurveyService['getAdjustment']>
+  }> {
+    const req = SurveyControlPackageConfigureRequestV1.parse(input)
+    const project = this.options.getProject?.(req.projectId)
+    if (project && req.expectedRevision !== 0 && req.expectedRevision !== project.revision) {
+      throw new SurveyRevisionConflictError(`project revision conflict: expected ${req.expectedRevision}, actual ${project.revision}`)
+    }
+
+    const existingPkg = readControlPackageState(this.options.rootDir, req.projectId)
+    const preset = req.tolerancePreset ?? existingPkg?.tolerancePreset ?? 'cpiii-1sec'
+
+    let stationFiles: SurveyControlPackageStationFile[] = existingPkg?.stationFiles ?? []
+    const projectNetworks = this.listNetworks(req.projectId)
+
+    // Also harvest any unmerged .suc files already imported in the project (e.g. legacy 17-file project)
+    const knownShas = new Set(stationFiles.map((s) => s.sha256))
+    for (const net of projectNetworks) {
+      const src = net.sourceFile
+      if (!src || knownShas.has(src.sha256) || !/\.suc$/i.test(src.name)) continue
+      const rawPath = this.rawSourceOriginalPath(src.sha256)
+      if (!existsSync(rawPath)) continue
+      const rawBytes = readFileSync(rawPath)
+      if (isCpiiiMultiRoundSuc(rawBytes.toString('utf8'))) {
+        knownShas.add(src.sha256)
+        stationFiles = [
+          ...stationFiles,
+          { fileName: src.name, sha256: src.sha256, sizeBytes: rawBytes.byteLength }
+        ]
+      }
+    }
+
+    if (stationFiles.length === 0) {
+      throw new Error('当前工程尚无已归档的多测回测站观测文件，请先导入工程文件夹或 .suc 测站文件')
+    }
+
+    const stationChecks: CpiiiStationCheckResult[] = stationFiles
+      .map((sf) => {
+        const rawBytes = readFileSync(this.rawSourceOriginalPath(sf.sha256))
+        return parseCpiiiSucStation(sf.fileName, rawBytes, preset)
+      })
+      .sort((a, b) => {
+        if (a.startedAt && b.startedAt && a.startedAt !== b.startedAt) {
+          return a.startedAt.localeCompare(b.startedAt)
+        }
+        return a.fileName.localeCompare(b.fileName, undefined, { numeric: true })
+      })
+
+    const orderedStationFiles = stationChecks.map(
+      (st) => stationFiles.find((sf) => sf.sha256 === st.sha256)!
+    )
+
+    const mergedKnowns: SurveyKnownPointInputV1[] = []
+    const seenIds = new Set<string>()
+    const pushKnown = (kp: SurveyKnownPointInputV1) => {
+      if (!seenIds.has(kp.id)) {
+        seenIds.add(kp.id)
+        mergedKnowns.push(kp)
+      }
+    }
+    for (const kp of req.knownPoints ?? []) pushKnown(kp)
+    if (req.companionKnownPointsText?.trim()) {
+      for (const kp of parseCompanionKnownPointsText(req.companionKnownPointsText)) pushKnown(kp)
+    }
+    if (!req.knownPoints && !req.companionKnownPointsText?.trim()) {
+      for (const kp of existingPkg?.knownPoints ?? []) pushKnown(kp)
+    }
+
+    const coordinateSystem =
+      req.coordinateSystem?.trim() ||
+      existingPkg?.coordinateSystem ||
+      (req.datumMode === 'assumed-minimal'
+        ? '工程独立假定基准（内符合精度检核）'
+        : '工程独立坐标系（CPIII 轨道控制网）')
+    const verticalDatum = req.verticalDatum?.trim() || existingPkg?.verticalDatum || '1985国家高程基准'
+    const folderTitle = sanitizeEngineeringFolderName(
+      project?.name?.trim() || existingPkg?.projectFolderName || 'CPIII轨道控制网工程'
+    )
+
+    const materialized = await this.materializeControlPackage({
+      projectId: req.projectId,
+      expectedRevision: req.expectedRevision,
+      idempotencyKey: req.idempotencyKey,
+      projectFolderName: folderTitle,
+      tolerancePreset: preset,
+      requestedDatumMode: req.datumMode,
+      coordinateSystem,
+      verticalDatum,
+      knownPoints: mergedKnowns,
+      stationFiles: orderedStationFiles,
+      stationChecks,
+      supersededIds: projectNetworks.map((n) => n.id),
+      existingCreatedAt: existingPkg?.createdAt,
+      workspaceRoot: project?.workspace
+    })
+
+    let adjustmentDetail: ReturnType<SurveyService['getAdjustment']> | undefined
+    if (req.autoAdjust && materialized.network.qualityStatus === 'validated') {
+      const created = this.createAdjustment({
+        networkId: materialized.network.id,
+        expectedRevision: materialized.network.revision,
+        idempotencyKey: `${req.idempotencyKey}:adjust`.slice(0, 200)
+      })
+      adjustmentDetail = this.getAdjustment(created.run.id)
+      const archiveResult = await syncControlPackageWorkspaceArchive({
+        workspaceRoot: project?.workspace,
+        projectName: folderTitle,
+        packageState: { ...materialized.package, latestAdjustmentId: created.run.id },
+        readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
+        network: materialized.network,
+        adjustment: created
+      })
+      const finalPkg: SurveyControlPackageState = {
+        ...materialized.package,
+        latestAdjustmentId: created.run.id,
+        archiveRootRelativePath: archiveResult.archiveRootRelativePath,
+        archiveFiles: archiveResult.archiveFiles,
+        updatedAt: this.nowIso()
+      }
+      writeControlPackageState(this.options.rootDir, finalPkg)
+      return { package: finalPkg, network: materialized.network, adjustment: adjustmentDetail }
+    }
+
+    return materialized
+  }
+
+  async exportControlPackageArchive(input: unknown): Promise<{ package: SurveyControlPackageState }> {
+    const req = SurveyControlPackageExportArchiveRequestV1.parse(input)
+    const pkg = readControlPackageState(this.options.rootDir, req.projectId)
+    if (!pkg) {
+      throw new Error('当前工程尚未建立控制网工程包，请先导入或合并测站文件')
+    }
+    const project = this.options.getProject?.(req.projectId)
+    const network = this.getNetwork(pkg.activeNetworkId)
+    if (!network) throw new Error(`关联控制网不存在：${pkg.activeNetworkId}`)
+
+    const targetAdjustmentId = req.adjustmentId ?? pkg.latestAdjustmentId
+    const adjustmentRecord = targetAdjustmentId ? this.getAdjustment(targetAdjustmentId) : null
+    const folderTitle = sanitizeEngineeringFolderName(project?.name?.trim() || pkg.projectFolderName)
+
+    const archiveResult = await syncControlPackageWorkspaceArchive({
+      workspaceRoot: project?.workspace,
+      projectName: folderTitle,
+      packageState: pkg,
+      readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
+      network,
+      adjustment: adjustmentRecord?.result ? { run: adjustmentRecord.run, result: adjustmentRecord.result } : null
+    })
+
+    const updatedPkg: SurveyControlPackageState = {
+      ...pkg,
+      projectFolderName: folderTitle,
+      ...(targetAdjustmentId ? { latestAdjustmentId: targetAdjustmentId } : {}),
+      archiveRootRelativePath: archiveResult.archiveRootRelativePath,
+      archiveFiles: archiveResult.archiveFiles,
+      updatedAt: this.nowIso()
+    }
+    writeControlPackageState(this.options.rootDir, updatedPkg)
+    return { package: updatedPkg }
+  }
+
+  private async materializeControlPackage(params: Readonly<{
+    projectId: string
+    expectedRevision: number
+    idempotencyKey: string
+    projectFolderName: string
+    tolerancePreset: 'cpiii-1sec' | 'cpiii-05sec' | 'metro-precision'
+    requestedDatumMode?: 'pending' | 'known-points' | 'assumed-minimal'
+    coordinateSystem: string
+    verticalDatum: string
+    knownPoints: SurveyKnownPointInputV1[]
+    stationFiles: SurveyControlPackageStationFile[]
+    stationChecks: CpiiiStationCheckResult[]
+    supersededIds: string[]
+    existingCreatedAt?: string
+    workspaceRoot?: string
+  }>): Promise<{ package: SurveyControlPackageState; network: SurveyNetworkV1 }> {
+    const validPlanarKnowns = params.knownPoints.filter(
+      (kp) => typeof kp.x === 'number' && Number.isFinite(kp.x) && typeof kp.y === 'number' && Number.isFinite(kp.y)
+    )
+    const baseTopology = stitchCpiiiStationTopology(params.stationChecks, validPlanarKnowns)
+    const assumedPoints = deriveAssumedMinimalConstraintPoints(params.stationChecks, baseTopology)
+
+    let resolvedDatumMode: 'pending' | 'known-points' | 'assumed-minimal'
+    if (params.requestedDatumMode === 'assumed-minimal') {
+      resolvedDatumMode = 'assumed-minimal'
+    } else if (validPlanarKnowns.length >= 2) {
+      resolvedDatumMode = 'known-points'
+    } else {
+      resolvedDatumMode = 'pending'
+    }
+
+    const activeKnowns =
+      resolvedDatumMode === 'assumed-minimal'
+        ? assumedPoints
+        : resolvedDatumMode === 'known-points'
+          ? validPlanarKnowns
+          : []
+    const finalTopology = activeKnowns.length >= 2
+      ? stitchCpiiiStationTopology(params.stationChecks, activeKnowns)
+      : baseTopology
+
+    const effectiveCoordSys =
+      resolvedDatumMode === 'assumed-minimal' && !params.coordinateSystem.includes('假定')
+        ? `${params.coordinateSystem}（独立假定起算·内符合检核）`
+        : params.coordinateSystem
+
+    let importName: string
+    let importBytes: Buffer
+    if (activeKnowns.length >= 2) {
+      const cosaExport = buildCpiiiCosaIn2Export(params.stationChecks, activeKnowns, params.tolerancePreset)
+      importName = `${params.projectFolderName}_联合控制网.in2`
+      importBytes = Buffer.from(cosaExport.utf8)
+    } else {
+      importName = `${params.projectFolderName}_联合预检网.json`
+      importBytes = buildCpiiiDraftWorkwiseSource(params.stationChecks, finalTopology, {
+        coordinateSystem: effectiveCoordSys,
+        verticalDatum: params.verticalDatum,
+        preset: params.tolerancePreset
+      })
+    }
+
+    const imported = await this.importNetworkWithGuard({
+      projectId: params.projectId,
+      expectedRevision: params.expectedRevision,
+      idempotencyKey: `${params.idempotencyKey}:net`.slice(0, 200),
+      name: importName,
+      dataBase64: importBytes.toString('base64'),
+      networkType: 'plane-control',
+      referenceDeclaration: {
+        coordinateSystem: effectiveCoordSys,
+        verticalDatum: params.verticalDatum
+      }
+    })
+
+    const checked = this.getSourceEligibility(imported.id).eligible
+      ? this.validateNetwork(imported.id, {
+          expectedRevision: imported.revision,
+          idempotencyKey: `${params.idempotencyKey}:val`.slice(0, 200)
+        })
+      : imported
+
+    const now = this.nowIso()
+    const supersededSet = new Set(params.supersededIds.filter((id) => id !== checked.id))
+    const draftPkg: SurveyControlPackageState = {
+      schemaVersion: 1,
+      projectId: params.projectId,
+      projectFolderName: params.projectFolderName,
+      activeNetworkId: checked.id,
+      supersededNetworkIds: [...supersededSet],
+      tolerancePreset: params.tolerancePreset,
+      datumMode: resolvedDatumMode,
+      coordinateSystem: effectiveCoordSys,
+      verticalDatum: params.verticalDatum,
+      knownPoints: validPlanarKnowns,
+      assumedPoints,
+      stationFiles: params.stationFiles,
+      stationChecks: params.stationChecks,
+      candidateControlPointIds: finalTopology.candidateControlPointIds as string[],
+      localTopologyPoints: finalTopology.points as SurveyControlPackageState['localTopologyPoints'],
+      archiveFiles: [],
+      createdAt: params.existingCreatedAt ?? now,
+      updatedAt: now
+    }
+
+    const archiveResult = await syncControlPackageWorkspaceArchive({
+      workspaceRoot: params.workspaceRoot,
+      projectName: params.projectFolderName,
+      packageState: draftPkg,
+      readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
+      network: checked,
+      adjustment: null
+    })
+
+    const finalPkg: SurveyControlPackageState = {
+      ...draftPkg,
+      archiveRootRelativePath: archiveResult.archiveRootRelativePath,
+      archiveFiles: archiveResult.archiveFiles
+    }
+    writeControlPackageState(this.options.rootDir, finalPkg)
+    return { package: finalPkg, network: checked }
+  }
+
   private async persist(value: unknown, kind: string, workspace?: string): Promise<void> {
     if (!workspace) return
     const root = resolve(workspace); const directory = join(root, '.workwise', 'engineering', kind); await mkdir(directory, { recursive: true })

@@ -1156,3 +1156,45 @@ export const DeformationComparisonRequestV1 = z.object({
   idempotencyKey: z.string().min(8).max(200)
 }).strict()
 export type DeformationComparisonRequestV1 = z.infer<typeof DeformationComparisonRequestV1>
+
+export const SurveyPackageFileInputV1 = z.object({
+  name: z.string().trim().min(1).max(512),
+  relativePath: z.string().trim().max(1_024).optional(),
+  dataBase64: z.string().min(1)
+}).strict()
+export type SurveyPackageFileInputV1 = z.infer<typeof SurveyPackageFileInputV1>
+
+export const SurveyControlPackageImportRequestV1 = z.object({
+  projectId: z.string().min(1),
+  expectedRevision: z.number().int().nonnegative(),
+  idempotencyKey: z.string().min(8).max(200),
+  folderName: z.string().trim().max(200).optional(),
+  tolerancePreset: z.enum(['cpiii-1sec', 'cpiii-05sec', 'metro-precision']).default('cpiii-1sec'),
+  datumMode: z.enum(['pending', 'known-points', 'assumed-minimal']).optional(),
+  coordinateSystem: z.string().trim().min(1).max(256).optional(),
+  verticalDatum: z.string().trim().min(1).max(256).optional(),
+  knownPoints: z.array(SurveyKnownPointInputV1).max(10_000).optional(),
+  files: z.array(SurveyPackageFileInputV1).min(1).max(256)
+}).strict()
+export type SurveyControlPackageImportRequestV1 = z.infer<typeof SurveyControlPackageImportRequestV1>
+
+export const SurveyControlPackageConfigureRequestV1 = z.object({
+  projectId: z.string().min(1),
+  expectedRevision: z.number().int().nonnegative(),
+  idempotencyKey: z.string().min(8).max(200),
+  tolerancePreset: z.enum(['cpiii-1sec', 'cpiii-05sec', 'metro-precision']).optional(),
+  datumMode: z.enum(['known-points', 'assumed-minimal']).default('known-points'),
+  coordinateSystem: z.string().trim().min(1).max(256).optional(),
+  verticalDatum: z.string().trim().min(1).max(256).optional(),
+  knownPoints: z.array(SurveyKnownPointInputV1).max(10_000).optional(),
+  companionKnownPointsText: z.string().max(2 * 1024 * 1024).optional(),
+  autoAdjust: z.boolean().default(false)
+}).strict()
+export type SurveyControlPackageConfigureRequestV1 = z.infer<typeof SurveyControlPackageConfigureRequestV1>
+
+export const SurveyControlPackageExportArchiveRequestV1 = z.object({
+  projectId: z.string().min(1),
+  adjustmentId: z.string().min(1).optional(),
+  idempotencyKey: z.string().min(8).max(200)
+}).strict()
+export type SurveyControlPackageExportArchiveRequestV1 = z.infer<typeof SurveyControlPackageExportArchiveRequestV1>

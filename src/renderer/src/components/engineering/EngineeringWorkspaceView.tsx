@@ -2,6 +2,12 @@ import { beginEngineeringJourney, leaveEngineeringJourney, recordEngineeringJour
 import { EngineeringDrawer } from './EngineeringDrawer'
 import { SurveyCollaborationPanel } from './SurveyCollaborationPanel'
 import { engineeringImportKind, type EngineeringImportKind } from './engineering-import'
+import {
+  extractDroppedFilesAndFolderName,
+  inferEngineeringProjectNameFromFiles,
+  shouldImportAsControlNetworkPackage
+} from './engineering-folder-import'
+import { ControlNetworkGuidedWorkbench, type ControlPackageView } from './ControlNetworkGuidedWorkbench'
 import { SURVEY_FILE_ACCEPT } from './survey-file-selection'
 import { openGeneratedWorkspaceFile, saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
@@ -33,6 +39,7 @@ import {
   FileSearch,
   FileOutput,
   FolderKanban,
+  FolderOpen,
   Info,
   LineChart,
   Loader2,
@@ -477,6 +484,13 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   const [aiOpen, setAiOpen] = useState(true)
   const aiTriggerRef = useRef<HTMLButtonElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
+  const folderImportInputRef = useRef<HTMLInputElement>(null)
+  const [controlPackageInfo, setControlPackageInfo] = useState<{
+    package: ControlPackageView | null
+    unmergedStationFileCount: number
+    unmergedStationNames: string[]
+  } | null>(null)
+  const [forceLegacySingleSurvey, setForceLegacySingleSurvey] = useState(false)
   const importingRef = useRef(false)
   const [importKind, setImportKind] = useState<EngineeringImportKind>('auto')
   const creatingProject = useRef(false)
@@ -539,6 +553,8 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     setSurveyDeformationIds([])
     setSurveyNetworks([])
     setSurveyAdjustments([])
+    setControlPackageInfo(null)
+    setForceLegacySingleSurvey(false)
     setSelectedSurveyNetworkId('')
     setPreview(null)
     setDiscardedPreviewRunId(null)
@@ -566,6 +582,8 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     surveySummarySnapshot.current = null
     setSurveyNetworks([])
     setSurveyAdjustments([])
+    setControlPackageInfo(null)
+    setForceLegacySingleSurvey(false)
     setSelectedSurveyNetworkId('')
     setSelectedSurveyNetworkRevision(undefined)
     setEvidenceNavigation(null)
@@ -582,6 +600,8 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     setOverview(null)
     setSurveyNetworks([])
     setSurveyAdjustments([])
+    setControlPackageInfo(null)
+    setForceLegacySingleSurvey(false)
     setSelectedSurveyNetworkId('')
     setProjectDraft(null)
     setSelectedDatasetId('')
@@ -616,11 +636,17 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     if (!runtimeReady || !projectId || requestScope.current.workspaceRoot !== workspaceRoot || !requestScope.current.runtimeReady || requestScope.current.projectId !== projectId) return
     const token = ++summaryRequest.current
     try {
-      const [networkResult, adjustmentResult] = await Promise.all([
+      const [networkResult, adjustmentResult, packageResult] = await Promise.all([
         runtimeRequest<{ networks: SurveyNetworkSummary[] }>(`/v1/engineering/survey/networks?projectId=${encodeURIComponent(projectId)}`),
-        runtimeRequest<{ adjustments: SurveyAdjustmentSummary[] }>(`/v1/engineering/adjustments?projectId=${encodeURIComponent(projectId)}`)
+        runtimeRequest<{ adjustments: SurveyAdjustmentSummary[] }>(`/v1/engineering/adjustments?projectId=${encodeURIComponent(projectId)}`),
+        runtimeRequest<{
+          package: ControlPackageView | null
+          unmergedStationFileCount: number
+          unmergedStationNames: string[]
+        }>(`/v1/engineering/survey/projects/${encodeURIComponent(projectId)}/package`).catch(() => null)
       ])
       if (token !== summaryRequest.current) return
+      if (packageResult) setControlPackageInfo(packageResult)
       const scope = JSON.stringify([workspaceRoot, projectId])
       const returnedNetworks = Array.isArray(networkResult.networks) ? networkResult.networks : []
       const returnedAdjustments = Array.isArray(adjustmentResult.adjustments) ? adjustmentResult.adjustments : []
@@ -717,9 +743,23 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   }, [activeAnalysis])
   const latestManifest = overview?.manifests[0] ?? null
   const latestRun = overview?.runs[0] ?? null
-  const activeSurveyNetwork = sourceMode === 'monitoring' ? null : selectedSurveyNetworkId
-    ? surveyNetworks.find((network) => network.id === selectedSurveyNetworkId) ?? null
-    : surveyNetworks[0] ?? null
+  const supersededNetworkIdSet = useMemo(
+    () => new Set(controlPackageInfo?.package?.supersededNetworkIds ?? []),
+    [controlPackageInfo?.package?.supersededNetworkIds]
+  )
+  const visibleSurveyNetworks = useMemo(
+    () => (supersededNetworkIdSet.size ? surveyNetworks.filter((item) => !supersededNetworkIdSet.has(item.id)) : surveyNetworks),
+    [supersededNetworkIdSet, surveyNetworks]
+  )
+  const activeSurveyNetwork = sourceMode === 'monitoring' ? null : controlPackageInfo?.package?.activeNetworkId
+    ? surveyNetworks.find((network) => network.id === controlPackageInfo.package!.activeNetworkId) ?? visibleSurveyNetworks[0] ?? null
+    : selectedSurveyNetworkId
+      ? visibleSurveyNetworks.find((network) => network.id === selectedSurveyNetworkId) ?? visibleSurveyNetworks[0] ?? null
+      : visibleSurveyNetworks[0] ?? null
+  const useGuidedControlWorkbench = Boolean(
+    !forceLegacySingleSurvey &&
+    (controlPackageInfo?.package || (controlPackageInfo?.unmergedStationFileCount ?? 0) > 0)
+  )
   const activeSurveyNetworkReferencesReady = activeSurveyNetwork ? surveyNetworkReferencesReady(activeSurveyNetwork) : false
   const surveyAdjustmentIsAdmitted = (item: SurveyAdjustmentSummary): boolean => {
     const network = surveyNetworks.find((candidate) => candidate.id === item.run.networkId)
@@ -961,7 +1001,10 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     } finally { if (operationScope === requestScope.current) setBusy(false) }
   }
 
-  const importFiles = async (files: File[]): Promise<void> => {
+  const importFiles = async (
+    files: File[],
+    importOptions?: { folderName?: string; isFolderImport?: boolean }
+  ): Promise<void> => {
     if (!overview || !runtimeReady || busy || importingRef.current) return
     importingRef.current = true
     const importStarted = performance.now()
@@ -969,38 +1012,93 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     const operationScope = requestScope.current
     const surveyFiles: File[] = []
     let importedMonitoring = 0
+    let activeProject = overview.project
     try {
       for (const file of files) {
-        const kind = await engineeringImportKind(file, importKind, overview.project.taskType)
+        if (/^(?:\.DS_Store|Thumbs\.db|desktop\.ini|~\$.*)$/i.test(file.name) || file.name.startsWith('._')) continue
+        const kind = await engineeringImportKind(file, importKind, activeProject.taskType)
         if (operationScope !== requestScope.current) return
-        if (kind === 'monitoring') { if (await importDataset(file)) importedMonitoring++ }
-        else surveyFiles.push(file)
+        if (kind === 'monitoring' && !shouldImportAsControlNetworkPackage(files, importOptions?.isFolderImport)) {
+          if (await importDataset(file)) importedMonitoring++
+        } else {
+          surveyFiles.push(file)
+        }
       }
       if (operationScope !== requestScope.current) return
-      if (files[0] && (importedMonitoring || surveyFiles.length) && [t('engineeringDefaultJobName', { lng: 'zh' }), t('engineeringDefaultJobName', { lng: 'en' })].includes(overview.project.name)) {
-        const name = files[0].name.replace(/\.[^.]+$/, '').trim().slice(0, 120)
-        if (name) {
+      const defaultNames = [t('engineeringDefaultJobName', { lng: 'zh' }), t('engineeringDefaultJobName', { lng: 'en' })]
+      const shouldAutoName =
+        defaultNames.includes(activeProject.name) ||
+        Boolean(importOptions?.isFolderImport && importOptions.folderName && /^[a-z0-9_-]{1,6}$/i.test(activeProject.name))
+      if (files[0] && (importedMonitoring || surveyFiles.length) && shouldAutoName) {
+        const inferredName = inferEngineeringProjectNameFromFiles(files, importOptions?.folderName)
+        if (inferredName) {
           try {
-            const renamed = await runtimeRequest<{ project: Project }>(`/v1/engineering/projects/${overview.project.id}`, 'PATCH', { name, expectedRevision: overview.project.revision, idempotencyKey: `engineering-name-${overview.project.id}-${overview.project.revision}` })
+            const renamed = await runtimeRequest<{ project: Project }>(`/v1/engineering/projects/${activeProject.id}`, 'PATCH', {
+              name: inferredName,
+              expectedRevision: activeProject.revision,
+              idempotencyKey: `engineering-name-${activeProject.id}-${activeProject.revision}`
+            })
             if (operationScope !== requestScope.current) return
-            if (renamed.project.id === overview.project.id && renamed.project.workspace === workspaceRoot) {
-              setOverview(current => current?.project.id === renamed.project.id ? { ...current, project: renamed.project } : current)
+            if (renamed.project.id === activeProject.id && renamed.project.workspace === workspaceRoot) {
+              activeProject = renamed.project
+              setOverview((current) => (current?.project.id === renamed.project.id ? { ...current, project: renamed.project } : current))
               setProjectDraft(projectToDraft(renamed.project))
-              setProjects(current => current.map(item => item.id === renamed.project.id ? renamed.project : item))
+              setProjects((current) => current.map((item) => (item.id === renamed.project.id ? renamed.project : item)))
               window.dispatchEvent(new CustomEvent('workwise:engineering-projects-changed'))
             }
-          } catch { /* Naming is optional. Import evidence and the existing task remain intact. */ }
+          } catch {
+            /* Naming is optional. Import evidence and the existing task remain intact. */
+          }
         }
       }
       if (operationScope !== requestScope.current) return
       if (surveyFiles.length) {
-        setPendingSurveyFiles(current => ({ ...current, [surveyFileScope]: [...(current[surveyFileScope] ?? []), ...surveyFiles] }))
-        setTab('source')
+        if (shouldImportAsControlNetworkPackage(surveyFiles, importOptions?.isFolderImport)) {
+          setBusy(true)
+          try {
+            const encodedFiles = await Promise.all(
+              surveyFiles.map(async (f) => ({
+                name: f.name,
+                relativePath: (f as File & { webkitRelativePath?: string }).webkitRelativePath || undefined,
+                dataBase64: await fileToBase64(f, t)
+              }))
+            )
+            if (operationScope !== requestScope.current) return
+            await runtimeRequest(`/v1/engineering/survey/projects/${encodeURIComponent(activeProject.id)}/package/import`, 'POST', {
+              expectedRevision: 0,
+              idempotencyKey: `pkg-import-${activeProject.id}-${Date.now()}`,
+              folderName: activeProject.name,
+              files: encodedFiles
+            })
+            if (operationScope !== requestScope.current) return
+            recordEngineeringUsage('firstImportMs', performance.now() - importStarted)
+            setForceLegacySingleSurvey(false)
+            await Promise.all([loadOverview(activeProject.id), loadSurveySummary(activeProject.id)])
+            setSurveyRefreshToken((v) => v + 1)
+            setTab('source', 'survey')
+            setNotice({
+              tone: 'success',
+              message: locale.startsWith('zh')
+                ? `已识别工程「${activeProject.name}」，完成 ${surveyFiles.length} 个文件的联合预检与工程目录分类归档。`
+                : `Imported control-network project "${activeProject.name}" (${surveyFiles.length} files).`
+            })
+          } finally {
+            if (operationScope === requestScope.current) setBusy(false)
+          }
+        } else {
+          setPendingSurveyFiles((current) => ({
+            ...current,
+            [surveyFileScope]: [...(current[surveyFileScope] ?? []), ...surveyFiles]
+          }))
+          setTab('source')
+        }
       }
       if (importedMonitoring) recordEngineeringUsage('firstImportMs', performance.now() - importStarted)
     } catch (error) {
       if (operationScope === requestScope.current) setNotice({ tone: 'error', message: engineeringUserError(error, locale) })
-    } finally { importingRef.current = false }
+    } finally {
+      importingRef.current = false
+    }
   }
 
   const exportOutput = async (output: Output, open = false): Promise<void> => {
@@ -1571,7 +1669,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                         : 'text-ds-muted hover:text-ds-ink'
                     }`}
                   >
-                    {locale.startsWith('zh') ? `控制网平差 (${surveyNetworks.length})` : `Survey (${surveyNetworks.length})`}
+                    {locale.startsWith('zh') ? `控制网平差 (${visibleSurveyNetworks.length})` : `Survey (${visibleSurveyNetworks.length})`}
                   </button>
                 </div>
               ) : null}
@@ -1654,7 +1752,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                       ? (isZh ? '多期变形时序曲线、速率回归评估与运营期结构变形专报' : 'Long-term deformation curves, rate regression & operational reports')
                       : tpl.id === 'leveling'
                         ? (isZh ? '科傻 .in2 / 电子水准仪及多工作表观测导入、闭合差检核与高程平差' : 'COSA .in2 / digital level import, closure check & elevation adjustment')
-                        : (isZh ? '全站仪导线边角网、GNSS 基线导入、点位误差椭圆与精度评定' : 'Traverse / GNSS baseline import, error ellipse & precision grading')
+                        : (isZh ? '轨道控制网 CPIII (.suc) 手簿文件夹、导线边角网 (.in2/.gsi)、外业检核与严密平差归档' : 'CPIII (.suc) project folders, traverse (.in2/.gsi), round checks & adjustment archive')
                   return (
                     <button
                       key={tpl.id}
@@ -1701,6 +1799,20 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                 const files = Array.from(event.target.files ?? [])
                 event.target.value = ''
                 if (files.length) void importFiles(files)
+              }}
+            />
+            <input
+              ref={folderImportInputRef}
+              type="file"
+              multiple
+              hidden
+              {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+              aria-label={locale.startsWith('zh') ? '导入工程文件夹' : 'Import Project Folder'}
+              disabled={!runtimeReady || busy}
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? [])
+                event.target.value = ''
+                if (files.length) void importFiles(files, { isFolderImport: true })
               }}
             />
 
@@ -1921,8 +2033,9 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                   onDrop={(e) => {
                     e.preventDefault()
                     setDropActive(false)
-                    const dropped = Array.from(e.dataTransfer.files ?? [])
-                    if (dropped.length) void importFiles(dropped)
+                    void extractDroppedFilesAndFolderName(e.dataTransfer).then(({ files: dropped, folderName, isDirectoryDrop }) => {
+                      if (dropped.length) void importFiles(dropped, { folderName, isFolderImport: isDirectoryDrop })
+                    })
                   }}
                   className="engineering-studio-card overflow-hidden"
                 >
@@ -1980,11 +2093,21 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                         </div>
                         <button
                           type="button"
+                          data-testid="engineering-import-folder-button"
                           disabled={!runtimeReady || busy}
-                          onClick={() => importInputRef.current?.click()}
+                          onClick={() => folderImportInputRef.current?.click()}
                           className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[12.5px] font-semibold text-white shadow-[0_6px_16px_rgba(0,136,255,0.22)] transition hover:brightness-105 disabled:opacity-50"
                         >
-                          <Upload className="h-3.5 w-3.5" />
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          {locale.startsWith('zh') ? '导入工程文件夹（手簿项目）' : 'Import Project Folder'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!runtimeReady || busy}
+                          onClick={() => importInputRef.current?.click()}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3.5 text-[12.5px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                        >
+                          <Upload className="h-3.5 w-3.5 text-accent" />
                           {locale.startsWith('zh') ? '选择本地文件导入' : 'Choose Local Files'}
                         </button>
                         <button
@@ -2036,8 +2159,9 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                   onDrop={(e) => {
                     e.preventDefault()
                     setDropActive(false)
-                    const dropped = Array.from(e.dataTransfer.files ?? [])
-                    if (dropped.length) void importFiles(dropped)
+                    void extractDroppedFilesAndFolderName(e.dataTransfer).then(({ files: dropped, folderName, isDirectoryDrop }) => {
+                      if (dropped.length) void importFiles(dropped, { folderName, isFolderImport: isDirectoryDrop })
+                    })
                   }}
                   className={`engineering-studio-card flex items-center justify-between gap-3 px-5 py-3 transition ${
                     dropActive ? 'ring-2 ring-accent/40' : ''
@@ -2062,6 +2186,15 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                       <option value="monitoring">{t('engineeringSourceMonitoring')}</option>
                       <option value="survey">{t('engineeringSourceSurvey')}</option>
                     </select>
+                    <button
+                      type="button"
+                      disabled={!runtimeReady || busy}
+                      onClick={() => folderImportInputRef.current?.click()}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-accent" />
+                      {locale.startsWith('zh') ? '导入文件夹' : 'Import Folder'}
+                    </button>
                     <button
                       type="button"
                       disabled={!runtimeReady || busy}
@@ -2130,11 +2263,17 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                   </div>
                 ) : null}
 
-                {surveyNetworks.length > 0 ? (
+                {visibleSurveyNetworks.length > 0 ? (
                   <div className="engineering-studio-card overflow-hidden">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 bg-slate-50/55 px-5 py-3 dark:border-white/[0.07] dark:bg-white/[0.02]">
                       <h3 className="text-[13.5px] font-semibold text-ds-ink">
-                        {locale.startsWith('zh') ? `测量控制网观测资料 (${surveyNetworks.length})` : `Survey Control Networks (${surveyNetworks.length})`}
+                        {controlPackageInfo?.package
+                          ? locale.startsWith('zh')
+                            ? `测量控制网联合工程 (${controlPackageInfo.package.stationChecks.length} 个测站已归并)`
+                            : `Unified Control Network (${controlPackageInfo.package.stationChecks.length} stations)`
+                          : locale.startsWith('zh')
+                            ? `测量控制网观测资料 (${visibleSurveyNetworks.length})`
+                            : `Survey Control Networks (${visibleSurveyNetworks.length})`}
                       </h3>
                       <button
                         type="button"
@@ -2146,7 +2285,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                       </button>
                     </div>
                     <div className="divide-y divide-slate-100 dark:divide-white/[0.05]">
-                      {surveyNetworks.map((net) => (
+                      {visibleSurveyNetworks.map((net) => (
                         <div key={net.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-[12px] transition hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
                           <div className="min-w-0">
                             <p className="truncate font-medium text-ds-ink">{net.sourceFile?.name ?? surveyNetworkTypeLabel(net.networkType, t)}</p>
@@ -2185,7 +2324,8 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
             {['source', 'survey', 'data', 'quality'].includes(displayTab) ? <section className="border-b border-slate-200/75 bg-white/86 px-5 py-3 dark:border-white/[0.07] dark:bg-[#171a20]/90" aria-label={t('engineeringUnifiedImport')}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <button type="button" disabled={!runtimeReady || busy} onClick={() => importInputRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-[12px] font-semibold text-white shadow-2xs transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950"><Upload className="h-3.5 w-3.5" />{t('engineeringUploadFiles')}</button>
+                  <button type="button" disabled={!runtimeReady || busy} onClick={() => folderImportInputRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"><FolderOpen className="h-3.5 w-3.5" />{locale.startsWith('zh') ? '导入工程文件夹' : 'Import Folder'}</button>
+                  <button type="button" disabled={!runtimeReady || busy} onClick={() => importInputRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"><Upload className="h-3.5 w-3.5" />{t('engineeringUploadFiles')}</button>
                   <label className="flex items-center gap-1.5 text-[12px] text-ds-muted">{t('engineeringSourceKind')}<select value={importKind} onChange={event => setImportKind(event.target.value as EngineeringImportKind)} className="h-9 rounded-lg border border-ds-border-muted bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"><option value="auto">{t('engineeringSourceAuto')}</option><option value="monitoring">{t('engineeringSourceMonitoring')}</option><option value="survey">{t('engineeringSourceSurvey')}</option></select></label>
                 </div>
                 {/* 双作业引擎快速切换 */}
@@ -2210,7 +2350,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                         : 'text-ds-muted hover:text-ds-ink'
                     }`}
                   >
-                    {locale.startsWith('zh') ? `控制网严密平差 (${surveyNetworks.length})` : `Control Network (${surveyNetworks.length})`}
+                    {locale.startsWith('zh') ? `控制网严密平差 (${visibleSurveyNetworks.length})` : `Control Network (${visibleSurveyNetworks.length})`}
                   </button>
                 </div>
               </div>
@@ -2295,7 +2435,13 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
               </div> : null}
             </section> : null}
 
-            {(displayTab === 'source' || displayTab === 'survey' || displayTab === 'precision') ? <section className="p-4 sm:p-5">
+            {(displayTab === 'source' ||
+              displayTab === 'survey' ||
+              displayTab === 'precision' ||
+              (useGuidedControlWorkbench &&
+                overview.datasets.length === 0 &&
+                manifestOutputs.length === 0 &&
+                (displayTab === 'deliverables' || displayTab === 'review'))) ? <section className="p-4 sm:p-5">
               {displayTab === 'precision' && overview.datasets.length > 0 ? (
                 <div className="mb-3 flex items-center justify-end">
                   <button type="button" onClick={() => setTab('analysis', 'monitoring')} className="text-[12px] font-medium text-accent hover:underline">
@@ -2303,22 +2449,74 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                   </button>
                 </div>
               ) : null}
-              <SurveyAdjustmentPanel key={surveyFileScope} project={overview.project} runtimeReady={runtimeReady}
-                compact
-                refreshToken={surveyRefreshToken}
-                navigationTarget={evidenceNavigation?.kind === 'survey' ? evidenceNavigation : null}
-                preferredSection={displayTab === 'precision' ? 'result' : 'network'}
-                onChooseFiles={() => importInputRef.current?.click()}
-                onViewDelivery={() => setTab('deliverables')}
-                onExportComparison={previewComparison}
-                onNetworkSelected={handleSurveyNetworkSelected}
-                pendingFiles={pendingSurveyFiles[surveyFileScope] ?? []}
-                onRemovePendingFile={(file) => setPendingSurveyFiles((current) => ({ ...current, [surveyFileScope]: (current[surveyFileScope] ?? []).filter((item) => item !== file) }))}
-                onOpenAi={() => {
-                  setAiOpen(true)
-                  window.requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.engineering-persistent-chat textarea')?.focus())
-                }}
-                onAdjustmentComplete={(id) => { recordEngineeringUsage('resultsReached'); setSurveyAdjustmentIds((current) => current.includes(id) ? current : [...current, id]); setTab('precision'); void Promise.all([loadOverview(selectedProjectId), loadSurveySummary(selectedProjectId)]) }} onDeformationComplete={(id) => setSurveyDeformationIds((current) => current.includes(id) ? current : [...current, id])} />
+              {useGuidedControlWorkbench ? (
+                <ControlNetworkGuidedWorkbench
+                  workspaceRoot={workspaceRoot}
+                  project={overview.project}
+                  runtimeReady={runtimeReady}
+                  pkg={controlPackageInfo?.package ?? null}
+                  unmergedStationFileCount={controlPackageInfo?.unmergedStationFileCount ?? 0}
+                  unmergedStationNames={controlPackageInfo?.unmergedStationNames ?? []}
+                  network={(activeSurveyNetwork as unknown as Parameters<typeof ControlNetworkGuidedWorkbench>[0]['network']) ?? null}
+                  adjustment={(latestSurveyAdjustment as unknown as Parameters<typeof ControlNetworkGuidedWorkbench>[0]['adjustment']) ?? null}
+                  preferredStep={
+                    displayTab === 'precision'
+                      ? 4
+                      : displayTab === 'deliverables' || displayTab === 'review'
+                        ? 5
+                        : undefined
+                  }
+                  onChooseFolder={() => folderImportInputRef.current?.click()}
+                  onChooseFiles={() => importInputRef.current?.click()}
+                  onRenameProject={async (nextName) => {
+                    const updated = await runtimeRequest<{ project: Project }>(`/v1/engineering/projects/${overview.project.id}`, 'PATCH', {
+                      name: nextName,
+                      expectedRevision: overview.project.revision,
+                      idempotencyKey: `rename-guided-${overview.project.id}-${overview.project.revision}-${Date.now()}`
+                    })
+                    setOverview((current) => (current?.project.id === updated.project.id ? { ...current, project: updated.project } : current))
+                    setProjectDraft(projectToDraft(updated.project))
+                    setProjects((current) => current.map((item) => (item.id === updated.project.id ? updated.project : item)))
+                    window.dispatchEvent(new CustomEvent('workwise:engineering-projects-changed'))
+                  }}
+                  onReloadAll={async () => {
+                    await Promise.all([loadOverview(overview.project.id), loadSurveySummary(overview.project.id)])
+                    setSurveyRefreshToken((v) => v + 1)
+                  }}
+                  onSwitchLegacySingleView={() => setForceLegacySingleSurvey(true)}
+                />
+              ) : (
+                <>
+                  {forceLegacySingleSurvey && (controlPackageInfo?.package || (controlPackageInfo?.unmergedStationFileCount ?? 0) > 0) ? (
+                    <div className="mb-3 flex items-center justify-between rounded-xl border border-accent/30 bg-accent/[0.05] px-4 py-2.5 text-[12px]">
+                      <span className="text-ds-ink">当前处于单文件底层检视模式。建议返回多测站控制网五步向导完成联合平差与成果归档。</span>
+                      <button
+                        type="button"
+                        onClick={() => setForceLegacySingleSurvey(false)}
+                        className="rounded-lg bg-accent px-3 py-1 font-semibold text-white"
+                      >
+                        返回控制网五步向导工作台
+                      </button>
+                    </div>
+                  ) : null}
+                  <SurveyAdjustmentPanel key={surveyFileScope} project={overview.project} runtimeReady={runtimeReady}
+                    compact
+                    refreshToken={surveyRefreshToken}
+                    navigationTarget={evidenceNavigation?.kind === 'survey' ? evidenceNavigation : null}
+                    preferredSection={displayTab === 'precision' ? 'result' : 'network'}
+                    onChooseFiles={() => importInputRef.current?.click()}
+                    onViewDelivery={() => setTab('deliverables')}
+                    onExportComparison={previewComparison}
+                    onNetworkSelected={handleSurveyNetworkSelected}
+                    pendingFiles={pendingSurveyFiles[surveyFileScope] ?? []}
+                    onRemovePendingFile={(file) => setPendingSurveyFiles((current) => ({ ...current, [surveyFileScope]: (current[surveyFileScope] ?? []).filter((item) => item !== file) }))}
+                    onOpenAi={() => {
+                      setAiOpen(true)
+                      window.requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.engineering-persistent-chat textarea')?.focus())
+                    }}
+                    onAdjustmentComplete={(id) => { recordEngineeringUsage('resultsReached'); setSurveyAdjustmentIds((current) => current.includes(id) ? current : [...current, id]); setTab('precision'); void Promise.all([loadOverview(selectedProjectId), loadSurveySummary(selectedProjectId)]) }} onDeformationComplete={(id) => setSurveyDeformationIds((current) => current.includes(id) ? current : [...current, id])} />
+                </>
+              )}
             </section> : null}
 
             {displayTab === 'analysis' ? <section tabIndex={-1} data-evidence-key={JSON.stringify(['analysis', activeAnalysis?.id])} className="p-4 sm:p-5 focus:outline focus:outline-2 focus:outline-accent">
@@ -2328,7 +2526,8 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
               </div>
             </section> : null}
 
-            {(displayTab === 'deliverables' || displayTab === 'review') ? <section className="p-4 pb-0 sm:p-5 sm:pb-0">
+            {(displayTab === 'deliverables' || displayTab === 'review') &&
+            !(useGuidedControlWorkbench && overview.datasets.length === 0 && manifestOutputs.length === 0) ? <section className="p-4 pb-0 sm:p-5 sm:pb-0">
               <div className="engineering-studio-card overflow-hidden">
                 {previewComparisons.length ? <div role="status" tabIndex={-1} data-comparison-delivery className="border-b border-ds-border-muted px-5 py-3 text-[12px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"><p className="font-medium text-ds-ink">{t('surveyPeriodComparisonTitle')}</p>{previewComparisons.map(item => <p key={item.id} className="mt-1 break-words text-ds-muted">{t('surveyPeriodExportScope', { reference: item.referenceEpoch, current: item.currentEpoch, count: item.segments.length })}</p>)}{comparisonPreviewStale ? <p className="mt-2 text-amber-700 dark:text-amber-300">{t('surveyPeriodExportStale')}</p> : null}</div> : null}
                 <PanelHeading

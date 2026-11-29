@@ -843,7 +843,7 @@ export function SurveyAdjustmentPanel({ project, runtimeReady, refreshToken = 0,
   const canServerRedeclare = Boolean(
     network?.sourceFile?.sha256 &&
     rawSourceIntegrity?.status === 'verified' &&
-    network.sourceFile.disposition !== 'archive-only'
+    (network.sourceFile.disposition !== 'archive-only' || network.sourceFile.formatId === 'survey-cloud-suc')
   )
   const redeclareFromServer = async (): Promise<void> => {
     if (!runtimeReady || busy || !network?.sourceFile?.sha256 || !canServerRedeclare) return
@@ -866,7 +866,8 @@ export function SurveyAdjustmentPanel({ project, runtimeReady, refreshToken = 0,
         'POST',
         {
           projectId: project.id,
-          expectedProjectRevision: project.revision,
+          expectedRevision: project.revision,
+          sourceNetworkRevision: network.revision,
           sourceSha256: network.sourceFile.sha256,
           networkType,
           ...(networkType === 'coordinate-transform' ? { transformType } : {}),
