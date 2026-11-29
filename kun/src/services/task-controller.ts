@@ -196,8 +196,19 @@ export class TaskController {
     engineeringPlanId?: string
     continuationTaskId?: string
   }): TaskRun {
-    const active = this.repository.findActiveByThread(input.thread.id)
+    let active = this.repository.findActiveByThread(input.thread.id)
     const now = this.nowIso()
+    if (active?.visibility === 'chat' && !input.continuationTaskId) {
+      const activeTurn = active.activeTurnId ? input.thread.turns.find(turn => turn.id === active!.activeTurnId) : undefined
+      if (
+        !activeTurn ||
+        ['aborted', 'failed', 'completed'].includes(activeTurn.status) ||
+        (!this.attemptTokens.has(active.activeTurnId ?? '') && ['waiting_approval', 'waiting_user', 'paused', 'stalled'].includes(active.status))
+      ) {
+        this.settleOrphanedChatTask(active, 'superseded_by_new_turn', now)
+        active = this.repository.findActiveByThread(input.thread.id)
+      }
+    }
     const consultation = input.thread.domain === 'engineering' && !input.engineeringExecution
     if (input.continuationTaskId && active?.id !== input.continuationTaskId) {
       throw Object.assign(new Error('the task to resume is no longer active for this thread'), { code: 'invalid_state' })
@@ -2223,12 +2234,52 @@ export class TaskController {
     return this.finish(task, 'cancelled', reason).task
   }
 
+  private settleOrphanedChatTask(task: TaskRun, reason: string, now: string): void {
+    if (task.visibility !== 'chat' || TERMINAL.has(task.status)) return
+    this.repository.transact(() => {
+      for (const req of this.repository.humanRequests()) {
+        if (req.status !== 'pending') continue
+        if (req.threadId === task.threadId && (!task.activeTurnId || req.turnId === task.activeTurnId)) {
+          this.repository.resolveHumanRequest(req.id, { decision: 'deny', reason }, 'expired', now)
+        }
+      }
+      const latest = this.repository.get(task.id)
+      if (latest && !TERMINAL.has(latest.status)) {
+        this.repository.update(latest.id, latest.revision, (current) => ({
+          ...current,
+          status: 'cancelled',
+          waitingReason: undefined,
+          stalledReason: reason,
+          activeTurnId: undefined,
+          updatedAt: now
+        }), {
+          key: `chat-wrapper-settled:${latest.revision}:${now}`,
+          kind: 'task_cancelled',
+          payload: { reason },
+          createdAt: now
+        })
+      }
+    })
+  }
+
   reconcileStartup(
     excludeTaskIds: ReadonlySet<string> = new Set(),
     onlyTaskIds?: ReadonlySet<string>,
     options?: { pauseInteractiveOnStartup?: boolean | ((task: TaskRun) => boolean) }
   ): TaskRun[] {
     const now = this.nowIso()
+    if (!onlyTaskIds) {
+      for (const item of this.repository.list({ limit: 500 })) {
+        if (
+          item.visibility === 'chat' &&
+          !TERMINAL.has(item.status) &&
+          !excludeTaskIds.has(item.id) &&
+          !this.attemptTokens.has(item.activeTurnId ?? '')
+        ) {
+          this.settleOrphanedChatTask(item, 'application_restarted', now)
+        }
+      }
+    }
     const recovered = this.repository.reconcileExpired(now)
       .filter((task) => !excludeTaskIds.has(task.id) && (!onlyTaskIds || onlyTaskIds.has(task.id)))
       .map((task) => {

@@ -882,6 +882,61 @@ describe('task commands before Turn allocation',()=>{
     expect(history.filter(item => item.kind === 'user_message').at(-1)?.text).toBe('继续推进')
     expect(history.filter(item => item.kind === 'assistant_text').at(-1)?.text).toContain('已自动追加 10 分钟执行时间')
   })
+
+  it('ignores orphaned chat-visibility waiting_approval wrappers and heals them on startup so 继续推进 recovers the real task', async () => {
+    const f = await fixture(true)
+    const started = await f.coordinator.command({
+      threadId: f.origin.id, intent: 'new', idempotencyKey: 'promo-video-root', request: { prompt: '帮我做个宁波睿威的宣传片报告文档' }
+    })
+    if (started.kind !== 'task_started' || !started.task) throw new Error('expected started task')
+    const rootId = started.task.id
+    await f.turns.finishTurn({ threadId: started.turn.threadId, turnId: started.turn.turnId, status: 'aborted' })
+    f.repository.update(rootId, f.repository.get(rootId)!.revision, current => ({
+      ...current,
+      status: 'failed',
+      stalledReason: 'execution_budget_exhausted',
+      activeTurnId: undefined
+    }))
+
+    // Simulate a legacy chat-visibility wrapper stuck in waiting_approval on the origin thread
+    const chatTurn = await f.turns.startTurn({
+      threadId: f.origin.id,
+      request: { prompt: '继续推进', displayText: '继续推进', taskVisibility: 'chat' }
+    })
+    const chatWrapper = f.repository.findByTurn(chatTurn.turnId)!
+    expect(chatWrapper.visibility).toBe('chat')
+    const now = new Date().toISOString()
+    const rawHostShellReason = `Run request_host_shell\nAuthority: Full host access\nWorkspace SHA256: ${'6'.repeat(64)}\nCommand SHA256: ${'4'.repeat(64)}`
+    f.repository.update(chatWrapper.id, chatWrapper.revision, current => ({
+      ...current,
+      status: 'waiting_approval',
+      waitingReason: rawHostShellReason,
+      updatedAt: now
+    }))
+    f.repository.saveHumanRequest({
+      id: 'orphan-approval-1',
+      threadId: f.origin.id,
+      turnId: chatTurn.turnId,
+      kind: 'approval',
+      message: rawHostShellReason,
+      payload: { approval: { id: 'orphan-approval-1', threadId: f.origin.id, turnId: chatTurn.turnId, toolName: 'request_host_shell', summary: rawHostShellReason, status: 'pending', createdAt: now } },
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now
+    })
+
+    // Even before reconcileStartup runs, sending 继续推进 must ignore the chat wrapper and retry the real task
+    const resumed = await f.coordinator.command({
+      threadId: f.origin.id, idempotencyKey: 'continue-despite-orphan-chat', request: { prompt: '继续推进', displayText: '继续推进' }
+    })
+    expect(resumed.kind).toBe('task_started')
+    expect(resumed.task?.retryOfTaskId).toBe(rootId)
+
+    // And reconcileStartup settles the orphaned chat wrapper + expires its pending approval
+    f.tasks.reconcileStartup()
+    expect(f.repository.get(chatWrapper.id)?.status).toBe('cancelled')
+    expect(f.repository.humanRequest('orphan-approval-1')?.status).toBe('expired')
+  })
 })
 
 

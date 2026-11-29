@@ -11,13 +11,28 @@ export function ConversationChecklist({ threadId, conversationActive, onOpenPlan
   onOpenPlan: () => void
 }): ReactElement | null {
   const checklist = useChatStore(state => state.activeThreadTodos?.threadId === threadId ? state.activeThreadTodos : null)
+  const blocks = useChatStore(state => state.blocks)
   const updateStatus = useChatStore(state => state.setActiveThreadTodoStatus)
   const clearChecklist = useChatStore(state => state.clearActiveThreadTodos)
-  if (checklist && conversationActive) {
+  if (checklist) {
     const hasInProgress = checklist.items.some(item => item.status === 'in_progress')
     const updatedMs = Date.parse(checklist.updatedAt)
-    const staleFromEarlierTurn = Number.isFinite(updatedMs) && Date.now() - updatedMs > 15_000
-    if (!hasInProgress && staleFromEarlierTurn) return null
+    if (!hasInProgress) {
+      if (conversationActive && Number.isFinite(updatedMs) && Date.now() - updatedMs > 15_000) {
+        return null
+      }
+      let latestUserMs = NaN
+      for (let idx = blocks.length - 1; idx >= 0; idx -= 1) {
+        const block = blocks[idx]
+        if (block?.kind === 'user' && block.createdAt) {
+          latestUserMs = Date.parse(block.createdAt)
+          break
+        }
+      }
+      if (Number.isFinite(latestUserMs) && Number.isFinite(updatedMs) && latestUserMs - updatedMs > 5_000) {
+        return null
+      }
+    }
   }
   return <ConversationChecklistDetails checklist={checklist} standalone actions={{ updateStatus, clearChecklist, onOpenPlan }} />
 }

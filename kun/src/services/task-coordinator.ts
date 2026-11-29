@@ -97,7 +97,11 @@ export class TaskCoordinator {
   }
   private resolveTask(threadId:string, taskId?:string):TaskRun|null {
     if(taskId) return this.deps.repository.currentExecution(taskId)
-    return this.deps.repository.findActiveByOrigin(threadId) ?? this.deps.repository.findActiveByThread(threadId)
+    const byOrigin = this.deps.repository.findActiveByOrigin(threadId)
+    if (byOrigin) return byOrigin
+    const byThread = this.deps.repository.findActiveByThread(threadId)
+    if (!byThread || byThread.visibility === 'chat' || byThread.visibility === 'internal') return null
+    return byThread
   }
   private async execute(command: ReturnType<typeof TaskCommandSchema.parse>, options: TaskCommandDispatchOptions): Promise<TaskCommandResult> {
     const origin = await this.deps.threads.get(command.threadId)
@@ -509,10 +513,32 @@ export class TaskCoordinator {
     const isRecoveredRetry = Boolean(result.kind === 'task_started' && result.task?.retryOfTaskId)
     // A resume command retains its original request for execution and audit,
     // but its conversation receipt describes the control instead of resending the goal.
-    const userText = scheduled ? undefined : intent === 'resume' && !isRecoveredRetry ? '继续任务' : command.request.displayText ?? command.request.prompt
+    const userText = scheduled
+      ? undefined
+      : intent === 'resume' && !isRecoveredRetry && result.kind !== 'snapshot'
+        ? '继续任务'
+        : command.request.displayText ?? command.request.prompt
     const assistantText = isRecoveredRetry
       ? (autoExtendedBudget ? '已自动追加 10 分钟执行时间，正在继续未完成任务。' : '正在继续未完成任务。')
-      : intent==='resume'&&result.kind==='task_started'?'正在继续任务。':result.kind==='snapshot' ? result.task ? `${result.task.goal}\n${taskStatusSummary(result.task)}` : '当前没有进行中的任务。' : result.kind==='input_queued' ? result.task.status==='paused'?'补充已保存，将在你继续任务后送达。':'补充已保存，将送达当前任务。' : result.kind==='task_updated'?result.action==='pause'?'任务已暂停，补充会继续保存。':'任务已取消，已有成果和记录已保留。': result.kind==='attention_required'?result.message:result.kind==='capability_required'?result.capability.message:'开始处理。'
+      : intent === 'resume' && result.kind === 'task_started'
+        ? '正在继续任务。'
+        : result.kind === 'snapshot'
+          ? result.task
+            ? intent === 'resume' && result.task.status === 'waiting_approval'
+              ? '当前任务有一项待确认的操作授权，请在当前对话的授权卡片中点击「允许此操作」或「拒绝」后继续执行。'
+              : intent === 'resume' && result.task.status === 'waiting_user'
+                ? '当前任务正在等待你补充信息，请先回复待处理问题后继续执行。'
+                : `${result.task.goal}\n${taskStatusSummary(result.task)}`
+            : '当前没有进行中的任务。'
+          : result.kind === 'input_queued'
+            ? result.task.status === 'paused' ? '补充已保存，将在你继续任务后送达。' : '补充已保存，将送达当前任务。'
+            : result.kind === 'task_updated'
+              ? result.action === 'pause' ? '任务已暂停，补充会继续保存。' : '任务已取消，已有成果和记录已保留。'
+              : result.kind === 'attention_required'
+                ? result.message
+                : result.kind === 'capability_required'
+                  ? result.capability.message
+                  : '开始处理。'
     this.deps.repository.enqueueOutbox({id:`command-message:${commandId}`,ownerId:command.threadId,kind:'task_command_message',payload:{threadId:command.threadId,commandId,userText,assistantText,
       ...(userText !== undefined && intent !== 'resume' ? { userAttachmentIds: command.request.attachmentIds, userWorkspaceReferences: command.request.workspaceReferences, userSkillSelections } : {}),
       ...(result.intentCard ? { intentCard: result.intentCard } : {}),...(result.kind==='capability_required'&&result.task?{capabilityCard:{threadId:command.threadId,taskId:result.task.id,attentionId:result.attentionId,prompt:command.request.prompt,capability:result.capability}}:{}),createdAt:this.deps.nowIso()},createdAt:this.deps.nowIso()})

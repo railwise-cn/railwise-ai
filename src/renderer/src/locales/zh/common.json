@@ -5163,6 +5163,8 @@
   "taskBudgetExtendAndContinueSubmitted": "已追加 10 分钟执行时间，正在继续任务…",
   "turnInterruptedBudgetNotice": "本轮达到单次执行时长上限后暂停，已有进度与成果已保留",
   "turnInterruptedGenericNotice": "本轮执行已中断",
+  "taskSnapshotWaitingApprovalHint": "当前任务有一项待确认的操作授权，请在当前对话的授权卡片中点击「允许此操作」或「拒绝」后继续执行。",
+  "taskSnapshotWaitingUserHint": "当前任务正在等待你补充信息，请先回复待处理问题后继续执行。",
   "taskPublicQueryRecoverySites": "已授权站点",
   "taskPublicQueryRecoveryFreshScopeRequired": "原授权仅用于一次性查询，需要重新审阅新的任务范围后才能继续。旧结果仍未知，原记录会保留；当前不能沿用旧授权启动新执行。",
   "taskPublicQueryRecoveryTitle": "重新进行公开检索",

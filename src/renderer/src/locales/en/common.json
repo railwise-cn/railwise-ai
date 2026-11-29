@@ -5164,6 +5164,8 @@
   "taskBudgetExtendAndContinueSubmitted": "Added 10 minutes of execution time and continuing task…",
   "turnInterruptedBudgetNotice": "Paused at single-run time limit; progress and outputs are preserved",
   "turnInterruptedGenericNotice": "Turn execution interrupted",
+  "taskSnapshotWaitingApprovalHint": "This task is waiting for approval. Use Allow or Deny on the approval card in this conversation to continue.",
+  "taskSnapshotWaitingUserHint": "This task is waiting for your input. Reply to the pending question to continue.",
   "taskPublicQueryRecoverySites": "Authorized sites",
   "taskPublicQueryRecoveryFreshScopeRequired": "The previous authorization covered a one-off query. A fresh task scope must be reviewed before continuing. The old result remains unknown and its records are preserved; this authorization cannot start a new execution.",
   "taskPublicQueryRecoveryTitle": "Start a new public search",

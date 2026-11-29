@@ -115,11 +115,6 @@ function isInTimeline(item: TaskAttentionV1, { inlineRequests, inlineCapabilityC
 export function TaskRunStatusBar(props: Props): ReactElement | null {
   const live = useTaskState(props.runtimeReady)
   const linkedId = props.linkedTask?.threadId === props.threadId ? props.linkedTask?.id : undefined
-  const groups = useMemo(() => props.threadId ? groupWorkspaceTasks(live.tasks).filter(({ root, all }) =>
-    !root.parentTaskId && root.visible !== false && !['chat', 'internal'].includes(root.visibility ?? '') &&
-    (root.originThreadId === props.threadId || root.threadId === props.threadId || all.some(item => item.id === linkedId))) : [],
-  [live.tasks, props.threadId, linkedId])
-  const primary = groups.find(({ all }) => all.some(item => item.id === (linkedId ?? live.navigation.selectedTaskId))) ?? groups[0]
   const conversationControls = (props.threadId && props.conversationControls) || EMPTY_CONTROLS
   const presented = useMemo(() => ({
     inlineRequests: props.inlineRequests ?? conversationControls.flatMap(block => {
@@ -131,6 +126,17 @@ export function TaskRunStatusBar(props: Props): ReactElement | null {
     inlineCapabilityCards: props.inlineCapabilityCards ?? conversationControls.flatMap(block =>
       block.kind === 'assistant' && block.capabilityCard ? [block.capabilityCard] : [])
   }), [conversationControls, props.inlineRequests, props.inlineCapabilityCards])
+  const groups = useMemo(() => props.threadId ? groupWorkspaceTasks(live.tasks).filter(({ root, all }) => {
+    if (root.parentTaskId || root.visible === false || root.visibility === 'internal') return false
+    const matchesThread = root.originThreadId === props.threadId || root.threadId === props.threadId || all.some(item => item.id === linkedId)
+    if (!matchesThread) return false
+    if (root.visibility === 'chat') {
+      return pendingForBranch(all, live.attention, false).some(item => !isInTimeline(item, presented))
+    }
+    return true
+  }) : [],
+  [live.attention, live.tasks, linkedId, presented, props.threadId])
+  const primary = groups.find(({ all }) => all.some(item => item.id === (linkedId ?? live.navigation.selectedTaskId))) ?? groups[0]
 
   if (!primary) return null
   const otherActive = groups.filter(group => {
