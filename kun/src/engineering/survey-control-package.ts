@@ -8,8 +8,8 @@ import type {
   SurveyNetworkV1
 } from '../contracts/survey.js'
 import { makeReportPdf } from './engineering-report-pdf.js'
+import type { SurveySmartDiagnosticsReport } from './survey-ai-diagnostics.js'
 import {
-  CPIII_TOLERANCE_PRESETS,
   buildCpiiiCosaIn2Export,
   formatStationChecksCsv,
   formatStationChecksMarkdown,
@@ -18,6 +18,31 @@ import {
   type CpiiiStationCheckResult,
   type CpiiiTolerancePresetId
 } from './survey-cpiii-suc.js'
+import {
+  buildCosaIn1Text,
+  buildCosaIn2Text,
+  buildCosaOu1Text,
+  buildCosaOu2Text,
+  buildHeightNetworkDxf,
+  buildPlaneNetworkDxf
+} from './survey-dxf-cosa-export.js'
+import {
+  radToDmsDisplay,
+  type HeightAdjustmentSolution,
+  type HeightKnownBenchmark,
+  type HeightObservationInput,
+  type PlaneAdjustmentSolution,
+  type PlaneKnownPoint,
+  type PlaneObservationInput,
+  type ProjectionReductionConfig
+} from './survey-geodetic-engine.js'
+import {
+  HEIGHT_GRADE_STANDARDS,
+  PLANE_GRADE_STANDARDS,
+  type HeightGradePresetId,
+  type PlaneGradePresetId
+} from './survey-grade-standards.js'
+import type { LevelingFileQcSummary } from './survey-universal-import.js'
 
 const RAD_TO_ARCSEC = (180 * 3_600) / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
@@ -61,6 +86,30 @@ export type SurveyControlPackageState = {
   stationChecks: CpiiiStationCheckResult[]
   candidateControlPointIds: string[]
   localTopologyPoints: CpiiiLocalPointTopology[]
+  // --- Dual-Network Geodetic Engine Extensions ---
+  detectedFormats?: string[]
+  activeDomain?: 'plane' | 'height'
+  hasPlaneNetwork?: boolean
+  hasHeightNetwork?: boolean
+  planeGradePreset?: PlaneGradePresetId
+  heightGradePreset?: HeightGradePresetId
+  planeDatumMode?: 'fixed' | 'minimum-constraint' | 'free'
+  heightDatumMode?: 'fixed' | 'minimum-constraint' | 'free'
+  heightWeightingMode?: 'route-length-km' | 'station-count' | 'prior-sigma'
+  enableHvce?: boolean
+  enableRobustIgg3?: boolean
+  projectionReduction?: ProjectionReductionConfig
+  planeKnownPoints?: PlaneKnownPoint[]
+  heightBenchmarks?: HeightKnownBenchmark[]
+  planeObservations?: PlaneObservationInput[]
+  heightObservations?: HeightObservationInput[]
+  disabledObservationIds?: string[]
+  relaxedKnownPointIds?: string[]
+  levelingFileChecks?: LevelingFileQcSummary[]
+  planeSolution?: PlaneAdjustmentSolution | null
+  heightSolution?: HeightAdjustmentSolution | null
+  smartDiagnostics?: SurveySmartDiagnosticsReport | null
+  // --- Workspace Archive ---
   archiveRootRelativePath?: string
   archiveFiles: SurveyArchiveFileEntry[]
   createdAt: string
@@ -81,7 +130,7 @@ export function sanitizeEngineeringFolderName(rawName: string): string {
   const cleaned = replaceUnsafePathChars(rawName.trim())
     .replace(/^\.+|\.+$/g, '')
     .slice(0, 100)
-  return cleaned || 'CPIII轨道控制网工程'
+  return cleaned || '控制网测量平差工程'
 }
 
 function packageJsonPath(rootDir: string, projectId: string): string {
@@ -196,6 +245,432 @@ async function buildMultiSheetXlsx(sheets: ReadonlyArray<{ name: string; rows: s
   return await zip.generateAsync({ type: 'nodebuffer' })
 }
 
+export function formatDualNetworkReport(options: Readonly<{
+  projectName: string
+  packageState: SurveyControlPackageState
+  legacyNetwork?: SurveyNetworkV1
+  legacyRun?: AdjustmentRunV1
+  legacyResult?: AdjustmentResultV1
+}>): {
+  markdown: string
+  plainText: string
+  cpiiiCoordRows: string[][]
+  stationCoordRows: string[][]
+  relativeEdgeRows: string[][]
+  heightCoordRows: string[][]
+  closureRows: string[][]
+  residualRows: string[][]
+} {
+  const { projectName, packageState, legacyNetwork, legacyResult } = options
+  const planeGrade = PLANE_GRADE_STANDARDS[packageState.planeGradePreset ?? packageState.tolerancePreset ?? 'cpiii-1sec']
+  const heightGrade = HEIGHT_GRADE_STANDARDS[packageState.heightGradePreset ?? 'leveling-grade-2']
+  const planeSol = packageState.planeSolution ?? null
+  const heightSol = packageState.heightSolution ?? null
+
+  const coordHeader = [
+    '序号',
+    '点号',
+    '点位类别',
+    'X_北坐标(m)',
+    'Y_东坐标(m)',
+    'dX改正(mm)',
+    'dY改正(mm)',
+    'Mx(mm)',
+    'My(mm)',
+    'Mp点位中误差(mm)',
+    '误差椭圆长半轴E(mm)',
+    '误差椭圆短半轴F(mm)',
+    '长轴方位角(°)'
+  ]
+  const cpiiiCoordRows: string[][] = [coordHeader]
+  const stationCoordRows: string[][] = [coordHeader]
+
+  if (planeSol && planeSol.points.length > 0) {
+    planeSol.points.forEach((pt, idx) => {
+      const roleLabel = pt.isFixed
+        ? planeSol.datumMode === 'minimum-constraint'
+          ? '最小约束起算点'
+          : '已知控制点'
+        : pt.role === 'station'
+          ? '测站点'
+          : '待定控制点'
+      const row = [
+        String(idx + 1),
+        pt.id,
+        roleLabel,
+        pt.x.toFixed(5),
+        pt.y.toFixed(5),
+        pt.dxMm.toFixed(2),
+        pt.dyMm.toFixed(2),
+        pt.mxMm.toFixed(2),
+        pt.myMm.toFixed(2),
+        pt.mpMm.toFixed(2),
+        pt.ellipseMajorMm.toFixed(2),
+        pt.ellipseMinorMm.toFixed(2),
+        pt.isFixed ? '—' : pt.ellipseAzimuthDeg.toFixed(1)
+      ]
+      if (pt.role === 'station' && !pt.isFixed && packageState.stationChecks.some((s) => s.stationId === pt.id)) {
+        stationCoordRows.push(row)
+      } else {
+        cpiiiCoordRows.push(row)
+      }
+    })
+  } else if (legacyResult && legacyNetwork) {
+    // Fallback to legacy AdjustmentResultV1 if planeSolution was not populated
+    const stationSet = new Set(packageState.stationChecks.map((s) => s.stationId))
+    const knownSet = new Set(legacyNetwork.knownPoints.map((k) => k.id))
+    legacyResult.points.forEach((pt, idx) => {
+      const isKnown = knownSet.has(pt.id)
+      const isStation = stationSet.has(pt.id)
+      const cxy = pt.xyErrorEllipse?.covarianceXY
+      const mxMm = cxy ? Math.sqrt(Math.max(0, cxy[0])) * 1_000 : 0
+      const myMm = cxy ? Math.sqrt(Math.max(0, cxy[3])) * 1_000 : 0
+      const mpMm = pt.standardError !== undefined ? pt.standardError * 1_000 : 0
+      const orientDeg =
+        pt.xyErrorEllipse && pt.xyErrorEllipse.orientationRad !== null
+          ? pt.xyErrorEllipse.orientationRad * RAD_TO_DEG
+          : null
+      const row = [
+        String(idx + 1),
+        pt.id,
+        isKnown ? '已知控制点' : isStation ? '自由测站点' : '待定控制点',
+        pt.x !== undefined ? pt.x.toFixed(5) : '—',
+        pt.y !== undefined ? pt.y.toFixed(5) : '—',
+        pt.correctionX !== undefined ? (pt.correctionX * 1_000).toFixed(2) : '0.00',
+        pt.correctionY !== undefined ? (pt.correctionY * 1_000).toFixed(2) : '0.00',
+        isKnown ? '0.00' : mxMm.toFixed(2),
+        isKnown ? '0.00' : myMm.toFixed(2),
+        isKnown ? '0.00' : mpMm.toFixed(2),
+        isKnown ? '0.00' : ((pt.xyErrorEllipse?.semiMajor ?? 0) * 1_000).toFixed(2),
+        isKnown ? '0.00' : ((pt.xyErrorEllipse?.semiMinor ?? 0) * 1_000).toFixed(2),
+        isKnown || orientDeg === null ? '—' : orientDeg.toFixed(1)
+      ]
+      if (isStation) stationCoordRows.push(row)
+      else cpiiiCoordRows.push(row)
+    })
+  }
+
+  const relativeEdgeRows: string[][] = [
+    [
+      '序号',
+      '起点',
+      '终点',
+      '平差边长S(m)',
+      '坐标方位角',
+      '相邻点相对中误差M_dP(mm)',
+      '边长中误差m_S(mm)',
+      '边长相对中误差(1:T)',
+      '方位角中误差m_α(″)',
+      '相对椭圆长轴(mm)',
+      '相对椭圆短轴(mm)'
+    ],
+    ...(planeSol?.relativeEdges ?? []).map((e, idx) => [
+      String(idx + 1),
+      e.from,
+      e.to,
+      e.distanceM.toFixed(5),
+      e.azimuthDms,
+      e.mdpMm.toFixed(2),
+      e.msMm.toFixed(2),
+      `1:${e.relativePrecisionDenom}`,
+      e.mAlphaArcSec.toFixed(2),
+      e.relEllipseMajorMm.toFixed(2),
+      e.relEllipseMinorMm.toFixed(2)
+    ])
+  ]
+
+  const heightCoordRows: string[][] = [
+    ['序号', '点号', '点位属性', '概算高程H⁰(m)', '平差高程H(m)', '高程改正数dH(mm)', '高程中误差M_H(mm)'],
+    ...(heightSol?.points ?? []).map((pt, idx) => [
+      String(idx + 1),
+      pt.id,
+      pt.isFixed ? '已知水准点' : '待定高程点',
+      pt.approxH.toFixed(5),
+      pt.height.toFixed(5),
+      pt.dhMm.toFixed(2),
+      pt.mhMm.toFixed(2)
+    ])
+  ]
+
+  const closureRows: string[][] = [
+    ['序号', '所属网络', '路线/环名称', '路线长(m或km)', '测站/角数', '实测闭合差', '规范限差', '检核结论']
+  ]
+  let closureIdx = 1
+  for (const pc of planeSol?.closures ?? []) {
+    const valStr =
+      pc.fsMm !== undefined
+        ? `fβ=${pc.angularClosureArcSec?.toFixed(1) ?? '—'}″, fs=${pc.fsMm.toFixed(1)}mm (1:${pc.relativeClosureDenom ?? '—'})`
+        : `${pc.angularClosureArcSec?.toFixed(1) ?? '—'}″`
+    const limStr =
+      pc.relativeLimitDenom !== undefined
+        ? `±${pc.angularLimitArcSec?.toFixed(1) ?? '—'}″, 1:${pc.relativeLimitDenom}`
+        : `±${pc.angularLimitArcSec?.toFixed(1) ?? '—'}″`
+    closureRows.push([
+      String(closureIdx++),
+      '平面控制网',
+      pc.label,
+      `${pc.totalLengthM.toFixed(2)} m`,
+      String(pc.angleCount),
+      valStr,
+      limStr,
+      pc.passed ? '合格' : '超限'
+    ])
+  }
+  for (const hc of heightSol?.closures ?? []) {
+    closureRows.push([
+      String(closureIdx++),
+      '高程水准网',
+      hc.label,
+      `${hc.lengthKm.toFixed(3)} km`,
+      String(hc.stationCount),
+      `${hc.closureMm.toFixed(2)} mm`,
+      `±${hc.limitMm.toFixed(2)} mm`,
+      hc.passed ? '合格' : '超限'
+    ])
+  }
+
+  const residualRows: string[][] = [
+    [
+      '序号',
+      '网络域',
+      '测站/起点',
+      '目标/终点',
+      '观测类型',
+      '归算观测值',
+      '平差残差v',
+      '单位',
+      '多余观测分量r_i',
+      'Baarda统计量|w_i|',
+      '最小可发现粗差MDB',
+      '抗差权因子',
+      '检核状态'
+    ]
+  ]
+  let resSeq = 1
+  for (const o of planeSol?.observations ?? []) {
+    const obsDisp = o.unit === 'mm' ? `${o.observedValue.toFixed(5)} m` : radToDmsDisplay(o.observedValue, 2)
+    residualRows.push([
+      String(resSeq++),
+      '平面网',
+      o.station,
+      o.target,
+      o.type === 'direction' ? '水平方向' : o.type === 'distance' ? '水平距离' : o.type === 'angle' ? '水平角' : '坐标方位角',
+      obsDisp,
+      o.residual.toFixed(2),
+      o.unit === 'mm' ? 'mm' : '″',
+      o.redundancy.toFixed(3),
+      o.baardaW.toFixed(2),
+      o.mdb.toFixed(2),
+      o.iggWeightFactor.toFixed(3),
+      o.outlier ? '超限疑似粗差(|w|>3.29)' : '正常'
+    ])
+  }
+  for (const ho of heightSol?.observations ?? []) {
+    residualRows.push([
+      String(resSeq++),
+      '高程网',
+      ho.from,
+      ho.to,
+      '测段高差Δh',
+      `${ho.observedDhM.toFixed(5)} m`,
+      ho.residualMm.toFixed(2),
+      'mm',
+      ho.redundancy.toFixed(3),
+      ho.baardaW.toFixed(2),
+      ho.mdbMm.toFixed(2),
+      ho.iggWeightFactor.toFixed(3),
+      ho.outlier ? '超限疑似粗差(|w|>3.29)' : '正常'
+    ])
+  }
+  if (residualRows.length === 1 && legacyResult && legacyNetwork) {
+    const obsById = new Map(legacyNetwork.observations.map((o) => [o.id, o]))
+    legacyResult.observations.forEach((obsRes) => {
+      const rawObs = obsById.get(obsRes.observationId)
+      const isAngular = obsRes.unit === 'rad' || rawObs?.type === 'direction' || rawObs?.type === 'angle'
+      residualRows.push([
+        String(resSeq++),
+        '平面网',
+        rawObs?.station ?? rawObs?.from ?? '—',
+        rawObs?.target ?? rawObs?.to ?? '—',
+        isAngular ? '水平方向' : '水平距离',
+        rawObs ? (isAngular ? radiansToDisplayDms(rawObs.value, 2) : `${rawObs.value.toFixed(5)} m`) : '—',
+        isAngular ? (obsRes.residual * RAD_TO_ARCSEC).toFixed(2) : (obsRes.residual * 1_000).toFixed(2),
+        isAngular ? '″' : 'mm',
+        '—',
+        (obsRes.standardizedResidual ?? 0).toFixed(2),
+        '—',
+        '1.000',
+        obsRes.outlier ? '超限待复核' : '正常'
+      ])
+    })
+  }
+
+  const mdLines: string[] = [
+    `# ${projectName} — 工程测量控制网严密平差计算报告`,
+    '',
+    '> **合规声明**：本计算书由 RailWise Survey 确定性最小二乘大地测量平差内核生成（包含 AI 辅助诊断参考草稿，须经专业测量工程师复核签认，不替代注册测绘师签章）。',
+    '',
+    '## 一、工程与起算基准概况',
+    '',
+    `- **工程项目名称**：${projectName}`,
+    `- **识别数据格式**：${(packageState.detectedFormats ?? []).join('、') || '测量控制网观测数据'}`,
+    `- **平面坐标系统**：${packageState.coordinateSystem}`,
+    `- **高程基准系统**：${packageState.verticalDatum}`
+  ]
+
+  if (planeSol) {
+    const datumZh =
+      planeSol.datumMode === 'fixed'
+        ? '固定已知点严密约束平差'
+        : planeSol.datumMode === 'free'
+          ? '重心基准秩亏自由网内符合平差'
+          : '最小约束（一点一方向·无尺度扭曲）平差'
+    mdLines.push(
+      `- **平面执行规范**：${planeGrade.labelZh}（${planeGrade.standardCode}）`,
+      `- **平面基准与定权**：${datumZh}${planeSol.hvceEnabled ? ' · Helmert 二类方差分量自动定权 (HVCE)' : ''}${planeSol.robustIgg3Enabled ? ' · IGG III 抗差估计' : ''}`,
+      '',
+      '## 二、平面控制网严密平差精度评定',
+      '',
+      '| 评定指标 | 计算值 | 规范限差 / 检核说明 |',
+      '| --- | --- | --- |',
+      `| 观测总数 $n$ / 未知数 $u$ / 自由度 $f$ | ${planeSol.observationCount} / ${planeSol.unknownParameterCount} / **${planeSol.degreesOfFreedom}** | 含 ${planeSol.stationOrientationCount} 个测站定向角参数 |`,
+      `| 验后单位权中误差 $\\hat{\\sigma}_0$ | **±${planeSol.sigma0.toFixed(4)}** | 定权采用：方向 ±${planeSol.directionSigmaArcSecUsed.toFixed(2)}″，测距 ±(${planeSol.distanceFixedMmUsed.toFixed(2)}mm + ${planeSol.distancePpmUsed.toFixed(2)}ppm) |`,
+      planeSol.weakestPoint
+        ? `| 最弱点点位中误差 $M_{P,\\max}$ | **±${planeSol.weakestPoint.mpMm.toFixed(2)} mm**（${planeSol.weakestPoint.id}） | 限差 ≤ ${planeSol.weakestPoint.limitMm.toFixed(1)} mm（${planeSol.weakestPoint.passed ? '合格' : '超限待复核'}） |`
+        : '',
+      planeSol.weakestAdjacentPair
+        ? `| 相邻点最大相对点位中误差 $M_{\\Delta P}$ | **±${planeSol.weakestAdjacentPair.mdpMm.toFixed(2)} mm**（${planeSol.weakestAdjacentPair.from}—${planeSol.weakestAdjacentPair.to}） | 限差 ≤ ${planeSol.weakestAdjacentPair.limitMm.toFixed(1)} mm（${planeSol.weakestAdjacentPair.passed ? '合格' : '超限待复核'}） |`
+        : '',
+      planeSol.weakestRelativeEdge
+        ? `| 最弱边相对中误差 $m_S / S$ | **1 : ${planeSol.weakestRelativeEdge.denom}**（${planeSol.weakestRelativeEdge.from}—${planeSol.weakestRelativeEdge.to}） | 限差 ≥ 1 : ${planeSol.weakestRelativeEdge.limitDenom}（${planeSol.weakestRelativeEdge.passed ? '合格' : '超限待复核'}） |`
+        : '',
+      planeSol.freeComparison
+        ? `| 自由网与约束网兼容性检核 | $\\sigma_{0,\\text{约束}} / \\sigma_{0,\\text{自由}} = ${planeSol.freeComparison.sigma0RatioFixedToFree.toFixed(2)}$ | 自由网 $\\sigma_0 = ${planeSol.freeComparison.freeSigma0.toFixed(3)}$（${planeSol.freeComparison.datumCompatible ? '外部起算点兼容良好' : '外部起算点存在显著尺度/方位扭曲'}） |`
+        : '',
+      `| Baarda 数据探测（$\\alpha=0.1\\%$） | 检出 **${planeSol.outlierCount}** 条 $|w_i| > 3.29$ | ${planeSol.outlierCount === 0 ? '未检出显著粗差观测' : '请结合智能诊断表核查可疑观测'} |`
+    )
+
+    if (planeSol.hvceHistory.length > 0) {
+      mdLines.push(
+        '',
+        '### Helmert 边角方差分量估计 (HVCE) 迭代收敛表',
+        '',
+        '| 迭代步 | 方向类单位权方差 $\\hat{\\sigma}_{0,\\text{dir}}^2$ | 边长类单位权方差 $\\hat{\\sigma}_{0,\\text{dist}}^2$ | 边角方差比 | 测距权缩放系数 |',
+        '| --- | --- | --- | --- | --- |',
+        ...planeSol.hvceHistory.map(
+          (h) =>
+            `| 第 ${h.iteration} 次 | ${h.directionUnitVariance.toFixed(4)} | ${h.distanceUnitVariance.toFixed(4)} | ${h.distanceToDirectionRatio.toFixed(4)} | ${h.appliedDistanceSigmaScale.toFixed(4)} |`
+        )
+      )
+    }
+
+    mdLines.push(
+      '',
+      '### 平面控制点坐标及误差椭圆成果表',
+      '',
+      '| 序号 | 点号 | 类别 | X 北坐标 (m) | Y 东坐标 (m) | Mx (mm) | My (mm) | Mp (mm) | 长半轴 E (mm) | 短半轴 F (mm) | 方位角 (°) |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      ...[...cpiiiCoordRows.slice(1), ...stationCoordRows.slice(1)].map(
+        (r) => `| ${r[0]} | ${r[1]} | ${r[2]} | ${r[3]} | ${r[4]} | ${r[7]} | ${r[8]} | ${r[9]} | ${r[10]} | ${r[11]} | ${r[12]} |`
+      )
+    )
+
+    if (relativeEdgeRows.length > 1) {
+      mdLines.push(
+        '',
+        '### 相邻点间边长、方位角与相对精度成果表',
+        '',
+        '| 起点 | 终点 | 平差边长 S (m) | 坐标方位角 | 相对中误差 $M_{\\Delta P}$ (mm) | 边长中误差 $m_S$ (mm) | 相对精度 $1:T$ | $m_\\alpha$ (″) |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |',
+        ...relativeEdgeRows.slice(1, 61).map(
+          (r) => `| ${r[1]} | ${r[2]} | ${r[3]} | ${r[4]} | ${r[5]} | ${r[6]} | ${r[7]} | ${r[8]} |`
+        )
+      )
+    }
+  }
+
+  if (heightSol) {
+    mdLines.push(
+      '',
+      '## 三、高程/水准控制网严密平差精度评定',
+      '',
+      `- **高程执行规范**：${heightGrade.labelZh}（${heightGrade.standardCode}）`,
+      `- **定权模型**：${heightSol.weightingMode === 'route-length-km' ? '按测段路线长度定权 $P_i = 1 / L_{\\text{km},i}$' : heightSol.weightingMode === 'station-count' ? '按测站数定权 $P_i = 1 / n_i$' : '按先验中误差定权'}`,
+      '',
+      '| 评定指标 | 计算值 | 规范限差 / 检核说明 |',
+      '| --- | --- | --- |',
+      `| 测段数 $n$ / 待定点数 $u$ / 自由度 $f$ | ${heightSol.observationCount} / ${heightSol.unknownPointCount} / **${heightSol.degreesOfFreedom}** | 路线总长 ${heightSol.totalRouteLengthKm.toFixed(3)} km · 共 ${heightSol.totalStationCount} 站 |`,
+      `| 验后每公里高差全中误差 $\\mu$ | **±${heightSol.unitWeightMuMm.toFixed(3)} ${heightSol.unitWeightLabel}** | 规范限差 ≤ ${heightGrade.maxFullPerKmMm.toFixed(1)} mm/√km |`,
+      heightSol.accidentalPerKmMm !== null
+        ? `| 往返测每公里偶然中误差 $M_\\Delta$ | **±${heightSol.accidentalPerKmMm.toFixed(3)} mm/√km** | 规范限差 ≤ ${heightGrade.maxAccidentalPerKmMm.toFixed(2)} mm/√km |`
+        : '',
+      heightSol.weakestPoint
+        ? `| 最弱点高程中误差 $M_{H,\\max}$ | **±${heightSol.weakestPoint.mhMm.toFixed(2)} mm**（${heightSol.weakestPoint.id}） | 限差 ≤ ${heightSol.weakestPoint.limitMm.toFixed(1)} mm（${heightSol.weakestPoint.passed ? '合格' : '超限待复核'}） |`
+        : '',
+      '',
+      '### 高程控制点平差成果表',
+      '',
+      '| 序号 | 点号 | 属性 | 概算高程 H⁰ (m) | 平差高程 H (m) | 改正数 dH (mm) | 高程中误差 M_H (mm) |',
+      '| --- | --- | --- | --- | --- | --- | --- |',
+      ...heightCoordRows.slice(1).map((r) => `| ${r[0]} | ${r[1]} | ${r[2]} | ${r[3]} | ${r[4]} | ${r[5]} | ${r[6]} |`)
+    )
+  }
+
+  if (closureRows.length > 1) {
+    mdLines.push(
+      '',
+      '## 四、平差前闭合差与附合路线检核摘要',
+      '',
+      '| 网络 | 路线 / 闭合环 | 长度 | 站/角数 | 实测闭合差 | 规范限差 | 结论 |',
+      '| --- | --- | --- | --- | --- | --- | --- |',
+      ...closureRows.slice(1).map((r) => `| ${r[1]} | ${r[2]} | ${r[3]} | ${r[4]} | ${r[5]} | ${r[6]} | ${r[7]} |`)
+    )
+  }
+
+  if (packageState.smartDiagnostics) {
+    const diag = packageState.smartDiagnostics
+    mdLines.push(
+      '',
+      '## 五、AI 测量总工智能诊断结论（确定性数值仿真辅助审阅草稿）',
+      '',
+      `> ${diag.chiefEngineerSummaryZh}`
+    )
+    if (diag.outlierSimulations.length > 0) {
+      mdLines.push(
+        '',
+        '### 粗差逐一剥离仿真（Leave-One-Out）',
+        '',
+        ...diag.outlierSimulations.map(
+          (o) => `- **${o.actionSummaryZh}** — *疑似外业成因*：${o.suspectedFieldCauseZh}`
+        )
+      )
+    }
+    if (diag.datumStability.length > 0) {
+      mdLines.push(
+        '',
+        '### 起算基准点稳定性松弛检核（GB 50911）',
+        '',
+        ...diag.datumStability.map((d) => `- **${d.pointId}**（${d.statusLabelZh}）：${d.adviceZh}`)
+      )
+    }
+  }
+
+  const filteredMd = mdLines.filter((line) => line !== undefined)
+  const markdown = `${filteredMd.join('\n')}\n`
+  const plainText = filteredMd.map((line) => line.replace(/[*`#>]/g, '')).join('\n')
+  return {
+    markdown,
+    plainText,
+    cpiiiCoordRows,
+    stationCoordRows,
+    relativeEdgeRows,
+    heightCoordRows,
+    closureRows,
+    residualRows
+  }
+}
+
+/** Legacy-compatible wrapper kept for existing callers. */
 export function formatAdjustmentReportMarkdown(options: Readonly<{
   projectName: string
   packageState: SurveyControlPackageState
@@ -209,197 +684,34 @@ export function formatAdjustmentReportMarkdown(options: Readonly<{
   stationCoordRows: string[][]
   residualRows: string[][]
 } {
-  const { projectName, packageState, network, run, result } = options
-  const spec = CPIII_TOLERANCE_PRESETS[packageState.tolerancePreset]
-  const stationSet = new Set(packageState.stationChecks.map((s) => s.stationId))
-  const knownSet = new Set(network.knownPoints.map((k) => k.id))
-  const obsById = new Map(network.observations.map((o) => [o.id, o]))
-
-  const pointCoordRows: string[][] = [
-    [
-      '序号',
-      '点号',
-      '点位类别',
-      'X_北坐标(m)',
-      'Y_东坐标(m)',
-      'dX改正(mm)',
-      'dY改正(mm)',
-      'Mx(mm)',
-      'My(mm)',
-      'Mp点位中误差(mm)',
-      '误差椭圆长半轴E(mm)',
-      '误差椭圆短半轴F(mm)',
-      '长轴方位角(°)'
-    ]
-  ]
-  const cpiiiCoordRows: string[][] = [pointCoordRows[0]!]
-  const stationCoordRows: string[][] = [pointCoordRows[0]!]
-
-  let weakestPointId = '—'
-  let maxPointMpMm = 0
-
-  result.points.forEach((pt, idx) => {
-    const isKnown = knownSet.has(pt.id)
-    const isStation = stationSet.has(pt.id)
-    const roleLabel = isKnown
-      ? packageState.datumMode === 'assumed-minimal'
-        ? '假定起算点'
-        : '已知控制点'
-      : isStation
-        ? '自由测站点'
-        : 'CPIII待定点'
-    const cxy = pt.xyErrorEllipse?.covarianceXY
-    const mxMm = cxy ? Math.sqrt(Math.max(0, cxy[0])) * 1_000 : (pt.standardError !== undefined ? (pt.standardError * 1_000) / Math.SQRT2 : 0)
-    const myMm = cxy ? Math.sqrt(Math.max(0, cxy[3])) * 1_000 : (pt.standardError !== undefined ? (pt.standardError * 1_000) / Math.SQRT2 : 0)
-    const mpMm = pt.standardError !== undefined ? pt.standardError * 1_000 : 0
-    if (!isKnown && !isStation && mpMm >= maxPointMpMm) {
-      maxPointMpMm = mpMm
-      weakestPointId = pt.id
-    }
-    const semiMajorMm = pt.xyErrorEllipse ? pt.xyErrorEllipse.semiMajor * 1_000 : 0
-    const semiMinorMm = pt.xyErrorEllipse ? pt.xyErrorEllipse.semiMinor * 1_000 : 0
-    const orientDeg =
-      pt.xyErrorEllipse && pt.xyErrorEllipse.orientationRad !== null
-        ? pt.xyErrorEllipse.orientationRad * RAD_TO_DEG
-        : null
-
-    const row = [
-      String(idx + 1),
-      pt.id,
-      roleLabel,
-      pt.x !== undefined ? pt.x.toFixed(5) : '—',
-      pt.y !== undefined ? pt.y.toFixed(5) : '—',
-      pt.correctionX !== undefined ? (pt.correctionX * 1_000).toFixed(2) : '0.00',
-      pt.correctionY !== undefined ? (pt.correctionY * 1_000).toFixed(2) : '0.00',
-      isKnown ? '0.00' : mxMm.toFixed(2),
-      isKnown ? '0.00' : myMm.toFixed(2),
-      isKnown ? '0.00' : mpMm.toFixed(2),
-      isKnown ? '0.00' : semiMajorMm.toFixed(2),
-      isKnown ? '0.00' : semiMinorMm.toFixed(2),
-      isKnown || orientDeg === null ? '—' : orientDeg.toFixed(1)
-    ]
-    pointCoordRows.push(row)
-    if (isStation) stationCoordRows.push(row)
-    else cpiiiCoordRows.push(row)
+  const out = formatDualNetworkReport({
+    projectName: options.projectName,
+    packageState: options.packageState,
+    legacyNetwork: options.network,
+    legacyRun: options.run,
+    legacyResult: options.result
   })
-
-  if (weakestPointId === '—') {
-    maxPointMpMm = result.precision.maxPointStdDev * 1_000
+  return {
+    markdown: out.markdown,
+    plainText: out.plainText,
+    cpiiiCoordRows: out.cpiiiCoordRows,
+    stationCoordRows: out.stationCoordRows,
+    residualRows: out.residualRows
   }
-
-  const residualRows: string[][] = [
-    [
-      '序号',
-      '观测编号',
-      '测站',
-      '目标点',
-      '观测类型',
-      '归算观测值',
-      '平差残差',
-      '残差单位',
-      '标准化残差(|v|/σ)',
-      '粗差检核'
-    ]
-  ]
-  let maxStdResidual = 0
-  let outlierCount = 0
-  result.observations.forEach((obsRes, idx) => {
-    const rawObs = obsById.get(obsRes.observationId)
-    const isAngular = obsRes.unit === 'rad' || rawObs?.type === 'direction' || rawObs?.type === 'angle'
-    const station = rawObs?.station ?? rawObs?.from ?? '—'
-    const target = rawObs?.target ?? rawObs?.to ?? '—'
-    const obsTypeLabel = isAngular ? '水平方向' : '水平距离'
-    const obsDisplay = rawObs
-      ? isAngular
-        ? radiansToDisplayDms(rawObs.value, 2)
-        : `${rawObs.value.toFixed(5)} m`
-      : '—'
-    const residualDisplay = isAngular
-      ? (obsRes.residual * RAD_TO_ARCSEC).toFixed(2)
-      : (obsRes.residual * 1_000).toFixed(2)
-    const residualUnit = isAngular ? '″' : 'mm'
-    const stdRes = obsRes.standardizedResidual ?? 0
-    if (stdRes > maxStdResidual) maxStdResidual = stdRes
-    if (obsRes.outlier) outlierCount += 1
-
-    residualRows.push([
-      String(idx + 1),
-      obsRes.observationId,
-      station,
-      target,
-      obsTypeLabel,
-      obsDisplay,
-      residualDisplay,
-      residualUnit,
-      stdRes.toFixed(2),
-      obsRes.outlier ? '超3σ待复核' : '正常'
-    ])
-  })
-
-  const datumSummary =
-    packageState.datumMode === 'assumed-minimal'
-      ? `工程独立假定基准（最小约束内符合精度检核，起算点：${network.knownPoints.map((k) => k.id).join('、')}）`
-      : `${packageState.coordinateSystem} / ${packageState.verticalDatum}（固定起算控制点 ${network.knownPoints.length} 个：${network.knownPoints.map((k) => k.id).join('、')}）`
-
-  const mdLines: string[] = [
-    `# ${projectName} — 轨道控制网 CPIII 严密平差计算报告`,
-    '',
-    '> **声明**：本计算书由 RailWise Survey 确定性最小二乘平差引擎自动生成（待专业测量工程师复核签认，不替代注册测绘师签章）。',
-    '',
-    '## 一、工程与平差概况',
-    '',
-    `- **工程项目名称**：${projectName}`,
-    `- **执行规范标准**：${spec.labelZh}（${spec.standardRef}）`,
-    `- **坐标与高程基准**：${datumSummary}`,
-    `- **外业测站规模**：共 ${packageState.stationChecks.length} 个自由设站测站（外业限差合格 ${packageState.stationChecks.filter((s) => s.passed).length}/${packageState.stationChecks.length} 站）`,
-    `- **网形参数统计**：已知点 ${network.knownPoints.length} 个 · 待定点（含自由测站）${network.unknownPoints.length} 个 · 归算方向与边长观测 ${result.observationCount} 个`,
-    `- **平差模型与版本**：加权最小二乘严密间接平差（含测站定向角未知数 · 算法版本 \`${result.algorithmVersion}\` · 运行编号 \`${run.id}\`）`,
-    '',
-    '## 二、整网平差精度评定摘要',
-    '',
-    '| 评定指标 | 计算结果 | 判定说明 |',
-    '| --- | --- | --- |',
-    `| 观测总数 $n$ / 未知参数数 $u$ | ${result.observationCount} / ${result.unknownCount} | 多余观测（自由度 $r$）= **${result.degreesOfFreedom}** |`,
-    `| 验后单位权中误差 $\\hat{\\sigma}_0$ | **${result.unitWeightStdDev.toFixed(4)}** | 先验方向中误差 ${spec.priorDirectionSigmaArcSec}″/测回，测距固定误差 ${spec.priorDistanceConstantMm} mm + ${spec.priorDistancePpm} ppm |`,
-    `| 最弱 CPIII 待定点点位中误差 $M_{p,\\max}$ | **${maxPointMpMm.toFixed(2)} mm**（点号：${weakestPointId}） | ${maxPointMpMm <= 2.0 ? '满足精密轨道控制网点位精度要求' : '请结合工程等级复核起算约束网形'} |`,
-    `| 最大标准化残差 $\\max |v_i|/\\sigma_i$ | **${maxStdResidual.toFixed(2)} σ** | ${outlierCount === 0 ? '未发现超过 3σ 的可疑粗差观测' : `检出 ${outlierCount} 条超 3σ 可疑观测，请复核`} |`,
-    '',
-    '## 三、控制点平差坐标及精度评定成果表（CPIII 点与已知点）',
-    '',
-    '| 序号 | 点号 | 类别 | X 北坐标 (m) | Y 东坐标 (m) | Mx (mm) | My (mm) | Mp (mm) | 椭圆长轴 E (mm) | 椭圆短轴 F (mm) | 方位角 (°) |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...cpiiiCoordRows.slice(1).map((r) => `| ${r[0]} | ${r[1]} | ${r[2]} | ${r[3]} | ${r[4]} | ${r[7]} | ${r[8]} | ${r[9]} | ${r[10]} | ${r[11]} | ${r[12]} |`),
-    '',
-    '## 四、自由设站测站平差坐标及定向角成果表',
-    '',
-    '| 测站号 | X 北坐标 (m) | Y 东坐标 (m) | Mx (mm) | My (mm) | Mp (mm) | 测站定向角平差值 |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
-    ...stationCoordRows.slice(1).map((r) => {
-      const orientRad = result.parameters[`orientation:${r[1]}`]
-      const orientStr = typeof orientRad === 'number' ? radiansToDisplayDms(orientRad, 2) : '—'
-      return `| ${r[1]} | ${r[3]} | ${r[4]} | ${r[7]} | ${r[8]} | ${r[9]} | ${orientStr} |`
-    }),
-    '',
-    '---',
-    `生成时间：${result.createdAt} · 求解输入指纹：\`${result.inputHash}\``
-  ]
-
-  const markdown = `${mdLines.join('\n')}\n`
-  const plainText = mdLines.map((line) => line.replace(/[*`#>]/g, '')).join('\n')
-  return { markdown, plainText, cpiiiCoordRows, stationCoordRows, residualRows }
 }
 
 /**
  * Synchronize the complete 5-folder engineering project directory inside
- * `<workspaceRoot>/<projectName>/` so all raw files, known points, station checks,
- * adjustment reports, and coordinate deliverables stay cleanly classified.
+ * `<workspaceRoot>/<projectName>/` so all raw files, known points, CAD DXFs,
+ * COSA `.in1/.in2/.ou1/.ou2`, station/closure checks, reports, and coordinate
+ * deliverables stay cleanly classified.
  */
 export async function syncControlPackageWorkspaceArchive(options: Readonly<{
   workspaceRoot: string | undefined
   projectName: string
   packageState: SurveyControlPackageState
   readRawSourceBytes: (sha256: string) => Buffer | null
-  network: SurveyNetworkV1
+  network?: SurveyNetworkV1
   adjustment?: { run: AdjustmentRunV1; result: AdjustmentResultV1 } | null
 }>): Promise<{ archiveRootRelativePath?: string; archiveFiles: SurveyArchiveFileEntry[] }> {
   const { workspaceRoot, projectName, packageState, readRawSourceBytes, network, adjustment } = options
@@ -435,7 +747,7 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     })
   }
 
-  // 01_原始观测数据
+  // ==================== 01_原始观测数据 ====================
   for (const stFile of packageState.stationFiles) {
     const raw = readRawSourceBytes(stFile.sha256)
     if (raw) {
@@ -443,73 +755,169 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     }
   }
   const rawManifestRows: string[][] = [
-    ['序号', '文件名', '测站号', '仪器型号', '观测开始时间', '测回数', '方向数', '文件字节数', 'SHA256校验值'],
-    ...packageState.stationChecks.map((st, idx) => {
-      const fMeta = packageState.stationFiles.find((f) => f.sha256 === st.sha256)
-      return [
-        String(idx + 1),
-        st.fileName,
-        st.stationId,
-        st.instrumentModel ?? '—',
-        st.startedAt ?? '—',
-        String(st.observedRounds),
-        String(st.observedDirections),
-        String(fMeta?.sizeBytes ?? 0),
-        st.sha256
-      ]
+    ['序号', '文件名', '格式/测站信息', '文件字节数', 'SHA256校验值'],
+    ...packageState.stationFiles.map((f, idx) => {
+      const st = packageState.stationChecks.find((s) => s.sha256 === f.sha256)
+      const lvl = (packageState.levelingFileChecks ?? []).find((l) => l.fileName === f.fileName)
+      const info = st
+        ? `测站 ${st.stationId} · ${st.instrumentModel ?? 'TPS'} · ${st.observedRounds}测回/${st.observedDirections}方向`
+        : lvl
+          ? `${lvl.instrumentType} · ${lvl.stationCount}站 · ${lvl.totalRouteLengthKm.toFixed(3)}km`
+          : (packageState.detectedFormats ?? []).join(' / ') || '原始观测文件'
+      return [String(idx + 1), f.fileName, info, String(f.sizeBytes), f.sha256]
     })
   ]
   writeEntry('01_原始观测数据', '原始观测文件清单.csv', csvFromRows(rawManifestRows))
 
-  // 02_已知点与网形配置
-  const activeControlPoints =
-    packageState.datumMode === 'assumed-minimal' ? packageState.assumedPoints : packageState.knownPoints
+  // ==================== 02_已知点与网形配置 ====================
+  const activePlanarKnowns =
+    packageState.planeKnownPoints && packageState.planeKnownPoints.length > 0
+      ? packageState.planeKnownPoints
+      : packageState.datumMode === 'assumed-minimal'
+        ? packageState.assumedPoints
+        : packageState.knownPoints
+  const bmMap = new Map((packageState.heightBenchmarks ?? []).map((b) => [b.id, b.height]))
+  const allKnownIds = new Set<string>([
+    ...activePlanarKnowns.map((k) => k.id),
+    ...(packageState.heightBenchmarks ?? []).map((b) => b.id)
+  ])
   const knownCsvRows: string[][] = [
-    ['点号', 'X_北坐标(m)', 'Y_东坐标(m)', '高程H(m)', '起算模式'],
-    ...activeControlPoints.map((kp) => [
-      kp.id,
-      kp.x !== undefined ? kp.x.toFixed(5) : '',
-      kp.y !== undefined ? kp.y.toFixed(5) : '',
-      kp.height !== undefined ? kp.height.toFixed(5) : '',
-      packageState.datumMode === 'assumed-minimal' ? '独立假定基准起算' : '已知控制点约束'
-    ])
+    ['点号', 'X_北坐标(m)', 'Y_东坐标(m)', '高程H(m)', '基准类型'],
+    ...[...allKnownIds].map((id) => {
+      const pk = activePlanarKnowns.find((k) => k.id === id)
+      const h = bmMap.get(id) ?? ('height' in (pk ?? {}) ? (pk as { height?: number }).height : undefined)
+      return [
+        id,
+        pk?.x !== undefined ? pk.x.toFixed(5) : '',
+        pk?.y !== undefined ? pk.y.toFixed(5) : '',
+        h !== undefined ? h.toFixed(5) : '',
+        pk && h !== undefined ? '平高双基准点' : pk ? '平面起算控制点' : '高程水准起算点'
+      ]
+    })
   ]
   writeEntry('02_已知点与网形配置', '已知控制点坐标表.csv', csvFromRows(knownCsvRows))
 
-  if (activeControlPoints.length >= 1 && packageState.stationChecks.length >= 1) {
+  const planeGradeSpec = PLANE_GRADE_STANDARDS[packageState.planeGradePreset ?? packageState.tolerancePreset ?? 'cpiii-1sec']
+  if (packageState.stationChecks.length >= 1 && activePlanarKnowns.length >= 1) {
     try {
-      const cosaIn2 = buildCpiiiCosaIn2Export(packageState.stationChecks, activeControlPoints, packageState.tolerancePreset)
+      const cosaIn2 = buildCpiiiCosaIn2Export(packageState.stationChecks, activePlanarKnowns, packageState.tolerancePreset)
       writeEntry('02_已知点与网形配置', `${folderName}_科傻平面网.in2`, Buffer.from(cosaIn2.utf8))
     } catch {
-      // Skip .in2 generation if known points are incomplete
+      // Fallback to general COSA .in2 builder below
     }
+  } else if ((packageState.planeObservations ?? []).length > 0) {
+    const in2Text = buildCosaIn2Text(packageState.planeKnownPoints ?? [], packageState.planeObservations ?? [], {
+      directionSigmaArcSec: planeGradeSpec.directionSigmaArcSec,
+      distanceFixedMm: planeGradeSpec.distanceFixedMm,
+      distancePpm: planeGradeSpec.distancePpm
+    })
+    writeEntry('02_已知点与网形配置', `${folderName}_科傻平面网.in2`, Buffer.from(in2Text, 'utf8'))
   }
 
-  // 03_外业测站检核
-  writeEntry(
-    '03_外业测站检核',
-    '测站多测回限差检核总表.csv',
-    Buffer.from(formatStationChecksCsv(packageState.stationChecks), 'utf8')
-  )
-  writeEntry(
-    '03_外业测站检核',
-    '外业测站多测回检核报告.md',
-    Buffer.from(formatStationChecksMarkdown(folderName, packageState.stationChecks, packageState.tolerancePreset), 'utf8')
+  if ((packageState.heightObservations ?? []).length > 0) {
+    const in1Text = buildCosaIn1Text(packageState.heightBenchmarks ?? [], packageState.heightObservations ?? [])
+    writeEntry('02_已知点与网形配置', `${folderName}_科傻高程网.in1`, Buffer.from(in1Text, 'utf8'))
+  }
+
+  if (packageState.planeSolution && packageState.planeSolution.points.length > 0) {
+    const dxfPlane = buildPlaneNetworkDxf(folderName, packageState.planeSolution)
+    writeEntry('02_已知点与网形配置', `${folderName}_平面控制网与误差椭圆图.dxf`, Buffer.from(dxfPlane, 'utf8'))
+  }
+  if (packageState.heightSolution && packageState.heightSolution.points.length > 0) {
+    const dxfHeight = buildHeightNetworkDxf(folderName, packageState.heightSolution)
+    writeEntry('02_已知点与网形配置', `${folderName}_高程水准网示意图.dxf`, Buffer.from(dxfHeight, 'utf8'))
+  }
+
+  // ==================== 03_外业测站检核 ====================
+  if (packageState.stationChecks.length > 0) {
+    writeEntry(
+      '03_外业测站检核',
+      '测站多测回限差检核总表.csv',
+      Buffer.from(formatStationChecksCsv(packageState.stationChecks), 'utf8')
+    )
+    writeEntry(
+      '03_外业测站检核',
+      '外业测站多测回检核报告.md',
+      Buffer.from(formatStationChecksMarkdown(folderName, packageState.stationChecks, packageState.tolerancePreset), 'utf8')
+    )
+  }
+
+  if ((packageState.levelingFileChecks ?? []).length > 0) {
+    const lvlRows: string[][] = [
+      [
+        '文件名',
+        '仪器类型',
+        '站序',
+        '后视点',
+        '前视点',
+        '观测模式',
+        '后视距(m)',
+        '前视距(m)',
+        '前后视距差(m)',
+        '累计视距差(m)',
+        '高差较差(mm)',
+        '单站均值高差(m)',
+        '结论'
+      ]
+    ]
+    for (const fileQc of packageState.levelingFileChecks ?? []) {
+      for (const st of fileQc.stations) {
+        lvlRows.push([
+          fileQc.fileName,
+          fileQc.instrumentType,
+          String(st.stationIndex),
+          st.backsightId,
+          st.foresightId,
+          st.mode,
+          st.backsightDistM.toFixed(2),
+          st.foresightDistM.toFixed(2),
+          st.sightImbalanceM.toFixed(2),
+          st.cumulativeImbalanceM.toFixed(2),
+          st.heightDiffDiscrepancyMm !== undefined ? st.heightDiffDiscrepancyMm.toFixed(2) : '—',
+          st.meanDeltaHeightM.toFixed(5),
+          st.passed ? '合格' : `超限(${st.exceededChecks.join(';')})`
+        ])
+      }
+    }
+    writeEntry('03_外业测站检核', '数字水准测站限差检核表.csv', csvFromRows(lvlRows))
+  }
+
+  const hasSolvedPlane = Boolean(packageState.planeSolution && packageState.planeSolution.points.length > 0)
+  const hasSolvedHeight = Boolean(packageState.heightSolution && packageState.heightSolution.points.length > 0)
+  const hasLegacySolved = Boolean(
+    adjustment &&
+      adjustment.result.points.length > 0 &&
+      (adjustment.run.status === 'completed' || adjustment.run.status === 'needs_attention')
   )
 
-  // 04_严密平差报告 & 05_控制点成果表 (when adjustment has solved coordinates, whether clean or with >3sigma review warnings)
-  if (
-    adjustment &&
-    adjustment.result.points.length > 0 &&
-    (adjustment.run.status === 'completed' || adjustment.run.status === 'needs_attention')
-  ) {
-    const formatted = formatAdjustmentReportMarkdown({
+  if (hasSolvedPlane || hasSolvedHeight || hasLegacySolved) {
+    const formatted = formatDualNetworkReport({
       projectName: folderName,
       packageState,
-      network,
-      run: adjustment.run,
-      result: adjustment.result
+      legacyNetwork: network,
+      legacyRun: adjustment?.run,
+      legacyResult: adjustment?.result
     })
+
+    if (formatted.closureRows.length > 1) {
+      writeEntry('03_外业测站检核', '闭合差与附合路线检核表.csv', csvFromRows(formatted.closureRows))
+    }
+
+    // ==================== 04_严密平差报告 ====================
+    if (packageState.planeSolution && packageState.planeSolution.points.length > 0) {
+      writeEntry(
+        '04_严密平差报告',
+        `${folderName}_平面平差结果.ou2`,
+        Buffer.from(buildCosaOu2Text(folderName, packageState.planeSolution), 'utf8')
+      )
+    }
+    if (packageState.heightSolution && packageState.heightSolution.points.length > 0) {
+      writeEntry(
+        '04_严密平差报告',
+        `${folderName}_高程平差结果.ou1`,
+        Buffer.from(buildCosaOu1Text(folderName, packageState.heightSolution), 'utf8')
+      )
+    }
 
     writeEntry('04_严密平差报告', '控制网严密平差计算书.md', Buffer.from(formatted.markdown, 'utf8'))
     writeEntry('04_严密平差报告', '观测值平差残差明细表.csv', csvFromRows(formatted.residualRows))
@@ -518,47 +926,49 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
       const pdfBytes = await makeReportPdf(formatted.plainText)
       writeEntry('04_严密平差报告', '控制网严密平差报告.pdf', pdfBytes)
     } catch {
-      // Keep markdown/docx intact if PDF font check fails in isolated test env
+      // Keep markdown/docx intact if PDF font check fails in headless test env
     }
 
-    writeEntry('05_控制点成果表', 'CPIII控制网平差坐标成果表.csv', csvFromRows(formatted.cpiiiCoordRows))
-    writeEntry('05_控制点成果表', '自由测站平差坐标成果表.csv', csvFromRows(formatted.stationCoordRows))
+    // ==================== 05_控制点成果表 ====================
+    if (formatted.cpiiiCoordRows.length > 1) {
+      writeEntry('05_控制点成果表', 'CPIII控制网平差坐标成果表.csv', csvFromRows(formatted.cpiiiCoordRows))
+    }
+    if (formatted.stationCoordRows.length > 1) {
+      writeEntry('05_控制点成果表', '自由测站平差坐标成果表.csv', csvFromRows(formatted.stationCoordRows))
+    }
+    if (formatted.relativeEdgeRows.length > 1) {
+      writeEntry('05_控制点成果表', '相邻点边长与相对精度成果表.csv', csvFromRows(formatted.relativeEdgeRows))
+    }
+    if (formatted.heightCoordRows.length > 1) {
+      writeEntry('05_控制点成果表', '高程水准点平差成果表.csv', csvFromRows(formatted.heightCoordRows))
+    }
 
-    const stationSummaryRows: string[][] = [
-      [
-        '测站号',
-        '原始文件',
-        '仪器型号',
-        '测回数',
-        '方向数',
-        '半测回归零差(″)',
-        '同测回2C互差(″)',
-        '指标差互差(″)',
-        '测回方向较差(″)',
-        '测回平距较差(mm)',
-        '检核结论'
-      ],
-      ...packageState.stationChecks.map((st) => [
-        st.stationId,
-        st.fileName,
-        st.instrumentModel ?? '—',
-        String(st.observedRounds),
-        String(st.observedDirections),
-        st.maxHalfRoundZeroClosureArcSec.toFixed(2),
-        st.maxTwoCSpreadArcSec.toFixed(2),
-        st.maxIndexSpreadArcSec.toFixed(2),
-        st.maxDirectionSpreadArcSec.toFixed(2),
-        st.maxDistanceSpreadMm.toFixed(2),
-        st.passed ? '合格' : '超限待复核'
-      ])
-    ]
-    const xlsxBytes = await buildMultiSheetXlsx([
-      { name: '控制点坐标及精度成果', rows: formatted.cpiiiCoordRows },
-      { name: '自由测站平差成果', rows: formatted.stationCoordRows },
-      { name: '外业测站多测回检核', rows: stationSummaryRows },
-      { name: '平差观测值残差明细', rows: formatted.residualRows }
-    ])
-    writeEntry('05_控制点成果表', 'CPIII控制网平差成果全表.xlsx', xlsxBytes)
+    const sheets: Array<{ name: string; rows: string[][] }> = []
+    if (formatted.cpiiiCoordRows.length > 1) {
+      sheets.push({ name: '平面控制点坐标及精度', rows: formatted.cpiiiCoordRows })
+    }
+    if (formatted.stationCoordRows.length > 1) {
+      sheets.push({ name: '自由测站坐标与定向角', rows: formatted.stationCoordRows })
+    }
+    if (formatted.relativeEdgeRows.length > 1) {
+      sheets.push({ name: '相邻边长与相对精度', rows: formatted.relativeEdgeRows })
+    }
+    if (formatted.heightCoordRows.length > 1) {
+      sheets.push({ name: '高程水准点平差成果', rows: formatted.heightCoordRows })
+    }
+    if (formatted.closureRows.length > 1) {
+      sheets.push({ name: '闭合差与附合路线检核', rows: formatted.closureRows })
+    }
+    if (formatted.residualRows.length > 1) {
+      sheets.push({ name: '平差观测值残差与可靠性', rows: formatted.residualRows })
+    }
+    if (sheets.length > 0) {
+      const xlsxBytes = await buildMultiSheetXlsx(sheets)
+      writeEntry('05_控制点成果表', 'CPIII控制网平差成果全表.xlsx', xlsxBytes)
+      if (!packageState.stationChecks.length) {
+        writeEntry('05_控制点成果表', '控制网严密平差成果全表.xlsx', xlsxBytes)
+      }
+    }
   }
 
   return {

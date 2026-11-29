@@ -31,92 +31,27 @@ import {
   saveGeneratedWorkspaceFileAs
 } from '../../lib/generated-file-actions'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
+import { prepareEngineeringQuestion } from './engineering-conversation-drafts'
+import {
+  ARCHIVE_CATEGORIES,
+  formatByteSize,
+  formatDmsRad,
+  HEIGHT_GRADE_OPTIONS,
+  LevelingNetworkDiagram,
+  PLANE_GRADE_OPTIONS,
+  PlaneNetworkDiagram,
+  type ControlPackageView,
+  type CpiiiTolerancePresetId,
+  type HeightGradePresetId,
+  type PlaneGradePresetId,
+  type SurveyArchiveCategory
+} from './control-network-workbench-parts'
 import { surveyRuntimeErrorText } from './survey-diagnostic-text'
+
+export type { ControlPackageView, CpiiiTolerancePresetId, SurveyArchiveCategory }
 
 const RAD_TO_ARCSEC = (180 * 3_600) / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
-
-export type CpiiiTolerancePresetId = 'cpiii-1sec' | 'cpiii-05sec' | 'metro-precision'
-
-export type CpiiiTargetReductionView = {
-  targetId: string
-  isZeroDirection: boolean
-  roundsObserved: number
-  meanDirectionRad: number
-  meanDirectionCosaDms: string
-  meanDirectionDisplayDms: string
-  meanHorizontalDistanceM: number
-  meanSlopeDistanceM: number
-  meanHeightDiffM: number
-  meanTwoCArcSec: number
-  meanIndexErrorArcSec: number
-  directionSpreadArcSec: number
-  horizontalDistanceSpreadMm: number
-  passed: boolean
-}
-
-export type CpiiiStationCheckView = {
-  fileName: string
-  sha256: string
-  stationId: string
-  instrumentModel: string | null
-  startedAt: string | null
-  endedAt: string | null
-  observedRounds: number
-  observedDirections: number
-  zeroTargetId: string
-  maxHalfRoundZeroClosureArcSec: number
-  maxTwoCSpreadArcSec: number
-  maxIndexSpreadArcSec: number
-  maxDirectionSpreadArcSec: number
-  maxDistanceSpreadMm: number
-  passed: boolean
-  exceededChecks: string[]
-  targets: CpiiiTargetReductionView[]
-}
-
-export type SurveyArchiveCategory =
-  | '01_原始观测数据'
-  | '02_已知点与网形配置'
-  | '03_外业测站检核'
-  | '04_严密平差报告'
-  | '05_控制点成果表'
-
-export type SurveyArchiveFileView = {
-  category: SurveyArchiveCategory
-  relativePath: string
-  fileName: string
-  sizeBytes: number
-  updatedAt: string
-}
-
-export type ControlPackageView = {
-  projectId: string
-  projectFolderName: string
-  activeNetworkId: string
-  latestAdjustmentId?: string
-  supersededNetworkIds: string[]
-  tolerancePreset: CpiiiTolerancePresetId
-  datumMode: 'pending' | 'known-points' | 'assumed-minimal'
-  coordinateSystem: string
-  verticalDatum: string
-  knownPoints: Array<{ id: string; x?: number; y?: number; height?: number }>
-  assumedPoints: Array<{ id: string; x?: number; y?: number; height?: number }>
-  stationFiles: Array<{ fileName: string; sha256: string; sizeBytes: number }>
-  stationChecks: CpiiiStationCheckView[]
-  candidateControlPointIds: string[]
-  localTopologyPoints: Array<{
-    id: string
-    role: 'known' | 'station' | 'unknown'
-    x: number
-    y: number
-    observedFromStations: number
-    isCandidateControl: boolean
-  }>
-  archiveRootRelativePath?: string
-  archiveFiles: SurveyArchiveFileView[]
-  updatedAt: string
-}
 
 type NetworkObservationView = {
   id: string
@@ -201,68 +136,67 @@ type KnownRowDraft = {
   height: string
 }
 
-type GuidedStep = 1 | 2 | 3 | 4 | 5
-
-const ARCHIVE_CATEGORIES: ReadonlyArray<{
-  id: SurveyArchiveCategory
-  titleZh: string
-  descZh: string
-}> = [
-  { id: '01_原始观测数据', titleZh: '01_原始观测数据', descZh: '全站仪原始多测回测站文件（.suc）与 SHA-256 校验台账' },
-  { id: '02_已知点与网形配置', titleZh: '02_已知点与网形配置', descZh: '起算控制点坐标表与科傻 COSA 兼容平面网输入文件（.in2）' },
-  { id: '03_外业测站检核', titleZh: '03_外业测站检核', descZh: '各测站半测回归零差、2C 互差、指标差与测回较差检核明细' },
-  { id: '04_严密平差报告', titleZh: '04_严密平差报告', descZh: '严密最小二乘平差计算书（.docx / .pdf / .md）与观测值残差表' },
-  { id: '05_控制点成果表', titleZh: '05_控制点成果表', descZh: 'CPIII 控制点与自由测站平差坐标及精度评定全表（.xlsx / .csv）' }
-]
-
-const TOLERANCE_OPTIONS: ReadonlyArray<{
-  id: CpiiiTolerancePresetId
-  label: string
-  detail: string
-}> = [
-  {
-    id: 'cpiii-1sec',
-    label: '轨道控制网 CPIII（1″级全站仪 · TB 10601 / GB 50308）',
-    detail: '归零差 ≤ 6.0″ · 2C互差 ≤ 9.0″ · 指标差互差 ≤ 9.0″ · 方向较差 ≤ 6.0″ · 平距较差 ≤ 2.0 mm'
-  },
-  {
-    id: 'cpiii-05sec',
-    label: '高速铁路 CPIII（0.5″级全站仪 · TB 10601）',
-    detail: '归零差 ≤ 4.0″ · 2C互差 ≤ 6.0″ · 指标差互差 ≤ 6.0″ · 方向较差 ≤ 4.0″ · 平距较差 ≤ 2.0 mm'
-  },
-  {
-    id: 'metro-precision',
-    label: '城市轨道交通精密导线 / 施工控制网（GB 50308）',
-    detail: '归零差 ≤ 8.0″ · 2C互差 ≤ 13.0″ · 指标差互差 ≤ 12.0″ · 方向较差 ≤ 8.0″ · 平距较差 ≤ 3.0 mm'
-  }
-]
-
-function formatDmsRad(rad: number): string {
-  const totalHundredths = Math.round((((rad % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) * RAD_TO_ARCSEC * 100)
-  const full = 360 * 3_600 * 100
-  const norm = ((totalHundredths % full) + full) % full
-  const wholeSec = Math.floor(norm / 100)
-  const frac = norm % 100
-  const deg = Math.floor(wholeSec / 3_600)
-  const rem = wholeSec % 3_600
-  const min = Math.floor(rem / 60)
-  const sec = rem % 60
-  return `${deg}°${String(min).padStart(2, '0')}′${String(sec).padStart(2, '0')}.${String(frac).padStart(2, '0')}″`
+type BenchmarkRowDraft = {
+  rowKey: string
+  id: string
+  height: string
 }
 
-function hasSolvedAdjustment(adjustment: AdjustmentView | null | undefined): adjustment is AdjustmentView {
+type ManualPlaneDraftRow = {
+  rowKey: string
+  station: string
+  target: string
+  backsight: string
+  type: 'direction' | 'angle' | 'distance' | 'azimuth'
+  rawValue: string
+}
+
+type ManualHeightDraftRow = {
+  rowKey: string
+  from: string
+  to: string
+  deltaHeightM: string
+  routeLengthKm: string
+  stationCount: string
+}
+
+type GuidedStep = 1 | 2 | 3 | 4 | 5
+
+function parsePackedCosaDmsInput(raw: string): number | null {
+  const s = raw.trim()
+  if (!s) return null
+  const num = Number(s)
+  if (!Number.isFinite(num)) return null
+  const sign = num < 0 ? -1 : 1
+  const abs = Math.abs(num)
+  const deg = Math.floor(abs + 1e-12)
+  const remMin = (abs - deg) * 100
+  const min = Math.floor(remMin + 1e-9)
+  const sec = (remMin - min) * 100
+  if (min >= 60 || sec >= 60) return (num * Math.PI) / 180
+  return (sign * (deg * 3_600 + min * 60 + sec) * Math.PI) / (180 * 3_600)
+}
+
+function radToPackedCosaDmsStr(rad: number): string {
+  const pos = ((rad % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)
+  const totalSec = pos * RAD_TO_ARCSEC
+  const deg = Math.floor(totalSec / 3_600)
+  const rem = totalSec - deg * 3_600
+  const min = Math.floor(rem / 60)
+  const sec = Math.max(0, rem - min * 60)
+  const wholeSec = Math.floor(sec + 1e-7)
+  const frac = Math.round((sec - wholeSec) * 100)
+  return `${deg}.${String(min).padStart(2, '0')}${String(wholeSec).padStart(2, '0')}${String(frac).padStart(2, '0')}`
+}
+
+function hasSolvedLegacyAdjustment(adjustment: AdjustmentView | null | undefined): adjustment is AdjustmentView {
   return Boolean(
     adjustment &&
       adjustment.result &&
+      Array.isArray(adjustment.result.points) &&
       adjustment.result.points.length > 0 &&
       (adjustment.run.status === 'completed' || adjustment.run.status === 'needs_attention')
   )
-}
-
-function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
 async function runtimeJson<T>(path: string, method: 'GET' | 'POST' | 'PATCH' = 'GET', body?: unknown): Promise<T> {
@@ -275,220 +209,6 @@ async function runtimeJson<T>(path: string, method: 'GET' | 'POST' | 'PATCH' = '
     throw new Error(res.body || `Request failed (${res.status})`)
   }
   return JSON.parse(res.body) as T
-}
-
-function CpiiiNetworkDiagram({
-  points,
-  edges,
-  candidateIds,
-  adjustedPoints,
-  showEllipses = false
-}: {
-  points: ReadonlyArray<{ id: string; role: 'known' | 'station' | 'unknown'; x: number; y: number }>
-  edges: ReadonlyArray<{ from: string; to: string }>
-  candidateIds: ReadonlySet<string>
-  adjustedPoints?: ReadonlyMap<string, AdjustmentPointView>
-  showEllipses?: boolean
-}): ReactElement {
-  const layout = useMemo(() => {
-    if (!points.length) return null
-    const width = 880
-    const height = 270
-    const padX = 48
-    const padY = 38
-
-    const meanX = points.reduce((s, p) => s + p.x, 0) / points.length
-    const meanY = points.reduce((s, p) => s + p.y, 0) / points.length
-    let sxx = 0
-    let syy = 0
-    let sxy = 0
-    for (const p of points) {
-      const dx = p.x - meanX
-      const dy = p.y - meanY
-      sxx += dx * dx
-      syy += dy * dy
-      sxy += dx * dy
-    }
-    const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy)
-    const cos = Math.cos(-angle)
-    const sin = Math.sin(-angle)
-
-    const rotated = points.map((p) => {
-      const dx = p.x - meanX
-      const dy = p.y - meanY
-      return {
-        ...p,
-        u: dx * cos - dy * sin,
-        v: dx * sin + dy * cos
-      }
-    })
-
-    const minU = Math.min(...rotated.map((p) => p.u))
-    const maxU = Math.max(...rotated.map((p) => p.u))
-    const minV = Math.min(...rotated.map((p) => p.v))
-    const maxV = Math.max(...rotated.map((p) => p.v))
-    const spanU = Math.max(1e-3, maxU - minU)
-    const spanV = Math.max(1e-3, maxV - minV)
-    const aspectRatio = spanU / spanV
-    const transverseExaggerated = aspectRatio > 6
-
-    const scaleU = (width - padX * 2) / spanU
-    const scaleV = transverseExaggerated
-      ? Math.min(scaleU * Math.min(18, aspectRatio * 0.42), (height - padY * 2) / spanV)
-      : Math.min(scaleU, (height - padY * 2) / spanV)
-
-    const usedW = spanU * scaleU
-    const usedH = spanV * scaleV
-    const offsetX = (width - usedW) / 2
-    const offsetY = (height - usedH) / 2
-
-    const mapped = rotated.map((p) => ({
-      ...p,
-      sx: offsetX + (p.u - minU) * scaleU,
-      sy: height - (offsetY + (p.v - minV) * scaleV)
-    }))
-    const byId = new Map(mapped.map((m) => [m.id, m]))
-    return { width, height, mapped, byId, transverseExaggerated, principalAngleRad: angle }
-  }, [points])
-
-  // Deduplicate undirected sight edges for crisp rendering
-  const uniqueEdges = useMemo(() => {
-    const seen = new Set<string>()
-    const list: Array<{ key: string; from: string; to: string }> = []
-    for (const e of edges) {
-      const k = e.from < e.to ? `${e.from}::${e.to}` : `${e.to}::${e.from}`
-      if (!seen.has(k)) {
-        seen.add(k)
-        list.push({ key: k, from: e.from, to: e.to })
-      }
-    }
-    return list
-  }, [edges])
-
-  if (!layout) {
-    return (
-      <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-ds-border-muted bg-slate-50/50 text-[12px] text-ds-muted dark:bg-white/[0.02]">
-        导入测站文件后自动绘制控制网点位与观测视线图
-      </div>
-    )
-  }
-
-  return (
-    <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-[#f8fafc] p-3 dark:border-white/10 dark:bg-slate-950/60">
-      <svg
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        className="h-[250px] w-full select-none"
-        role="img"
-        aria-label="CPIII 轨道控制网点位与视线拓扑图"
-      >
-        {/* Observation sight rays */}
-        <g stroke="#94a3b8" strokeOpacity="0.42" strokeWidth="1.1">
-          {uniqueEdges.map((edge) => {
-            const a = layout.byId.get(edge.from)
-            const b = layout.byId.get(edge.to)
-            if (!a || !b) return null
-            return <line key={edge.key} x1={a.sx} y1={a.sy} x2={b.sx} y2={b.sy} />
-          })}
-        </g>
-
-        {/* Station sequential spine */}
-        <g stroke="#f59e0b" strokeOpacity="0.45" strokeDasharray="4 3" strokeWidth="1.4">
-          {layout.mapped
-            .filter((p) => p.role === 'station')
-            .map((st, idx, arr) => {
-              if (idx === 0) return null
-              const prev = arr[idx - 1]!
-              return <line key={`spine-${prev.id}-${st.id}`} x1={prev.sx} y1={prev.sy} x2={st.sx} y2={st.sy} />
-            })}
-        </g>
-
-        {/* Error ellipses in Step 4 */}
-        {showEllipses && adjustedPoints ? (
-          <g fill="#2563eb" fillOpacity="0.09" stroke="#2563eb" strokeOpacity="0.55" strokeWidth="1">
-            {layout.mapped.map((pt) => {
-              if (pt.role === 'known') return null
-              const adj = adjustedPoints.get(pt.id)
-              const ell = adj?.xyErrorEllipse
-              if (!ell || ell.semiMajor <= 0) return null
-              // Scale 1 mm -> 16 px (clamped between 5px and 26px for legibility)
-              const rx = Math.max(5, Math.min(26, ell.semiMajor * 1_000 * 16))
-              const ry = Math.max(3.5, Math.min(24, ell.semiMinor * 1_000 * 16))
-              const rotDeg = (((ell.orientationRad ?? 0) - layout.principalAngleRad) * RAD_TO_DEG)
-              return (
-                <ellipse
-                  key={`ell-${pt.id}`}
-                  cx={pt.sx}
-                  cy={pt.sy}
-                  rx={rx}
-                  ry={ry}
-                  transform={`rotate(${-rotDeg.toFixed(1)} ${pt.sx} ${pt.sy})`}
-                />
-              )
-            })}
-          </g>
-        ) : null}
-
-        {/* Nodes */}
-        {layout.mapped.map((pt) => {
-          const isKnown = pt.role === 'known'
-          const isStation = pt.role === 'station'
-          const isCandidate = !isKnown && candidateIds.has(pt.id)
-          const labelAbove = pt.sy < layout.height / 2
-          return (
-            <g key={pt.id} transform={`translate(${pt.sx},${pt.sy})`}>
-              {isKnown ? (
-                <rect x="-6.5" y="-6.5" width="13" height="13" rx="2" fill="#2563eb" stroke="#ffffff" strokeWidth="1.6" />
-              ) : isCandidate ? (
-                <rect x="-6" y="-6" width="12" height="12" rx="2" fill="#eff6ff" stroke="#2563eb" strokeDasharray="2 1.5" strokeWidth="1.8" />
-              ) : isStation ? (
-                <polygon points="0,-6.8 6.2,5.2 -6.2,5.2" fill="#f59e0b" stroke="#ffffff" strokeWidth="1.4" />
-              ) : (
-                <circle r="4.3" fill="#ffffff" stroke="#0f172a" strokeWidth="1.7" />
-              )}
-              <text
-                y={labelAbove ? -10 : 15}
-                textAnchor="middle"
-                fontSize={isKnown || isCandidate ? '10' : '8.8'}
-                fontWeight={isKnown || isCandidate || isStation ? '600' : '500'}
-                fill={isKnown || isCandidate ? '#1d4ed8' : isStation ? '#b45309' : '#334155'}
-              >
-                {pt.id}
-              </text>
-            </g>
-          )
-        })}
-      </svg>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2 text-[11px] text-ds-muted dark:border-white/10">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-blue-600" />
-            已知起算控制点
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-dashed border-blue-600 bg-blue-50" />
-            疑似端头高级控制点
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rotate-45 bg-amber-500" />
-            全站仪自由测站
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-slate-800 bg-white" />
-            CPIII 轨道控制点
-          </span>
-          {showEllipses ? (
-            <span className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-300">
-              <span className="inline-block h-2.5 w-4 rounded-full border border-blue-600 bg-blue-500/15" />
-              点位中误差椭圆（mm 放大示意）
-            </span>
-          ) : null}
-        </div>
-        {layout.transverseExaggerated ? (
-          <span className="text-[10.5px] text-ds-faint">已沿线路主轴展布并适度放大横向间距以便检视双排轨旁点对</span>
-        ) : null}
-      </div>
-    </div>
-  )
 }
 
 export function ControlNetworkGuidedWorkbench({
@@ -505,6 +225,7 @@ export function ControlNetworkGuidedWorkbench({
   onChooseFiles,
   onRenameProject,
   onReloadAll,
+  onOpenAi,
   onSwitchLegacySingleView
 }: {
   workspaceRoot: string
@@ -520,64 +241,121 @@ export function ControlNetworkGuidedWorkbench({
   onChooseFiles: () => void
   onRenameProject: (nextName: string) => Promise<void>
   onReloadAll: () => Promise<void>
+  onOpenAi?: () => void
   onSwitchLegacySingleView?: () => void
 }): ReactElement {
-  const [step, setStep] = useState<GuidedStep>(() => {
-    if (preferredStep) return preferredStep
-    if (!pkg && unmergedStationFileCount > 0) return 1
-    if (hasSolvedAdjustment(adjustment)) return 4
-    if (pkg) return 2
-    return 1
-  })
-  const [busy, setBusy] = useState(false)
-  const [banner, setBanner] = useState<{ tone: 'success' | 'error' | 'info'; text: string } | null>(null)
-  const [projectNameInput, setProjectNameInput] = useState(project.name)
-  const [expandedStationId, setExpandedStationId] = useState<string | null>(null)
-  const [showAllRawFiles, setShowAllRawFiles] = useState(false)
-  const [tolerancePreset, setTolerancePreset] = useState<CpiiiTolerancePresetId>(pkg?.tolerancePreset ?? 'cpiii-1sec')
-  const [coordinateSystem, setCoordinateSystem] = useState(
-    pkg?.coordinateSystem || '工程独立坐标系（CPIII 轨道控制网）'
-  )
-  const [verticalDatum, setVerticalDatum] = useState(pkg?.verticalDatum || '1985国家高程基准')
-  const [knownRows, setKnownRows] = useState<KnownRowDraft[]>(() => {
-    if (pkg?.knownPoints.length) {
-      return pkg.knownPoints.map((kp, i) => ({
-        rowKey: `kp-${i}-${kp.id}`,
-        id: kp.id,
-        x: kp.x !== undefined ? String(kp.x) : '',
-        y: kp.y !== undefined ? String(kp.y) : '',
-        height: kp.height !== undefined ? String(kp.height) : ''
-      }))
-    }
-    if (pkg?.candidateControlPointIds.length) {
-      return pkg.candidateControlPointIds.slice(0, 2).map((id, i) => ({
-        rowKey: `cand-${i}-${id}`,
-        id,
-        x: '',
-        y: '',
-        height: ''
-      }))
-    }
-    return [
-      { rowKey: 'init-1', id: '', x: '', y: '', height: '' },
-      { rowKey: 'init-2', id: '', x: '', y: '', height: '' }
-    ]
-  })
-  const [resultTab, setResultTab] = useState<'cpiii' | 'stations' | 'residuals'>('cpiii')
+  const solvedPlane = pkg?.planeSolution ?? null
+  const solvedHeight = pkg?.heightSolution ?? null
+  const solvedLegacy = hasSolvedLegacyAdjustment(adjustment)
+  const anySolved = Boolean(solvedPlane || solvedHeight || solvedLegacy)
+
+  const initialDomain: 'plane' | 'height' =
+    pkg?.activeDomain ?? (pkg?.hasPlaneNetwork === false && pkg?.hasHeightNetwork ? 'height' : 'plane')
+  const [domain, setDomain] = useState<'plane' | 'height'>(initialDomain)
 
   useEffect(() => {
-    setProjectNameInput(project.name)
+    if (pkg?.activeDomain) {
+      setDomain(pkg.activeDomain)
+    } else if (pkg?.hasPlaneNetwork === false && pkg?.hasHeightNetwork) {
+      setDomain('height')
+    } else if (pkg?.hasPlaneNetwork && !pkg?.hasHeightNetwork) {
+      setDomain('plane')
+    }
+  }, [pkg?.activeDomain, pkg?.hasPlaneNetwork, pkg?.hasHeightNetwork])
+
+  const defaultStep: GuidedStep = useMemo(() => {
+    if (preferredStep) return preferredStep
+    if (!pkg) return 1
+    if (anySolved && (pkg.datumMode !== 'pending' || !pkg.stationChecks.length)) return 4
+    if (pkg.stationChecks.length > 0 && pkg.stationChecks.every((s) => s.passed)) return 3
+    return 2
+  }, [anySolved, pkg, preferredStep])
+
+  const [step, setStep] = useState<GuidedStep>(defaultStep)
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ tone: 'success' | 'error' | 'info'; message: string } | null>(null)
+  const [editingName, setEditingName] = useState(false)
+  const [nameDraft, setNameDraft] = useState(project.name)
+  const [expandedStationId, setExpandedStationId] = useState<string | null>(null)
+
+  const [planeGrade, setPlaneGrade] = useState<PlaneGradePresetId>(
+    pkg?.planeGradePreset ?? pkg?.tolerancePreset ?? 'cpiii-1sec'
+  )
+  const [heightGrade, setHeightGrade] = useState<HeightGradePresetId>(
+    pkg?.heightGradePreset ?? 'leveling-grade-2'
+  )
+  const [planeDatumMode, setPlaneDatumMode] = useState<'fixed' | 'minimum-constraint' | 'free'>(
+    pkg?.planeDatumMode ?? 'fixed'
+  )
+  const [heightDatumMode, setHeightDatumMode] = useState<'fixed' | 'minimum-constraint' | 'free'>(
+    pkg?.heightDatumMode ?? 'fixed'
+  )
+  const [heightWeightingMode, setHeightWeightingMode] = useState<'route-length-km' | 'station-count' | 'prior-sigma'>(
+    pkg?.heightWeightingMode ?? 'route-length-km'
+  )
+  const [enableHvce, setEnableHvce] = useState<boolean>(pkg?.enableHvce ?? true)
+  const [enableRobustIgg3, setEnableRobustIgg3] = useState<boolean>(pkg?.enableRobustIgg3 ?? false)
+  const [projEnabled, setProjEnabled] = useState<boolean>(pkg?.projectionReduction?.enabled ?? false)
+  const [projEllipsoid, setProjEllipsoid] = useState<'CGCS2000' | 'XIAN80' | 'BEIJING54' | 'WGS84'>(
+    pkg?.projectionReduction?.ellipsoid ?? 'CGCS2000'
+  )
+  const [projSurfaceHM, setProjSurfaceHM] = useState<string>(
+    pkg?.projectionReduction?.projectionSurfaceHeightM !== undefined
+      ? String(pkg.projectionReduction.projectionSurfaceHeightM)
+      : '0'
+  )
+  const [projLatDeg, setProjLatDeg] = useState<string>(
+    pkg?.projectionReduction?.meanLatitudeDeg !== undefined ? String(pkg.projectionReduction.meanLatitudeDeg) : '30.0'
+  )
+
+  const [coordinateSystem, setCoordinateSystem] = useState(
+    pkg?.coordinateSystem || '工程独立坐标系 / CGCS2000'
+  )
+  const [verticalDatum, setVerticalDatum] = useState(pkg?.verticalDatum || '1985国家高程基准')
+  const [knownRows, setKnownRows] = useState<KnownRowDraft[]>([])
+  const [benchmarkRows, setBenchmarkRows] = useState<BenchmarkRowDraft[]>([])
+
+  const [manualOpen, setManualOpen] = useState(false)
+  const [manualPlaneRows, setManualPlaneRows] = useState<ManualPlaneDraftRow[]>([
+    { rowKey: 'mp-1', station: 'ST1', target: 'BM1', backsight: '', type: 'direction', rawValue: '0.000000' },
+    { rowKey: 'mp-2', station: 'ST1', target: 'P1', backsight: '', type: 'direction', rawValue: '85.301500' },
+    { rowKey: 'mp-3', station: 'ST1', target: 'P1', backsight: '', type: 'distance', rawValue: '120.5240' }
+  ])
+  const [manualHeightRows, setManualHeightRows] = useState<ManualHeightDraftRow[]>([
+    { rowKey: 'mh-1', from: 'BM1', to: 'JC01', deltaHeightM: '1.25420', routeLengthKm: '0.45', stationCount: '8' },
+    { rowKey: 'mh-2', from: 'JC01', to: 'JC02', deltaHeightM: '-0.63180', routeLengthKm: '0.52', stationCount: '9' },
+    { rowKey: 'mh-3', from: 'JC02', to: 'BM1', deltaHeightM: '-0.62190', routeLengthKm: '0.48', stationCount: '8' }
+  ])
+
+  const [planeResultTab, setPlaneResultTab] = useState<'coords' | 'edges' | 'stations' | 'residuals'>('coords')
+  const [heightResultTab, setHeightResultTab] = useState<'elevations' | 'sections' | 'closures'>('elevations')
+
+  useEffect(() => {
+    setNameDraft(project.name)
   }, [project.name])
 
   useEffect(() => {
+    if (preferredStep) setStep(preferredStep)
+  }, [preferredStep])
+
+  useEffect(() => {
     if (!pkg) return
-    setTolerancePreset(pkg.tolerancePreset)
-    setCoordinateSystem(pkg.coordinateSystem)
-    setVerticalDatum(pkg.verticalDatum)
-    if (pkg.knownPoints.length > 0) {
+    if (pkg.planeGradePreset) setPlaneGrade(pkg.planeGradePreset)
+    else setPlaneGrade(pkg.tolerancePreset)
+    if (pkg.heightGradePreset) setHeightGrade(pkg.heightGradePreset)
+    if (pkg.planeDatumMode) setPlaneDatumMode(pkg.planeDatumMode)
+    if (pkg.heightDatumMode) setHeightDatumMode(pkg.heightDatumMode)
+    if (pkg.heightWeightingMode) setHeightWeightingMode(pkg.heightWeightingMode)
+    if (pkg.enableHvce !== undefined) setEnableHvce(pkg.enableHvce)
+    if (pkg.enableRobustIgg3 !== undefined) setEnableRobustIgg3(pkg.enableRobustIgg3)
+    setCoordinateSystem(pkg.coordinateSystem || '工程独立坐标系 / CGCS2000')
+    setVerticalDatum(pkg.verticalDatum || '1985国家高程基准')
+
+    const pks = pkg.planeKnownPoints && pkg.planeKnownPoints.length > 0 ? pkg.planeKnownPoints : pkg.knownPoints
+    if (pks.length > 0) {
       setKnownRows(
-        pkg.knownPoints.map((kp, i) => ({
-          rowKey: `kp-${i}-${kp.id}`,
+        pks.map((kp, idx) => ({
+          rowKey: `kp-${kp.id}-${idx}`,
           id: kp.id,
           x: kp.x !== undefined ? String(kp.x) : '',
           y: kp.y !== undefined ? String(kp.y) : '',
@@ -585,1411 +363,2439 @@ export function ControlNetworkGuidedWorkbench({
         }))
       )
     } else if (pkg.candidateControlPointIds.length > 0) {
-      setKnownRows((prev) => {
-        const hasFilled = prev.some((r) => r.x.trim() || r.y.trim())
-        if (hasFilled) return prev
-        return pkg.candidateControlPointIds.slice(0, 2).map((id, i) => ({
-          rowKey: `cand-${i}-${id}`,
-          id,
+      setKnownRows(
+        pkg.candidateControlPointIds.slice(0, 4).map((cid, idx) => ({
+          rowKey: `cand-${cid}-${idx}`,
+          id: cid,
           x: '',
           y: '',
           height: ''
         }))
-      })
+      )
+    }
+
+    if (pkg.heightBenchmarks && pkg.heightBenchmarks.length > 0) {
+      setBenchmarkRows(
+        pkg.heightBenchmarks.map((bm, idx) => ({
+          rowKey: `bm-${bm.id}-${idx}`,
+          id: bm.id,
+          height: String(bm.height)
+        }))
+      )
+    }
+
+    if (pkg.planeObservations && pkg.planeObservations.length > 0 && pkg.stationFiles.length === 0) {
+      setManualPlaneRows(
+        pkg.planeObservations.map((o, idx) => ({
+          rowKey: `mpo-${idx}`,
+          station: o.station,
+          target: o.target,
+          backsight: o.backsight ?? '',
+          type: o.type,
+          rawValue: o.type === 'distance' ? o.value.toFixed(5) : radToPackedCosaDmsStr(o.value)
+        }))
+      )
+    }
+    if (pkg.heightObservations && pkg.heightObservations.length > 0 && pkg.stationFiles.length === 0) {
+      setManualHeightRows(
+        pkg.heightObservations.map((o, idx) => ({
+          rowKey: `mho-${idx}`,
+          from: o.from,
+          to: o.to,
+          deltaHeightM: o.deltaHeightM.toFixed(5),
+          routeLengthKm: String(o.routeLengthKm ?? 0.2),
+          stationCount: String(o.stationCount ?? 4)
+        }))
+      )
     }
   }, [pkg])
 
-  // Sync when top global pill switches between 02 / 03 / 04
-  useEffect(() => {
-    if (preferredStep) {
-      setStep(preferredStep)
-    }
-  }, [preferredStep])
+  const candidateIdSet = useMemo(() => new Set(pkg?.candidateControlPointIds ?? []), [pkg?.candidateControlPointIds])
+  const disabledObsSet = useMemo(() => new Set(pkg?.disabledObservationIds ?? []), [pkg?.disabledObservationIds])
+  const relaxedPointSet = useMemo(() => new Set(pkg?.relaxedKnownPointIds ?? []), [pkg?.relaxedKnownPointIds])
 
-  // Auto-jump to Step 4 if adjustment solves
-  useEffect(() => {
-    if (hasSolvedAdjustment(adjustment) && step === 3 && !preferredStep) {
-      setStep(4)
+  const diagramEdges = useMemo(() => {
+    const edges: Array<{ from: string; to: string }> = []
+    if (pkg?.planeObservations && pkg.planeObservations.length > 0) {
+      for (const o of pkg.planeObservations) {
+        if (!o.disabled) edges.push({ from: o.station, to: o.target })
+      }
+      return edges
     }
-  }, [adjustment, preferredStep, step])
+    if (pkg?.stationChecks.length) {
+      for (const st of pkg.stationChecks) {
+        for (const t of st.targets) edges.push({ from: st.stationId, to: t.targetId })
+      }
+      return edges
+    }
+    for (const obs of network?.observations ?? []) {
+      const f = obs.station ?? obs.from
+      const t = obs.target ?? obs.to
+      if (f && t) edges.push({ from: f, to: t })
+    }
+    return edges
+  }, [network?.observations, pkg?.planeObservations, pkg?.stationChecks])
 
-  const parsedKnownPoints = useMemo(() => {
-    const out: Array<{ id: string; x: number; y: number; height?: number }> = []
-    for (const row of knownRows) {
-      const id = row.id.trim()
-      const x = Number(row.x.trim())
-      const y = Number(row.y.trim())
-      const h = row.height.trim() ? Number(row.height.trim()) : undefined
-      if (id && row.x.trim() !== '' && row.y.trim() !== '' && Number.isFinite(x) && Number.isFinite(y)) {
-        out.push({ id, x, y, ...(h !== undefined && Number.isFinite(h) ? { height: h } : {}) })
+  const diagramPoints = useMemo(() => {
+    if (solvedPlane && solvedPlane.points.length > 0) {
+      return solvedPlane.points.map((p) => ({
+        id: p.id,
+        role: p.role,
+        x: p.x,
+        y: p.y
+      }))
+    }
+    if (pkg?.localTopologyPoints.length) return pkg.localTopologyPoints
+    const out: Array<{ id: string; role: 'known' | 'station' | 'unknown'; x: number; y: number }> = []
+    for (const kp of network?.knownPoints ?? []) {
+      if (typeof kp.x === 'number' && typeof kp.y === 'number') out.push({ id: kp.id, role: 'known', x: kp.x, y: kp.y })
+    }
+    for (const up of network?.unknownPoints ?? []) {
+      if (typeof up.x === 'number' && typeof up.y === 'number') {
+        out.push({ id: up.id, role: up.pointClass === 'station' ? 'station' : 'unknown', x: up.x, y: up.y })
       }
     }
     return out
-  }, [knownRows])
+  }, [network?.knownPoints, network?.unknownPoints, pkg?.localTopologyPoints, solvedPlane])
 
-  const stationSummary = useMemo(() => {
-    const checks = pkg?.stationChecks ?? []
-    const passedCount = checks.filter((s) => s.passed).length
-    const maxZero = checks.reduce((m, s) => Math.max(m, s.maxHalfRoundZeroClosureArcSec), 0)
-    const max2C = checks.reduce((m, s) => Math.max(m, s.maxTwoCSpreadArcSec), 0)
-    const maxDir = checks.reduce((m, s) => Math.max(m, s.maxDirectionSpreadArcSec), 0)
-    const maxDist = checks.reduce((m, s) => Math.max(m, s.maxDistanceSpreadMm), 0)
-    const instruments = [...new Set(checks.map((s) => s.instrumentModel).filter(Boolean))]
-    return { total: checks.length, passedCount, maxZero, max2C, maxDir, maxDist, instruments }
-  }, [pkg?.stationChecks])
-
-  const diagramPoints = useMemo(() => {
-    if (hasSolvedAdjustment(adjustment)) {
-      const stationIds = new Set((pkg?.stationChecks ?? []).map((s) => s.stationId))
-      const knownIds = new Set((network?.knownPoints ?? []).map((k) => k.id))
-      return adjustment.result.points
-        .filter((pt) => typeof pt.x === 'number' && typeof pt.y === 'number')
-        .map((pt) => ({
-          id: pt.id,
-          role: (knownIds.has(pt.id) ? 'known' : stationIds.has(pt.id) ? 'station' : 'unknown') as
-            | 'known'
-            | 'station'
-            | 'unknown',
-          x: pt.x!,
-          y: pt.y!
-        }))
-    }
-    return pkg?.localTopologyPoints ?? []
-  }, [adjustment, network?.knownPoints, pkg?.localTopologyPoints, pkg?.stationChecks])
-
-  const diagramEdges = useMemo(() => {
-    if (network?.observations.length) {
-      return network.observations
-        .map((o) => ({ from: o.station ?? o.from ?? '', to: o.target ?? o.to ?? '' }))
-        .filter((e) => e.from && e.to)
-    }
-    const fallback: Array<{ from: string; to: string }> = []
-    for (const st of pkg?.stationChecks ?? []) {
-      for (const t of st.targets) {
-        fallback.push({ from: st.stationId, to: t.targetId })
-      }
-    }
-    return fallback
-  }, [network?.observations, pkg?.stationChecks])
-
-  const adjustedPointMap = useMemo(() => {
-    if (!adjustment?.result.points) return undefined
-    return new Map(adjustment.result.points.map((p) => [p.id, p]))
-  }, [adjustment?.result.points])
-
-  const candidateSet = useMemo(() => new Set(pkg?.candidateControlPointIds ?? []), [pkg?.candidateControlPointIds])
-
-  const handleSaveProjectName = useCallback(async () => {
-    const trimmed = projectNameInput.trim()
-    if (!trimmed || trimmed === project.name || busy) return
-    setBusy(true)
-    setBanner(null)
-    try {
-      await onRenameProject(trimmed)
-      if (pkg) {
-        await runtimeJson(`/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/archive`, 'POST', {
-          idempotencyKey: `archive-rename-${project.id}-${Date.now()}`
-        })
-        await onReloadAll()
-      }
-      setBanner({ tone: 'success', text: `工程项目名称已更新为「${trimmed}」，并已同步工程归档文件夹名称。` })
-    } catch (error) {
-      setBanner({ tone: 'error', text: surveyRuntimeErrorText(error instanceof Error ? error.message : String(error), 'zh') })
-    } finally {
-      setBusy(false)
-    }
-  }, [busy, onReloadAll, onRenameProject, pkg, project.id, project.name, projectNameInput])
-
-  const handleMergeExistingStations = useCallback(async () => {
-    if (!runtimeReady || busy) return
-    setBusy(true)
-    setBanner(null)
-    try {
-      await runtimeJson(`/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/configure`, 'POST', {
-        expectedRevision: 0,
-        idempotencyKey: `merge-existing-${project.id}-${Date.now()}`,
-        tolerancePreset,
-        datumMode: parsedKnownPoints.length >= 2 ? 'known-points' : 'assumed-minimal',
-        coordinateSystem,
-        verticalDatum,
-        ...(parsedKnownPoints.length >= 2 ? { knownPoints: parsedKnownPoints } : {}),
-        autoAdjust: false
-      })
-      await onReloadAll()
-      setStep(2)
-      setBanner({
-        tone: 'success',
-        text: `已自动聚合全部 ${unmergedStationFileCount} 个全站仪测站文件并完成多测回外业限差检核！请核查测站指标后继续配置起算点。`
-      })
-    } catch (error) {
-      setBanner({ tone: 'error', text: surveyRuntimeErrorText(error instanceof Error ? error.message : String(error), 'zh') })
-    } finally {
-      setBusy(false)
-    }
-  }, [busy, coordinateSystem, onReloadAll, parsedKnownPoints, project.id, runtimeReady, tolerancePreset, unmergedStationFileCount, verticalDatum])
-
-  const handleChangeTolerancePreset = useCallback(
-    async (nextPreset: CpiiiTolerancePresetId) => {
-      setTolerancePreset(nextPreset)
-      if (!pkg || !runtimeReady || busy) return
-      setBusy(true)
-      setBanner(null)
-      try {
-        await runtimeJson(`/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/configure`, 'POST', {
-          expectedRevision: 0,
-          idempotencyKey: `preset-${project.id}-${nextPreset}-${Date.now()}`,
-          tolerancePreset: nextPreset,
-          datumMode: pkg.datumMode === 'known-points' && pkg.knownPoints.length >= 2 ? 'known-points' : 'assumed-minimal',
-          coordinateSystem,
-          verticalDatum,
-          ...(pkg.knownPoints.length ? { knownPoints: pkg.knownPoints } : {}),
-          autoAdjust: false
-        })
-        await onReloadAll()
-      } catch (error) {
-        setBanner({ tone: 'error', text: surveyRuntimeErrorText(error instanceof Error ? error.message : String(error), 'zh') })
-      } finally {
-        setBusy(false)
-      }
-    },
-    [busy, coordinateSystem, onReloadAll, pkg, project.id, runtimeReady, verticalDatum]
-  )
-
-  const handleImportKnownPointsFile = useCallback(async (file: File) => {
-    const text = await file.text()
-    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
-    const parsed: KnownRowDraft[] = []
-    for (const [idx, raw] of lines.entries()) {
-      const trimmed = raw.trim()
-      if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) continue
-      const cols = trimmed.includes(',')
-        ? trimmed.split(',').map((s) => s.trim())
-        : trimmed.includes(';')
-          ? trimmed.split(';').map((s) => s.trim())
-          : trimmed.split(/\s+/).map((s) => s.trim())
-      if (cols.length < 3) continue
-      if (cols.length >= 4 && (cols[1] === '' || !Number.isFinite(Number(cols[1]))) && Number.isFinite(Number(cols[2])) && Number.isFinite(Number(cols[3]))) {
-        // CASS .dat: id, code, East(Y), North(X), H
-        parsed.push({ rowKey: `imp-${idx}`, id: cols[0]!, x: cols[3]!, y: cols[2]!, height: cols[4] ?? '' })
-      } else if (Number.isFinite(Number(cols[1])) && Number.isFinite(Number(cols[2]))) {
-        parsed.push({ rowKey: `imp-${idx}`, id: cols[0]!, x: cols[1]!, y: cols[2]!, height: cols[3] ?? '' })
-      }
-    }
-    if (!parsed.length) {
-      setBanner({ tone: 'error', text: `未在文件 ${file.name} 中识别到「点号, X, Y」格式的已知点坐标记录。` })
-      return
-    }
-    setKnownRows(parsed)
-    setBanner({ tone: 'success', text: `已从 ${file.name} 读取 ${parsed.length} 个已知控制点坐标，点击下方按钮即可直接严密平差。` })
-  }, [])
-
-  const handleRunAdjustmentWithMode = useCallback(
-    async (mode: 'known-points' | 'assumed-minimal') => {
-      if (!runtimeReady || busy) return
-      if (mode === 'known-points' && parsedKnownPoints.length < 2) {
-        setBanner({
-          tone: 'error',
-          text: '平面/CPIII 控制网严密平差至少需要 2 个已知控制点的平面坐标（X, Y）。若暂未取得高级控制点坐标，可先点击右侧「按独立假定基准试算内符合精度」。'
-        })
-        return
-      }
-      setBusy(true)
-      setBanner(null)
-      try {
-        const res = await runtimeJson<{
-          package: ControlPackageView
-          network: NetworkView
-          adjustment?: AdjustmentView
-        }>(`/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/configure`, 'POST', {
-          expectedRevision: 0,
-          idempotencyKey: `solve-${mode}-${project.id}-${Date.now()}`,
-          tolerancePreset,
-          datumMode: mode,
-          coordinateSystem: coordinateSystem.trim() || '工程独立坐标系（CPIII 轨道控制网）',
-          verticalDatum: verticalDatum.trim() || '1985国家高程基准',
-          ...(mode === 'known-points' ? { knownPoints: parsedKnownPoints } : {}),
-          autoAdjust: true
-        })
-        await onReloadAll()
-        if (hasSolvedAdjustment(res.adjustment)) {
-          setStep(4)
-          const hasOutlierWarning = res.adjustment.run.status === 'needs_attention'
-          setBanner({
-            tone: hasOutlierWarning ? 'info' : 'success',
-            text:
-              mode === 'assumed-minimal'
-                ? `已完成独立假定基准最小约束平差（σ₀ = ${res.adjustment.result.unitWeightStdDev.toFixed(4)}，自由度 ${res.adjustment.result.degreesOfFreedom}），并已同步更新工程分类目录成果！${hasOutlierWarning ? ' 提示：存在标准化残差超过 3σ 的观测，可在残差表中复核。' : ''}`
-                : `已按 ${parsedKnownPoints.length} 个已知控制点完成整网严密最小二乘平差，并已生成全套分类成果文件！${hasOutlierWarning ? ' 提示：存在超 3σ 待复核观测。' : ''}`
-          })
-        } else {
-          setBanner({
-            tone: 'error',
-            text: '控制网存在未连通测段或几何秩亏，请检查已知点点号是否与观测目标点号完全一致（区分大小写）。'
+  const ellipsesById = useMemo(() => {
+    const m = new Map<string, { majorMm: number; minorMm: number; azimuthDeg: number }>()
+    if (solvedPlane) {
+      for (const pt of solvedPlane.points) {
+        if (!pt.isFixed && pt.ellipseMajorMm > 0) {
+          m.set(pt.id, {
+            majorMm: pt.ellipseMajorMm,
+            minorMm: pt.ellipseMinorMm,
+            azimuthDeg: pt.ellipseAzimuthDeg
           })
         }
-      } catch (error) {
-        setBanner({ tone: 'error', text: surveyRuntimeErrorText(error instanceof Error ? error.message : String(error), 'zh') })
+      }
+      return m
+    }
+    if (solvedLegacy) {
+      for (const pt of adjustment.result.points) {
+        if (pt.xyErrorEllipse) {
+          m.set(pt.id, {
+            majorMm: pt.xyErrorEllipse.semiMajor * 1_000,
+            minorMm: pt.xyErrorEllipse.semiMinor * 1_000,
+            azimuthDeg: (pt.xyErrorEllipse.orientationRad ?? 0) * RAD_TO_DEG
+          })
+        }
+      }
+    }
+    return m
+  }, [adjustment, solvedLegacy, solvedPlane])
+
+  const buildValidPlanarKnowns = useCallback(() => {
+    return knownRows
+      .map((r) => ({
+        id: r.id.trim(),
+        x: r.x.trim() ? Number(r.x.trim()) : undefined,
+        y: r.y.trim() ? Number(r.y.trim()) : undefined,
+        height: r.height.trim() ? Number(r.height.trim()) : undefined
+      }))
+      .filter(
+        (r): r is { id: string; x: number; y: number; height: number | undefined } =>
+          Boolean(r.id) && typeof r.x === 'number' && Number.isFinite(r.x) && typeof r.y === 'number' && Number.isFinite(r.y)
+      )
+      .map((r) => ({
+        id: r.id,
+        x: r.x,
+        y: r.y,
+        ...(typeof r.height === 'number' && Number.isFinite(r.height) ? { height: r.height } : {})
+      }))
+  }, [knownRows])
+
+  const buildValidBenchmarks = useCallback(() => {
+    return benchmarkRows
+      .map((r) => ({ id: r.id.trim(), height: Number(r.height.trim()) }))
+      .filter((r) => Boolean(r.id) && Number.isFinite(r.height))
+  }, [benchmarkRows])
+
+  const runConfigureRequest = useCallback(
+    async (
+      overrides: Record<string, unknown>,
+      successMsg: string,
+      targetStep?: GuidedStep
+    ) => {
+      if (!runtimeReady || busy) return
+      setBusy(true)
+      setFeedback(null)
+      try {
+        const tolerancePreset: CpiiiTolerancePresetId =
+          planeGrade === 'cpiii-05sec' ? 'cpiii-05sec' : planeGrade === 'metro-precision' ? 'metro-precision' : 'cpiii-1sec'
+        await runtimeJson(
+          `/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/configure`,
+          'POST',
+          {
+            expectedRevision: 0,
+            idempotencyKey: `pkg-cfg-${project.id}-${Date.now()}`,
+            tolerancePreset,
+            planeGradePreset: planeGrade,
+            heightGradePreset: heightGrade,
+            activeDomain: domain,
+            planeDatumMode,
+            heightDatumMode,
+            heightWeightingMode,
+            enableHvce,
+            enableRobustIgg3,
+            projectionReduction: {
+              enabled: projEnabled,
+              ellipsoid: projEllipsoid,
+              projectionSurfaceHeightM: Number(projSurfaceHM) || 0,
+              meanLatitudeDeg: Number(projLatDeg) || 30
+            },
+            coordinateSystem: coordinateSystem.trim() || '工程独立坐标系 / CGCS2000',
+            verticalDatum: verticalDatum.trim() || '1985国家高程基准',
+            ...overrides
+          }
+        )
+        await onReloadAll()
+        if (targetStep) setStep(targetStep)
+        setFeedback({ tone: 'success', message: successMsg })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        setFeedback({ tone: 'error', message: surveyRuntimeErrorText(msg, 'zh-CN') })
       } finally {
         setBusy(false)
       }
     },
-    [busy, coordinateSystem, onReloadAll, parsedKnownPoints, project.id, runtimeReady, tolerancePreset, verticalDatum]
+    [
+      busy,
+      coordinateSystem,
+      domain,
+      enableHvce,
+      enableRobustIgg3,
+      heightDatumMode,
+      heightGrade,
+      heightWeightingMode,
+      onReloadAll,
+      planeDatumMode,
+      planeGrade,
+      projEllipsoid,
+      projEnabled,
+      projLatDeg,
+      projSurfaceHM,
+      project.id,
+      runtimeReady,
+      verticalDatum
+    ]
   )
 
-  const handleExportArchive = useCallback(async () => {
+  const mergeUnmergedStations = async (): Promise<void> => {
+    await runConfigureRequest(
+      { datumMode: 'known-points', autoAdjust: false },
+      `已成功合并全部 ${unmergedStationFileCount} 个测量观测文件并完成网形预检。`,
+      2
+    )
+  }
+
+  const handleSaveManualFieldbook = async (): Promise<void> => {
+    if (domain === 'plane') {
+      const parsedObs = manualPlaneRows
+        .map((r, idx) => {
+          const val = r.type === 'distance' ? Number(r.rawValue.trim()) : parsePackedCosaDmsInput(r.rawValue)
+          if (!r.station.trim() || !r.target.trim() || val === null || !Number.isFinite(val)) return null
+          return {
+            id: `manual-plane-${idx + 1}`,
+            type: r.type,
+            station: r.station.trim(),
+            target: r.target.trim(),
+            ...(r.type === 'angle' && r.backsight.trim() ? { backsight: r.backsight.trim() } : {}),
+            value: val
+          }
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      if (parsedObs.length < 2) {
+        setFeedback({ tone: 'error', message: '请至少录入 2 条有效的平面方向/角度或距离观测记录。' })
+        return
+      }
+      const pks = buildValidPlanarKnowns()
+      await runConfigureRequest(
+        {
+          activeDomain: 'plane',
+          datumMode: pks.length >= 2 ? 'known-points' : 'assumed-minimal',
+          knownPoints: pks,
+          manualPlaneObservations: parsedObs,
+          autoAdjust: true
+        },
+        `已保存 ${parsedObs.length} 条平面手簿观测并完成严密平差解算。`,
+        4
+      )
+    } else {
+      const parsedH = manualHeightRows
+        .map((r, idx) => {
+          const dh = Number(r.deltaHeightM.trim())
+          const len = Number(r.routeLengthKm.trim())
+          const st = Number(r.stationCount.trim())
+          if (!r.from.trim() || !r.to.trim() || !Number.isFinite(dh)) return null
+          return {
+            id: `manual-height-${idx + 1}`,
+            from: r.from.trim(),
+            to: r.to.trim(),
+            deltaHeightM: dh,
+            routeLengthKm: Number.isFinite(len) && len > 0 ? len : 0.2,
+            stationCount: Number.isFinite(st) && st > 0 ? Math.round(st) : 4
+          }
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      if (parsedH.length < 1) {
+        setFeedback({ tone: 'error', message: '请至少录入 1 条有效的水准/三角高差测段记录。' })
+        return
+      }
+      const bms = buildValidBenchmarks()
+      await runConfigureRequest(
+        {
+          activeDomain: 'height',
+          datumMode: 'known-points',
+          heightBenchmarks: bms,
+          manualHeightObservations: parsedH,
+          autoAdjust: true
+        },
+        `已保存 ${parsedH.length} 条水准测段观测并完成高程严密平差解算。`,
+        4
+      )
+    }
+  }
+
+  const handleKnownPointsFileImport = async (file: File): Promise<void> => {
+    const text = await file.text()
+    await runConfigureRequest(
+      {
+        datumMode: 'known-points',
+        companionKnownPointsText: text,
+        autoAdjust: true
+      },
+      `已从「${file.name}」导入已知控制点/水准点并完成严密平差与五级归档。`,
+      4
+    )
+  }
+
+  const handleRunRigorousAdjustment = async (modeOverride?: 'assumed-minimal' | 'known-points'): Promise<void> => {
+    const pks = buildValidPlanarKnowns()
+    const bms = buildValidBenchmarks()
+    if (domain === 'plane' && modeOverride !== 'assumed-minimal' && planeDatumMode === 'fixed' && pks.length < 2) {
+      setFeedback({
+        tone: 'error',
+        message: '固定已知点约束平差至少需要填写 2 个已知控制点的 (X, Y) 坐标；若暂无外部控制点，可切换为「最小约束」或「重心自由网」进行内符合平差。'
+      })
+      return
+    }
+    if (domain === 'height' && heightDatumMode === 'fixed' && bms.length < 1) {
+      setFeedback({
+        tone: 'error',
+        message: '固定水准点约束平差至少需要填写 1 个已知水准点高程 H；若暂无起算高程，可切换为「最小约束」或「秩亏自由网」。'
+      })
+      return
+    }
+    await runConfigureRequest(
+      {
+        datumMode: modeOverride ?? (domain === 'plane' && planeDatumMode !== 'fixed' ? 'assumed-minimal' : 'known-points'),
+        planeDatumMode: modeOverride === 'assumed-minimal' ? 'minimum-constraint' : planeDatumMode,
+        knownPoints: pks,
+        heightBenchmarks: bms,
+        autoAdjust: true
+      },
+      modeOverride === 'assumed-minimal'
+        ? '已完成独立假定最小约束平差，生成内符合精度评定与五级工程目录。'
+        : '已完成严密最小二乘平差、精度评定、CAD 网图 (.dxf) 与五级工程归档！',
+      4
+    )
+  }
+
+  const handleToggleDisableObservation = async (obsId: string, disable: boolean): Promise<void> => {
+    const next = new Set(disabledObsSet)
+    if (disable) next.add(obsId)
+    else next.delete(obsId)
+    await runConfigureRequest(
+      {
+        disabledObservationIds: [...next],
+        autoAdjust: true
+      },
+      disable ? `已剥离观测值「${obsId}」并重新完成全网严密平差。` : `已恢复观测值「${obsId}」并重新完成全网严密平差。`,
+      4
+    )
+  }
+
+  const handleToggleRelaxPoint = async (pointId: string, relax: boolean): Promise<void> => {
+    const next = new Set(relaxedPointSet)
+    if (relax) next.add(pointId)
+    else next.delete(pointId)
+    await runConfigureRequest(
+      {
+        relaxedKnownPointIds: [...next],
+        autoAdjust: true
+      },
+      relax ? `已将起算点「${pointId}」转为待定点进行松弛重算。` : `已恢复「${pointId}」作为固定起算基准点并重算。`,
+      4
+    )
+  }
+
+  const handleSendDiagnosticsToAi = (): void => {
+    const diag = pkg?.smartDiagnostics
+    const lines = [
+      `请基于当前「${project.name}」的确定性最小二乘平差结果与数值仿真回执，出具一份专业测量总工级复核与处置建议（须标注“AI辅助审阅草稿，待注册测绘师/专业工程师复核签认”）：`,
+      diag ? `- 核心摘要：${diag.chiefEngineerSummaryZh}` : '',
+      ...(diag?.outlierSimulations.map((o) => `- 粗差剥离仿真：${o.actionSummaryZh}（疑似成因：${o.suspectedFieldCauseZh}）`) ?? []),
+      ...(diag?.datumStability.map((d) => `- 起算点稳定性（GB 50911）：${d.pointId} [${d.statusLabelZh}] — ${d.adviceZh}`) ?? []),
+      ...(diag?.weakZones.map((w) => `- 网形薄弱区：${w.targetLabel} — ${w.detailZh}`) ?? [])
+    ].filter(Boolean)
+
+    prepareEngineeringQuestion(workspaceRoot, project.id, lines.join('\n'), {
+      projectId: project.id,
+      section: 'control-network-ai-diagnostics',
+      networkId: pkg?.activeNetworkId,
+      adjustmentId: pkg?.latestAdjustmentId
+    })
+    onOpenAi?.()
+    setFeedback({ tone: 'info', message: '已将确定性平差指标与粗差/基准仿真回执填入右侧 Survey AI 会话框。' })
+  }
+
+  const handleExportSync = async (): Promise<void> => {
     if (!runtimeReady || busy || !pkg) return
     setBusy(true)
-    setBanner(null)
     try {
-      await runtimeJson(`/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/archive`, 'POST', {
-        ...(adjustment?.run.id ? { adjustmentId: adjustment.run.id } : {}),
-        idempotencyKey: `export-archive-${project.id}-${Date.now()}`
-      })
+      await runtimeJson(
+        `/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/export-archive`,
+        'POST',
+        {
+          adjustmentId: adjustment?.run.id ?? pkg.latestAdjustmentId,
+          idempotencyKey: `pkg-export-${project.id}-${Date.now()}`
+        }
+      )
       await onReloadAll()
-      setBanner({
+      setFeedback({
         tone: 'success',
-        text: `已将原始观测、科傻 .in2、外业检核表、Word/PDF 平差报告与 Excel 成果表归档至工程目录「${pkg.archiveRootRelativePath ?? project.name}」。`
+        message: `工程成果已同步写入工作区目录：${pkg.archiveRootRelativePath || project.name}`
       })
-    } catch (error) {
-      setBanner({ tone: 'error', text: surveyRuntimeErrorText(error instanceof Error ? error.message : String(error), 'zh') })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setFeedback({ tone: 'error', message: surveyRuntimeErrorText(msg, 'zh-CN') })
     } finally {
       setBusy(false)
     }
-  }, [adjustment?.run.id, busy, onReloadAll, pkg, project.id, project.name, runtimeReady])
+  }
 
-  const stepsMeta: ReadonlyArray<{ id: GuidedStep; title: string; subtitle: string; done: boolean }> = [
-    {
-      id: 1,
-      title: '工程目录与原始数据',
-      subtitle: pkg ? `${pkg.stationFiles.length} 个测站文件` : unmergedStationFileCount ? `待合并 ${unmergedStationFileCount} 站` : '导入手簿项目',
-      done: Boolean(pkg && pkg.stationFiles.length > 0)
-    },
-    {
-      id: 2,
-      title: '外业测站限差检核',
-      subtitle: pkg ? `${stationSummary.passedCount}/${stationSummary.total} 站合格` : '2C / 归零 / 较差',
-      done: Boolean(pkg && stationSummary.total > 0 && stationSummary.passedCount === stationSummary.total)
-    },
-    {
-      id: 3,
-      title: '起算基准与已知点',
-      subtitle:
-        pkg?.datumMode === 'known-points'
-          ? `${pkg.knownPoints.length} 个已知点`
-          : pkg?.datumMode === 'assumed-minimal'
-            ? '独立假定起算'
-            : '配置控制点',
-      done: Boolean(pkg && (pkg.datumMode === 'known-points' || pkg.datumMode === 'assumed-minimal'))
-    },
-    {
-      id: 4,
-      title: '整网严密平差与精度',
-      subtitle: hasSolvedAdjustment(adjustment)
-        ? `σ₀=${adjustment.result.unitWeightStdDev.toFixed(3)} · r=${adjustment.result.degreesOfFreedom}`
-        : '最小二乘解算',
-      done: hasSolvedAdjustment(adjustment)
-    },
-    {
-      id: 5,
-      title: '平差报告与分类归档',
-      subtitle: pkg?.archiveFiles.length ? `已归档 ${pkg.archiveFiles.length} 份文件` : '五级工程目录',
-      done: Boolean(pkg && pkg.archiveFiles.some((f) => f.category === '05_控制点成果表'))
+  const saveRenamedProject = async (): Promise<void> => {
+    const trimmed = nameDraft.trim()
+    if (!trimmed || trimmed === project.name) {
+      setEditingName(false)
+      return
     }
-  ]
-
-  // Adjustment derived tables for Step 4
-  const adjustmentTables = useMemo(() => {
-    if (!adjustment?.result) return null
-    const stationIds = new Set((pkg?.stationChecks ?? []).map((s) => s.stationId))
-    const knownIds = new Set((network?.knownPoints ?? []).map((k) => k.id))
-    const obsMap = new Map((network?.observations ?? []).map((o) => [o.id, o]))
-
-    let weakestId = '—'
-    let weakestMpMm = 0
-
-    const cpiiiRows: Array<{
-      id: string
-      role: string
-      isKnown: boolean
-      x: string
-      y: string
-      mxMm: string
-      myMm: string
-      mpMm: string
-      majorMm: string
-      minorMm: string
-      orientDeg: string
-    }> = []
-
-    const stationRows: Array<{
-      id: string
-      x: string
-      y: string
-      mxMm: string
-      myMm: string
-      mpMm: string
-      orientationDms: string
-    }> = []
-
-    for (const pt of adjustment.result.points) {
-      const isKnown = knownIds.has(pt.id)
-      const isStation = stationIds.has(pt.id)
-      const cxy = pt.xyErrorEllipse?.covarianceXY
-      const mx = cxy ? Math.sqrt(Math.max(0, cxy[0])) * 1_000 : ((pt.standardError ?? 0) * 1_000) / Math.SQRT2
-      const my = cxy ? Math.sqrt(Math.max(0, cxy[3])) * 1_000 : ((pt.standardError ?? 0) * 1_000) / Math.SQRT2
-      const mp = (pt.standardError ?? 0) * 1_000
-      if (!isKnown && !isStation && mp >= weakestMpMm) {
-        weakestMpMm = mp
-        weakestId = pt.id
-      }
-      if (isStation) {
-        const orientRad = adjustment.result.parameters[`orientation:${pt.id}`]
-        stationRows.push({
-          id: pt.id,
-          x: pt.x !== undefined ? pt.x.toFixed(5) : '—',
-          y: pt.y !== undefined ? pt.y.toFixed(5) : '—',
-          mxMm: mx.toFixed(2),
-          myMm: my.toFixed(2),
-          mpMm: mp.toFixed(2),
-          orientationDms: typeof orientRad === 'number' ? formatDmsRad(orientRad) : '—'
-        })
-      } else {
-        const ell = pt.xyErrorEllipse
-        cpiiiRows.push({
-          id: pt.id,
-          role: isKnown ? (pkg?.datumMode === 'assumed-minimal' ? '假定起算点' : '已知控制点') : 'CPIII待定点',
-          isKnown,
-          x: pt.x !== undefined ? pt.x.toFixed(5) : '—',
-          y: pt.y !== undefined ? pt.y.toFixed(5) : '—',
-          mxMm: isKnown ? '0.00' : mx.toFixed(2),
-          myMm: isKnown ? '0.00' : my.toFixed(2),
-          mpMm: isKnown ? '0.00' : mp.toFixed(2),
-          majorMm: isKnown || !ell ? '0.00' : (ell.semiMajor * 1_000).toFixed(2),
-          minorMm: isKnown || !ell ? '0.00' : (ell.semiMinor * 1_000).toFixed(2),
-          orientDeg: isKnown || !ell || ell.orientationRad === null ? '—' : (ell.orientationRad * RAD_TO_DEG).toFixed(1)
-        })
-      }
+    setBusy(true)
+    try {
+      await onRenameProject(trimmed)
+      setEditingName(false)
+      setFeedback({ tone: 'success', message: `工程项目名称已更新为「${trimmed}」` })
+    } catch (err) {
+      setFeedback({ tone: 'error', message: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(false)
     }
+  }
 
-    const residualRows = adjustment.result.observations.map((o) => {
-      const raw = obsMap.get(o.observationId)
-      const isAngular = o.unit === 'rad' || raw?.type === 'direction' || raw?.type === 'angle'
-      return {
-        id: o.observationId,
-        station: raw?.station ?? raw?.from ?? '—',
-        target: raw?.target ?? raw?.to ?? '—',
-        typeLabel: isAngular ? '水平方向' : '水平距离',
-        observedText: raw ? (isAngular ? formatDmsRad(raw.value) : `${raw.value.toFixed(5)} m`) : '—',
-        residualText: isAngular ? `${(o.residual * RAD_TO_ARCSEC).toFixed(2)}″` : `${(o.residual * 1_000).toFixed(2)} mm`,
-        stdRes: (o.standardizedResidual ?? 0).toFixed(2),
-        outlier: Boolean(o.outlier)
-      }
-    })
+  const filesByCategory = useMemo(() => {
+    const map = new Map<SurveyArchiveCategory, ControlPackageView['archiveFiles']>()
+    for (const cat of ARCHIVE_CATEGORIES) map.set(cat.id, [])
+    for (const f of pkg?.archiveFiles ?? []) {
+      const list = map.get(f.category)
+      if (list) list.push(f)
+    }
+    return map
+  }, [pkg?.archiveFiles])
 
-    const outlierCount = residualRows.filter((r) => r.outlier).length
-    const maxStdRes = residualRows.reduce((m, r) => Math.max(m, Number(r.stdRes)), 0)
-
-    return { cpiiiRows, stationRows, residualRows, weakestId, weakestMpMm, outlierCount, maxStdRes }
-  }, [adjustment?.result, network?.knownPoints, network?.observations, pkg?.datumMode, pkg?.stationChecks])
+  const planeObsCount = pkg?.planeObservations?.length ?? network?.observations?.length ?? 0
+  const heightObsCount = pkg?.heightObservations?.length ?? 0
+  const passedStationCount = (pkg?.stationChecks ?? []).filter((s) => s.passed).length
+  const totalStationCount = pkg?.stationChecks?.length ?? 0
 
   return (
-    <div data-testid="control-network-guided-workbench" className="space-y-4">
-      {/* Unmerged Legacy Multi-Station Auto-Healer Banner */}
+    <div className="space-y-4" data-testid="control-network-guided-workbench">
+      {/* Legacy Unmerged Files Self-Healing Banner */}
       {unmergedStationFileCount > 0 ? (
         <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/75 bg-amber-50/95 px-4 py-3 text-[12.5px] text-amber-950 shadow-2xs dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100"
           data-testid="cpiii-merge-unmerged-banner"
-          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-300/90 bg-amber-50/90 px-5 py-4 shadow-xs dark:border-amber-500/35 dark:bg-amber-500/10"
         >
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              <h3 className="text-[14px] font-semibold text-amber-950 dark:text-amber-100">
-                检测到当前工程包含 {unmergedStationFileCount} 个独立导入的全站仪测站文件（{unmergedStationNames.slice(0, 4).join('、')}
-                {unmergedStationNames.length > 4 ? ` 等 ${unmergedStationNames.length} 站` : ''}）
-              </h3>
-            </div>
-            <p className="mt-1 text-[12px] leading-5 text-amber-900/85 dark:text-amber-200/85">
-              轨道控制网 CPIII 需将同一测段全部自由设站测站联合组网平差，不能单站孤立解算。点击右侧按钮即可一键合并全部测站、执行多测回外业限差检核并按工程目录分类归档。
+            <p className="font-semibold">
+              检测到当前工程内有 {unmergedStationFileCount} 个独立导入的测量观测文件尚未合并组网（
+              {unmergedStationNames.slice(0, 4).join('、')}
+              {unmergedStationNames.length > 4 ? ` 等 ${unmergedStationNames.length} 个` : ''}）
+            </p>
+            <p className="mt-0.5 text-[11.5px] opacity-85">
+              控制网平差须将同一工程的所有测站/测段与控制点联合解算。点击右侧按钮即可一键自动合并并执行检核平差。
             </p>
           </div>
           <button
             type="button"
             disabled={!runtimeReady || busy}
-            onClick={() => void handleMergeExistingStations()}
-            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-accent px-4 text-[12.5px] font-semibold text-white shadow-xs transition hover:brightness-105 disabled:opacity-50"
+            onClick={() => void mergeUnmergedStations()}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-amber-600 px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:bg-amber-700 disabled:opacity-50"
           >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Layers className="h-4 w-4" />}
-            一键合并全部 {unmergedStationFileCount} 个测站组网
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
+            <span>一键合并全部 {unmergedStationFileCount} 个测站组网</span>
           </button>
         </div>
       ) : null}
 
-      {/* Status Notice */}
-      {banner ? (
-        <div
-          role="status"
-          className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-[12.5px] ${
-            banner.tone === 'error'
-              ? 'border-red-200 bg-red-50 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200'
-              : banner.tone === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'
-                : 'border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200'
-          }`}
-        >
-          <span>{banner.text}</span>
-          <button type="button" onClick={() => setBanner(null)} className="shrink-0 text-[11px] opacity-70 hover:opacity-100">
-            关闭
-          </button>
-        </div>
-      ) : null}
-
-      {/* 5-Step Guided Pipeline Bar */}
-      <nav
-        aria-label="控制网平差五步向导"
-        className="engineering-studio-card grid grid-cols-1 divide-y divide-slate-200/80 overflow-hidden sm:grid-cols-5 sm:divide-x sm:divide-y-0 dark:divide-white/[0.07]"
-      >
-        {stepsMeta.map((item) => {
-          const active = step === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={`cpiii-step-${item.id}`}
-              onClick={() => setStep(item.id)}
-              className={`flex items-center gap-2.5 px-3.5 py-3 text-left transition ${
-                active
-                  ? 'bg-accent/[0.07] dark:bg-accent/[0.14]'
-                  : 'hover:bg-slate-50/80 dark:hover:bg-white/[0.025]'
-              }`}
-            >
-              <span
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11.5px] font-bold ${
-                  active
-                    ? 'bg-accent text-white'
-                    : item.done
-                      ? 'bg-emerald-600 text-white'
-                      : 'border border-slate-300 bg-white text-ds-muted dark:border-white/20 dark:bg-white/[0.05]'
-                }`}
-              >
-                {item.done && !active ? '✓' : item.id}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className={`block truncate text-[12px] font-semibold ${active ? 'text-accent' : 'text-ds-ink'}`}>
-                  {item.title}
-                </span>
-                <span className="mt-0.5 block truncate text-[10.5px] text-ds-muted">{item.subtitle}</span>
-              </span>
-            </button>
-          )
-        })}
-      </nav>
-
-      {/* ==================== STEP 1: 工程目录与原始数据 ==================== */}
-      {step === 1 ? (
-        <section className="engineering-studio-card space-y-5 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200/75 pb-4 dark:border-white/[0.07]">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <FolderTree className="h-4 w-4 text-accent" />
-                <h3 className="text-[15px] font-semibold text-ds-ink">第一步：识别工程项目名称与归类原始测量数据</h3>
-              </div>
-              <p className="mt-1 text-[12px] leading-5 text-ds-muted">
-                直接选择现场全站仪手簿导出的整个工程文件夹，系统自动提取文件夹名称作为工程项目名，并将原始观测、已知点、检核表、平差报告与坐标成果表分类保存在同一工程目录下。
+      {/* Project Header + Dual-Network Switcher + 5-Step Pipeline Bar */}
+      <div className="engineering-studio-card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/75 bg-slate-50/65 px-5 py-3.5 dark:border-white/[0.07] dark:bg-white/[0.02]">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/12 text-accent">
+              <Compass className="h-4 w-4" strokeWidth={1.9} />
+            </span>
+            <div className="min-w-0">
+              {editingName ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void saveRenamedProject()
+                      if (e.key === 'Escape') setEditingName(false)
+                    }}
+                    className="h-8 w-64 rounded-lg border border-accent bg-ds-card px-2.5 text-[13.5px] font-semibold text-ds-ink outline-none"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void saveRenamedProject()}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11.5px] font-semibold text-white"
+                  >
+                    <Save className="h-3 w-3" /> 保存名称
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ds-ink">{project.name}</h2>
+                  <button
+                    type="button"
+                    onClick={() => setEditingName(true)}
+                    className="rounded-md border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[11px] text-ds-muted transition hover:text-ds-ink"
+                  >
+                    修改工程名
+                  </button>
+                  {(pkg?.detectedFormats ?? []).length > 0 ? (
+                    <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
+                      {(pkg?.detectedFormats ?? []).join(' · ')}
+                    </span>
+                  ) : null}
+                </div>
+              )}
+              <p className="mt-0.5 text-[11.5px] text-ds-muted">
+                {pkg
+                  ? `已加载 ${pkg.stationFiles.length} 个源文件 · 平面观测 ${planeObsCount} 条 · 高程测段 ${heightObsCount} 条 · 归档成果 ${pkg.archiveFiles.length} 份`
+                  : '支持科傻 .in2/.in1、全站仪 .suc/.gsi/.sdr/.rw5、天宝水准 .dat/.m5、南方 CASS .dat、Excel 手簿无感直读与交互录入'}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Dual-Network Switcher: Plane 2D vs Height/Leveling 1D */}
+            <div
+              className="inline-flex items-center rounded-xl border border-slate-200/90 bg-white p-0.5 text-[11.5px] shadow-2xs dark:border-white/10 dark:bg-slate-900"
+              role="tablist"
+              aria-label="控制网平差类型切换"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={domain === 'plane'}
+                data-testid="dual-domain-plane"
+                onClick={() => setDomain('plane')}
+                className={`rounded-lg px-3 py-1 font-semibold transition ${
+                  domain === 'plane'
+                    ? 'bg-accent text-white shadow-2xs'
+                    : 'text-ds-muted hover:text-ds-ink'
+                }`}
+              >
+                平面控制网 {planeObsCount > 0 ? `(${planeObsCount})` : ''}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={domain === 'height'}
+                data-testid="dual-domain-height"
+                onClick={() => setDomain('height')}
+                className={`rounded-lg px-3 py-1 font-semibold transition ${
+                  domain === 'height'
+                    ? 'bg-teal-600 text-white shadow-2xs'
+                    : 'text-ds-muted hover:text-ds-ink'
+                }`}
+              >
+                高程/水准网 {heightObsCount > 0 ? `(${heightObsCount})` : ''}
+              </button>
+            </div>
+
+            {onSwitchLegacySingleView ? (
+              <button
+                type="button"
+                onClick={onSwitchLegacySingleView}
+                className="rounded-lg border border-ds-border-muted bg-ds-card px-2.5 py-1.5 text-[11.5px] text-ds-muted transition hover:text-ds-ink"
+              >
+                单文件底层检视
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* 5-Step Guided Stepper */}
+        <div className="grid grid-cols-2 gap-px bg-slate-200/70 sm:grid-cols-5 dark:bg-white/[0.06]">
+          {(
+            [
+              {
+                id: 1 as GuidedStep,
+                num: '01',
+                title: '工程目录与录入',
+                sub: pkg ? `${pkg.stationFiles.length} 个文件已入库` : '导入文件夹或手簿录入',
+                done: Boolean(pkg)
+              },
+              {
+                id: 2 as GuidedStep,
+                num: '02',
+                title: '测站与闭合差检核',
+                sub:
+                  totalStationCount > 0
+                    ? `${passedStationCount}/${totalStationCount} 站合格`
+                    : (solvedPlane?.closures.length ?? 0) + (solvedHeight?.closures.length ?? 0) > 0
+                      ? `已检核 ${(solvedPlane?.closures.length ?? 0) + (solvedHeight?.closures.length ?? 0)} 条路线/环`
+                      : '测回/视距与闭合差',
+                done: Boolean(pkg)
+              },
+              {
+                id: 3 as GuidedStep,
+                num: '03',
+                title: '起算基准与两化改化',
+                sub:
+                  domain === 'height'
+                    ? `水准基准点 ${pkg?.heightBenchmarks?.length ?? 0} 个`
+                    : pkg?.planeDatumMode === 'free'
+                      ? '重心秩亏自由网'
+                      : `平面起算点 ${pkg?.planeKnownPoints?.length ?? pkg?.knownPoints.length ?? 0} 个`,
+                done: Boolean(pkg && (pkg.datumMode !== 'pending' || solvedHeight || solvedPlane))
+              },
+              {
+                id: 4 as GuidedStep,
+                num: '04',
+                title: '严密平差与 AI 诊断',
+                sub:
+                  domain === 'height' && solvedHeight
+                    ? `μ = ±${solvedHeight.unitWeightMuMm.toFixed(2)} ${solvedHeight.unitWeightLabel}`
+                    : solvedPlane
+                      ? `σ₀ = ±${solvedPlane.sigma0.toFixed(3)} · 1:${solvedPlane.weakestRelativeEdge?.denom ?? '—'}`
+                      : solvedLegacy
+                        ? `σ₀ = ${adjustment.result.unitWeightStdDev.toFixed(3)}`
+                        : 'HVCE / 抗差 / 误差椭圆',
+                done: anySolved
+              },
+              {
+                id: 5 as GuidedStep,
+                num: '05',
+                title: 'CAD 网图与五级归档',
+                sub: pkg?.archiveFiles.length ? `${pkg.archiveFiles.length} 份分类成果` : 'DXF / COSA / Word / Excel',
+                done: Boolean(pkg && pkg.archiveFiles.length >= 4)
+              }
+            ] as const
+          ).map((item) => {
+            const active = step === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setStep(item.id)}
+                data-testid={`cpiii-step-${item.id}`}
+                className={`flex flex-col items-start px-3.5 py-2.5 text-left transition ${
+                  active
+                    ? 'bg-white ring-2 ring-inset ring-accent dark:bg-[#1d212a]'
+                    : 'bg-white/90 hover:bg-slate-50 dark:bg-[#171a20] dark:hover:bg-white/[0.04]'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-1">
+                  <span className={`text-[10.5px] font-bold tracking-wider ${active ? 'text-accent' : 'text-ds-faint'}`}>
+                    STEP {item.num}
+                  </span>
+                  {item.done ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : null}
+                </div>
+                <span className={`mt-0.5 text-[12.5px] font-semibold ${active ? 'text-ds-ink' : 'text-ds-muted'}`}>
+                  {item.title}
+                </span>
+                <span className="mt-0.5 w-full truncate text-[11px] text-ds-faint">{item.sub}</span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Feedback Banner */}
+      {feedback ? (
+        <div
+          role={feedback.tone === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-[12px] ${
+            feedback.tone === 'error'
+              ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200'
+              : feedback.tone === 'success'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'
+                : 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200'
+          }`}
+        >
+          <span>{feedback.message}</span>
+          <button type="button" onClick={() => setFeedback(null)} className="text-current/70 hover:text-current">
+            ×
+          </button>
+        </div>
+      ) : null}
+
+      {/* ==================== STEP 1: FOLDER IMPORT & PA2005 MANUAL SPREADSHEET ==================== */}
+      {step === 1 ? (
+        <div className="engineering-studio-card p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h3 className="text-[14.5px] font-semibold text-ds-ink">第一步：导入外业工程文件夹或交互式录入观测手簿</h3>
+              <p className="mt-1 max-w-2xl text-[12px] leading-5 text-ds-muted">
+                自动识别文件夹工程名与编码（UTF-8 / GB18030），零手工映射直读科傻平面网（<code>.in2</code>）、科傻水准网（<code>.in1</code>）、全站仪多测回（<code>.suc</code> / <code>.gsi</code> / <code>.sdr</code> / <code>.rw5</code>）、天宝 DiNi03 数字水准（<code>.dat</code> / <code>.m5</code>）、南方 CASS 控制点（<code>.dat</code>）及 Excel 外业手簿（<code>.xlsx</code> / <code>.csv</code>）。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 disabled={!runtimeReady || busy}
                 onClick={onChooseFolder}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
+                data-testid="cpiii-import-folder-btn"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
               >
-                <FolderOpen className="h-3.5 w-3.5" />
-                导入工程文件夹（手簿项目）
+                <FolderOpen className="h-4 w-4" />
+                <span>选择测量工程文件夹导入</span>
               </button>
               <button
                 type="button"
                 disabled={!runtimeReady || busy}
                 onClick={onChooseFiles}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
               >
                 <Upload className="h-3.5 w-3.5" />
-                补传测量/已知点文件
+                <span>选择手簿/平差文件导入</span>
               </button>
-            </div>
-          </div>
-
-          {/* Inline Project Name Editor */}
-          <div className="grid gap-4 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end dark:border-white/[0.08] dark:bg-white/[0.02]">
-            <label className="block text-[12px] font-medium text-ds-ink">
-              工程项目名称（对应工作区工程归档总目录名）
-              <input
-                value={projectNameInput}
-                onChange={(e) => setProjectNameInput(e.target.value)}
-                placeholder="例如：宁波地铁X号线某区间CPIII轨道控制网"
-                className="mt-1.5 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink outline-none focus:border-accent"
-              />
-            </label>
-            <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={!runtimeReady || busy || !projectNameInput.trim() || projectNameInput.trim() === project.name}
-                onClick={() => void handleSaveProjectName()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 text-[12px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-40 dark:bg-white dark:text-zinc-950"
+                data-testid="manual-fieldbook-toggle"
+                onClick={() => setManualOpen((v) => !v)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-medium text-accent transition hover:bg-accent/5"
               >
-                <Save className="h-3.5 w-3.5" />
-                保存工程名称
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>{manualOpen ? '收起交互式手簿录入' : '平差易式交互手簿录入'}</span>
               </button>
-              {pkg?.archiveFiles[0] ? (
-                <button
-                  type="button"
-                  onClick={() => void revealGeneratedWorkspaceFile({ workspaceRoot, path: pkg.archiveFiles[0]!.relativePath })}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  在访达中打开工程目录
-                </button>
-              ) : null}
             </div>
           </div>
 
-          {/* 5-Folder Engineering Directory Classification View */}
-          <div>
-            <div className="mb-2.5 flex items-center justify-between">
-              <h4 className="text-[13px] font-semibold text-ds-ink">
-                工程项目标准五级分类目录（{workspaceRoot ? `${project.name}/` : '工程工作区'}）
-              </h4>
-              {pkg ? (
-                <span className="text-[11.5px] text-ds-muted">
-                  已归类 {pkg.stationFiles.length} 个原始测站 · 共 {pkg.archiveFiles.length} 份工程文件
-                </span>
-              ) : null}
-            </div>
-            <div className="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-5">
-              {ARCHIVE_CATEGORIES.map((cat) => {
-                const filesInCat = (pkg?.archiveFiles ?? []).filter((f) => f.category === cat.id)
-                return (
-                  <div
-                    key={cat.id}
-                    className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-ds-card p-3.5 dark:border-white/[0.08]"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate font-mono text-[12px] font-semibold text-ds-ink">{cat.titleZh}</span>
-                        <span
-                          className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                            filesInCat.length > 0
-                              ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-slate-100 text-ds-faint dark:bg-white/[0.06]'
-                          }`}
-                        >
-                          {filesInCat.length} 份
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-[11px] leading-4 text-ds-muted">{cat.descZh}</p>
-                    </div>
-                    {filesInCat.length > 0 ? (
-                      <div className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-accent dark:border-white/[0.06]">
-                        {filesInCat.slice(0, 2).map((f) => (
-                          <button
-                            key={f.relativePath}
-                            type="button"
-                            onClick={() => previewWorkspaceFile({ workspaceRoot, path: f.relativePath })}
-                            className="block max-w-full truncate text-left hover:underline"
-                          >
-                            {f.fileName}
-                          </button>
-                        ))}
-                        {filesInCat.length > 2 ? (
-                          <span className="text-[10.5px] text-ds-faint">等共 {filesInCat.length} 个文件</span>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <p className="mt-3 border-t border-slate-100 pt-2 text-[10.5px] text-ds-faint dark:border-white/[0.06]">
-                        随对应处理步骤自动生成
-                      </p>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Step 1 Footer CTA */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/75 pt-4 dark:border-white/[0.07]">
-            <div className="text-[12px] text-ds-muted">
-              {pkg ? (
-                <span>
-                  已识别 <strong>{pkg.stationChecks.length}</strong> 个全站仪多测回测站（仪器：
-                  {stationSummary.instruments.join(' / ') || '全站仪'}），共连接{' '}
-                  <strong>{pkg.localTopologyPoints.filter((p) => p.role !== 'station').length}</strong> 个观测目标点。
-                </span>
-              ) : unmergedStationFileCount > 0 ? (
-                <span>请先点击顶部「一键合并全部 {unmergedStationFileCount} 个测站组网」完成测站归并。</span>
-              ) : (
-                <span>请导入手簿工程文件夹或测量原始文件开始处理。</span>
-              )}
-              {onSwitchLegacySingleView ? (
-                <button
-                  type="button"
-                  onClick={onSwitchLegacySingleView}
-                  className="ml-3 text-[11.5px] text-ds-faint underline hover:text-ds-ink"
-                >
-                  切换单文件高级检视
-                </button>
-              ) : null}
-            </div>
-            {pkg ? (
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105"
-              >
-                下一步：外业测站多测回限差检核
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
-
-      {/* ==================== STEP 2: 外业测站多测回检核 ==================== */}
-      {step === 2 ? (
-        <section className="engineering-studio-card space-y-5 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200/75 pb-4 dark:border-white/[0.07]">
-            <div>
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                <h3 className="text-[15px] font-semibold text-ds-ink">第二步：全站仪测站多测回外业限差检核</h3>
-              </div>
-              <p className="mt-1 text-[12px] leading-5 text-ds-muted">
-                严格按全圆方向观测法自动核查每站盘左/盘右半测回归零差、同测回 2C 互差、竖盘指标差互差及各测回方向与平距较差，并计算归零方向中数与水平距离中数。
-              </p>
-            </div>
-            <label className="block text-[11.5px] font-medium text-ds-muted">
-              执行限差等级标准
-              <select
-                value={tolerancePreset}
-                disabled={busy || !runtimeReady}
-                onChange={(e) => void handleChangeTolerancePreset(e.target.value as CpiiiTolerancePresetId)}
-                className="mt-1 block h-9 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent"
-              >
-                {TOLERANCE_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          {pkg && pkg.stationChecks.length > 0 ? (
-            <>
-              {/* KPI Strip */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">外业检核合格率</p>
-                  <p className="mt-1 text-[16px] font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                    {stationSummary.passedCount} / {stationSummary.total} 站
+          {/* PA2005-Style Interactive Observation Spreadsheet */}
+          {manualOpen ? (
+            <div className="rounded-xl border border-accent/25 bg-slate-50/75 p-4 space-y-3 dark:bg-white/[0.02]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-[13px] font-semibold text-ds-ink">
+                    {domain === 'plane'
+                      ? '交互式平面测站观测手簿（支持方向 L / 水平角 J / 平距 S / 方位角 A，角度按 D.MMSS 如 85.301500 录入）'
+                      : '交互式水准/三角高程测段手簿（录入起点、终点、观测高差 Δh(m)、路线长 km 与站数）'}
+                  </h4>
+                  <p className="text-[11px] text-ds-muted">
+                    无需外部文件即可直接建网平差；也可在上方切换「平面控制网 / 高程水准网」并前往第三步配置起算点。
                   </p>
                 </div>
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">最大半测回归零差</p>
-                  <p className="mt-1 text-[16px] font-bold tabular-nums text-ds-ink">{stationSummary.maxZero.toFixed(2)}″</p>
-                </div>
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">最大同测回 2C 互差</p>
-                  <p className="mt-1 text-[16px] font-bold tabular-nums text-ds-ink">{stationSummary.max2C.toFixed(2)}″</p>
-                </div>
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">最大各测回方向较差</p>
-                  <p className="mt-1 text-[16px] font-bold tabular-nums text-ds-ink">{stationSummary.maxDir.toFixed(2)}″</p>
-                </div>
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">最大各测回平距较差</p>
-                  <p className="mt-1 text-[16px] font-bold tabular-nums text-ds-ink">{stationSummary.maxDist.toFixed(2)} mm</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (domain === 'plane') {
+                        setManualPlaneRows((rows) => [
+                          ...rows,
+                          { rowKey: `mp-${Date.now()}`, station: 'ST1', target: '', backsight: '', type: 'direction', rawValue: '' }
+                        ])
+                      } else {
+                        setManualHeightRows((rows) => [
+                          ...rows,
+                          { rowKey: `mh-${Date.now()}`, from: '', to: '', deltaHeightM: '', routeLengthKm: '0.30', stationCount: '6' }
+                        ])
+                      }
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> 新增观测行
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!runtimeReady || busy}
+                    onClick={() => void handleSaveManualFieldbook()}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs disabled:opacity-50"
+                  >
+                    <Play className="h-3.5 w-3.5" /> 保存观测手簿并解算
+                  </button>
                 </div>
               </div>
 
-              {/* Instant Flagged Station Callout */}
-              {pkg.stationChecks.some((s) => !s.passed) ? (
-                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-300/75 bg-amber-50/90 px-4 py-2.5 text-[12px] text-amber-950 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100">
-                  <div>
-                    <strong>待复核测站提示：</strong>
-                    {pkg.stationChecks
-                      .filter((s) => !s.passed)
-                      .map((s) => `${s.stationId}（${s.exceededChecks.join('；') || '指标超限'}）`)
-                      .join('、')}
-                    <span className="ml-1.5 text-[11.5px] opacity-85">已置顶显示，点击行可展开各目标方向与测回较差明细。</span>
-                  </div>
+              {domain === 'plane' ? (
+                <div className="overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                      <tr>
+                        <th className="px-3 py-2">测站点号</th>
+                        <th className="px-3 py-2">观测类型</th>
+                        <th className="px-3 py-2">后视点(仅水平角)</th>
+                        <th className="px-3 py-2">照准目标点</th>
+                        <th className="px-3 py-2">观测值 (D.MMSS 或 m)</th>
+                        <th className="w-10 px-2 py-2" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/60">
+                      {manualPlaneRows.map((row, idx) => (
+                        <tr key={row.rowKey}>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.station}
+                              onChange={(e) =>
+                                setManualPlaneRows((cur) => cur.map((r, i) => (i === idx ? { ...r, station: e.target.value } : r)))
+                              }
+                              className="h-7 w-24 rounded border border-ds-border-muted bg-transparent px-2 text-[12px]"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <select
+                              value={row.type}
+                              onChange={(e) =>
+                                setManualPlaneRows((cur) =>
+                                  cur.map((r, i) => (i === idx ? { ...r, type: e.target.value as ManualPlaneDraftRow['type'] } : r))
+                                )
+                              }
+                              className="h-7 rounded border border-ds-border-muted bg-ds-card px-2 text-[12px]"
+                            >
+                              <option value="direction">方向值 (L)</option>
+                              <option value="distance">水平距离 (S)</option>
+                              <option value="angle">水平夹角 (J)</option>
+                              <option value="azimuth">坐标方位角 (A)</option>
+                            </select>
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.backsight}
+                              disabled={row.type !== 'angle'}
+                              placeholder={row.type === 'angle' ? '左目标' : '—'}
+                              onChange={(e) =>
+                                setManualPlaneRows((cur) => cur.map((r, i) => (i === idx ? { ...r, backsight: e.target.value } : r)))
+                              }
+                              className="h-7 w-24 rounded border border-ds-border-muted bg-transparent px-2 text-[12px] disabled:opacity-40"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.target}
+                              onChange={(e) =>
+                                setManualPlaneRows((cur) => cur.map((r, i) => (i === idx ? { ...r, target: e.target.value } : r)))
+                              }
+                              className="h-7 w-24 rounded border border-ds-border-muted bg-transparent px-2 text-[12px]"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.rawValue}
+                              onChange={(e) =>
+                                setManualPlaneRows((cur) => cur.map((r, i) => (i === idx ? { ...r, rawValue: e.target.value } : r)))
+                              }
+                              className="h-7 w-36 rounded border border-ds-border-muted bg-transparent px-2 tabular-nums text-[12px]"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setManualPlaneRows((cur) => cur.filter((_, i) => i !== idx))}
+                              className="text-ds-faint hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                      <tr>
+                        <th className="px-3 py-2">后视起点</th>
+                        <th className="px-3 py-2">前视终点</th>
+                        <th className="px-3 py-2">观测高差 Δh (m)</th>
+                        <th className="px-3 py-2">测段长度 L (km)</th>
+                        <th className="px-3 py-2">测站数 n</th>
+                        <th className="w-10 px-2 py-2" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/60">
+                      {manualHeightRows.map((row, idx) => (
+                        <tr key={row.rowKey}>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.from}
+                              onChange={(e) =>
+                                setManualHeightRows((cur) => cur.map((r, i) => (i === idx ? { ...r, from: e.target.value } : r)))
+                              }
+                              className="h-7 w-24 rounded border border-ds-border-muted bg-transparent px-2 text-[12px]"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.to}
+                              onChange={(e) =>
+                                setManualHeightRows((cur) => cur.map((r, i) => (i === idx ? { ...r, to: e.target.value } : r)))
+                              }
+                              className="h-7 w-24 rounded border border-ds-border-muted bg-transparent px-2 text-[12px]"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.deltaHeightM}
+                              onChange={(e) =>
+                                setManualHeightRows((cur) => cur.map((r, i) => (i === idx ? { ...r, deltaHeightM: e.target.value } : r)))
+                              }
+                              className="h-7 w-32 rounded border border-ds-border-muted bg-transparent px-2 tabular-nums text-[12px]"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.routeLengthKm}
+                              onChange={(e) =>
+                                setManualHeightRows((cur) => cur.map((r, i) => (i === idx ? { ...r, routeLengthKm: e.target.value } : r)))
+                              }
+                              className="h-7 w-24 rounded border border-ds-border-muted bg-transparent px-2 tabular-nums text-[12px]"
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <input
+                              value={row.stationCount}
+                              onChange={(e) =>
+                                setManualHeightRows((cur) => cur.map((r, i) => (i === idx ? { ...r, stationCount: e.target.value } : r)))
+                              }
+                              className="h-7 w-20 rounded border border-ds-border-muted bg-transparent px-2 tabular-nums text-[12px]"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setManualHeightRows((cur) => cur.filter((_, i) => i !== idx))}
+                              className="text-ds-faint hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {pkg && pkg.stationFiles.length > 0 ? (
+            <div className="space-y-3 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ds-border-muted bg-slate-50/70 px-4 py-2.5 text-[12px] dark:bg-white/[0.03]">
+                <span>
+                  归档根目录：
+                  <strong className="ml-1 font-mono text-ds-ink">{pkg.archiveRootRelativePath || project.name}</strong>
+                  <span className="ml-2 text-ds-muted">（原始观测、DXF 网图、科傻输入输出、平差报告已分类存放）</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-zinc-900 px-3 text-[12px] font-semibold text-white dark:bg-white dark:text-zinc-950"
+                >
+                  <span>进入外业与闭合差检核</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                <div className="max-h-64 overflow-y-auto">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <tr>
+                        <th className="px-3.5 py-2 font-medium">序号</th>
+                        <th className="px-3.5 py-2 font-medium">原始文件名</th>
+                        <th className="px-3.5 py-2 font-medium">解析详情</th>
+                        <th className="px-3.5 py-2 font-medium">文件大小</th>
+                        <th className="px-3.5 py-2 font-medium">SHA-256 校验摘要</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {pkg.stationFiles.map((sf, idx) => {
+                        const st = pkg.stationChecks.find((s) => s.sha256 === sf.sha256)
+                        const lvl = (pkg.levelingFileChecks ?? []).find((l) => l.fileName === sf.fileName)
+                        return (
+                          <tr key={sf.sha256} className="hover:bg-slate-50/60 dark:hover:bg-white/[0.02]">
+                            <td className="px-3.5 py-2 tabular-nums text-ds-faint">{idx + 1}</td>
+                            <td className="px-3.5 py-2 font-mono font-medium text-ds-ink">{sf.fileName}</td>
+                            <td className="px-3.5 py-2 text-ds-muted">
+                              {st
+                                ? `全站仪测站 ${st.stationId} · ${st.observedRounds}测回 / ${st.observedDirections}方向`
+                                : lvl
+                                  ? `${lvl.instrumentType} · ${lvl.stationCount}站 · ${lvl.totalRouteLengthKm.toFixed(3)} km`
+                                  : (pkg.detectedFormats ?? []).join(' / ') || '测量观测/控制点数据'}
+                            </td>
+                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">{formatByteSize(sf.sizeBytes)}</td>
+                            <td className="px-3.5 py-2 font-mono text-[11px] text-ds-faint">{sf.sha256.slice(0, 16)}…</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          ) : !manualOpen ? (
+            <div
+              onClick={onChooseFolder}
+              className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-accent/35 bg-accent/[0.03] px-6 py-10 text-center transition hover:border-accent hover:bg-accent/[0.06]"
+            >
+              <FolderTree className="h-9 w-9 text-accent" strokeWidth={1.6} />
+              <p className="mt-3 text-[14px] font-semibold text-ds-ink">
+                点击选择外业项目文件夹，或将包含 .in2 / .in1 / .suc / .dat / .gsi / .xlsx 的文件夹拖入窗口
+              </p>
+              <p className="mt-1 text-[12px] text-ds-muted">
+                系统将自动提取文件夹名称作为工程名，一步完成平面控制网与高程水准网双网识别、概算、闭合差检核与严密平差
+              </p>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* ==================== STEP 2: FIELD QC & PRE-ADJUSTMENT CLOSURES ==================== */}
+      {step === 2 ? (
+        <div className="engineering-studio-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-[14.5px] font-semibold text-ds-ink">
+                {pkg?.stationChecks.length
+                  ? '第二步：全站仪测站多测回外业限差检核与闭合差校核'
+                  : '第二步：测量规范等级、数字水准测站限差与平差前闭合差检核'}
+              </h3>
+              <p className="mt-0.5 text-[12px] text-ds-muted">
+                严格对标国家与行业工程测量规范（GB 50026 / TB 10601 / GB 50308 / GB 12897 / GB 12898），自动搜索独立闭合环与附合路线闭合差。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {domain === 'plane' ? (
+                <select
+                  value={planeGrade}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const next = e.target.value as PlaneGradePresetId
+                    setPlaneGrade(next)
+                    void runConfigureRequest(
+                      { planeGradePreset: next, autoAdjust: anySolved },
+                      `已切换平面规范等级至「${PLANE_GRADE_OPTIONS.find((o) => o.id === next)?.label ?? next}」并更新限差。`
+                    )
+                  }}
+                  className="h-9 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"
+                >
+                  {PLANE_GRADE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  value={heightGrade}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const next = e.target.value as HeightGradePresetId
+                    setHeightGrade(next)
+                    void runConfigureRequest(
+                      { heightGradePreset: next, autoAdjust: anySolved },
+                      `已切换高程规范等级至「${HEIGHT_GRADE_OPTIONS.find((o) => o.id === next)?.label ?? next}」并更新限差。`
+                    )
+                  }}
+                  className="h-9 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"
+                >
+                  {HEIGHT_GRADE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                className="inline-flex h-9 items-center gap-1 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs"
+              >
+                <span>下一步：起算基准与网形</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* 2A. Multi-round TPS Station Checks (.suc) */}
+          {pkg && pkg.stationChecks.length > 0 ? (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/60 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">多测回全站仪测站</span>
+                  <p className="mt-1 text-[20px] font-semibold tabular-nums text-ds-ink">{totalStationCount} 站</p>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/60 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">外业限差合格率</span>
+                  <p className="mt-1 text-[20px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                    {passedStationCount} / {totalStationCount}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/60 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">全网最大 2C 互差</span>
+                  <p className="mt-1 text-[20px] font-semibold tabular-nums text-ds-ink">
+                    {Math.max(0, ...pkg.stationChecks.map((s) => s.maxTwoCSpreadArcSec)).toFixed(2)}″
+                  </p>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/60 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">全网最大测回平距较差</span>
+                  <p className="mt-1 text-[20px] font-semibold tabular-nums text-ds-ink">
+                    {Math.max(0, ...pkg.stationChecks.map((s) => s.maxDistanceSpreadMm)).toFixed(2)} mm
+                  </p>
+                </div>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                      <tr>
+                        <th className="w-8 px-3 py-2.5" />
+                        <th className="px-3 py-2.5 font-medium">测站号</th>
+                        <th className="px-3 py-2.5 font-medium">测回/方向</th>
+                        <th className="px-3 py-2.5 font-medium">零方向点</th>
+                        <th className="px-3 py-2.5 font-medium">半测回归零差</th>
+                        <th className="px-3 py-2.5 font-medium">同测回2C互差</th>
+                        <th className="px-3 py-2.5 font-medium">指标差互差</th>
+                        <th className="px-3 py-2.5 font-medium">测回方向较差</th>
+                        <th className="px-3 py-2.5 font-medium">测回距离较差</th>
+                        <th className="px-3 py-2.5 font-medium">结论</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {pkg.stationChecks.map((st) => {
+                        const expanded = expandedStationId === st.sha256
+                        return (
+                          <StationCheckRowGroup
+                            key={st.sha256}
+                            station={st}
+                            expanded={expanded}
+                            onToggle={() => setExpandedStationId(expanded ? null : st.sha256)}
+                          />
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 2B. Digital Leveling Station QC (DiNi03 / DNA03) */}
+          {pkg?.levelingFileChecks && pkg.levelingFileChecks.length > 0 ? (
+            <div className="space-y-2">
+              <h4 className="text-[13px] font-semibold text-ds-ink">数字水准仪外业测站视距与读数限差检核</h4>
+              <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                <table className="min-w-full text-left text-[12px]">
+                  <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                    <tr>
+                      <th className="px-3.5 py-2">手簿文件</th>
+                      <th className="px-3.5 py-2">仪器型号</th>
+                      <th className="px-3.5 py-2">合格/总站数</th>
+                      <th className="px-3.5 py-2">路线总长</th>
+                      <th className="px-3.5 py-2">最大视线长</th>
+                      <th className="px-3.5 py-2">最大前后视距差</th>
+                      <th className="px-3.5 py-2">最大累计视距差</th>
+                      <th className="px-3.5 py-2">外业结论</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-ds-border-muted/70">
+                    {pkg.levelingFileChecks.map((lf) => (
+                      <tr key={lf.fileName}>
+                        <td className="px-3.5 py-2 font-mono font-medium text-ds-ink">{lf.fileName}</td>
+                        <td className="px-3.5 py-2 text-ds-muted">{lf.instrumentType}</td>
+                        <td className="px-3.5 py-2 tabular-nums">
+                          {lf.passedStationCount} / {lf.stationCount}
+                        </td>
+                        <td className="px-3.5 py-2 tabular-nums">{lf.totalRouteLengthKm.toFixed(3)} km</td>
+                        <td className="px-3.5 py-2 tabular-nums">{lf.maxSightLengthM.toFixed(2)} m</td>
+                        <td className="px-3.5 py-2 tabular-nums">{lf.maxSightImbalanceM.toFixed(2)} m</td>
+                        <td className="px-3.5 py-2 tabular-nums">{lf.maxCumulativeImbalanceM.toFixed(2)} m</td>
+                        <td className="px-3.5 py-2">
+                          <span
+                            className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                              lf.passed ? 'bg-emerald-500/12 text-emerald-700' : 'bg-amber-500/15 text-amber-800'
+                            }`}
+                          >
+                            {lf.passed ? '合格' : '部分超限'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 2C. Pre-Adjustment Traverse / Leveling Loop Closure Check Table */}
+          <div className="space-y-2">
+            <h4 className="text-[13px] font-semibold text-ds-ink">
+              平差前闭合环与附合路线闭合差检核表（导线 fβ, fs, 1:K / 水准 fh, ±c√L）
+            </h4>
+            {(solvedPlane?.closures.length ?? 0) + (solvedHeight?.closures.length ?? 0) > 0 ? (
+              <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                      <tr>
+                        <th className="px-3.5 py-2">所属网络</th>
+                        <th className="px-3.5 py-2">闭合环 / 附合路线</th>
+                        <th className="px-3.5 py-2">路线长度</th>
+                        <th className="px-3.5 py-2">站数/角数</th>
+                        <th className="px-3.5 py-2">实测闭合差</th>
+                        <th className="px-3.5 py-2">规范允许限差</th>
+                        <th className="px-3.5 py-2">结论</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {(solvedPlane?.closures ?? []).map((pc) => (
+                        <tr key={pc.id}>
+                          <td className="px-3.5 py-2 text-accent font-medium">平面网</td>
+                          <td className="px-3.5 py-2 font-medium text-ds-ink">{pc.label}</td>
+                          <td className="px-3.5 py-2 tabular-nums">{pc.totalLengthM.toFixed(2)} m</td>
+                          <td className="px-3.5 py-2 tabular-nums">{pc.angleCount}</td>
+                          <td className="px-3.5 py-2 tabular-nums font-medium">
+                            {pc.fsMm !== undefined
+                              ? `fβ=${pc.angularClosureArcSec?.toFixed(1) ?? '—'}″ · fs=${pc.fsMm.toFixed(1)}mm (1:${pc.relativeClosureDenom ?? '—'})`
+                              : `${pc.angularClosureArcSec?.toFixed(1) ?? '—'}″`}
+                          </td>
+                          <td className="px-3.5 py-2 tabular-nums text-ds-muted">
+                            {pc.relativeLimitDenom !== undefined
+                              ? `±${pc.angularLimitArcSec?.toFixed(1) ?? '—'}″ · 1:${pc.relativeLimitDenom}`
+                              : `±${pc.angularLimitArcSec?.toFixed(1) ?? '—'}″`}
+                          </td>
+                          <td className="px-3.5 py-2">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                pc.passed ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/15 text-rose-700'
+                              }`}
+                            >
+                              {pc.passed ? '合格' : '超限'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                      {(solvedHeight?.closures ?? []).map((hc) => (
+                        <tr key={hc.id}>
+                          <td className="px-3.5 py-2 text-teal-700 dark:text-teal-300 font-medium">高程网</td>
+                          <td className="px-3.5 py-2 font-medium text-ds-ink">{hc.label}</td>
+                          <td className="px-3.5 py-2 tabular-nums">{hc.lengthKm.toFixed(3)} km</td>
+                          <td className="px-3.5 py-2 tabular-nums">{hc.stationCount} 站</td>
+                          <td className="px-3.5 py-2 tabular-nums font-semibold">
+                            {hc.closureMm >= 0 ? `+${hc.closureMm.toFixed(2)}` : hc.closureMm.toFixed(2)} mm
+                          </td>
+                          <td className="px-3.5 py-2 tabular-nums text-ds-muted">±{hc.limitMm.toFixed(2)} mm</td>
+                          <td className="px-3.5 py-2">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                hc.passed ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/15 text-rose-700'
+                              }`}
+                            >
+                              {hc.passed ? '合格' : '超限'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-ds-border-muted bg-slate-50/60 px-4 py-3 text-[12px] text-ds-muted dark:bg-white/[0.02]">
+                当前自由设站边角交会网多余观测将直接通过第四步「最小二乘残差与 Baarda 数据探测 ($|w_i|$)」进行严密检核。
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {/* ==================== STEP 3: DATUM, TWO-REDUCTIONS & TOPOLOGY ==================== */}
+      {step === 3 ? (
+        <div className="engineering-studio-card p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-[14.5px] font-semibold text-ds-ink">
+                {domain === 'plane'
+                  ? '第三步：平面控制网拓扑预览、两化改化与起算控制点配置'
+                  : '第三步：高程/水准网路线拓扑、定权方式与已知水准点配置'}
+              </h3>
+              <p className="mt-0.5 text-[12px] text-ds-muted">
+                {domain === 'plane'
+                  ? '支持固定已知点严密约束、最小约束（一点一方向·无尺度扭曲）及重心基准秩亏自由网，并可选开启 Helmert 方差分量定权与 IGG III 抗差估计。'
+                  : '支持按测段路线长度 P=1/L(km) 或测站数 P=1/n 严密定权，自动输出每公里高差全中误差 μ 与水准点高程中误差。'}
+              </p>
+            </div>
+            <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/[0.06] px-3.5 text-[12px] font-semibold text-accent transition hover:bg-accent/12">
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              <span>导入已知点/水准点表 (.dat / .txt / .csv)</span>
+              <input
+                type="file"
+                accept=".txt,.csv,.dat,.tsv,.xyh,.xyz"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) void handleKnownPointsFileImport(file)
+                }}
+              />
+            </label>
+          </div>
+
+          {/* Interactive SVG Network Map */}
+          {domain === 'plane' ? (
+            <PlaneNetworkDiagram points={diagramPoints} edges={diagramEdges} candidateIds={candidateIdSet} showEllipses={false} />
+          ) : (
+            <LevelingNetworkDiagram
+              points={solvedHeight?.points ?? []}
+              observations={
+                solvedHeight?.observations ??
+                (pkg?.heightObservations ?? []).map((o) => ({
+                  id: o.id,
+                  from: o.from,
+                  to: o.to,
+                  observedDhM: o.deltaHeightM,
+                  routeLengthKm: o.routeLengthKm ?? 0.1
+                }))
+              }
+            />
+          )}
+
+          {/* Relaxed Known Points Notice */}
+          {relaxedPointSet.size > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50/90 px-3.5 py-2 text-[12px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+              <span>已将疑似位移/沉降起算点转为待定点松弛解算：{[...relaxedPointSet].join('、')}</span>
+              <div className="flex items-center gap-1.5">
+                {[...relaxedPointSet].map((pid) => (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => void handleToggleRelaxPoint(pid, false)}
+                    className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 shadow-2xs"
+                  >
+                    恢复 {pid} 固定约束
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {domain === 'plane' ? (
+            <>
+              {/* Candidate CPII Control Point Quick Picks */}
+              {pkg?.candidateControlPointIds.length ? (
+                <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/65 px-4 py-2.5 text-[12px] dark:border-emerald-500/25 dark:bg-emerald-500/10">
+                  <span className="font-semibold text-emerald-900 dark:text-emerald-200">识别到网端联测控制点候选：</span>
+                  <span className="ml-2 inline-flex flex-wrap gap-1.5">
+                    {pkg.candidateControlPointIds.map((cid) => (
+                      <button
+                        key={cid}
+                        type="button"
+                        onClick={() => {
+                          if (!knownRows.some((r) => r.id.trim() === cid)) {
+                            setKnownRows((prev) => [...prev, { rowKey: `add-${cid}-${Date.now()}`, id: cid, x: '', y: '', height: '' }])
+                          }
+                        }}
+                        className="rounded-md border border-emerald-400/50 bg-white px-2 py-0.5 font-mono text-[11.5px] font-semibold text-emerald-800 shadow-2xs hover:bg-emerald-100 dark:bg-slate-900 dark:text-emerald-300"
+                      >
+                        + {cid}
+                      </button>
+                    ))}
+                  </span>
                 </div>
               ) : null}
 
-              {/* Per-Station Table */}
-              <div className="overflow-hidden rounded-xl border border-slate-200/85 dark:border-white/10">
+              {/* Plane Datum Mode + HVCE + Robust IGG-III Controls */}
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="block text-[11.5px] font-medium text-ds-muted">
+                  平面起算基准模型
+                  <select
+                    value={planeDatumMode}
+                    onChange={(e) => setPlaneDatumMode(e.target.value as 'fixed' | 'minimum-constraint' | 'free')}
+                    className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none"
+                  >
+                    <option value="fixed">固定已知点严密约束平差（≥2点）</option>
+                    <option value="minimum-constraint">最小约束平差（一点一方向·无尺度扭曲）</option>
+                    <option value="free">重心基准秩亏自由网平差（Gᵀx=0 内符合）</option>
+                  </select>
+                </label>
+                <label className="block text-[11.5px] font-medium text-ds-muted">
+                  平面坐标系统声明
+                  <input
+                    value={coordinateSystem}
+                    onChange={(e) => setCoordinateSystem(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none"
+                  />
+                </label>
+                <div className="flex flex-col justify-end gap-1.5">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] font-medium text-ds-ink">
+                    <input
+                      type="checkbox"
+                      checked={enableHvce}
+                      data-testid="dual-hvce-toggle"
+                      onChange={(e) => setEnableHvce(e.target.checked)}
+                      className="rounded border-ds-border text-accent"
+                    />
+                    <span>Helmert 边角方差分量自动定权 (HVCE)</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] font-medium text-ds-ink">
+                    <input
+                      type="checkbox"
+                      checked={enableRobustIgg3}
+                      data-testid="dual-robust-toggle"
+                      onChange={(e) => setEnableRobustIgg3(e.target.checked)}
+                      className="rounded border-ds-border text-accent"
+                    />
+                    <span>IGG III 抗差估计（自动抑制超限粗差权重）</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Optional Geodetic Two-Reductions */}
+              <details className="rounded-xl border border-ds-border-muted bg-slate-50/55 px-4 py-2.5 text-[12px] dark:bg-white/[0.02]">
+                <summary className="cursor-pointer font-semibold text-ds-ink">
+                  高级大地归算：地面观测边长两化改正（归算至抵偿高程面 + 高斯投影面改化）
+                </summary>
+                <div className="mt-3 grid gap-3 sm:grid-cols-4">
+                  <label className="inline-flex items-center gap-2 font-medium text-ds-ink">
+                    <input
+                      type="checkbox"
+                      checked={projEnabled}
+                      onChange={(e) => setProjEnabled(e.target.checked)}
+                      className="rounded border-ds-border text-accent"
+                    />
+                    <span>启用边长两化改正</span>
+                  </label>
+                  <label className="block text-[11px] text-ds-muted">
+                    参考椭球
+                    <select
+                      value={projEllipsoid}
+                      onChange={(e) => setProjEllipsoid(e.target.value as typeof projEllipsoid)}
+                      className="mt-1 h-8 w-full rounded border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink"
+                    >
+                      <option value="CGCS2000">CGCS2000 国家大地坐标系</option>
+                      <option value="XIAN80">1980 西安坐标系</option>
+                      <option value="BEIJING54">1954 北京坐标系</option>
+                      <option value="WGS84">WGS-84 椭球</option>
+                    </select>
+                  </label>
+                  <label className="block text-[11px] text-ds-muted">
+                    投影抵偿面高程 H₀ (m)
+                    <input
+                      value={projSurfaceHM}
+                      onChange={(e) => setProjSurfaceHM(e.target.value)}
+                      className="mt-1 h-8 w-full rounded border border-ds-border bg-ds-card px-2 tabular-nums text-[12px] text-ds-ink"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-ds-muted">
+                    测区平均纬度 B (°)
+                    <input
+                      value={projLatDeg}
+                      onChange={(e) => setProjLatDeg(e.target.value)}
+                      className="mt-1 h-8 w-full rounded border border-ds-border bg-ds-card px-2 tabular-nums text-[12px] text-ds-ink"
+                    />
+                  </label>
+                </div>
+              </details>
+
+              {/* Plane Known Points Table */}
+              <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                <div className="flex items-center justify-between border-b border-ds-border-muted bg-slate-50/80 px-4 py-2.5 dark:bg-white/[0.03]">
+                  <span className="text-[12.5px] font-semibold text-ds-ink">
+                    平面起算控制点坐标表（严格遵循国内测量规范：X = 北坐标 Northing，Y = 东坐标 Easting，单位 m）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setKnownRows((prev) => [...prev, { rowKey: `manual-${Date.now()}`, id: '', x: '', y: '', height: '' }])
+                    }
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> 添加已知点
+                  </button>
+                </div>
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-slate-200/80 bg-slate-50/90 text-[11px] font-semibold text-ds-muted dark:border-white/10 dark:bg-white/[0.04]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/50 text-[11px] text-ds-muted dark:bg-white/[0.01]">
                       <tr>
-                        <th className="px-3 py-2.5">测站</th>
-                        <th className="px-3 py-2.5">源文件</th>
-                        <th className="px-3 py-2.5">测回×方向</th>
-                        <th className="px-3 py-2.5">零方向</th>
-                        <th className="px-3 py-2.5">归零差(″)</th>
-                        <th className="px-3 py-2.5">2C互差(″)</th>
-                        <th className="px-3 py-2.5">指标差互差(″)</th>
-                        <th className="px-3 py-2.5">方向较差(″)</th>
-                        <th className="px-3 py-2.5">平距较差(mm)</th>
-                        <th className="px-3 py-2.5">结论</th>
+                        <th className="px-3.5 py-2 font-medium">控制点号</th>
+                        <th className="px-3.5 py-2 font-medium">X 北坐标 (m)</th>
+                        <th className="px-3.5 py-2 font-medium">Y 东坐标 (m)</th>
+                        <th className="px-3.5 py-2 font-medium">高程 H (m，可选联动高程网)</th>
+                        <th className="w-12 px-3 py-2" />
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-                      {[...pkg.stationChecks]
-                        .sort((a, b) => Number(a.passed) - Number(b.passed))
-                        .map((st) => {
-                          const expanded = expandedStationId === st.stationId
-                          return (
-                            <StationCheckRowGroup
-                              key={st.sha256}
-                              station={st}
-                              expanded={expanded}
-                              onToggle={() => setExpandedStationId(expanded ? null : st.stationId)}
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {knownRows.map((row, idx) => (
+                        <tr key={row.rowKey}>
+                          <td className="px-3 py-1.5">
+                            <input
+                              value={row.id}
+                              placeholder="如 xjc04"
+                              onChange={(e) => setKnownRows((cur) => cur.map((r, i) => (i === idx ? { ...r, id: e.target.value } : r)))}
+                              className="h-8 w-36 rounded-md border border-ds-border-muted bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-accent"
                             />
-                          )
-                        })}
+                          </td>
+                          <td className="px-3 py-1.5">
+                            <input
+                              value={row.x}
+                              placeholder="如 345120.5210"
+                              onChange={(e) => setKnownRows((cur) => cur.map((r, i) => (i === idx ? { ...r, x: e.target.value } : r)))}
+                              className="h-8 w-40 rounded-md border border-ds-border-muted bg-ds-card px-2.5 tabular-nums text-[12px] text-ds-ink outline-none focus:border-accent"
+                            />
+                          </td>
+                          <td className="px-3 py-1.5">
+                            <input
+                              value={row.y}
+                              placeholder="如 512340.1180"
+                              onChange={(e) => setKnownRows((cur) => cur.map((r, i) => (i === idx ? { ...r, y: e.target.value } : r)))}
+                              className="h-8 w-40 rounded-md border border-ds-border-muted bg-ds-card px-2.5 tabular-nums text-[12px] text-ds-ink outline-none focus:border-accent"
+                            />
+                          </td>
+                          <td className="px-3 py-1.5">
+                            <input
+                              value={row.height}
+                              placeholder="可选"
+                              onChange={(e) =>
+                                setKnownRows((cur) => cur.map((r, i) => (i === idx ? { ...r, height: e.target.value } : r)))
+                              }
+                              className="h-8 w-32 rounded-md border border-ds-border-muted bg-ds-card px-2.5 tabular-nums text-[12px] text-ds-ink outline-none focus:border-accent"
+                            />
+                          </td>
+                          <td className="px-3 py-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setKnownRows((cur) => cur.filter((_, i) => i !== idx))}
+                              className="rounded p-1 text-ds-faint hover:bg-rose-50 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
               </div>
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-ds-border-muted py-10 text-center text-[12.5px] text-ds-muted">
-              尚未导入多测回测站数据，请先返回第一步导入工程文件夹。
-            </div>
+            /* Height / Leveling Datum & Weighting Controls */
+            <>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="block text-[11.5px] font-medium text-ds-muted">
+                  高程起算基准模型
+                  <select
+                    value={heightDatumMode}
+                    onChange={(e) => setHeightDatumMode(e.target.value as 'fixed' | 'minimum-constraint' | 'free')}
+                    className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none"
+                  >
+                    <option value="fixed">固定已知水准点严密平差（≥1点）</option>
+                    <option value="minimum-constraint">单点假定最小约束内符合平差</option>
+                    <option value="free">重心基准秩亏自由水准网平差</option>
+                  </select>
+                </label>
+                <label className="block text-[11.5px] font-medium text-ds-muted">
+                  水准/高程定权模型
+                  <select
+                    value={heightWeightingMode}
+                    onChange={(e) => setHeightWeightingMode(e.target.value as typeof heightWeightingMode)}
+                    className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none"
+                  >
+                    <option value="route-length-km">按测段路线长度定权 P = 1 / L(km)（输出 mm/√km）</option>
+                    <option value="station-count">按测站数定权 P = 1 / n（山地/变形水准）</option>
+                    <option value="prior-sigma">按先验中误差定权</option>
+                  </select>
+                </label>
+                <label className="block text-[11.5px] font-medium text-ds-muted">
+                  高程基准声明
+                  <input
+                    value={verticalDatum}
+                    onChange={(e) => setVerticalDatum(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none"
+                  />
+                </label>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                <div className="flex items-center justify-between border-b border-ds-border-muted bg-slate-50/80 px-4 py-2.5 dark:bg-white/[0.03]">
+                  <span className="text-[12.5px] font-semibold text-ds-ink">已知水准基点高程表（单位 m，支持 0.01 mm 级精度）</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBenchmarkRows((prev) => [...prev, { rowKey: `bm-add-${Date.now()}`, id: '', height: '' }])
+                    }
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> 添加已知水准点
+                  </button>
+                </div>
+                <table className="min-w-full text-left text-[12px]">
+                  <thead className="border-b border-ds-border-muted bg-slate-50/50 text-[11px] text-ds-muted">
+                    <tr>
+                      <th className="px-3.5 py-2">水准点号 (BM)</th>
+                      <th className="px-3.5 py-2">已知高程 H (m)</th>
+                      <th className="w-12 px-3 py-2" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-ds-border-muted/70">
+                    {benchmarkRows.map((row, idx) => (
+                      <tr key={row.rowKey}>
+                        <td className="px-3 py-1.5">
+                          <input
+                            value={row.id}
+                            placeholder="如 BM01"
+                            onChange={(e) =>
+                              setBenchmarkRows((cur) => cur.map((r, i) => (i === idx ? { ...r, id: e.target.value } : r)))
+                            }
+                            className="h-8 w-44 rounded-md border border-ds-border-muted bg-ds-card px-2.5 font-mono text-[12px]"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5">
+                          <input
+                            value={row.height}
+                            placeholder="如 12.54320"
+                            onChange={(e) =>
+                              setBenchmarkRows((cur) => cur.map((r, i) => (i === idx ? { ...r, height: e.target.value } : r)))
+                            }
+                            className="h-8 w-48 rounded-md border border-ds-border-muted bg-ds-card px-2.5 tabular-nums text-[12px]"
+                          />
+                        </td>
+                        <td className="px-3 py-1.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setBenchmarkRows((cur) => cur.filter((_, i) => i !== idx))}
+                            className="rounded p-1 text-ds-faint hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/75 pt-4 dark:border-white/[0.07]">
+          {/* Action Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ds-border-muted pt-3.5">
             <button
               type="button"
-              onClick={() => setStep(1)}
-              className="inline-flex h-9 items-center rounded-xl border border-ds-border px-3.5 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+              disabled={!runtimeReady || busy}
+              onClick={() => void handleRunRigorousAdjustment('assumed-minimal')}
+              data-testid="cpiii-run-assumed-trial"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
             >
-              ← 返回工程目录
+              <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
+              <span>无外部已知点？一键运行最小约束内符合平差</span>
             </button>
+
             <button
               type="button"
-              disabled={!pkg}
-              onClick={() => setStep(3)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
+              disabled={!runtimeReady || busy}
+              onClick={() => void handleRunRigorousAdjustment()}
+              data-testid="dual-run-rigorous-adjust"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-5 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
             >
-              下一步：配置坐标基准与已知控制点
-              <ArrowRight className="h-3.5 w-3.5" />
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              <span>保存基准参数并执行严密平差解算</span>
             </button>
           </div>
-        </section>
+        </div>
       ) : null}
 
-      {/* ==================== STEP 3: 起算基准与已知控制点 ==================== */}
-      {step === 3 ? (
-        <section className="engineering-studio-card space-y-5 p-5">
-          <div className="border-b border-slate-200/75 pb-4 dark:border-white/[0.07]">
-            <div className="flex items-center gap-2">
-              <Compass className="h-4 w-4 text-accent" />
-              <h3 className="text-[15px] font-semibold text-ds-ink">第三步：网形拓扑预览、坐标基准与起算控制点配置</h3>
-            </div>
-            <p className="mt-1 text-[12px] leading-5 text-ds-muted">
-              原始测站数据已留存归档，修改坐标系或录入已知控制点后可直接一键平差，<strong>无需重新选择原文件导入</strong>。若现场暂未拿到高级控制点（CPII）成果表，也可一键按独立假定基准试算整网内符合精度。
-            </p>
-          </div>
-
-          {/* Live Stitched Network SVG Map */}
-          <CpiiiNetworkDiagram points={diagramPoints} edges={diagramEdges} candidateIds={candidateSet} />
-
-          {/* Datum Inputs */}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-[12px] font-medium text-ds-ink">
-                平面坐标系统
-                <input
-                  value={coordinateSystem}
-                  onChange={(e) => setCoordinateSystem(e.target.value)}
-                  className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12.5px] text-ds-ink outline-none focus:border-accent"
-                />
-              </label>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {(['工程独立坐标系（CPIII 轨道控制网）', '轨道交通施工坐标系', 'CGCS2000'] as const).map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setCoordinateSystem(chip)}
-                    className="rounded-md border border-ds-border-muted bg-slate-50 px-2 py-0.5 text-[11px] text-ds-muted hover:border-accent/40 hover:text-accent dark:bg-white/[0.04]"
-                  >
-                    {chip}
-                  </button>
-                ))}
+      {/* ==================== STEP 4: RIGOROUS ADJUSTMENT, PRECISION & AI DIAGNOSTICS ==================== */}
+      {step === 4 ? (
+        <div className="engineering-studio-card p-5 space-y-4">
+          {/* AI Chief-Engineer Smart Diagnostics Panel */}
+          {pkg?.smartDiagnostics ? (
+            <div
+              className="rounded-xl border border-indigo-200/85 bg-indigo-50/55 p-4 space-y-3 dark:border-indigo-500/30 dark:bg-indigo-500/10"
+              data-testid="survey-smart-diagnostics-panel"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </span>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-[13.5px] font-semibold text-ds-ink">AI 测量总工智能诊断中心</h4>
+                      <span className="rounded-md border border-indigo-300/70 bg-white/80 px-2 py-0.5 text-[10.5px] font-medium text-indigo-800 dark:bg-slate-900 dark:text-indigo-200">
+                        100% 确定性数值仿真驱动 · 辅助复核草稿
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[12px] leading-5 text-ds-ink/90">{pkg.smartDiagnostics.chiefEngineerSummaryZh}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="ai-send-to-survey-ai"
+                  onClick={handleSendDiagnosticsToAi}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-[11.5px] font-semibold text-white shadow-2xs transition hover:bg-indigo-700"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>发送至 Survey AI 出具专业诊断意见</span>
+                </button>
               </div>
-            </div>
-            <div>
-              <label className="block text-[12px] font-medium text-ds-ink">
-                高程基准
-                <input
-                  value={verticalDatum}
-                  onChange={(e) => setVerticalDatum(e.target.value)}
-                  className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12.5px] text-ds-ink outline-none focus:border-accent"
-                />
-              </label>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {(['1985国家高程基准', '吴淞高程基准', '工程假定高程基准'] as const).map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setVerticalDatum(chip)}
-                    className="rounded-md border border-ds-border-muted bg-slate-50 px-2 py-0.5 text-[11px] text-ds-muted hover:border-accent/40 hover:text-accent dark:bg-white/[0.04]"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
 
-          {/* Known Control Points Table Editor */}
-          <div className="rounded-xl border border-slate-200/85 bg-slate-50/45 p-4 dark:border-white/10 dark:bg-white/[0.02]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h4 className="text-[13px] font-semibold text-ds-ink">起算已知控制点坐标表（如两端联测的 CPII 控制点）</h4>
-                {pkg?.candidateControlPointIds.length ? (
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-ds-muted">
-                    <span>系统识别到网形端头疑似高级控制点：</span>
-                    {pkg.candidateControlPointIds.map((cid) => (
-                      <button
-                        key={cid}
-                        type="button"
-                        onClick={() => {
-                          setKnownRows((prev) => {
-                            if (prev.some((r) => r.id.trim() === cid)) return prev
-                            const emptyIdx = prev.findIndex((r) => !r.id.trim())
-                            if (emptyIdx >= 0) {
-                              return prev.map((r, i) => (i === emptyIdx ? { ...r, id: cid } : r))
-                            }
-                            return [...prev, { rowKey: `pick-${cid}-${Date.now()}`, id: cid, x: '', y: '', height: '' }]
-                          })
-                        }}
-                        className="rounded border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700 hover:bg-blue-500/20 dark:text-blue-300"
+              {/* Leave-One-Out Gross Error Isolation Cards (scoped to active domain) */}
+              {pkg.smartDiagnostics.outlierSimulations.some((c) => c.networkDomain === domain) ? (
+                <div className="space-y-2">
+                  <p className="text-[11.5px] font-semibold text-rose-800 dark:text-rose-200">
+                    粗差逐一剥离数值仿真（Leave-One-Out Gross-Error Isolation）：
+                  </p>
+                  {pkg.smartDiagnostics.outlierSimulations
+                    .filter((c) => c.networkDomain === domain)
+                    .map((cand) => (
+                      <div
+                        key={cand.observationId}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200/90 bg-white px-3.5 py-2.5 text-[12px] shadow-2xs dark:border-rose-500/30 dark:bg-slate-900"
                       >
-                        + {cid}
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-ds-ink">{cand.actionSummaryZh}</p>
+                          <p className="mt-0.5 text-[11.5px] text-rose-700 dark:text-rose-300">
+                            残差 {cand.residualDisplay} · |w| = {cand.baardaW.toFixed(2)} · r_i = {cand.redundancy.toFixed(2)} ·{' '}
+                            {cand.suspectedFieldCauseZh}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`ai-strip-outlier-${cand.observationId}`}
+                          onClick={() => void handleToggleDisableObservation(cand.observationId, true)}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-3 text-[11.5px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                        >
+                          <span>一键剥离该粗差并重算</span>
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              ) : null}
+
+              {/* Disabled Observations Restore Strip */}
+              {disabledObsSet.size > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/70 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-950 dark:bg-amber-500/15 dark:text-amber-100">
+                  <span>当前已剥离禁用 {disabledObsSet.size} 条粗差观测：{[...disabledObsSet].join('、')}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[...disabledObsSet].map((oid) => (
+                      <button
+                        key={oid}
+                        type="button"
+                        onClick={() => void handleToggleDisableObservation(oid, false)}
+                        className="rounded bg-white px-2 py-0.5 font-semibold text-amber-900 shadow-2xs"
+                      >
+                        恢复 {oid}
                       </button>
                     ))}
                   </div>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2">
-                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover">
-                  <Upload className="h-3.5 w-3.5 text-accent" />
-                  导入已知点文件 (.txt/.csv/.dat)
-                  <input
-                    type="file"
-                    accept=".txt,.csv,.tsv,.dat,.xyh,.xyz"
-                    hidden
-                    onChange={(e) => {
-                      const f = e.target.files?.[0]
-                      e.target.value = ''
-                      if (f) void handleImportKnownPointsFile(f)
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setKnownRows((prev) => [
-                      ...prev,
-                      { rowKey: `row-${Date.now()}-${prev.length}`, id: '', x: '', y: '', height: '' }
-                    ])
-                  }
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  添加行
-                </button>
-              </div>
-            </div>
+                </div>
+              ) : null}
 
-            <div className="mt-3 overflow-x-auto">
-              <table className="min-w-full text-left text-[12px]">
-                <thead className="text-[11px] font-semibold text-ds-muted">
-                  <tr>
-                    <th className="pb-2 pr-2">已知点号（须与测站照准点号一致）</th>
-                    <th className="pb-2 px-2">X 北坐标 (m)</th>
-                    <th className="pb-2 px-2">Y 东坐标 (m)</th>
-                    <th className="pb-2 px-2">高程 H (m，选填)</th>
-                    <th className="pb-2 pl-2 w-10" />
-                  </tr>
-                </thead>
-                <tbody className="space-y-1.5">
-                  {knownRows.map((row, idx) => (
-                    <tr key={row.rowKey}>
-                      <td className="py-1 pr-2">
-                        <input
-                          value={row.id}
-                          onChange={(e) =>
-                            setKnownRows((prev) => prev.map((r, i) => (i === idx ? { ...r, id: e.target.value } : r)))
-                          }
-                          placeholder="如 xjc04"
-                          className="h-8.5 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-accent"
-                        />
-                      </td>
-                      <td className="py-1 px-2">
-                        <input
-                          value={row.x}
-                          onChange={(e) =>
-                            setKnownRows((prev) => prev.map((r, i) => (i === idx ? { ...r, x: e.target.value } : r)))
-                          }
-                          placeholder="例如 325100.0000"
-                          className="h-8.5 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] tabular-nums text-ds-ink outline-none focus:border-accent"
-                        />
-                      </td>
-                      <td className="py-1 px-2">
-                        <input
-                          value={row.y}
-                          onChange={(e) =>
-                            setKnownRows((prev) => prev.map((r, i) => (i === idx ? { ...r, y: e.target.value } : r)))
-                          }
-                          placeholder="例如 512400.0000"
-                          className="h-8.5 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] tabular-nums text-ds-ink outline-none focus:border-accent"
-                        />
-                      </td>
-                      <td className="py-1 px-2">
-                        <input
-                          value={row.height}
-                          onChange={(e) =>
-                            setKnownRows((prev) => prev.map((r, i) => (i === idx ? { ...r, height: e.target.value } : r)))
-                          }
-                          placeholder="选填"
-                          className="h-8.5 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] tabular-nums text-ds-ink outline-none focus:border-accent"
-                        />
-                      </td>
-                      <td className="py-1 pl-2 text-right">
+              {/* Datum / Benchmark Stability Cards (GB 50911, scoped to active domain) */}
+              {pkg.smartDiagnostics.datumStability.some((d) => d.networkDomain === domain && d.status !== 'stable') ? (
+                <div className="space-y-2">
+                  <p className="text-[11.5px] font-semibold text-amber-900 dark:text-amber-200">
+                    起算控制点 / 水准基点稳定性松弛检核（GB 50911 2√2·m₀ 准则）：
+                  </p>
+                  {pkg.smartDiagnostics.datumStability
+                    .filter((d) => d.networkDomain === domain && d.status !== 'stable')
+                    .map((item) => (
+                      <div
+                        key={`${item.networkDomain}-${item.pointId}`}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300/80 bg-white px-3.5 py-2.5 text-[12px] dark:bg-slate-900"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="mr-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                            {item.statusLabelZh}
+                          </span>
+                          <strong className="font-mono text-ds-ink">{item.pointId}</strong>
+                          <span className="ml-2 text-ds-muted">{item.adviceZh}</span>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => setKnownRows((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev))}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-faint hover:bg-ds-hover hover:text-red-600"
-                          aria-label="删除已知点行"
+                          disabled={busy}
+                          data-testid={`ai-relax-datum-${item.pointId}`}
+                          onClick={() => void handleToggleRelaxPoint(item.pointId, true)}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-3 text-[11.5px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>转为待定点松弛重算</span>
                         </button>
-                      </td>
-                    </tr>
+                      </div>
+                    ))}
+                </div>
+              ) : null}
+
+              {/* Weak Redundancy / Geometry Findings */}
+              {pkg.smartDiagnostics.weakZones.length > 0 ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {pkg.smartDiagnostics.weakZones.map((wz, idx) => (
+                    <div key={idx} className="rounded-lg border border-slate-200/80 bg-white/90 px-3 py-2 text-[11.5px] dark:border-white/10 dark:bg-slate-900/80">
+                      <p className="font-semibold text-ds-ink">网形强度提示：{wz.targetLabel}</p>
+                      <p className="mt-0.5 text-ds-muted">{wz.detailZh}</p>
+                      <p className="mt-0.5 text-indigo-700 dark:text-indigo-300">{wz.optimizationSuggestionZh}</p>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              ) : null}
             </div>
-          </div>
+          ) : null}
 
-          {/* Step 3 Action Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/75 pt-4 dark:border-white/[0.07]">
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className="inline-flex h-9 items-center rounded-xl border border-ds-border px-3.5 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
-            >
-              ← 返回外业测站检核
-            </button>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                data-testid="cpiii-run-assumed-trial"
-                disabled={!runtimeReady || busy}
-                onClick={() => void handleRunAdjustmentWithMode('assumed-minimal')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/[0.06] px-3.5 text-[12px] font-semibold text-accent transition hover:bg-accent/12 disabled:opacity-50"
-              >
-                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                按独立假定起算试算（内符合精度检核）
-              </button>
-              <button
-                type="button"
-                data-testid="cpiii-run-known-adjustment"
-                disabled={!runtimeReady || busy}
-                onClick={() => void handleRunAdjustmentWithMode('known-points')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
-              >
-                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-                保存已知点并执行严密平差（{parsedKnownPoints.length} 点已填）
-              </button>
-            </div>
-          </div>
-        </section>
-      ) : null}
-
-      {/* ==================== STEP 4: 整网严密平差与精度评定 ==================== */}
-      {step === 4 ? (
-        <section className="engineering-studio-card space-y-5 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200/75 pb-4 dark:border-white/[0.07]">
-            <div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                <h3 className="text-[15px] font-semibold text-ds-ink">第四步：整网最小二乘严密平差与精度评定</h3>
-                {pkg?.datumMode === 'assumed-minimal' ? (
-                  <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                    独立假定起算 · 内符合精度评定
-                  </span>
-                ) : pkg?.datumMode === 'known-points' ? (
-                  <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                    固定已知点约束严密平差
-                  </span>
-                ) : null}
-              </div>
-              <p className="mt-1 text-[12px] leading-5 text-ds-muted">
-                联合解算全部未知 CPIII 控制点坐标、全站仪自由测站坐标及每站定向角未知数，输出验后单位权中误差、点位中误差（mm）、误差椭圆与标准化残差。
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setStep(3)}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              调整起算已知点重新平差
-            </button>
-          </div>
-
-          {hasSolvedAdjustment(adjustment) && adjustmentTables ? (
+          {/* ==================== 4A. PLANE DOMAIN RESULTS ==================== */}
+          {domain === 'plane' && solvedPlane ? (
             <>
-              {/* 4 Precision KPI Cards */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">验后单位权中误差 σ₀</p>
-                  <p className="mt-1 text-[18px] font-bold tabular-nums text-ds-ink">
-                    {adjustment.result.unitWeightStdDev.toFixed(4)}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-ds-ink">
+                    平面控制网严密最小二乘平差成果（
+                    {solvedPlane.datumMode === 'fixed'
+                      ? '固定已知点约束'
+                      : solvedPlane.datumMode === 'free'
+                        ? '重心基准秩亏自由网'
+                        : '最小约束内符合'}
+                    {solvedPlane.hvceEnabled ? ' · Helmert HVCE 自动定权' : ''}
+                    {solvedPlane.robustIgg3Enabled ? ' · IGG III 抗差' : ''}）
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-ds-muted">
+                    定权参数：方向 ±{solvedPlane.directionSigmaArcSecUsed.toFixed(2)}″ · 测距 ±({solvedPlane.distanceFixedMmUsed.toFixed(2)}mm +{' '}
+                    {solvedPlane.distancePpmUsed.toFixed(2)}ppm)
+                    {solvedPlane.freeComparison
+                      ? ` · 约束/自由网 σ₀ 比值 = ${solvedPlane.freeComparison.sigma0RatioFixedToFree.toFixed(2)}（${solvedPlane.freeComparison.datumCompatible ? '外部起算点兼容' : '起算点存在尺度/方位扭曲'}）`
+                      : ''}
                   </p>
-                  <p className="mt-0.5 text-[10.5px] text-ds-faint">先验权比例因子（1.0 附近表示定权合理）</p>
                 </div>
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">观测数 / 未知参数 / 自由度</p>
-                  <p className="mt-1 text-[18px] font-bold tabular-nums text-ds-ink">
-                    {adjustment.result.observationCount} / {adjustment.result.unknownCount} /{' '}
-                    <span className="text-accent">{adjustment.result.degreesOfFreedom}</span>
-                  </p>
-                  <p className="mt-0.5 text-[10.5px] text-ds-faint">含 {pkg?.stationChecks.length ?? 0} 个测站定向角参数</p>
+                <button
+                  type="button"
+                  onClick={() => setStep(5)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-[12px] font-semibold text-white shadow-2xs hover:bg-emerald-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>查看 CAD 网图 (.dxf) 与五级归档成果</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">验后单位权中误差 σ₀</span>
+                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">±{solvedPlane.sigma0.toFixed(4)}</p>
+                  <span className="text-[10.5px] text-ds-faint">迭代 {solvedPlane.iterations} 次收敛</span>
                 </div>
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">最弱 CPIII 点位中误差 Mp</p>
-                  <p className="mt-1 text-[18px] font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                    ±{adjustmentTables.weakestMpMm.toFixed(2)} mm
-                  </p>
-                  <p className="mt-0.5 text-[10.5px] text-ds-faint">最弱点号：{adjustmentTables.weakestId}</p>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">多余观测数 (自由度 f)</span>
+                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">{solvedPlane.degreesOfFreedom}</p>
+                  <span className="text-[10.5px] text-ds-faint">
+                    n={solvedPlane.observationCount} / u={solvedPlane.unknownParameterCount}
+                  </span>
                 </div>
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <p className="text-[11px] text-ds-muted">标准化残差粗差检核</p>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">最弱点点位中误差 Mp</span>
                   <p
-                    className={`mt-1 text-[18px] font-bold tabular-nums ${
-                      adjustmentTables.outlierCount === 0
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-amber-600 dark:text-amber-400'
+                    className={`mt-1 text-[19px] font-semibold tabular-nums ${
+                      solvedPlane.weakestPoint?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700'
                     }`}
                   >
-                    {adjustmentTables.outlierCount === 0 ? '无超限粗差' : `${adjustmentTables.outlierCount} 条超 3σ`}
+                    ±{solvedPlane.weakestPoint?.mpMm.toFixed(2) ?? '0.00'} mm
                   </p>
-                  <p className="mt-0.5 text-[10.5px] text-ds-faint">max |v|/σ = {adjustmentTables.maxStdRes.toFixed(2)}</p>
+                  <span className="text-[10.5px] text-ds-faint">点号：{solvedPlane.weakestPoint?.id ?? '—'}</span>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">最弱边相对中误差</span>
+                  <p
+                    className={`mt-1 text-[19px] font-semibold tabular-nums ${
+                      solvedPlane.weakestRelativeEdge?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700'
+                    }`}
+                  >
+                    1 : {solvedPlane.weakestRelativeEdge?.denom ?? '—'}
+                  </p>
+                  <span className="text-[10.5px] text-ds-faint">
+                    {solvedPlane.weakestRelativeEdge
+                      ? `${solvedPlane.weakestRelativeEdge.from}—${solvedPlane.weakestRelativeEdge.to}`
+                      : '边长相对精度'}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">相邻点最大相对中误差</span>
+                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">
+                    ±{solvedPlane.weakestAdjacentPair?.mdpMm.toFixed(2) ?? '0.00'} mm
+                  </p>
+                  <span className="text-[10.5px] text-ds-faint">
+                    Baarda 超限：{solvedPlane.outlierCount} 条
+                  </span>
                 </div>
               </div>
 
-              {/* Error Ellipse SVG Map */}
-              <CpiiiNetworkDiagram
+              <PlaneNetworkDiagram
                 points={diagramPoints}
                 edges={diagramEdges}
-                candidateIds={candidateSet}
-                adjustedPoints={adjustedPointMap}
+                candidateIds={candidateIdSet}
+                ellipsesById={ellipsesById}
                 showEllipses
               />
 
-              {/* Sub-tabs for Adjusted Tables */}
-              <div className="space-y-3">
-                <div className="inline-flex rounded-xl border border-slate-200/85 bg-slate-100/80 p-0.5 dark:border-white/10 dark:bg-white/[0.05]">
-                  {(
-                    [
-                      ['cpiii', `CPIII 控制点坐标与精度表 (${adjustmentTables.cpiiiRows.length})`],
-                      ['stations', `自由设站测站与定向角表 (${adjustmentTables.stationRows.length})`],
-                      ['residuals', `平差观测值残差明细 (${adjustmentTables.residualRows.length})`]
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setResultTab(id)}
-                      className={`rounded-lg px-3.5 py-1.5 text-[12px] font-semibold transition ${
-                        resultTab === id
-                          ? 'bg-white text-ds-ink shadow-2xs dark:bg-white/[0.15] dark:text-white'
-                          : 'text-ds-muted hover:text-ds-ink'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {resultTab === 'cpiii' ? (
-                  <div className="overflow-hidden rounded-xl border border-slate-200/85 dark:border-white/10">
-                    <div className="max-h-[380px] overflow-auto">
-                      <table className="min-w-full text-left text-[12px]">
-                        <thead className="sticky top-0 border-b border-slate-200/80 bg-slate-50 text-[11px] font-semibold text-ds-muted dark:border-white/10 dark:bg-slate-900">
-                          <tr>
-                            <th className="px-3 py-2.5">点号</th>
-                            <th className="px-3 py-2.5">类别</th>
-                            <th className="px-3 py-2.5">平差北坐标 X (m)</th>
-                            <th className="px-3 py-2.5">平差东坐标 Y (m)</th>
-                            <th className="px-3 py-2.5">Mx (mm)</th>
-                            <th className="px-3 py-2.5">My (mm)</th>
-                            <th className="px-3 py-2.5">点位中误差 Mp (mm)</th>
-                            <th className="px-3 py-2.5">长半轴 E (mm)</th>
-                            <th className="px-3 py-2.5">短半轴 F (mm)</th>
-                            <th className="px-3 py-2.5">方位角 (°)</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200/70 font-mono tabular-nums dark:divide-white/[0.06]">
-                          {adjustmentTables.cpiiiRows.map((r) => (
-                            <tr key={r.id} className={r.isKnown ? 'bg-blue-50/40 dark:bg-blue-500/[0.06]' : 'hover:bg-ds-hover'}>
-                              <td className="px-3 py-2 font-semibold text-ds-ink">{r.id}</td>
-                              <td className="px-3 py-2 font-sans text-[11px] text-ds-muted">{r.role}</td>
-                              <td className="px-3 py-2 text-ds-ink">{r.x}</td>
-                              <td className="px-3 py-2 text-ds-ink">{r.y}</td>
-                              <td className="px-3 py-2 text-ds-muted">{r.mxMm}</td>
-                              <td className="px-3 py-2 text-ds-muted">{r.myMm}</td>
-                              <td className="px-3 py-2 font-semibold text-emerald-700 dark:text-emerald-300">{r.mpMm}</td>
-                              <td className="px-3 py-2 text-ds-muted">{r.majorMm}</td>
-                              <td className="px-3 py-2 text-ds-muted">{r.minorMm}</td>
-                              <td className="px-3 py-2 text-ds-muted">{r.orientDeg}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ) : null}
-
-                {resultTab === 'stations' ? (
-                  <div className="overflow-hidden rounded-xl border border-slate-200/85 dark:border-white/10">
-                    <div className="max-h-[380px] overflow-auto">
-                      <table className="min-w-full text-left text-[12px]">
-                        <thead className="sticky top-0 border-b border-slate-200/80 bg-slate-50 text-[11px] font-semibold text-ds-muted dark:border-white/10 dark:bg-slate-900">
-                          <tr>
-                            <th className="px-3 py-2.5">自由测站号</th>
-                            <th className="px-3 py-2.5">设站北坐标 X (m)</th>
-                            <th className="px-3 py-2.5">设站东坐标 Y (m)</th>
-                            <th className="px-3 py-2.5">Mx (mm)</th>
-                            <th className="px-3 py-2.5">My (mm)</th>
-                            <th className="px-3 py-2.5">设站点位中误差 Mp (mm)</th>
-                            <th className="px-3 py-2.5">零方向定向角平差值</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200/70 font-mono tabular-nums dark:divide-white/[0.06]">
-                          {adjustmentTables.stationRows.map((r) => (
-                            <tr key={r.id} className="hover:bg-ds-hover">
-                              <td className="px-3 py-2 font-semibold text-amber-700 dark:text-amber-300">{r.id}</td>
-                              <td className="px-3 py-2 text-ds-ink">{r.x}</td>
-                              <td className="px-3 py-2 text-ds-ink">{r.y}</td>
-                              <td className="px-3 py-2 text-ds-muted">{r.mxMm}</td>
-                              <td className="px-3 py-2 text-ds-muted">{r.myMm}</td>
-                              <td className="px-3 py-2 font-semibold text-ds-ink">{r.mpMm}</td>
-                              <td className="px-3 py-2 text-ds-ink">{r.orientationDms}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ) : null}
-
-                {resultTab === 'residuals' ? (
-                  <div className="overflow-hidden rounded-xl border border-slate-200/85 dark:border-white/10">
-                    <div className="max-h-[380px] overflow-auto">
-                      <table className="min-w-full text-left text-[12px]">
-                        <thead className="sticky top-0 border-b border-slate-200/80 bg-slate-50 text-[11px] font-semibold text-ds-muted dark:border-white/10 dark:bg-slate-900">
-                          <tr>
-                            <th className="px-3 py-2.5">测站 → 照准点</th>
-                            <th className="px-3 py-2.5">类型</th>
-                            <th className="px-3 py-2.5">测站归算观测值</th>
-                            <th className="px-3 py-2.5">平差残差 v</th>
-                            <th className="px-3 py-2.5">|v| / σ</th>
-                            <th className="px-3 py-2.5">粗差检核</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200/70 font-mono tabular-nums dark:divide-white/[0.06]">
-                          {adjustmentTables.residualRows.map((r) => (
-                            <tr key={r.id} className={r.outlier ? 'bg-amber-50/70 dark:bg-amber-500/10' : 'hover:bg-ds-hover'}>
-                              <td className="px-3 py-2 font-semibold text-ds-ink">
-                                {r.station} → {r.target}
-                              </td>
-                              <td className="px-3 py-2 font-sans text-[11px] text-ds-muted">{r.typeLabel}</td>
-                              <td className="px-3 py-2 text-ds-ink">{r.observedText}</td>
-                              <td className="px-3 py-2 font-semibold text-ds-ink">{r.residualText}</td>
-                              <td className="px-3 py-2 text-ds-muted">{r.stdRes}</td>
-                              <td className="px-3 py-2 font-sans text-[11px]">
-                                {r.outlier ? (
-                                  <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
-                                    <AlertTriangle className="h-3 w-3" /> 超 3σ 待复核
-                                  </span>
-                                ) : (
-                                  <span className="text-emerald-700 dark:text-emerald-400">正常</span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ) : null}
+              {/* Sub-tabs */}
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-ds-border-muted pb-2.5">
+                {(
+                  [
+                    ['coords', `控制点坐标与误差椭圆 (${solvedPlane.points.length})`],
+                    ['edges', `相邻边长与相对精度 1:T (${solvedPlane.relativeEdges.length})`],
+                    ['stations', `测站定向角成果 (${solvedPlane.stationOrientations.length})`],
+                    ['residuals', `观测残差与可靠性 r_i / |w_i| / MDB (${solvedPlane.observations.length})`]
+                  ] as const
+                ).map(([tabKey, label]) => (
+                  <button
+                    key={tabKey}
+                    type="button"
+                    onClick={() => setPlaneResultTab(tabKey)}
+                    className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition ${
+                      planeResultTab === tabKey
+                        ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                        : 'border border-ds-border-muted bg-ds-card text-ds-muted hover:text-ds-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
+
+              {planeResultTab === 'coords' ? (
+                <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                  <div className="max-h-96 overflow-auto">
+                    <table className="min-w-full text-left text-[12px]">
+                      <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                        <tr>
+                          <th className="px-3.5 py-2.5">点号</th>
+                          <th className="px-3.5 py-2.5">属性</th>
+                          <th className="px-3.5 py-2.5">X 北坐标 (m)</th>
+                          <th className="px-3.5 py-2.5">Y 东坐标 (m)</th>
+                          <th className="px-3.5 py-2.5">Mx (mm)</th>
+                          <th className="px-3.5 py-2.5">My (mm)</th>
+                          <th className="px-3.5 py-2.5">Mp (mm)</th>
+                          <th className="px-3.5 py-2.5">长半轴 E (mm)</th>
+                          <th className="px-3.5 py-2.5">短半轴 F (mm)</th>
+                          <th className="px-3.5 py-2.5">主轴方位 (°)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-ds-border-muted/70">
+                        {solvedPlane.points.map((pt) => (
+                          <tr key={pt.id} className="hover:bg-slate-50/60 dark:hover:bg-white/[0.02]">
+                            <td className="px-3.5 py-2 font-mono font-semibold text-ds-ink">{pt.id}</td>
+                            <td className="px-3.5 py-2 text-[11px]">
+                              {pt.isFixed ? (
+                                <span className="rounded bg-rose-500/12 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
+                                  已知起算点
+                                </span>
+                              ) : pt.role === 'station' ? (
+                                <span className="rounded bg-amber-500/12 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300">
+                                  测站点
+                                </span>
+                              ) : (
+                                <span className="rounded bg-sky-500/12 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300">
+                                  待定点
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-2 tabular-nums font-medium text-ds-ink">{pt.x.toFixed(5)}</td>
+                            <td className="px-3.5 py-2 tabular-nums font-medium text-ds-ink">{pt.y.toFixed(5)}</td>
+                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">{pt.isFixed ? '0.00' : pt.mxMm.toFixed(2)}</td>
+                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">{pt.isFixed ? '0.00' : pt.myMm.toFixed(2)}</td>
+                            <td className="px-3.5 py-2 tabular-nums font-semibold text-ds-ink">
+                              {pt.isFixed ? '0.00' : pt.mpMm.toFixed(2)}
+                            </td>
+                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">
+                              {pt.isFixed ? '0.00' : pt.ellipseMajorMm.toFixed(2)}
+                            </td>
+                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">
+                              {pt.isFixed ? '0.00' : pt.ellipseMinorMm.toFixed(2)}
+                            </td>
+                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">
+                              {pt.isFixed ? '—' : `${pt.ellipseAzimuthDeg.toFixed(1)}°`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+
+              {planeResultTab === 'edges' ? (
+                <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                  <div className="max-h-96 overflow-auto">
+                    <table className="min-w-full text-left text-[12px]">
+                      <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                        <tr>
+                          <th className="px-3.5 py-2.5">起点</th>
+                          <th className="px-3.5 py-2.5">终点</th>
+                          <th className="px-3.5 py-2.5">平差边长 S (m)</th>
+                          <th className="px-3.5 py-2.5">坐标方位角</th>
+                          <th className="px-3.5 py-2.5">相邻相对中误差 M_ΔP (mm)</th>
+                          <th className="px-3.5 py-2.5">边长中误差 m_S (mm)</th>
+                          <th className="px-3.5 py-2.5">边长相对精度 (1:T)</th>
+                          <th className="px-3.5 py-2.5">方位角中误差 m_α (″)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-ds-border-muted/70">
+                        {solvedPlane.relativeEdges.map((edge) => (
+                          <tr key={`${edge.from}-${edge.to}`} className="hover:bg-slate-50/60 dark:hover:bg-white/[0.02]">
+                            <td className="px-3.5 py-2 font-mono font-semibold">{edge.from}</td>
+                            <td className="px-3.5 py-2 font-mono font-semibold">{edge.to}</td>
+                            <td className="px-3.5 py-2 tabular-nums">{edge.distanceM.toFixed(5)}</td>
+                            <td className="px-3.5 py-2 font-mono text-[11.5px]">{edge.azimuthDms}</td>
+                            <td className="px-3.5 py-2 tabular-nums font-semibold">±{edge.mdpMm.toFixed(2)}</td>
+                            <td className="px-3.5 py-2 tabular-nums">±{edge.msMm.toFixed(2)}</td>
+                            <td className="px-3.5 py-2 tabular-nums font-semibold text-accent">1 : {edge.relativePrecisionDenom}</td>
+                            <td className="px-3.5 py-2 tabular-nums">±{edge.mAlphaArcSec.toFixed(2)}″</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+
+              {planeResultTab === 'stations' ? (
+                <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted">
+                      <tr>
+                        <th className="px-3.5 py-2.5">测站号</th>
+                        <th className="px-3.5 py-2.5">定向角平差值 Z₀</th>
+                        <th className="px-3.5 py-2.5">定向角中误差 m_Z (″)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {solvedPlane.stationOrientations.map((so) => (
+                        <tr key={so.stationId}>
+                          <td className="px-3.5 py-2 font-mono font-semibold">{so.stationId}</td>
+                          <td className="px-3.5 py-2 font-mono">{so.orientationDms}</td>
+                          <td className="px-3.5 py-2 tabular-nums">±{so.sigmaArcSec.toFixed(2)}″</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {planeResultTab === 'residuals' ? (
+                <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                  <div className="max-h-96 overflow-auto">
+                    <table className="min-w-full text-left text-[12px]">
+                      <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                        <tr>
+                          <th className="px-3 py-2.5">测站</th>
+                          <th className="px-3 py-2.5">目标</th>
+                          <th className="px-3 py-2.5">类型</th>
+                          <th className="px-3 py-2.5">观测值</th>
+                          <th className="px-3 py-2.5">平差残差 v</th>
+                          <th className="px-3 py-2.5">多余观测 r_i</th>
+                          <th className="px-3 py-2.5">Baarda |w_i|</th>
+                          <th className="px-3 py-2.5">可发现粗差 MDB</th>
+                          <th className="px-3 py-2.5">操作</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-ds-border-muted/70">
+                        {solvedPlane.observations.map((obs) => (
+                          <tr key={obs.id} className={obs.outlier ? 'bg-rose-50/60 dark:bg-rose-500/10' : ''}>
+                            <td className="px-3 py-2 font-mono">{obs.station}</td>
+                            <td className="px-3 py-2 font-mono">{obs.target}</td>
+                            <td className="px-3 py-2 text-ds-muted">
+                              {obs.type === 'direction' ? '水平方向' : obs.type === 'distance' ? '水平距离' : obs.type === 'angle' ? '水平角' : '方位角'}
+                            </td>
+                            <td className="px-3 py-2 font-mono text-[11.5px]">
+                              {obs.unit === 'mm' ? `${obs.observedValue.toFixed(5)} m` : formatDmsRad(obs.observedValue)}
+                            </td>
+                            <td className="px-3 py-2 tabular-nums font-medium">
+                              {obs.residual.toFixed(2)} {obs.unit === 'mm' ? 'mm' : '″'}
+                            </td>
+                            <td className="px-3 py-2 tabular-nums">{obs.redundancy.toFixed(3)}</td>
+                            <td className={`px-3 py-2 tabular-nums font-semibold ${obs.outlier ? 'text-rose-700' : ''}`}>
+                              {obs.baardaW.toFixed(2)}
+                            </td>
+                            <td className="px-3 py-2 tabular-nums text-ds-muted">
+                              {obs.mdb.toFixed(2)} {obs.unit === 'mm' ? 'mm' : '″'}
+                            </td>
+                            <td className="px-3 py-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleDisableObservation(obs.id, true)}
+                                className="rounded border border-ds-border-muted px-2 py-0.5 text-[11px] text-ds-muted hover:border-rose-400 hover:text-rose-600"
+                              >
+                                禁用重算
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          ) : domain === 'height' && solvedHeight ? (
+            /* ==================== 4B. HEIGHT / LEVELING DOMAIN RESULTS ==================== */
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-ds-ink">
+                    高程 / 水准控制网严密最小二乘平差成果（
+                    {solvedHeight.weightingMode === 'route-length-km'
+                      ? '按路线长度定权 P=1/L(km)'
+                      : solvedHeight.weightingMode === 'station-count'
+                        ? '按测站数定权 P=1/n'
+                        : '按先验中误差定权'}
+                    ）
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-ds-muted">
+                    路线总长 {solvedHeight.totalRouteLengthKm.toFixed(3)} km · 总站数 {solvedHeight.totalStationCount} 站 · 高程成果精确至 0.01 mm（5 位小数）
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStep(5)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-[12px] font-semibold text-white shadow-2xs hover:bg-emerald-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>查看科傻 .ou1 / DXF 网图与五级成果包</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">每公里高差全中误差 μ</span>
+                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-teal-700 dark:text-teal-300">
+                    ±{solvedHeight.unitWeightMuMm.toFixed(3)} {solvedHeight.unitWeightLabel}
+                  </p>
+                  <span className="text-[10.5px] text-ds-faint">自由度 f = {solvedHeight.degreesOfFreedom}</span>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">往返每公里偶然中误差 M_Δ</span>
+                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">
+                    {solvedHeight.accidentalPerKmMm !== null ? `±${solvedHeight.accidentalPerKmMm.toFixed(3)} mm/√km` : '单程闭合网'}
+                  </p>
+                  <span className="text-[10.5px] text-ds-faint">共 {solvedHeight.observationCount} 个测段</span>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">最弱点高程中误差 M_H</span>
+                  <p
+                    className={`mt-1 text-[19px] font-semibold tabular-nums ${
+                      solvedHeight.weakestPoint?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700'
+                    }`}
+                  >
+                    ±{solvedHeight.weakestPoint?.mhMm.toFixed(2) ?? '0.00'} mm
+                  </p>
+                  <span className="text-[10.5px] text-ds-faint">点号：{solvedHeight.weakestPoint?.id ?? '—'}</span>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="text-[11px] text-ds-muted">水准路线总长 / 闭合环</span>
+                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">
+                    {solvedHeight.totalRouteLengthKm.toFixed(3)} km
+                  </p>
+                  <span className="text-[10.5px] text-ds-faint">检核 {solvedHeight.closures.length} 条路线/闭合环</span>
+                </div>
+              </div>
+
+              <LevelingNetworkDiagram points={solvedHeight.points} observations={solvedHeight.observations} />
+
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-ds-border-muted pb-2.5">
+                {(
+                  [
+                    ['elevations', `高程控制点平差成果表 (${solvedHeight.points.length})`],
+                    ['sections', `测段平差残差与可靠性 r_i / |w_i| (${solvedHeight.observations.length})`],
+                    ['closures', `水准闭合环与附合路线表 (${solvedHeight.closures.length})`]
+                  ] as const
+                ).map(([tk, label]) => (
+                  <button
+                    key={tk}
+                    type="button"
+                    onClick={() => setHeightResultTab(tk)}
+                    className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition ${
+                      heightResultTab === tk
+                        ? 'bg-teal-700 text-white'
+                        : 'border border-ds-border-muted bg-ds-card text-ds-muted hover:text-ds-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {heightResultTab === 'elevations' ? (
+                <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <tr>
+                        <th className="px-3.5 py-2.5">点号</th>
+                        <th className="px-3.5 py-2.5">点位属性</th>
+                        <th className="px-3.5 py-2.5">概算高程 H⁰ (m)</th>
+                        <th className="px-3.5 py-2.5">严密平差高程 H (m)</th>
+                        <th className="px-3.5 py-2.5">平差改正数 dH (mm)</th>
+                        <th className="px-3.5 py-2.5">高程中误差 M_H (mm)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {solvedHeight.points.map((pt) => (
+                        <tr key={pt.id}>
+                          <td className="px-3.5 py-2 font-mono font-semibold text-ds-ink">{pt.id}</td>
+                          <td className="px-3.5 py-2">
+                            {pt.isFixed ? (
+                              <span className="rounded bg-rose-500/12 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                                已知水准点
+                              </span>
+                            ) : (
+                              <span className="rounded bg-teal-500/12 px-2 py-0.5 text-[11px] font-semibold text-teal-700">
+                                待定高程点
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-2 tabular-nums text-ds-muted">{pt.approxH.toFixed(5)}</td>
+                          <td className="px-3.5 py-2 tabular-nums font-semibold text-ds-ink">{pt.height.toFixed(5)}</td>
+                          <td className="px-3.5 py-2 tabular-nums">{pt.dhMm.toFixed(2)}</td>
+                          <td className="px-3.5 py-2 tabular-nums font-semibold">
+                            {pt.isFixed ? '0.00' : `±${pt.mhMm.toFixed(2)}`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {heightResultTab === 'sections' ? (
+                <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted">
+                      <tr>
+                        <th className="px-3 py-2.5">起点</th>
+                        <th className="px-3 py-2.5">终点</th>
+                        <th className="px-3 py-2.5">观测高差 (m)</th>
+                        <th className="px-3 py-2.5">平差高差 (m)</th>
+                        <th className="px-3 py-2.5">改正数 v (mm)</th>
+                        <th className="px-3 py-2.5">路线长 (km)</th>
+                        <th className="px-3 py-2.5">多余观测 r_i</th>
+                        <th className="px-3 py-2.5">Baarda |w_i|</th>
+                        <th className="px-3 py-2.5">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {solvedHeight.observations.map((ho) => (
+                        <tr key={ho.id} className={ho.outlier ? 'bg-rose-50/60 dark:bg-rose-500/10' : ''}>
+                          <td className="px-3 py-2 font-mono">{ho.from}</td>
+                          <td className="px-3 py-2 font-mono">{ho.to}</td>
+                          <td className="px-3 py-2 tabular-nums">{ho.observedDhM.toFixed(5)}</td>
+                          <td className="px-3 py-2 tabular-nums font-medium">{ho.adjustedDhM.toFixed(5)}</td>
+                          <td className="px-3 py-2 tabular-nums font-semibold">{ho.residualMm.toFixed(2)}</td>
+                          <td className="px-3 py-2 tabular-nums">{ho.routeLengthKm.toFixed(3)}</td>
+                          <td className="px-3 py-2 tabular-nums">{ho.redundancy.toFixed(3)}</td>
+                          <td className={`px-3 py-2 tabular-nums font-semibold ${ho.outlier ? 'text-rose-700' : ''}`}>
+                            {ho.baardaW.toFixed(2)}
+                          </td>
+                          <td className="px-3 py-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleDisableObservation(ho.id, true)}
+                              className="rounded border border-ds-border-muted px-2 py-0.5 text-[11px] text-ds-muted hover:border-rose-400 hover:text-rose-600"
+                            >
+                              禁用重算
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {heightResultTab === 'closures' ? (
+                <div className="overflow-hidden rounded-xl border border-ds-border-muted">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted">
+                      <tr>
+                        <th className="px-3.5 py-2.5">水准路线 / 闭合环</th>
+                        <th className="px-3.5 py-2.5">长度 (km)</th>
+                        <th className="px-3.5 py-2.5">站数</th>
+                        <th className="px-3.5 py-2.5">实测闭合差 (mm)</th>
+                        <th className="px-3.5 py-2.5">规范限差 (mm)</th>
+                        <th className="px-3.5 py-2.5">结论</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {solvedHeight.closures.map((hc) => (
+                        <tr key={hc.id}>
+                          <td className="px-3.5 py-2 font-medium">{hc.label}</td>
+                          <td className="px-3.5 py-2 tabular-nums">{hc.lengthKm.toFixed(3)}</td>
+                          <td className="px-3.5 py-2 tabular-nums">{hc.stationCount}</td>
+                          <td className="px-3.5 py-2 tabular-nums font-semibold">{hc.closureMm.toFixed(2)}</td>
+                          <td className="px-3.5 py-2 tabular-nums">±{hc.limitMm.toFixed(2)}</td>
+                          <td className="px-3.5 py-2">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                hc.passed ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/15 text-rose-700'
+                              }`}
+                            >
+                              {hc.passed ? '合格' : '超限'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-ds-border-muted py-12 text-center">
-              <p className="text-[13px] font-medium text-ds-ink">尚未执行控制网严密平差</p>
-              <p className="mt-1 text-[12px] text-ds-muted">请先在第三步填写已知控制点或选择独立假定基准试算。</p>
+            <div className="py-10 text-center">
+              <p className="text-[14px] font-semibold text-ds-ink">
+                当前「{domain === 'plane' ? '平面控制网' : '高程/水准控制网'}」尚未生成平差结果
+              </p>
+              <p className="mt-1 text-[12px] text-ds-muted">
+                请前往第一步导入/录入观测数据，或在第三步确认起算控制点/水准点后运行严密平差。
+              </p>
               <button
                 type="button"
                 onClick={() => setStep(3)}
-                className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[12px] font-semibold text-white"
+                className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white"
               >
-                前往配置起算基准并平差
+                <span>前往配置基准并计算</span>
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/75 pt-4 dark:border-white/[0.07]">
-            <button
-              type="button"
-              onClick={() => setStep(3)}
-              className="inline-flex h-9 items-center rounded-xl border border-ds-border px-3.5 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
-            >
-              ← 返回起算基准配置
-            </button>
-            <button
-              type="button"
-              disabled={!pkg}
-              onClick={() => setStep(5)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
-            >
-              下一步：平差报告与工程分类归档
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </section>
+        </div>
       ) : null}
 
-      {/* ==================== STEP 5: 平差报告与工程分类归档 ==================== */}
+      {/* ==================== STEP 5: 5-FOLDER DELIVERABLE ARCHIVE ==================== */}
       {step === 5 ? (
-        <section className="engineering-studio-card space-y-5 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200/75 pb-4 dark:border-white/[0.07]">
+        <div className="engineering-studio-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="h-4 w-4 text-accent" />
-                <h3 className="text-[15px] font-semibold text-ds-ink">第五步：平差报告与工程项目分类成果归档</h3>
-              </div>
-              <p className="mt-1 text-[12px] leading-5 text-ds-muted">
-                全部原始观测文件、科傻兼容 `.in2`、外业测站检核表、Word / PDF 严密平差计算书与多工作表 Excel 坐标成果表已统一归档在工程项目文件夹下，可直接预览、打开或另存交付。
+              <h3 className="text-[14.5px] font-semibold text-ds-ink">
+                第五步：工程成果分类归档（含 AutoCAD .dxf 网图、科傻 .in1/.ou1/.in2/.ou2 与正式计算书）
+              </h3>
+              <p className="mt-0.5 text-[12px] text-ds-muted">
+                所有原始数据、CAD 矢量误差椭圆图、科傻兼容文件、平差计算书（Word/PDF）与多工作表 Excel 成果已自动按五级文件夹归档在{' '}
+                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11.5px] text-ds-ink dark:bg-white/10">
+                  {pkg?.archiveRootRelativePath || project.name}/
+                </code>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {pkg?.archiveRootRelativePath ? (
+                <button
+                  type="button"
+                  onClick={() => void revealGeneratedWorkspaceFile({ workspaceRoot, path: pkg.archiveRootRelativePath! })}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>在访达中打开工程总目录</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={!runtimeReady || busy || !pkg}
-                onClick={() => void handleExportArchive()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
+                onClick={() => void handleExportSync()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
               >
-                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                刷新生成全套分类归档成果
+                <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+                <span>同步刷新五级成果包</span>
               </button>
-              {pkg?.archiveFiles[0] ? (
-                <button
-                  type="button"
-                  onClick={() => void revealGeneratedWorkspaceFile({ workspaceRoot, path: pkg.archiveFiles[0]!.relativePath })}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  在访达中打开工程总目录
-                </button>
-              ) : null}
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className="grid gap-3.5">
             {ARCHIVE_CATEGORIES.map((cat) => {
-              const files = (pkg?.archiveFiles ?? []).filter((f) => f.category === cat.id)
+              const files = filesByCategory.get(cat.id) ?? []
               return (
-                <div key={cat.id} className="rounded-xl border border-slate-200/85 bg-ds-card overflow-hidden dark:border-white/10">
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 bg-slate-50/75 px-4 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.03]">
+                <div key={cat.id} className="overflow-hidden rounded-xl border border-ds-border-muted bg-ds-card">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-slate-50/75 px-4 py-2.5 dark:bg-white/[0.03]">
                     <div className="flex items-center gap-2">
-                      <FolderOpen className="h-3.5 w-3.5 text-accent" />
+                      <FolderOpen className="h-4 w-4 text-accent" />
                       <span className="font-mono text-[12.5px] font-semibold text-ds-ink">{cat.titleZh}</span>
                       <span className="text-[11.5px] text-ds-muted">— {cat.descZh}</span>
                     </div>
-                    <span className="text-[11px] font-medium text-ds-muted">{files.length} 个文件</span>
+                    <span className="rounded-md bg-slate-200/70 px-2 py-0.5 text-[11px] font-medium text-ds-muted dark:bg-white/10">
+                      {files.length} 个文件
+                    </span>
                   </div>
                   {files.length > 0 ? (
-                    <div className="divide-y divide-slate-200/60 dark:divide-white/[0.05]">
-                      {(cat.id === '01_原始观测数据' && !showAllRawFiles && files.length > 4
-                        ? [...files.slice(0, 2), files[files.length - 1]!]
-                        : files.slice(0, 48)
-                      ).map((f) => (
-                        <div key={f.relativePath} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[12px]">
+                    <div className="divide-y divide-ds-border-muted/60">
+                      {files.map((file) => (
+                        <div
+                          key={file.relativePath}
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-[12px] hover:bg-slate-50/60 dark:hover:bg-white/[0.02]"
+                        >
                           <div className="flex min-w-0 items-center gap-2">
                             <FileText className="h-3.5 w-3.5 shrink-0 text-ds-muted" />
-                            <span className="truncate font-medium text-ds-ink">{f.fileName}</span>
-                            <span className="shrink-0 text-[11px] tabular-nums text-ds-faint">{formatByteSize(f.sizeBytes)}</span>
+                            <span className="truncate font-medium text-ds-ink">{file.fileName}</span>
+                            <span className="shrink-0 tabular-nums text-[11px] text-ds-faint">
+                              ({formatByteSize(file.sizeBytes)})
+                            </span>
                           </div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => previewWorkspaceFile({ workspaceRoot, path: f.relativePath })}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] text-ds-muted hover:border-accent/40 hover:text-accent"
+                              onClick={() => previewWorkspaceFile({ workspaceRoot, path: file.relativePath })}
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-accent hover:bg-accent/5"
                             >
-                              <Eye className="h-3 w-3" />
-                              预览
+                              <Eye className="h-3 w-3" /> 预览
                             </button>
                             <button
                               type="button"
-                              onClick={() => void openGeneratedWorkspaceFile({ workspaceRoot, path: f.relativePath })}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] text-ds-muted hover:border-ds-border hover:text-ds-ink"
+                              onClick={() => void openGeneratedWorkspaceFile({ workspaceRoot, path: file.relativePath })}
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-ds-ink hover:bg-ds-hover"
                             >
                               打开
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void revealGeneratedWorkspaceFile({ workspaceRoot, path: file.relativePath })}
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] text-ds-muted hover:text-ds-ink"
+                            >
+                              目录定位
                             </button>
                             <button
                               type="button"
                               onClick={() =>
                                 void saveGeneratedWorkspaceFileAs({
                                   workspaceRoot,
-                                  sourcePath: f.relativePath,
-                                  suggestedName: f.fileName
+                                  sourcePath: file.relativePath,
+                                  suggestedName: file.fileName
                                 })
                               }
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] text-ds-muted hover:border-ds-border hover:text-ds-ink"
+                              className="inline-flex h-7 items-center gap-1 rounded-md bg-zinc-900 px-2.5 text-[11px] font-semibold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
                             >
-                              <Download className="h-3 w-3" />
-                              另存为
+                              <Download className="h-3 w-3" /> 另存为
                             </button>
                           </div>
                         </div>
                       ))}
-                      {cat.id === '01_原始观测数据' && files.length > 4 ? (
-                        <div className="bg-slate-50/50 px-4 py-1.5 text-center dark:bg-white/[0.02]">
-                          <button
-                            type="button"
-                            onClick={() => setShowAllRawFiles((v) => !v)}
-                            className="text-[11.5px] font-medium text-accent hover:underline"
-                          >
-                            {showAllRawFiles ? '收起原始观测测站列表' : `展开查看全部 ${files.length} 个原始测站文件`}
-                          </button>
-                        </div>
-                      ) : null}
                     </div>
                   ) : (
-                    <p className="px-4 py-3 text-[11.5px] text-ds-faint">完成前序平差步骤后自动生成该分类成果文件。</p>
+                    <p className="px-4 py-3 text-[11.5px] text-ds-faint">完成严密平差计算后自动生成本目录成果文件。</p>
                   )}
                 </div>
               )
             })}
           </div>
-        </section>
+        </div>
       ) : null}
     </div>
   )
@@ -2000,83 +2806,86 @@ function StationCheckRowGroup({
   expanded,
   onToggle
 }: {
-  station: CpiiiStationCheckView
+  station: ControlPackageView['stationChecks'][number]
   expanded: boolean
   onToggle: () => void
 }): ReactElement {
   return (
     <>
-      <tr onClick={onToggle} className="cursor-pointer transition hover:bg-slate-50/80 dark:hover:bg-white/[0.03]">
+      <tr onClick={onToggle} className="cursor-pointer transition hover:bg-slate-50/75 dark:hover:bg-white/[0.03]">
+        <td className="px-3 py-2.5 text-ds-muted">
+          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        </td>
         <td className="px-3 py-2.5 font-mono font-semibold text-ds-ink">
-          <span className="inline-flex items-center gap-1">
-            {expanded ? <ChevronDown className="h-3.5 w-3.5 text-accent" /> : <ChevronRight className="h-3.5 w-3.5 text-ds-faint" />}
-            {station.stationId}
-          </span>
+          {station.stationId}
+          <span className="ml-1.5 font-sans text-[10.5px] font-normal text-ds-faint">({station.fileName})</span>
         </td>
-        <td className="px-3 py-2.5 font-mono text-[11.5px] text-ds-muted">{station.fileName}</td>
-        <td className="px-3 py-2.5 tabular-nums text-ds-ink">
-          {station.observedRounds} 测回 × {station.observedDirections} 方向
+        <td className="px-3 py-2.5 tabular-nums text-ds-muted">
+          {station.observedRounds} 测回 · {station.observedDirections} 方向
         </td>
-        <td className="px-3 py-2.5 font-mono text-ds-muted">{station.zeroTargetId}</td>
-        <td className="px-3 py-2.5 font-mono tabular-nums text-ds-ink">{station.maxHalfRoundZeroClosureArcSec.toFixed(2)}</td>
-        <td className="px-3 py-2.5 font-mono tabular-nums text-ds-ink">{station.maxTwoCSpreadArcSec.toFixed(2)}</td>
-        <td className="px-3 py-2.5 font-mono tabular-nums text-ds-ink">{station.maxIndexSpreadArcSec.toFixed(2)}</td>
-        <td className="px-3 py-2.5 font-mono tabular-nums text-ds-ink">{station.maxDirectionSpreadArcSec.toFixed(2)}</td>
-        <td className="px-3 py-2.5 font-mono tabular-nums text-ds-ink">{station.maxDistanceSpreadMm.toFixed(2)}</td>
+        <td className="px-3 py-2.5 font-mono text-ds-ink">{station.zeroTargetId}</td>
+        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxHalfRoundZeroClosureArcSec.toFixed(2)}″</td>
+        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxTwoCSpreadArcSec.toFixed(2)}″</td>
+        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxIndexSpreadArcSec.toFixed(2)}″</td>
+        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxDirectionSpreadArcSec.toFixed(2)}″</td>
+        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxDistanceSpreadMm.toFixed(2)} mm</td>
         <td className="px-3 py-2.5">
           {station.passed ? (
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              合格
+            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="h-3 w-3" /> 合格
             </span>
           ) : (
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-              超限待核
+            <span
+              title={station.exceededChecks.join('；')}
+              className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
+            >
+              <AlertTriangle className="h-3 w-3" /> 超限待核
             </span>
           )}
         </td>
       </tr>
       {expanded ? (
-        <tr className="bg-slate-50/75 dark:bg-white/[0.02]">
-          <td colSpan={10} className="px-4 py-3">
-            <div className="mb-1.5 flex items-center justify-between text-[11px] text-ds-muted">
-              <span>
-                测站 <strong>{station.stationId}</strong> 归零后方向值与平距中数明细（观测时间：{station.startedAt ?? '—'} · 仪器：
-                {station.instrumentModel ?? '—'}）
-              </span>
-              {station.exceededChecks.length > 0 ? (
-                <span className="font-medium text-amber-700 dark:text-amber-300">{station.exceededChecks.join('；')}</span>
-              ) : null}
-            </div>
-            <table className="min-w-full rounded-lg border border-slate-200/80 bg-ds-card text-left text-[11.5px] dark:border-white/10">
-              <thead className="border-b border-slate-200/70 bg-slate-100/70 text-[10.5px] text-ds-muted dark:border-white/10 dark:bg-white/[0.04]">
-                <tr>
-                  <th className="px-2.5 py-1.5">目标点号</th>
-                  <th className="px-2.5 py-1.5">测回数</th>
-                  <th className="px-2.5 py-1.5">归零方向中数</th>
-                  <th className="px-2.5 py-1.5">平距中数 (m)</th>
-                  <th className="px-2.5 py-1.5">斜距中数 (m)</th>
-                  <th className="px-2.5 py-1.5">高差中数 (m)</th>
-                  <th className="px-2.5 py-1.5">平均 2C (″)</th>
-                  <th className="px-2.5 py-1.5">测回方向较差 (″)</th>
-                  <th className="px-2.5 py-1.5">测回平距较差 (mm)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/60 font-mono tabular-nums dark:divide-white/[0.05]">
-                {station.targets.map((t) => (
-                  <tr key={t.targetId}>
-                    <td className="px-2.5 py-1.5 font-semibold text-ds-ink">{t.targetId}</td>
-                    <td className="px-2.5 py-1.5 text-ds-muted">{t.roundsObserved}</td>
-                    <td className="px-2.5 py-1.5 text-ds-ink">{t.meanDirectionDisplayDms}</td>
-                    <td className="px-2.5 py-1.5 text-ds-ink">{t.meanHorizontalDistanceM.toFixed(5)}</td>
-                    <td className="px-2.5 py-1.5 text-ds-muted">{t.meanSlopeDistanceM.toFixed(5)}</td>
-                    <td className="px-2.5 py-1.5 text-ds-muted">{t.meanHeightDiffM.toFixed(5)}</td>
-                    <td className="px-2.5 py-1.5 text-ds-muted">{t.meanTwoCArcSec.toFixed(2)}</td>
-                    <td className="px-2.5 py-1.5 text-ds-muted">{t.directionSpreadArcSec.toFixed(2)}</td>
-                    <td className="px-2.5 py-1.5 text-ds-muted">{t.horizontalDistanceSpreadMm.toFixed(2)}</td>
+        <tr className="bg-slate-50/70 dark:bg-white/[0.015]">
+          <td colSpan={10} className="px-6 py-3">
+            <div className="overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card">
+              <table className="min-w-full text-left text-[11.5px]">
+                <thead className="border-b border-ds-border-muted bg-slate-50/80 text-[10.5px] text-ds-muted dark:bg-white/[0.02]">
+                  <tr>
+                    <th className="px-3 py-1.5 font-medium">照准点号</th>
+                    <th className="px-3 py-1.5 font-medium">测回数</th>
+                    <th className="px-3 py-1.5 font-medium">归零方向中数</th>
+                    <th className="px-3 py-1.5 font-medium">平距中数 (m)</th>
+                    <th className="px-3 py-1.5 font-medium">斜距中数 (m)</th>
+                    <th className="px-3 py-1.5 font-medium">高差中数 (m)</th>
+                    <th className="px-3 py-1.5 font-medium">平均 2C (″)</th>
+                    <th className="px-3 py-1.5 font-medium">测回方向较差 (″)</th>
+                    <th className="px-3 py-1.5 font-medium">测回平距较差 (mm)</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-ds-border-muted/50">
+                  {station.targets.map((t) => (
+                    <tr key={t.targetId}>
+                      <td className="px-3 py-1.5 font-mono font-semibold text-ds-ink">
+                        {t.targetId}
+                        {t.isZeroDirection ? (
+                          <span className="ml-1.5 rounded bg-accent/12 px-1.5 py-0.2 text-[10px] font-sans text-accent">
+                            零方向
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-1.5 tabular-nums text-ds-muted">{t.roundsObserved}</td>
+                      <td className="px-3 py-1.5 font-mono text-ds-ink">{t.meanDirectionDisplayDms}</td>
+                      <td className="px-3 py-1.5 tabular-nums text-ds-ink">{t.meanHorizontalDistanceM.toFixed(5)}</td>
+                      <td className="px-3 py-1.5 tabular-nums text-ds-muted">{t.meanSlopeDistanceM.toFixed(5)}</td>
+                      <td className="px-3 py-1.5 tabular-nums text-ds-muted">{t.meanHeightDiffM.toFixed(5)}</td>
+                      <td className="px-3 py-1.5 tabular-nums text-ds-muted">{t.meanTwoCArcSec.toFixed(2)}</td>
+                      <td className="px-3 py-1.5 tabular-nums text-ds-ink">{t.directionSpreadArcSec.toFixed(2)}</td>
+                      <td className="px-3 py-1.5 tabular-nums text-ds-ink">{t.horizontalDistanceSpreadMm.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </td>
         </tr>
       ) : null}
