@@ -2466,7 +2466,7 @@ export function FloatingComposer({
                   <Square className={compact ? 'h-3 w-3 fill-current' : 'h-3.5 w-3.5 fill-current'} strokeWidth={2.4} />
                 </button>
               ) : null}
-              {!compact || !busy || canSend ? (
+              {!busy || canSend ? (
                 <button
                   type="button"
                   disabled={primaryActionDisabled}

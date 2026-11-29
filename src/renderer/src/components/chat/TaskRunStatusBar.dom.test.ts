@@ -28,6 +28,7 @@ const api = {
   startTaskSse: vi.fn(async () => undefined), stopSse: vi.fn(async () => undefined),
   onSseEvent: vi.fn(() => () => undefined), onSseEnd: vi.fn(() => () => undefined), onSseError: vi.fn(() => () => undefined),
   notifyTask: vi.fn(async () => undefined), resumeTask: vi.fn(), retryTask: vi.fn(), pauseTask: vi.fn(),
+  extendTaskBudget: vi.fn(),
   listTaskInputs: vi.fn(async (_taskId: string): Promise<TaskInputV1[]> => []),
   runtimeRequest: vi.fn(async (_path: string, _method?: string, _body?: string) => ({ ok: true, body: '{}' })),
   openTaskArtifact: vi.fn(async (): Promise<{ ok: true } | { ok: false; message: string }> => ({ ok: true })),
@@ -456,5 +457,39 @@ describe('task actions in the original conversation', () => {
     expect(timeline.querySelector('summary')?.textContent).toBe('执行步骤 · 已完成 2 / 2')
     expect(timeline.textContent).toContain('复核表头')
     expect(api.runtimeRequest.mock.calls.every(([, method]) => method === 'GET')).toBe(true)
+  })
+
+  it('presents budget-exhausted tasks with calm paused copy, one-click +10m & continue, and hides stale terminal cards during active turns', async () => {
+    const budgetTask = run('promo-video', 'cancelled', {
+      stalledReason: 'execution_budget_exhausted',
+      budget: { version: 2, maxAttempts: 8, maxDurationMs: 1_800_000, maxExecutionMs: 1_800_000 },
+      presentation: { reason: 'execution_budget', actions: ['extend_budget', 'retry', 'open_thread'] },
+      artifacts: [
+        { id: 'a1', relativePath: 'design_spec.md', validation: 'valid', createdAt: '2026-11-20T08:00:00Z' }
+      ]
+    })
+    tasks = [budgetTask]
+    api.extendTaskBudget.mockResolvedValue({ ...budgetTask, revision: 10, budget: { ...budgetTask.budget, maxExecutionMs: 2_400_000 } })
+    api.retryTask.mockResolvedValue({ task: { ...budgetTask, id: 'promo-video-retry', status: 'running', revision: 1 } })
+
+    await render({ conversationActive: false })
+    expect(container.textContent).toContain('已暂停 · 达到单次执行时长上限')
+    expect(container.textContent).not.toContain('任务已取消')
+    expect(button('追加 10 分钟并继续')).toBeTruthy()
+    expect(button('重试')).toBeUndefined()
+
+    await act(async () => { button('追加 10 分钟并继续')!.click() })
+    expect(api.extendTaskBudget).toHaveBeenCalledExactlyOnceWith('promo-video', expect.objectContaining({
+      expectedRevision: 9,
+      additionalExecutionMs: 600_000
+    }))
+    expect(api.retryTask).toHaveBeenCalledExactlyOnceWith('promo-video', expect.objectContaining({
+      expectedRevision: 10
+    }))
+
+    // When an unrelated foreground turn is actively running, hide the stale terminal card so statuses never contradict
+    await render({ conversationActive: true })
+    expect(container.textContent).not.toContain('已暂停 · 达到单次执行时长上限')
+    expect(container.textContent).not.toContain('任务已取消')
   })
 })

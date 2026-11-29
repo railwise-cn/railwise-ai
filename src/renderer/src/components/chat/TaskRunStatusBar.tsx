@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { AlertTriangle, CheckCircle2, FileText, Loader2, PauseCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Clock, FileText, Loader2, PauseCircle, Play } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TaskAttentionV1, TaskInputV1, TaskOperationReceiptV1, TaskRunStatus, TaskRunV1 } from '@shared/agent-workbench'
 import type { ExternalTaskCapabilityCard } from '@shared/task-command'
@@ -15,7 +15,6 @@ import { foregroundTaskArtifactPreview } from '../../lib/use-task-artifact-previ
 import { isPptProcessArtifactPath } from '../../lib/session-deliverables'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
 import { TaskAttentionCard, type TaskComposerQuestion } from '../tasks/TaskAttentionCard'
-import { TaskBudgetControl } from '../tasks/TaskBudgetControl'
 import { TaskExecutionEvidence } from '../tasks/TaskExecutionEvidence'
 import { TaskPublicQueryRecoveryCard } from '../tasks/TaskPublicQueryRecoveryCard'
 import { AssistantMarkdown } from './AssistantMarkdown'
@@ -26,6 +25,7 @@ import { redactRuntimeText } from './conversation-visibility'
 type Props = {
   threadId: string | null
   runtimeReady: boolean
+  conversationActive?: boolean
   linkedTask?: { id: string; threadId: string }
   conversationControls?: readonly ChatBlock[]
   composerReplies?: boolean
@@ -38,12 +38,12 @@ type Props = {
   onOpenArtifact?: (task: TaskRunV1, artifact: TaskRunV1['artifacts'][number]) => void | Promise<void>
 }
 
-type TaskAction = 'resume' | 'retry' | 'pause' | 'cancel'
+type TaskAction = 'resume' | 'retry' | 'extend_and_continue' | 'pause' | 'cancel'
 type RevisionRequest = { expectedRevision: number; idempotencyKey: string }
 const ACTIVE_STATUSES = new Set<TaskRunStatus>(['queued', 'running', 'retrying'])
 const TERMINAL_STATUSES = new Set<TaskRunStatus>(['completed', 'failed', 'cancelled'])
 const EMPTY_CONTROLS: readonly ChatBlock[] = []
-const taskButtonClass = 'max-w-full rounded-md border border-ds-border px-2.5 py-1.5 text-left text-xs font-medium hover:bg-ds-hover disabled:opacity-50'
+const taskButtonClass = 'max-w-full rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-ds-ink shadow-2xs transition hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]'
 
 type AnsweredTaskQuestion = { requestId: string; question: string; answer: string }
 type PausedTaskQuestion = { turnId: string; requestId: string; questions: string[] }
@@ -139,11 +139,22 @@ export function TaskRunStatusBar(props: Props): ReactElement | null {
     return ACTIVE_STATUSES.has(branch.current.status) || branch.current.status === 'paused' ||
       pendingForBranch(branch.members, live.attention, false).some(item => !isInTimeline(item, presented))
   })
-  const current = primary ? [primary, ...otherActive] : []
+  const primaryBranch = currentTaskBranch(primary.all, primary.root)
+  const hideStalePrimary = Boolean(
+    props.conversationActive &&
+    TERMINAL_STATUSES.has(primaryBranch.current.status) &&
+    pendingForBranch(primaryBranch.members, live.attention, true).length === 0
+  )
+  const current = [
+    ...(!hideStalePrimary ? [primary] : []),
+    ...otherActive
+  ]
   const visibleTaskIds = new Set(current.map(group => currentTaskBranch(group.all, group.root).current.id))
-  const historicalTasks = groups.flatMap(group => currentTaskBranch(group.all, group.root).members
-    .filter(task => TERMINAL_STATUSES.has(task.status) && !visibleTaskIds.has(task.id)))
-  return <div className="min-w-0 border-l border-ds-border-muted pl-3 empty:hidden">
+  const historicalTasks = hideStalePrimary
+    ? []
+    : groups.flatMap(group => currentTaskBranch(group.all, group.root).members
+        .filter(task => TERMINAL_STATUSES.has(task.status) && !visibleTaskIds.has(task.id)))
+  return <div className="my-1.5 min-w-0 rounded-xl border border-slate-200/85 bg-slate-50/80 px-3.5 py-2 shadow-2xs empty:hidden dark:border-white/[0.08] dark:bg-white/[0.03]">
     {current.map(group => <ConversationTask key={group.root.id} {...props} {...presented} group={group} live={live}
       composerReplies={props.composerReplies && current.length === 1}
       showTitle={current.length > 1} isPrimary={group === primary} />)}
@@ -272,6 +283,7 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
   const [busy, setBusy] = useState<TaskAction | null>(null)
   const inFlight = useRef(false)
   const requests = useRef(new Map<string, RevisionRequest>())
+  const extendedBudgetKeys = useRef(new Set<string>())
   const [message, setMessage] = useState('')
   const [acknowledgement, setAcknowledgement] = useState<{ text: string; taskId: string; turnId?: string; status: TaskRunStatus }>()
   const [resultsOpen, setResultsOpen] = useState(false)
@@ -287,6 +299,21 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
   }, [runtimeReady, task.id, task.revision, task.status, pending.length])
   const disabled = !runtimeReady || Boolean(live.error) || Boolean(busy)
   const rawReason = taskProgressReason(task, t('taskApprovalReviewHint'))
+  const isBudgetStopped =
+    !running &&
+    (activity?.presentation?.reason === 'execution_budget' ||
+      legacyBudgetCancelled ||
+      rawReason === 'execution_budget_exhausted' ||
+      rawReason === 'duration_budget_exhausted' ||
+      rawReason === 'turn_total_timeout')
+  const canExtendBudget =
+    !verify &&
+    !needsReview &&
+    !running &&
+    group.root.budget.version === 2 &&
+    !group.root.parentTaskId &&
+    (!group.root.rootTaskId || group.root.rootTaskId === group.root.id) &&
+    (actions?.includes('extend_budget') || legacyBudgetCancelled || isBudgetStopped)
   const normalizedRawReason =
     rawReason === 'execution_budget_exhausted' ||
     rawReason === 'duration_budget_exhausted' ||
@@ -295,12 +322,19 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
       : rawReason
   const legacyReason = normalizedRawReason && !/\n|request_host_shell|SHA256|[a-f0-9]{48,}|(?:^|\s)\{/i.test(normalizedRawReason) ? redactRuntimeText(normalizedRawReason) : undefined
   const capability = pending.find(item => item.taskId === task.id && item.payload?.kind === 'capability_required')?.payload?.capability
-  const reason = pending.some(isInline) || remainingAttention.some(item => item.kind === 'question' || item.kind === 'approval') ? undefined :
-    task.status === 'waiting_user' && isExecutionGrantExpiredCapability(capability) && rawReason === capability.message
-      ? t('capabilityExecutionGrantExpiredSummary')
-      : activity?.presentation?.reason && (task.presentation || !legacyReason) ? t(taskReasonKey(activity.presentation.reason)) : legacyReason
-  const statusIcon = running ? <Loader2 className="h-4 w-4 animate-spin" /> : task.status === 'completed' ? <CheckCircle2 className="h-4 w-4" /> :
-    taskNeedsAttention(task) ? <AlertTriangle className="h-4 w-4" /> : <PauseCircle className="h-4 w-4" />
+  const reason = pending.some(isInline) || remainingAttention.some(item => item.kind === 'question' || item.kind === 'approval')
+    ? undefined
+    : isBudgetStopped
+      ? t('taskBudgetPausedDetail')
+      : task.status === 'waiting_user' && isExecutionGrantExpiredCapability(capability) && rawReason === capability.message
+        ? t('capabilityExecutionGrantExpiredSummary')
+        : activity?.presentation?.reason && (task.presentation || !legacyReason) ? t(taskReasonKey(activity.presentation.reason)) : legacyReason
+  const statusIcon = running ? <Loader2 className="h-4 w-4 animate-spin text-accent" /> : task.status === 'completed' ? <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> :
+    isBudgetStopped ? <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" /> :
+    taskNeedsAttention(task) ? <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" /> : <PauseCircle className="h-4 w-4 text-ds-muted" />
+  const statusLabel = isBudgetStopped
+    ? t('taskStatusBudgetPaused')
+    : t(`taskRunStatus_${activity?.status ?? task.status}`)
 
   const run = async (action: TaskAction): Promise<void> => {
     if (disabled || inFlight.current) return
@@ -313,7 +347,27 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
     requests.current.set(key, request)
     try {
       const api = window.workwise
-      if (action === 'resume' || action === 'retry') {
+      if (action === 'extend_and_continue') {
+        let targetRoot = group.root
+        const budgetDoneKey = `${group.root.id}:${request.idempotencyKey}`
+        if (!extendedBudgetKeys.current.has(budgetDoneKey)) {
+          targetRoot = await api.extendTaskBudget(group.root.id, {
+            expectedRevision: group.root.revision,
+            idempotencyKey: `budget:${request.idempotencyKey}`,
+            additionalExecutionMs: 600_000
+          })
+          extendedBudgetKeys.current.add(budgetDoneKey)
+        }
+        const continueReq = {
+          expectedRevision: task.id === targetRoot.id ? targetRoot.revision : task.revision,
+          idempotencyKey: `continue:${request.idempotencyKey}`
+        }
+        const result = await (targetRoot.status === 'paused' && task.id === targetRoot.id
+          ? api.resumeTask(task.id, continueReq)
+          : api.retryTask(group.root.id, continueReq))
+        if (!result.capability) acknowledge(t('taskBudgetExtendAndContinueSubmitted'))
+        if (result.turn && threadId) foregroundTaskArtifactPreview(threadId, result.task.id)
+      } else if (action === 'resume' || action === 'retry') {
         const result = await (action === 'resume' ? api.resumeTask(task.id, request) : api.retryTask(task.id, request))
         if (!result.capability) acknowledge(t('taskWorkspaceResumeSubmitted'))
         if (result.turn && threadId) foregroundTaskArtifactPreview(threadId, result.task.id)
@@ -364,16 +418,27 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
   }
 
   return <section aria-label={showTitle ? taskDisplayTitle(group.root) : t('taskWorkspaceTitle')} className="min-w-0 text-ds-ink [&+section]:border-t [&+section]:border-ds-border-muted">
-    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 py-1">
       {showTitle ? <span className="min-w-0 truncate text-xs font-medium text-ds-ink">{taskDisplayTitle(group.root)}</span> : null}
-      <span role="status" className="inline-flex items-center gap-1.5 text-xs font-semibold">
-        <span aria-hidden="true">{statusIcon}</span>{t(`taskRunStatus_${activity?.status ?? task.status}`)}
+      <span role="status" className={`inline-flex items-center gap-1.5 text-xs font-semibold ${isBudgetStopped ? 'text-amber-900 dark:text-amber-200' : ''}`}>
+        <span aria-hidden="true">{statusIcon}</span>{statusLabel}
       </span>
       {running && activity?.phase ? <span className="text-xs text-ds-muted">{t(`taskActivity_${activity.phase}`)}</span> : null}
       {reason ? <span className="min-w-0 flex-1 break-words text-xs text-ds-muted">{reason}</span> : <span className="flex-1" />}
       {artifacts.length > 0 ? <button type="button" aria-expanded={resultsOpen} onClick={() => setResultsOpen(open => !open)} className={taskButtonClass}>{t('taskWorkspaceArtifactCount', { count: artifacts.length })}</button> : null}
-      {canResume ? <button type="button" disabled={disabled} onClick={() => void run('resume')} className={taskButtonClass}>{t('taskRunResume')}</button> : null}
-      {canRetry ? <button type="button" disabled={disabled} onClick={() => void run('retry')} className={taskButtonClass}>{t('taskRunRetry')}</button> : null}
+      {canExtendBudget ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void run('extend_and_continue')}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+        >
+          <Play className="h-3 w-3 fill-current" />
+          {t('taskBudgetExtendAndContinue')}
+        </button>
+      ) : null}
+      {canResume && !canExtendBudget ? <button type="button" disabled={disabled} onClick={() => void run('resume')} className={taskButtonClass}>{t('taskRunResume')}</button> : null}
+      {canRetry && !canExtendBudget ? <button type="button" disabled={disabled} onClick={() => void run('retry')} className={taskButtonClass}>{t('taskRunRetry')}</button> : null}
       {canSupplement && onSupplement ? <button type="button" disabled={disabled} onClick={onSupplement} className={taskButtonClass}>{t('taskWorkspaceSupplement')}</button> : null}
       {canPickSource && onPickAttachments ? <button type="button" disabled={disabled} onClick={onPickAttachments} className={taskButtonClass}>{t('taskWorkspaceAttachmentPick')}</button> : null}
       {verify ? <button type="button" aria-expanded={verifyOpen} onClick={() => setVerifyOpen(open => !open)} className={taskButtonClass}>{t('taskEffectVerifyResult')}</button> : null}
@@ -408,7 +473,6 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
       </details> : null}
     </div> : null}
     <ConversationChecklistDetails checklist={checklist} />
-    {(actions?.includes('extend_budget') || legacyBudgetCancelled) ? <TaskBudgetControl task={group.root} onChanged={refreshTaskState} /> : null}
     {notice || live.error ? <p role="status" className="pb-1 text-xs text-ds-muted">{notice || t('taskRunUnavailable')}</p> : null}
   </section>
 }

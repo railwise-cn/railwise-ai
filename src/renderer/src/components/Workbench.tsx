@@ -2714,6 +2714,7 @@ export function Workbench(): ReactElement {
                 <TaskRunStatusBar
                   threadId={activeThreadId}
                   runtimeReady={runtimeConnection === 'ready'}
+                  conversationActive={busy || Boolean(timelineLiveAssistant.trim()) || Boolean(timelineLiveReasoning.trim()) || timelineBlocks.some(hasPendingRuntimeWork)}
                   conversationControls={conversationControls}
                   composerReplies={route === 'chat' && mode === 'agent'}
                   onComposerQuestionChange={setTaskComposerQuestion}
@@ -2723,7 +2724,12 @@ export function Workbench(): ReactElement {
                   onPickAttachments={attachmentUploadEnabled && !attachmentUploadBusy ? () => composerActionsRef.current?.pickAttachments() : undefined}
                   onOpenArtifact={(task, artifact) => openWorkspaceArtifact({ taskId: task.id, artifactId: artifact.id })}
                 />
-                <ConversationChecklist key={activeThreadId} threadId={activeThreadId} onOpenPlan={openGuiPlanPanel} />
+                <ConversationChecklist
+                  key={activeThreadId}
+                  threadId={activeThreadId}
+                  conversationActive={busy || Boolean(timelineLiveAssistant.trim()) || Boolean(timelineLiveReasoning.trim()) || timelineBlocks.some(hasPendingRuntimeWork)}
+                  onOpenPlan={openGuiPlanPanel}
+                />
               </> : undefined}
               liveReasoning={timelineLiveReasoning}
               live={timelineLiveAssistant}

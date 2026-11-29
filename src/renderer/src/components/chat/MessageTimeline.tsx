@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Clock } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ChatBlock, RuntimeConnectionStatus } from '../../agent/types'
 import type { ThreadRunActivity } from '../../agent/ag-ui-activity'
@@ -257,6 +258,7 @@ export function MessageTimeline({
               {showForkPoint ? <ThreadForkPoint parentTitle={forkedFromTitle} /> : null}
               <MemoMessageTurn
                 turn={turn}
+                isLatestTurn={isLatestTurn}
                 activeControlIds={activeControlIds}
                 replyQuestionId={replyQuestionId}
                 pausedTaskQuestionRequestIds={pausedTaskQuestionRequestIds}
@@ -339,6 +341,7 @@ export function MessageTimeline({
 
 function MessageTurn({
   turn,
+  isLatestTurn = false,
   activeControlIds,
   replyQuestionId,
   pausedTaskQuestionRequestIds,
@@ -360,6 +363,7 @@ function MessageTurn({
   professionalSurface
 }: {
   turn: Turn
+  isLatestTurn?: boolean
   activeControlIds?: ReadonlySet<string>
   replyQuestionId?: string
   pausedTaskQuestionRequestIds?: ReadonlySet<string>
@@ -398,7 +402,7 @@ function MessageTurn({
   const liveProcessText = [liveReasoning, liveThink].filter(Boolean).join('\n\n')
   const [workExpanded, setWorkExpanded] = useState(false)
 
-  const { processBlocks, assistantContentBlocks, generatedFileBlocks, turnFileChanges } = useMemo(
+  const { processBlocks, assistantContentBlocks, generatedFileBlocks, turnFileChanges, interruptionKind } = useMemo(
     () =>
       deriveTurnSections({
         turn,
@@ -480,6 +484,17 @@ function MessageTurn({
           taskPausedQuestion={block.kind === 'user_input' && pausedTaskQuestionRequestIds?.has(block.requestId)} />
       ))}
 
+      {!isProcessing && !professionalSurface && interruptionKind && (!isLatestTurn || interruptionKind === 'interrupted') ? (
+        <div
+          role="status"
+          data-testid="turn-interruption-notice"
+          className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50/85 px-2.5 py-1 text-[12px] text-ds-muted dark:border-white/[0.08] dark:bg-white/[0.03]"
+        >
+          <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>{t(interruptionKind === 'budget' ? 'turnInterruptedBudgetNotice' : 'turnInterruptedGenericNotice')}</span>
+        </div>
+      ) : null}
+
       <GeneratedFilesPanel
         blocks={generatedFileBlocks}
         workspaceRoot={workspaceRoot}
@@ -543,6 +558,7 @@ function LiveTurnProgressRow({ progress, activity, restoredWaiting }: {
 
 const MemoMessageTurn = memo(MessageTurn, (prev, next) => (
   sameTurnContent(prev.turn, next.turn) &&
+  prev.isLatestTurn === next.isLatestTurn &&
   prev.activeControlIds === next.activeControlIds &&
   prev.replyQuestionId === next.replyQuestionId &&
   prev.pausedTaskQuestionRequestIds === next.pausedTaskQuestionRequestIds &&

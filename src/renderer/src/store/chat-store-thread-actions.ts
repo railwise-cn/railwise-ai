@@ -6,6 +6,7 @@ import { applyTheme, applyUiFontScale } from '../lib/apply-theme'
 import { formatWorkspacePickerError } from '../lib/format-workspace-picker-error'
 import { formatRuntimeError, getRuntimeErrorCode } from '../lib/format-runtime-error'
 import { foregroundTaskArtifactPreview } from '../lib/use-task-artifact-preview'
+import { refreshTaskState } from './task-live-store'
 import {
   deriveThreadTitleFromPrompt,
   getDefaultThreadTitle,
@@ -552,6 +553,9 @@ export function createThreadActions(
         }
       })
       if(result.kind==='chat_started'){coordinatedTurn=result.turn;return false}
+      if (result.kind === 'task_started' || result.kind === 'task_updated' || result.kind === 'input_queued' || result.kind === 'capability_required') {
+        void refreshTaskState().catch(() => undefined)
+      }
       if (result.kind === 'task_started' && result.task && result.turn?.turnId) {
         foregroundTaskArtifactPreview(threadId, result.task.id)
         if (result.turn.threadId === threadId) {

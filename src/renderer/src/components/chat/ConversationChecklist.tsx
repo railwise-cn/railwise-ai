@@ -5,18 +5,26 @@ import { useChatStore } from '../../store/chat-store'
 
 const statuses: ThreadTodoStatus[] = ['pending', 'in_progress', 'completed']
 
-export function ConversationChecklist({ threadId, onOpenPlan }: {
+export function ConversationChecklist({ threadId, conversationActive, onOpenPlan }: {
   threadId: string
+  conversationActive?: boolean
   onOpenPlan: () => void
 }): ReactElement | null {
   const checklist = useChatStore(state => state.activeThreadTodos?.threadId === threadId ? state.activeThreadTodos : null)
   const updateStatus = useChatStore(state => state.setActiveThreadTodoStatus)
   const clearChecklist = useChatStore(state => state.clearActiveThreadTodos)
-  return <ConversationChecklistDetails checklist={checklist} actions={{ updateStatus, clearChecklist, onOpenPlan }} />
+  if (checklist && conversationActive) {
+    const hasInProgress = checklist.items.some(item => item.status === 'in_progress')
+    const updatedMs = Date.parse(checklist.updatedAt)
+    const staleFromEarlierTurn = Number.isFinite(updatedMs) && Date.now() - updatedMs > 15_000
+    if (!hasInProgress && staleFromEarlierTurn) return null
+  }
+  return <ConversationChecklistDetails checklist={checklist} standalone actions={{ updateStatus, clearChecklist, onOpenPlan }} />
 }
 
-export function ConversationChecklistDetails({ checklist, actions }: {
+export function ConversationChecklistDetails({ checklist, standalone = false, actions }: {
   checklist: ThreadTodoList | null
+  standalone?: boolean
   actions?: {
     updateStatus: (id: string, status: ThreadTodoStatus) => Promise<boolean>
     clearChecklist: () => Promise<boolean>
@@ -28,7 +36,10 @@ export function ConversationChecklistDetails({ checklist, actions }: {
 
   const completed = checklist.items.filter(item => item.status === 'completed').length
   return (
-    <details className="min-w-0 border-ds-border-muted py-1.5 text-xs text-ds-muted [&:not(:first-child)]:border-t">
+    <details className={standalone
+      ? 'my-1 min-w-0 rounded-xl border border-slate-200/85 bg-slate-50/70 px-3.5 py-2 text-xs text-ds-muted dark:border-white/[0.08] dark:bg-white/[0.025]'
+      : 'min-w-0 border-ds-border-muted py-1.5 text-xs text-ds-muted [&:not(:first-child)]:border-t'
+    }>
       <summary className="cursor-pointer focus-visible:outline-offset-2">
         {t('conversationChecklistProgress', { completed, total: checklist.items.length })}
       </summary>

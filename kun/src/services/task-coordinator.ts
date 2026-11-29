@@ -119,6 +119,12 @@ export class TaskCoordinator {
     }
     const attachmentLabel = /^(?:已附加图片|attached images?)[。.!！\s]*$/i.test(command.request.displayText?.trim() ?? '')
     const userText = attachmentLabel && command.request.attachmentIds?.length ? command.request.prompt : command.request.displayText ?? command.request.prompt
+    const recoverable = !task && !command.taskId && !command.resolveAttentionId && (command.intent === 'auto' || command.intent === 'resume') && isExplicitTaskContinuationPrompt(userText)
+      ? this.deps.repository.findLatestRecoverableByOrigin(command.threadId)
+      : null
+    if (recoverable && recoverable.root.workspaceRoot !== origin.workspace) {
+      throw Object.assign(new Error('task belongs to another workspace'), { code: 'scope_conflict' })
+    }
     let intent = command.intent === 'auto' ? classifyTaskInput(userText,Boolean(task)) : command.intent
     if (command.intent === 'auto' && task && command.request.attachmentIds?.length &&
       /^(?:请根据已附加的图片继续处理[。.!！]?|已附加图片|attached images?)[。.!！\s]*$/i.test(userText.trim())) intent = 'supplement'
@@ -186,6 +192,48 @@ export class TaskCoordinator {
       intent = ['paused', 'stalled'].includes(task.status) ? 'new' : 'supplement'
     }
     let result:TaskCommandResult
+    let autoExtendedBudget = false
+    if (!task && recoverable && recoverable.current.blockCode !== 'outcome_unknown') {
+      const { root, current } = recoverable
+      const budgetExhausted =
+        current.nodes.some(node => node.errorCode === 'execution_budget_exhausted' || node.errorCode === 'duration_budget_exhausted') ||
+        ['execution_budget_exhausted', 'duration_budget_exhausted', 'turn_total_timeout'].includes(current.stalledReason ?? '') ||
+        (root.budget.version === 2 &&
+          this.deps.repository.execution.usedExecutionMs(root.id, Date.parse(this.deps.nowIso())) >= (root.budget.maxExecutionMs ?? root.budget.maxDurationMs))
+      if (budgetExhausted && root.budget.version === 2) {
+        const before = root.budget.maxExecutionMs ?? root.budget.maxDurationMs
+        if (before + 600_000 <= 28_800_000) {
+          await this.controls.mutate(root.id, 'extend_budget', {
+            expectedRevision: root.revision,
+            idempotencyKey: `command-budget:${command.idempotencyKey}`,
+            additionalExecutionMs: 600_000
+          })
+          autoExtendedBudget = true
+        }
+      }
+      const latestCurrent = this.deps.repository.currentExecution(root.id) ?? current
+      const retried = await this.controls.mutate(root.id, 'retry', {
+        expectedRevision: latestCurrent.revision,
+        idempotencyKey: `command:${command.idempotencyKey}`,
+        model: command.request.model
+      })
+      if (retried.capability) {
+        result = {
+          kind: 'capability_required',
+          task: retried.task,
+          attentionId: `capability_${retried.task.id}`,
+          capability: retried.capability,
+          message: retried.capability.message,
+          ...(retried.receipt ? { receipt: retried.receipt } : {})
+        }
+      } else {
+        if (!retried.turn) throw new Error('task retry did not create a Turn')
+        result = { kind: 'task_started', task: retried.task, turn: retried.turn }
+      }
+      this.deps.repository.execution.finishCommand(command.threadId, command.idempotencyKey, result)
+      await this.recordResult(command, result, intent, options, skillSelections, autoExtendedBudget)
+      return result
+    }
     if(intent==='ambiguous') {
       const id = `input_intent_${createHash('sha256').update(`${command.threadId}:${command.idempotencyKey}`).digest('hex').slice(0,32)}`
       const now = this.deps.nowIso()
@@ -435,7 +483,7 @@ export class TaskCoordinator {
     }
   }
 
-  private async recordResult(command:ReturnType<typeof TaskCommandSchema.parse>,result:TaskCommandResult,intent:ReturnType<typeof classifyTaskInput>,options:TaskCommandDispatchOptions,userSkillSelections?:TaskInput['skillSelections']):Promise<void> {
+  private async recordResult(command:ReturnType<typeof TaskCommandSchema.parse>,result:TaskCommandResult,intent:ReturnType<typeof classifyTaskInput>,options:TaskCommandDispatchOptions,userSkillSelections?:TaskInput['skillSelections'],autoExtendedBudget=false):Promise<void> {
     if (result.kind === 'chat_started') return
     if (result.kind === 'task_started' && result.turn?.threadId === command.threadId && intent !== 'resume') return
     const scheduled = options.source === 'scheduled-occurrence'
@@ -458,10 +506,13 @@ export class TaskCoordinator {
     }
     const commandId=createHash('sha256').update(`${command.threadId}:${command.idempotencyKey}`).digest('hex').slice(0,32)
     result.receipt={userMessageItemId:`item_command_${commandId}_user`,resultMessageItemId:`item_command_${commandId}_receipt`}
+    const isRecoveredRetry = Boolean(result.kind === 'task_started' && result.task?.retryOfTaskId)
     // A resume command retains its original request for execution and audit,
     // but its conversation receipt describes the control instead of resending the goal.
-    const userText = scheduled ? undefined : intent === 'resume' ? '继续任务' : command.request.displayText ?? command.request.prompt
-    const assistantText=intent==='resume'&&result.kind==='task_started'?'正在继续任务。':result.kind==='snapshot' ? result.task ? `${result.task.goal}\n${taskStatusSummary(result.task)}` : '当前没有进行中的任务。' : result.kind==='input_queued' ? result.task.status==='paused'?'补充已保存，将在你继续任务后送达。':'补充已保存，将送达当前任务。' : result.kind==='task_updated'?result.action==='pause'?'任务已暂停，补充会继续保存。':'任务已取消，已有成果和记录已保留。': result.kind==='attention_required'?result.message:result.kind==='capability_required'?result.capability.message:'开始处理。'
+    const userText = scheduled ? undefined : intent === 'resume' && !isRecoveredRetry ? '继续任务' : command.request.displayText ?? command.request.prompt
+    const assistantText = isRecoveredRetry
+      ? (autoExtendedBudget ? '已自动追加 10 分钟执行时间，正在继续未完成任务。' : '正在继续未完成任务。')
+      : intent==='resume'&&result.kind==='task_started'?'正在继续任务。':result.kind==='snapshot' ? result.task ? `${result.task.goal}\n${taskStatusSummary(result.task)}` : '当前没有进行中的任务。' : result.kind==='input_queued' ? result.task.status==='paused'?'补充已保存，将在你继续任务后送达。':'补充已保存，将送达当前任务。' : result.kind==='task_updated'?result.action==='pause'?'任务已暂停，补充会继续保存。':'任务已取消，已有成果和记录已保留。': result.kind==='attention_required'?result.message:result.kind==='capability_required'?result.capability.message:'开始处理。'
     this.deps.repository.enqueueOutbox({id:`command-message:${commandId}`,ownerId:command.threadId,kind:'task_command_message',payload:{threadId:command.threadId,commandId,userText,assistantText,
       ...(userText !== undefined && intent !== 'resume' ? { userAttachmentIds: command.request.attachmentIds, userWorkspaceReferences: command.request.workspaceReferences, userSkillSelections } : {}),
       ...(result.intentCard ? { intentCard: result.intentCard } : {}),...(result.kind==='capability_required'&&result.task?{capabilityCard:{threadId:command.threadId,taskId:result.task.id,attentionId:result.attentionId,prompt:command.request.prompt,capability:result.capability}}:{}),createdAt:this.deps.nowIso()},createdAt:this.deps.nowIso()})
@@ -483,11 +534,16 @@ export class TaskCoordinator {
     try { await this.flushingMessages } finally { this.flushingMessages=undefined }
   }
 }
+export function isExplicitTaskContinuationPrompt(text: string): boolean {
+  const value = text.trim()
+  return /^(?:(?:请|先|现在|帮我|麻烦)\s*)?(?:继续(?:推进|完成|执行|处理|做|当前任务|这个任务|任务|未完成任务|刚才的任务|上面的任务)?|恢复(?:当前|这个|未完成)?任务|接着(?:做|推进|完成|处理|执行)(?:下去|未完成任务|任务)?|重试(?:当前|这个|未完成|刚才的)?(?:任务)?|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?(?:task|work|progress))?|retry(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value)
+}
+
 export function classifyTaskInput(text:string,hasTask:boolean):'status'|'supplement'|'new'|'chat'|'ambiguous'|'pause'|'resume'|'cancel' {
   const value=text.trim()
   if(/^(?:现在)?(?:做到哪(?:里|了)?|进度(?:如何|怎样|怎么样)?|任务状态|目前进展|现在做到哪了)[？?！!。\s]*$|^(?:status|progress|how is (?:it|the task) going)[?!.\s]*$/i.test(value)) return 'status'
   if(/^(?:(?:请|先|现在)\s*)?(?:暂停(?:一下)?(?:当前|这个)?(?:任务)?|pause(?:\s+(?:the\s+)?(?:task|it))?)[？?！!。\s]*$/i.test(value))return 'pause'
-  if(/^(?:(?:请|先|现在)\s*)?(?:继续(?:当前|这个)?(?:任务)?|恢复(?:当前|这个)?任务|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value))return 'resume'
+  if(hasTask ? isExplicitTaskContinuationPrompt(value) : /^(?:(?:请|先|现在)\s*)?(?:继续(?:当前|这个)?(?:任务)?|恢复(?:当前|这个)?任务|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value))return 'resume'
   if(/^(?:(?:请|先|现在)\s*)?(?:取消(?:当前|这个)?(?:任务)?|停止(?:当前|这个)?任务|cancel(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value))return 'cancel'
   if(/^(?:新建(?:一个)?任务|另(?:起|开)(?:一个)?任务|独立任务|new task)/i.test(value)) return 'new'
   if(hasTask && /^(?:再(?:加|补)|补充|另外(?:加|补)|继续|请继续|还需要|把.*(?:也|一并)|also |add |continue\b)/i.test(value)) return 'supplement'

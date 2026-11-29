@@ -316,4 +316,37 @@ describe('deriveTurnSections', () => {
     ])
     expect(result.processBlocks.map((block) => block.id)).toEqual(['tool_1', 'tool_2'])
   })
+
+  it('flags budget-exhausted and dangling-colon interrupted turns for concise footer closure', () => {
+    const budgetTurn = deriveTurnSections({
+      turn: {
+        blocks: [
+          { kind: 'assistant', id: 'pre', text: '改走整文件重写方式给脚本加重试：' },
+          { kind: 'tool', id: 't1', summary: 'write_file', status: 'error', toolKind: 'file_change', detail: 'execution_budget_exhausted' },
+          { kind: 'system', id: 'sys1', text: '任务已达到执行时间上限。', severity: 'warning' }
+        ]
+      },
+      isProcessing: false,
+      liveProcessText: '',
+      liveContent: '',
+      workspaceRoot: '/tmp',
+      foldIntermediateNarration: true
+    })
+    expect(budgetTurn.interruptionKind).toBe('budget')
+
+    const colonInterruptedTurn = deriveTurnSections({
+      turn: {
+        blocks: [
+          { kind: 'assistant', id: 'pre2', text: '直接在本地副本分段读取全文：' },
+          { kind: 'tool', id: 't2', summary: 'read_file', status: 'success', toolKind: 'tool_call' }
+        ]
+      },
+      isProcessing: false,
+      liveProcessText: '',
+      liveContent: '',
+      workspaceRoot: '/tmp',
+      foldIntermediateNarration: true
+    })
+    expect(colonInterruptedTurn.interruptionKind).toBe('interrupted')
+  })
 })

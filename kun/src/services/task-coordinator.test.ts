@@ -851,6 +851,37 @@ describe('task commands before Turn allocation',()=>{
     expect(f.repository.inputs(started.task!.id, true)).toHaveLength(1)
     expect(f.runTurn).toHaveBeenCalledTimes(1)
   })
+
+  it('auto-extends execution budget and retries the stopped task when the user types 继续推进 after budget exhaustion', async () => {
+    const f = await fixture(true)
+    const started = await f.coordinator.command({
+      threadId: f.origin.id, intent: 'new', idempotencyKey: 'video-root', request: { prompt: '帮我制作一份完整的公司宣传片报告文档' }
+    })
+    if (started.kind !== 'task_started' || !started.task) throw new Error('expected started task')
+    const rootId = started.task.id
+    const initialBudget = started.task.budget.maxExecutionMs ?? started.task.budget.maxDurationMs
+    await f.turns.finishTurn({ threadId: started.turn.threadId, turnId: started.turn.turnId, status: 'aborted' })
+    f.repository.update(rootId, f.repository.get(rootId)!.revision, current => ({
+      ...current,
+      status: 'failed',
+      stalledReason: 'execution_budget_exhausted',
+      activeTurnId: undefined
+    }))
+
+    const resumed = await f.coordinator.command({
+      threadId: f.origin.id, idempotencyKey: 'continue-after-budget', request: { prompt: '继续推进', displayText: '继续推进' }
+    })
+    expect(resumed).toMatchObject({
+      kind: 'task_started',
+      task: { retryOfTaskId: rootId, status: 'queued' }
+    })
+    const updatedRoot = f.repository.get(rootId)!
+    expect(updatedRoot.budget.maxExecutionMs).toBe(initialBudget + 600_000)
+    expect(f.runTurn).toHaveBeenCalledTimes(2)
+    const history = await f.sessionStore.loadItems(f.origin.id)
+    expect(history.filter(item => item.kind === 'user_message').at(-1)?.text).toBe('继续推进')
+    expect(history.filter(item => item.kind === 'assistant_text').at(-1)?.text).toContain('已自动追加 10 分钟执行时间')
+  })
 })
 
 
