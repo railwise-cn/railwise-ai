@@ -1423,8 +1423,8 @@ export class TaskController {
     if (code === 'operation_cancelled') {
       return this.finish(task, 'cancelled', message)
     }
-    if (code === 'turn_total_timeout' || code === 'execution_budget_exhausted' || code === 'cost_budget_exhausted') {
-      const nodeErrorCode = code === 'execution_budget_exhausted'
+    if (code === 'turn_total_timeout' || code === 'execution_budget_exhausted' || code === 'cost_budget_exhausted' || code === 'budget_limited') {
+      const nodeErrorCode = code === 'execution_budget_exhausted' || code === 'budget_limited'
         ? 'execution_budget_exhausted'
         : code === 'turn_total_timeout'
           ? 'duration_budget_exhausted'
@@ -1818,6 +1818,10 @@ export class TaskController {
     }
   }
 
+  settleUndispatchedTask(taskId: string): void {
+    this.settleUndispatched(taskId)
+  }
+
   private settleUndispatched(taskId: string): void {
     const attempt = this.repository.execution.latestAttempt(taskId)
     const lease = this.repository.getLease(taskId)
@@ -1998,7 +2002,7 @@ export class TaskController {
   private enqueueConversationResponse(task: TaskRun, commandId: string, assistantText: string, createdAt: string): void {
     const threadId = task.originThreadId
     if (!threadId || task.threadId === threadId || task.parentTaskId ||
-        (task as TaskRun & { visible?: boolean }).visible === false || task.visibility === 'internal') return
+        (task as TaskRun & { visible?: boolean }).visible === false || task.visibility === 'internal' || task.visibility === 'chat') return
     this.repository.enqueueOutbox({ id: `command-message:${commandId}`, ownerId: threadId, kind: 'task_command_message',
       payload: { threadId, commandId, assistantText, createdAt }, createdAt })
   }
@@ -2272,16 +2276,13 @@ export class TaskController {
     options?: { pauseInteractiveOnStartup?: boolean | ((task: TaskRun) => boolean) }
   ): TaskRun[] {
     const now = this.nowIso()
-    if (!onlyTaskIds) {
-      for (const item of this.repository.list({ limit: 500 })) {
-        if (
-          item.visibility === 'chat' &&
-          !TERMINAL.has(item.status) &&
-          !excludeTaskIds.has(item.id) &&
-          !this.attemptTokens.has(item.activeTurnId ?? '')
-        ) {
-          this.settleOrphanedChatTask(item, 'application_restarted', now)
-        }
+    for (const item of this.repository.listUnfinishedByVisibility('chat')) {
+      if (
+        !excludeTaskIds.has(item.id) &&
+        (!onlyTaskIds || onlyTaskIds.has(item.id)) &&
+        !this.attemptTokens.has(item.activeTurnId ?? '')
+      ) {
+        this.settleOrphanedChatTask(item, 'application_restarted', now)
       }
     }
     const recovered = this.repository.reconcileExpired(now)

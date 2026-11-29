@@ -16,9 +16,23 @@ export function ConversationChecklist({ threadId, conversationActive, onOpenPlan
   const clearChecklist = useChatStore(state => state.clearActiveThreadTodos)
   if (checklist) {
     const hasInProgress = checklist.items.some(item => item.status === 'in_progress')
-    const updatedMs = Date.parse(checklist.updatedAt)
+    const itemTimestamps = checklist.items
+      .map(item => Date.parse(item.updatedAt))
+      .filter(Number.isFinite)
+    const latestItemMs = itemTimestamps.length > 0
+      ? Math.max(...itemTimestamps)
+      : Date.parse(checklist.updatedAt)
     if (!hasInProgress) {
-      if (conversationActive && Number.isFinite(updatedMs) && Date.now() - updatedMs > 15_000) {
+      if (conversationActive && Number.isFinite(latestItemMs) && Date.now() - latestItemMs > 5_000) {
+        return null
+      }
+      if (
+        !conversationActive &&
+        checklist.items.length > 0 &&
+        checklist.items.every(item => item.status === 'completed') &&
+        Number.isFinite(latestItemMs) &&
+        Date.now() - latestItemMs > 30_000
+      ) {
         return null
       }
       let latestUserMs = NaN
@@ -29,7 +43,7 @@ export function ConversationChecklist({ threadId, conversationActive, onOpenPlan
           break
         }
       }
-      if (Number.isFinite(latestUserMs) && Number.isFinite(updatedMs) && latestUserMs - updatedMs > 5_000) {
+      if (Number.isFinite(latestUserMs) && Number.isFinite(latestItemMs) && latestUserMs - latestItemMs > 5_000) {
         return null
       }
     }

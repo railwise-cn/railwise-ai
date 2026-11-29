@@ -18,6 +18,7 @@ import {
   writeRelativeToWorkspace
 } from '../../write/write-workspace-store'
 import { MessageTimeline } from '../chat/MessageTimeline'
+import { activeConversationControls } from '../chat/conversation-visibility'
 import { FloatingComposer } from '../chat/FloatingComposer'
 import type { ComposerReasoningEffort } from '../chat/FloatingComposerModelPicker'
 import { PptMasterConfirmPanel } from './PptMasterConfirmPanel'
@@ -176,6 +177,7 @@ export function WriteAssistantPanel({
         {hasTimeline ? (
           <MessageTimeline
             blocks={blocks}
+            activeControls={activeConversationControls(blocks)}
             liveReasoning={liveReasoning}
             live={liveAssistant}
             activeThreadId={activeThreadId}

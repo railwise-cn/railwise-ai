@@ -1668,7 +1668,17 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[13.5px] font-semibold text-ds-ink group-hover:text-accent">{isZh ? tpl.name : tpl.id}</span>
+                          <span className="truncate text-[13.5px] font-semibold text-ds-ink group-hover:text-accent">
+                            {isZh
+                              ? tpl.name
+                              : tpl.id === 'leveling'
+                                ? 'Leveling Adjustment'
+                                : tpl.id === 'plane-control'
+                                  ? 'Horizontal Control Network'
+                                  : tpl.id === 'di-bao'
+                                    ? 'Metro Protection Monitoring'
+                                    : 'Operational Deformation Monitoring'}
+                          </span>
                           <span className="shrink-0 rounded-md border border-ds-border-muted bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-ds-muted dark:bg-white/[0.05]">{badge}</span>
                         </span>
                         <span className="mt-1 block text-[12px] leading-5 text-ds-muted">{subtitle}</span>

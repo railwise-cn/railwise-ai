@@ -105,9 +105,11 @@ import {
   incompleteTurnContinuationInstruction,
   latestTurnAssistantText,
   looksLikeExternalCapabilityBlockedReply,
+  looksLikeHallucinatedToolRecordReply,
   looksLikeProgressOnlyReply,
   promptRequiresFileDeliverable,
-  requiredFileExtensionsForPrompt
+  requiredFileExtensionsForPrompt,
+  stripHallucinatedToolRecordText
 } from './turn-completion-guard.js'
 
 function terminalReasonForAttemptCode(code: string): Exclude<TurnTerminalReason, 'completed' | 'aborted'> {
@@ -591,6 +593,7 @@ export class AgentLoop {
   private readonly toolCatalogSnapshots = new Map<string, ToolCatalogSnapshot>()
   private readonly lastNoToolTextByTurn = new Map<string, string>()
   private readonly incompleteCompletionRecoveriesByTurn = new Map<string, number>()
+  private readonly hallucinatedToolRecordRecoveriesByTurn = new Map<string, number>()
   private readonly browserSuppressionRecoveriesByTurn = new Map<string, { count: number; toolNames: string[] }>()
   private readonly turnTimers = new Map<string, PausableTurnTimer>()
   /**
@@ -747,7 +750,7 @@ export class AgentLoop {
           this.opts.tasks &&
           (outcome.kind === 'retryable' ||
             (outcome.kind === 'failed' &&
-              ['response_interrupted', 'execution_budget_exhausted', 'cost_budget_exhausted'].includes(outcome.code)))
+              ['response_interrupted', 'execution_budget_exhausted', 'cost_budget_exhausted', 'budget_limited'].includes(outcome.code)))
         ) {
           const blocked = await this.opts.tasks.assessNonRetryableBlock?.(threadId, turnId)
           if (blocked?.kind === 'stalled') return await this.finishUnknownToolOutcome(threadId, turnId, 'outcome_unknown: 操作结果尚未核验，执行已停止。')
@@ -843,6 +846,7 @@ export class AgentLoop {
       }
       const raw = error instanceof Error ? error.message : String(error)
       if ((error as { code?: unknown })?.code === 'skill_unavailable') {
+        this.opts.tasks?.recordAttemptFailure(threadId, turnId, 'skill_unavailable', raw)
         await this.failTurn(threadId, turnId, `[skill_unavailable] ${raw}`)
         return 'failed'
       }
@@ -865,6 +869,7 @@ export class AgentLoop {
         `error=${raw}`,
         stack ? `stack=${stack}` : ''
       ].filter(Boolean).join(' ')
+      this.opts.tasks?.recordAttemptFailure(threadId, turnId, 'turn_attempt_exception', raw)
       await this.failTurn(threadId, turnId, message)
       return 'failed'
     } finally {
@@ -880,6 +885,7 @@ export class AgentLoop {
       this.shellFailureCountsByTurn.delete(turnId)
       this.lastNoToolTextByTurn.delete(turnId)
       this.incompleteCompletionRecoveriesByTurn.delete(turnId)
+      this.hallucinatedToolRecordRecoveriesByTurn.delete(turnId)
       this.browserSuppressionRecoveriesByTurn.delete(turnId)
       this.ephemeralToolArgumentsByTurn.delete(turnId)
     }
@@ -1234,7 +1240,8 @@ export class AgentLoop {
           requiresFileDeliverable,
           hasFileDeliverable,
           previousAssistantText: latestTurnAssistantText(healed.items, turnId),
-          ...(requiredFileExtensions ? { requiredFileExtensions } : {})
+          ...(requiredFileExtensions ? { requiredFileExtensions } : {}),
+          hallucinatedToolRecord: (this.hallucinatedToolRecordRecoveriesByTurn.get(turnId) ?? 0) > 0
         })
       : null
     const activeGoalInstruction = engineeringTurn || planTurnActive || userInputDisabled
@@ -1539,23 +1546,28 @@ export class AgentLoop {
           return 'aborted'
         }
         switch (chunk.kind) {
-        case 'assistant_text_delta':
+        case 'assistant_text_delta': {
+          const wasHallucinated = looksLikeHallucinatedToolRecordReply(textAccumulator.value)
           textItemId ||= this.opts.ids.next('item_text')
           textAccumulator.value += chunk.text
-          await this.opts.events.record({
-            kind: 'assistant_text_delta',
-            threadId,
-            turnId,
-            itemId: textItemId,
-            item: makeAssistantTextItem({
-              id: textItemId,
-              turnId,
+          const nowHallucinated = wasHallucinated || looksLikeHallucinatedToolRecordReply(textAccumulator.value)
+          if (!nowHallucinated) {
+            await this.opts.events.record({
+              kind: 'assistant_text_delta',
               threadId,
-              text: chunk.text,
-              status: 'running'
+              turnId,
+              itemId: textItemId,
+              item: makeAssistantTextItem({
+                id: textItemId,
+                turnId,
+                threadId,
+                text: chunk.text,
+                status: 'running'
+              })
             })
-          })
+          }
           break
+        }
         case 'assistant_reasoning_delta':
           reasoningItemId ||= this.opts.ids.next('item_reasoning')
           reasoningAccumulator.value += chunk.text
@@ -1730,7 +1742,12 @@ export class AgentLoop {
         })
       )
     }
-    if (textAccumulator.value) {
+    const rawAssistantText = textAccumulator.value
+    const hallucinatedToolRecord = looksLikeHallucinatedToolRecordReply(rawAssistantText)
+    const persistedAssistantText = hallucinatedToolRecord
+      ? stripHallucinatedToolRecordText(rawAssistantText)
+      : rawAssistantText
+    if (persistedAssistantText || textItemId) {
       const itemId = textItemId || this.opts.ids.next('item_text')
       await this.opts.turns.applyItem(
         threadId,
@@ -1738,16 +1755,16 @@ export class AgentLoop {
           id: itemId,
           turnId,
           threadId,
-          text: textAccumulator.value,
+          text: persistedAssistantText,
           status: interrupted ? 'failed' : 'completed',
-          ...(interrupted ? {} : { uiBlocks: parseDshUiBlocks(textAccumulator.value) })
+          ...(interrupted ? {} : { uiBlocks: parseDshUiBlocks(persistedAssistantText) })
         })
       )
     }
     if (interrupted) {
-      this.opts.tasks?.projectInterruptedResponse?.(threadId, turnId, textAccumulator.value)
+      this.opts.tasks?.projectInterruptedResponse?.(threadId, turnId, persistedAssistantText)
       if (this.opts.tasks?.hasUnknownToolOutcome?.(threadId, turnId)) return 'outcome_unknown'
-      const interruption = textAccumulator.value ? '模型响应中断，已保留收到的部分回复。' : '模型响应中断。'
+      const interruption = persistedAssistantText ? '模型响应中断，已保留收到的部分回复。' : '模型响应中断。'
       const message = interruption + (activeTask ? '可以从原任务继续。' : '可以在当前会话继续。')
       await this.opts.events.record({ kind: 'error', threadId, turnId, code: 'response_interrupted', message })
       return { kind: 'response_interrupted', message }
@@ -1758,6 +1775,13 @@ export class AgentLoop {
       // A paused typed execution must reach TaskController's waiting-user gate,
       // even if its failure explanation happens to match progress-only prose.
       if (engineeringPolicy?.executionPaused && stopReason === 'stop') return 'stop'
+      if (stopReason === 'stop' && hallucinatedToolRecord && !request.requiredToolName) {
+        const recoveryCount = this.hallucinatedToolRecordRecoveriesByTurn.get(turnId) ?? 0
+        if (recoveryCount < MAX_INCOMPLETE_COMPLETION_RECOVERIES) {
+          this.hallucinatedToolRecordRecoveriesByTurn.set(turnId, recoveryCount + 1)
+          return 'continue'
+        }
+      }
       if (request.requiredToolName) {
         if (
           request.requiredToolName === CREATE_PLAN_TOOL_NAME &&
@@ -1965,6 +1989,7 @@ export class AgentLoop {
     // Tool calls mean the turn is making progress again; reset the no-tool
     // repetition window so unrelated later status texts are not compared.
     this.lastNoToolTextByTurn.delete(turnId)
+    this.hallucinatedToolRecordRecoveriesByTurn.delete(turnId)
     const dispatched = await this.dispatchToolCalls({
       calls: completedToolCalls,
       threadId,
@@ -2398,13 +2423,45 @@ export class AgentLoop {
           return result
         } catch (error) {
           if (operation) {
-            const cancelledInput = input.context.abortSignal.aborted &&
-              ['request_user_input', 'user_input'].includes(input.call.toolName)
-            const knownCancellation: ToolHostResult | undefined = cancelledInput ? {
+            const SAFE_ABORTABLE_LOCAL_TOOLS = new Set([
+              'request_user_input',
+              'user_input',
+              'read',
+              'ls',
+              'find',
+              'grep',
+              'echo',
+              'web_search',
+              'web_fetch',
+              'list_attachment_sections',
+              'search_attachment',
+              'read_attachment_section',
+              'read_skill_resource',
+              'read_delivery_sources',
+              'analyze_delivery_monitoring',
+              'read_task_context',
+              'read_artifact',
+              'verify_web_artifact',
+              'list_schedules',
+              'todo_list',
+              'todo_write',
+              'get_goal',
+              'survey_read_context',
+              'survey_adjustment_read',
+              'survey_network_validate',
+              'standard_query',
+              'tool_norm_cite'
+            ])
+            const cancelledSafeLocal = input.context.abortSignal.aborted &&
+              SAFE_ABORTABLE_LOCAL_TOOLS.has(input.call.toolName)
+            const cancelCode = ['request_user_input', 'user_input'].includes(input.call.toolName)
+              ? 'user_input_cancelled'
+              : 'tool_cancelled'
+            const knownCancellation: ToolHostResult | undefined = cancelledSafeLocal ? {
               approved: true,
               item: makeToolResultItem({ id: `item_${input.call.callId}`, threadId: input.threadId, turnId: input.turnId,
                 callId: input.call.callId, toolName: input.call.toolName,
-                output: { status: 'cancelled', code: 'user_input_cancelled' }, isError: true })
+                output: { status: 'cancelled', code: cancelCode }, isError: true })
             } : undefined
             this.opts.tasks?.finishToolOperation(operation.token, operation.key, knownCancellation)
           }

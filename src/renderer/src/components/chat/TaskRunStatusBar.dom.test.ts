@@ -492,4 +492,36 @@ describe('task actions in the original conversation', () => {
     expect(container.textContent).not.toContain('已暂停 · 达到单次执行时长上限')
     expect(container.textContent).not.toContain('任务已取消')
   })
+
+  it('hides redundant in-thread running status bar during active foreground streaming unless non-inline attention is pending', async () => {
+    const inThreadRunning = run('in-thread-video', 'running', {
+      threadId,
+      originThreadId: threadId,
+      artifacts: [{ id: 'a1', relativePath: 'scene.tsx', validation: 'valid', createdAt: '2026-11-20T08:00:00Z' }]
+    })
+    tasks = [inThreadRunning]
+    attention = []
+
+    await render({ conversationActive: true })
+    expect(container.textContent).toBe('')
+
+    // If a non-inline attention item arrives on that task, surface it immediately
+    attention = [{
+      id: 'att-host',
+      requestId: 'req-host',
+      taskId: inThreadRunning.id,
+      ownerId: inThreadRunning.id,
+      ownerKind: 'task',
+      threadId,
+      kind: 'approval',
+      title: '需要授权',
+      message: 'Run command',
+      status: 'pending',
+      revision: 1,
+      createdAt: inThreadRunning.createdAt,
+      updatedAt: inThreadRunning.updatedAt
+    }]
+    await render({ conversationActive: true })
+    expect(container.textContent).toContain('允许此操作')
+  })
 })

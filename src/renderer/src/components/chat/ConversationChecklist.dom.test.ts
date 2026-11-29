@@ -33,6 +33,23 @@ it('shows the existing conversation checklist inside a collapsed section and edi
       status.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(update).toHaveBeenCalledExactlyOnceWith('one', 'completed')
+
+    // Stale checklist with zero in_progress items hides while a new active turn is streaming
+    const staleTime = '2020-01-01T00:00:00Z'
+    await act(async () => {
+      useChatStore.setState({
+        activeThreadTodos: {
+          threadId: 'test-conversation',
+          updatedAt: new Date().toISOString(),
+          items: [
+            { id: 'done-1', content: '已完成步骤', status: 'completed', createdAt: staleTime, updatedAt: staleTime },
+            { id: 'pending-2', content: '旧待办步骤', status: 'pending', createdAt: staleTime, updatedAt: staleTime }
+          ]
+        }
+      })
+      root.render(createElement(ConversationChecklist, { threadId: 'test-conversation', conversationActive: true, onOpenPlan: vi.fn() }))
+    })
+    expect(host.querySelector('details')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     useChatStore.setState(previous)

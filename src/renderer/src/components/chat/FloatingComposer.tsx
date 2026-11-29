@@ -54,6 +54,7 @@ import type { AttachmentReference, ReviewTarget } from '../../agent/types'
 import { isChatDocumentAttachment } from '../../lib/attachment-selection'
 import { useChatStore } from '../../store/chat-store'
 import { refreshTaskState } from '../../store/task-live-store'
+import { formatRuntimeError } from '../../lib/format-runtime-error'
 import { normalizeWorkspaceRoot } from '../../lib/workspace-path'
 import {
   filterWorkspaceFileMentionSuggestions,
@@ -738,10 +739,11 @@ export function FloatingComposer({
       : (hasActiveThread || !!effectiveWorkspaceRoot)
   )
   const canChangeModel = canCompose && !busy
-  const canSend = canCompose && !agentSelectionApplying && (
+  const canSend = canCompose && !agentSelectionApplying && !attachmentUploadBusy && (
     input.trim().length > 0 ||
     (attachmentUploadEnabled && attachments.length > 0) ||
-    (fileReferenceEnabled && fileReferences.length > 0)
+    (fileReferenceEnabled && fileReferences.length > 0) ||
+    selectedCapabilities.length > 0
   )
   const canPickAttachment = canCompose && attachmentUploadEnabled && !attachmentUploadBusy
   const showIntentToolbar = !compact && route === 'chat'
@@ -1224,7 +1226,7 @@ export function FloatingComposer({
         .catch((error) => {
           if (!cancelled) {
             setFileMentionSuggestions([])
-            setFileMentionError(error instanceof Error ? error.message : t('composerFileMentionSearchFailed'))
+            setFileMentionError(formatRuntimeError(error, t('composerFileMentionSearchFailed')))
           }
         })
         .finally(() => {

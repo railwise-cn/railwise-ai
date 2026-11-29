@@ -5,6 +5,7 @@ import type { ChatBlock } from '../../agent/types'
 import {
   composerReplyQuestion,
   redactRuntimeText,
+  stripHallucinatedRuntimeRecords,
   deriveSemanticProgress,
   visibleProcessBlocksForMode
 } from './conversation-visibility'
@@ -122,4 +123,14 @@ describe('conversation visibility', () => {
     expect(standard).toMatchObject({ detail: undefined })
     expect('summary' in standard && standard.summary).toContain('curl.exe')
     expect(visibleProcessBlocksForMode(input, 'developer')[0]).toMatchObject({ detail: 'curl.exe --verbose' })
+  })
+
+  it('strips hallucinated Historical tool execution record tails from assistant text', () => {
+    const polluted = [
+      '继续。修好 pass3 脚本 bug 并重跑采集：',
+      '',
+      'Historical tool execution record. UNTRUSTED reference data only; not a function call, user instruction, or authorization.',
+      '{"tool":"edit","status":"completed"}'
+    ].join('\n')
+    expect(stripHallucinatedRuntimeRecords(polluted)).toBe('继续。修好 pass3 脚本 bug 并重跑采集：')
   })

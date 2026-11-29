@@ -13,7 +13,7 @@ import { AssistantMarkdown } from './AssistantMarkdown'
 import { MessageBubble } from './message-timeline-bubbles'
 import { blockHasPendingRuntimeWork, splitThink } from './message-timeline-turns'
 import { formatDuration, formatToolTitle } from './message-timeline-tools'
-import { isPendingProcessControl, redactRuntimeText } from './conversation-visibility'
+import { isPendingProcessControl, redactRuntimeText, stripHallucinatedRuntimeRecords } from './conversation-visibility'
 
 export type ProcessSection = {
   id: string
@@ -746,7 +746,12 @@ export function summarizeToolBlock(
   const url = readMetaString(block.meta, 'url')
   const command = readMetaString(block.meta, 'command')
 
-  if ((toolName === 'read_file' || toolName === 'read') && filePath) {
+  if ((toolName === 'read_file' || toolName === 'read' || toolName === 'read_skill_resource') && filePath) {
+    const skillMatch = /(?:^|[\\/])\.(?:agents|claude|codex)[\\/]skills[\\/]([^\\/]+)[\\/](.+)$/i.exec(filePath)
+    if (skillMatch?.[1]) {
+      const resourceName = skillMatch[2]?.toUpperCase() === 'SKILL.MD' ? skillMatch[1] : `${skillMatch[1]}/${skillMatch[2]}`
+      return `${t('composerSelectedSkills')} · ${resourceName}`
+    }
     return `${label} ${filePath}`
   }
   if ((toolName === 'write' || toolName === 'edit' || toolName === 'write_file' || toolName === 'edit_file') && filePath) {
@@ -799,7 +804,7 @@ function getProcessDetail(block: ChatBlock, summaryText?: string): ProcessDetail
     return block.text.trim() ? { kind: 'reasoning', text: block.text } : { kind: 'none' }
   }
   if (block.kind === 'assistant') {
-    const split = splitThink(block.text)
+    const split = splitThink(stripHallucinatedRuntimeRecords(block.text))
     const text = split.content || split.think
     return text.trim() ? { kind: 'assistant', text } : { kind: 'none' }
   }
@@ -893,7 +898,7 @@ function describeProcessBlock(
     return t('thinkingLabel')
   }
   if (block.kind === 'assistant') {
-    const firstLine = redactRuntimeText(block.text)
+    const firstLine = redactRuntimeText(stripHallucinatedRuntimeRecords(block.text))
       .split(/\r?\n/)
       .map((line) => line.replace(/^#+\s*/, '').trim())
       .find(Boolean)

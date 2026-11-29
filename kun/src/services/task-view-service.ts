@@ -71,11 +71,12 @@ export class TaskViewService {
     })
   }
   private withTiming(task: TaskRun, now = this.now()): TaskRun {
+    const usedExecutionMs = this.repository.execution.usedExecutionMs(task.rootTaskId ?? task.id, now)
     const spans = this.db.prepare('SELECT status,started_at,finished_at FROM task_status_spans WHERE task_id=? ORDER BY id').all(task.id) as Array<{status:string;started_at:string;finished_at:string|null}>
-    if (!spans.length) return presentTaskRun(task)
+    if (!spans.length) return presentTaskRun(task, { usedExecutionMs })
     const duration = (statuses: string[]) => spans.filter(span => statuses.includes(span.status)).reduce((total, span) => total + Math.max(0, (span.finished_at ? Date.parse(span.finished_at) : now) - Date.parse(span.started_at)), 0)
-    const timing = { executionMs: this.repository.execution.usedExecutionMs(task.rootTaskId ?? task.id, now), queuedMs: duration(['queued']), humanWaitMs: duration(['waiting_user','waiting_approval']), pausedMs: duration(['paused']), sampledAt: new Date(now).toISOString(), coverage: spans[0].started_at === task.createdAt ? 'complete' : 'partial' }
-    return { ...presentTaskRun(task), timing } as TaskRun
+    const timing = { executionMs: usedExecutionMs, queuedMs: duration(['queued']), humanWaitMs: duration(['waiting_user','waiting_approval']), pausedMs: duration(['paused']), sampledAt: new Date(now).toISOString(), coverage: spans[0].started_at === task.createdAt ? 'complete' : 'partial' }
+    return { ...presentTaskRun(task, { usedExecutionMs }), timing } as TaskRun
   }
   page(query: TaskPageQuery): TaskPage {
     const normalized = { workspaceRoot: query.workspaceRoot ? resolve(query.workspaceRoot) : '', threadId: query.threadId ?? '', search: (query.search ?? '').trim().toLocaleLowerCase(), filter: query.filter ?? 'all' }
@@ -101,12 +102,17 @@ export class TaskViewService {
           if (root.visible === false || ['internal','chat'].includes((root as TaskRun & { visibility?: string }).visibility ?? '')) continue
           const group = grouped.get(root.id) ?? []; group.push(task); grouped.set(root.id, group)
         }
-        const attention = this.repository.inbox(normalized.workspaceRoot || undefined)
-        const groups = [...grouped.entries()].map(([id, members]) => ({ root: byId.get(id)!, members })).filter(({ root, members }) =>
+        const hiddenTaskIds = new Set(
+          all
+            .filter(task => task.visible === false || ['internal', 'chat'].includes((task as TaskRun & { visibility?: string }).visibility ?? ''))
+            .map(task => task.id)
+        )
+        const attention = this.repository.inbox(normalized.workspaceRoot || undefined).filter(item => !item.taskId || !hiddenTaskIds.has(item.taskId))
+        const rawGroups = [...grouped.entries()].map(([id, members]) => ({ root: byId.get(id)!, members })).filter(({ root, members }) =>
           (!normalized.workspaceRoot || root.workspaceRoot === normalized.workspaceRoot) &&
           (!normalized.threadId || members.some(task => task.threadId === normalized.threadId || (task as TaskRun & { originThreadId?: string }).originThreadId === normalized.threadId)) &&
           (!normalized.search || members.some(task => `${task.goal}\n${task.workspaceRoot}\n${task.artifacts.map(a => a.relativePath).join('\n')}`.toLocaleLowerCase().includes(normalized.search))))
-        const branch = (group: typeof groups[number]) => {
+        const branch = (group: typeof rawGroups[number]) => {
           const candidates = group.members.filter(task => !task.parentTaskId || Boolean(task.retryOfTaskId))
           const superseded = new Set(candidates.flatMap(task => task.retryOfTaskId ? [task.retryOfTaskId] : []))
           const current = candidates.filter(task => !superseded.has(task.id)).sort((a,b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))[0] ?? group.root
@@ -114,6 +120,13 @@ export class TaskViewService {
           while(changed) { changed = false; for(const task of group.members) if(task.parentTaskId && included.has(task.parentTaskId) && !included.has(task.id)) { included.add(task.id); changed = true } }
           return { current, members: group.members.filter(task => included.has(task.id)) }
         }
+        const groups = rawGroups.map(group => {
+          const activeCurrent = branch(group).current
+          if (activeCurrent.id === group.root.id) return group
+          const usedExecutionMs = (group.root as TaskRun & { timing?: { executionMs?: number } }).timing?.executionMs
+          const updatedRoot = presentTaskRun(group.root, { usedExecutionMs, currentExecution: activeCurrent }) as typeof group.root
+          return { root: updatedRoot, members: group.members.map(m => m.id === group.root.id ? updatedRoot : m) }
+        })
         const needsAttention = (group: typeof groups[number]) => branch(group).members.some(task => ['waiting_user','waiting_approval','stalled','failed'].includes(task.status) || attention.some(item => item.status === 'pending' && item.taskId === task.id))
         const effective = (group: typeof groups[number]) => branch(group).current
         const matches = (group: typeof groups[number], filter: TaskViewFilter) => filter === 'all' || (filter === 'attention' ? needsAttention(group) : filter === 'completed' ? effective(group).status === 'completed' : !['completed','failed','cancelled'].includes(effective(group).status) && !needsAttention(group))

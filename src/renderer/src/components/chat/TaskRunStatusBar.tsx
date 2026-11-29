@@ -5,12 +5,13 @@ import type { TaskAttentionV1, TaskInputV1, TaskOperationReceiptV1, TaskRunStatu
 import type { ExternalTaskCapabilityCard } from '@shared/task-command'
 import { currentTaskBranch } from '@shared/task-projection'
 import { groupWorkspaceTasks, taskGroupArtifacts, type TaskWorkspaceTaskGroup } from '@shared/task-workspace-projection'
-import { isExecutionGrantExpiredCapability, isMatchingExecutionGrantExpiredAttention, taskDisplayTitle, taskProgressReason } from '@shared/task-presentation'
+import { isBudgetExhaustedTask, isExecutionGrantExpiredCapability, isMatchingExecutionGrantExpiredAttention, taskDisplayTitle, taskProgressReason } from '@shared/task-presentation'
 import { taskArtifactValidationLabelKey } from '@shared/task-artifact-source-evidence'
 import { refreshTaskState, useTaskState } from '../../store/task-live-store'
 import { projectTaskRunActivity, taskReasonKey } from '../../agent/ag-ui-activity'
 import { getProvider } from '../../agent/registry'
 import type { ChatBlock, ThreadTodoList } from '../../agent/types'
+import { formatRuntimeError } from '../../lib/format-runtime-error'
 import { foregroundTaskArtifactPreview } from '../../lib/use-task-artifact-preview'
 import { isPptProcessArtifactPath } from '../../lib/session-deliverables'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
@@ -136,30 +137,49 @@ export function TaskRunStatusBar(props: Props): ReactElement | null {
     return true
   }) : [],
   [live.attention, live.tasks, linkedId, presented, props.threadId])
-  const primary = groups.find(({ all }) => all.some(item => item.id === (linkedId ?? live.navigation.selectedTaskId))) ?? groups[0]
+  const primary = groups.find(({ all }) => linkedId ? all.some(item => item.id === linkedId) : false) ?? groups[0]
 
   if (!primary) return null
+  const primaryCreatedMs = Date.parse(primary.root.createdAt)
   const otherActive = groups.filter(group => {
     if (group === primary) return false
     const branch = currentTaskBranch(group.all, group.root)
-    return ACTIVE_STATUSES.has(branch.current.status) || branch.current.status === 'paused' ||
-      pendingForBranch(branch.members, live.attention, false).some(item => !isInTimeline(item, presented))
+    const hasNonInlineAttention = pendingForBranch(branch.members, live.attention, false).some(item => !isInTimeline(item, presented))
+    if (hasNonInlineAttention) return true
+    if (ACTIVE_STATUSES.has(branch.current.status)) return true
+    if (branch.current.status === 'paused') {
+      const groupCreatedMs = Date.parse(group.root.createdAt)
+      if (Number.isFinite(primaryCreatedMs) && Number.isFinite(groupCreatedMs) && groupCreatedMs < primaryCreatedMs) {
+        return false
+      }
+      return true
+    }
+    return false
   })
   const primaryBranch = currentTaskBranch(primary.all, primary.root)
+  const primaryPending = pendingForBranch(primaryBranch.members, live.attention, true)
+  const primaryHasNonInlineAttention = primaryPending.some(item => !isInTimeline(item, presented))
   const hideStalePrimary = Boolean(
     props.conversationActive &&
     TERMINAL_STATUSES.has(primaryBranch.current.status) &&
-    pendingForBranch(primaryBranch.members, live.attention, true).length === 0
+    primaryPending.length === 0
+  )
+  const hideRedundantInThreadActivePrimary = Boolean(
+    props.conversationActive &&
+    primaryBranch.current.threadId === props.threadId &&
+    ACTIVE_STATUSES.has(primaryBranch.current.status) &&
+    !primaryHasNonInlineAttention
   )
   const current = [
-    ...(!hideStalePrimary ? [primary] : []),
+    ...(!hideStalePrimary && !hideRedundantInThreadActivePrimary ? [primary] : []),
     ...otherActive
   ]
   const visibleTaskIds = new Set(current.map(group => currentTaskBranch(group.all, group.root).current.id))
-  const historicalTasks = hideStalePrimary
+  const historicalTasks = (hideStalePrimary || hideRedundantInThreadActivePrimary)
     ? []
     : groups.flatMap(group => currentTaskBranch(group.all, group.root).members
         .filter(task => TERMINAL_STATUSES.has(task.status) && !visibleTaskIds.has(task.id)))
+  if (current.length === 0 && historicalTasks.length === 0) return null
   return <div className="my-1.5 min-w-0 rounded-xl border border-slate-200/85 bg-slate-50/80 px-3.5 py-2 shadow-2xs empty:hidden dark:border-white/[0.08] dark:bg-white/[0.03]">
     {current.map(group => <ConversationTask key={group.root.id} {...props} {...presented} group={group} live={live}
       composerReplies={props.composerReplies && current.length === 1}
@@ -274,10 +294,7 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
   const canReplyInComposer = isPrimary && composerReplies && task.status === 'waiting_user' && Boolean(task.activeTurnId) &&
     !hasUnrelatedConversationQuestion && (!task.presentation || task.presentation.reason === 'input_required') && pending.length === 1
   const legacyBudgetCancelled =
-    task.status === 'cancelled' &&
-    (task.stalledReason === 'execution_budget_exhausted' ||
-      task.stalledReason === 'duration_budget_exhausted' ||
-      task.stalledReason === 'turn_total_timeout')
+    task.status === 'cancelled' && isBudgetExhaustedTask(task)
   const canResume = !verify && (task.status === 'paused' || !needsReview && (actions?.includes('resume') ?? ['stalled', 'waiting_user'].includes(task.status)))
   const canRetry = !verify && !needsReview && (actions?.includes('retry') ?? (task.status === 'failed' || legacyBudgetCancelled))
   const canSupplement = !verify && !(pending.some(item => item.kind === 'question' || item.kind === 'approval')) &&
@@ -307,11 +324,7 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
   const rawReason = taskProgressReason(task, t('taskApprovalReviewHint'))
   const isBudgetStopped =
     !running &&
-    (activity?.presentation?.reason === 'execution_budget' ||
-      legacyBudgetCancelled ||
-      rawReason === 'execution_budget_exhausted' ||
-      rawReason === 'duration_budget_exhausted' ||
-      rawReason === 'turn_total_timeout')
+    (activity?.presentation?.reason === 'execution_budget' || isBudgetExhaustedTask(task))
   const canExtendBudget =
     !verify &&
     !needsReview &&
@@ -326,7 +339,10 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
     rawReason === 'turn_total_timeout'
       ? t('taskPresentation_execution_budget')
       : rawReason
-  const legacyReason = normalizedRawReason && !/\n|request_host_shell|SHA256|[a-f0-9]{48,}|(?:^|\s)\{/i.test(normalizedRawReason) ? redactRuntimeText(normalizedRawReason) : undefined
+  const legacyReason = normalizedRawReason &&
+    !/\n|request_host_shell|SHA256|[a-f0-9]{48,}|(?:^|\s)\{|^[a-z0-9]+(?:_[a-z0-9]+)+$/i.test(normalizedRawReason.trim())
+      ? redactRuntimeText(normalizedRawReason)
+      : undefined
   const capability = pending.find(item => item.taskId === task.id && item.payload?.kind === 'capability_required')?.payload?.capability
   const reason = pending.some(isInline) || remainingAttention.some(item => item.kind === 'question' || item.kind === 'approval')
     ? undefined
@@ -383,7 +399,7 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
       await refreshTaskState()
     } catch (error) {
       if ((error as { status?: number })?.status === 409) requests.current.delete(key)
-      setMessage(t('taskWorkspaceActionFailed'))
+      setMessage(formatRuntimeError(error, t('taskWorkspaceActionFailed')))
       await refreshTaskState()
     } finally {
       setBusy(null)

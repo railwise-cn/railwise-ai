@@ -25,19 +25,59 @@ export function taskHasExecutionEvidence(task: TaskRunV1): boolean {
     task.artifacts.length > 0 || Boolean(task.resultEvidence?.length) || (task.timing?.executionMs ?? 0) > 0
 }
 
+const BUDGET_REASON_CODES = new Set([
+  'execution_budget_exhausted',
+  'duration_budget_exhausted',
+  'turn_total_timeout',
+  'budget_limited'
+])
+
+const BUDGET_REASON_TEXTS = new Set([
+  '任务已达到总时长上限。',
+  '任务已达到执行时间上限。'
+])
+
+/** Canonical check across status bar, Tasks Center, and sidebar for execution-time budget pauses. */
+export function isBudgetExhaustedTask(
+  task: Pick<TaskRunV1, 'status' | 'waitingReason' | 'stalledReason' | 'nodes' | 'budget' | 'timing' | 'presentation'>
+): boolean {
+  if (['queued', 'running', 'retrying', 'completed'].includes(task.status)) return false
+  if (task.presentation?.reason === 'execution_budget') return true
+  for (const raw of [task.stalledReason, task.waitingReason]) {
+    const trimmed = raw?.trim()
+    if (trimmed && (BUDGET_REASON_CODES.has(trimmed) || BUDGET_REASON_TEXTS.has(trimmed))) return true
+  }
+  if (Array.isArray(task.nodes) && task.nodes.some(node => node?.errorCode && BUDGET_REASON_CODES.has(node.errorCode))) return true
+  const maxExec = task.budget?.maxExecutionMs
+  const usedExec = task.timing?.executionMs
+  if (typeof maxExec === 'number' && maxExec > 0 && typeof usedExec === 'number' && usedExec >= maxExec) {
+    return true
+  }
+  return false
+}
+
 /** Active repair diagnostics stay internal; approval packets belong to the review card. */
 export function taskProgressReason(task: Pick<TaskRunV1, 'status' | 'waitingReason' | 'stalledReason'>, approvalHint: string): string | undefined {
   if (['queued', 'running', 'retrying'].includes(task.status)) return undefined
   return task.status === 'waiting_approval' ? approvalHint : task.stalledReason || task.waitingReason
 }
 
+function cleanUserGoalSurface(raw: string): string {
+  return raw
+    .replace(/(^|\s)\/skill:[a-f0-9]{64}(?=\s|$)/gi, '$1')
+    .replace(/\[RailWise AI[^\]]*\]\s*/gi, '')
+    .replace(/\/Users\/[^/\s]+/g, '~')
+    .replace(/[A-Za-z]:\\Users\\[^\\\s]+/g, '~')
+    .trim()
+}
+
 /** Older delivery tasks stored execution instructions as their visible goal. */
 export function taskDisplayGoal(task: Pick<TaskRunV1, 'goal' | 'templateId'>): string {
   if (task.templateId && /^完成(?:监测报告|招投标技术文件|研究与文档)任务，持续推进到可审阅成果。\r?\n\r?\n用户目标：/.test(task.goal)) {
     const match = /^完成[^\r\n]+\r?\n\r?\n用户目标：([\s\S]*?)\r?\n\r?\n工作区：/.exec(task.goal)
-    if (match?.[1].trim()) return match[1].trim()
+    if (match?.[1].trim()) return cleanUserGoalSurface(match[1].trim())
   }
-  return task.goal
+  return cleanUserGoalSurface(task.goal) || task.goal
 }
 
 /** Compact business title; the full request remains available in details. */

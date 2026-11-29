@@ -6,6 +6,7 @@ import type { QueuedUserMessage } from '../../store/chat-store-types'
 import type { ModelProviderModelGroup } from '@shared/workwise-api'
 import type { SddDraft } from '../../sdd/sdd-draft-store'
 import { MessageTimeline } from '../chat/MessageTimeline'
+import { activeConversationControls } from '../chat/conversation-visibility'
 import { FloatingComposer } from '../chat/FloatingComposer'
 import type { ComposerReasoningEffort } from '../chat/FloatingComposerModelPicker'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
@@ -121,6 +122,7 @@ export function SddAssistantPanel({
           <div className="sdd-assistant-timeline">
             <MessageTimeline
               blocks={blocks}
+              activeControls={activeConversationControls(blocks)}
               liveReasoning={liveReasoning}
               live={liveAssistant}
               activeThreadId={activeThreadId}

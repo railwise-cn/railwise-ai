@@ -15,7 +15,7 @@ import type { TurnService } from './turn-service.js'
 import { preflightExternalTask, type ExternalTaskCapability, type ExternalTaskPreflight } from './external-task-capability.js'
 import { externalPreflightThreadContext } from './contextual-external-task-preflight.js'
 import { workspacePermissionCapability } from './workspace-write-preflight.js'
-import { externalOperationForTool } from './external-effect-evidence.js'
+import { externalOperationForTool, receiptEffectDefinition } from './external-effect-evidence.js'
 import { toolCanProveExternalEffect } from '../loop/turn-completion-guard.js'
 import { createHash } from 'node:crypto'
 import { taskPermissionCapability, taskPermissionFailure } from './task-permission-recovery.js'
@@ -419,16 +419,17 @@ export class TaskControlService {
     while(task){
       if(visited.has(task.id))throw Object.assign(new Error('任务重试历史存在循环，请先核对原始执行记录。'),{code:'outcome_unknown'})
       visited.add(task.id)
+      this.deps.tasks.settleUndispatchedTask?.(task.id)
       await this.deps.tasks.reconcileTaskHostShell?.(task.id)
       for(const receipt of repository.operations(task.id)) {
         if(!['tool','host_shell'].includes(receipt.kind))continue
         const resolution=repository.verifiedOperationResolution(receipt)
         if(['prepared','running','outcome_unknown'].includes(receipt.status)&&!resolution&&!recoveryIds?.includes(receipt.id)&&!recoveryCoversReceipt(repository,receipt,recoveryBinding)&&!recoveryCoversReceipt(repository,receipt,previousRecovery))throw Object.assign(new Error('原任务或其重试历史仍有待核实操作，不能通过创建新任务重放。请先核实原回执。'),{code:'outcome_unknown'})
         const toolName=typeof receipt.request?.toolName==='string'?receipt.request.toolName:receipt.toolName??''
-        const spec=this.deps.tasks.describeToolEffect(toolName) ?? externalOperationForTool(toolName)
+        const spec=receiptEffectDefinition(receipt) ?? this.deps.tasks.describeToolEffect(toolName) ?? externalOperationForTool(toolName)
         const operation=spec?.operation??(typeof receipt.request?.operation==='string'?receipt.request.operation:'')
-        const localSchedule = trustedLocalScheduleReceipt(task, receipt) && await this.deps.validateRetryLocalSchedule?.(task, receipt,recoveryBinding) === true
-        const localBookkeeping = trustedLocalBookkeepingReceipt(task, receipt)
+        const localSchedule = trustedLocalScheduleReceipt(task, receipt) && (receipt.status === 'failed' || await this.deps.validateRetryLocalSchedule?.(task, receipt,recoveryBinding) === true)
+        const localBookkeeping = trustedLocalBookkeepingReceipt(task, receipt) || isVerifiedLocalOnlyProviderReceipt(task, receipt)
         const externalWrite=!localSchedule&&!localBookkeeping&&receipt.kind==='tool'&&(['approve','reject','complete','send','transfer','upload'].includes(operation)||!spec&&toolCanProveExternalEffect(toolName))
         const knownNotDispatched=receipt.status==='failed'&&(receipt.result as {approved?:boolean}|undefined)?.approved===false
         if(externalWrite&&!knownNotDispatched&&(receipt.status==='succeeded'||receipt.status==='failed'||['running','outcome_unknown'].includes(receipt.status)||resolution||receipt.dispatchApproval)) {
@@ -469,12 +470,49 @@ function trustedLocalBookkeepingReceipt(task: TaskRun, receipt: OperationReceipt
     (receipt.status === 'failed' && context.isError)))
 }
 
+const LOCAL_ONLY_PROVIDER_IDS = new Set([
+  'builtin',
+  'web',
+  'attachment-retrieval',
+  'skill-resources',
+  'document-delivery',
+  'managed-artifacts',
+  'ppt-master',
+  'design',
+  'railwise',
+  'scoped-host-shell',
+  'goal',
+  'todo',
+  'engineering-conversation',
+  'image-gen',
+  'delegation'
+])
+
+function isVerifiedLocalOnlyProviderReceipt(task: TaskRun, receipt: OperationReceipt): boolean {
+  const request = receipt.request
+  const provider = typeof request?.providerId === 'string' ? request.providerId : ''
+  if (!provider || !LOCAL_ONLY_PROVIDER_IDS.has(provider)) return false
+  const grant = ExecutionGrantSchema.safeParse(request?.executionGrant)
+  if (
+    receipt.kind !== 'tool' ||
+    receipt.fingerprint !== operationFingerprint(request) ||
+    !grant.success ||
+    grant.data.taskId !== task.id ||
+    grant.data.threadId !== task.threadId ||
+    grant.data.turnId !== request?.turnId ||
+    (grant.data.allowedProviderIds && !grant.data.allowedProviderIds.includes(provider))
+  ) {
+    return false
+  }
+  return true
+}
+
 /** Local persisted plans have their own idempotent server ledger, not a remote write. Same-name MCP tools never qualify. */
 function trustedLocalScheduleReceipt(task: TaskRun, receipt: OperationReceipt): boolean {
   const host = trustedLocalHostOutput(task, receipt, 'task-schedule', ['schedule_task', 'list_schedules'])
   if (!host) return false
   const { output } = host
-  if (receipt.status === 'failed' && host.isError && ['schedule_authority_changed', 'browser_schedule_action_scope_required'].includes(String(output.code))) return true
+  if (receipt.status === 'failed' && host.isError && String(output.code) !== 'browser_schedule_outcome_unknown') return true
   if (receipt.status !== 'succeeded' || host.isError) return false
   const schedule = output.schedule && typeof output.schedule === 'object' ? output.schedule as Record<string, unknown> : undefined
   const schedules = Array.isArray(output.schedules) ? output.schedules : undefined

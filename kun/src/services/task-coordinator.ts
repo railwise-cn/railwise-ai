@@ -1,4 +1,4 @@
-import { taskStatusSummary } from './task-user-presentation.js'
+import { isTaskBudgetExhausted, taskStatusSummary } from './task-user-presentation.js'
 import { createHash } from 'node:crypto'
 import type { TaskCommand, TaskCommandResult } from '../contracts/execution.js'
 import { TaskCommandSchema } from '../contracts/execution.js'
@@ -130,6 +130,15 @@ export class TaskCoordinator {
       throw Object.assign(new Error('task belongs to another workspace'), { code: 'scope_conflict' })
     }
     let intent = command.intent === 'auto' ? classifyTaskInput(userText,Boolean(task)) : command.intent
+    if (
+      command.intent === 'auto' &&
+      task &&
+      intent === 'supplement' &&
+      (['paused', 'stalled'].includes(task.status) || (task.status === 'waiting_user' && Boolean(task.blockCode))) &&
+      /^(?:(?:好的|好|行|可以|嗯)[，,\s]*)?(?:继续|请继续|接着|continue\b)[？?！!。\s]*(?:吧|呀|呢)?[？?！!。\s]*$/i.test(userText.trim())
+    ) {
+      intent = 'resume'
+    }
     if (command.intent === 'auto' && task && command.request.attachmentIds?.length &&
       /^(?:请根据已附加的图片继续处理[。.!！]?|已附加图片|attached images?)[。.!！\s]*$/i.test(userText.trim())) intent = 'supplement'
     if (command.intent === 'auto' && task?.acceptance.requiresExternalEffects && (!task.acceptance.effect || this.deps.repository.inputs(task.id).some(input => input.sourceId === 'provider-selection' && input.idempotencyKey === command.idempotencyKey)) &&
@@ -199,11 +208,10 @@ export class TaskCoordinator {
     let autoExtendedBudget = false
     if (!task && recoverable && recoverable.current.blockCode !== 'outcome_unknown') {
       const { root, current } = recoverable
-      const budgetExhausted =
-        current.nodes.some(node => node.errorCode === 'execution_budget_exhausted' || node.errorCode === 'duration_budget_exhausted') ||
-        ['execution_budget_exhausted', 'duration_budget_exhausted', 'turn_total_timeout'].includes(current.stalledReason ?? '') ||
-        (root.budget.version === 2 &&
-          this.deps.repository.execution.usedExecutionMs(root.id, Date.parse(this.deps.nowIso())) >= (root.budget.maxExecutionMs ?? root.budget.maxDurationMs))
+      const usedMs = root.budget.version === 2
+        ? this.deps.repository.execution.usedExecutionMs(root.id, Date.parse(this.deps.nowIso()))
+        : undefined
+      const budgetExhausted = isTaskBudgetExhausted(current, usedMs) || isTaskBudgetExhausted(root, usedMs)
       if (budgetExhausted && root.budget.version === 2) {
         const before = root.budget.maxExecutionMs ?? root.budget.maxDurationMs
         if (before + 600_000 <= 28_800_000) {
@@ -255,7 +263,27 @@ export class TaskCoordinator {
         result={kind:'snapshot',task}
       }
       else {
-        const changed=await this.controls.mutate(resumeAttention ? command.taskId! : task.id,intent,{expectedRevision:command.expectedRevision ?? task.revision,idempotencyKey:`command:${command.idempotencyKey}`,model:command.request.model,...(resumeAttention ? { resumeAttention } : {})})
+        let targetTask = task
+        if (intent === 'resume' && !resumeAttention && ['paused', 'stalled'].includes(task.status)) {
+          const rootId = task.rootTaskId ?? task.id
+          const rootTask = this.deps.repository.get(rootId) ?? task
+          if (rootTask.budget.version === 2 && !rootTask.parentTaskId) {
+            const usedMs = this.deps.repository.execution.usedExecutionMs(rootId, Date.parse(this.deps.nowIso()))
+            if (isTaskBudgetExhausted(task, usedMs) || isTaskBudgetExhausted(rootTask, usedMs)) {
+              const before = rootTask.budget.maxExecutionMs ?? rootTask.budget.maxDurationMs
+              if (before + 600_000 <= 28_800_000) {
+                await this.controls.mutate(rootId, 'extend_budget', {
+                  expectedRevision: rootTask.revision,
+                  idempotencyKey: `command-budget:${command.idempotencyKey}`,
+                  additionalExecutionMs: 600_000
+                })
+                autoExtendedBudget = true
+                targetTask = this.deps.repository.get(task.id) ?? task
+              }
+            }
+          }
+        }
+        const changed=await this.controls.mutate(resumeAttention ? command.taskId! : targetTask.id,intent,{expectedRevision:command.expectedRevision ?? targetTask.revision,idempotencyKey:`command:${command.idempotencyKey}`,model:command.request.model,...(resumeAttention ? { resumeAttention } : {})})
         if(intent==='resume') {
           if(changed.capability) result={kind:'capability_required',task:changed.task,attentionId:`capability_${changed.task.id}`,capability:changed.capability,message:changed.capability.message,...(changed.receipt ? {receipt:changed.receipt} : {})}
           else {
@@ -563,14 +591,14 @@ export class TaskCoordinator {
 }
 export function isExplicitTaskContinuationPrompt(text: string): boolean {
   const value = text.trim()
-  return /^(?:(?:请|先|现在|帮我|麻烦)\s*)?(?:继续(?:推进|完成|执行|处理|做|当前任务|这个任务|任务|未完成任务|刚才的任务|上面的任务)?|恢复(?:当前|这个|未完成)?任务|接着(?:做|推进|完成|处理|执行)(?:下去|未完成任务|任务)?|重试(?:当前|这个|未完成|刚才的)?(?:任务)?|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?(?:task|work|progress))?|retry(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value)
+  return /^(?:(?:好的|好|行|可以|嗯)[，,\s]*)?(?:(?:请|先|现在|帮我|麻烦)\s*)?(?:继续(?:推进|完成|执行|处理|做|生成|制作|编写|下去|当前任务|这个任务|任务|未完成任务|刚才的任务|上面的任务)?|恢复(?:当前|这个|未完成)?任务|接着(?:做|推进|完成|处理|执行|生成|制作)(?:下去|未完成任务|任务)?|重试(?:一下)?(?:当前|这个|未完成|刚才的)?(?:任务)?|再试(?:一次|一下)|重新试(?:一次|一下)|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?(?:task|work|progress|please))?|retry(?:\s+(?:the\s+)?task)?)(?:吧|呀|呢)?[？?！!。\s]*$/i.test(value)
 }
 
 export function classifyTaskInput(text:string,hasTask:boolean):'status'|'supplement'|'new'|'chat'|'ambiguous'|'pause'|'resume'|'cancel' {
   const value=text.trim()
   if(/^(?:现在)?(?:做到哪(?:里|了)?|进度(?:如何|怎样|怎么样)?|任务状态|目前进展|现在做到哪了)[？?！!。\s]*$|^(?:status|progress|how is (?:it|the task) going)[?!.\s]*$/i.test(value)) return 'status'
   if(/^(?:(?:请|先|现在)\s*)?(?:暂停(?:一下)?(?:当前|这个)?(?:任务)?|pause(?:\s+(?:the\s+)?(?:task|it))?)[？?！!。\s]*$/i.test(value))return 'pause'
-  if(hasTask ? isExplicitTaskContinuationPrompt(value) : /^(?:(?:请|先|现在)\s*)?(?:继续(?:当前|这个)?(?:任务)?|恢复(?:当前|这个)?任务|resume(?:\s+(?:the\s+)?task)?|continue(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value))return 'resume'
+  if(isExplicitTaskContinuationPrompt(value))return 'resume'
   if(/^(?:(?:请|先|现在)\s*)?(?:取消(?:当前|这个)?(?:任务)?|停止(?:当前|这个)?任务|cancel(?:\s+(?:the\s+)?task)?)[？?！!。\s]*$/i.test(value))return 'cancel'
   if(/^(?:新建(?:一个)?任务|另(?:起|开)(?:一个)?任务|独立任务|new task)/i.test(value)) return 'new'
   if(hasTask && /^(?:再(?:加|补)|补充|另外(?:加|补)|继续|请继续|还需要|把.*(?:也|一并)|also |add |continue\b)/i.test(value)) return 'supplement'

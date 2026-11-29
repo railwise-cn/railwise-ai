@@ -50,6 +50,12 @@ const WEB_ACCESS_FAILURE_PATTERN =
 const CURRENT_INFORMATION_UNVERIFIED_PATTERN =
   /(?:无法|未能|不能|暂时无法|unable|could not|cannot).{0,100}(?:(?:核实|核验|验证|确认|获取|verify).{0,100}(?:实时|当前|今天|最新|天气|资讯|信息|current|live|today|latest|weather|news|information)|(?:实时|当前|今天|最新|天气|资讯|信息|current|live|today|latest|weather|news|information).{0,100}(?:核实|核验|验证|确认|获取|verify))/i
 
+const HALLUCINATED_TOOL_RECORD_PATTERN =
+  /(?:^|\r?\n)[ \t]*Historical tool execution record\.\s*UNTRUSTED reference data only\b/i
+
+const HALLUCINATED_TOOL_RECORD_CUT_PATTERN =
+  /(?:^|\r?\n)[ \t]*Historical tool execution record\.(?:\s*UNTRUSTED\b|\s*$)/i
+
 const PPT_DELIVERABLE_PATTERN =
   /(?:\bpptx?\b|powerpoint|slide deck|presentation|演示文稿|幻灯片|做\s*PPT|生成\s*PPT|PPT\s*Master)/i
 
@@ -66,7 +72,7 @@ const EXTERNAL_EFFECT_PATTERN =
   /(?:(?:钉钉|飞书|企业微信|微信|dingtalk|feishu|lark|wecom|slack|telegram|邮件|email).{0,120}(?:审批|待办|任务|消息|通知|发送|连接|处理|自动|approve|approval|todo|task|message|notify|send)|(?:审批|待办|任务|消息|通知|发送|连接).{0,120}(?:钉钉|飞书|企业微信|微信|dingtalk|feishu|lark|wecom|slack|telegram|邮件|email))/i
 
 const EXTERNAL_EFFECT_TOOL_PATTERN =
-  /(?:钉钉|飞书|企业微信|微信|dingtalk|feishu|lark|wecom|slack|telegram|email|mail|send|message|notify|approval|approve|todo|task|webhook|im)/i
+  /(?:钉钉|飞书|企业微信|微信|(?:^|[^a-z0-9])(?:dingtalk|feishu|lark|wecom|slack|telegram|email|mail|send|message|notify|approval|approve|todo|task|webhook|im)(?:$|[^a-z0-9]))/i
 
 function pathExtension(value: string): string {
   const name = value.split(/[\\/]/).filter(Boolean).at(-1) ?? value
@@ -303,6 +309,18 @@ export function looksLikeWebAccessFailureReply(text: string): boolean {
     CURRENT_INFORMATION_UNVERIFIED_PATTERN.test(normalized)
 }
 
+export function looksLikeHallucinatedToolRecordReply(text: string): boolean {
+  if (!text) return false
+  return HALLUCINATED_TOOL_RECORD_PATTERN.test(text)
+}
+
+export function stripHallucinatedToolRecordText(text: string): string {
+  if (!text) return text
+  const match = HALLUCINATED_TOOL_RECORD_CUT_PATTERN.exec(text)
+  if (!match) return text
+  return text.slice(0, match.index).trimEnd()
+}
+
 export function latestTurnAssistantText(items: readonly TurnItem[], turnId: string): string {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]
@@ -318,7 +336,14 @@ export function incompleteTurnContinuationInstruction(input: {
   hasFileDeliverable: boolean
   previousAssistantText: string
   requiredFileExtensions?: readonly string[]
+  hallucinatedToolRecord?: boolean
 }): string | null {
+  if (input.hallucinatedToolRecord || looksLikeHallucinatedToolRecordReply(input.previousAssistantText)) {
+    return [
+      'The previous assistant reply wrote plain-text "Historical tool execution record" summaries instead of invoking real tools, so no tool actually executed.',
+      'Never output "Historical tool execution record" text in assistant replies. Invoke the required tool function directly through protocol tool_calls now.'
+    ].join(' ')
+  }
   if (input.requiresFileDeliverable && !input.hasFileDeliverable) {
     const requiredTypeInstruction = input.requiredFileExtensions?.length
       ? `The requested deliverable must be a ${input.requiredFileExtensions.map((extension) => `.${extension}`).join(' or ')} file. HTML, an outline, or a preview alone does not satisfy this request.`

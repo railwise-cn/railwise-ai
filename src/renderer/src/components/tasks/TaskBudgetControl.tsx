@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TaskRunV1 } from '@shared/agent-workbench'
+import { formatRuntimeError } from '../../lib/format-runtime-error'
 
 /** Adding time is a separate explicit action; it never resumes or changes authority. */
 export function TaskBudgetControl({ task, onChanged }: { task: TaskRunV1; onChanged: () => Promise<unknown> }): ReactElement | null {
@@ -22,7 +23,7 @@ export function TaskBudgetControl({ task, onChanged }: { task: TaskRunV1; onChan
     } catch (error) {
       // Preserve the same key after an uncertain response. Refreshing cannot
       // turn a transport retry into a second extension.
-      setNotice(error instanceof Error ? error.message : t('taskBudgetExtendFailed'))
+      setNotice(formatRuntimeError(error, t('taskBudgetExtendFailed')))
       if ((error as { status?: number })?.status === 409) {
         request.current = null
         await onChanged().catch(() => undefined)
