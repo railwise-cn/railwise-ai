@@ -28,10 +28,13 @@ import { HEIGHT_GRADE_STANDARDS, PLANE_GRADE_STANDARDS } from './survey-grade-st
 import { auditHsrCpiiiLayoutAndTieRules } from './survey-hsr-network-rules.js'
 import {
   renderCpiiiNetworkPng,
+  renderHsrLevelingLoopPng,
   renderRelativePrecisionChartPng,
+  type RenderedLevelingLoopDiagram,
   type RenderedNetworkDiagramSummary,
   type RenderedRelativePrecisionChart
 } from './survey-network-png.js'
+import { shouldEnableHsrCpiiiDeliverables } from './survey-scenario-catalog.js'
 
 export type SurveyReportStage = 'initial-build' | 're-measurement'
 export type SurveyReportRole = 'survey-unit' | 'assessment-unit'
@@ -537,8 +540,21 @@ async function buildStructuredSurveyDocx(params: Readonly<{
   blocks: ReadonlyArray<DocBlock>
 }>): Promise<Buffer> {
   const zip = new JSZip()
-  const imageBlock = params.blocks.find((b): b is Extract<DocBlock, { kind: 'image' }> => b.kind === 'image')
-  const hasImage = Boolean(imageBlock)
+  const imageBlocks = params.blocks.filter(
+    (b): b is Extract<DocBlock, { kind: 'image' }> => b.kind === 'image'
+  )
+  const hasImage = imageBlocks.length > 0
+  const imageRelByBlock = new Map<
+    Extract<DocBlock, { kind: 'image' }>,
+    { rId: string; fileName: string; docPrId: number }
+  >()
+  imageBlocks.forEach((imgBlock, idx) => {
+    const num = idx + 1
+    const fileName = num === 1 ? 'network_diagram.png' : `figure_${num}.png`
+    const rId = num === 1 ? 'rIdNetImg' : `rIdImg${num}`
+    imageRelByBlock.set(imgBlock, { rId, fileName, docPrId: num })
+    zip.file(`word/media/${fileName}`, imgBlock.pngBytes)
+  })
 
   zip.file(
     '[Content_Types].xml',
@@ -560,18 +576,21 @@ async function buildStructuredSurveyDocx(params: Readonly<{
 </Relationships>`
   )
 
+  const imageRelsXml = [...imageRelByBlock.values()]
+    .map(
+      (entry) =>
+        `  <Relationship Id="${entry.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${entry.fileName}"/>`
+    )
+    .join('\n')
+
   zip.file(
     'word/_rels/document.xml.rels',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-  ${hasImage ? '<Relationship Id="rIdNetImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/network_diagram.png"/>' : ''}
+${imageRelsXml}
 </Relationships>`
   )
-
-  if (imageBlock) {
-    zip.file('word/media/network_diagram.png', imageBlock.pngBytes)
-  }
 
   zip.file(
     'word/styles.xml',
@@ -670,22 +689,25 @@ async function buildStructuredSurveyDocx(params: Readonly<{
     </w:tbl>`
   }
 
-  const renderInlinePngXml = (caption: string): string => {
+  const renderInlinePngXml = (block: Extract<DocBlock, { kind: 'image' }>): string => {
+    const rel = imageRelByBlock.get(block)
+    if (!rel) return renderPara(block.caption, { align: 'center', bold: true, sizeHalfPt: 19, color: '334155' })
     const cx = 5760000 // ~16.0 cm in EMUs
-    const cy = 1728000 // ~4.8 cm in EMUs
+    const aspect = block.widthPx > 0 && block.heightPx > 0 ? block.heightPx / block.widthPx : 0.3
+    const cy = Math.max(1200000, Math.min(3600000, Math.round(cx * aspect)))
     return `<w:p>
       <w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="60"/></w:pPr>
       <w:r>
         <w:drawing>
           <wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0">
             <wp:extent cx="${cx}" cy="${cy}"/>
-            <wp:docPr id="1" name="CPIII Network Diagram"/>
+            <wp:docPr id="${rel.docPrId}" name="${escapeXml(rel.fileName)}"/>
             <a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
               <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
                 <pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
-                  <pic:nvPicPr><pic:cNvPr id="0" name="network_diagram.png"/><pic:cNvPicPr/></pic:nvPicPr>
+                  <pic:nvPicPr><pic:cNvPr id="${rel.docPrId}" name="${escapeXml(rel.fileName)}"/><pic:cNvPicPr/></pic:nvPicPr>
                   <pic:blipFill>
-                    <a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rIdNetImg"/>
+                    <a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="${rel.rId}"/>
                     <a:stretch><a:fillRect/></a:stretch>
                   </pic:blipFill>
                   <pic:spPr>
@@ -699,7 +721,7 @@ async function buildStructuredSurveyDocx(params: Readonly<{
         </w:drawing>
       </w:r>
     </w:p>
-    ${renderPara(caption, { align: 'center', bold: true, sizeHalfPt: 19, color: '334155' })}`
+    ${renderPara(block.caption, { align: 'center', bold: true, sizeHalfPt: 19, color: '334155' })}`
   }
 
   const bodyXml: string[] = []
@@ -751,7 +773,7 @@ async function buildStructuredSurveyDocx(params: Readonly<{
     } else if (block.kind === 'callout') {
       bodyXml.push(renderPara(`【${block.title}】${block.text}`, { bold: true, color: '1E3A8A' }))
     } else if (block.kind === 'image') {
-      bodyXml.push(renderInlinePngXml(block.caption))
+      bodyXml.push(renderInlinePngXml(block))
     } else if (block.kind === 'table') {
       bodyXml.push(renderPara(block.title, { align: 'center', bold: true, sizeHalfPt: 20, color: '0F172A' }))
       bodyXml.push(renderWordTable(block.headers, block.rows))
@@ -919,6 +941,7 @@ export type GeneratedStandardReportBundle = Readonly<{
   pdfBytes: Buffer | null
   networkPng: RenderedNetworkDiagramSummary
   relativePrecisionPng: RenderedRelativePrecisionChart | null
+  levelingLoopPng: RenderedLevelingLoopDiagram | null
   comparisonSummary: SurveyComparisonSummary | null
   comparisonPointCsvRows: string[][]
   comparisonAdjacentCsvRows: string[][]
@@ -936,6 +959,8 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
   legacyResult?: AdjustmentResultV1
   networkPngRelPathFromReportDir: string
   relativePrecisionPngRelPathFromReportDir?: string
+  levelingLoopPngRelPathFromReportDir?: string
+  enableHsrCpiii?: boolean
 }>): Promise<GeneratedStandardReportBundle> {
   const { projectName, packageState, networkPngRelPathFromReportDir } = options
   const profile: SurveyReportProfile = {
@@ -949,6 +974,12 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
 
   const planeGrade = PLANE_GRADE_STANDARDS[packageState.planeGradePreset ?? packageState.tolerancePreset ?? 'cpiii-1sec']
   const heightGrade = HEIGHT_GRADE_STANDARDS[packageState.heightGradePreset ?? 'leveling-grade-2']
+  const enableHsrCpiii =
+    options.enableHsrCpiii ??
+    shouldEnableHsrCpiiiDeliverables({
+      planeGradePreset: packageState.planeGradePreset ?? packageState.tolerancePreset,
+      heightGradePreset: packageState.heightGradePreset
+    })
   const planeSol = packageState.planeSolution ?? null
   const heightSol = packageState.heightSolution ?? null
 
@@ -1016,7 +1047,18 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
     relSamples.length >= 2
       ? renderRelativePrecisionChartPng({
           samples: relSamples,
-          limitMm: planeGrade.maxAdjacentRelativeErrorMm
+          limitMm: planeGrade.maxAdjacentRelativeErrorMm,
+          standardLabel: enableHsrCpiii ? 'TB10601 LIMIT' : `${planeGrade.standardCode.replace(/[^A-Za-z0-9/ -]/g, '').trim() || 'NORM'} LIMIT`
+        })
+      : null
+
+  const levelingLoopPng =
+    heightSol && heightSol.points.length >= 2
+      ? renderHsrLevelingLoopPng({
+          points: heightSol.points,
+          observations: heightSol.observations,
+          closures: heightSol.closures,
+          isHsrCpiii: enableHsrCpiii
         })
       : null
 
@@ -1145,7 +1187,9 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
   }
 
   // ==================== Auto-derived Metadata ====================
-  const projectTitle = profile.projectTitle?.trim() || '轨道交通与铁路工程精测控制网项目'
+  const projectTitle =
+    profile.projectTitle?.trim() ||
+    (enableHsrCpiii ? '轨道交通与铁路工程精测控制网项目' : '工程控制网精密测量项目')
   const sectionName = profile.sectionName?.trim() || projectName
   const mileageRange =
     profile.mileageRange?.trim() ||
@@ -1188,11 +1232,15 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
 
   const reportTitle = isAssessment
     ? isRemeasure
-      ? '轨道控制网复测第三方独立评估报告'
-      : '轨道控制网初测第三方独立评估报告'
+      ? (enableHsrCpiii ? '轨道控制网复测第三方独立评估报告' : '工程控制网复测第三方独立评估报告')
+      : (enableHsrCpiii ? '轨道控制网初测第三方独立评估报告' : '工程控制网初测第三方独立评估报告')
     : isRemeasure
       ? '控制网复测严密平差与稳定性分析技术总结报告'
       : '控制网建网测量严密平差技术总结报告'
+
+  const standardClauseText = enableHsrCpiii
+    ? '《高速铁路工程测量规范》（TB 10601-2020）、《城市轨道交通工程测量规范》（GB/T 50308-2017）、《工程测量标准》（GB 50026-2020）'
+    : `《工程测量标准》（GB 50026-2020）、《国家三、四等水准测量规范》（GB/T 12898）及本工程适用标准（${planeGrade.standardCode} / ${heightGrade.standardCode}）`
 
   const reportSubtitle = isAssessment
     ? `独立复算与成果质量评估 · 适用标准：${planeGrade.standardCode}`
@@ -1237,7 +1285,7 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
     blocks.push({ kind: 'h2', text: '1.1 评估工作与技术标准依据' })
     blocks.push({
       kind: 'p',
-      text: `受${clientUnitName}委托，${assessmentUnitName}对${surveyUnitName}提交的《${sectionName}》${isRemeasure ? '轨道控制网定期复测' : '轨道控制网初测（建网）'}外业原始观测手簿及内业平差成果开展全过程独立复算与质量评估。本次评估严格依据《高速铁路工程测量规范》（TB 10601-2020）、《城市轨道交通工程测量规范》（GB/T 50308-2017）、《工程测量标准》（GB 50026-2020）及本项目精测网技术设计书执行。`
+      text: `受${clientUnitName}委托，${assessmentUnitName}对${surveyUnitName}提交的《${sectionName}》${isRemeasure ? (enableHsrCpiii ? '轨道控制网定期复测' : '工程控制网定期复测') : (enableHsrCpiii ? '轨道控制网初测（建网）' : '工程控制网建网测量')}外业原始观测手簿及内业平差成果开展全过程独立复算与质量评估。本次评估严格依据${standardClauseText}及本项目技术设计书执行。`
     })
     blocks.push({ kind: 'h2', text: '1.2 报送测量资料完整性与 SHA-256 电子指纹核验' })
     blocks.push({
@@ -1283,17 +1331,19 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
       text: `经核查原始观测手簿记录头与设备信息：平面外业采用 ${planeInstrument} 实施自由设站多测回边角交会观测；高程观测采用 ${heightInstrument}；测量标志棱镜中心与水准标志杆顶设计高差常数为 ${(prismOffsetM * 1000).toFixed(1)} mm（${prismOffsetM.toFixed(4)} m），内业高程传递计算时须严格核对常数符号。本次第三方评估采用 RailWise Survey 大地测量严密平差内核独立完成外业多测回归算、Helmert 方差分量定权及最小二乘网平差，并同步生成科傻（COSA）兼容格式互检。`
     })
 
-    blocks.push({ kind: 'h1', text: '四、轨道控制网独立复算与质量评估' })
-    blocks.push({ kind: 'h2', text: '4.1 测量标志布设及自由设站多测回边角交会网形评估' })
+    blocks.push({ kind: 'h1', text: enableHsrCpiii ? '四、轨道控制网独立复算与质量评估' : '四、工程控制网独立复算与质量评估' })
+    blocks.push({ kind: 'h2', text: enableHsrCpiii ? '4.1 测量标志布设及自由设站多测回边角交会网形评估' : '4.1 控制网网形拓扑与观测几何强度评估' })
     blocks.push({
       kind: 'p',
       text: networkPng.isFreeStationCpiii
-        ? `本测段共布设并观测自由设站测站 ${networkPng.stationCount} 站、控制点 ${networkPng.controlPointCount} 点。按铁路设计院 CPIII 自由设站边角交会规范检核：受 ≥3 条独立观测边交会的达标点共 ${networkPng.qualifiedMin3RayCount} 点（点均交会观测边数 ${networkPng.meanRayCount.toFixed(1)} 条），端头过渡点（<3条观测边）共 ${networkPng.transitionUnder3RayCount} 点，内部区段构成严密对称的多重菱形边角交会网形。`
+        ? `本测段共布设并观测自由设站测站 ${networkPng.stationCount} 站、控制点 ${networkPng.controlPointCount} 点。按多测回自由设站边角交会规范检核：受 ≥3 条独立观测边交会的达标点共 ${networkPng.qualifiedMin3RayCount} 点（点均交会观测边数 ${networkPng.meanRayCount.toFixed(1)} 条），端头过渡点（<3条观测边）共 ${networkPng.transitionUnder3RayCount} 点，内部区段构成严密对称的多重边角交会网形。`
         : `本测段共包含控制网点 ${diagPoints.length} 个、独立观测边 ${diagEdges.length} 条，网形拓扑连通闭合良好。`
     })
     blocks.push({
       kind: 'image',
-      caption: `图 4.1-1 ${sectionName}控制网自由设站多测回边角交会网形示意图（空心圆○为CPIII控制点，实心圆●为自由设站，蓝色箭头为单站交会扇面）`,
+      caption: enableHsrCpiii
+        ? `图 4.1-1 ${sectionName}控制网自由设站多测回边角交会网形示意图（空心圆○为CPIII控制点，实心圆●为自由设站，蓝色箭头为单站交会扇面）`
+        : `图 4.1-1 ${sectionName}平面控制网拓扑与边角交会观测网形示意图（空心圆○为控制点，实心圆●为测站，三角▲为已知起算点）`,
       pngBytes: networkPng.pngBytes,
       widthPx: networkPng.width,
       heightPx: networkPng.height,
@@ -1304,7 +1354,7 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
     blocks.push({ kind: 'h1', text: '一、工程概况与施测任务说明' })
     blocks.push({
       kind: 'p',
-      text: `为满足${projectTitle}（${sectionName}${mileageRange ? `，${mileageRange}` : ''}）${isRemeasure ? '轨道及结构运营/施工期控制网定期复测与变形稳定性检核' : '无砟轨道铺设、精调及施工测量基准建设'}需要，${surveyUnitName}于 ${surveyDateRange} 组织完成了本测段控制网外业精密观测与内业严密最小二乘平差计算工作。全部交付资料按行业标准划分为「原始观测资料、控制网平差成果表与CAD网图、测量技术总结报告」三大部分五级目录归档。`
+      text: `为满足${projectTitle}（${sectionName}${mileageRange ? `，${mileageRange}` : ''}）${isRemeasure ? '运营及施工期控制网定期复测与变形稳定性检核' : (enableHsrCpiii ? '无砟轨道铺设、精调及施工测量基准建设' : '施工控制测量与高精度平面/高程基准建设')}需要，${surveyUnitName}于 ${surveyDateRange} 组织完成了本测段控制网外业精密观测与内业严密最小二乘平差计算工作。全部交付资料按行业标准划分为「原始观测资料、控制网平差成果表与CAD网图、测量技术总结报告」三大部分五级目录归档。`
     })
     blocks.push({
       kind: 'table',
@@ -1319,10 +1369,10 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
       ]
     })
 
-    blocks.push({ kind: 'h1', text: '二、作业技术依据与坐标高程改化说明' })
+    blocks.push({ kind: 'h1', text: '二、作业技术依据与坐标高程改正说明' })
     blocks.push({
       kind: 'p',
-      text: `本次施测与内业平差严格执行《高速铁路工程测量规范》（TB 10601-2020）、《城市轨道交通工程测量规范》（GB/T 50308-2017）及《工程测量标准》（GB 50026-2020）。平面坐标采用「${packageState.coordinateSystem}」，高程采用「${packageState.verticalDatum}」。${packageState.projectionReduction?.enabled ? `边长已启用 ${packageState.projectionReduction.ellipsoid} 椭球归算及高斯投影面（H₀=${packageState.projectionReduction.projectionSurfaceHeightM ?? 0}m）两化改正。` : '测段边长在工程独立施工投影面上直接进行严密平差，满足轨道施工投影长度变形 ≤10mm/km 控制要求。'}`
+      text: `本次施测与内业平差严格执行${standardClauseText}。平面坐标采用「${packageState.coordinateSystem}」，高程采用「${packageState.verticalDatum}」。${packageState.projectionReduction?.enabled ? `边长已启用 ${packageState.projectionReduction.ellipsoid} 椭球归算及高斯投影面（H₀=${packageState.projectionReduction.projectionSurfaceHeightM ?? 0}m）两化改正。` : `测段边长在工程独立施工投影面上直接进行严密平差，满足${enableHsrCpiii ? '轨道施工投影长度变形 ≤10mm/km' : '工程投影长度变形 ≤25mm/km'}控制要求。`}`
     })
 
     blocks.push({ kind: 'h1', text: '三、仪器设备配置与测量标志组件常数检核' })
@@ -1331,9 +1381,9 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
       title: '表 3-1 投入仪器设备与棱镜标志组件参数表',
       headers: ['设备/组件类别', '型号及标称精度', '状态与常数设置', '用途说明'],
       rows: [
-        ['全站仪主机', planeInstrument, '年检有效期内 · 双轴补偿开启 / ATR自动照准', '自由设站多测回水平方向、天顶距与斜距观测'],
+        ['全站仪主机', planeInstrument, '年检有效期内 · 双轴补偿开启 / ATR自动照准', '多测回水平方向、天顶距与斜距观测'],
         ['电子水准仪及标尺', heightInstrument, '年检有效期内 · 奇数站aBFFB/偶数站aFBBF', '精密水准路线往返测及高程传递联测'],
-        ['CPIII 棱镜与水准标志组件', '专用强制对中棱镜套筒组件', `棱镜中心与水准杆顶高差常数 ${(prismOffsetM * 1000).toFixed(1)} mm`, '实现平面自由设站棱镜中心与水准测量标志中心严密归心']
+        [enableHsrCpiii ? 'CPIII 棱镜与水准标志组件' : '测量棱镜与水准标志组件', '专用强制对中棱镜套筒组件', `棱镜中心与水准标志高差常数 ${(prismOffsetM * 1000).toFixed(1)} mm`, '实现平面测站棱镜中心与水准测量标志中心严密归心']
       ]
     })
 
@@ -1341,12 +1391,14 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
     blocks.push({
       kind: 'p',
       text: networkPng.isFreeStationCpiii
-        ? `平面外业采用自由设站多测回全圆方向观测法，设站间距约 50～60 m，每站前后各对称照准 3～4 对（6～8 个）CPIII 控制点，对上级 CPII 联测控制点实施同站多测回联测。经全网拓扑检核：共完成自由设站 ${networkPng.stationCount} 站，控制点受 ≥3 条独立观测边交会达标 ${networkPng.qualifiedMin3RayCount}/${networkPng.controlPointCount} 点（平均每点 ${networkPng.meanRayCount.toFixed(1)} 条观测边），形成高冗余度多重菱形边角交会网。`
+        ? `平面外业采用自由设站多测回全圆方向观测法，对控制点及上级已知控制点实施同站多测回联测。经全网拓扑检核：共完成自由设站 ${networkPng.stationCount} 站，控制点受 ≥3 条独立观测边交会达标 ${networkPng.qualifiedMin3RayCount}/${networkPng.controlPointCount} 点（平均每点 ${networkPng.meanRayCount.toFixed(1)} 条观测边），形成高冗余度多重边角交会网。`
         : `平面及高程外业严格按规范测回数与观测顺序施测，全网共包含控制点 ${diagPoints.length} 点、有效观测连接边 ${diagEdges.length} 条。`
     })
     blocks.push({
       kind: 'image',
-      caption: `图 4-1 ${sectionName}控制网自由设站多测回边角交会网形示意图（○为CPIII控制点，●为自由设站，▲为联测起算点，蓝色箭头为单站交会扇面）`,
+      caption: enableHsrCpiii
+        ? `图 4-1 ${sectionName}控制网自由设站多测回边角交会网形示意图（○为CPIII控制点，●为自由设站，▲为联测起算点，蓝色箭头为单站交会扇面）`
+        : `图 4-1 ${sectionName}控制网平面拓扑与观测网形示意图（○为控制点，●为测站，▲为联测已知起算点）`,
       pngBytes: networkPng.pngBytes,
       widthPx: networkPng.width,
       heightPx: networkPng.height,
@@ -1477,7 +1529,7 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
               `内符合 ${planeSol.weakestPoint?.mpMm.toFixed(2) ?? '0.00'}`,
               planeSol.weakestAdjacentPair ? `内符合 ${planeSol.weakestAdjacentPair.mdpMm.toFixed(2)}` : '—',
               planeSol.weakestRelativeEdge ? `内符合 1:${Math.round(planeSol.weakestRelativeEdge.denom)}` : '—',
-              '待补充上级 CPII 已知点后完成约束网复算'
+              enableHsrCpiii ? '待补充上级 CPII 已知点后完成约束网复算' : '待补充外部固定已知起算点后完成约束网复算'
             ]
           ]
     })
@@ -1530,6 +1582,20 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
         ]
       ]
     })
+    if (levelingLoopPng) {
+      blocks.push({
+        kind: 'image',
+        caption: enableHsrCpiii
+          ? `${isAssessment ? '图 4.3-2' : '图 5-2'} ${sectionName} CPIII 矩形环闭合水准路线与水准基点联测示意图`
+          : `${isAssessment ? '图 4.3-2' : '图 5-2'} ${sectionName}高程水准控制网路线与水准基点联测示意图`,
+        pngBytes: levelingLoopPng.pngBytes,
+        widthPx: levelingLoopPng.width,
+        heightPx: levelingLoopPng.height,
+        mdRelPath:
+          options.levelingLoopPngRelPathFromReportDir ??
+          (enableHsrCpiii ? '../04_严密平差报告/CPIII矩形环水准路线示意图.png' : '../04_严密平差报告/高程水准网闭合环示意图.png')
+      })
+    }
   }
 
   // ==================== Re-Measurement OR Assessment Comparison Section ====================
@@ -1666,7 +1732,7 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
         return [
           String(idx + 1),
           pt.id,
-          pt.isFixed ? (planeSol.datumMode === 'fixed' ? '固定已知' : '假定起算') : 'CPIII/待定点',
+          pt.isFixed ? (planeSol.datumMode === 'fixed' ? '固定已知' : '假定起算') : (enableHsrCpiii ? 'CPIII/待定点' : '待定控制点'),
           pt.x.toFixed(4),
           pt.y.toFixed(4),
           pt.mxMm.toFixed(2),
@@ -1913,6 +1979,7 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
     pdfBytes,
     networkPng,
     relativePrecisionPng,
+    levelingLoopPng,
     comparisonSummary,
     comparisonPointCsvRows,
     comparisonAdjacentCsvRows,

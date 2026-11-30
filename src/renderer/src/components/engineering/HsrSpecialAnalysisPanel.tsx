@@ -9,11 +9,14 @@ type HsrStructureType = 'bridge-pier' | 'subgrade' | 'tunnel' | 'transition-zone
 type SettlementPointEvalView = {
   pointId: string
   structureType: HsrStructureType
+  standardId?: 'building-jgj8' | 'pit-gb50497' | 'highway-jtg' | 'hsr-tb10601'
+  standardLabelZh?: string
   epochCount: number
   totalSpanDays: number
   constantLoadDays: number
   latestSettlementMm: number
   recentMonthlyRateMm: number
+  observedSamples?: Array<{ day: number; settlementMm: number; loadRatio: number }>
   selectedModel: {
     modelId: string
     modelLabelZh: string
@@ -32,6 +35,7 @@ type SettlementPointEvalView = {
     correlationR: number
   }>
   postSettlementLimitMm: number
+  correlationLimitR?: number
   correlationPassed: boolean
   postSettlementPassed: boolean
   passed: boolean
@@ -88,6 +92,16 @@ type DsmsResultView = {
 }
 
 type SlabTrackReportView = {
+  trackStandard?: 'hsr-tb10601' | 'metro-gb50308'
+  standardLabelZh?: string
+  limits?: {
+    gaugeMm: number
+    crossLevelMm: number
+    twist3mMm: number
+    chord10mMm: number
+    chord30mMm: number
+    chord300mMm: number
+  }
   sleeperCount: number
   totalLengthM: number
   maxAbsGaugeDevMm: number
@@ -203,6 +217,7 @@ export function HsrSpecialAnalysisPanel({
   const [subTab, setSubTab] = useState<'settlement' | 'tunnel-saa' | 'slab-track'>('settlement')
   const [settlementStandard, setSettlementStandard] = useState<'building-jgj8' | 'pit-gb50497' | 'highway-jtg' | 'hsr-tb10601'>('building-jgj8')
   const [tunnelStandard, setTunnelStandard] = useState<'highway-jtg' | 'metro-gb50308' | 'railway-75'>('highway-jtg')
+  const [trackStandard, setTrackStandard] = useState<'hsr-tb10601' | 'metro-gb50308'>('hsr-tb10601')
   const [busy, setBusy] = useState(false)
   const [structureType, setStructureType] = useState<HsrStructureType>('bridge-pier')
   const [preferredModel, setPreferredModel] = useState<SettlementModelId>('auto-best')
@@ -228,6 +243,7 @@ export function HsrSpecialAnalysisPanel({
           `/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`,
           {
             mode: 'settlement',
+            settlementStandard,
             structureType,
             preferredModel,
             ...(hasDataset && !useDemoFallback && activeDatasetId
@@ -243,7 +259,7 @@ export function HsrSpecialAnalysisPanel({
         setBusy(false)
       }
     },
-    [activeDatasetId, hasDataset, preferredModel, projectId, runtimeReady, structureType]
+    [activeDatasetId, hasDataset, preferredModel, projectId, runtimeReady, settlementStandard, structureType]
   )
 
   const runTunnelSaaEval = useCallback(async () => {
@@ -258,6 +274,7 @@ export function HsrSpecialAnalysisPanel({
         dsmsResult: DsmsResultView | null
       }>(`/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`, {
         mode: 'tunnel-saa',
+        tunnelStandard,
         sectionName: saaSectionName,
         segmentLengthM: 0.5,
         baselineAnglesDeg: demo.baseline,
@@ -278,7 +295,7 @@ export function HsrSpecialAnalysisPanel({
     } finally {
       setBusy(false)
     }
-  }, [projectId, runtimeReady, saaSectionName, saaUltimateMm])
+  }, [projectId, runtimeReady, saaSectionName, saaUltimateMm, tunnelStandard])
 
   const runSlabTrackEval = useCallback(async () => {
     if (!runtimeReady) return
@@ -307,7 +324,7 @@ export function HsrSpecialAnalysisPanel({
       }
       const res = await postHsrSpecialJson<{ mode: string; report: SlabTrackReportView }>(
         `/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`,
-        { mode: 'slab-track', rows }
+        { mode: 'slab-track', trackStandard, rows }
       )
       setSlabReport(res.report)
     } catch (err) {
@@ -315,7 +332,7 @@ export function HsrSpecialAnalysisPanel({
     } finally {
       setBusy(false)
     }
-  }, [projectId, runtimeReady, slabTrackCsvDraft])
+  }, [projectId, runtimeReady, slabTrackCsvDraft, trackStandard])
 
   const activeSettlementPt = settlementReport?.pointEvaluations[selectedSettlementPtIdx] ?? null
 
@@ -512,7 +529,7 @@ export function HsrSpecialAnalysisPanel({
                           : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
                       }`}
                     >
-                      R = {activeSettlementPt.selectedModel.correlationR.toFixed(4)}（≥0.92） · 预测工后沉降{' '}
+                      R = {activeSettlementPt.selectedModel.correlationR.toFixed(4)}（≥{(activeSettlementPt.correlationLimitR ?? 0.92).toFixed(2)}） · 预测工后沉降{' '}
                       {activeSettlementPt.selectedModel.postConstructionResidualMm.toFixed(2)} mm（≤
                       {activeSettlementPt.postSettlementLimitMm} mm）
                     </span>
@@ -572,6 +589,40 @@ export function HsrSpecialAnalysisPanel({
 
                     {/* Fitted trajectory */}
                     <polyline fill="none" points={settlementChartGeom.poly} strokeWidth={2.3} className="stroke-blue-600 dark:stroke-blue-400" />
+
+                    {/* Load-ratio progression indicator (top dashed green line when load varies) */}
+                    {activeSettlementPt.observedSamples && activeSettlementPt.observedSamples.some((s) => s.loadRatio < 0.99) ? (
+                      <polyline
+                        fill="none"
+                        strokeDasharray="2 2"
+                        strokeWidth={1.3}
+                        className="stroke-emerald-600/80 dark:stroke-emerald-400/80"
+                        points={activeSettlementPt.observedSamples
+                          .map(
+                            (s) =>
+                              `${settlementChartGeom.xOf(s.day).toFixed(1)},${(
+                                settlementChartGeom.padT +
+                                (1 - Math.max(0, Math.min(1, s.loadRatio))) * 24
+                              ).toFixed(1)}`
+                          )
+                          .join(' ')}
+                      />
+                    ) : null}
+
+                    {/* Observed epoch scatter points */}
+                    {(activeSettlementPt.observedSamples ?? []).map((sample, idx) => (
+                      <circle
+                        key={`obs-${idx}`}
+                        cx={settlementChartGeom.xOf(sample.day)}
+                        cy={settlementChartGeom.yOf(sample.settlementMm)}
+                        r={3.2}
+                        data-testid="settlement-observed-dot"
+                        className="fill-white stroke-blue-700 dark:fill-slate-950 dark:stroke-blue-300"
+                        strokeWidth={1.8}
+                      >
+                        <title>{`第 ${sample.day.toFixed(0)} 天 · 实测 -${sample.settlementMm.toFixed(2)} mm · 荷载比 ${(sample.loadRatio * 100).toFixed(0)}%`}</title>
+                      </circle>
+                    ))}
                   </svg>
                   <p className="mt-1.5 text-[11.5px] text-ds-muted">{activeSettlementPt.verdictZh}</p>
                 </div>
@@ -583,15 +634,20 @@ export function HsrSpecialAnalysisPanel({
                   <table className="min-w-full text-left text-[12px]">
                     <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
                       <tr>
-                        <th className="px-3.5 py-2">预测回归模型</th>
-                        <th className="px-3.5 py-2">相关系数 R (规范 ≥0.92)</th>
-                        <th className="px-3.5 py-2">最终预测总沉降 S∞ (mm)</th>
-                        <th className="px-3.5 py-2">预测工后剩余沉降 ΔS (mm)</th>
-                        <th className="px-3.5 py-2">铺轨限差判定</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">预测回归模型</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">相关系数 R (规范 ≥{(activeSettlementPt.correlationLimitR ?? 0.92).toFixed(2)})</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">最终预测总沉降 S∞ (mm)</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">预测工后剩余沉降 ΔS (mm)</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">
+                          {settlementStandard === 'hsr-tb10601' ? '铺轨限差判定' : '稳定性限差判定'}
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-ds-border-muted/60">
-                      {activeSettlementPt.allModels.map((m) => (
+                      {activeSettlementPt.allModels.map((m) => {
+                        const rMin = activeSettlementPt.correlationLimitR ?? 0.92
+                        const modelPassed = m.correlationR >= rMin && m.postConstructionResidualMm <= activeSettlementPt.postSettlementLimitMm
+                        return (
                         <tr
                           key={m.modelId}
                           className={m.modelId === activeSettlementPt.selectedModel.modelId ? 'bg-blue-50/50 dark:bg-blue-500/10' : ''}
@@ -610,18 +666,18 @@ export function HsrSpecialAnalysisPanel({
                           <td className="px-3.5 py-2">
                             <span
                               className={`inline-flex whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-semibold ${
-                                m.correlationR >= 0.92 && m.postConstructionResidualMm <= activeSettlementPt.postSettlementLimitMm
+                                modelPassed
                                   ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
                                   : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
                               }`}
                             >
-                              {m.correlationR >= 0.92 && m.postConstructionResidualMm <= activeSettlementPt.postSettlementLimitMm
+                              {modelPassed
                                 ? (settlementStandard === 'hsr-tb10601' ? '满足铺轨条件' : '满足稳定条件')
                                 : '待继续观测'}
                             </span>
                           </td>
                         </tr>
-                      ))}
+                      )})}
                     </tbody>
                   </table>
                 </div>
@@ -674,7 +730,13 @@ export function HsrSpecialAnalysisPanel({
                 type="button"
                 onClick={() =>
                   sendToAi(
-                    `请根据工管办函〔2014〕75号《软弱围岩及不良地质铁路隧道规定》，审查以下隧道信息化量测成果：\n1. SAA全断面重构：${saaResult.summaryZh}\n2. DSMS激光收敛：${dsmsResult?.adviceZh ?? '—'}\n给出围岩稳定性研判与支护施工建议。`
+                    `请根据选定行业规范（${
+                      tunnelStandard === 'highway-jtg'
+                        ? '公路/市政山岭隧道 JTG/T 3660 / GB 50026'
+                        : tunnelStandard === 'metro-gb50308'
+                          ? '城市轨道交通工程测量规范 GB/T 50308'
+                          : '工管办函〔2014〕75号《软弱围岩及不良地质铁路隧道规定》'
+                    }），审查以下隧道信息化量测成果：\n1. SAA全断面重构：${saaResult.summaryZh}\n2. DSMS激光收敛：${dsmsResult?.adviceZh ?? '—'}\n给出围岩稳定性研判与支护施工建议。`
                   )
                 }
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
@@ -753,7 +815,16 @@ export function HsrSpecialAnalysisPanel({
                   <div className="rounded-xl border border-ds-border-muted bg-ds-card p-3.5 text-[12px]">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-ds-ink">DSMS 自动化激光空间弦长收敛预警</span>
-                      <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                      <span
+                        data-testid="dsms-tier-badge"
+                        className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+                          dsmsResult.managementTier === 'I-停工加固'
+                            ? 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
+                            : dsmsResult.managementTier === 'II-加强支护'
+                              ? 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
+                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                        }`}
+                      >
                         {dsmsResult.managementTier}
                       </span>
                     </div>
@@ -766,13 +837,24 @@ export function HsrSpecialAnalysisPanel({
         </div>
       ) : null}
 
-      {/* ==================== TAB 3: BALLASTLESS SLAB TRACK SMOOTHNESS QC ==================== */}
+      {/* ==================== TAB 3: TRACK & ALIGNMENT SMOOTHNESS QC ==================== */}
       {subTab === 'slab-track' ? (
         <div className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12px] font-semibold text-ds-ink">
-              无砟轨道长轨/轨排精调静态几何状态与 10m / 30m / 300m 弦测矢度独立核算（TB 10601）
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[12px] font-semibold text-ds-ink">
+                轨道精调静态几何状态与 10m / 30m / 300m 弦测矢度独立核算
+              </span>
+              <select
+                aria-label="选择轨道精调行业规范"
+                value={trackStandard}
+                onChange={(e) => setTrackStandard(e.target.value as 'hsr-tb10601' | 'metro-gb50308')}
+                className="h-8 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] text-ds-ink outline-none focus:border-accent"
+              >
+                <option value="hsr-tb10601">高速铁路无砟轨道（TB 10601：轨距±1.0mm / 10m弦≤1.5mm）</option>
+                <option value="metro-gb50308">城市轨道交通整体道床（GB/T 50308：轨距±2.0mm / 10m弦≤2.0mm）</option>
+              </select>
+            </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -791,33 +873,33 @@ export function HsrSpecialAnalysisPanel({
             value={slabTrackCsvDraft}
             onChange={(e) => setSlabTrackCsvDraft(e.target.value)}
             placeholder="可选粘贴轨检小车精调实测 CSV（每行：里程m, 轨距偏差mm, 水平偏差mm, 高低偏差mm, 轨向偏差mm）；留空则展示 360m 标准示范段…"
-            className="w-full rounded-lg border border-ds-border-muted bg-slate-50/70 p-2 font-mono text-[11px] dark:bg-white/[0.03]"
+            className="w-full rounded-lg border border-ds-border-muted bg-slate-50/70 p-2 font-mono text-[11px] outline-none focus:border-accent dark:bg-white/[0.03]"
           />
 
           {slabReport ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
               <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">轨距偏差 (≤1.0mm)</div>
+                <div className="text-[10.5px] text-ds-muted">轨距偏差 (≤{(slabReport.limits?.gaugeMm ?? 1.0).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">±{slabReport.maxAbsGaugeDevMm.toFixed(2)}</div>
               </div>
               <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">水平/超高 (≤1.0mm)</div>
+                <div className="text-[10.5px] text-ds-muted">水平/超高 (≤{(slabReport.limits?.crossLevelMm ?? 1.0).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">±{slabReport.maxAbsCrossLevelDevMm.toFixed(2)}</div>
               </div>
               <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">3m扭曲 (≤1.5mm)</div>
+                <div className="text-[10.5px] text-ds-muted">3m扭曲 (≤{(slabReport.limits?.twist3mMm ?? 1.5).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxAbsTwist3mMm.toFixed(2)}</div>
               </div>
               <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">10m短弦矢度 (≤1.5mm)</div>
+                <div className="text-[10.5px] text-ds-muted">10m短弦矢度 (≤{(slabReport.limits?.chord10mMm ?? 1.5).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxChord10mProfileMm.toFixed(2)}</div>
               </div>
               <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">30m中弦矢度 (≤2.0mm)</div>
+                <div className="text-[10.5px] text-ds-muted">30m中弦矢度 (≤{(slabReport.limits?.chord30mMm ?? 2.0).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxChord30mProfileMm.toFixed(2)}</div>
               </div>
               <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">300m长弦矢度 (≤10mm)</div>
+                <div className="text-[10.5px] text-ds-muted">300m长弦矢度 (≤{(slabReport.limits?.chord300mMm ?? 10.0).toFixed(0)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-emerald-700 dark:text-emerald-300">
                   {slabReport.maxChord300mProfileMm.toFixed(2)}
                 </div>
@@ -826,11 +908,19 @@ export function HsrSpecialAnalysisPanel({
           ) : null}
 
           {slabReport ? (
-            <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2 text-[12px] text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
+            <div
+              className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-[12px] ${
+                slabReport.passed
+                  ? 'border-emerald-200 bg-emerald-50/80 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'
+                  : 'border-amber-200 bg-amber-50/80 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
+              }`}
+            >
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <CheckCircle2 className="h-4 w-4" />
                 核算全长 {slabReport.totalLengthM.toFixed(1)} m（{slabReport.sleeperCount} 处精调断面），超限断面{' '}
-                {slabReport.exceededCount} 处，{slabReport.passed ? '满足高铁无砟轨道静态精调验收标准。' : '存在超限断面需模拟复调。'}
+                {slabReport.exceededCount} 处，{slabReport.passed
+                  ? `满足${slabReport.standardLabelZh ?? (trackStandard === 'metro-gb50308' ? '城市轨道交通精调验收标准 (GB/T 50308)' : '高铁无砟轨道静态精调验收标准 (TB 10601)')}。`
+                  : '存在超限断面需模拟复调。'}
               </span>
             </div>
           ) : null}

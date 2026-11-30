@@ -355,4 +355,15 @@ describe('turn completion guard', () => {
       hallucinatedToolRecord: true
     })).toContain('Invoke the required tool function directly')
   })
+
+  it('ignores Survey left-pane workspace view envelope metadata when detecting file deliverable intent', () => {
+    const qaPrompt =
+      '帮我看一下现在这个表里为什么有个测站超限？\n\n[Current Left-Pane Workspace View: project="y7", taskType="control-network", stage="第 5 步：生成标准报告与五级归档", domain="plane", activePreviewFile="y7/04_严密平差报告/控制网严密平差报告.docx"]'
+    expect(promptRequiresFileDeliverable(qaPrompt)).toBe(false)
+    expect(requiredFileExtensionsForPrompt(qaPrompt)).toBeUndefined()
+
+    const actualReportRequest =
+      '请把这份技术总结报告生成 Word 文件保存下来。\n\n[Current Left-Pane Workspace View: project="y7", taskType="control-network", stage="第 5 步：标准报告"]'
+    expect(promptRequiresFileDeliverable(actualReportRequest)).toBe(true)
+  })
 })

@@ -1682,6 +1682,11 @@ export class EngineeringService {
     if (mode === 'tunnel-saa') {
       const sectionName = typeof body.sectionName === 'string' && body.sectionName.trim() ? body.sectionName.trim() : 'DK125+420 软弱围岩段'
       const segmentLengthM = typeof body.segmentLengthM === 'number' && body.segmentLengthM > 0 ? body.segmentLengthM : 0.5
+      const tunnelStandard = (
+        ['highway-jtg', 'metro-gb50308', 'railway-75'].includes(String(body.tunnelStandard))
+          ? body.tunnelStandard
+          : 'railway-75'
+      ) as 'highway-jtg' | 'metro-gb50308' | 'railway-75'
       const baselineAnglesDeg = Array.isArray(body.baselineAnglesDeg)
         ? body.baselineAnglesDeg.map(Number).filter(Number.isFinite)
         : []
@@ -1695,7 +1700,8 @@ export class EngineeringService {
         segmentLengthM,
         baselineAnglesDeg,
         currentEpoch: { epochLabel, segmentAnglesDeg: currentAnglesDeg },
-        ultimateAllowanceMm
+        ultimateAllowanceMm,
+        tunnelStandard
       })
       const dsmsSamples = Array.isArray(body.dsmsSamples)
         ? (body.dsmsSamples as Array<Record<string, unknown>>)
@@ -1707,6 +1713,7 @@ export class EngineeringService {
           ? evaluateTunnelDsmsConvergence({
               chordName: `${sectionName} 水平收敛测线`,
               ultimateAllowanceMm,
+              tunnelStandard,
               samples: dsmsSamples
             })
           : null
@@ -1715,6 +1722,11 @@ export class EngineeringService {
 
     if (mode === 'slab-track') {
       const rawRows = Array.isArray(body.rows) ? (body.rows as Array<Record<string, unknown>>) : []
+      const trackStandard = (
+        ['hsr-tb10601', 'metro-gb50308'].includes(String(body.trackStandard))
+          ? body.trackStandard
+          : 'hsr-tb10601'
+      ) as 'hsr-tb10601' | 'metro-gb50308'
       const rows: SlabTrackMeasurementRow[] = rawRows
         .map((r) => ({
           mileageM: Number(r.mileageM),
@@ -1724,15 +1736,20 @@ export class EngineeringService {
           alignmentDevMm: Number(r.alignmentDevMm ?? 0)
         }))
         .filter((r) => Number.isFinite(r.mileageM))
-      return { mode: 'slab-track', report: evaluateSlabTrackFineAdjustment(rows) }
+      return { mode: 'slab-track', report: evaluateSlabTrackFineAdjustment(rows, { trackStandard }) }
     }
 
-    // Default mode: 'settlement' (Offline Subgrade/Bridge Settlement Curve Fitting & Track-Laying Readiness)
+    // Default mode: 'settlement' (Subgrade/Bridge/Building Settlement Curve Fitting & Stability Assessment)
     const structureType = (
       ['bridge-pier', 'subgrade', 'tunnel', 'transition-zone'].includes(String(body.structureType))
         ? body.structureType
         : 'bridge-pier'
     ) as HsrStructureType
+    const settlementStandard = (
+      ['building-jgj8', 'pit-gb50497', 'highway-jtg', 'hsr-tb10601'].includes(String(body.settlementStandard))
+        ? body.settlementStandard
+        : 'hsr-tb10601'
+    ) as 'building-jgj8' | 'pit-gb50497' | 'highway-jtg' | 'hsr-tb10601'
     const preferredModel = (
       ['auto-best', 'load-time-exponential', 'hyperbolic', 'exponential', 'hoshino'].includes(String(body.preferredModel))
         ? body.preferredModel
@@ -1790,6 +1807,7 @@ export class EngineeringService {
 
     const report = evaluateSubgradeSettlementPrediction({
       structureType,
+      settlementStandard,
       preferredModel,
       ...(typeof body.postSettlementLimitMm === 'number' ? { postSettlementLimitMm: body.postSettlementLimitMm } : {}),
       ...(typeof body.differentialLimitMm === 'number' ? { differentialLimitMm: body.differentialLimitMm } : {}),

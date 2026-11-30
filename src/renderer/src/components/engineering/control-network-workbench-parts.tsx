@@ -798,13 +798,15 @@ export function PlaneNetworkDiagram({
   edges,
   candidateIds,
   ellipsesById,
-  showEllipses = false
+  showEllipses = false,
+  isHsrCpiii = true
 }: {
   points: ReadonlyArray<{ id: string; role: 'known' | 'station' | 'unknown'; x: number; y: number }>
   edges: ReadonlyArray<{ from: string; to: string }>
   candidateIds: ReadonlySet<string>
   ellipsesById?: ReadonlyMap<string, { majorMm: number; minorMm: number; azimuthDeg: number }>
   showEllipses?: boolean
+  isHsrCpiii?: boolean
 }): ReactElement {
   const [viewModeChoice, setViewModeChoice] = useState<'auto' | 'cpiii-schematic' | 'unfolded' | 'true-plan'>('auto')
   const [showSingleStationFan, setShowSingleStationFan] = useState(true)
@@ -1592,9 +1594,10 @@ export function PlaneNetworkDiagram({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3.5">
             <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-slate-900 bg-white dark:border-slate-100 dark:bg-slate-950" /> CPIII 控制点 ○（≥3边交会）
+              <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-slate-900 bg-white dark:border-slate-100 dark:bg-slate-950" />{' '}
+              {isHsrCpiii ? 'CPIII 控制点 ○（≥3边交会）' : '待定控制点 ○'}
             </span>
-            {cpiiiAudit.transitionUnder3RayCount > 0 ? (
+            {isHsrCpiii && cpiiiAudit.transitionUnder3RayCount > 0 ? (
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-amber-600 bg-amber-50" /> 端头过渡点 ○（&lt;3边）
               </span>
@@ -1622,7 +1625,9 @@ export function PlaneNetworkDiagram({
           </div>
         </div>
         <div className="text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
-          网形规范说明：参照铁路设计院 CPIII 处理软件（TB 10601）标准样式绘制，仅绘制真实全站仪多测回方向+距离交会观测边（●──○），不虚构轨排连线；区间内部每个 CPIII 空心圆点 ○ 均由连续 3～4 个自由设站实测交会形成多重菱形边角网。
+          {isHsrCpiii
+            ? '网形规范说明：参照铁路设计院 CPIII 处理软件（TB 10601）标准样式绘制，仅绘制真实全站仪多测回方向+距离交会观测边（●──○），不虚构轨排连线；区间内部每个 CPIII 空心圆点 ○ 均由连续 3～4 个自由设站实测交会形成多重菱形边角网。'
+            : '网形说明：按当前工程实际外业方向与边长观测拓扑绘制（GB 50026），空心圆 ○ 表示待定控制点、实心圆 ● 表示自由测站、三角 ▲ 表示起算/联测控制点，可点击或悬停任一点位高亮关联观测边。'}
           {effectiveMode === 'cpiii-schematic' && geometry.curveSagittaM >= 1.5
             ? ` 真实线路含约 ${geometry.curveSagittaM.toFixed(1)} m 平曲线，可切换「1:1 真实坐标曲线图」检视实际平面线形。`
             : ''}
@@ -1835,7 +1840,8 @@ export function LevelingNetworkDiagram({
 export function RelativePrecisionProfileChart({
   relativeEdges,
   stationIds,
-  limitMm = 1.0
+  limitMm = 1.0,
+  isHsrCpiii = true
 }: {
   relativeEdges: ReadonlyArray<{
     from: string
@@ -1847,6 +1853,7 @@ export function RelativePrecisionProfileChart({
   }>
   stationIds: ReadonlySet<string>
   limitMm?: number
+  isHsrCpiii?: boolean
 }): ReactElement | null {
   const samples = useMemo(
     () =>
@@ -1889,7 +1896,7 @@ export function RelativePrecisionProfileChart({
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded bg-blue-600/10 px-2 py-0.5 text-[10.5px] font-bold text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
-            铁三院 TSDI_HRSADJ 标准图式
+            {isHsrCpiii ? '铁三院 TSDI_HRSADJ 标准图式' : '工程控制网相对精度分布图式'}
           </span>
           <span className="font-semibold text-ds-ink">相邻控制点相对点位精度 M_ΔP 沿线分布曲线图</span>
         </div>
@@ -1927,7 +1934,7 @@ export function RelativePrecisionProfileChart({
           className="stroke-rose-600"
         />
         <text x={padL + plotW - 4} y={limitY - 5} textAnchor="end" className="fill-rose-600 text-[9.5px] font-bold">
-          TB 10601 相邻相对中误差限差 {limitMm.toFixed(2)} mm
+          {isHsrCpiii ? `TB 10601 相邻相对中误差限差 ${limitMm.toFixed(2)} mm` : `规范相邻点相对精度限差 ${limitMm.toFixed(2)} mm`}
         </text>
 
         <polyline fill="none" points={mdxPoints} strokeWidth={1.3} className="stroke-emerald-600/85" />
@@ -1962,6 +1969,7 @@ export function StandardReportCenterCard({
   pkg,
   busy,
   runtimeReady,
+  isHsrCpiii = true,
   onGenerateStandardReport,
   onPreviewArchiveFile,
   onAskAiReview
@@ -1970,6 +1978,7 @@ export function StandardReportCenterCard({
   pkg: ControlPackageView
   busy: boolean
   runtimeReady: boolean
+  isHsrCpiii?: boolean
   onGenerateStandardReport: (payload: {
     reportProfile: SurveyReportProfileView
     referenceComparisonText?: string
@@ -2016,8 +2025,12 @@ export function StandardReportCenterCard({
   const activeTitle =
     reportRole === 'assessment-unit'
       ? surveyStage === 're-measurement'
-        ? '《轨道控制网复测第三方独立评估报告》'
-        : '《轨道控制网初测第三方独立评估报告》'
+        ? isHsrCpiii
+          ? '《轨道控制网复测第三方独立评估报告》'
+          : '《工程控制网复测第三方独立评估报告》'
+        : isHsrCpiii
+          ? '《轨道控制网初测第三方独立评估报告》'
+          : '《工程控制网初测第三方独立评估报告》'
       : surveyStage === 're-measurement'
         ? '《控制网复测严密平差与稳定性分析技术总结报告》'
         : '《控制网建网测量严密平差技术总结报告》'
@@ -2067,7 +2080,16 @@ export function StandardReportCenterCard({
   const reportPdfFile = pkg.archiveFiles.find(
     (f) => f.category === '04_严密平差报告' && f.fileName.endsWith('.pdf') && f.fileName !== '控制网严密平差报告.pdf'
   ) ?? pkg.archiveFiles.find((f) => f.fileName === '控制网严密平差报告.pdf')
-  const netPngFile = pkg.archiveFiles.find((f) => f.fileName.endsWith('_标准CPIII边角交会网形图.png'))
+  const netPngFile = pkg.archiveFiles.find(
+    (f) =>
+      f.fileName.endsWith('_标准CPIII边角交会网形图.png') ||
+      f.fileName.endsWith('_控制网平差网形与误差椭圆图.png')
+  )
+  const levelingLoopPngFile = pkg.archiveFiles.find(
+    (f) =>
+      f.fileName === 'CPIII矩形环水准路线示意图.png' ||
+      f.fileName === '高程水准网闭合环示意图.png'
+  )
 
   return (
     <div
@@ -2078,7 +2100,7 @@ export function StandardReportCenterCard({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
-              铁路/城轨规范报告引擎
+              {isHsrCpiii ? '铁路/城轨规范报告引擎' : '工程测量规范报告引擎'}
             </span>
             <h4 className="text-[14px] font-semibold text-ds-ink">
               标准控制网平差技术总结与第三方独立评估报告中心
@@ -2089,7 +2111,10 @@ export function StandardReportCenterCard({
           </div>
           <p className="mt-1 text-[11.5px] text-ds-muted">
             当前激活模板：<strong className="font-semibold text-ds-ink">{activeTitle}</strong>
-            {' · '}自动嵌入标准 CPIII 多测回边角交会网形图、自由网与约束网精度统计表及留空人工签认页（Word / PDF / Markdown 同步落盘）
+            {' · '}
+            {isHsrCpiii
+              ? '自动嵌入标准 CPIII 多测回边角交会网形图、矩形环水准示意图、自由网与约束网精度统计表及留空人工签认页（Word / PDF / Markdown 同步落盘）'
+              : '自动嵌入工程控制网网形与误差椭圆图、高程闭合环示意图、自由网与约束网精度统计表及留空人工签认页（Word / PDF / Markdown 同步落盘）'}
           </p>
         </div>
 
@@ -2289,7 +2314,7 @@ export function StandardReportCenterCard({
               <button
                 type="button"
                 onClick={() => refFileInputRef.current?.click()}
-                className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-200 dark:hover:bg-blue-500/25"
               >
                 导入 .cor / .our / .csv 成果文件
               </button>
@@ -2343,7 +2368,9 @@ export function StandardReportCenterCard({
                 <div className="flex items-center gap-2">
                   <span
                     className={`rounded px-2 py-0.5 text-[11px] font-bold ${
-                      cmp.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+                      cmp.passed
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                        : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
                     }`}
                   >
                     {cmp.passed ? '全部满足规范限差' : `点超限 ${cmp.exceededPointCount} · 相邻超限 ${cmp.exceededAdjacentCount}`}
@@ -2383,14 +2410,14 @@ export function StandardReportCenterCard({
                   <table className="min-w-full text-left text-[11px]">
                     <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-100/95 text-[10.5px] text-ds-muted dark:bg-slate-900">
                       <tr>
-                        <th className="px-2.5 py-1.5">点号</th>
-                        <th className="px-2.5 py-1.5">基准 X(m)</th>
-                        <th className="px-2.5 py-1.5">本期 X(m)</th>
-                        <th className="px-2.5 py-1.5">ΔX(mm)</th>
-                        <th className="px-2.5 py-1.5">ΔY(mm)</th>
-                        <th className="px-2.5 py-1.5">ΔP(mm)</th>
-                        <th className="px-2.5 py-1.5">ΔH(mm)</th>
-                        <th className="px-2.5 py-1.5">评定</th>
+                        <th className="whitespace-nowrap px-2.5 py-1.5">点号</th>
+                        <th className="whitespace-nowrap px-2.5 py-1.5">基准 X(m)</th>
+                        <th className="whitespace-nowrap px-2.5 py-1.5">本期 X(m)</th>
+                        <th className="whitespace-nowrap px-2.5 py-1.5">ΔX(mm)</th>
+                        <th className="whitespace-nowrap px-2.5 py-1.5">ΔY(mm)</th>
+                        <th className="whitespace-nowrap px-2.5 py-1.5">ΔP(mm)</th>
+                        <th className="whitespace-nowrap px-2.5 py-1.5">ΔH(mm)</th>
+                        <th className="whitespace-nowrap px-2.5 py-1.5">评定</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-ds-border-muted/50 font-mono">
@@ -2456,7 +2483,16 @@ export function StandardReportCenterCard({
               onClick={() => onPreviewArchiveFile(netPngFile.relativePath)}
               className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
-              预览标准 CPIII 网形图 (.png)
+              {isHsrCpiii ? '预览标准 CPIII 网形图 (.png)' : '预览控制网网形图 (.png)'}
+            </button>
+          ) : null}
+          {levelingLoopPngFile ? (
+            <button
+              type="button"
+              onClick={() => onPreviewArchiveFile(levelingLoopPngFile.relativePath)}
+              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+            >
+              {isHsrCpiii ? '预览矩形环水准图 (.png)' : '预览高程闭合环图 (.png)'}
             </button>
           ) : null}
           {pkg.archiveFiles.find((f) => f.fileName === '相邻点相对点位精度分布图.png') ? (

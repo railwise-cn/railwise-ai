@@ -151,10 +151,33 @@ export type SurveyControlPackageState = {
   cpiiiLevelingSpecialCheck?: CpiiiLevelingSpecialCheckSummary | null
   stationMeteorologyInputs?: StationMeteorologyInput[]
   stationMeteorologyAudit?: StationMeteorologyAuditRow[]
+  bridgeTrigTransferInputs?: Array<{
+    fromId: string
+    toId: string
+    rounds: Array<{
+      roundNo: number
+      backsightSlopeDistM: number
+      backsightZenithDeg: number
+      backsightPrismHeightM: number
+      foresightSlopeDistM: number
+      foresightZenithDeg: number
+      foresightPrismHeightM: number
+    }>
+    reverseDeltaHeightM?: number
+    refractionK?: number
+  }>
   bridgeTrigResults?: BridgeTrigTransferResult[]
   previousSectionOverlapPoints?: SurveyReferencePoint[]
   sectionOverlapSummary?: SectionOverlapTieSummary | null
   projectionDeformationCheck?: ProjectionDeformationCheckResult | null
+  dualProjectionZoneInput?: {
+    enabled: boolean
+    zone1Label: string
+    zone2Label: string
+    zone2KnownPointsText?: string
+    zone2KnownPoints?: SurveyKnownPointInputV1[]
+    zone2ProjectionSurfaceHeightM?: number
+  } | null
   dualProjectionZoneSummary?: Omit<DualProjectionZoneResult, 'zone1Solution' | 'zone2Solution'> | null
   homogeneousUpdateSummary?: Omit<HomogeneousUpdatePlanResult, 'updatedPlaneSolution' | 'updatedHeightSolution'> | null
   // --- Workspace Archive ---
@@ -792,6 +815,10 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
       (adjustment.run.status === 'completed' || adjustment.run.status === 'needs_attention')
   )
 
+  const levelingLoopPngFileName = enableHsrCpiii
+    ? 'CPIII矩形环水准路线示意图.png'
+    : '高程水准网闭合环示意图.png'
+
   const standardReport =
     hasSolvedPlane || hasSolvedHeight || hasLegacySolved
       ? await generateStandardSurveyReportBundle({
@@ -800,7 +827,9 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
           legacyNetwork: network,
           legacyRun: adjustment?.run,
           legacyResult: adjustment?.result,
-          networkPngRelPathFromReportDir: `../02_已知点与网形配置/${netPngFileName}`
+          networkPngRelPathFromReportDir: `../02_已知点与网形配置/${netPngFileName}`,
+          levelingLoopPngRelPathFromReportDir: `../04_严密平差报告/${levelingLoopPngFileName}`,
+          enableHsrCpiii
         })
       : null
 
@@ -1081,6 +1110,13 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
           '04_严密平差报告',
           '相邻点相对点位精度分布图.png',
           standardReport.relativePrecisionPng.pngBytes
+        )
+      }
+      if (standardReport.levelingLoopPng) {
+        writeEntry(
+          '04_严密平差报告',
+          levelingLoopPngFileName,
+          standardReport.levelingLoopPng.pngBytes
         )
       }
       if (enableHsrCpiii) {

@@ -81,8 +81,10 @@ import { EngineeringManifestVerification } from './EngineeringManifestVerificati
 import { validEngineeringReportPeriod } from './engineering-report-period'
 import { surveySourceFormatLabel } from './survey-source-format-labels'
 import {
+  ENGINEERING_SCENARIOS,
   ENGINEERING_SURVEY_TIERS,
   resolveClientEngineeringScenario,
+  type EngineeringScenarioId,
   type EngineeringSurveyTierId
 } from './engineering-scenario-catalog'
 import {
@@ -438,6 +440,7 @@ export function EngineeringWorkspaceView({
   const { t, i18n } = useTranslation('common')
   const locale = i18n.language.startsWith('zh') ? 'zh-CN' : 'en-US'
   const ensureEngineeringThread = useChatStore((state) => state.ensureEngineeringThread)
+  const chatThreads = useChatStore((state) => state.threads) ?? []
   const [projects, setProjects] = useState<Project[]>([])
   const [selectedProjectId, setSelectedProjectId] = useState(() => activeEngineeringProjectId())
   const [loadedOverview, setOverview] = useState<Overview | null>(null)
@@ -1069,6 +1072,13 @@ export function EngineeringWorkspaceView({
     let activeProject = overview.project
     try {
       const folderLooksLikeControlPackage = shouldImportAsControlNetworkPackage(files, importOptions?.isFolderImport)
+      const activeProjectHasAiHistory = chatThreads.some(
+        (th) =>
+          th.domain === 'engineering' &&
+          th.projectId === activeProject.id &&
+          th.archived !== true &&
+          (th.messageCount ?? 0) > 0
+      )
       const shouldSpawnDedicatedProjectForFolder =
         Boolean(importOptions?.isFolderImport) &&
         !importOptions?.targetCurrentProject &&
@@ -1076,7 +1086,8 @@ export function EngineeringWorkspaceView({
         (overview.datasets.length > 0 ||
           surveyNetworks.length > 0 ||
           Boolean(controlPackageInfo?.package) ||
-          activeProject.taskType === 'deformation')
+          activeProject.taskType === 'deformation' ||
+          activeProjectHasAiHistory)
       if (shouldSpawnDedicatedProjectForFolder) {
         const inferredFolderName =
           inferEngineeringProjectNameFromFiles(files, importOptions?.folderName) ||
@@ -1159,10 +1170,24 @@ export function EngineeringWorkspaceView({
               }))
             )
             if (operationScope !== requestScope.current) return
+            const activeImportScenario = resolveClientEngineeringScenario({
+              name: activeProject.name,
+              taskType: activeProject.taskType,
+              monitoringType: activeProject.monitoringType,
+              taskContext: activeProject.taskContext,
+              hasControlPackage: true
+            })
+            const hasExplicitScenario = Boolean(activeProject.taskContext?.scenarioId)
             await runtimeRequest(`/v1/engineering/survey/projects/${encodeURIComponent(activeProject.id)}/package/import`, 'POST', {
               expectedRevision: 0,
               idempotencyKey: `pkg-import-${activeProject.id}-${Date.now()}`,
               folderName: activeProject.name,
+              ...(hasExplicitScenario && activeImportScenario.defaultPlaneGrade
+                ? { planeGradePreset: activeImportScenario.defaultPlaneGrade }
+                : {}),
+              ...(hasExplicitScenario && activeImportScenario.defaultHeightGrade
+                ? { heightGradePreset: activeImportScenario.defaultHeightGrade }
+                : {}),
               files: encodedFiles
             })
             if (operationScope !== requestScope.current) return
@@ -1402,6 +1427,9 @@ export function EngineeringWorkspaceView({
     return (
       projectDraft.name !== clean.name ||
       projectDraft.taskType !== clean.taskType ||
+      projectDraft.taskContext?.scenarioId !== clean.taskContext?.scenarioId ||
+      projectDraft.taskContext?.surveyTier !== clean.taskContext?.surveyTier ||
+      projectDraft.taskContext?.standard !== clean.taskContext?.standard ||
       projectDraft.monitoringType !== clean.monitoringType ||
       projectDraft.unit !== clean.unit ||
       projectDraft.signConvention !== clean.signConvention ||
@@ -2200,6 +2228,57 @@ export function EngineeringWorkspaceView({
                         />
                       </label>
                       <label className="block text-[11.5px] font-medium text-ds-muted">
+                        {locale.startsWith('zh') ? '测量场景分类与适用规范' : 'Survey Scenario & Standard'}
+                        <select
+                          aria-label={locale.startsWith('zh') ? '测量场景分类与适用规范' : 'Survey Scenario & Standard'}
+                          data-testid="engineering-project-scenario-select"
+                          value={
+                            projectDraft.taskContext?.scenarioId ??
+                            resolveClientEngineeringScenario({
+                              name: projectDraft.name,
+                              taskType: projectDraft.taskType,
+                              monitoringType: projectDraft.monitoringType,
+                              taskContext: projectDraft.taskContext,
+                              hasControlPackage: Boolean(controlPackageInfo?.package),
+                              planeGradePreset: controlPackageInfo?.package?.planeGradePreset,
+                              heightGradePreset: controlPackageInfo?.package?.heightGradePreset
+                            }).id
+                          }
+                          onChange={(event) => {
+                            const nextId = event.target.value as EngineeringScenarioId
+                            const nextScenario = ENGINEERING_SCENARIOS.find((s) => s.id === nextId)
+                            if (!nextScenario) return
+                            setProjectDraft((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    taskType: nextScenario.taskType,
+                                    monitoringType: nextScenario.monitoringType,
+                                    unit: nextScenario.unit,
+                                    taskContext: {
+                                      ...current.taskContext,
+                                      surveyTier: nextScenario.tier,
+                                      scenarioId: nextScenario.id,
+                                      standard: nextScenario.standardCode
+                                    }
+                                  }
+                                : current
+                            )
+                          }}
+                          className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/10"
+                        >
+                          {ENGINEERING_SURVEY_TIERS.map((tier) => (
+                            <optgroup key={tier.id} label={locale.startsWith('zh') ? tier.titleZh : tier.titleEn}>
+                              {ENGINEERING_SCENARIOS.filter((s) => s.tier === tier.id).map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {locale.startsWith('zh') ? `${s.nameZh}（${s.standardCode}）` : `${s.nameEn} (${s.standardCode})`}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-[11.5px] font-medium text-ds-muted">
                         {t('engineeringTaskType')}
                         <select
                           value={projectDraft.taskType ?? ''}
@@ -2748,8 +2827,18 @@ export function EngineeringWorkspaceView({
                     className="rounded-lg border border-blue-200 bg-blue-50/85 px-3 py-1 text-[11.5px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200"
                   >
                     {locale.startsWith('zh')
-                      ? '切换至线下沉降铺轨评估 · 隧道 SAA · 轨道精调专题台 →'
-                      : 'Switch to HSR Settlement / Tunnel SAA / Slab Track QC →'}
+                      ? resolveClientEngineeringScenario({
+                          name: overview.project.name,
+                          taskType: overview.project.taskType,
+                          monitoringType: overview.project.monitoringType,
+                          taskContext: overview.project.taskContext,
+                          hasControlPackage: Boolean(controlPackageInfo?.package),
+                          planeGradePreset: controlPackageInfo?.package?.planeGradePreset,
+                          heightGradePreset: controlPackageInfo?.package?.heightGradePreset
+                        }).enableHsrCpiiiTables
+                        ? '切换至线下沉降铺轨评估 · 隧道 SAA · 轨道精调专题台 →'
+                        : '切换至工程专项核算台（沉降回归 · 隧道断面 · 线路几何）→'
+                      : 'Switch to Special Analysis Workbench (Settlement / Tunnel / Track) →'}
                   </button>
                 </div>
               ) : null}
@@ -2939,7 +3028,7 @@ export function EngineeringWorkspaceView({
       {overview ? <>
             {tab === 'project' ? <section>
               <PanelHeading title={t('engineeringProjectConfigTitle')} description={t('engineeringProjectConfigDescription')} action={<button type="button" onClick={() => void saveProject()} disabled={!runtimeReady || busy || !projectDraft} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-white disabled:opacity-50"><Save className="h-3.5 w-3.5" />{t('engineeringSaveConfig')}</button>} />
-              {projectDraft ? <div className="grid gap-3 px-5 pt-4 lg:grid-cols-2">{(['networkType', 'coordinateSystem', 'verticalDatum', 'measurementGrade', 'standard', 'standardVersion', 'standardClause'] as const).map((field) => <label key={field} className="text-[12px] text-ds-muted">{t(`engineeringTaskContext.${field}`)}<input value={projectDraft.taskContext?.[field] ?? ''} maxLength={field === 'networkType' || field === 'measurementGrade' || field === 'standardVersion' ? 100 : 200} onChange={(event) => setProjectDraft((current) => current ? { ...current, taskContext: { ...current.taskContext, [field]: event.target.value } } : current)} className="mt-1 h-9 w-full rounded border border-ds-border bg-ds-card px-2 text-ds-ink" /></label>)}</div> : null}
+              {projectDraft ? <div className="grid gap-3 px-5 pt-4 lg:grid-cols-2"><label className="text-[12px] text-ds-muted lg:col-span-2">{locale.startsWith('zh') ? '测量场景分类（层级与适用规范）' : 'Survey Scenario Classification'}<select value={projectDraft.taskContext?.scenarioId ?? resolveClientEngineeringScenario({ name: projectDraft.name, taskType: projectDraft.taskType, monitoringType: projectDraft.monitoringType, taskContext: projectDraft.taskContext, hasControlPackage: Boolean(controlPackageInfo?.package), planeGradePreset: controlPackageInfo?.package?.planeGradePreset, heightGradePreset: controlPackageInfo?.package?.heightGradePreset }).id} onChange={(event) => { const nextScenario = ENGINEERING_SCENARIOS.find((s) => s.id === event.target.value); if (!nextScenario) return; setProjectDraft((current) => current ? { ...current, taskType: nextScenario.taskType, monitoringType: nextScenario.monitoringType, unit: nextScenario.unit, taskContext: { ...current.taskContext, surveyTier: nextScenario.tier, scenarioId: nextScenario.id, standard: nextScenario.standardCode } } : current) }} className="mt-1 h-9 w-full rounded border border-ds-border bg-ds-card px-2 text-ds-ink outline-none focus:border-accent">{ENGINEERING_SURVEY_TIERS.map((tier) => <optgroup key={tier.id} label={locale.startsWith('zh') ? tier.titleZh : tier.titleEn}>{ENGINEERING_SCENARIOS.filter((s) => s.tier === tier.id).map((s) => <option key={s.id} value={s.id}>{locale.startsWith('zh') ? `${s.nameZh}（${s.standardCode}）` : `${s.nameEn} (${s.standardCode})`}</option>)}</optgroup>)}</select></label>{(['networkType', 'coordinateSystem', 'verticalDatum', 'measurementGrade', 'standard', 'standardVersion', 'standardClause'] as const).map((field) => <label key={field} className="text-[12px] text-ds-muted">{t(`engineeringTaskContext.${field}`)}<input value={projectDraft.taskContext?.[field] ?? ''} maxLength={field === 'networkType' || field === 'measurementGrade' || field === 'standardVersion' ? 100 : 200} onChange={(event) => setProjectDraft((current) => current ? { ...current, taskContext: { ...current.taskContext, [field]: event.target.value } } : current)} className="mt-1 h-9 w-full rounded border border-ds-border bg-ds-card px-2 text-ds-ink outline-none focus:border-accent" /></label>)}</div> : null}
               {projectDraft ? <div className="grid gap-x-5 gap-y-4 p-5 lg:grid-cols-2"><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringProjectName')}<input value={projectDraft.name} onChange={(event) => setProjectDraft((current) => current ? { ...current, name: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringTaskType')}<select value={projectDraft.taskType ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, taskType: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent"><option value="" disabled>{projectDraft.monitoringType}</option>{engineeringTaskTypes.map((type) => <option key={type} value={type}>{engineeringTaskLabel(type, t)}</option>)}</select></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringUnit')}<input value={projectDraft.unit} onChange={(event) => setProjectDraft((current) => current ? { ...current, unit: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringSignConvention')}<select value={projectDraft.signConvention} onChange={(event) => setProjectDraft((current) => current ? { ...current, signConvention: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent"><option value="positive">{t('engineeringSignPositiveOption')}</option><option value="negative">{t('engineeringSignNegativeOption')}</option><option value="custom">{t('engineeringSignCustomOption')}</option></select></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringReportStart')}<input type="text" inputMode="numeric" maxLength={10} placeholder={t('engineeringDatePlaceholder')} title={t('engineeringDateFormat')} value={projectDraft.reportPeriod.start ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, reportPeriod: { ...current.reportPeriod, start: event.target.value || undefined } } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringReportEnd')}<input type="text" inputMode="numeric" maxLength={10} placeholder={t('engineeringDatePlaceholder')} title={t('engineeringDateFormat')} value={projectDraft.reportPeriod.end ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, reportPeriod: { ...current.reportPeriod, end: event.target.value || undefined } } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><ThresholdFields value={projectDraft.thresholdsText} unit={projectDraft.unit} onChange={thresholdsText => setProjectDraft(current => current ? { ...current, thresholdsText } : current)} /></div> : null}
             </section> : null}
             {tab === 'skills' ? <section>

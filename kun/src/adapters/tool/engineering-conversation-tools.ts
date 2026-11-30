@@ -51,8 +51,17 @@ const configureControlPackageToolSchema = z.object({
   datumMode: z.enum(['known-points', 'assumed-minimal']).optional(),
   planeDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
   heightDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
+  heightWeightingMode: z.enum(['route-length-km', 'station-count', 'prior-sigma']).optional(),
   enableHvce: z.boolean().optional(),
   enableRobustIgg3: z.boolean().optional(),
+  projectionReduction: z.object({
+    enabled: z.boolean(),
+    ellipsoid: z.enum(['CGCS2000', 'WGS84', 'Xian80', 'Beijing54']).default('CGCS2000'),
+    projectionSurfaceHeightM: z.number().finite().default(0),
+    meanLatitudeDeg: z.number().finite().min(-89).max(89).default(31),
+    falseEastingM: z.number().finite().default(500_000),
+    defaultGroundHeightM: z.number().finite().default(0)
+  }).strict().optional(),
   coordinateSystem: z.string().trim().min(1).max(256).optional(),
   verticalDatum: z.string().trim().min(1).max(256).optional(),
   companionKnownPointsText: z.string().max(200_000).optional(),

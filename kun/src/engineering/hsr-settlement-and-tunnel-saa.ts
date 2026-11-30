@@ -14,6 +14,10 @@
 
 export type HsrStructureType = 'bridge-pier' | 'subgrade' | 'tunnel' | 'transition-zone'
 
+export type SettlementStandardId = 'building-jgj8' | 'pit-gb50497' | 'highway-jtg' | 'hsr-tb10601'
+export type TunnelStandardId = 'highway-jtg' | 'metro-gb50308' | 'railway-75'
+export type TrackStandardId = 'hsr-tb10601' | 'metro-gb50308'
+
 export type SettlementModelId =
   | 'load-time-exponential'
   | 'hyperbolic'
@@ -44,11 +48,14 @@ export type SettlementModelFitResult = Readonly<{
 export type PierSettlementPointEvaluation = Readonly<{
   pointId: string
   structureType: HsrStructureType
+  standardId: SettlementStandardId
+  standardLabelZh: string
   epochCount: number
   totalSpanDays: number
   constantLoadDays: number
   latestSettlementMm: number
   recentMonthlyRateMm: number
+  observedSamples: Array<{ day: number; settlementMm: number; loadRatio: number }>
   selectedModel: SettlementModelFitResult
   allModels: SettlementModelFitResult[]
   postSettlementLimitMm: number
@@ -72,7 +79,11 @@ export type AdjacentPierDifferentialRow = Readonly<{
 
 export type SubgradeSettlementAssessmentReport = Readonly<{
   structureType: HsrStructureType
+  settlementStandard: SettlementStandardId
+  standardLabelZh: string
   preferredModel: SettlementModelId | 'auto-best'
+  differentialLimitMm: number
+  correlationLimitR: number
   pointEvaluations: PierSettlementPointEvaluation[]
   differentialRows: AdjacentPierDifferentialRow[]
   qualifiedPointCount: number
@@ -86,6 +97,55 @@ const STRUCTURE_POST_SETTLEMENT_LIMITS_MM: Readonly<Record<HsrStructureType, num
   subgrade: 15.0,
   tunnel: 10.0,
   'transition-zone': 15.0
+}
+
+type SettlementStandardSpec = Readonly<{
+  labelZh: string
+  titleZh: string
+  verdictTargetZh: string
+  postLimitsMm: Readonly<Record<HsrStructureType, number>>
+  differentialLimitMm: number
+  minConstantLoadDays: number
+  correlationLimitR: number
+}>
+
+const SETTLEMENT_STANDARD_SPECS: Readonly<Record<SettlementStandardId, SettlementStandardSpec>> = {
+  'building-jgj8': {
+    labelZh: '建筑变形测量规范 (JGJ 8-2016)',
+    titleZh: '建筑与市政地基沉降回归预测与稳定评估摘要',
+    verdictTargetZh: '地基沉降稳定控制条件',
+    postLimitsMm: { 'bridge-pier': 20.0, subgrade: 20.0, tunnel: 15.0, 'transition-zone': 20.0 },
+    differentialLimitMm: 10.0,
+    minConstantLoadDays: 90,
+    correlationLimitR: 0.9
+  },
+  'pit-gb50497': {
+    labelZh: '建筑基坑工程监测技术标准 (GB 50497-2019)',
+    titleZh: '深基坑与周边构筑物沉降回归预测评估摘要',
+    verdictTargetZh: '基坑及周边建构筑物稳定控制条件',
+    postLimitsMm: { 'bridge-pier': 30.0, subgrade: 30.0, tunnel: 20.0, 'transition-zone': 25.0 },
+    differentialLimitMm: 10.0,
+    minConstantLoadDays: 60,
+    correlationLimitR: 0.9
+  },
+  'highway-jtg': {
+    labelZh: '公路软土地基路堤设计与施工技术细则 (JTG/T D31-02)',
+    titleZh: '公路路基与桥涵工后沉降预测评估摘要',
+    verdictTargetZh: '公路工后沉降控制条件',
+    postLimitsMm: { 'bridge-pier': 30.0, subgrade: 100.0, tunnel: 30.0, 'transition-zone': 50.0 },
+    differentialLimitMm: 15.0,
+    minConstantLoadDays: 120,
+    correlationLimitR: 0.9
+  },
+  'hsr-tb10601': {
+    labelZh: '高速铁路工程测量规范 (TB 10601 / 铁建设〔2006〕158号)',
+    titleZh: '高铁线下工程沉降预测与无砟轨道铺设条件评估摘要',
+    verdictTargetZh: '无砟轨道铺设条件',
+    postLimitsMm: STRUCTURE_POST_SETTLEMENT_LIMITS_MM,
+    differentialLimitMm: 5.0,
+    minConstantLoadDays: 180,
+    correlationLimitR: 0.92
+  }
 }
 
 function computeCorrelationR(actual: readonly number[], predicted: readonly number[]): { r: number; rmse: number } {
@@ -386,22 +446,25 @@ function fitHoshino(
 
 export function evaluateSubgradeSettlementPrediction(params: Readonly<{
   structureType?: HsrStructureType
+  settlementStandard?: SettlementStandardId
   preferredModel?: SettlementModelId | 'auto-best'
   postSettlementLimitMm?: number
   differentialLimitMm?: number
-  minConstantLoadDays?: number // TB 10601 / 铁建设158号: >= 180 days (6 months)
+  minConstantLoadDays?: number // TB 10601 / 铁建设158号: >= 180 days (6 months); varies by standard
   pointSeries: ReadonlyArray<{
     pointId: string
     samples: ReadonlyArray<SettlementEpochSample>
   }>
 }>): SubgradeSettlementAssessmentReport {
   const structureType = params.structureType ?? 'bridge-pier'
+  const settlementStandard: SettlementStandardId = params.settlementStandard ?? 'hsr-tb10601'
+  const spec = SETTLEMENT_STANDARD_SPECS[settlementStandard]
   const preferredModel = params.preferredModel ?? 'auto-best'
   const postLimitMm =
-    params.postSettlementLimitMm ?? STRUCTURE_POST_SETTLEMENT_LIMITS_MM[structureType]
-  const diffLimitMm = params.differentialLimitMm ?? 5.0
-  const minConstDays = params.minConstantLoadDays ?? 180
-  const correlationLimitR = 0.92
+    params.postSettlementLimitMm ?? spec.postLimitsMm[structureType]
+  const diffLimitMm = params.differentialLimitMm ?? spec.differentialLimitMm
+  const minConstDays = params.minConstantLoadDays ?? spec.minConstantLoadDays
+  const correlationLimitR = spec.correlationLimitR
 
   const pointEvaluations: PierSettlementPointEvaluation[] = []
 
@@ -455,21 +518,28 @@ export function evaluateSubgradeSettlementPrediction(params: Readonly<{
     const passed = correlationPassed && postSettlementPassed
 
     const verdictZh = !postSettlementPassed
-      ? `预测工后剩余沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm > 限差 ${postLimitMm.toFixed(1)} mm，暂不满足无砟轨道铺设条件，需延长预压/恒载期或采取地基加固。`
+      ? `按${spec.labelZh}：预测工后剩余沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm > 限差 ${postLimitMm.toFixed(1)} mm，暂不满足${spec.verdictTargetZh}，需延长观测/预压期或采取加固处置。`
       : !correlationPassed
-        ? `预测工后沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm 达标，但回归相关系数 R=${selectedModel.correlationR.toFixed(3)} < 0.92，沉降尚未进入稳定收敛段，需加密继续观测。`
+        ? `按${spec.labelZh}：预测工后沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm 达标，但回归相关系数 R=${selectedModel.correlationR.toFixed(3)} < ${correlationLimitR.toFixed(2)}，沉降尚未进入稳定收敛段，需加密继续观测。`
         : !durationPassed
-          ? `拟合 R=${selectedModel.correlationR.toFixed(3)} 且预测工后沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm ≤ ${postLimitMm.toFixed(1)} mm（恒载期 ${constantLoadDays.toFixed(0)} 天，距规范 ${minConstDays} 天尚需继续跟踪确认）。`
-          : `满足无砟轨道铺设条件（R=${selectedModel.correlationR.toFixed(3)} ≥ 0.92，工后剩余沉降 ΔS=${selectedModel.postConstructionResidualMm.toFixed(2)} mm ≤ ${postLimitMm.toFixed(1)} mm）。`
+          ? `按${spec.labelZh}：拟合 R=${selectedModel.correlationR.toFixed(3)} 且预测工后沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm ≤ ${postLimitMm.toFixed(1)} mm（恒载期 ${constantLoadDays.toFixed(0)} 天，距规范 ${minConstDays} 天尚需继续跟踪确认）。`
+          : `满足${spec.verdictTargetZh}（${spec.labelZh}：R=${selectedModel.correlationR.toFixed(3)} ≥ ${correlationLimitR.toFixed(2)}，工后剩余沉降 ΔS=${selectedModel.postConstructionResidualMm.toFixed(2)} mm ≤ ${postLimitMm.toFixed(1)} mm）。`
 
     pointEvaluations.push({
       pointId: item.pointId,
       structureType,
+      standardId: settlementStandard,
+      standardLabelZh: spec.labelZh,
       epochCount: sorted.length,
       totalSpanDays,
       constantLoadDays,
       latestSettlementMm,
       recentMonthlyRateMm,
+      observedSamples: normSamples.map((s) => ({
+        day: s.dt,
+        settlementMm: s.y,
+        loadRatio: s.loadRatio
+      })),
       selectedModel,
       allModels,
       postSettlementLimitMm: postLimitMm,
@@ -508,9 +578,10 @@ export function evaluateSubgradeSettlementPrediction(params: Readonly<{
     pointEvaluations.length > 0 && exceededPointCount === 0 && diffAllPassed
 
   const mdLines = [
-    `### 高铁线下工程沉降预测与无砟轨道铺设条件评估摘要`,
-    `- **评估结构类型**：${structureType === 'bridge-pier' ? '桥梁墩台' : structureType === 'subgrade' ? '路基断面' : structureType === 'tunnel' ? '隧道仰拱/底板' : '路桥/路隧过渡段'}（工后沉降限差 ≤ ${postLimitMm.toFixed(1)} mm，相邻差异限差 ≤ ${diffLimitMm.toFixed(1)} mm，相关系数 R ≥ 0.92）`,
-    `- **参评测点数**：${pointEvaluations.length} 点 ｜ **达标点数**：${qualifiedPointCount} 点 ｜ **综合铺轨条件判定**：**${overallTrackLayingReady ? '满足铺轨评估条件' : '待继续观测或工程处置'}**`,
+    `### ${spec.titleZh}`,
+    `- **执行行业规范**：${spec.labelZh}`,
+    `- **评估结构类型**：${structureType === 'bridge-pier' ? '桥梁墩台/建构筑基础' : structureType === 'subgrade' ? '路基/场平断面' : structureType === 'tunnel' ? '隧道仰拱/底板' : '路桥/路隧过渡段'}（工后沉降限差 ≤ ${postLimitMm.toFixed(1)} mm，相邻差异限差 ≤ ${diffLimitMm.toFixed(1)} mm，相关系数 R ≥ ${correlationLimitR.toFixed(2)}）`,
+    `- **参评测点数**：${pointEvaluations.length} 点 ｜ **达标点数**：${qualifiedPointCount} 点 ｜ **综合稳定性判定**：**${overallTrackLayingReady ? `满足${spec.verdictTargetZh}` : '待继续观测或工程处置'}**`,
     '',
     '| 测点/墩台号 | 观测天数 | 实测累计沉降(mm) | 最优拟合模型 | 相关系数 R | 预测最终 S∞(mm) | 预测工后 ΔS(mm) | 评估结论 |',
     '| --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -522,7 +593,11 @@ export function evaluateSubgradeSettlementPrediction(params: Readonly<{
 
   return {
     structureType,
+    settlementStandard,
+    standardLabelZh: spec.labelZh,
     preferredModel,
+    differentialLimitMm: diffLimitMm,
+    correlationLimitR,
     pointEvaluations,
     differentialRows,
     qualifiedPointCount,
@@ -553,6 +628,8 @@ export type TunnelSaaNodePoint = Readonly<{
 
 export type TunnelSaaReconstructionResult = Readonly<{
   sectionName: string
+  tunnelStandard: TunnelStandardId
+  standardLabelZh: string
   segmentLengthM: number
   segmentCount: number
   epochLabel: string
@@ -565,11 +642,32 @@ export type TunnelSaaReconstructionResult = Readonly<{
   summaryZh: string
 }>
 
+const TUNNEL_STANDARD_SPECS: Readonly<
+  Record<TunnelStandardId, Readonly<{ labelZh: string; warnRateMmPerDay: number; alarmRateMmPerDay: number }>>
+> = {
+  'highway-jtg': {
+    labelZh: '公路/市政隧道规范 (JTG/T 3660 / GB 50026)',
+    warnRateMmPerDay: 3.0,
+    alarmRateMmPerDay: 8.0
+  },
+  'metro-gb50308': {
+    labelZh: '城市轨道交通工程测量规范 (GB/T 50308)',
+    warnRateMmPerDay: 1.5,
+    alarmRateMmPerDay: 3.0
+  },
+  'railway-75': {
+    labelZh: '工管办函〔2014〕75号（铁路隧道）',
+    warnRateMmPerDay: 2.0,
+    alarmRateMmPerDay: 5.0
+  }
+}
+
 /**
  * Reconstruct full tunnel arch profile & deformation field from 0.5m MEMS Shape Accel Array (`TunMos_SAA` principle).
  */
 export function reconstructTunnelSaaSection(params: Readonly<{
   sectionName: string
+  tunnelStandard?: TunnelStandardId
   segmentLengthM?: number // default 0.5 m
   originX?: number
   originZ?: number
@@ -577,6 +675,8 @@ export function reconstructTunnelSaaSection(params: Readonly<{
   currentEpoch: TunnelSaaEpochInput
   ultimateAllowanceMm?: number // U_0, default 60 mm for weak rock HSR tunnel
 }>): TunnelSaaReconstructionResult {
+  const tunnelStandard: TunnelStandardId = params.tunnelStandard ?? 'railway-75'
+  const stdSpec = TUNNEL_STANDARD_SPECS[tunnelStandard]
   const segLen = params.segmentLengthM ?? 0.5
   const ox = params.originX ?? -6.5
   const oz = params.originZ ?? 0
@@ -657,6 +757,8 @@ export function reconstructTunnelSaaSection(params: Readonly<{
 
   return {
     sectionName: params.sectionName,
+    tunnelStandard,
+    standardLabelZh: stdSpec.labelZh,
     segmentLengthM: segLen,
     segmentCount: m,
     epochLabel: params.currentEpoch.epochLabel,
@@ -666,12 +768,14 @@ export function reconstructTunnelSaaSection(params: Readonly<{
     maxRadialInwardMm,
     nodes,
     alertLevel,
-    summaryZh: `断面 ${params.sectionName}（${m} 节 × ${segLen}m SAA 传感器链）：拱顶累计下沉 ${crownSettlementMm.toFixed(2)} mm，拱腰水平收敛 ${waistConvergenceMm.toFixed(2)} mm，最大径向净空变形 ${maxRadialInwardMm.toFixed(2)} mm，按工管办函〔2014〕75号判定为「${alertLevel === 'alarm-i' ? 'Ⅰ级红色报警（U ≥ 2U₀/3）' : alertLevel === 'warning-ii' ? 'Ⅱ级综合预警（U₀/3 ≤ U < 2U₀/3）' : 'Ⅲ级正常施工状态（U < U₀/3）'}」。`
+    summaryZh: `断面 ${params.sectionName}（${m} 节 × ${segLen}m SAA 传感器链）：拱顶累计下沉 ${crownSettlementMm.toFixed(2)} mm，拱腰水平收敛 ${waistConvergenceMm.toFixed(2)} mm，最大径向净空变形 ${maxRadialInwardMm.toFixed(2)} mm，按${stdSpec.labelZh}判定为「${alertLevel === 'alarm-i' ? 'Ⅰ级红色报警（U ≥ 2U₀/3）' : alertLevel === 'warning-ii' ? 'Ⅱ级综合预警（U₀/3 ≤ U < 2U₀/3）' : 'Ⅲ级正常施工状态（U < U₀/3）'}」。`
   }
 }
 
 export type DsmsConvergenceCheckResult = Readonly<{
   chordName: string
+  tunnelStandard: TunnelStandardId
+  standardLabelZh: string
   cumulativeConvergenceMm: number
   dailyRateMmPerDay: number
   accelerationMmPerDay2: number
@@ -682,14 +786,19 @@ export type DsmsConvergenceCheckResult = Readonly<{
 
 export function evaluateTunnelDsmsConvergence(params: Readonly<{
   chordName: string
+  tunnelStandard?: TunnelStandardId
   ultimateAllowanceMm?: number
   samples: ReadonlyArray<{ day: number; chordLengthM: number }>
 }>): DsmsConvergenceCheckResult {
+  const tunnelStandard: TunnelStandardId = params.tunnelStandard ?? 'railway-75'
+  const stdSpec = TUNNEL_STANDARD_SPECS[tunnelStandard]
   const u0 = params.ultimateAllowanceMm ?? 60.0
   const sorted = [...params.samples].sort((a, b) => a.day - b.day)
   if (sorted.length < 2) {
     return {
       chordName: params.chordName,
+      tunnelStandard,
+      standardLabelZh: stdSpec.labelZh,
       cumulativeConvergenceMm: 0,
       dailyRateMmPerDay: 0,
       accelerationMmPerDay2: 0,
@@ -716,21 +825,23 @@ export function evaluateTunnelDsmsConvergence(params: Readonly<{
   const absU = Math.abs(cumulativeConvergenceMm)
   const absV = Math.abs(dailyRateMmPerDay)
   const managementTier: DsmsConvergenceCheckResult['managementTier'] =
-    absU >= (2 * u0) / 3 || absV >= 5.0
+    absU >= (2 * u0) / 3 || absV >= stdSpec.alarmRateMmPerDay
       ? 'I-停工加固'
-      : absU >= u0 / 3 || absV >= 2.0
+      : absU >= u0 / 3 || absV >= stdSpec.warnRateMmPerDay
         ? 'II-加强支护'
         : 'III-正常'
 
   const adviceZh =
     managementTier === 'I-停工加固'
-      ? `累计收敛 ${cumulativeConvergenceMm.toFixed(2)} mm（速率 ${dailyRateMmPerDay.toFixed(2)} mm/d）已触发Ⅰ级变形管理阈值，应立即暂停掌子面掘进、复核初期支护并加密量测！`
+      ? `按${stdSpec.labelZh}：累计收敛 ${cumulativeConvergenceMm.toFixed(2)} mm（速率 ${dailyRateMmPerDay.toFixed(2)} mm/d，报警限值 ${stdSpec.alarmRateMmPerDay} mm/d）已触发Ⅰ级变形管理阈值，应立即暂停掌子面掘进、复核初期支护并加密量测！`
       : managementTier === 'II-加强支护'
-        ? `累计收敛 ${cumulativeConvergenceMm.toFixed(2)} mm（速率 ${dailyRateMmPerDay.toFixed(2)} mm/d）进入Ⅱ级预警区间，建议加强锚喷支护并缩短二衬施作步距。`
-        : `累计收敛 ${cumulativeConvergenceMm.toFixed(2)} mm，日速率 ${dailyRateMmPerDay.toFixed(2)} mm/d，围岩收敛趋于稳定，可正常组织施工。`
+        ? `按${stdSpec.labelZh}：累计收敛 ${cumulativeConvergenceMm.toFixed(2)} mm（速率 ${dailyRateMmPerDay.toFixed(2)} mm/d，预警限值 ${stdSpec.warnRateMmPerDay} mm/d）进入Ⅱ级预警区间，建议加强锚喷支护并缩短二衬施作步距。`
+        : `按${stdSpec.labelZh}：累计收敛 ${cumulativeConvergenceMm.toFixed(2)} mm，日速率 ${dailyRateMmPerDay.toFixed(2)} mm/d，围岩收敛趋于稳定，可正常组织施工。`
 
   return {
     chordName: params.chordName,
+    tunnelStandard,
+    standardLabelZh: stdSpec.labelZh,
     cumulativeConvergenceMm,
     dailyRateMmPerDay,
     accelerationMmPerDay2,
@@ -764,7 +875,46 @@ export type SlabTrackQcRow = Readonly<{
   passed: boolean
 }>
 
+export type SlabTrackLimits = Readonly<{
+  gaugeMm: number
+  crossLevelMm: number
+  twist3mMm: number
+  chord10mMm: number
+  chord30mMm: number
+  chord300mMm: number
+}>
+
+const TRACK_STANDARD_SPECS: Readonly<
+  Record<TrackStandardId, Readonly<{ labelZh: string; limits: SlabTrackLimits }>>
+> = {
+  'hsr-tb10601': {
+    labelZh: '高速铁路无砟轨道静态精调验收标准 (TB 10601)',
+    limits: {
+      gaugeMm: 1.0,
+      crossLevelMm: 1.0,
+      twist3mMm: 1.5,
+      chord10mMm: 1.5,
+      chord30mMm: 2.0,
+      chord300mMm: 10.0
+    }
+  },
+  'metro-gb50308': {
+    labelZh: '城市轨道交通整体道床轨道精调标准 (GB/T 50308)',
+    limits: {
+      gaugeMm: 2.0,
+      crossLevelMm: 2.0,
+      twist3mMm: 2.0,
+      chord10mMm: 2.0,
+      chord30mMm: 3.0,
+      chord300mMm: 12.0
+    }
+  }
+}
+
 export type SlabTrackFineAdjustmentReport = Readonly<{
+  trackStandard: TrackStandardId
+  standardLabelZh: string
+  limits: SlabTrackLimits
   sleeperCount: number
   totalLengthM: number
   maxAbsGaugeDevMm: number
@@ -806,15 +956,23 @@ function interpolateAtMileage(
 }
 
 /**
- * Independent quality check of ballastless track fine-adjustment static smoothness
- * (TB 10601: gauge ±1mm, cross-level ±1mm, twist <=1.5mm, 10m chord <=1.5mm, 30m chord <=2.0mm, 300m chord <=10.0mm).
+ * Independent quality check of ballastless / urban rail track fine-adjustment static smoothness.
+ * - TB 10601 (HSR): gauge ±1mm, cross-level ±1mm, twist <=1.5mm, 10m chord <=1.5mm, 30m chord <=2.0mm, 300m chord <=10.0mm.
+ * - GB/T 50308 (Metro): gauge ±2mm, cross-level ±2mm, twist <=2.0mm, 10m chord <=2.0mm, 30m chord <=3.0mm, 300m chord <=12.0mm.
  */
 export function evaluateSlabTrackFineAdjustment(
-  inputRows: ReadonlyArray<SlabTrackMeasurementRow>
+  inputRows: ReadonlyArray<SlabTrackMeasurementRow>,
+  options?: Readonly<{ trackStandard?: TrackStandardId }>
 ): SlabTrackFineAdjustmentReport {
+  const trackStandard: TrackStandardId = options?.trackStandard ?? 'hsr-tb10601'
+  const spec = TRACK_STANDARD_SPECS[trackStandard]
+  const lim = spec.limits
   const sorted = [...inputRows].sort((a, b) => a.mileageM - b.mileageM)
   if (sorted.length === 0) {
     return {
+      trackStandard,
+      standardLabelZh: spec.labelZh,
+      limits: lim,
       sleeperCount: 0,
       totalLengthM: 0,
       maxAbsGaugeDevMm: 0,
@@ -877,15 +1035,15 @@ export function evaluateSlabTrackFineAdjustment(
     if (c300A !== undefined) maxChord300mAlignMm = Math.max(maxChord300mAlignMm, Math.abs(c300A))
 
     const passed =
-      Math.abs(r.gaugeDevMm) <= 1.0 &&
-      Math.abs(r.crossLevelDevMm) <= 1.0 &&
-      Math.abs(twist3mMm) <= 1.5 &&
-      (c10P === undefined || Math.abs(c10P) <= 1.5) &&
-      (c10A === undefined || Math.abs(c10A) <= 1.5) &&
-      (c30P === undefined || Math.abs(c30P) <= 2.0) &&
-      (c30A === undefined || Math.abs(c30A) <= 2.0) &&
-      (c300P === undefined || Math.abs(c300P) <= 10.0) &&
-      (c300A === undefined || Math.abs(c300A) <= 10.0)
+      Math.abs(r.gaugeDevMm) <= lim.gaugeMm &&
+      Math.abs(r.crossLevelDevMm) <= lim.crossLevelMm &&
+      Math.abs(twist3mMm) <= lim.twist3mMm &&
+      (c10P === undefined || Math.abs(c10P) <= lim.chord10mMm) &&
+      (c10A === undefined || Math.abs(c10A) <= lim.chord10mMm) &&
+      (c30P === undefined || Math.abs(c30P) <= lim.chord30mMm) &&
+      (c30A === undefined || Math.abs(c30A) <= lim.chord30mMm) &&
+      (c300P === undefined || Math.abs(c300P) <= lim.chord300mMm) &&
+      (c300A === undefined || Math.abs(c300A) <= lim.chord300mMm)
 
     return {
       mileageM: r.mileageM,
@@ -906,6 +1064,9 @@ export function evaluateSlabTrackFineAdjustment(
   const totalLengthM = sorted[sorted.length - 1]!.mileageM - sorted[0]!.mileageM
 
   return {
+    trackStandard,
+    standardLabelZh: spec.labelZh,
+    limits: lim,
     sleeperCount: sorted.length,
     totalLengthM,
     maxAbsGaugeDevMm,

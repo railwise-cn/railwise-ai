@@ -2776,7 +2776,9 @@ pre {
 .ds-inline-field:focus,
 .ds-inline-field:focus-visible,
 :is(input, textarea, select).outline-none:focus,
-:is(input, textarea, select).outline-none:focus-visible {
+:is(input, textarea, select).outline-none:focus-visible,
+:is(input, textarea, select).focus\:outline-none:focus,
+:is(input, textarea, select).focus\:outline-none:focus-visible {
   outline: none;
   outline-offset: 0;
 }

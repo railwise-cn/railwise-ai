@@ -1224,11 +1224,12 @@ export class AgentLoop {
       executionSkills.resolution = undefined
     }
     // Strip the UI-injected "[Current Left-Pane Workspace View: ...]" envelope
-    // before automatic skill matching so generic tokens like "Workspace" or
-    // "project" do not falsely activate coding/git-worktree skills in Survey AI.
-    const skillMatchingPrompt = (turn?.prompt ?? '')
-      .replace(/\n*\[Current Left-Pane Workspace View:[\s\S]*?\]\s*$/u, '')
-      .trim()
+    // before automatic skill matching AND file-deliverable completion detection
+    // so generic tokens ("Workspace", "标准报告", ".docx") in UI view metadata do
+    // not falsely trigger unrelated skills or file-deliverable watchdog loops.
+    const stripWorkspaceViewEnvelope = (value: string): string =>
+      value.replace(/\n*\[Current Left-Pane Workspace View:[\s\S]*?\]\s*$/u, '').trim()
+    const skillMatchingPrompt = stripWorkspaceViewEnvelope(turn?.prompt ?? '')
     const rawSkillResolution = executionSkills.resolution ??= this.opts.skillRuntime?.resolveTurn({
       prompt: skillMatchingPrompt || (turn?.prompt ?? ''),
       workspace: thread?.workspace ?? '',
@@ -1285,9 +1286,10 @@ export class AgentLoop {
       ? engineeringPolicy?.disallowedToolNames
       : undefined
     const planTurnActive = !lockedEngineeringPlanTurn && (effectiveMode === 'plan' || Boolean(activePlanContext))
-    const turnPrompt = turn?.prompt || latestUserMessageText(healed.items, turnId)
-    const workflowPrompt = continuationTurn?.prompt
-      ? `${continuationTurn.prompt}\n${turnPrompt}`
+    const turnPrompt = stripWorkspaceViewEnvelope(turn?.prompt || latestUserMessageText(healed.items, turnId))
+    const continuationPromptClean = continuationTurn?.prompt ? stripWorkspaceViewEnvelope(continuationTurn.prompt) : ''
+    const workflowPrompt = continuationPromptClean
+      ? `${continuationPromptClean}\n${turnPrompt}`
       : turnPrompt
     const requiresFileDeliverable = !lockedEngineeringPlanTurn && !planTurnActive && promptRequiresFileDeliverable(workflowPrompt)
     const requiredFileExtensions = requiredFileExtensionsForPrompt(workflowPrompt)

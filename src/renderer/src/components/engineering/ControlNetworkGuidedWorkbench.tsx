@@ -390,6 +390,16 @@ export function ControlNetworkGuidedWorkbench({
     if (pkg.heightWeightingMode) setHeightWeightingMode(pkg.heightWeightingMode)
     if (pkg.enableHvce !== undefined) setEnableHvce(pkg.enableHvce)
     if (pkg.enableRobustIgg3 !== undefined) setEnableRobustIgg3(pkg.enableRobustIgg3)
+    if (pkg.projectionReduction) {
+      setProjEnabled(Boolean(pkg.projectionReduction.enabled))
+      if (pkg.projectionReduction.ellipsoid) setProjEllipsoid(pkg.projectionReduction.ellipsoid)
+      if (pkg.projectionReduction.projectionSurfaceHeightM !== undefined) {
+        setProjSurfaceHM(String(pkg.projectionReduction.projectionSurfaceHeightM))
+      }
+      if (pkg.projectionReduction.meanLatitudeDeg !== undefined) {
+        setProjLatDeg(String(pkg.projectionReduction.meanLatitudeDeg))
+      }
+    }
     setCoordinateSystem(pkg.coordinateSystem || '工程独立坐标系 / CGCS2000')
     setVerticalDatum(pkg.verticalDatum || '1985国家高程基准')
 
@@ -455,6 +465,10 @@ export function ControlNetworkGuidedWorkbench({
   const candidateIdSet = useMemo(() => new Set(pkg?.candidateControlPointIds ?? []), [pkg?.candidateControlPointIds])
   const disabledObsSet = useMemo(() => new Set(pkg?.disabledObservationIds ?? []), [pkg?.disabledObservationIds])
   const relaxedPointSet = useMemo(() => new Set(pkg?.relaxedKnownPointIds ?? []), [pkg?.relaxedKnownPointIds])
+  const isHsrScenario = useMemo(() => {
+    const grade = pkg?.planeGradePreset ?? planeGrade ?? ''
+    return Boolean(pkg?.hsrLayoutAudit || grade.startsWith('cpiii') || grade.startsWith('hsr-'))
+  }, [pkg?.hsrLayoutAudit, pkg?.planeGradePreset, planeGrade])
 
   const diagramEdges = useMemo(() => {
     const edges: Array<{ from: string; to: string }> = []
@@ -1197,11 +1211,11 @@ export function ControlNetworkGuidedWorkbench({
                   <table className="min-w-full text-left text-[12px]">
                     <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
                       <tr>
-                        <th className="px-3 py-2">测站点号</th>
-                        <th className="px-3 py-2">观测类型</th>
-                        <th className="px-3 py-2">后视点(仅水平角)</th>
-                        <th className="px-3 py-2">照准目标点</th>
-                        <th className="px-3 py-2">观测值 (D.MMSS 或 m)</th>
+                        <th className="whitespace-nowrap px-3 py-2">测站点号</th>
+                        <th className="whitespace-nowrap px-3 py-2">观测类型</th>
+                        <th className="whitespace-nowrap px-3 py-2">后视点(仅水平角)</th>
+                        <th className="whitespace-nowrap px-3 py-2">照准目标点</th>
+                        <th className="whitespace-nowrap px-3 py-2">观测值 (D.MMSS 或 m)</th>
                         <th className="w-10 px-2 py-2" />
                       </tr>
                     </thead>
@@ -1281,11 +1295,11 @@ export function ControlNetworkGuidedWorkbench({
                   <table className="min-w-full text-left text-[12px]">
                     <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
                       <tr>
-                        <th className="px-3 py-2">后视起点</th>
-                        <th className="px-3 py-2">前视终点</th>
-                        <th className="px-3 py-2">观测高差 Δh (m)</th>
-                        <th className="px-3 py-2">测段长度 L (km)</th>
-                        <th className="px-3 py-2">测站数 n</th>
+                        <th className="whitespace-nowrap px-3 py-2">后视起点</th>
+                        <th className="whitespace-nowrap px-3 py-2">前视终点</th>
+                        <th className="whitespace-nowrap px-3 py-2">观测高差 Δh (m)</th>
+                        <th className="whitespace-nowrap px-3 py-2">测段长度 L (km)</th>
+                        <th className="whitespace-nowrap px-3 py-2">测站数 n</th>
                         <th className="w-10 px-2 py-2" />
                       </tr>
                     </thead>
@@ -1386,7 +1400,9 @@ export function ControlNetworkGuidedWorkbench({
                     type="button"
                     onClick={() =>
                       sendContextualAiPrompt(
-                        `请核查当前工程「${project.name}」已导入的 ${pkg.stationFiles.length} 个原始观测文件的测站衔接顺序、点号命名规则（上/下行轨排点与 CPII 端头点）及测量规范适用性。`,
+                        isHsrScenario
+                          ? `请核查当前工程「${project.name}」已导入的 ${pkg.stationFiles.length} 个原始观测文件的测站衔接顺序、点号命名规则（上/下行轨排点与 CPII 端头点）及铁路测量规范适用性。`
+                          : `请核查当前工程「${project.name}」已导入的 ${pkg.stationFiles.length} 个原始观测文件的测站衔接顺序、点号命名一致性、外业文件完整性及工程测量规范适用性。`,
                         'step1-import-check'
                       )
                     }
@@ -1411,12 +1427,12 @@ export function ControlNetworkGuidedWorkbench({
                   <table className="min-w-full text-left text-[12px]">
                     <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                       <tr>
-                        <th className="px-3.5 py-2 font-medium">序号</th>
-                        <th className="px-3.5 py-2 font-medium">原始文件名</th>
-                        <th className="px-3.5 py-2 font-medium">解析详情</th>
-                        <th className="px-3.5 py-2 font-medium">文件大小</th>
-                        <th className="px-3.5 py-2 font-medium">SHA-256 校验摘要</th>
-                        <th className="px-3.5 py-2 text-right font-medium">操作</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">序号</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">原始文件名</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">解析详情</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">文件大小</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">SHA-256 校验摘要</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 text-right font-medium">操作</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-ds-border-muted/70">
@@ -2087,6 +2103,26 @@ export function ControlNetworkGuidedWorkbench({
                       type="button"
                       disabled={busy}
                       onClick={() => {
+                        const bsDist = Number(trigBsDistDraft)
+                        const bsZen = Number(trigBsZenDraft)
+                        const bsPrism = Number(trigBsPrismDraft)
+                        const fsDist = Number(trigFsDistDraft)
+                        const fsZen = Number(trigFsZenDraft)
+                        const fsPrism = Number(trigFsPrismDraft)
+                        if (
+                          !Number.isFinite(bsDist) || bsDist <= 0 ||
+                          !Number.isFinite(bsZen) ||
+                          !Number.isFinite(bsPrism) ||
+                          !Number.isFinite(fsDist) || fsDist <= 0 ||
+                          !Number.isFinite(fsZen) ||
+                          !Number.isFinite(fsPrism)
+                        ) {
+                          setFeedback({
+                            tone: 'error',
+                            message: '请输入有效的前后视斜距(>0)、天顶距与棱镜高数值后再执行三角高程传递。'
+                          })
+                          return
+                        }
                         void runConfigureRequest(
                           {
                             bridgeTrigTransfers: [
@@ -2096,12 +2132,12 @@ export function ControlNetworkGuidedWorkbench({
                                 rounds: [
                                   {
                                     roundNo: 1,
-                                    backsightSlopeDistM: Number(trigBsDistDraft),
-                                    backsightZenithDeg: Number(trigBsZenDraft),
-                                    backsightPrismHeightM: Number(trigBsPrismDraft),
-                                    foresightSlopeDistM: Number(trigFsDistDraft),
-                                    foresightZenithDeg: Number(trigFsZenDraft),
-                                    foresightPrismHeightM: Number(trigFsPrismDraft)
+                                    backsightSlopeDistM: bsDist,
+                                    backsightZenithDeg: bsZen,
+                                    backsightPrismHeightM: bsPrism,
+                                    foresightSlopeDistM: fsDist,
+                                    foresightZenithDeg: fsZen,
+                                    foresightPrismHeightM: fsPrism
                                   }
                                 ]
                               }
@@ -2158,7 +2194,7 @@ export function ControlNetworkGuidedWorkbench({
 
           {/* Interactive SVG Network Map */}
           {domain === 'plane' ? (
-            <PlaneNetworkDiagram points={diagramPoints} edges={diagramEdges} candidateIds={candidateIdSet} showEllipses={false} />
+            <PlaneNetworkDiagram points={diagramPoints} edges={diagramEdges} candidateIds={candidateIdSet} showEllipses={false} isHsrCpiii={isHsrScenario} />
           ) : (
             <LevelingNetworkDiagram
               points={solvedHeight?.points ?? []}
@@ -2315,7 +2351,9 @@ export function ControlNetworkGuidedWorkbench({
               {/* High-Speed Rail Adjacent Section Overlap Tie & Zone-Change Dual-Projection Coordinates */}
               <details className="rounded-xl border border-indigo-200/75 bg-indigo-50/35 px-4 py-2.5 text-[12px] dark:border-indigo-500/25 dark:bg-indigo-500/[0.05]">
                 <summary className="cursor-pointer font-semibold text-ds-ink">
-                  高铁区段衔接与换带专项：相邻两测段重叠搭接检核（≥6对点 · 1~3对点约束平差）＆ 坐标换带重叠区（≥800m）双投影带两套坐标解算
+                  {isHsrScenario
+                    ? '高铁区段衔接与换带专项：相邻两测段重叠搭接检核（≥6对点 · 1~3对点约束平差）＆ 坐标换带重叠区（≥800m）双投影带两套坐标解算'
+                    : '区段搭接与投影换带专项（可选）：相邻测段重叠点检核衔接约束平差 ＆ 双投影带两套坐标解算'}
                 </summary>
                 <div className="mt-3 grid gap-3 lg:grid-cols-2">
                   <div className="space-y-2 rounded-lg border border-ds-border-muted bg-white p-3 dark:bg-slate-900">
@@ -2909,6 +2947,7 @@ export function ControlNetworkGuidedWorkbench({
                 candidateIds={candidateIdSet}
                 ellipsesById={ellipsesById}
                 showEllipses
+                isHsrCpiii={isHsrScenario}
               />
 
               <RelativePrecisionProfileChart
@@ -2917,6 +2956,7 @@ export function ControlNetworkGuidedWorkbench({
                   new Set(solvedPlane.points.filter((p) => p.role === 'station').map((p) => p.id))
                 }
                 limitMm={solvedPlane.weakestAdjacentPair?.limitMm ?? 1.0}
+                isHsrCpiii={isHsrScenario}
               />
 
               {/* Sub-tabs */}
@@ -3380,7 +3420,9 @@ export function ControlNetworkGuidedWorkbench({
                 第五步：标准平差/评估报告生成与五级工程成果归档
               </h3>
               <p className="mt-0.5 text-[12px] text-ds-muted">
-                覆盖「建网测量 / 复测测量」与「测量单位技术总结 / 评估单位第三方独立评估」全流程标准报告（Word/PDF/MD），并同步输出标准 CPIII 网形图、CAD .dxf、科傻与铁路 .cor/.our 成果至{' '}
+                {isHsrScenario
+                  ? '覆盖「建网测量 / 复测测量」与「测量单位技术总结 / 评估单位第三方独立评估」全流程标准报告（Word/PDF/MD），并同步输出标准 CPIII 网形图、CAD .dxf、科傻与铁路 .cor/.our 成果至 '
+                  : '覆盖「建网测量 / 复测测量」与「测量单位技术总结 / 评估单位第三方独立评估」全流程标准报告（Word/PDF/MD），并同步输出控制网网形图、CAD .dxf、科傻平差文件与 Excel/CSV 成果表至 '}
                 <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11.5px] text-ds-ink dark:bg-white/10">
                   {pkg?.archiveRootRelativePath || project.name}/
                 </code>
@@ -3428,6 +3470,7 @@ export function ControlNetworkGuidedWorkbench({
               pkg={pkg}
               busy={busy}
               runtimeReady={runtimeReady}
+              isHsrCpiii={isHsrScenario}
               onGenerateStandardReport={async ({
                 reportProfile,
                 referenceComparisonText,

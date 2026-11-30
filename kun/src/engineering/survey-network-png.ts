@@ -588,11 +588,13 @@ export type RenderedRelativePrecisionChart = Readonly<{
 export function renderRelativePrecisionChartPng(params: Readonly<{
   samples: ReadonlyArray<RelativePrecisionPointSample>
   limitMm?: number
+  standardLabel?: string
 }>): RenderedRelativePrecisionChart {
   const width = 1400
   const height = 360
   const canvas = new BitmapCanvas(width, height, COLOR_WHITE)
   const limitMm = params.limitMm ?? 1.0
+  const standardLabel = params.standardLabel ?? 'NORM LIMIT'
   const samples = params.samples
 
   canvas.drawLine(14, 14, width - 14, 14, COLOR_BORDER, 1.4)
@@ -667,14 +669,14 @@ export function renderRelativePrecisionChartPng(params: Readonly<{
   })
 
   canvas.drawAsciiText(
-    `ADJACENT RELATIVE PRECISION PROFILE (TSDI STYLE)  |  PAIRS: ${samples.length}  |  MIN: ${minMdpMm.toFixed(2)}MM  MAX: ${maxMdpMm.toFixed(2)}MM  AVG: ${meanMdpMm.toFixed(2)}MM`,
+    `ADJACENT RELATIVE PRECISION PROFILE  |  PAIRS: ${samples.length}  |  MIN: ${minMdpMm.toFixed(2)}MM  MAX: ${maxMdpMm.toFixed(2)}MM  AVG: ${meanMdpMm.toFixed(2)}MM`,
     width / 2,
     24,
     COLOR_INK,
     1
   )
   canvas.drawAsciiText(
-    'LEGEND:  BLUE = ADJACENT RELATIVE ERROR MDP(MM)    GREEN = COMPONENT MDX(MM)    RED DASH = TB10601 LIMIT',
+    `LEGEND:  BLUE = ADJACENT RELATIVE ERROR MDP(MM)    GREEN = COMPONENT MDX(MM)    RED DASH = ${standardLabel}`,
     width / 2,
     height - 28,
     COLOR_MUTED,
@@ -691,6 +693,157 @@ export function renderRelativePrecisionChartPng(params: Readonly<{
     meanMdpMm,
     limitMm,
     passed: maxMdpMm <= limitMm
+  }
+}
+
+export type RenderedLevelingLoopDiagram = Readonly<{
+  pngBytes: Buffer
+  width: number
+  height: number
+  pointCount: number
+  benchmarkCount: number
+  closureCount: number
+  maxAbsClosureMm: number
+}>
+
+/**
+ * Render Rectangular Closed-Loop Leveling Network & Loop Closure Schematic PNG
+ * (supports HSR CPIII rectangular leveling loops as well as general leveling routes).
+ */
+export function renderHsrLevelingLoopPng(params: Readonly<{
+  points: ReadonlyArray<{ id: string; isFixed: boolean; height: number; mhMm: number }>
+  observations: ReadonlyArray<{ from: string; to: string; residualMm?: number; routeLengthKm: number }>
+  closures?: ReadonlyArray<{ label: string; closureMm: number; limitMm: number; passed: boolean }>
+  isHsrCpiii?: boolean
+}>): RenderedLevelingLoopDiagram {
+  const width = 1400
+  const height = 360
+  const canvas = new BitmapCanvas(width, height, COLOR_WHITE)
+  const { points, observations } = params
+  const closures = params.closures ?? []
+  const isHsr = params.isHsrCpiii !== false
+
+  canvas.drawLine(14, 14, width - 14, 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(width - 14, 14, width - 14, height - 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(width - 14, height - 14, 14, height - 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(14, height - 14, 14, 14, COLOR_BORDER, 1.4)
+
+  const benchmarkCount = points.filter((p) => p.isFixed).length
+  const maxAbsClosureMm =
+    closures.length > 0 ? Math.max(...closures.map((c) => Math.abs(c.closureMm))) : 0
+
+  if (points.length === 0) {
+    canvas.drawAsciiText('NO LEVELING NETWORK POINTS', width / 2, height / 2 - 6, COLOR_MUTED, 2)
+    return {
+      pngBytes: canvas.toPngBuffer(),
+      width,
+      height,
+      pointCount: 0,
+      benchmarkCount: 0,
+      closureCount: 0,
+      maxAbsClosureMm: 0
+    }
+  }
+
+  // Partition points into upper track / lower track / benchmarks for rectangular loop layout
+  const upperPts: typeof points[number][] = []
+  const lowerPts: typeof points[number][] = []
+  const bmPts: typeof points[number][] = []
+  points.forEach((pt, idx) => {
+    if (pt.isFixed) {
+      bmPts.push(pt)
+    } else if (/^s\d/i.test(pt.id) || (/\d+$/.test(pt.id) && Number(pt.id.slice(-1)) % 2 === 1)) {
+      upperPts.push(pt)
+    } else if (/^x\d/i.test(pt.id) || (/\d+$/.test(pt.id) && Number(pt.id.slice(-1)) % 2 === 0)) {
+      lowerPts.push(pt)
+    } else if (idx % 2 === 0) {
+      upperPts.push(pt)
+    } else {
+      lowerPts.push(pt)
+    }
+  })
+
+  const padX = 90
+  const yTop = 112
+  const yBot = 248
+  const yBm = 64
+  const coordById = new Map<string, { x: number; y: number; isFixed: boolean }>()
+
+  const placeRow = (row: typeof points[number][], y: number): void => {
+    if (row.length === 0) return
+    row.forEach((pt, idx) => {
+      const x = row.length === 1 ? width / 2 : padX + (idx / (row.length - 1)) * (width - padX * 2)
+      coordById.set(pt.id, { x, y, isFixed: pt.isFixed })
+    })
+  }
+  placeRow(upperPts, yTop)
+  placeRow(lowerPts, yBot)
+  placeRow(bmPts, yBm)
+
+  canvas.drawLine(50, yTop, width - 50, yTop, COLOR_GUIDE, 1.0, true)
+  canvas.drawLine(50, yBot, width - 50, yBot, COLOR_GUIDE, 1.0, true)
+
+  // Draw leveling route edges
+  for (const obs of observations) {
+    const a = coordById.get(obs.from)
+    const b = coordById.get(obs.to)
+    if (!a || !b) continue
+    const isCrossTie = Math.abs(a.y - b.y) > 40
+    const isBmLink = a.isFixed || b.isFixed
+    canvas.drawLine(
+      a.x,
+      a.y,
+      b.x,
+      b.y,
+      isBmLink ? COLOR_RED : isCrossTie ? COLOR_EDGE_BLUE : COLOR_EMERALD,
+      isBmLink ? 2.0 : isCrossTie ? 1.6 : 2.1,
+      isBmLink
+    )
+  }
+
+  // Draw nodes & labels
+  const labelStride = Math.max(1, Math.ceil(Math.max(upperPts.length, lowerPts.length) / 14))
+  let upperIdx = 0
+  let lowerIdx = 0
+  for (const pt of points) {
+    const pos = coordById.get(pt.id)
+    if (!pos) continue
+    if (pt.isFixed) {
+      canvas.fillTriangle(pos.x, pos.y - 8, pos.x + 8, pos.y + 6, pos.x - 8, pos.y + 6, COLOR_RED)
+      canvas.drawAsciiText(pt.id.slice(0, 12), pos.x, pos.y - 20, COLOR_RED, 1)
+    } else {
+      const isUpper = pos.y < (yTop + yBot) / 2
+      const rowIdx = isUpper ? upperIdx++ : lowerIdx++
+      canvas.drawCircle(pos.x, pos.y, 5.2, COLOR_WHITE, COLOR_INK, 1.8)
+      if (rowIdx % labelStride === 0) {
+        canvas.drawAsciiText(pt.id.slice(0, 10), pos.x, isUpper ? pos.y - 18 : pos.y + 12, COLOR_INK, 1)
+      }
+    }
+  }
+
+  canvas.drawAsciiText(
+    `${isHsr ? 'CPIII RECTANGULAR LEVELING LOOP' : 'LEVELING CONTROL NETWORK'}  |  POINTS: ${points.length}  BENCHMARKS: ${benchmarkCount}  CLOSURES: ${closures.length}  MAX |FH|: ${maxAbsClosureMm.toFixed(2)}MM`,
+    width / 2,
+    24,
+    COLOR_INK,
+    1
+  )
+  canvas.drawAsciiText(
+    'LEGEND:  ^ KNOWN BENCHMARK    O LEVELING POINT    GREEN = LONGITUDINAL ROUTE    BLUE = CROSS-TIE    RED DASH = BM TIE',
+    width / 2,
+    height - 28,
+    COLOR_MUTED,
+    1
+  )
+
+  return {
+    pngBytes: canvas.toPngBuffer(),
+    width,
+    height,
+    pointCount: points.length,
+    benchmarkCount,
+    closureCount: closures.length,
+    maxAbsClosureMm
   }
 }
 
