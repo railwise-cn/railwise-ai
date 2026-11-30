@@ -1,9 +1,10 @@
 import { recordEngineeringJourneyFailure, recordEngineeringUsage } from './engineering-usage'
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronDown, Circle, ClipboardList, Compass, Eye, FileCheck2, FileText, Loader2, LocateFixed, MessageSquarePlus, PanelRightClose, Play, Plus, RefreshCw, Sparkles, Upload } from 'lucide-react'
-import { ENGINEERING_SCENARIO_CARDS, scenarioCardsForTaskType } from './EngineeringSkillsPanel'
+import { scenarioCardsForTaskType } from './EngineeringSkillsPanel'
+import { resolveClientEngineeringScenario } from './engineering-scenario-catalog'
 import type { TaskRunStatus, TaskRunV1 } from '@shared/agent-workbench'
 import appI18n from '../../i18n'
 import { formatRuntimeError } from '../../lib/format-runtime-error'
@@ -13,18 +14,19 @@ import { surveyLegacyDiagnosticText, surveyRuntimeErrorText } from './survey-dia
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { useChatStore } from '../../store/chat-store'
 import { MessageTimeline } from '../chat/MessageTimeline'
+import { ConversationChecklist } from '../chat/ConversationChecklist'
+import { activeConversationControls, composerReplyQuestion, stripHallucinatedRuntimeRecords } from '../chat/conversation-visibility'
 import { EngineeringComposer } from './EngineeringComposer'
 import { composerReasoningEffortRequestValue } from '../chat/FloatingComposerModelPicker'
 import { EngineeringProjectSuggestions } from './EngineeringProjectSuggestions'
-import { engineeringPlanTranscriptText } from './engineering-plan-transcript'
 import { surveyNetworkTypeLabel } from './engineering-task-types'
-import { engineeringProfessionalAnswerText, engineeringProfessionalStepText, engineeringProfessionalText, engineeringProfessionalUserText } from './engineering-professional-text'
+import { engineeringProfessionalAnswerText, engineeringProfessionalStepText, engineeringProfessionalText } from './engineering-professional-text'
 import { prepareEngineeringQuestion, useEngineeringConversationDrafts, type LiveProjectViewState } from './engineering-conversation-drafts'
 import { setPreferredEngineeringThreadId } from './engineering-project-navigation'
 import { evidenceCardNavigationTarget, planStepNavigationTarget, surveyNavigationTarget, type EngineeringEvidenceNavigationTarget, type EngineeringNavigationContext } from './engineering-evidence-navigation'
 import type { ControlPackageView } from './control-network-workbench-parts'
 
-type Project = { id: string; name: string; taskType?: string; monitoringType: string; unit: string; revision: number; reportPeriod: { start?: string; end?: string } }
+type Project = { id: string; name: string; taskType?: string; taskContext?: { scenarioId?: string; surveyTier?: string; standard?: string }; monitoringType: string; unit: string; revision: number; reportPeriod: { start?: string; end?: string } }
 type Dataset = { sourceFileName: string; observationCount: number; status: string; findings: Array<{ severity: 'blocking' | 'warning' | 'info'; status: string }> }
 type Analysis = { results: Array<{ thresholdStatus: string; anomaly: boolean }>; algorithmVersion: string }
 type EvidenceCard = { id: string; kind: string; title: string; summary: string; sourceHash?: string; locator?: string }
@@ -55,28 +57,6 @@ type PlanStep = { title: string; detail: string; state: 'ready' | 'active' | 'do
 type SessionResourceState = { status: 'idle' | 'loading' | 'ready' | 'empty' | 'error'; error?: string }
 
 const IDLE_RESOURCE_STATE: SessionResourceState = { status: 'idle' }
-
-function friendlyEngineeringToolLabel(rawSummary: string, isZh: boolean, locale: string): string {
-  const normalized = rawSummary.trim().toLowerCase()
-  if (normalized.includes('survey_read_context')) return isZh ? '读取工程项目与台账上下文' : 'Read project & ledger context'
-  if (normalized.includes('survey_read_evidence')) return isZh ? '核查观测与结果证据记录' : 'Inspect survey evidence record'
-  if (normalized.includes('survey_request_plan')) return isZh ? '编制确定性计算与交付步骤' : 'Prepare computation & delivery plan'
-  if (normalized.includes('survey_propose_project_change')) return isZh ? '生成项目参数调整建议' : 'Propose project parameter update'
-  if (normalized.includes('survey_configure_control_package')) return isZh ? '执行控制网参数配准与严密平差解算' : 'Configure & solve control network'
-  if (normalized.includes('ppt_master')) return isZh ? '构建汇报演示文稿' : 'Build presentation slides'
-  if (normalized.includes('standard_query') || normalized.includes('norm_cite')) return isZh ? '检索工程技术规范条款' : 'Query engineering standard'
-  if (normalized.includes('activate_skill') || normalized.includes('skill')) return isZh ? '加载内业专业技能' : 'Load specialist engineering skill'
-  if (normalized.includes('write_file') || normalized.includes('edit_file') || normalized.includes('publish_artifact')) {
-    return isZh ? '生成并写入成果报告文档' : 'Write deliverable document'
-  }
-  if (normalized.includes('read_file') || normalized.includes('list_dir') || normalized.includes('glob') || normalized.includes('grep')) {
-    return isZh ? '读取工作区工程资料' : 'Read workspace documents'
-  }
-  if (/^[a-z0-9_.:/-]+$/i.test(rawSummary.trim()) || /[=\\/]/.test(rawSummary)) {
-    return isZh ? '执行内业辅助处理步骤' : 'Run engineering helper step'
-  }
-  return engineeringProfessionalStepText(rawSummary, locale) || (isZh ? '执行内业辅助处理步骤' : 'Run engineering helper step')
-}
 
 function readRuntimeMessage(body: string, fallback: string): string {
   return body.trim() || fallback
@@ -115,14 +95,14 @@ export function projectAiPlanSteps(plan: AiPlan, taskStatus?: TaskRunStatus, t?:
 export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, project, dataset, controlPackage = null, liveViewState = null, compact = false, onCreateProject, onImportData, onSurveyFiles, onOpenTab, onRefresh, onExecutionSettled, onCollapse, navigationContext, onNavigateEvidence }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const isZh = i18n.language.startsWith('zh')
-  const { activeThreadId, threads, blocks, liveAssistant, busy, runtimeConnection, error, lastSeq, refreshThreads, selectThread, createEngineeringProjectThread, probeRuntime, openSettings, composerModel } = useChatStore(useShallow((state) => ({
+  const { activeThreadId, threads, blocks, liveReasoning, liveAssistant, busy, runtimeConnection, error, lastSeq, refreshThreads, selectThread, createEngineeringProjectThread, probeRuntime, openSettings } = useChatStore(useShallow((state) => ({
     activeThreadId: state.activeThreadId, threads: state.threads, blocks: state.blocks,
-    liveAssistant: state.liveAssistant, busy: state.busy,
+    liveReasoning: state.liveReasoning, liveAssistant: state.liveAssistant, busy: state.busy,
     runtimeConnection: state.runtimeConnection, error: state.error, lastSeq: state.lastSeq,
     refreshThreads: state.refreshThreads, selectThread: state.selectThread,
     createEngineeringProjectThread: state.createEngineeringProjectThread,
     probeRuntime: state.probeRuntime,
-    openSettings: state.openSettings, composerModel: state.composerModel
+    openSettings: state.openSettings
   })))
   const [creatingNewThread, setCreatingNewThread] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -144,7 +124,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   const computationTab = dataset || project?.taskType === 'deformation' ? 'analysis' : 'survey'
   const computationLabel = computationTab === 'analysis' ? 'engineeringTabAnalysis' : 'engineeringTabSurvey'
   const selectedEvidence = useEngineeringConversationDrafts(state => state.drafts[JSON.stringify([workspaceRoot, projectId])]?.evidenceContext)
-  const reasoningEffort = useEngineeringConversationDrafts(state => state.drafts[JSON.stringify([workspaceRoot, projectId])]?.reasoningEffort ?? 'max')
+  const reasoningEffort = useEngineeringConversationDrafts(state => state.drafts[JSON.stringify([workspaceRoot, projectId])]?.reasoningEffort ?? 'medium')
   const selectedTarget = navigationContext && selectedEvidence ? surveyNavigationTarget(navigationContext, selectedEvidence) : null
   const navigationButton = (target: EngineeringEvidenceNavigationTarget | null): ReactElement => <button type="button" disabled={!target || !onNavigateEvidence} title={t(target ? 'engineeringOpenEvidence' : 'engineeringEvidenceUnavailable')} onClick={() => { if (target) onNavigateEvidence?.(target) }} className="mt-1 inline-flex min-h-8 items-center gap-1.5 text-[11px] text-accent disabled:text-ds-muted disabled:opacity-60"><LocateFixed className="h-3.5 w-3.5" />{t('engineeringOpenEvidence')}</button>
   const connected = runtimeReady && runtimeConnection === 'ready'
@@ -198,35 +178,28 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     }
     if (triggered) onRefresh()
   }, [blocks, engineeringThreadActive, onRefresh])
-  // The engineering surface is a professional review surface. Keep user and
-  // assistant messages, while suppressing the generic chat timeline's tools,
-  // reasoning traces, model badges and internal UI blocks.
-  const professionalUserMeta = (meta: Extract<typeof blocks[number], { kind: 'user' }>['meta']): Extract<typeof blocks[number], { kind: 'user' }>['meta'] => {
-    if (!meta) return undefined
-    // Runtime-generated execution prompts have a separate professional goal.
-    // Keep it so the user bubble does not fall back to the stored protocol.
-    const displayText = typeof meta.displayText === 'string' && meta.displayText.trim()
-      ? engineeringProfessionalUserText(meta.displayText)
-      : undefined
-    const attachmentIds = meta.attachmentIds
-    const attachments = meta.attachments
-    return displayText || attachmentIds?.length || attachments?.length ? { displayText, attachmentIds, attachments } : undefined
-  }
-  const timelineBlocks = engineeringThreadActive
-    ? blocks.filter((block) => block.kind === 'user' || block.kind === 'assistant').map(block => block.kind === 'assistant'
-      ? { ...block, modelLabel: undefined, meta: undefined, uiBlocks: undefined, text: engineeringProfessionalAnswerText(engineeringPlanTranscriptText(block.text, i18n.language), i18n.language) }
-      : { ...block, modelLabel: undefined, meta: professionalUserMeta(block.meta), text: engineeringProfessionalUserText(block.text) })
-    : []
+  // Unified Agent Harness parity with Code chat: preserve full timeline blocks
+  // (user, assistant, reasoning, tool calls, approvals, user_input questions,
+  // reviews, UI blocks) and live streaming reasoning/output so the surveyor can
+  // observe every tool action, file read/write, and reasoning step in real time.
+  const timelineBlocks = useMemo(
+    () => (engineeringThreadActive ? blocks : []),
+    [blocks, engineeringThreadActive]
+  )
+  const conversationControls = useMemo(
+    () => activeConversationControls(timelineBlocks),
+    [timelineBlocks]
+  )
+  const replyQuestion = useMemo(
+    () => composerReplyQuestion(conversationControls),
+    [conversationControls]
+  )
   const timelineThreadId = engineeringThreadActive ? activeThreadId : null
-  const processToolSteps = engineeringThreadActive
-    ? blocks
-        .filter((block): block is Extract<typeof blocks[number], { kind: 'tool' }> => block.kind === 'tool')
-        .map((block) => ({
-          id: block.id,
-          status: block.status,
-          label: friendlyEngineeringToolLabel(block.summary, isZh, i18n.language)
-        }))
-    : []
+  const timelineLiveReasoning = engineeringThreadActive ? liveReasoning : ''
+  const timelineLiveAssistant = useMemo(
+    () => (engineeringThreadActive ? stripHallucinatedRuntimeRecords(liveAssistant) : ''),
+    [engineeringThreadActive, liveAssistant]
+  )
   const sessionDeliverables = engineeringThreadActive
     ? extractSessionDeliverables({
         blocks,
@@ -235,7 +208,6 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         workspaceRoot
       }).deliverables
     : []
-  const runningProcessStep = processToolSteps.find((step) => step.status === 'running') ?? null
   const refreshRef = useRef(onExecutionSettled ?? onRefresh)
   refreshRef.current = onExecutionSettled ?? onRefresh
   const refreshedExecutions = useRef(new Set<string>())
@@ -247,7 +219,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     refreshedExecutions.current.add(key)
     refreshRef.current()
   }, [workspaceRoot, projectId, timelineThreadId])
-  const timelineHasActivity = timelineBlocks.length > 0 || (engineeringThreadActive && (busy || Boolean(liveAssistant)))
+  const timelineHasActivity = timelineBlocks.length > 0 || (engineeringThreadActive && (busy || Boolean(timelineLiveAssistant) || Boolean(timelineLiveReasoning)))
   const scopedPlan = aiPlan?.projectId === projectId && planThreadId === timelineThreadId ? aiPlan : null
   const scopedPlanKey = scopedPlan ? JSON.stringify([workspaceRoot, projectId, timelineThreadId, scopedPlan.id]) : ''
   const showPlan = Boolean(scopedPlanKey && expandedPlanId === scopedPlanKey)
@@ -472,9 +444,34 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       : sessionReadStatus === 'error' ? t('engineeringSessionReadError', { detail: sessionReadErrors.join('；') }) : ''
   const iconButton = 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-slate-100 hover:text-ds-ink disabled:opacity-50 dark:hover:bg-white/[0.06]'
 
+  const resolvedScenario = useMemo(
+    () =>
+      project
+        ? resolveClientEngineeringScenario({
+            name: project.name,
+            taskType: project.taskType,
+            monitoringType: project.monitoringType,
+            taskContext: project.taskContext ?? (liveViewState?.scenarioId ? { scenarioId: liveViewState.scenarioId } : undefined),
+            hasControlPackage: Boolean(controlPackage),
+            hasDatasets: Boolean(dataset),
+            planeGradePreset: controlPackage?.planeGradePreset ?? controlPackage?.tolerancePreset ?? null,
+            heightGradePreset: controlPackage?.heightGradePreset ?? null
+          })
+        : null,
+    [controlPackage, dataset, liveViewState?.scenarioId, project]
+  )
+
+  const scenarioQuickCards = useMemo(() => {
+    if (resolvedScenario && resolvedScenario.quickCards.length > 0) {
+      return resolvedScenario.quickCards
+    }
+    return scenarioCardsForTaskType(effectiveTaskType)
+  }, [effectiveTaskType, resolvedScenario])
+
   const liveContextActions: Array<{ id: string; label: string; prompt: string }> = (() => {
     if (!project || !isZh) return []
     if (controlPackage) {
+      const isHsr = Boolean(resolvedScenario?.enableHsrCpiiiTables || controlPackage.hsrLayoutAudit)
       const step = liveViewState?.activeStep
       const exceededThirdSide = controlPackage.thirdSideCheck?.exceededPairCount ?? 0
       const topBlunder = controlPackage.thirdSideCheck?.suspectBlunders?.[0]
@@ -485,7 +482,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           ? {
               id: 'third-side',
               label: `诊断第三边超限 (${exceededThirdSide}对)`,
-              prompt: `当前工程「${project.name}」平差前 CPIII 第三边余弦较差检核共发现 ${exceededThirdSide} 对超限（限差 ≤2.0 mm，最大极差 ${controlPackage.thirdSideCheck?.maxSpreadMm.toFixed(2)} mm${topBlunder ? `，首要疑似：${topBlunder.diagnosisZh}` : ''}）。请结合全站仪强制对中棱镜误差与测站定向角，分析粗差根因并给出处置建议。`
+              prompt: `当前工程「${project.name}」平差前${isHsr ? ' CPIII ' : '多站共视'}第三边余弦较差检核共发现 ${exceededThirdSide} 对超限（限差 ≤${controlPackage.thirdSideCheck?.limitMm.toFixed(1) ?? '2.0'} mm，最大极差 ${controlPackage.thirdSideCheck?.maxSpreadMm.toFixed(2)} mm${topBlunder ? `，首要疑似：${topBlunder.diagnosisZh}` : ''}）。请直接引用上下文检核明细，分析粗差根因并给出处置建议。`
             }
           : null
       const stationQcAction = {
@@ -494,8 +491,8 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         prompt: failedStations.length > 0
           ? `请诊断当前工程「${project.name}」外业测站超限项（${failedStations
               .map((s) => `${s.stationId} 指标差互差 ${s.maxIndexSpreadArcSec.toFixed(2)}″`)
-              .join('、')}），判断其对平面控制网与三角高程平差的具体影响及处置建议。`
-          : `请核查当前「${project.name}」${controlPackage.stationFiles.length} 个原始手簿的外业多测回限差、第三边余弦较差与路线闭合差质量。`
+              .join('、')}），判断其对平面控制网与高程平差的具体影响及处置建议。`
+          : `请核查当前「${project.name}」${controlPackage.stationFiles.length} 个原始手簿的外业多测回限差与闭合差质量。`
       }
       const bindKnownAction = {
         id: 'bind-known',
@@ -504,23 +501,27 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       }
       const precisionAction = {
         id: 'precision-review',
-        label: 'TSDI 相对精度与粗差复核',
-        prompt: `请结合当前「${project.name}」平面与高程严密平差的验后单位权中误差、相邻点相对点位中误差 M_ΔP（TB 10601 限差 ≤1.0 mm）、分类残差及 Baarda |w_i| 指标，出具总工级精度复核与粗差处置意见。`
+        label: isHsr ? 'TSDI 相对精度与粗差复核' : '平差精度与粗差复核',
+        prompt: isHsr
+          ? `请直接结合当前「${project.name}」平面与高程严密平差的验后单位权中误差、相邻点相对点位中误差 M_ΔP（TB 10601 限差 ≤1.0 mm）、分类残差及 Baarda |w_i| 指标，出具总工级精度复核与粗差处置意见。`
+          : `请直接结合当前「${project.name}」（${resolvedScenario?.standardCode ?? 'GB 50026'}）平面与高程严密平差的验后单位权中误差、导线/水准闭合差、最弱点中误差、最弱边相对精度及 Baarda 粗差指标，出具精度复核意见。`
       }
       const overlapZoneAction = {
         id: 'overlap-zone',
-        label: '搭接与换带投影核查',
-        prompt: `请核查当前工程「${project.name}」的投影面长度变形（≤10~25 mm/km）、相邻标段 ≥6 对公共点搭接限差（|ΔX|,|ΔY|≤3mm, |ΔH|≤2mm）及换带双投影带设置建议。`
+        label: isHsr ? '搭接与换带投影核查' : '投影改化与基准核查',
+        prompt: isHsr
+          ? `请核查当前工程「${project.name}」的投影面长度变形（≤10~25 mm/km）、相邻标段 ≥6 对公共点搭接限差（|ΔX|,|ΔY|≤3mm, |ΔH|≤2mm）及换带双投影带设置建议。`
+          : `请核查当前工程「${project.name}」的坐标系与投影面长度变形控制、两化改化参数及已知控制点起算兼容性。`
       }
       const reportAction = {
         id: 'draft-report',
-        label: '撰写平差 / 评估报告',
-        prompt: `请读取当前工程「${project.name}」确定性平差与 TB 10601 核查数据，按铁路设计院规范起草正式技术总结报告或第三方独立评估审查意见。`
+        label: '撰写平差技术报告',
+        prompt: `请直接引用当前工程「${project.name}」上下文及已生成的确定性平差汇总，快速起草规范的《${resolvedScenario?.nameZh ?? '工程控制网'}严密平差技术报告》初稿（无需反复扫描全部 CSV 原始行）。`
       }
       const remeasureAction = {
         id: 'remeasure-update',
-        label: '复测较差与同精度内插',
-        prompt: `请基于当前工程「${project.name}」复测对比结果（TB 10601 限差 3mm/2mm/3mm/2mm），评估超限测点分布并给出同精度内插更新方案。`
+        label: isHsr ? '复测较差与同精度内插' : '复测较差与稳定性分析',
+        prompt: `请基于当前工程「${project.name}」复测对比结果，评估超限测点分布并给出稳定性结论与处置方案。`
       }
 
       if (step === 2) return [thirdSideAction, stationQcAction, precisionAction].filter((x): x is NonNullable<typeof x> => Boolean(x))
@@ -529,23 +530,11 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       if (step === 5) return [reportAction, remeasureAction, precisionAction]
       return [thirdSideAction ?? stationQcAction, bindKnownAction, precisionAction, reportAction]
     }
-    return [
-      {
-        id: 'mon-settlement',
-        label: '沉降四模型与铺轨评估',
-        prompt: `请结合当前项目「${project.name}」的沉降观测数据，评估荷载-时间指数法/双曲线法/指数法/星野法拟合相关系数 R≥0.92、工后剩余沉降（≤15mm）及无砟轨道铺设条件。`
-      },
-      {
-        id: 'mon-saa',
-        label: '隧道 SAA 与收敛研判',
-        prompt: `请结合工管办函〔2014〕75号三级预警标准，分析当前项目「${project.name}」隧道 SAA 全断面变形与 DSMS 激光收敛稳定性，给出支护与监测频率建议。`
-      },
-      {
-        id: 'mon-report',
-        label: '起草本期监测报告',
-        prompt: `请读取当前项目「${project.name}」已导入监测台账与确定性统计极值，起草本期变形监测日报/周报初稿（含预警报警核查与巡视建议，标注待人工签认）。`
-      }
-    ]
+    return scenarioQuickCards.slice(0, 3).map((card) => ({
+      id: card.id,
+      label: card.titleZh,
+      prompt: card.promptZh
+    }))
   })()
 
   const activePreviewFileName =
@@ -683,7 +672,32 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       {sessionReadErrors.length ? <button type="button" data-testid="engineering-session-retry" onClick={retrySessionRead} className="mt-1 font-medium underline underline-offset-2">{t('engineeringSessionRetry')}</button> : null}
     </div> : null}
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {timelineHasActivity ? <MessageTimeline blocks={timelineBlocks} professionalSurface liveReasoning="" live={engineeringThreadActive ? engineeringProfessionalAnswerText(liveAssistant, i18n.language) : ''} activeThreadId={timelineThreadId} runtimeConnection={runtimeConnection} runtimeError={error ? engineeringProfessionalAnswerText(surveyRuntimeErrorText(error, i18n.language), i18n.language) : error} onRetryConnection={retryRuntime} onOpenSettings={() => openSettings('agents')} onSelectSuggestion={setGoal} /> :
+      {timelineHasActivity ? (
+        <MessageTimeline
+          viewMode="concise"
+          blocks={timelineBlocks}
+          activeControls={conversationControls}
+          replyQuestionId={replyQuestion?.id}
+          taskActivity={
+            timelineThreadId ? (
+              <ConversationChecklist
+                key={timelineThreadId}
+                threadId={timelineThreadId}
+                conversationActive={busy || Boolean(timelineLiveAssistant.trim()) || Boolean(timelineLiveReasoning.trim())}
+                onOpenPlan={() => undefined}
+              />
+            ) : undefined
+          }
+          liveReasoning={timelineLiveReasoning}
+          live={timelineLiveAssistant}
+          activeThreadId={timelineThreadId}
+          runtimeConnection={runtimeConnection}
+          runtimeError={error ? surveyRuntimeErrorText(error, i18n.language) : error}
+          onRetryConnection={retryRuntime}
+          onOpenSettings={() => openSettings('agents')}
+          onSelectSuggestion={setGoal}
+        />
+      ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-5" data-testid="engineering-ai-empty-state">
           <div className="mx-auto w-full max-w-md">
             <div className="flex items-center gap-3">
@@ -695,8 +709,8 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
                 <p className="mt-0.5 truncate text-[11.5px] text-ds-muted">
                   {project
                     ? (isZh
-                        ? `当前已绑定「${project.name}」，直接提问即可联动左侧数据与成果`
-                        : `Bound to "${project.name}" — deterministic survey & monitoring copilot`)
+                        ? `已绑定「${project.name}」${resolvedScenario ? ` · ${resolvedScenario.shortBadgeZh}` : ''}，支持任意测量问答与工具执行`
+                        : `Bound to "${project.name}" — full unified AI harness`)
                     : t('engineeringSimpleOverview')}
                 </p>
               </div>
@@ -705,7 +719,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
               <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-zinc-900 px-3.5 text-[12px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button>
             ) : (
               <div className="mt-4 grid w-full grid-cols-1 gap-1.5 text-left" data-testid="engineering-ai-scenario-cards">
-                {scenarioCardsForTaskType(effectiveTaskType).map((card) => (
+                {scenarioQuickCards.map((card) => (
                   <button
                     key={card.id}
                     type="button"
@@ -726,67 +740,31 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
               </div>
             )}
           </div>
-        </div>}
+        </div>
+      )}
     </div>
-    {engineeringThreadActive && (processToolSteps.length > 0 || sessionDeliverables.length > 0) ? (
+    {engineeringThreadActive && sessionDeliverables.length > 0 ? (
       <div
-        data-testid="engineering-process-fold"
-        className="mx-3 mb-1.5 shrink-0 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3 py-2 text-[11.5px] dark:border-white/[0.08] dark:bg-white/[0.03]"
+        data-testid="engineering-deliverables-bar"
+        className="mx-3 mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3 py-1.5 text-[11.5px] dark:border-white/[0.08] dark:bg-white/[0.03]"
       >
-        {processToolSteps.length > 0 ? (
-          <details className="group">
-            <summary className="flex cursor-pointer list-none items-center gap-1.5 text-ds-muted hover:text-ds-ink">
-              {runningProcessStep ? (
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
-              ) : (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              )}
-              <span className="min-w-0 flex-1 truncate font-medium">
-                {runningProcessStep
-                  ? runningProcessStep.label
-                  : isZh
-                    ? `已完成 ${processToolSteps.length} 项处理步骤`
-                    : `${processToolSteps.length} steps completed`}
-              </span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 transition group-open:rotate-180" />
-            </summary>
-            <ol className="mt-1.5 max-h-28 space-y-1 overflow-y-auto border-t border-ds-border-muted/70 pt-1.5 text-[11px] text-ds-muted">
-              {processToolSteps.map((step, index) => (
-                <li key={step.id} className="flex items-center gap-1.5">
-                  {step.status === 'running' ? (
-                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
-                  ) : step.status === 'error' ? (
-                    <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
-                  ) : (
-                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  )}
-                  <span className="truncate">{index + 1}. {step.label}</span>
-                </li>
-              ))}
-            </ol>
-          </details>
-        ) : null}
-        {sessionDeliverables.length > 0 ? (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {sessionDeliverables.slice(0, 4).map((target) => {
-              const label = isSlideDeckTargetPath(target.path)
-                ? slideDeckDisplayName(target.path, isZh)
-                : target.path.split(/[\\/]/).pop() || target.path
-              return (
-                <button
-                  key={`${target.workspaceRoot ?? workspaceRoot}:${target.path}`}
-                  type="button"
-                  onClick={() => previewWorkspaceFile({ workspaceRoot: target.workspaceRoot ?? workspaceRoot, path: target.path })}
-                  className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-accent/35 bg-accent/5 px-2 text-[11px] font-medium text-accent hover:bg-accent/10"
-                >
-                  <FileText className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{label}</span>
-                  <Eye className="h-3 w-3 shrink-0 opacity-80" />
-                </button>
-              )
-            })}
-          </div>
-        ) : null}
+        {sessionDeliverables.slice(0, 4).map((target) => {
+          const label = isSlideDeckTargetPath(target.path)
+            ? slideDeckDisplayName(target.path, isZh)
+            : target.path.split(/[\\/]/).pop() || target.path
+          return (
+            <button
+              key={`${target.workspaceRoot ?? workspaceRoot}:${target.path}`}
+              type="button"
+              onClick={() => previewWorkspaceFile({ workspaceRoot: target.workspaceRoot ?? workspaceRoot, path: target.path })}
+              className="inline-flex h-7 max-w-full items-center gap-1 rounded-md border border-accent/35 bg-accent/5 px-2 text-[11px] font-medium text-accent hover:bg-accent/10"
+            >
+              <FileText className="h-3 w-3 shrink-0" />
+              <span className="truncate">{label}</span>
+              <Eye className="h-3 w-3 shrink-0 opacity-80" />
+            </button>
+          )
+        })}
       </div>
     ) : null}
     <EngineeringProjectSuggestions key={`${projectId}:${timelineThreadId}`} projectId={projectId} threadId={timelineThreadId} connected={connected} busy={busy} refreshKey={lastSeq} onRefresh={onRefresh} />
@@ -855,7 +833,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         data-testid="engineering-ai-scenario-quickbar"
         className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pr-7 pt-1 pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {scenarioCardsForTaskType(effectiveTaskType).slice(0, 4).map((card) => (
+        {scenarioQuickCards.slice(0, 4).map((card) => (
           <button
             key={card.id}
             type="button"
@@ -868,6 +846,6 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         ))}
       </div>
     ) : null}
-    <div className="flex shrink-0 justify-center px-3 pb-3 pt-1.5"><EngineeringComposer workspaceRoot={workspaceRoot} projectId={projectId} ready={connected} threadId={timelineThreadId} unavailableReason={connectionMessage} onSurveyFiles={onSurveyFiles} /></div>
+    <div className="flex shrink-0 justify-center px-3 pb-3 pt-1.5"><EngineeringComposer workspaceRoot={workspaceRoot} projectId={projectId} ready={connected} threadId={timelineThreadId} unavailableReason={connectionMessage} replyQuestion={replyQuestion} onSurveyFiles={onSurveyFiles} /></div>
   </section>
 }

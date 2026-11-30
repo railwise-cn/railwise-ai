@@ -1165,28 +1165,33 @@ export const SurveyPackageFileInputV1 = z.object({
 export type SurveyPackageFileInputV1 = z.infer<typeof SurveyPackageFileInputV1>
 
 export const SurveyPlaneGradePresetSchema = z.enum([
+  'grade-2-plane',
+  'grade-3-plane',
+  'grade-4-plane',
+  'order-1-traverse',
+  'order-2-traverse',
+  'order-3-traverse',
+  'highway-tunnel-traverse',
+  'metro-precision',
   'hsr-cp0-gps',
   'hsr-cpi-gps',
   'hsr-cpii-traverse',
   'hsr-cpii-tunnel-grade2',
   'cpiii-1sec',
-  'cpiii-05sec',
-  'metro-precision',
-  'grade-3-plane',
-  'grade-4-plane',
-  'order-1-traverse',
-  'order-2-traverse'
+  'cpiii-05sec'
 ])
 
 export const SurveyHeightGradePresetSchema = z.enum([
   'leveling-grade-1',
   'leveling-grade-2',
-  'hsr-cpiii-precision-leveling',
-  'metro-precision-leveling',
-  'monitoring-grade-2',
   'leveling-grade-3',
   'leveling-grade-4',
-  'trig-height-grade-4'
+  'municipal-ordinary-leveling',
+  'trig-height-grade-2',
+  'trig-height-grade-4',
+  'metro-precision-leveling',
+  'monitoring-grade-2',
+  'hsr-cpiii-precision-leveling'
 ])
 
 export const SurveyProjectionReductionRequestV1 = z.object({

@@ -1,4 +1,9 @@
 import { browserStorage, type BrowserStorageLike } from '../../lib/browser-storage'
+import {
+  ENGINEERING_SCENARIOS,
+  type EngineeringScenarioId,
+  type EngineeringSurveyTierId
+} from './engineering-scenario-catalog'
 
 const PENDING_ENGINEERING_PROJECT_KEY = 'workwise.engineering.pendingProject.v1'
 const ACTIVE_ENGINEERING_PROJECT_KEY = 'workwise.engineering.activeProject.v1'
@@ -138,65 +143,53 @@ export function chooseEngineeringProjectId(
 }
 
 export type EngineeringProjectTemplatePreset = {
-  id: 'hsr-cpiii' | 'hsr-settlement-saa' | 'di-bao' | 'operational' | 'leveling' | 'plane-control'
+  id:
+    | EngineeringScenarioId
+    | 'hsr-cpiii'
+    | 'hsr-settlement-saa'
+    | 'di-bao'
+    | 'operational'
+    | 'leveling'
+    | 'plane-control'
+  surveyTier?: EngineeringSurveyTierId
+  scenarioId?: EngineeringScenarioId
+  standardCode?: string
   name: string
+  nameEn?: string
+  badgeZh?: string
+  badgeEn?: string
+  subtitleZh?: string
+  subtitleEn?: string
   taskType: 'deformation' | 'leveling-network' | 'control-network' | 'traverse-network' | 'gnss' | 'resection'
   monitoringType: string
   unit: string
   warningThreshold?: number
   alarmThreshold?: number
+  defaultPlaneGrade?: string
+  defaultHeightGrade?: string
 }
 
-export const ENGINEERING_PROJECT_TEMPLATES: ReadonlyArray<EngineeringProjectTemplatePreset> = [
-  {
-    id: 'di-bao',
-    name: '地铁保护区第三方监测',
-    taskType: 'deformation',
-    monitoringType: 'settlement',
-    unit: 'mm',
-    warningThreshold: 10,
-    alarmThreshold: 20
-  },
-  {
-    id: 'operational',
-    name: '运营期结构长期变形监测',
-    taskType: 'deformation',
-    monitoringType: 'settlement',
-    unit: 'mm',
-    warningThreshold: 5,
-    alarmThreshold: 10
-  },
-  {
-    id: 'leveling',
-    name: '水准高程控制网复测',
-    taskType: 'leveling-network',
-    monitoringType: 'settlement',
-    unit: 'm'
-  },
-  {
-    id: 'plane-control',
-    name: '平面导线控制网测量',
-    taskType: 'control-network',
-    monitoringType: 'displacement',
-    unit: 'm'
-  },
-  {
-    id: 'hsr-cpiii',
-    name: '高铁 CPI/CPII/CPIII 精测平差与评估',
-    taskType: 'control-network',
-    monitoringType: 'displacement',
-    unit: 'm'
-  },
-  {
-    id: 'hsr-settlement-saa',
-    name: '高铁线下沉降铺轨评估与隧道 SAA 量测',
-    taskType: 'deformation',
-    monitoringType: 'settlement',
-    unit: 'mm',
-    warningThreshold: 10,
-    alarmThreshold: 15
-  }
-]
+export const ENGINEERING_PROJECT_TEMPLATES: ReadonlyArray<EngineeringProjectTemplatePreset> = ENGINEERING_SCENARIOS.map(
+  (scenario) => ({
+    id: scenario.id,
+    surveyTier: scenario.tier,
+    scenarioId: scenario.id,
+    standardCode: scenario.standardCode,
+    name: scenario.nameZh,
+    nameEn: scenario.nameEn,
+    badgeZh: scenario.shortBadgeZh,
+    badgeEn: scenario.shortBadgeEn,
+    subtitleZh: scenario.subtitleZh,
+    subtitleEn: scenario.subtitleEn,
+    taskType: scenario.taskType,
+    monitoringType: scenario.monitoringType,
+    unit: scenario.unit,
+    ...(scenario.warningThreshold !== undefined ? { warningThreshold: scenario.warningThreshold } : {}),
+    ...(scenario.alarmThreshold !== undefined ? { alarmThreshold: scenario.alarmThreshold } : {}),
+    ...(scenario.defaultPlaneGrade ? { defaultPlaneGrade: scenario.defaultPlaneGrade } : {}),
+    ...(scenario.defaultHeightGrade ? { defaultHeightGrade: scenario.defaultHeightGrade } : {})
+  })
+)
 
 function isTemplatePreset(value: unknown): value is EngineeringProjectTemplatePreset {
   return Boolean(

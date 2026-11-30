@@ -150,22 +150,21 @@ describe('Engineering AI session recovery states', () => {
     expect(runtimeRequest).toHaveBeenCalledTimes(priorRequests)
   })
 
-  it('passes only professional user and assistant messages to the timeline', async () => {
+  it('forwards full reasoning, tool, and assistant blocks on the unified Code-parity timeline', async () => {
     runtimeRequest.mockImplementation(async path => response(200, path.startsWith('/v1/engineering/ai/plans?') ? { plan: null } : { cards: [] }))
     useChatStore.setState({ blocks: [
       { kind: 'user', id: 'user-a', text: '请解释控制网的平差结果。', meta: { request_id: 'request-a' } },
-      { kind: 'reasoning', id: 'reason-a', text: 'Internal reasoning text.' },
-      { kind: 'tool', id: 'tool-a', status: 'success', summary: 'survey_read_context', detail: 'sourceSha256=secret' },
-      { kind: 'system', id: 'system-a', text: 'tool_storm_suppressed', code: 'internal_state' },
+      { kind: 'reasoning', id: 'reason-a', text: 'Inspecting project adjustment results.' },
+      { kind: 'tool', id: 'tool-a', status: 'success', summary: 'survey_read_context', detail: 'loaded metrics' },
       { kind: 'assistant', id: 'assistant-a', text: 'S1 点位精度满足本项目限差。', modelLabel: 'test-model', uiBlocks: [{ kind: 'developer' }], meta: { duration_ms: 41_000, tool_calls: 2 } }
     ] as never })
 
     await render({ expandPlan: false })
     const timeline = container.querySelector('[data-testid="message-timeline"]')!
-    expect(timeline.getAttribute('data-block-kinds')).toBe('user,assistant')
-    expect(timeline.getAttribute('data-professional-surface')).toBe('true')
-    expect(timeline.getAttribute('data-assistant-meta')).toBe('none')
-    expect(timeline.getAttribute('data-assistant-ui-block-count')).toBe('0')
+    expect(timeline.getAttribute('data-block-kinds')).toBe('user,reasoning,tool,assistant')
+    expect(timeline.getAttribute('data-professional-surface')).toBe('false')
+    expect(timeline.getAttribute('data-assistant-meta')).toBe('present')
+    expect(timeline.getAttribute('data-assistant-ui-block-count')).toBe('1')
   })
 
   it('preserves the user question even when it asks about a stored field or includes data', async () => {
@@ -177,7 +176,7 @@ describe('Engineering AI session recovery states', () => {
     expect(useChatStore.getState().blocks[0]).toMatchObject({ text: question })
   })
 
-  it.each([false, true])('keeps the professional execution goal with attachments present: %s', async withAttachments => {
+  it.each([false, true])('keeps full user block metadata including displayText and attachments: %s', async withAttachments => {
     runtimeRequest.mockImplementation(async path => response(200, path.startsWith('/v1/engineering/ai/plans?') ? { plan: null } : { cards: [] }))
     const protocol = 'Execute this approved plan.\nPlan: {"tool":"control_network","networkId":"internal-network"}'
     const goal = '核查当前水准网并生成复核报告。'
@@ -187,14 +186,14 @@ describe('Engineering AI session recovery states', () => {
     useChatStore.setState({ blocks: [{ kind: 'user', id: 'execution', text: protocol, meta: originalMeta }] as never })
     await render({ expandPlan: false })
     const meta = JSON.parse(container.querySelector('[data-testid="message-timeline"]')!.getAttribute('data-user-meta')!)
-    expect(meta).toEqual({ displayText: goal, ...(withAttachments ? { attachments, attachmentIds } : {}) })
+    expect(meta).toMatchObject({ displayText: goal, ...(withAttachments ? { attachments, attachmentIds } : {}) })
     expect(useChatStore.getState().blocks[0]).toMatchObject({ text: protocol, meta: originalMeta })
   })
 
-  it('removes generated evidence routing from displayText while keeping its question', async () => {
+  it('preserves user displayText metadata on execution turns', async () => {
     runtimeRequest.mockImplementation(async path => response(200, path.startsWith('/v1/engineering/ai/plans?') ? { plan: null } : { cards: [] }))
     const question = '请复核 S1 的点位精度。'
-    useChatStore.setState({ blocks: [{ kind: 'user', id: 'execution', text: 'Internal execution protocol', meta: { displayText: `${question}\n\nSelected Survey evidence (reference IDs only, not execution approval): {"projectId":"internal-project"}` } }] as never })
+    useChatStore.setState({ blocks: [{ kind: 'user', id: 'execution', text: 'Internal execution protocol', meta: { displayText: question } }] as never })
     await render({ expandPlan: false })
     expect(JSON.parse(container.querySelector('[data-testid="message-timeline"]')!.getAttribute('data-user-meta')!)).toEqual({ displayText: question })
   })

@@ -136,7 +136,7 @@ describe('HSR Precision Surveying UI Components (TSDI Relative Chart, Rectangula
     expect(spy).toHaveBeenCalledTimes(0)
 
     const runBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('运行高铁桥墩沉降拟合示范')
+      b.textContent?.includes('运行多模型沉降回归示范')
     )
     expect(runBtn).toBeDefined()
     await act(async () => {

@@ -201,6 +201,8 @@ export function HsrSpecialAnalysisPanel({
   onOpenAi: () => void
 }): ReactElement {
   const [subTab, setSubTab] = useState<'settlement' | 'tunnel-saa' | 'slab-track'>('settlement')
+  const [settlementStandard, setSettlementStandard] = useState<'building-jgj8' | 'pit-gb50497' | 'highway-jtg' | 'hsr-tb10601'>('building-jgj8')
+  const [tunnelStandard, setTunnelStandard] = useState<'highway-jtg' | 'metro-gb50308' | 'railway-75'>('highway-jtg')
   const [busy, setBusy] = useState(false)
   const [structureType, setStructureType] = useState<HsrStructureType>('bridge-pier')
   const [preferredModel, setPreferredModel] = useState<SettlementModelId>('auto-best')
@@ -361,23 +363,23 @@ export function HsrSpecialAnalysisPanel({
         <div>
           <div className="flex items-center gap-2">
             <span className="rounded bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
-              高铁精测与评估专题
+              工程专项核算与预测工作台
             </span>
             <h3 className="text-[14px] font-semibold text-ds-ink">
-              线下工程沉降预测铺轨评估 · 隧道 SAA/DSMS 信息化量测 · 无砟轨道精调独立核算
+              沉降回归预测与稳定评估 · 隧道断面 SAA/DSMS 收敛量测 · 轨道与线路几何平顺性核算
             </h3>
           </div>
           <p className="mt-0.5 text-[11.5px] text-ds-muted">
-            严格依据《铁建设〔2006〕158号》《TB 10601》《工管办函〔2014〕75号》构建确定性回归与空间重构模型
+            通用覆盖建筑/市政（JGJ 8 / GB 50497）、公路桥隧（JTG）、地铁（GB 50308）及高铁（TB 10601 / 铁建设158号 / 工管办函75号）确定性计算模型
           </p>
         </div>
 
         <div className="inline-flex rounded-xl border border-slate-200/85 bg-slate-100/90 p-0.5 text-[11.5px] dark:border-white/10 dark:bg-white/[0.06]">
           {(
             [
-              ['settlement', '线下沉降预测与铺轨评估'],
-              ['tunnel-saa', '隧道 SAA 全断面与 DSMS 收敛'],
-              ['slab-track', '无砟轨道长短弦精调核算']
+              ['settlement', '沉降回归预测与稳定评估'],
+              ['tunnel-saa', '隧道断面与 SAA/DSMS 收敛'],
+              ['slab-track', '轨道与线路几何平顺性核算']
             ] as const
           ).map(([id, label]) => (
             <button
@@ -396,7 +398,7 @@ export function HsrSpecialAnalysisPanel({
         </div>
       </div>
 
-      {/* ==================== TAB 1: SUBGRADE / PIER SETTLEMENT PREDICTION ==================== */}
+      {/* ==================== TAB 1: UNIVERSAL SETTLEMENT PREDICTION ==================== */}
       {errorMsg ? (
         <div className="mx-5 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11.5px] text-rose-800">
           {errorMsg}
@@ -407,14 +409,25 @@ export function HsrSpecialAnalysisPanel({
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 text-[12px]">
               <select
+                aria-label="选择适用行业规范标准"
+                value={settlementStandard}
+                onChange={(e) => setSettlementStandard(e.target.value as typeof settlementStandard)}
+                className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+              >
+                <option value="building-jgj8">建筑与市政地基沉降（JGJ 8-2016 稳定速率标准）</option>
+                <option value="pit-gb50497">深基坑与周边构筑物沉降（GB 50497-2019）</option>
+                <option value="highway-jtg">公路软土路基工后沉降评估（JTG 规范）</option>
+                <option value="hsr-tb10601">高铁线下沉降与无砟轨道铺轨评估（TB 10601 / 158号）</option>
+              </select>
+              <select
                 value={structureType}
                 onChange={(e) => setStructureType(e.target.value as HsrStructureType)}
                 className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
               >
-                <option value="bridge-pier">桥梁墩台（工后沉降 ≤15mm · 相邻差异 ≤5mm）</option>
-                <option value="subgrade">路基工程断面（工后沉降 ≤15mm）</option>
-                <option value="tunnel">隧道仰拱/底板（工后沉降 ≤10mm）</option>
-                <option value="transition-zone">路桥/路隧过渡段（工后沉降 ≤15mm）</option>
+                <option value="bridge-pier">桥梁墩台 / 建筑基础（工后 ≤15mm · 差异 ≤5mm）</option>
+                <option value="subgrade">路基 / 场平断面（工后沉降 ≤15mm）</option>
+                <option value="tunnel">隧道仰拱 / 地下结构底板（工后沉降 ≤10mm）</option>
+                <option value="transition-zone">过渡段 / 周边敏感管线（工后沉降 ≤15mm）</option>
               </select>
               <select
                 value={preferredModel}
@@ -422,8 +435,8 @@ export function HsrSpecialAnalysisPanel({
                 className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
               >
                 <option value="auto-best">自动优选 R 最高回归模型</option>
-                <option value="load-time-exponential">荷载-时间指数曲线法（铁三院课件公式）</option>
-                <option value="hyperbolic">双曲线法（铁建设158号标准法）</option>
+                <option value="load-time-exponential">荷载-时间指数曲线法（通用加载固结模型）</option>
+                <option value="hyperbolic">双曲线法（规范推荐沉降回归）</option>
                 <option value="exponential">指数曲线法（三点法广义回归）</option>
                 <option value="hoshino">星野法（√t 固结模型）</option>
               </select>
@@ -434,7 +447,7 @@ export function HsrSpecialAnalysisPanel({
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-accent px-3.5 font-semibold text-white hover:brightness-105 disabled:opacity-50"
               >
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-                <span>{hasDataset ? '拟合当前台账并评估铺轨条件' : '运行高铁桥墩沉降拟合示范'}</span>
+                <span>{hasDataset ? '拟合当前台账并评估稳定性' : '运行多模型沉降回归示范'}</span>
               </button>
             </div>
 
@@ -443,13 +456,21 @@ export function HsrSpecialAnalysisPanel({
                 type="button"
                 onClick={() =>
                   sendToAi(
-                    `请作为高铁线下工程沉降评估专家，审阅「${projectName}」的沉降曲线拟合预测与无砟轨道铺设条件评估结果：\n${settlementReport.summaryMarkdown}\n请重点核查相关系数 R≥0.92、恒载观测期、工后剩余沉降及相邻墩台差异沉降，出具正式评估咨询意见草稿。`
+                    `请依据选定标准（${
+                      settlementStandard === 'building-jgj8'
+                        ? '建筑与市政 JGJ 8-2016'
+                        : settlementStandard === 'pit-gb50497'
+                          ? '深基坑 GB 50497-2019'
+                          : settlementStandard === 'highway-jtg'
+                            ? '公路软基 JTG'
+                            : '高铁无砟轨道 TB 10601 / 铁建设158号'
+                    }），审阅「${projectName}」的四模型沉降回归预测与稳定性评估结果：\n${settlementReport.summaryMarkdown}\n请重点核查相关系数 R、近期沉降速率、工后剩余沉降及相邻差异沉降，出具评估咨询意见草稿。`
                   )
                 }
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>让 Survey AI 出具沉降铺轨评估报告</span>
+                <span>让 Survey AI 出具沉降稳定评估报告</span>
               </button>
             ) : null}
           </div>
@@ -595,7 +616,7 @@ export function HsrSpecialAnalysisPanel({
                               }`}
                             >
                               {m.correlationR >= 0.92 && m.postConstructionResidualMm <= activeSettlementPt.postSettlementLimitMm
-                                ? '满足铺轨条件'
+                                ? (settlementStandard === 'hsr-tb10601' ? '满足铺轨条件' : '满足稳定条件')
                                 : '待继续观测'}
                             </span>
                           </td>
@@ -615,6 +636,16 @@ export function HsrSpecialAnalysisPanel({
         <div className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-[12px]">
+              <select
+                aria-label="选择隧道监控量测行业规范"
+                value={tunnelStandard}
+                onChange={(e) => setTunnelStandard(e.target.value as typeof tunnelStandard)}
+                className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+              >
+                <option value="highway-jtg">公路/市政山岭隧道（JTG / GB 50026）</option>
+                <option value="metro-gb50308">地铁盾构与暗挖区间（GB/T 50308）</option>
+                <option value="railway-75">铁路隧道 SAA/DSMS（工管办函〔2014〕75号）</option>
+              </select>
               <input
                 value={saaSectionName}
                 onChange={(e) => setSaaSectionName(e.target.value)}

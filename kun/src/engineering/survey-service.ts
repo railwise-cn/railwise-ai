@@ -40,6 +40,7 @@ import {
   SurveyControlPackageExportArchiveRequestV1
 } from '../contracts/survey.js'
 import { buildSurveySmartDiagnostics } from './survey-ai-diagnostics.js'
+import { shouldEnableHsrCpiiiDeliverables } from './survey-scenario-catalog.js'
 import {
   buildCpiiiCosaIn2Export,
   buildCpiiiDraftWorkwiseSource,
@@ -4774,9 +4775,24 @@ export class SurveyService {
       )
     }
 
-    // Pre-adjustment geometric checks (FSDI-GDPAS / TSDI_HRSADJ: Third-side cosine check & Reciprocal distance check)
+    const activeProjectMeta = this.options.getProject?.(params.projectId) as
+      | { taskContext?: { scenarioId?: string } }
+      | undefined
+    const enableHsrCpiii = shouldEnableHsrCpiiiDeliverables({
+      scenarioId: activeProjectMeta?.taskContext?.scenarioId,
+      planeGradePreset: params.planeGradePreset,
+      heightGradePreset: params.heightGradePreset
+    })
+
+    // Pre-adjustment geometric checks (Third-side cosine check & Reciprocal distance check)
+    const thirdSideLimitMm = enableHsrCpiii
+      ? 2.0
+      : Math.max(
+          2.0,
+          Math.round(2 * Math.SQRT2 * PLANE_GRADE_STANDARDS[params.planeGradePreset].distanceFixedMm * 10) / 10
+        )
     const thirdSideCheck = hasPlaneNetwork
-      ? checkCpiiiThirdSideCosineDiscrepancy({ observations: planeObservations })
+      ? checkCpiiiThirdSideCosineDiscrepancy({ observations: planeObservations, limitMm: thirdSideLimitMm })
       : null
     const reciprocalDistanceCheck = hasPlaneNetwork
       ? checkReciprocalDistances({
@@ -4784,9 +4800,10 @@ export class SurveyService {
           gradePreset: params.planeGradePreset
         })
       : null
-    const cpiiiLevelingSpecialCheck = hasHeightNetwork
-      ? checkCpiiiLevelingLoopDiscrepancies({ observations: heightObservations })
-      : null
+    const cpiiiLevelingSpecialCheck =
+      enableHsrCpiii && hasHeightNetwork
+        ? checkCpiiiLevelingLoopDiscrepancies({ observations: heightObservations })
+        : null
 
     // Merge plane known points (explicit user edits override file-embedded values)
     const planeKnownById = new Map<string, PlaneKnownPoint>()
@@ -5305,14 +5322,16 @@ export class SurveyService {
     const supersededSet = new Set(params.supersededIds.filter((id) => id !== checked.id))
     const hMap = new Map<string, number>()
     for (const hp of heightSolution?.points ?? []) hMap.set(hp.id, hp.height)
-    const hsrLayoutAudit = auditHsrCpiiiLayoutAndTieRules({
-      points: planeSolution?.points ?? localTopologyPoints,
-      planeKnownPoints: [...planeKnownById.values()],
-      planeObservations,
-      heightBenchmarks: [...bmById.values()],
-      heightObservations,
-      heightMap: hMap
-    })
+    const hsrLayoutAudit = enableHsrCpiii
+      ? auditHsrCpiiiLayoutAndTieRules({
+          points: planeSolution?.points ?? localTopologyPoints,
+          planeKnownPoints: [...planeKnownById.values()],
+          planeObservations,
+          heightBenchmarks: [...bmById.values()],
+          heightObservations,
+          heightMap: hMap
+        })
+      : null
 
     const draftPkg: SurveyControlPackageState = {
       schemaVersion: 1,
@@ -5379,7 +5398,8 @@ export class SurveyService {
       packageState: draftPkg,
       readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
       network: checked,
-      adjustment: adjustmentDetail?.result ? { run: adjustmentDetail.run, result: adjustmentDetail.result } : null
+      adjustment: adjustmentDetail?.result ? { run: adjustmentDetail.run, result: adjustmentDetail.result } : null,
+      enableHsrCpiii
     })
 
     const finalPkg: SurveyControlPackageState = {

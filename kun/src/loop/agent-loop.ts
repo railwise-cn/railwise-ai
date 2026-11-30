@@ -212,8 +212,19 @@ function boundedUnicodeCharacterCount(value: string, max: number): number {
   return count
 }
 
-const PARALLEL_READ_ONLY_TOOL_NAMES = new Set(['read', 'grep', 'find', 'ls'])
-const MAX_PARALLEL_TOOL_CALLS = 3
+const PARALLEL_READ_ONLY_TOOL_NAMES = new Set([
+  'read',
+  'grep',
+  'find',
+  'ls',
+  'survey_read_context',
+  'survey_read_evidence',
+  'read_task_context',
+  'read_skill_resource',
+  'standard_query',
+  'tool_norm_cite'
+])
+const MAX_PARALLEL_TOOL_CALLS = 6
 const MAX_TURN_MODEL_STEPS = 64
 const MAX_INCOMPLETE_COMPLETION_RECOVERIES = 2
 const MAX_BROWSER_SUPPRESSION_RECOVERIES = 2
@@ -487,7 +498,14 @@ export function allowedToolNamesWithGuiStateTools(
 }
 
 export type AgentLoopOptions = {
-  engineeringTurnPolicy?: (threadId: string, projectId: string, turnId: string) => Promise<{ instruction: string; allowedToolNames: string[]; executionPaused?: boolean; disallowedSkillIds?: readonly string[] }>
+  engineeringTurnPolicy?: (threadId: string, projectId: string, turnId: string) => Promise<{
+    instruction: string
+    allowedToolNames: string[]
+    disallowedToolNames?: readonly string[]
+    executionPaused?: boolean
+    unifiedHarnessMode?: boolean
+    disallowedSkillIds?: readonly string[]
+  }>
   workspaceTrust?: WorkspaceTrustReader
   executionScope?: (threadId: string, turnId: string) => Promise<ExecutionScope>
   validateTaskPermission?: (threadId: string, permissionId?: string) => Promise<unknown>
@@ -1255,12 +1273,17 @@ export class AgentLoop {
       workspace: thread?.workspace ?? '',
       project: thread?.projectId
     })
-    const planTurnActive = !engineeringTurn && (effectiveMode === 'plan' || Boolean(activePlanContext))
+    const lockedEngineeringPlanTurn = engineeringTurn && !engineeringPolicy?.unifiedHarnessMode
+    const engineeringUnifiedHarness = Boolean(engineeringTurn && engineeringPolicy?.unifiedHarnessMode)
+    const engineeringDisallowedToolNames = engineeringUnifiedHarness
+      ? engineeringPolicy?.disallowedToolNames
+      : undefined
+    const planTurnActive = !lockedEngineeringPlanTurn && (effectiveMode === 'plan' || Boolean(activePlanContext))
     const turnPrompt = turn?.prompt || latestUserMessageText(healed.items, turnId)
     const workflowPrompt = continuationTurn?.prompt
       ? `${continuationTurn.prompt}\n${turnPrompt}`
       : turnPrompt
-    const requiresFileDeliverable = !engineeringTurn && !planTurnActive && promptRequiresFileDeliverable(workflowPrompt)
+    const requiresFileDeliverable = !lockedEngineeringPlanTurn && !planTurnActive && promptRequiresFileDeliverable(workflowPrompt)
     const requiredFileExtensions = requiredFileExtensionsForPrompt(workflowPrompt)
     const hasFileDeliverable = hasSuccessfulFileDeliverable(healed.items, turnId, workflowPrompt)
     const userInputDisabled = turn?.disableUserInput === true
@@ -1273,10 +1296,10 @@ export class AgentLoop {
           hallucinatedToolRecord: (this.hallucinatedToolRecordRecoveriesByTurn.get(turnId) ?? 0) > 0
         })
       : null
-    const activeGoalInstruction = engineeringTurn || planTurnActive || userInputDisabled
+    const activeGoalInstruction = lockedEngineeringPlanTurn || planTurnActive || userInputDisabled
       ? null
       : goalContinuationInstruction(thread?.goal)
-    const activeTodoInstruction = engineeringTurn || planTurnActive || userInputDisabled
+    const activeTodoInstruction = lockedEngineeringPlanTurn || planTurnActive || userInputDisabled
       ? null
       : todoContinuationInstruction(thread?.todos)
     const skillAllowedToolNames = allowedToolNamesWithGuiStateTools(
@@ -1288,9 +1311,11 @@ export class AgentLoop {
       skillAllowedToolNames,
       thread?.agentProfile?.toolAllowlist
     )
-    // Domain capability limits apply to advertisement AND tool dispatch. A
-    // natural-language approval or an old plan cannot authorize a new turn.
-    const allowedToolNames = engineeringTurn
+    // Domain capability limits apply to advertisement AND tool dispatch. Locked
+    // Typed-Plan turns stay strictly allowlisted; interactive Survey AI turns
+    // run on the exact same general harness as Code mode while gating unapproved
+    // Typed-Plan-only execution tools via `disallowedToolNames`.
+    const allowedToolNames = lockedEngineeringPlanTurn
       ? intersectAgentToolAllowlist(engineeringPolicy?.allowedToolNames ?? [], thread?.agentProfile?.toolAllowlist)
       : generalAllowedToolNames
     const allowedMcpProviderIds = normalizeAgentAllowlist(thread?.agentProfile?.mcpAllowlist)
@@ -1301,7 +1326,7 @@ export class AgentLoop {
       threadId,
       turnId,
       workspace: thread?.workspace ?? '',
-      threadMode: engineeringTurn ? 'agent' : effectiveMode,
+      threadMode: lockedEngineeringPlanTurn ? 'agent' : effectiveMode,
       ...(activePlanContext ? { guiPlan: activePlanContext } : {}),
       ...(activeDesignContext ? { guiDesign: activeDesignContext } : {}),
       model: modelCapabilities,
@@ -1310,6 +1335,8 @@ export class AgentLoop {
       memoryPolicy: { enabled: Boolean(this.opts.memoryStore) },
       delegationPolicy: this.opts.delegationPolicy ?? { enabled: false },
       ...(allowedToolNames ? { allowedToolNames } : {}),
+      ...(engineeringDisallowedToolNames?.length ? { disallowedToolNames: engineeringDisallowedToolNames } : {}),
+      ...(engineeringUnifiedHarness ? { engineeringConversationEnabled: true } : {}),
       ...(allowedMcpProviderIds ? { allowedMcpProviderIds } : {}),
       approvalPolicy,
       sandboxMode,
@@ -1885,6 +1912,8 @@ export class AgentLoop {
             activeSkillIds: skillResolution.activeSkillIds,
             activeSkillResources: skillResolution.activeSkillResources,
             allowedToolNames,
+            disallowedToolNames: engineeringDisallowedToolNames,
+            engineeringConversationEnabled: engineeringUnifiedHarness,
             allowedMcpProviderIds,
             executionGrant,
             toolProviderKinds: new Map(tools.map((tool) => [tool.name, tool.providerKind])),
@@ -2024,13 +2053,15 @@ export class AgentLoop {
       threadId,
       turnId,
       workspace: thread?.workspace ?? '',
-      threadMode: engineeringTurn ? 'agent' : effectiveMode,
-      activePlanContext: engineeringTurn ? undefined : activePlanContext,
-      activeDesignContext: engineeringTurn ? undefined : activeDesignContext,
+      threadMode: lockedEngineeringPlanTurn ? 'agent' : effectiveMode,
+      activePlanContext: lockedEngineeringPlanTurn ? undefined : activePlanContext,
+      activeDesignContext: lockedEngineeringPlanTurn ? undefined : activeDesignContext,
       modelCapabilities,
       activeSkillIds: skillResolution.activeSkillIds,
       activeSkillResources: skillResolution.activeSkillResources,
       allowedToolNames,
+      disallowedToolNames: engineeringDisallowedToolNames,
+      engineeringConversationEnabled: engineeringUnifiedHarness,
       allowedMcpProviderIds,
       executionGrant,
       userInputDisabled,
@@ -2099,6 +2130,8 @@ export class AgentLoop {
     activeSkillIds: readonly string[]
     activeSkillResources?: ToolHostContext['activeSkillResources']
     allowedToolNames?: readonly string[]
+    disallowedToolNames?: readonly string[]
+    engineeringConversationEnabled?: boolean
     allowedMcpProviderIds?: readonly string[]
     executionGrant?: ExecutionGrant
     userInputDisabled?: boolean
@@ -2303,6 +2336,8 @@ export class AgentLoop {
     activeSkillIds: readonly string[]
     activeSkillResources?: ToolHostContext['activeSkillResources']
     allowedToolNames?: readonly string[]
+    disallowedToolNames?: readonly string[]
+    engineeringConversationEnabled?: boolean
     allowedMcpProviderIds?: readonly string[]
     executionGrant?: ExecutionGrant
     userInputDisabled?: boolean
@@ -2323,6 +2358,8 @@ export class AgentLoop {
       memoryPolicy: { enabled: Boolean(this.opts.memoryStore) },
       delegationPolicy: this.opts.delegationPolicy ?? { enabled: false },
       ...(input.allowedToolNames ? { allowedToolNames: input.allowedToolNames } : {}),
+      ...(input.disallowedToolNames?.length ? { disallowedToolNames: input.disallowedToolNames } : {}),
+      ...(input.engineeringConversationEnabled ? { engineeringConversationEnabled: true } : {}),
       ...(input.allowedMcpProviderIds ? { allowedMcpProviderIds: input.allowedMcpProviderIds } : {}),
       ...(input.executionGrant ? {
         executionGrant: input.executionGrant,

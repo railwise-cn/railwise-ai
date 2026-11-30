@@ -142,7 +142,7 @@ describe('Survey composer continuity', () => {
 
   it('restores project drafts and independent efforts after switching and after settings remount', async () => {
     await render()
-    expect(composer.composerReasoningEffort).toBe('max')
+    expect(composer.composerReasoningEffort).toBe('medium')
     await act(async () => {
       composer.setInput('Project A question')
       composer.onComposerReasoningEffortChange?.('low')
@@ -150,7 +150,7 @@ describe('Survey composer continuity', () => {
     await act(async () => select('project-b', 'thread-b'))
     await render('project-b', 'thread-b')
     expect(composer.input).toBe('')
-    expect(composer.composerReasoningEffort).toBe('max')
+    expect(composer.composerReasoningEffort).toBe('medium')
     await act(async () => {
       composer.setInput('Project B question')
       composer.onComposerReasoningEffortChange?.('high')

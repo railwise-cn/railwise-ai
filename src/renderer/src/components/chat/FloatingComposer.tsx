@@ -1871,22 +1871,22 @@ export function FloatingComposer({
                 onClick={() => openToolbarPicker('skills')}
               />
             ) : null}
+            {!compact || Boolean(onPlanCommand) ? (
+              <ComposerActionItem
+                label={t('composerMenuPlanMode')}
+                icon={ListTodo}
+                checked={mode === 'plan'}
+                disabled={!canTogglePlanMode}
+                onClick={handlePlanToolbarClick}
+              />
+            ) : null}
             {!compact ? (
-              <>
-                <ComposerActionItem
-                  label={t('composerMenuPlanMode')}
-                  icon={ListTodo}
-                  checked={mode === 'plan'}
-                  disabled={!canTogglePlanMode}
-                  onClick={handlePlanToolbarClick}
-                />
-                <ComposerActionItem
-                  label={t('composerMenuPursueGoal')}
-                  icon={Target}
-                  disabled={!canOpenGoalPanel}
-                  onClick={handleGoalMenuClick}
-                />
-              </>
+              <ComposerActionItem
+                label={t('composerMenuPursueGoal')}
+                icon={Target}
+                disabled={!canOpenGoalPanel}
+                onClick={handleGoalMenuClick}
+              />
             ) : null}
             {showPluginPicker ? (
               <ComposerActionItem
@@ -2390,7 +2390,9 @@ export function FloatingComposer({
                     ) : null}
                     {mode === 'plan' ? (
                       <span
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-ds-hover px-2.5 text-[13px] font-medium text-ds-muted"
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full bg-ds-hover font-medium text-ds-muted ${
+                          compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[13px]'
+                        }`}
                         title={t('slashCommandPlanTitle')}
                       >
                         <ListTodo className="h-3.5 w-3.5" strokeWidth={1.9} />

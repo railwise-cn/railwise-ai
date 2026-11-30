@@ -35,6 +35,9 @@ export type LiveProjectViewState = {
   projectId: string
   projectName: string
   taskType: string
+  scenarioId?: string
+  scenarioName?: string
+  standardCode?: string
   stageLabel: string
   activeStep?: 1 | 2 | 3 | 4 | 5
   activeStepLabel?: string
@@ -49,6 +52,7 @@ export type EngineeringConversationDraft = {
   attachments: AttachmentReference[]
   uploading: boolean
   error: string | null
+  mode?: 'agent' | 'plan'
   reasoningEffort?: ComposerReasoningEffort
   viewContext?: EngineeringEvidenceReference
   /** Explicitly selected evidence survives navigation until the question is sent. */

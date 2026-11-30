@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { ApprovalPolicy, SandboxMode } from '@shared/app-settings'
 import type { CallableCapabilityChoice, CallableCapabilityReference } from '@shared/callable-capabilities'
+import type { ChatBlock } from '../../agent/types'
 import { getProvider } from '../../agent/registry'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import type { CoreRuntimeInfoJson } from '../../agent/runtime-contract'
@@ -47,20 +48,29 @@ function professionalAttachmentError(error: unknown, fallback: string): string {
   return cleaned || fallback
 }
 
-export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId, unavailableReason, onSurveyFiles }: {
-  workspaceRoot: string; projectId: string; ready: boolean; threadId: string | null; unavailableReason?: string; onSurveyFiles: (files: File[]) => void
+export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId, unavailableReason, replyQuestion, onSurveyFiles }: {
+  workspaceRoot: string
+  projectId: string
+  ready: boolean
+  threadId: string | null
+  unavailableReason?: string
+  replyQuestion?: Extract<ChatBlock, { kind: 'user_input' }>
+  onSurveyFiles: (files: File[]) => void
 }): ReactElement {
   const { t } = useTranslation('common')
   const scope = JSON.stringify([workspaceRoot, projectId])
   const draft = useEngineeringConversationDrafts((state) => state.drafts[scope] ?? EMPTY_ENGINEERING_DRAFT)
   const update = useEngineeringConversationDrafts((state) => state.update)
-  const { busy, queuedMessages, composerModel, composerProviderId, composerPickList, composerModelGroups, setComposerModel, sendMessage, interrupt, removeQueuedMessage, probeRuntime } = useChatStore(useShallow((state) => ({
+  const { busy, queuedMessages, composerModel, composerProviderId, composerPickList, composerModelGroups, setComposerModel, sendMessage, interrupt, removeQueuedMessage, probeRuntime, resolveUserInput } = useChatStore(useShallow((state) => ({
     busy: state.busy, queuedMessages: state.queuedMessages,
     composerModel: state.composerModel, composerPickList: state.composerPickList, composerModelGroups: state.composerModelGroups,
     composerProviderId: state.composerProviderId,
     setComposerModel: state.setComposerModel, sendMessage: state.sendMessage, interrupt: state.interrupt, removeQueuedMessage: state.removeQueuedMessage,
-    probeRuntime: state.probeRuntime
+    probeRuntime: state.probeRuntime, resolveUserInput: state.resolveUserInput
   })))
+  const mode: 'agent' | 'plan' = draft.mode === 'plan' ? 'plan' : 'agent'
+  const setMode = (nextMode: 'agent' | 'plan'): void => update(scope, (value) => ({ ...value, mode: nextMode }))
+  const submittingQuestionRef = useRef<string | null>(null)
   const [runtimeInfo, setRuntimeInfo] = useState<CoreRuntimeInfoJson | null>(null)
   const [executionSettings, setExecutionSettings] = useState<ComposerExecutionSettings | null>(null)
   const [executionApplying, setExecutionApplying] = useState(false)
@@ -81,7 +91,10 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
     })
   }
 
-  const effort = draft.reasoningEffort ?? 'max'
+  // Balanced default reasoning effort ('medium') prevents multi-minute stalling
+  // on routine surveying Q&A and report drafting while keeping 'high' / 'max'
+  // one click away in the model picker.
+  const effort = draft.reasoningEffort ?? 'medium'
   const setEffort = (reasoningEffort: ComposerReasoningEffort): void => update(scope, value => ({ ...value, reasoningEffort }))
   const isCurrentThread = (): boolean => {
     const state = useChatStore.getState()
@@ -223,7 +236,25 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
       update(scope, (value) => ({ ...value, error: t('engineeringAttachmentNotReady') })); return
     }
     if (!draft.input.trim() && !draft.attachments.length && !selectedCapabilities.length) return
-    const text = draft.input.trim() || (selectedCapabilities.length ? `/${selectedCapabilities.map((item) => item.id).join(' /')}` : t('engineeringAttachmentOnlyPrompt'))
+    const trimmed = draft.input.trim()
+    if (replyQuestion && trimmed && !draft.attachments.length && !selectedCapabilities.length && typeof resolveUserInput === 'function') {
+      if (submittingQuestionRef.current === replyQuestion.requestId) return
+      submittingQuestionRef.current = replyQuestion.requestId
+      const question = replyQuestion.questions[0]
+      try {
+        await resolveUserInput(replyQuestion.id, {
+          kind: 'submit',
+          answers: question
+            ? [{ id: question.id, label: question.header || question.question, value: trimmed }]
+            : []
+        })
+        update(scope, (value) => ({ ...value, input: value.input === draft.input ? '' : value.input, error: null }))
+      } finally {
+        if (submittingQuestionRef.current === replyQuestion.requestId) submittingQuestionRef.current = null
+      }
+      return
+    }
+    const text = trimmed || (selectedCapabilities.length ? `/${selectedCapabilities.map((item) => item.id).join(' /')}` : t('engineeringAttachmentOnlyPrompt'))
     const context = draft.evidenceContext ?? draft.viewContext
     const basePrompt = context?.typedEvidence
       ? `${text}\n\nSelected Survey evidence (reference only, not execution approval): ${JSON.stringify(context)}\nRead this exact typedEvidence using survey_read_evidence before answering. Do not substitute another record or execute a calculation. If unavailable or stale, report that limitation.`
@@ -234,11 +265,12 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
         ? live.activePreviewFilePath
         : undefined
     const liveEnvelope = live
-      ? `\n\n[Current Left-Pane Workspace View: project="${live.projectName}", taskType="${live.taskType}", stage="${live.activeStepLabel || live.stageLabel}", domain="${live.activeDomain}"${livePreviewPath ? `, activePreviewFile="${livePreviewPath}"` : ''}${live.summaryBadge ? `, status="${live.summaryBadge}"` : ''}]`
+      ? `\n\n[Current Left-Pane Workspace View: project="${live.projectName}", taskType="${live.taskType}"${live.scenarioId ? `, scenario="${live.scenarioId}"` : ''}${live.standardCode ? `, standard="${live.standardCode}"` : ''}, stage="${live.activeStepLabel || live.stageLabel}", domain="${live.activeDomain}"${livePreviewPath ? `, activePreviewFile="${livePreviewPath}"` : ''}${live.summaryBadge ? `, status="${live.summaryBadge}"` : ''}]`
       : ''
     const prompt = `${basePrompt}${liveEnvelope}`
     const capabilityReferences = selectedCapabilities.map(({ kind, id }) => ({ kind, id }))
-    const sent = await sendMessage(prompt, 'agent', {
+    const activeMode: 'agent' | 'plan' = mode === 'plan' ? 'plan' : 'agent'
+    const sent = await sendMessage(prompt, activeMode, {
       displayText: text,
       attachments: draft.attachments, attachmentIds: draft.attachments.map((item) => item.id),
       ...(capabilityReferences.length ? { capabilityReferences } : {}),
@@ -302,8 +334,11 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
     </div> : null}
     <FloatingComposer
       variant="compact" forceToolbarRow workspaceRootOverride={workspaceRoot}
+      replyingToQuestion={Boolean(replyQuestion)}
       input={draft.input} setInput={(input) => update(scope, (value) => ({ ...value, input }))}
-      mode="agent" setMode={() => undefined} busy={Boolean(threadId) && busy}
+      mode={mode}
+      setMode={setMode}
+      busy={Boolean(threadId) && busy}
       runtimeReady={ready && Boolean(threadId)} hasActiveThread={Boolean(threadId)}
       unavailableReason={!ready ? unavailableReason : !projectId ? t('engineeringCreateProjectBind') : !threadId ? t('engineeringConversationPreparing') : undefined}
       composerModel={composerModel} composerPickList={composerPickList} composerModelGroups={composerModelGroups}
@@ -330,5 +365,6 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
       }}
       onRetryAttachment={(id) => void retryAttachment(id)}
       onSend={() => void send()} onInterrupt={(options) => { if (isCurrentThread()) void interrupt(options) }}
+      onPlanCommand={() => undefined}
     /></div>
 }

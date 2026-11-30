@@ -125,6 +125,10 @@ export type ToolHostContext = {
   allowedMcpProviderIds?: readonly string[]
   /** Optional tool-name allow-list. When set, other tools are not advertised or executed. */
   allowedToolNames?: readonly string[]
+  /** Optional tool-name deny-list. Tools listed here are neither advertised nor executable. */
+  disallowedToolNames?: readonly string[]
+  /** Enables engineering project conversation tools on unified-harness engineering threads. */
+  engineeringConversationEnabled?: boolean
   approvalPolicy: ApprovalPolicy
   /** Filesystem/command sandbox selected for this turn. Defaults at execution time for old callers. */
   sandboxMode?: SandboxMode

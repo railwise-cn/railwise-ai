@@ -10,7 +10,7 @@ import { SurveyService } from './survey-service.js'
 import { importWorkwiseSurveyNetwork } from './survey-test-helpers.js'
 
 describe('Engineering AI orchestration', () => {
-  it('sets a professional user-facing response contract for Survey AI', async () => {
+  it('sets a unified-harness engineering integrity & fast-path contract for Survey AI', async () => {
     const orchestrator = new EngineeringAiOrchestrator({
       context: {} as never,
       repository: { planForTurn: () => null } as never,
@@ -21,9 +21,11 @@ describe('Engineering AI orchestration', () => {
 
     const policy = await orchestrator.conversationPolicy('survey-thread', 'survey-project', 'consultation-turn')
 
-    expect(policy.instruction).toMatch(/user-facing.*survey.*answer.*measurement.*evidence/i)
-    expect(policy.instruction).toContain('Never reveal tool or API names')
-    expect(policy.instruction).toContain('never repeat them in the user-facing answer')
+    expect(policy.unifiedHarnessMode).toBe(true)
+    expect(policy.instruction).toContain('same full agent harness')
+    expect(policy.instruction).toContain('Fast-path efficiency')
+    expect(policy.instruction).toContain('never invent or hand-compute')
+    expect(policy.disallowedToolNames).toContain('report_export')
   })
 
   it('creates bounded plans, rejects unsafe tools and replays idempotent requests', async () => {

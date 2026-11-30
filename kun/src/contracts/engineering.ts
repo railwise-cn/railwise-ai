@@ -26,7 +26,17 @@ export const RevisionMutationV1 = z.object({
 }).strict()
 export type RevisionMutationV1 = z.infer<typeof RevisionMutationV1>
 
+export const EngineeringSurveyTierV1 = z.enum([
+  'control-datum',
+  'construction-special',
+  'deformation-monitoring'
+])
+export type EngineeringSurveyTierV1 = z.infer<typeof EngineeringSurveyTierV1>
+
 export const EngineeringTaskContextV1 = z.object({
+  surveyTier: EngineeringSurveyTierV1.optional(),
+  scenarioId: z.string().max(100).optional(),
+  industryDomain: z.string().max(100).optional(),
   networkType: z.string().max(100).optional(),
   coordinateSystem: z.string().max(200).optional(),
   verticalDatum: z.string().max(200).optional(),
