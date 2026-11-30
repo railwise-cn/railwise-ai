@@ -40,6 +40,7 @@ import {
   collectAssistantTextForTurn,
   findLatestUserBlockId,
   findReusableEmptyThreadId,
+  hasPendingHumanControl,
   hasPendingRuntimeWork,
   reconcileOptimisticUserBlock,
   settlePendingRuntimeWorkAfterInterrupt,
@@ -675,6 +676,10 @@ export function createMaintenanceActions(
             : b
         )
       }))
+      const afterResolve = get()
+      if (afterResolve.busy && !hasPendingHumanControl(afterResolve.blocks)) {
+        armBusyWatchdog(set, get)
+      }
     } catch (e) {
       const msg = formatRuntimeError(e)
       const code = getRuntimeErrorCode(e)

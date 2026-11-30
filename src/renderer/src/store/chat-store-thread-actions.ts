@@ -50,6 +50,7 @@ import {
   collectAssistantTextForTurn,
   findLatestUserBlockId,
   findReusableEmptyThreadId,
+  hasPendingHumanControl,
   hasPendingRuntimeWork,
   reconcileOptimisticUserBlock,
   threadSnapshotLooksRunning,
@@ -386,6 +387,7 @@ export function createThreadActions(
         ? state.currentTurnId ?? latestTurnId ?? null
         : null
 
+      const waitingForHuman = hasPendingHumanControl(blocks)
       set((s) => ({
         activeThreadId,
         activeThreadGoal: goal ?? null,
@@ -394,7 +396,7 @@ export function createThreadActions(
         lastSeq: latestSeq,
         liveReasoning: '',
         liveAssistant: '',
-        error: busy ? runtimeStreamRecoveringMessage() : null,
+        error: busy && !waitingForHuman ? runtimeStreamRecoveringMessage() : null,
         busy,
         currentTurnId,
         currentTurnUserId,
@@ -420,7 +422,7 @@ export function createThreadActions(
       }
       subscribeThreadEventsWithRecovery(p, activeThreadId, latestSeq, sink, ac.signal, get)
       if (busy) {
-        armBusyWatchdog(set, get)
+        if (!waitingForHuman) armBusyWatchdog(set, get)
       } else {
         resetBusyRecoveryAttempts()
         if (get().queuedMessages.length > 0) {
@@ -505,7 +507,7 @@ export function createThreadActions(
       sseAbortRef.current = ac
       const sink = buildThreadEventSink(set, get, { threadId: id, signal: ac.signal, sinceSeq: latestSeq })
       subscribeThreadEventsWithRecovery(p, id, latestSeq, sink, ac.signal, get)
-      if (busy) armBusyWatchdog(set, get)
+      if (busy && !hasPendingHumanControl(blocks)) armBusyWatchdog(set, get)
     } catch (e) {
       set({
         error: formatRuntimeError(e),

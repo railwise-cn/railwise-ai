@@ -980,4 +980,45 @@ describe('Windows browser-to-HTML task regression', () => {
     expect(f.tasks.projectApprovalHistory(task.threadId,[legacy])[0]).not.toHaveProperty('text')
     expect((await f.sessionStore.loadItems(task.threadId)).at(-1)).toMatchObject({kind:'user_message',text:input.text})
   })
+  it('restores live pending approval requests into thread items on reload without duplicating existing items', async () => {
+    const f = await fixture()
+    const started = await f.coordinator.command({threadId:f.origin.id,idempotencyKey:'pending-approval-reload',request:{prompt:'写入技术报告初稿'}})
+    if (started.kind !== 'task_started') throw new Error('expected task')
+    const task = started.task!, now = new Date().toISOString()
+    const approval = {
+      id:'appr_pending_write',
+      threadId:task.threadId,
+      turnId:started.turn.turnId,
+      toolName:'write',
+      summary:'Run write\nTarget: <workspace>/y7/04_严密平差报告/技术报告.md',
+      requestHash:'hash-write-1',
+      status:'pending' as const,
+      createdAt:now
+    }
+    f.repository.saveHumanRequest({
+      id:approval.id,
+      threadId:task.threadId,
+      turnId:approval.turnId,
+      kind:'approval',
+      message:approval.summary,
+      payload:{approval},
+      status:'pending',
+      createdAt:now,
+      updatedAt:now
+    })
+    const projected = f.tasks.projectApprovalHistory(task.threadId, [])
+    expect(projected).toMatchObject([{
+      id:'approval-appr_pending_write',
+      turnId:started.turn.turnId,
+      threadId:task.threadId,
+      kind:'approval',
+      approvalId:'appr_pending_write',
+      requestHash:'hash-write-1',
+      toolName:'write',
+      status:'pending',
+      summary:approval.summary
+    }])
+    // Calling again when the item is already present must not duplicate it.
+    expect(f.tasks.projectApprovalHistory(task.threadId, projected)).toHaveLength(1)
+  })
 })

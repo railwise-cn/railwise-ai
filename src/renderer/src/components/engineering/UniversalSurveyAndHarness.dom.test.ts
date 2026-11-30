@@ -203,4 +203,63 @@ describe('Universal survey scenarios & Code-parity Survey AI harness', () => {
       expect.objectContaining({ reasoningEffort: 'medium' })
     )
   })
+
+  it('forwards pending approval blocks and activeControls to Survey AI timeline without dropping them', async () => {
+    const workspaceRoot = '/survey-ws'
+    useChatStore.setState({
+      route: 'engineering',
+      workspaceRoot,
+      runtimeConnection: 'ready',
+      activeThreadId: 'thr-appr',
+      threads: [{ id: 'thr-appr', domain: 'engineering', projectId: 'proj-1', workspace: workspaceRoot }] as never,
+      blocks: [
+        { kind: 'user', id: 'u1', text: '报告呢？' },
+        { kind: 'assistant', id: 'a1', text: '我现在把报告初稿写出来。' },
+        {
+          kind: 'approval',
+          id: 'approval-appr_write_1',
+          approvalId: 'appr_write_1',
+          toolName: 'write',
+          summary: 'Run write\nTarget: <workspace>/y7/04_严密平差报告/技术报告初稿.md',
+          status: 'pending'
+        }
+      ] as never,
+      liveReasoning: '',
+      liveAssistant: '',
+      busy: true
+    })
+
+    await act(async () => {
+      root.render(
+        createElement(EngineeringAiCommandCenter, {
+          workspaceRoot,
+          runtimeReady: true,
+          project: {
+            id: 'proj-1',
+            name: 'y7',
+            taskType: 'control-network',
+            taskContext: { scenarioId: 'hsr-railway-cp', surveyTier: 'control-datum', standard: 'TB 10601-2009' },
+            monitoringType: 'control-network',
+            unit: 'mm',
+            revision: 1,
+            reportPeriod: {}
+          },
+          dataset: null,
+          analysis: null,
+          onCreateProject: () => undefined,
+          onImportData: () => undefined,
+          onSurveyFiles: () => undefined,
+          onOpenTab: () => undefined,
+          onRefresh: () => undefined
+        })
+      )
+    })
+
+    const timeline = container.querySelector('[data-testid="unified-message-timeline"]')!
+    expect(timeline.getAttribute('data-block-kinds')).toBe('user,assistant,approval')
+    expect(Array.isArray(capturedTimelineProps.activeControls)).toBe(true)
+    expect((capturedTimelineProps.activeControls as Array<{ kind: string; approvalId?: string }>).some(
+      (item) => item.kind === 'approval' && item.approvalId === 'appr_write_1'
+    )).toBe(true)
+  })
 })

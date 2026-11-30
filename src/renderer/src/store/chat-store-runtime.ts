@@ -22,6 +22,7 @@ import { isClawThread } from './chat-store-helpers'
 import {
   collectAssistantTextForTurn,
   expirePendingApprovals,
+  hasPendingHumanControl,
   reconcileOptimisticUserBlock,
   settlePendingRuntimeWorkAfterInterrupt,
   threadSnapshotLooksRunning,
@@ -548,6 +549,13 @@ export function armBusyWatchdog(
   set: (partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)) => void,
   get: () => ChatState
 ): void {
+  // Never arm the stuck-turn watchdog while waiting for human approval or
+  // human input: firing recoverActiveTurn while waiting for the user causes
+  // spurious recovery banners and premature timeout aborts.
+  if (hasPendingHumanControl(get().blocks)) {
+    clearBusyWatchdog()
+    return
+  }
   armBusyWatchdogImpl(set, get, {
     timeoutMs: BUSY_WATCHDOG_MS,
     maxAttempts: MAX_BUSY_RECOVERY_ATTEMPTS,
@@ -969,6 +977,8 @@ export function buildThreadEventSink(
     },
     onApproval: (req) => {
       if (!isCurrentStream()) return
+      resetBusyRecoveryAttempts()
+      clearBusyWatchdog()
       const approvalState = get()
       notifyTerminal(
         req.threadId ?? approvalState.activeThreadId,
@@ -979,7 +989,6 @@ export function buildThreadEventSink(
       )
       set((s) => {
         if (!isCurrentStream()) return {}
-        resetBusyRecoveryAttempts()
         if (s.blocks.some((b) => b.kind === 'approval' && b.approvalId === req.approvalId)) {
           return {}
         }
@@ -1004,6 +1013,22 @@ export function buildThreadEventSink(
           error: clearRuntimeStreamRecoveringError(s.error)
         }
       })
+    },
+    onApprovalStatus: (ev) => {
+      if (!isCurrentStream()) return
+      resetBusyRecoveryAttempts()
+      set((s) => ({
+        error: clearRuntimeStreamRecoveringError(s.error),
+        blocks: s.blocks.map((b) =>
+          b.kind === 'approval' && b.approvalId === ev.approvalId
+            ? { ...b, status: ev.status, errorMessage: undefined }
+            : b
+        )
+      }))
+      const current = get()
+      if (current.busy && !hasPendingHumanControl(current.blocks)) {
+        armBusyWatchdog(set, get)
+      }
     },
     onUserInput: (req) => {
       if (!isCurrentStream()) return

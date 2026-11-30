@@ -29,6 +29,12 @@ export function hasPendingRuntimeWork(block: ChatBlock): boolean {
   return false
 }
 
+export function hasPendingHumanControl(blocks: readonly ChatBlock[]): boolean {
+  return blocks.some(
+    (block) => (block.kind === 'approval' || block.kind === 'user_input') && block.status === 'pending'
+  )
+}
+
 export function settlePendingRuntimeWorkAfterInterrupt(blocks: ChatBlock[]): ChatBlock[] {
   let changed = false
   const next = blocks.map((block): ChatBlock => {

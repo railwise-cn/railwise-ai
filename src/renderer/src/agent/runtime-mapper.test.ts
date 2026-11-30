@@ -706,6 +706,33 @@ describe('approval mapping', () => {
     })).toMatchObject({ kind: 'approval', approvalId: 'approval-exact', requestHash: 'request-hash-exact' })
   })
 
+  it('preserves expired approval status and dispatches approval_resolved events', async () => {
+    expect(chatBlockFromItem({
+      id: 'approval-expired', threadId: 'thread', turnId: 'turn', role: 'tool', kind: 'approval',
+      status: 'expired', approvalId: 'appr_expired', toolName: 'write',
+      summary: 'Expired write', createdAt: '2026-11-25T00:00:00Z'
+    })).toMatchObject({ kind: 'approval', approvalId: 'appr_expired', status: 'expired' })
+
+    const resolved: Array<{ approvalId: string; status: string }> = []
+    const sink: ThreadEventSink = {
+      ...makeSink(),
+      onApprovalStatus: (ev) => {
+        resolved.push(ev)
+      }
+    }
+    await dispatchRuntimeEvent(
+      {
+        kind: 'approval_resolved',
+        seq: 12,
+        approvalId: 'appr_live_1',
+        status: 'allowed'
+      },
+      sink,
+      async () => undefined
+    )
+    expect(resolved).toEqual([{ approvalId: 'appr_live_1', status: 'allowed' }])
+  })
+
   it('does not emit duplicate approval cards from generic item events', async () => {
     let called = false
     const sink: ThreadEventSink = {
