@@ -197,9 +197,26 @@ async function waitForNativeMacDocument(cdp, filename, artifactPath) {
     { webPptDiagnostics: lastObservation })
 }
 
+export async function openPreviewedPptxInSystemApp(cdp) {
+  const inspectorVisible = await cdp.wait(`Boolean(document.querySelector('#workbench-inspector')?.getClientRects().length)`,
+    'the built-in PPTX preview inspector', 5_000).catch(() => false)
+  if (!inspectorVisible) return null
+  const buttonLabel = await cdp.wait(`(() => {
+    const inspector = document.querySelector('#workbench-inspector')
+    if (!inspector || !inspector.getClientRects().length) return null
+    const button = [...inspector.querySelectorAll('button')].find(item =>
+      item.getClientRects().length && !item.disabled &&
+      ['系统打开', '使用系统 PowerPoint / Keynote 打开'].includes(item.textContent.trim()))
+    return button ? button.textContent.trim() : null
+  })()`, 'the built-in PPTX preview system-open control', 25_000)
+  await cdp.click('#workbench-inspector button', buttonLabel)
+  return buttonLabel
+}
+
 async function readNativeOpenResult(cdp, { artifact, path }) {
   const filename = artifact.relativePath.split(/[\\/]/).at(-1)
   assert.ok(filename)
+  await openPreviewedPptxInSystemApp(cdp)
   return waitForNativeMacDocument(cdp, filename, path)
 }
 
