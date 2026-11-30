@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { canResolvePptJourneyApproval, inspectLiveWebPptApproval, inspectLiveWebPptApprovalResolution, inspectLiveWebPptSourceRead, safeWebPptErrorCode, safeWebPptRuntimeSpans, safeWebPptRuntimeSummary, safeWebPptToolDetails, validatePostRestartTurnFlow, validateWebPptTurnIdentity, verifyEditableWebPpt } from './web-ppt-journey.mjs'
+import { canResolvePptJourneyApproval, inspectLiveWebPptApproval, inspectLiveWebPptApprovalResolution, inspectLiveWebPptSourceRead, revealArtifact, safeWebPptErrorCode, safeWebPptRuntimeSpans, safeWebPptRuntimeSummary, safeWebPptToolDetails, validatePostRestartTurnFlow, validateWebPptTurnIdentity, verifyEditableWebPpt } from './web-ppt-journey.mjs'
 
 const hash = value => createHash('sha256').update(value).digest('hex')
 
@@ -214,4 +214,45 @@ test('verifyEditableWebPpt accepts split OOXML text runs and bare railwise.cn so
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('revealArtifact dismisses an auto-opened deliverable inspector overlay before clicking 1 个成果', async () => {
+  const clicks = []
+  let overlayOpen = true
+  let listOpen = false
+  const cdp = {
+    async evaluate(expr) {
+      if (expr.includes("dataset.activeOverlay === 'inspector'")) return overlayOpen
+      if (expr.includes('ul[aria-label="成果"]')) return listOpen
+      return false
+    },
+    async wait(expr) {
+      if (expr.includes('收起右侧栏')) return true
+      if (expr.includes("dataset.activeOverlay !== 'inspector'")) {
+        assert.equal(overlayOpen, false)
+        return true
+      }
+      if (expr.includes('个成果')) return '1 个成果'
+      if (expr.includes('website.pptx')) {
+        assert.equal(listOpen, true)
+        return true
+      }
+      return true
+    },
+    async click(selector, label) {
+      clicks.push({ selector, label })
+      if (selector === 'button[aria-label="收起右侧栏"]') {
+        overlayOpen = false
+        return
+      }
+      if (overlayOpen) throw new Error(`UI target is covered: ${label}`)
+      if (label === '1 个成果') listOpen = true
+    }
+  }
+  const selector = await revealArtifact(cdp, 'website.pptx')
+  assert.match(selector, /ul\[aria-label="成果"\] button$/)
+  assert.deepEqual(clicks, [
+    { selector: 'button[aria-label="收起右侧栏"]', label: undefined },
+    { selector: '.ds-message-timeline-content section[aria-label="任务"] button[aria-expanded="false"]', label: '1 个成果' }
+  ])
 })
