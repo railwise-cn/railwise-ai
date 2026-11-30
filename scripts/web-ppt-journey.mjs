@@ -591,17 +591,46 @@ export async function verifyEditableWebPpt(path, artifact, { source = webPptSour
   return { bytes: bytes.length, sha256: artifact.sha256, nativeEditableText: true }
 }
 
+async function dismissAutoOpenedInspectorOverlay(cdp) {
+  if (!await cdp.evaluate(`document.querySelector('.ds-workbench-shell')?.dataset.activeOverlay === 'inspector'`)) return false
+  const closeButton = 'button[aria-label="收起右侧栏"]'
+  await cdp.wait(`Boolean(document.querySelector(${literal(closeButton)})?.getClientRects().length) || document.querySelector('.ds-workbench-shell')?.dataset.activeOverlay !== 'inspector'`,
+    'the auto-opened deliverable preview panel to finish mounting its close control', 20_000)
+  if (!await cdp.evaluate(`document.querySelector('.ds-workbench-shell')?.dataset.activeOverlay === 'inspector'`)) return true
+  await cdp.click(closeButton)
+  await cdp.wait(`(() => {
+    const shell = document.querySelector('.ds-workbench-shell')
+    const main = shell?.querySelector('main')
+    return Boolean(shell && shell.dataset.activeOverlay !== 'inspector' && main && !main.inert && !main.hasAttribute('inert'))
+  })()`, 'the auto-opened deliverable preview overlay to close so the original conversation is interactive', 15_000)
+  return true
+}
+
+async function clickMainConversationControl(cdp, selector, label) {
+  await dismissAutoOpenedInspectorOverlay(cdp)
+  try {
+    await cdp.click(selector, label)
+  } catch (error) {
+    if (!/UI target is covered/.test(String(error?.message ?? error)) || !await dismissAutoOpenedInspectorOverlay(cdp)) {
+      throw error
+    }
+    await cdp.click(selector, label)
+  }
+}
+
 export async function revealArtifact(cdp, label = filename) {
+  await dismissAutoOpenedInspectorOverlay(cdp)
   const list = `${resultRegion} ul[aria-label="成果"]`
   if (!await cdp.evaluate(`Boolean(document.querySelector(${literal(list)})?.getClientRects().length)`)) {
     const toggle = `${resultRegion} button[aria-expanded="false"]`
-    const label = await cdp.wait(`[...document.querySelectorAll(${literal(toggle)})]
+    const countLabel = await cdp.wait(`[...document.querySelectorAll(${literal(toggle)})]
       .map(button=>button.textContent.trim()).find(text=>/^\\d+ 个成果$/.test(text))`, 'the original chat artifact count')
-    await cdp.click(toggle, label)
+    await clickMainConversationControl(cdp, toggle, countLabel)
   }
   const selector = `${list} button`
   await cdp.wait(`[...document.querySelectorAll(${literal(selector)})].some(button=>
     button.getClientRects().length && button.textContent.trim()===${literal(label)})`, 'the delivered PPTX in the original chat')
+  await dismissAutoOpenedInspectorOverlay(cdp)
   return selector
 }
 
@@ -929,7 +958,7 @@ export function createWebPptJourney({ workspace, sidecar, parseToolOutput, live 
         assert.ok(fromWorkspace && !isAbsolute(fromWorkspace) && fromWorkspace !== '..' && !fromWorkspace.startsWith(`..${sep}`))
         contents = await verifyEditableWebPpt(output, artifact, { source: fallback?.url, marker: fallback?.marker })
         selector = await revealArtifact(cdp, deliveredFilename)
-        await cdp.click(selector, deliveredFilename)
+        await clickMainConversationControl(cdp, selector, deliveredFilename)
       } catch (error) {
         const safeDiagnostics = {
           stage: 'verify-registered-editable-pptx',
