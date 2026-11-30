@@ -402,7 +402,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: frozen-windows-gui-upgrade-${{ github.run_id }}${{ (inputs.upgrade_058_to_candidate || inputs.upgrade_059_to_candidate || inputs.upgrade_0510_to_candidate || inputs.overlay_057_to_candidate) && format('-{0}', matrix.entry) || '' }}
+          name: frozen-windows-gui-upgrade-${{ github.run_id }}${{ (inputs.upgrade_058_to_candidate || inputs.upgrade_059_to_candidate || inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.overlay_057_to_candidate) && format('-{0}', matrix.entry) || '' }}
           retention-days: 7
           if-no-files-found: warn
           path: ${{ runner.temp }}/frozen-windows-evidence/

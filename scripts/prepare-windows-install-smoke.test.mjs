@@ -132,6 +132,8 @@ test('Windows acceptance workflow downloads the original artifact and performs n
   const invoke = frozen.steps.find(step => step.name === 'Exercise native update or the exact overlay fallback and reopen the existing conversation')
   assert.match(invoke.env.CANDIDATE_UPGRADE_BASELINE, /matrix\.entry != 'overlay'/)
   assert.match(invoke.run, /CANDIDATE_UPGRADE_BASELINE/)
+  const retain = frozen.steps.find(step => step.name === 'Retain exact-package Windows updater evidence')
+  assert.match(retain.with.name, /inputs\.upgrade_0511_to_candidate/)
 })
 
 test('existing Windows package routing excludes every other release action and has independent concurrency', () => {
