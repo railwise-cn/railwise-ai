@@ -245,7 +245,9 @@ export function requiredFileExtensionsForPrompt(prompt: string): readonly string
 }
 
 export function completionIntentText(prompt: string): string {
-  const normalized = prompt.replace(/\r\n?/g, '\n')
+  const normalized = prompt
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n*\[Current Left-Pane Workspace View:[^\]]*\]/g, '')
   if (!normalized.includes(WRITE_USER_REQUEST_HEADING)) return normalized.trim()
 
   const requests: string[] = []

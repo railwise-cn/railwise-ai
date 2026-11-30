@@ -19,6 +19,8 @@ import { MessageTimeline } from '../chat/MessageTimeline'
 import { ConversationChecklist } from '../chat/ConversationChecklist'
 import { TaskRunStatusBar } from '../chat/TaskRunStatusBar'
 import { activeConversationControls, composerReplyQuestion, stripHallucinatedRuntimeRecords } from '../chat/conversation-visibility'
+import { extractPlanMetadataFromBlock } from '../../plan/plan-tool'
+import { buildPlanBuildPrompt } from '../../plan/plan-prompts'
 import { EngineeringComposer } from './EngineeringComposer'
 import { composerReasoningEffortRequestValue } from '../chat/FloatingComposerModelPicker'
 import { EngineeringProjectSuggestions } from './EngineeringProjectSuggestions'
@@ -98,12 +100,13 @@ export function projectAiPlanSteps(plan: AiPlan, taskStatus?: TaskRunStatus, t?:
 export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, project, dataset, controlPackage = null, liveViewState = null, compact = false, onCreateProject, onImportData, onSurveyFiles, onOpenTab, onRefresh, onExecutionSettled, onCollapse, navigationContext, onNavigateEvidence }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const isZh = i18n.language.startsWith('zh')
-  const { activeThreadId, threads, blocks, liveReasoning, liveAssistant, busy, runtimeConnection, error, lastSeq, refreshThreads, selectThread, createEngineeringProjectThread, probeRuntime, openSettings } = useChatStore(useShallow((state) => ({
+  const { activeThreadId, threads, blocks, liveReasoning, liveAssistant, busy, runtimeConnection, error, lastSeq, refreshThreads, selectThread, createEngineeringProjectThread, sendMessage, probeRuntime, openSettings } = useChatStore(useShallow((state) => ({
     activeThreadId: state.activeThreadId, threads: state.threads, blocks: state.blocks,
     liveReasoning: state.liveReasoning, liveAssistant: state.liveAssistant, busy: state.busy,
     runtimeConnection: state.runtimeConnection, error: state.error, lastSeq: state.lastSeq,
     refreshThreads: state.refreshThreads, selectThread: state.selectThread,
     createEngineeringProjectThread: state.createEngineeringProjectThread,
+    sendMessage: state.sendMessage,
     probeRuntime: state.probeRuntime,
     openSettings: state.openSettings
   })))
@@ -127,7 +130,9 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   const computationTab = dataset || project?.taskType === 'deformation' ? 'analysis' : 'survey'
   const computationLabel = computationTab === 'analysis' ? 'engineeringTabAnalysis' : 'engineeringTabSurvey'
   const selectedEvidence = useEngineeringConversationDrafts(state => state.drafts[JSON.stringify([workspaceRoot, projectId])]?.evidenceContext)
-  const reasoningEffort = useEngineeringConversationDrafts(state => state.drafts[JSON.stringify([workspaceRoot, projectId])]?.reasoningEffort ?? 'medium')
+  const reasoningEffort = useEngineeringConversationDrafts(
+    state => state.drafts[JSON.stringify([workspaceRoot, projectId])]?.reasoningEffort ?? 'medium'
+  )
   const selectedTarget = navigationContext && selectedEvidence ? surveyNavigationTarget(navigationContext, selectedEvidence) : null
   const navigationButton = (target: EngineeringEvidenceNavigationTarget | null): ReactElement => <button type="button" disabled={!target || !onNavigateEvidence} title={t(target ? 'engineeringOpenEvidence' : 'engineeringEvidenceUnavailable')} onClick={() => { if (target) onNavigateEvidence?.(target) }} className="mt-1 inline-flex min-h-8 items-center gap-1.5 text-[11px] text-accent disabled:text-ds-muted disabled:opacity-60"><LocateFixed className="h-3.5 w-3.5" />{t('engineeringOpenEvidence')}</button>
   const connected = runtimeReady && runtimeConnection === 'ready'
@@ -169,10 +174,15 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     if (!engineeringThreadActive) return
     let triggered = false
     for (const block of blocks) {
+      const toolName =
+        block.kind === 'tool' && typeof block.meta?.toolName === 'string'
+          ? block.meta.toolName.toLowerCase()
+          : ''
       if (
         block.kind === 'tool' &&
         block.status !== 'running' &&
-        block.summary.toLowerCase().includes('survey_configure_control_package') &&
+        (toolName === 'survey_configure_control_package' ||
+          block.summary.toLowerCase().includes('survey_configure_control_package')) &&
         !refreshedPackageToolIdsRef.current.has(block.id)
       ) {
         refreshedPackageToolIdsRef.current.add(block.id)
@@ -255,6 +265,41 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   const currentPlanRef = useRef(scopedPlan)
   currentPlanRef.current = scopedPlan
   const resumeInFlight = useRef<string | null>(null)
+  const latestPlanMeta = useMemo(() => {
+    for (let i = timelineBlocks.length - 1; i >= 0; i -= 1) {
+      const block = timelineBlocks[i]
+      if (block.kind !== 'tool' || block.status !== 'success') continue
+      const meta = extractPlanMetadataFromBlock(block)
+      if (meta) return meta
+    }
+    return null
+  }, [timelineBlocks])
+  const handleOpenPlanInEngineering = useCallback((): void => {
+    if (latestPlanMeta?.relativePath) {
+      previewWorkspaceFile({ workspaceRoot, path: latestPlanMeta.relativePath })
+      return
+    }
+    if (scopedPlanKey) {
+      setExpandedPlanId(scopedPlanKey)
+    }
+  }, [latestPlanMeta, scopedPlanKey, workspaceRoot])
+  const handleBuildPlanInEngineering = useCallback((): void => {
+    if (!connected || !engineeringThreadActive || busy || typeof sendMessage !== 'function') return
+    useEngineeringConversationDrafts.getState().update(JSON.stringify([workspaceRoot, projectId]), (draft) => ({
+      ...draft,
+      mode: 'agent'
+    }))
+    const planPath = latestPlanMeta?.relativePath
+    const prompt = planPath
+      ? buildPlanBuildPrompt(planPath)
+      : isZh
+        ? '请立即按刚才确认的方案开始执行并落盘交付成果。'
+        : 'Proceed with executing the agreed plan and generating deliverables.'
+    void sendMessage(prompt, 'agent', {
+      displayText: isZh ? '开始按计划执行' : 'Build plan',
+      reasoningEffort: composerReasoningEffortRequestValue(reasoningEffort)
+    })
+  }, [busy, connected, engineeringThreadActive, isZh, latestPlanMeta, projectId, reasoningEffort, sendMessage, workspaceRoot])
   const setGoal = (input: string): void => useEngineeringConversationDrafts.getState().update(JSON.stringify([workspaceRoot, projectId]), (draft) => ({ ...draft, input }))
 
   useEffect(() => {
@@ -735,7 +780,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
                   key={timelineThreadId}
                   threadId={timelineThreadId}
                   conversationActive={conversationActive}
-                  onOpenPlan={() => undefined}
+                  onOpenPlan={handleOpenPlanInEngineering}
                 />
               </>
             ) : undefined
@@ -748,6 +793,9 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           onRetryConnection={retryRuntime}
           onOpenSettings={() => openSettings('agents')}
           onSelectSuggestion={setGoal}
+          planActionsBusy={busy}
+          onBuildPlan={handleBuildPlanInEngineering}
+          onOpenPlan={handleOpenPlanInEngineering}
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-5" data-testid="engineering-ai-empty-state">

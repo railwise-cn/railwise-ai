@@ -12,6 +12,7 @@ import { attachmentImportErrorKey, selectFilesForAvailableAttachmentSlots } from
 import { useChatStore } from '../../store/chat-store'
 import { FloatingComposer, type ComposerExecutionSettings } from '../chat/FloatingComposer'
 import { composerReasoningEffortRequestValue, type ComposerReasoningEffort } from '../chat/FloatingComposerModelPicker'
+import { parseGuiPlanCommand } from '../../plan/plan-command'
 import { EMPTY_ENGINEERING_DRAFT, useEngineeringConversationDrafts } from './engineering-conversation-drafts'
 import { isSurveyImportFile, SURVEY_FILE_ACCEPT } from './survey-file-selection'
 import { engineeringProfessionalText } from './engineering-professional-text'
@@ -92,8 +93,8 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
   }
 
   // Balanced default reasoning effort ('medium') prevents multi-minute stalling
-  // on routine surveying Q&A and report drafting while keeping 'high' / 'max'
-  // one click away in the model picker.
+  // on routine surveying Q&A and report drafting while keeping each project's
+  // effort selection independent and 'high' / 'max' one click away.
   const effort = draft.reasoningEffort ?? 'medium'
   const setEffort = (reasoningEffort: ComposerReasoningEffort): void => update(scope, value => ({ ...value, reasoningEffort }))
   const isCurrentThread = (): boolean => {
@@ -237,6 +238,33 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
     }
     if (!draft.input.trim() && !draft.attachments.length && !selectedCapabilities.length) return
     const trimmed = draft.input.trim()
+    const planCommand = parseGuiPlanCommand(trimmed)
+    if (planCommand && !draft.attachments.length && !selectedCapabilities.length) {
+      setMode('plan')
+      if (planCommand.kind === 'open') {
+        update(scope, (value) => ({ ...value, input: '', error: null }))
+        return
+      }
+      const planRequest = planCommand.request.trim()
+      if (planRequest) {
+        const live = draft.liveViewState
+        const livePreviewPath =
+          live?.activePreviewFilePath && live.includePreviewFileInContext !== false
+            ? live.activePreviewFilePath
+            : undefined
+        const liveEnvelope = live
+          ? `\n\n[Current Left-Pane Workspace View: project="${live.projectName}", taskType="${live.taskType}"${live.scenarioId ? `, scenario="${live.scenarioId}"` : ''}${live.standardCode ? `, standard="${live.standardCode}"` : ''}, stage="${live.activeStepLabel || live.stageLabel}", domain="${live.activeDomain}"${livePreviewPath ? `, activePreviewFile="${livePreviewPath}"` : ''}${live.summaryBadge ? `, status="${live.summaryBadge}"` : ''}]`
+          : ''
+        const sentPlan = await sendMessage(`${planRequest}${liveEnvelope}`, 'plan', {
+          displayText: planRequest,
+          reasoningEffort: composerReasoningEffortRequestValue(effort)
+        })
+        if (sentPlan) {
+          update(scope, (value) => ({ ...value, input: value.input === draft.input ? '' : value.input, error: null }))
+        }
+        return
+      }
+    }
     if (replyQuestion && trimmed && !draft.attachments.length && !selectedCapabilities.length && typeof resolveUserInput === 'function') {
       if (submittingQuestionRef.current === replyQuestion.requestId) return
       submittingQuestionRef.current = replyQuestion.requestId
@@ -365,6 +393,6 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
       }}
       onRetryAttachment={(id) => void retryAttachment(id)}
       onSend={() => void send()} onInterrupt={(options) => { if (isCurrentThread()) void interrupt(options) }}
-      onPlanCommand={() => undefined}
+      onPlanCommand={() => setMode(mode === 'plan' ? 'agent' : 'plan')}
     /></div>
 }

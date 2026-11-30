@@ -40,7 +40,7 @@ import {
   SurveyControlPackageExportArchiveRequestV1
 } from '../contracts/survey.js'
 import { buildSurveySmartDiagnostics } from './survey-ai-diagnostics.js'
-import { shouldEnableHsrCpiiiDeliverables } from './survey-scenario-catalog.js'
+import { resolveEngineeringScenario, shouldEnableHsrCpiiiDeliverables } from './survey-scenario-catalog.js'
 import {
   buildCpiiiCosaIn2Export,
   buildCpiiiDraftWorkwiseSource,
@@ -132,7 +132,15 @@ import {
   type SurveyDerivedCorrectionReplay
 } from './survey-derived-correction-ledger.js'
 
-type SurveyProjectLookup = (id: string) => { id: string; name?: string; workspace: string; revision: number } | null
+type SurveyProjectLookup = (id: string) => {
+  id: string
+  name?: string
+  workspace: string
+  revision: number
+  taskType?: string
+  monitoringType?: string
+  taskContext?: Record<string, unknown>
+} | null
 export class SurveyFreeLevelingServiceError extends Error {
   constructor(readonly reason: 'source-ineligible' | 'stale' | 'unsupported-network' | 'unsupported-observations' | 'mixed-weights' | 'dimension-limit' | 'idempotency-conflict') {
     super(`free_leveling_${reason}`)
@@ -4391,8 +4399,37 @@ export class SurveyService {
     const folderTitle = sanitizeEngineeringFolderName(
       req.folderName?.trim() || project?.name?.trim() || existingPkg?.projectFolderName || '控制网测量平差工程'
     )
-    const planeGrade: PlaneGradePresetId = req.planeGradePreset ?? req.tolerancePreset ?? 'cpiii-1sec'
-    const heightGrade: HeightGradePresetId = req.heightGradePreset ?? 'leveling-grade-2'
+    const rawImportObj = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+    const scenarioForImport = resolveEngineeringScenario({
+      name: project?.name ?? folderTitle,
+      taskType: project?.taskType,
+      monitoringType: project?.monitoringType,
+      taskContext: project?.taskContext as
+        | { scenarioId?: string; surveyTier?: string; measurementGrade?: string; standard?: string }
+        | undefined,
+      hasControlPackage: true,
+      planeGradePreset: existingPkg?.planeGradePreset,
+      heightGradePreset: existingPkg?.heightGradePreset
+    })
+    const explicitPlaneGrade = typeof rawImportObj.planeGradePreset === 'string'
+    const explicitTolerance = typeof rawImportObj.tolerancePreset === 'string'
+    const explicitHeightGrade = typeof rawImportObj.heightGradePreset === 'string'
+    const hasExplicitScenario = Boolean(
+      project?.taskContext && typeof (project.taskContext as Record<string, unknown>).scenarioId === 'string'
+    )
+    const hasSucFiles = uploadedFiles.some((f) => f.fileName.toLowerCase().endsWith('.suc'))
+    const inferredDefaultPlaneGrade: PlaneGradePresetId =
+      !hasExplicitScenario && hasSucFiles && scenarioForImport.id === 'general-plane-control'
+        ? 'cpiii-1sec'
+        : (scenarioForImport.defaultPlaneGrade ?? existingPkg?.planeGradePreset ?? req.tolerancePreset ?? 'order-1-traverse')
+    const planeGrade: PlaneGradePresetId = explicitPlaneGrade
+      ? req.planeGradePreset!
+      : explicitTolerance
+        ? req.tolerancePreset
+        : inferredDefaultPlaneGrade
+    const heightGrade: HeightGradePresetId = explicitHeightGrade
+      ? req.heightGradePreset!
+      : (scenarioForImport.defaultHeightGrade ?? existingPkg?.heightGradePreset ?? 'leveling-grade-2')
 
     return await this.materializeDualControlPackage({
       projectId: req.projectId,
@@ -4564,8 +4601,61 @@ export class SurveyService {
       mergedOverlapPoints = parseReferenceCoordinatesText(req.previousSectionOverlapText)
     }
 
-    const stationMeteorology: StationMeteorologyInput[] =
-      req.stationMeteorology ?? existingPkg?.stationMeteorologyInputs ?? []
+    // Merge station meteorology per stationId so updating one station never wipes earlier stations
+    const meteoMap = new Map<string, StationMeteorologyInput>()
+    for (const m of existingPkg?.stationMeteorologyInputs ?? []) {
+      meteoMap.set(m.stationId, m)
+    }
+    if (req.stationMeteorology) {
+      if (req.stationMeteorology.length === 0) {
+        meteoMap.clear()
+      } else {
+        for (const m of req.stationMeteorology) {
+          meteoMap.set(m.stationId, m)
+        }
+      }
+    }
+    const stationMeteorology: StationMeteorologyInput[] = [...meteoMap.values()]
+
+    // Merge bridge trigonometric elevation transfers per fromId->toId so subsequent configures never wipe them
+    const bridgeMap = new Map<string, NonNullable<SurveyControlPackageState['bridgeTrigTransferInputs']>[number]>()
+    for (const bt of existingPkg?.bridgeTrigTransferInputs ?? []) {
+      bridgeMap.set(`${bt.fromId}->${bt.toId}`, bt)
+    }
+    if (req.bridgeTrigTransfers) {
+      if (req.bridgeTrigTransfers.length === 0) {
+        bridgeMap.clear()
+      } else {
+        for (const bt of req.bridgeTrigTransfers) {
+          bridgeMap.set(`${bt.fromId}->${bt.toId}`, {
+            fromId: bt.fromId,
+            toId: bt.toId,
+            rounds: bt.rounds.map((r) => ({ ...r })),
+            ...(bt.reverseDeltaHeightM !== undefined ? { reverseDeltaHeightM: bt.reverseDeltaHeightM } : {}),
+            ...(bt.refractionK !== undefined ? { refractionK: bt.refractionK } : {})
+          })
+        }
+      }
+    }
+    const mergedBridgeTrigTransfers = [...bridgeMap.values()]
+
+    // Preserve dual-projection zone config across subsequent configures unless explicitly disabled/updated
+    const mergedDualProjectionZone =
+      req.dualProjectionZone !== undefined
+        ? (req.dualProjectionZone.enabled ? req.dualProjectionZone : undefined)
+        : (existingPkg?.dualProjectionZoneInput?.enabled ? existingPkg.dualProjectionZoneInput : undefined)
+
+    // Preserve manually entered plane/height observations when stationFiles is empty and no replacement manual rows were sent
+    const effectiveManualPlaneObservations =
+      req.manualPlaneObservations ??
+      (stationFiles.length === 0 && (existingPkg?.planeObservations?.length ?? 0) > 0
+        ? existingPkg!.planeObservations
+        : undefined)
+    const effectiveManualHeightObservations =
+      req.manualHeightObservations ??
+      (stationFiles.length === 0 && (existingPkg?.heightObservations?.length ?? 0) > 0
+        ? existingPkg!.heightObservations!.filter((o) => !o.id.startsWith('bridge-trig:'))
+        : undefined)
 
     return await this.materializeDualControlPackage({
       projectId: req.projectId,
@@ -4602,16 +4692,16 @@ export class SurveyService {
       explicitHeightBenchmarks: mergedBenchmarks,
       disabledObservationIds: req.disabledObservationIds ?? existingPkg?.disabledObservationIds ?? [],
       relaxedKnownPointIds: req.relaxedKnownPointIds ?? existingPkg?.relaxedKnownPointIds ?? [],
-      manualPlaneObservations: req.manualPlaneObservations,
-      manualHeightObservations: req.manualHeightObservations,
+      manualPlaneObservations: effectiveManualPlaneObservations,
+      manualHeightObservations: effectiveManualHeightObservations,
       reportProfile: mergedReportProfile,
       referenceComparisonPoints: mergedRefPoints,
       stationMeteorology,
-      bridgeTrigTransfers: req.bridgeTrigTransfers,
+      bridgeTrigTransfers: mergedBridgeTrigTransfers,
       previousSectionOverlapPoints: mergedOverlapPoints,
       overlapTiePairCount: req.overlapTiePairCount,
       applySectionOverlapTie: req.applySectionOverlapTie,
-      dualProjectionZone: req.dualProjectionZone,
+      dualProjectionZone: mergedDualProjectionZone,
       applyHomogeneousRemeasureUpdate: req.applyHomogeneousRemeasureUpdate,
       autoAdjust: req.autoAdjust,
       supersededIds: projectNetworks.map((n) => n.id),
@@ -4632,6 +4722,12 @@ export class SurveyService {
     const targetAdjustmentId = req.adjustmentId ?? pkg.latestAdjustmentId
     const adjustmentRecord = targetAdjustmentId ? this.getAdjustment(targetAdjustmentId) : null
     const folderTitle = sanitizeEngineeringFolderName(project?.name?.trim() || pkg.projectFolderName)
+    const activeProjectMeta = project as { taskContext?: { scenarioId?: string } } | undefined
+    const enableHsrCpiii = shouldEnableHsrCpiiiDeliverables({
+      scenarioId: activeProjectMeta?.taskContext?.scenarioId,
+      planeGradePreset: pkg.planeGradePreset ?? pkg.tolerancePreset,
+      heightGradePreset: pkg.heightGradePreset
+    })
 
     const archiveResult = await syncControlPackageWorkspaceArchive({
       workspaceRoot: project?.workspace,
@@ -4639,7 +4735,8 @@ export class SurveyService {
       packageState: pkg,
       readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
       network: network ?? undefined,
-      adjustment: adjustmentRecord?.result ? { run: adjustmentRecord.run, result: adjustmentRecord.result } : null
+      adjustment: adjustmentRecord?.result ? { run: adjustmentRecord.run, result: adjustmentRecord.result } : null,
+      enableHsrCpiii
     })
 
     const updatedPkg: SurveyControlPackageState = {
@@ -5381,10 +5478,18 @@ export class SurveyService {
       cpiiiLevelingSpecialCheck,
       stationMeteorologyInputs: params.stationMeteorology ?? [],
       stationMeteorologyAudit: meteoApplied?.auditRows ?? [],
+      bridgeTrigTransferInputs: (params.bridgeTrigTransfers ?? []).map((bt) => ({
+        fromId: bt.fromId,
+        toId: bt.toId,
+        rounds: bt.rounds.map((r) => ({ ...r })),
+        ...(bt.reverseDeltaHeightM !== undefined ? { reverseDeltaHeightM: bt.reverseDeltaHeightM } : {}),
+        ...(bt.refractionK !== undefined ? { refractionK: bt.refractionK } : {})
+      })),
       bridgeTrigResults,
       previousSectionOverlapPoints: params.previousSectionOverlapPoints ?? [],
       sectionOverlapSummary,
       projectionDeformationCheck,
+      dualProjectionZoneInput: params.dualProjectionZone?.enabled ? params.dualProjectionZone : null,
       dualProjectionZoneSummary,
       homogeneousUpdateSummary,
       archiveFiles: [],

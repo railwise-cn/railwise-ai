@@ -8,6 +8,8 @@ import { useChatStore } from '../../store/chat-store'
 import { EngineeringAiCommandCenter } from './EngineeringAiCommandCenter'
 import { EngineeringComposer } from './EngineeringComposer'
 import { EngineeringSidebarContent } from './EngineeringSidebarContent'
+import { HsrSpecialAnalysisPanel } from './HsrSpecialAnalysisPanel'
+import { StandardReportCenterCard } from './control-network-workbench-parts'
 import { useEngineeringConversationDrafts } from './engineering-conversation-drafts'
 import { ENGINEERING_SCENARIOS, ENGINEERING_SURVEY_TIERS } from './engineering-scenario-catalog'
 import { ENGINEERING_PROJECT_TEMPLATES, setActiveEngineeringProject } from './engineering-project-navigation'
@@ -334,5 +336,243 @@ describe('Universal survey scenarios & Code-parity Survey AI harness', () => {
     expect(buttons[1].textContent).toContain('3条')
     expect(buttons[1].getAttribute('aria-current')).toBeNull()
     expect(threadList!.textContent).not.toContain('继续对话')
+  })
+
+  it('wires non-noop onPlanCommand, onOpenPlan, and onBuildPlan in Survey AI harness (Gap #7a)', async () => {
+    const workspaceRoot = '/survey-ws'
+    const sendMessage = vi.fn(async () => true)
+    useChatStore.setState({
+      route: 'engineering',
+      workspaceRoot,
+      runtimeConnection: 'ready',
+      activeThreadId: 'thr-plan',
+      threads: [{ id: 'thr-plan', domain: 'engineering', projectId: 'proj-p', workspace: workspaceRoot }] as never,
+      blocks: [{ kind: 'user', id: 'u1', text: '规划一下方案' }] as never,
+      liveReasoning: '',
+      liveAssistant: '',
+      busy: false,
+      sendMessage
+    })
+
+    await act(async () => {
+      root.render(
+        createElement(EngineeringAiCommandCenter, {
+          workspaceRoot,
+          runtimeReady: true,
+          project: {
+            id: 'proj-p',
+            name: '市政导线控制网',
+            taskType: 'traverse-network',
+            taskContext: { scenarioId: 'general-plane-control', surveyTier: 'control-datum', standard: 'GB 50026-2020' },
+            monitoringType: 'displacement',
+            unit: 'm',
+            revision: 1,
+            reportPeriod: {}
+          },
+          dataset: null,
+          analysis: null,
+          onCreateProject: () => undefined,
+          onImportData: () => undefined,
+          onSurveyFiles: () => undefined,
+          onOpenTab: () => undefined,
+          onRefresh: () => undefined
+        })
+      )
+    })
+
+    expect(typeof capturedTimelineProps.onBuildPlan).toBe('function')
+    expect(typeof capturedTimelineProps.onOpenPlan).toBe('function')
+    await act(async () => {
+      ;(capturedTimelineProps.onBuildPlan as () => void)()
+    })
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.any(String),
+      'agent',
+      expect.objectContaining({ displayText: '开始按计划执行' })
+    )
+
+    // Toggle Plan mode via onPlanCommand in EngineeringComposer
+    expect(container.querySelector('[data-testid="mock-floating-composer"]')?.getAttribute('data-mode')).toBe('agent')
+    await act(async () => {
+      ;(capturedComposerProps.onPlanCommand as () => void)()
+    })
+    expect(container.querySelector('[data-testid="mock-floating-composer"]')?.getAttribute('data-mode')).toBe('plan')
+  })
+
+  it('matches non-HSR network diagram and leveling loop PNGs in StandardReportCenterCard (Gap #4 & #8)', async () => {
+    const onPreview = vi.fn()
+    await act(async () => {
+      root.render(
+        createElement(StandardReportCenterCard, {
+          projectName: '市政导线网',
+          pkg: {
+            archiveFiles: [
+              { category: '04_严密平差报告', fileName: '市政导线网_控制网平差网形与误差椭圆图.png', relativePath: '市政导线网/04_严密平差报告/市政导线网_控制网平差网形与误差椭圆图.png', sizeBytes: 1200 },
+              { category: '04_严密平差报告', fileName: '高程水准网闭合环示意图.png', relativePath: '市政导线网/04_严密平差报告/高程水准网闭合环示意图.png', sizeBytes: 1200 }
+            ],
+            stationFiles: [],
+            stationChecks: [],
+            knownPoints: [],
+            candidateControlPointIds: []
+          } as never,
+          busy: false,
+          runtimeReady: true,
+          isHsrCpiii: false,
+          onGenerateStandardReport: vi.fn(async () => undefined),
+          onPreviewArchiveFile: onPreview,
+          onAskAiReview: vi.fn()
+        })
+      )
+    })
+
+    expect(container.textContent).toContain('工程测量规范报告引擎')
+    expect(container.textContent).not.toContain('铁路/城轨规范报告引擎')
+    const netBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('预览控制网网形图'))
+    const lvlBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('预览高程闭合环图'))
+    expect(netBtn).toBeDefined()
+    expect(lvlBtn).toBeDefined()
+    await act(async () => {
+      netBtn!.click()
+      lvlBtn!.click()
+    })
+    expect(onPreview).toHaveBeenCalledWith('市政导线网/04_严密平差报告/市政导线网_控制网平差网形与误差椭圆图.png')
+    expect(onPreview).toHaveBeenCalledWith('市政导线网/04_严密平差报告/高程水准网闭合环示意图.png')
+  })
+
+  it('forwards selected standards in HsrSpecialAnalysisPanel, renders observed dots, and colors DSMS Alarm I in rose (Gap #6)', async () => {
+    const runtimeMock = window.workwise.runtimeRequest as ReturnType<typeof vi.fn>
+    const postedBodies: Array<Record<string, unknown>> = []
+    runtimeMock.mockImplementation(async (_path: string, _method?: string, body?: string) => {
+      const parsed = body ? (JSON.parse(body) as Record<string, unknown>) : {}
+      postedBodies.push(parsed)
+      if (parsed.mode === 'settlement') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            mode: 'settlement',
+            report: {
+              structureType: 'bridge-pier',
+              pointEvaluations: [
+                {
+                  pointId: 'P01',
+                  structureType: 'bridge-pier',
+                  epochCount: 3,
+                  totalSpanDays: 100,
+                  constantLoadDays: 80,
+                  latestSettlementMm: 10,
+                  recentMonthlyRateMm: 0.5,
+                  observedSamples: [
+                    { day: 0, settlementMm: 0, loadRatio: 0.6 },
+                    { day: 50, settlementMm: 6.5, loadRatio: 1.0 },
+                    { day: 100, settlementMm: 10.0, loadRatio: 1.0 }
+                  ],
+                  selectedModel: {
+                    modelId: 'hyperbolic',
+                    modelLabelZh: '双曲线法',
+                    formulaText: 'S(t)=...',
+                    finalSettlementMm: 14,
+                    postConstructionResidualMm: 4,
+                    correlationR: 0.96,
+                    rmseMm: 0.1,
+                    curveSamples: [
+                      { day: 0, fittedSettlementMm: 0 },
+                      { day: 100, fittedSettlementMm: 10 },
+                      { day: 200, fittedSettlementMm: 12.5 }
+                    ]
+                  },
+                  allModels: [
+                    { modelId: 'hyperbolic', modelLabelZh: '双曲线法', finalSettlementMm: 14, postConstructionResidualMm: 4, correlationR: 0.96 }
+                  ],
+                  postSettlementLimitMm: 20,
+                  correlationLimitR: 0.9,
+                  correlationPassed: true,
+                  postSettlementPassed: true,
+                  passed: true,
+                  verdictZh: '满足地基沉降稳定控制条件'
+                }
+              ],
+              differentialRows: [],
+              qualifiedPointCount: 1,
+              exceededPointCount: 0,
+              overallTrackLayingReady: true,
+              summaryMarkdown: 'summary'
+            }
+          })
+        }
+      }
+      if (parsed.mode === 'tunnel-saa') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            mode: 'tunnel-saa',
+            saaResult: {
+              sectionName: 'K1+100',
+              segmentLengthM: 0.5,
+              segmentCount: 4,
+              epochLabel: 'E1',
+              crownNodeIndex: 2,
+              crownSettlementMm: 12,
+              waistConvergenceMm: 8,
+              maxRadialInwardMm: 12,
+              alertLevel: 'alarm-i',
+              summaryZh: '按 GB/T 50308 判定为报警',
+              nodes: [
+                { nodeIndex: 0, designX: -5, designZ: 0, currentX: -5, currentZ: 0, dxMm: 0, dzMm: 0, radialInwardMm: 0 },
+                { nodeIndex: 1, designX: 0, designZ: 5, currentX: 0, currentZ: 4.98, dxMm: 0, dzMm: -20, radialInwardMm: 20 }
+              ]
+            },
+            dsmsResult: {
+              chordName: 'K1+100',
+              cumulativeConvergenceMm: 45,
+              dailyRateMmPerDay: 4.2,
+              accelerationMmPerDay2: 0.2,
+              ultimateAllowanceMm: 60,
+              managementTier: 'I-停工加固',
+              adviceZh: '立即暂停掘进'
+            }
+          })
+        }
+      }
+      return { ok: true, status: 200, body: JSON.stringify({}) }
+    })
+
+    await act(async () => {
+      root.render(
+        createElement(HsrSpecialAnalysisPanel, {
+          workspaceRoot: '/survey-ws',
+          projectId: 'proj-spec',
+          projectRevision: 1,
+          projectName: '深基坑监测',
+          hasDataset: false,
+          runtimeReady: true,
+          onOpenAi: vi.fn()
+        })
+      )
+    })
+
+    // Run settlement -> verifies settlementStandard sent + observed scatter dots rendered
+    const runSettleBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('运行多模型沉降回归示范'))!
+    await act(async () => {
+      runSettleBtn.click()
+    })
+    expect(postedBodies[0]?.settlementStandard).toBe('building-jgj8')
+    expect(container.querySelectorAll('[data-testid="settlement-observed-dot"]').length).toBe(3)
+    expect(container.textContent).toContain('稳定性限差判定')
+
+    // Switch to Tunnel SAA tab -> verifies tunnelStandard sent + DSMS Alarm I colored rose!
+    const tunnelTab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('隧道断面'))!
+    await act(async () => {
+      tunnelTab.click()
+    })
+    const runTunnelBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('重构 SAA'))!
+    await act(async () => {
+      runTunnelBtn.click()
+    })
+    expect(postedBodies[1]?.tunnelStandard).toBe('highway-jtg')
+    const tierBadge = container.querySelector('[data-testid="dsms-tier-badge"]')!
+    expect(tierBadge.textContent).toContain('I-停工加固')
+    expect(tierBadge.className).toContain('bg-rose-100')
   })
 })

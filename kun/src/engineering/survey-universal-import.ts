@@ -33,6 +33,7 @@ import {
   type CpiiiStationCheckResult,
   type CpiiiTolerancePresetId
 } from './survey-cpiii-suc.js'
+import { mergeSplitGroupStationDirections } from './survey-hsr-precheck-and-trig.js'
 
 export type DigitalLevelStationCheck = Readonly<{
   stationIndex: number
@@ -1930,6 +1931,40 @@ export async function ingestUniversalSurveyFiles(params: Readonly<{
     }
     return a.fileName.localeCompare(b.fileName, undefined, { numeric: true })
   })
+
+  // Auto-merge split observation groups that share the same stationId (TB 10601 / FSDI-GDPAS multi-group zero-direction reduction)
+  const checksByStation = new Map<string, CpiiiStationCheckResult[]>()
+  for (const st of bundle.tpsStationChecks) {
+    const list = checksByStation.get(st.stationId) ?? []
+    list.push(st)
+    checksByStation.set(st.stationId, list)
+  }
+  for (const [stationId, groups] of checksByStation) {
+    if (groups.length < 2) continue
+    const groupFileNames = new Set(groups.map((g) => g.fileName))
+    let accObs = bundle.planeObservations.filter(
+      (o) => o.station === stationId && o.sourceFile === groups[0]!.fileName
+    )
+    let accZero = groups[0]!.zeroTargetId
+    for (let gi = 1; gi < groups.length; gi += 1) {
+      const nextGroup = groups[gi]!
+      const nextObs = bundle.planeObservations.filter(
+        (o) => o.station === stationId && o.sourceFile === nextGroup.fileName
+      )
+      const merged = mergeSplitGroupStationDirections(
+        { groupId: groups[0]!.fileName, stationId, zeroTargetId: accZero, observations: accObs },
+        { groupId: nextGroup.fileName, stationId, zeroTargetId: nextGroup.zeroTargetId, observations: nextObs }
+      )
+      accObs = merged.mergedObservations
+      accZero = merged.zeroTargetId
+    }
+    bundle.planeObservations = [
+      ...bundle.planeObservations.filter(
+        (o) => !(o.station === stationId && o.sourceFile && groupFileNames.has(o.sourceFile))
+      ),
+      ...accObs
+    ]
+  }
 
   return bundle
 }
