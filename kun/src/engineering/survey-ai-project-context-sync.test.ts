@@ -193,7 +193,8 @@ describe('Survey AI project-context synchronization & multi-thread backend guara
       const monPolicy = await orchestrator.conversationPolicy(monThread.id, monProj.id, 'turn_2')
       expect(monPolicy.instruction).toContain('[Active Engineering Project Context: "地铁3号线区间保护区监测"]')
       expect(monPolicy.instruction).toContain('warning:10mm')
-      expect(monPolicy.disallowedSkillIds).toBeUndefined()
+      expect(monPolicy.disallowedSkillIds ?? []).not.toContain('di-bao-monitoring')
+      expect(monPolicy.disallowedSkillIds).toContain('rail-any-station-control-network')
     } finally {
       engineering.close()
       repository.close()

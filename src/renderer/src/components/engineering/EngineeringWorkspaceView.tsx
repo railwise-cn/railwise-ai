@@ -81,6 +81,11 @@ import { EngineeringManifestVerification } from './EngineeringManifestVerificati
 import { validEngineeringReportPeriod } from './engineering-report-period'
 import { surveySourceFormatLabel } from './survey-source-format-labels'
 import {
+  ENGINEERING_SURVEY_TIERS,
+  resolveClientEngineeringScenario,
+  type EngineeringSurveyTierId
+} from './engineering-scenario-catalog'
+import {
   activeEngineeringProjectId,
   chooseEngineeringProjectId,
   consumeRequestedEngineeringProject,
@@ -92,7 +97,7 @@ import {
 type Project = {
   id: string
   name: string
-  taskContext?: Partial<Record<'networkType' | 'coordinateSystem' | 'verticalDatum' | 'measurementGrade' | 'standard' | 'standardVersion' | 'standardClause', string>>
+  taskContext?: Partial<Record<'surveyTier' | 'scenarioId' | 'industryDomain' | 'networkType' | 'coordinateSystem' | 'verticalDatum' | 'measurementGrade' | 'standard' | 'standardVersion' | 'standardClause', string>>
   taskType?: string
   monitoringType: string
   unit: string
@@ -495,6 +500,7 @@ export function EngineeringWorkspaceView({
   const [chart, setChart] = useState<Chart | null>(null)
   const [inlineChartSvg, setInlineChartSvg] = useState<string | null>(null)
   const [resultFilter, setResultFilter] = useState<'all' | 'warn-alarm' | 'anomaly'>('all')
+  const [emptyTierFilter, setEmptyTierFilter] = useState<'all' | EngineeringSurveyTierId>('all')
   const [dropActive, setDropActive] = useState(false)
   const [projectParamsOpen, setProjectParamsOpen] = useState(false)
   const [metricsOpen, setMetricsOpen] = useState(false)
@@ -882,9 +888,19 @@ export function EngineeringWorkspaceView({
       else if (!preset) thresholds.warning = 10
       if (preset?.alarmThreshold !== undefined) thresholds.alarm = preset.alarmThreshold
       else if (!preset) thresholds.alarm = 20
+      const taskContext =
+        preset?.scenarioId || preset?.surveyTier || preset?.standardCode
+          ? {
+              ...(preset.surveyTier ? { surveyTier: preset.surveyTier } : {}),
+              ...(preset.scenarioId ? { scenarioId: preset.scenarioId } : {}),
+              ...(preset.standardCode ? { standard: preset.standardCode } : {}),
+              ...(preset.defaultPlaneGrade ? { measurementGrade: preset.defaultPlaneGrade } : {})
+            }
+          : undefined
       const result = await runtimeRequest<{ project: Project }>('/v1/engineering/projects', 'POST', {
         name: preset?.name ?? t('engineeringDefaultJobName'),
         taskType: effectiveTaskType,
+        ...(taskContext ? { taskContext } : {}),
         monitoringType: effectiveMonitoringType,
         unit: effectiveUnit,
         signConvention: 'positive',
@@ -1571,23 +1587,33 @@ export function EngineeringWorkspaceView({
   const monitoringWorkflow = Boolean(activeDataset) || overview?.project.taskType === 'deformation'
   const liveViewState = useMemo<LiveProjectViewState | null>(() => {
     if (!overview) return null
+    const proj = overview.project
+    const pkg = controlPackageInfo?.package?.projectId === proj.id ? controlPackageInfo.package : null
+    const scenario = resolveClientEngineeringScenario({
+      name: proj.name,
+      taskType: proj.taskType,
+      monitoringType: proj.monitoringType,
+      taskContext: proj.taskContext,
+      hasControlPackage: Boolean(pkg),
+      hasDatasets: Boolean(activeDataset),
+      planeGradePreset: pkg?.planeGradePreset ?? pkg?.tolerancePreset ?? null,
+      heightGradePreset: pkg?.heightGradePreset ?? null
+    })
     const guidedStepLabels: Record<1 | 2 | 3 | 4 | 5, string> = locale.startsWith('zh')
       ? {
           1: '第 1 步：工程目录与导入',
           2: '第 2 步：测站与平差前几何检核',
-          3: '第 3 步：起算基准、两化改化与区段搭接',
-          4: '第 4 步：严密平差与 TSDI 相对精度诊断',
-          5: '第 5 步：CAD 网图、铁路局四表与标准报告'
+          3: '第 3 步：起算基准、两化改化与搭接',
+          4: scenario.enableHsrCpiiiTables ? '第 4 步：严密平差与 TSDI 相对精度诊断' : '第 4 步：严密平差与精度/粗差诊断',
+          5: scenario.enableHsrCpiiiTables ? '第 5 步：CAD 网图、铁路局四表与标准报告' : '第 5 步：CAD 网图、成果表与标准报告'
         }
       : {
           1: 'Step 1: Folder & Fieldbook Import',
           2: 'Step 2: Multi-Round & Pre-Adjustment QC',
-          3: 'Step 3: Datum, Reduction & Section Overlap',
+          3: 'Step 3: Datum, Reduction & Overlap',
           4: 'Step 4: Rigorous Adjustment & Precision Diagnostics',
           5: 'Step 5: CAD Network, Standard Reports & Archive'
         }
-    const proj = overview.project
-    const pkg = controlPackageInfo?.package?.projectId === proj.id ? controlPackageInfo.package : null
     const isGuided = Boolean(useGuidedControlWorkbench && pkg)
     const activeDomain: LiveProjectViewState['activeDomain'] = pkg
       ? (pkg.activeDomain ?? 'plane')
@@ -1613,6 +1639,9 @@ export function EngineeringWorkspaceView({
       projectId: proj.id,
       projectName: proj.name,
       taskType: pkg ? 'control-network' : (proj.taskType ?? proj.monitoringType),
+      scenarioId: scenario.id,
+      scenarioName: locale.startsWith('zh') ? scenario.nameZh : scenario.nameEn,
+      standardCode: scenario.standardCode,
       stageLabel,
       ...(isGuided ? { activeStep: guidedActiveStep, activeStepLabel: guidedStepLabels[guidedActiveStep] } : {}),
       activeDomain,
@@ -1919,73 +1948,114 @@ export function EngineeringWorkspaceView({
               keyboard automation callers while the visible nav says Overview. */}
           <button type="button" className="sr-only" aria-hidden="true" tabIndex={-1} onClick={() => setTab('dashboard')}>{t('engineeringTabDashboard')}</button>
           {overview === null ? (
-            <div className="mx-auto flex min-h-full max-w-4xl flex-col justify-center px-6 py-10">
+            <div className="mx-auto flex min-h-full max-w-5xl flex-col justify-center px-6 py-8">
               <div className="mx-auto max-w-2xl text-center">
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent/8 px-3 py-1 text-[11.5px] font-semibold text-accent">
                   <Compass className="h-3.5 w-3.5" strokeWidth={1.9} />
-                  <span>{locale.startsWith('zh') ? '轨道交通与工程测量数字内业台' : 'Precision Survey & Monitoring Studio'}</span>
+                  <span>{locale.startsWith('zh') ? '全行业工程测量与变形监测数字内业台' : 'Universal Engineering Survey & Monitoring Studio'}</span>
                 </span>
-                <h2 className="mt-4 text-[24px] font-semibold tracking-[-0.02em] text-ds-ink sm:text-[26px]">
+                <h2 className="mt-3.5 text-[23px] font-semibold tracking-[-0.02em] text-ds-ink sm:text-[25px]">
                   {t('engineeringEmptyTitle')}
                 </h2>
-                <p className="mx-auto mt-2 max-w-lg text-[13.5px] leading-6 text-ds-muted">
-                  {t('engineeringEmptyDetail')}
+                <p className="mx-auto mt-1.5 max-w-xl text-[13px] leading-6 text-ds-muted">
+                  {locale.startsWith('zh')
+                    ? '按「控制测量与基准网 / 施工断面与专项 / 变形与安全监测」三大层级分类覆盖全行业工程测量场景，自动匹配规范限差、平差引擎、成果模板与 AI 上下文。'
+                    : t('engineeringEmptyDetail')}
                 </p>
-                <div className="mt-5 flex justify-center">
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void createProject()}
                     disabled={!runtimeReady || busy}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-zinc-900 px-5 text-[13px] font-semibold text-white shadow-[0_8px_20px_rgba(15,23,42,0.14)] transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-zinc-900 px-4 text-[12.5px] font-semibold text-white shadow-[0_8px_20px_rgba(15,23,42,0.14)] transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
                   >
                     <Plus className="h-4 w-4" />
                     {t('engineeringNewProject')}
                   </button>
                 </div>
               </div>
-              <div className="mt-8 grid w-full grid-cols-1 gap-3.5 sm:grid-cols-2">
-                {ENGINEERING_PROJECT_TEMPLATES.map((tpl) => {
+
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5" data-testid="engineering-empty-tier-tabs">
+                {(
+                  [
+                    ['all', locale.startsWith('zh') ? `全部工程场景 (${ENGINEERING_PROJECT_TEMPLATES.length})` : `All Scenarios (${ENGINEERING_PROJECT_TEMPLATES.length})`],
+                    ...ENGINEERING_SURVEY_TIERS.map((tier) => [tier.id, locale.startsWith('zh') ? tier.titleZh : tier.shortEn] as const)
+                  ] as const
+                ).map(([tierId, tierLabel]) => (
+                  <button
+                    key={tierId}
+                    type="button"
+                    onClick={() => setEmptyTierFilter(tierId)}
+                    className={`rounded-full border px-3 py-1 text-[11.5px] font-semibold transition ${
+                      emptyTierFilter === tierId
+                        ? 'border-accent bg-accent text-white shadow-2xs'
+                        : 'border-ds-border-muted bg-ds-card text-ds-muted hover:border-accent/40 hover:text-ds-ink'
+                    }`}
+                  >
+                    {tierLabel}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-5 space-y-5">
+                {ENGINEERING_SURVEY_TIERS.filter(
+                  (tier) => emptyTierFilter === 'all' || emptyTierFilter === tier.id
+                ).map((tier) => {
                   const isZh = locale.startsWith('zh')
-                  const Icon = tpl.id === 'di-bao' ? Activity : tpl.id === 'operational' ? LineChart : tpl.id === 'leveling' ? Compass : LocateFixed
-                  const badge = tpl.warningThreshold && tpl.alarmThreshold
-                    ? (isZh ? `${tpl.unit} · 预警${tpl.warningThreshold} / 报警${tpl.alarmThreshold}` : `${tpl.unit} · W${tpl.warningThreshold}/A${tpl.alarmThreshold}`)
-                    : (isZh ? `${tpl.unit} · 严密平差` : `${tpl.unit} · Adjustment`)
-                  const subtitle = tpl.id === 'di-bao'
-                    ? (isZh ? '沉降/收敛/位移台账导入、超限预警判别与地保快报周报输出' : 'Monitoring ledger import, threshold analysis & metro protection reports')
-                    : tpl.id === 'operational'
-                      ? (isZh ? '多期变形时序曲线、速率回归评估与运营期结构变形专报' : 'Long-term deformation curves, rate regression & operational reports')
-                      : tpl.id === 'leveling'
-                        ? (isZh ? '科傻 .in2 / 电子水准仪及多工作表观测导入、闭合差检核与高程平差' : 'COSA .in2 / digital level import, closure check & elevation adjustment')
-                        : (isZh ? '轨道控制网 CPIII (.suc) 手簿文件夹、导线边角网 (.in2/.gsi)、外业检核与严密平差归档' : 'CPIII (.suc) project folders, traverse (.in2/.gsi), round checks & adjustment archive')
+                  const tierTemplates = ENGINEERING_PROJECT_TEMPLATES.filter((tpl) => tpl.surveyTier === tier.id)
                   return (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      disabled={!runtimeReady || busy}
-                      onClick={() => void createProject(tpl)}
-                      className="engineering-studio-card group flex items-start gap-3.5 p-4 text-left transition hover:-translate-y-0.5 hover:border-accent/40 disabled:opacity-50"
-                    >
-                      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-accent transition group-hover:border-accent/30 group-hover:bg-accent/10 dark:border-white/10 dark:bg-white/[0.04]">
-                        <Icon className="h-4 w-4" strokeWidth={1.85} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[13.5px] font-semibold text-ds-ink group-hover:text-accent">
-                            {isZh
-                              ? tpl.name
-                              : tpl.id === 'leveling'
-                                ? 'Leveling Adjustment'
-                                : tpl.id === 'plane-control'
-                                  ? 'Horizontal Control Network'
-                                  : tpl.id === 'di-bao'
-                                    ? 'Metro Protection Monitoring'
-                                    : 'Operational Deformation Monitoring'}
-                          </span>
-                          <span className="shrink-0 rounded-md border border-ds-border-muted bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium text-ds-muted dark:bg-white/[0.05]">{badge}</span>
+                    <section key={tier.id} data-testid={`engineering-tier-section-${tier.id}`}>
+                      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="text-[13px] font-semibold text-ds-ink">
+                          {isZh ? tier.titleZh : tier.titleEn}
+                        </h3>
+                        <span className="text-[11.5px] text-ds-faint">
+                          {isZh ? tier.descZh : tier.descEn}
                         </span>
-                        <span className="mt-1 block text-[12px] leading-5 text-ds-muted">{subtitle}</span>
-                      </span>
-                    </button>
+                      </div>
+                      <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {tierTemplates.map((tpl) => {
+                          const Icon =
+                            tier.id === 'deformation-monitoring'
+                              ? Activity
+                              : tier.id === 'construction-special'
+                                ? LineChart
+                                : tpl.taskType === 'leveling-network'
+                                  ? Compass
+                                  : LocateFixed
+                          const badge = isZh
+                            ? (tpl.badgeZh ?? tpl.standardCode ?? tpl.unit)
+                            : (tpl.badgeEn ?? tpl.standardCode ?? tpl.unit)
+                          const subtitle = isZh ? (tpl.subtitleZh ?? '') : (tpl.subtitleEn ?? '')
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              disabled={!runtimeReady || busy}
+                              onClick={() => void createProject(tpl)}
+                              className="engineering-studio-card group flex items-start gap-3 p-3.5 text-left transition hover:-translate-y-0.5 hover:border-accent/40 disabled:opacity-50"
+                            >
+                              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-slate-50 text-accent transition group-hover:border-accent/30 group-hover:bg-accent/10 dark:border-white/10 dark:bg-white/[0.04]">
+                                <Icon className="h-4 w-4" strokeWidth={1.85} />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-start justify-between gap-1.5">
+                                  <span className="line-clamp-1 text-[12.5px] font-semibold text-ds-ink group-hover:text-accent">
+                                    {isZh ? tpl.name : (tpl.nameEn ?? tpl.name)}
+                                  </span>
+                                </span>
+                                <span className="mt-1 inline-block rounded border border-ds-border-muted bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-accent dark:bg-white/[0.05]">
+                                  {badge}
+                                </span>
+                                <span className="mt-1.5 line-clamp-2 block text-[11.5px] leading-[1.45] text-ds-muted">
+                                  {subtitle}
+                                </span>
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </section>
                   )
                 })}
               </div>

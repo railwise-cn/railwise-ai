@@ -36,6 +36,7 @@ import {
   ARCHIVE_CATEGORIES,
   formatByteSize,
   formatDmsRad,
+  GRADE_OPTION_GROUPS,
   HEIGHT_GRADE_OPTIONS,
   LevelingNetworkDiagram,
   PLANE_GRADE_OPTIONS,
@@ -1500,11 +1501,19 @@ export function ControlNetworkGuidedWorkbench({
                   }}
                   className="h-9 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"
                 >
-                  {PLANE_GRADE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
+                  {GRADE_OPTION_GROUPS.map((grp) => {
+                    const items = PLANE_GRADE_OPTIONS.filter((opt) => opt.group === grp.id)
+                    if (!items.length) return null
+                    return (
+                      <optgroup key={grp.id} label={grp.labelZh}>
+                        {items.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )
+                  })}
                 </select>
               ) : (
                 <select
@@ -1520,11 +1529,19 @@ export function ControlNetworkGuidedWorkbench({
                   }}
                   className="h-9 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"
                 >
-                  {HEIGHT_GRADE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
+                  {GRADE_OPTION_GROUPS.map((grp) => {
+                    const items = HEIGHT_GRADE_OPTIONS.filter((opt) => opt.group === grp.id)
+                    if (!items.length) return null
+                    return (
+                      <optgroup key={grp.id} label={grp.labelZh}>
+                        {items.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )
+                  })}
                 </select>
               )}
               <button
@@ -1779,7 +1796,7 @@ export function ControlNetworkGuidedWorkbench({
             )}
           </div>
 
-          {/* 2D. Four Railway Design Institutes Pre-Adjustment Geometric Checks & Layout Audit */}
+          {/* 2D. Scenario-Adaptive Pre-Adjustment Geometric Checks & (HSR-only) Layout Audit */}
           {pkg && (pkg.thirdSideCheck || pkg.hsrLayoutAudit || pkg.reciprocalDistanceCheck || pkg.cpiiiLevelingSpecialCheck) ? (
             <div
               className="space-y-3 rounded-xl border border-blue-200/80 bg-blue-50/40 p-4 dark:border-blue-500/25 dark:bg-blue-500/[0.06]"
@@ -1788,10 +1805,12 @@ export function ControlNetworkGuidedWorkbench({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
-                    高铁精测专项检核
+                    {pkg.hsrLayoutAudit ? '高铁精测专项检核' : '平差前几何检核'}
                   </span>
                   <h4 className="text-[13px] font-semibold text-ds-ink">
-                    铁道院标准平差前几何检核（CPIII 第三边余弦较差 · 对向边较差 · 布网与联测合规审查）
+                    {pkg.hsrLayoutAudit
+                      ? '铁道院标准平差前几何检核（CPIII 第三边余弦较差 · 对向边较差 · 布网与联测合规审查）'
+                      : '控制网平差前几何检核（多站共视隐含边余弦较差 · 对向观测边距离较差）'}
                   </h4>
                 </div>
                 {pkg.thirdSideCheck && pkg.thirdSideCheck.evaluatedPairCount > 0 ? (
@@ -1802,7 +1821,7 @@ export function ControlNetworkGuidedWorkbench({
                   >
                     {showThirdSideDetail
                       ? '收起第三边余弦检核明细'
-                      : `展开 CPIII 第三边检核表 (${pkg.thirdSideCheck.evaluatedPairCount} 对)`}
+                      : `展开${pkg.hsrLayoutAudit ? ' CPIII ' : '多站共视'}第三边检核表 (${pkg.thirdSideCheck.evaluatedPairCount} 对)`}
                   </button>
                 ) : null}
               </div>
@@ -1811,7 +1830,9 @@ export function ControlNetworkGuidedWorkbench({
                 {pkg.thirdSideCheck ? (
                   <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-ds-ink">CPIII 第三边余弦较差检核</span>
+                      <span className="font-semibold text-ds-ink">
+                        {pkg.hsrLayoutAudit ? 'CPIII 第三边余弦较差检核' : '多站共视隐含边余弦检核'}
+                      </span>
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
                           pkg.thirdSideCheck.passed

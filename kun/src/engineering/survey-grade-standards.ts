@@ -9,21 +9,31 @@
  * - GB/T 12898-2009 《国家三、四等水准测量规范》
  */
 
+export type SurveyGradeCategoryGroup =
+  | 'general-gb50026'
+  | 'highway-bridge-tunnel'
+  | 'urban-metro'
+  | 'railway-hsr'
+
 export type PlaneGradePresetId =
+  | 'grade-2-plane'
+  | 'grade-3-plane'
+  | 'grade-4-plane'
+  | 'order-1-traverse'
+  | 'order-2-traverse'
+  | 'order-3-traverse'
+  | 'highway-tunnel-traverse'
+  | 'metro-precision'
   | 'hsr-cp0-gps'
   | 'hsr-cpi-gps'
   | 'hsr-cpii-traverse'
   | 'hsr-cpii-tunnel-grade2'
   | 'cpiii-1sec'
   | 'cpiii-05sec'
-  | 'metro-precision'
-  | 'grade-3-plane'
-  | 'grade-4-plane'
-  | 'order-1-traverse'
-  | 'order-2-traverse'
 
 export type PlaneGradeStandard = Readonly<{
   id: PlaneGradePresetId
+  categoryGroup?: SurveyGradeCategoryGroup
   labelZh: string
   standardCode: string
   /** Prior direction standard error (arcsec). */
@@ -250,8 +260,47 @@ export const PLANE_GRADE_STANDARDS: Readonly<Record<PlaneGradePresetId, PlaneGra
     maxAdjacentRelativeErrorMm: 20.0,
     minEdgeRelativePrecisionDenom: 20_000
   },
+  'grade-2-plane': {
+    id: 'grade-2-plane',
+    categoryGroup: 'general-gb50026',
+    labelZh: '二等平面控制网 / 特大桥首级网（GB 50026-2020）',
+    standardCode: 'GB 50026-2020',
+    directionSigmaArcSec: 1.0,
+    distanceFixedMm: 1.0,
+    distancePpm: 1.0,
+    halfRoundZeroClosureArcSec: 4.0,
+    twoCSpreadArcSec: 6.0,
+    indexSpreadArcSec: 6.0,
+    interRoundDirectionSpreadArcSec: 4.0,
+    interRoundDistanceSpreadMm: 2.0,
+    angularClosureCoeffArcSec: 2.0,
+    traverseRelativeClosureDenom: 130_000,
+    maxPointErrorMm: 15.0,
+    maxAdjacentRelativeErrorMm: 8.0,
+    minEdgeRelativePrecisionDenom: 180_000
+  },
+  'highway-tunnel-traverse': {
+    id: 'highway-tunnel-traverse',
+    categoryGroup: 'highway-bridge-tunnel',
+    labelZh: '公路长大隧道洞内精密导线网（JTG/T 3360-01）',
+    standardCode: 'JTG/T 3360-01',
+    directionSigmaArcSec: 1.8,
+    distanceFixedMm: 2.0,
+    distancePpm: 2.0,
+    halfRoundZeroClosureArcSec: 6.0,
+    twoCSpreadArcSec: 9.0,
+    indexSpreadArcSec: 9.0,
+    interRoundDirectionSpreadArcSec: 6.0,
+    interRoundDistanceSpreadMm: 2.5,
+    angularClosureCoeffArcSec: 3.6,
+    traverseRelativeClosureDenom: 50_000,
+    maxPointErrorMm: 20.0,
+    maxAdjacentRelativeErrorMm: 10.0,
+    minEdgeRelativePrecisionDenom: 70_000
+  },
   'order-2-traverse': {
     id: 'order-2-traverse',
+    categoryGroup: 'general-gb50026',
     labelZh: '二级导线控制网（GB 50026-2020）',
     standardCode: 'GB 50026-2020',
     directionSigmaArcSec: 8.0,
@@ -267,6 +316,25 @@ export const PLANE_GRADE_STANDARDS: Readonly<Record<PlaneGradePresetId, PlaneGra
     maxPointErrorMm: 50.0,
     maxAdjacentRelativeErrorMm: 30.0,
     minEdgeRelativePrecisionDenom: 10_000
+  },
+  'order-3-traverse': {
+    id: 'order-3-traverse',
+    categoryGroup: 'general-gb50026',
+    labelZh: '三级 / 图根导线控制网（GB 50026-2020 / CJJ/T 8）',
+    standardCode: 'GB 50026-2020 / CJJ/T 8',
+    directionSigmaArcSec: 12.0,
+    distanceFixedMm: 5.0,
+    distancePpm: 5.0,
+    halfRoundZeroClosureArcSec: 24.0,
+    twoCSpreadArcSec: 36.0,
+    indexSpreadArcSec: 36.0,
+    interRoundDirectionSpreadArcSec: 24.0,
+    interRoundDistanceSpreadMm: 10.0,
+    angularClosureCoeffArcSec: 24.0,
+    traverseRelativeClosureDenom: 5_000,
+    maxPointErrorMm: 70.0,
+    maxAdjacentRelativeErrorMm: 50.0,
+    minEdgeRelativePrecisionDenom: 5_000
   }
 }
 
@@ -278,10 +346,13 @@ export type HeightGradePresetId =
   | 'monitoring-grade-2'
   | 'leveling-grade-3'
   | 'leveling-grade-4'
+  | 'municipal-ordinary-leveling'
+  | 'trig-height-grade-2'
   | 'trig-height-grade-4'
 
 export type HeightGradeStandard = Readonly<{
   id: HeightGradePresetId
+  categoryGroup?: SurveyGradeCategoryGroup
   labelZh: string
   standardCode: string
   /** Loop/route closure coefficient c_L in ±c_L * sqrt(L_km) (mm). */
@@ -442,8 +513,45 @@ export const HEIGHT_GRADE_STANDARDS: Readonly<Record<HeightGradePresetId, Height
     maxRepeatReadingDiffMm: 2.0,
     maxStationHeightDiffDiscrepancyMm: 3.0
   },
+  'municipal-ordinary-leveling': {
+    id: 'municipal-ordinary-leveling',
+    categoryGroup: 'general-gb50026',
+    labelZh: '图根 / 普通工程水准控制网（±40√L mm · GB 50026）',
+    standardCode: 'GB 50026-2020',
+    closurePerSqrtKmMm: 40.0,
+    closurePerSqrtStationMm: 10.0,
+    roundTripPerSqrtKmMm: 40.0,
+    maxAccidentalPerKmMm: 10.0,
+    maxFullPerKmMm: 20.0,
+    maxPointElevationErrorMm: 30.0,
+    maxSightLengthM: 120,
+    maxSightImbalanceM: 5.0,
+    maxCumulativeImbalanceM: 10.0,
+    minGroundClearanceM: 0.2,
+    maxRepeatReadingDiffMm: 3.0,
+    maxStationHeightDiffDiscrepancyMm: 5.0
+  },
+  'trig-height-grade-2': {
+    id: 'trig-height-grade-2',
+    categoryGroup: 'highway-bridge-tunnel',
+    labelZh: '桥隧跨河二/三等光电测距三角高程网（±12√L mm · GB 50026 / JTG）',
+    standardCode: 'GB 50026-2020 / JTG',
+    closurePerSqrtKmMm: 12.0,
+    closurePerSqrtStationMm: 3.0,
+    roundTripPerSqrtKmMm: 12.0,
+    maxAccidentalPerKmMm: 3.0,
+    maxFullPerKmMm: 6.0,
+    maxPointElevationErrorMm: 10.0,
+    maxSightLengthM: 800,
+    maxSightImbalanceM: 30,
+    maxCumulativeImbalanceM: 60,
+    minGroundClearanceM: 0.5,
+    maxRepeatReadingDiffMm: 2.0,
+    maxStationHeightDiffDiscrepancyMm: 3.0
+  },
   'trig-height-grade-4': {
     id: 'trig-height-grade-4',
+    categoryGroup: 'general-gb50026',
     labelZh: '电磁波测距四等三角高程网（±20√L mm · GB 50026）',
     standardCode: 'GB 50026-2020',
     closurePerSqrtKmMm: 20.0,

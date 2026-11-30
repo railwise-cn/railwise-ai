@@ -26,6 +26,10 @@ import { useChatStore } from '../../store/chat-store'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
 import { surveyRuntimeErrorText } from './survey-diagnostic-text'
 import {
+  ENGINEERING_SURVEY_TIERS,
+  type EngineeringSurveyTierId
+} from './engineering-scenario-catalog'
+import {
   activeEngineeringProjectId,
   dispatchEngineeringAiOpen,
   dispatchEngineeringProjectCreate,
@@ -100,25 +104,15 @@ function collapseRedundantEmptyEngineeringThreads(
 
 function templateDisplayName(template: EngineeringProjectTemplatePreset, isZh: boolean): { title: string; badge: string } {
   if (!isZh) {
-    const english: Record<EngineeringProjectTemplatePreset['id'], { title: string; badge: string }> = {
-      'hsr-cpiii': { title: 'HSR CPI/CPII/CPIII Precision Control', badge: 'TB 10601 · CPIII' },
-      'hsr-settlement-saa': { title: 'HSR Settlement & Tunnel SAA', badge: 'R≥0.92 · SAA' },
-      'di-bao': { title: 'Metro Protection Monitoring', badge: 'mm · ±10/20' },
-      operational: { title: 'Operational Long-Term Monitoring', badge: 'mm · ±5/10' },
-      leveling: { title: 'Leveling / Elevation Network', badge: 'm · H' },
-      'plane-control': { title: 'Plane / Traverse Network', badge: 'm · XY' }
+    return {
+      title: template.nameEn ?? template.name,
+      badge: template.badgeEn ?? template.standardCode ?? template.unit
     }
-    return english[template.id]
   }
-  const chinese: Record<EngineeringProjectTemplatePreset['id'], { title: string; badge: string }> = {
-    'hsr-cpiii': { title: '高铁 CPI/CPII/CPIII 精测评估', badge: 'TB 10601 · 三网合一' },
-    'hsr-settlement-saa': { title: '高铁沉降铺轨评估与隧道 SAA', badge: 'R≥0.92 · SAA/DSMS' },
-    'di-bao': { title: '地保第三方监测', badge: 'mm · 预警10/报警20' },
-    operational: { title: '运营期长期变形监测', badge: 'mm · 预警5/报警10' },
-    leveling: { title: '水准/高程控制网', badge: 'm · 高程网' },
-    'plane-control': { title: '平面/导线控制网', badge: 'm · 平面网' }
+  return {
+    title: template.name,
+    badge: template.badgeZh ?? template.standardCode ?? template.unit
   }
-  return chinese[template.id]
 }
 
 export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props): ReactElement {
@@ -136,6 +130,7 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
   const [mutatingProjectId, setMutatingProjectId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [templateTierFilter, setTemplateTierFilter] = useState<'all' | EngineeringSurveyTierId>('all')
   const [showArchived, setShowArchived] = useState(false)
   const [menuProjectId, setMenuProjectId] = useState<string | null>(null)
   const [renamingProjectId, setRenamingProjectId] = useState<string | null>(null)
@@ -400,11 +395,11 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
         </div>
       </div>
 
-      {/* Scenario Quick-Create Templates */}
+      {/* Scenario Quick-Create Templates (3 Tiers x 12 Engineering Scenarios) */}
       {runtimeReady && templatesOpen ? (
         <div className="mx-1.5 mb-2 rounded-lg border border-ds-border-muted bg-ds-main/50 p-2" data-testid="engineering-project-templates">
           <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-medium text-ds-faint">
-            <span>{isZh ? '选择专业场景新建（自动匹配单位与限差）' : 'New project by engineering scenario'}</span>
+            <span>{isZh ? '按层级与工程场景新建（全行业通用）' : 'New project by survey tier & scenario'}</span>
             <button
               type="button"
               onClick={() => setTemplatesOpen(false)}
@@ -414,8 +409,31 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
               <X className="h-3 w-3" />
             </button>
           </div>
-          <div className="grid grid-cols-1 gap-1">
-            {ENGINEERING_PROJECT_TEMPLATES.map((template) => {
+          <div className="mb-1.5 flex flex-wrap gap-1" data-testid="engineering-sidebar-tier-tabs">
+            {(
+              [
+                ['all', isZh ? '全部' : 'All'],
+                ...ENGINEERING_SURVEY_TIERS.map((tier) => [tier.id, isZh ? tier.shortZh : tier.shortEn] as const)
+              ] as const
+            ).map(([tierId, tierLabel]) => (
+              <button
+                key={tierId}
+                type="button"
+                onClick={() => setTemplateTierFilter(tierId)}
+                className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+                  templateTierFilter === tierId
+                    ? 'bg-accent text-white'
+                    : 'bg-ds-card text-ds-muted hover:text-ds-ink'
+                }`}
+              >
+                {tierLabel}
+              </button>
+            ))}
+          </div>
+          <div className="grid max-h-64 grid-cols-1 gap-1 overflow-y-auto pr-0.5">
+            {ENGINEERING_PROJECT_TEMPLATES.filter(
+              (template) => templateTierFilter === 'all' || template.surveyTier === templateTierFilter
+            ).map((template) => {
               const label = templateDisplayName(template, isZh)
               return (
                 <button
@@ -425,10 +443,10 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                     setTemplatesOpen(false)
                     dispatchEngineeringProjectCreate(template)
                   }}
-                  className="flex items-center justify-between gap-2 rounded-md border border-transparent bg-ds-card px-2.5 py-1.5 text-left transition hover:border-accent/40 hover:bg-ds-hover"
+                  className="flex flex-col items-start gap-1 rounded-md border border-transparent bg-ds-card px-2.5 py-1.5 text-left transition hover:border-accent/40 hover:bg-ds-hover"
                 >
-                  <span className="truncate text-[11.5px] font-medium text-ds-ink">{label.title}</span>
-                  <span className="shrink-0 rounded bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                  <span className="w-full text-[11.5px] font-medium leading-snug text-ds-ink">{label.title}</span>
+                  <span className="rounded bg-accent/10 px-1.5 py-0.5 text-[9.5px] font-medium text-accent">
                     {label.badge}
                   </span>
                 </button>

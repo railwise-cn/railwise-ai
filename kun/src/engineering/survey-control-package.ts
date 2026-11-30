@@ -43,6 +43,7 @@ import {
   type PlaneGradePresetId
 } from './survey-grade-standards.js'
 import type { HsrLayoutAndTieAuditSummary } from './survey-hsr-network-rules.js'
+import { shouldEnableHsrCpiiiDeliverables } from './survey-scenario-catalog.js'
 import type {
   BridgeTrigTransferResult,
   CpiiiLevelingSpecialCheckSummary,
@@ -760,6 +761,7 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
   readRawSourceBytes: (sha256: string) => Buffer | null
   network?: SurveyNetworkV1
   adjustment?: { run: AdjustmentRunV1; result: AdjustmentResultV1 } | null
+  enableHsrCpiii?: boolean
 }>): Promise<{
   archiveRootRelativePath?: string
   archiveFiles: SurveyArchiveFileEntry[]
@@ -771,8 +773,16 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
   } | null
 }> {
   const { workspaceRoot, projectName, packageState, readRawSourceBytes, network, adjustment } = options
+  const enableHsrCpiii =
+    options.enableHsrCpiii ??
+    shouldEnableHsrCpiiiDeliverables({
+      planeGradePreset: packageState.planeGradePreset ?? packageState.tolerancePreset,
+      heightGradePreset: packageState.heightGradePreset
+    })
   const folderName = sanitizeEngineeringFolderName(projectName || packageState.projectFolderName)
-  const netPngFileName = `${folderName}_标准CPIII边角交会网形图.png`
+  const netPngFileName = enableHsrCpiii
+    ? `${folderName}_标准CPIII边角交会网形图.png`
+    : `${folderName}_控制网平差网形与误差椭圆图.png`
 
   const hasSolvedPlane = Boolean(packageState.planeSolution && packageState.planeSolution.points.length > 0)
   const hasSolvedHeight = Boolean(packageState.heightSolution && packageState.heightSolution.points.length > 0)
@@ -979,7 +989,7 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     writeEntry('02_已知点与网形配置', netPngFileName, standardReport.networkPng.pngBytes)
   }
 
-  // Write HSR Third-Side Cosine Discrepancy & Layout Compliance Audit Tables into 03_外业测站检核
+  // Write Third-Side Cosine Discrepancy & (HSR-only) Layout Compliance Audit Tables into 03_外业测站检核
   if (packageState.thirdSideCheck && packageState.thirdSideCheck.rows.length > 0) {
     const tsRows: string[][] = [
       ['序号', '点A', '点B', '共视测站数', '隐含第三边均值(m)', '跨站极差(mm)', '规范限差(mm)', '疑似异常测站', '检核结论'],
@@ -995,7 +1005,11 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
         r.passed ? '合格' : '超限'
       ])
     ]
-    writeEntry('03_外业测站检核', 'CPIII网第三边余弦较差检核表.csv', csvFromRows(tsRows))
+    writeEntry(
+      '03_外业测站检核',
+      enableHsrCpiii ? 'CPIII网第三边余弦较差检核表.csv' : '多站共视隐含边余弦较差检核表.csv',
+      csvFromRows(tsRows)
+    )
   }
 
   if (packageState.reciprocalDistanceCheck && packageState.reciprocalDistanceCheck.rows.length > 0) {
@@ -1015,7 +1029,7 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     writeEntry('03_外业测站检核', '对向观测边距离较差检核表.csv', csvFromRows(rdRows))
   }
 
-  if (packageState.hsrLayoutAudit && packageState.hsrLayoutAudit.checks.length > 0) {
+  if (enableHsrCpiii && packageState.hsrLayoutAudit && packageState.hsrLayoutAudit.checks.length > 0) {
     const auditRows: string[][] = [
       ['序号', '审查项目', 'TB10601标准要求', '实测统计指标', '判定级别', '审查说明'],
       ...packageState.hsrLayoutAudit.checks.map((c, idx) => [
@@ -1069,11 +1083,13 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
           standardReport.relativePrecisionPng.pngBytes
         )
       }
-      writeEntry(
-        '04_严密平差报告',
-        'CPIII测量成果独立评估送审核查表.md',
-        Buffer.from(standardReport.assessmentSubmissionMarkdown, 'utf8')
-      )
+      if (enableHsrCpiii) {
+        writeEntry(
+          '04_严密平差报告',
+          'CPIII测量成果独立评估送审核查表.md',
+          Buffer.from(standardReport.assessmentSubmissionMarkdown, 'utf8')
+        )
+      }
       // Role & stage specific formal report files (建网/复测 × 测量单位/评估单位)
       writeEntry('04_严密平差报告', `${standardReport.reportFileStem}.md`, Buffer.from(standardReport.markdown, 'utf8'))
       writeEntry('04_严密平差报告', `${standardReport.reportFileStem}.docx`, standardReport.docxBytes)
@@ -1100,9 +1116,13 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
 
     // ==================== 05_控制点成果表 ====================
     if (formatted.cpiiiCoordRows.length > 1) {
-      writeEntry('05_控制点成果表', 'CPIII控制网平差坐标成果表.csv', csvFromRows(formatted.cpiiiCoordRows))
+      writeEntry(
+        '05_控制点成果表',
+        enableHsrCpiii ? 'CPIII控制网平差坐标成果表.csv' : '平面控制点平差坐标成果表.csv',
+        csvFromRows(formatted.cpiiiCoordRows)
+      )
     }
-    if (packageState.planeSolution && packageState.planeSolution.points.length > 0) {
+    if (enableHsrCpiii && packageState.planeSolution && packageState.planeSolution.points.length > 0) {
       const nonStPts = packageState.planeSolution.points.filter((p) => p.role !== 'station')
       const corLines = [
         String(nonStPts.length),
@@ -1113,7 +1133,7 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
       ]
       writeEntry('05_控制点成果表', `${folderName}_铁路标准平面坐标.cor`, Buffer.from(`${corLines.join('\n')}\n`, 'utf8'))
     }
-    if (packageState.heightSolution && packageState.heightSolution.points.length > 0) {
+    if (enableHsrCpiii && packageState.heightSolution && packageState.heightSolution.points.length > 0) {
       const ourLines = packageState.heightSolution.points.map(
         (pt, idx) => `${idx + 1},${pt.id},${pt.height.toFixed(4)},${pt.mhMm.toFixed(2)}`
       )
@@ -1138,13 +1158,13 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     if (standardReport && standardReport.comparisonAdjacentCsvRows.length > 1) {
       writeEntry('05_控制点成果表', '相邻控制点相对复测较差检核表.csv', csvFromRows(standardReport.comparisonAdjacentCsvRows))
     }
-    if (standardReport && standardReport.cpiiiPointInfoCsvRows.length > 1) {
+    if (enableHsrCpiii && standardReport && standardReport.cpiiiPointInfoCsvRows.length > 1) {
       writeEntry('05_控制点成果表', 'CPIII测点信息表.csv', csvFromRows(standardReport.cpiiiPointInfoCsvRows))
     }
-    if (standardReport && standardReport.stationInfoCsvRows.length > 1) {
+    if (enableHsrCpiii && standardReport && standardReport.stationInfoCsvRows.length > 1) {
       writeEntry('05_控制点成果表', 'CPIII自由测站观测信息表.csv', csvFromRows(standardReport.stationInfoCsvRows))
     }
-    if (standardReport && standardReport.prismRepeatabilityCsvRows.length > 1) {
+    if (enableHsrCpiii && standardReport && standardReport.prismRepeatabilityCsvRows.length > 1) {
       writeEntry(
         '05_控制点成果表',
         'CPIII测量标志重复性与互换性检查记录表.csv',
@@ -1173,10 +1193,10 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     if (formatted.cpiiiCoordRows.length > 1) {
       sheets.push({ name: '平面控制点坐标及精度', rows: formatted.cpiiiCoordRows })
     }
-    if (standardReport && standardReport.cpiiiPointInfoCsvRows.length > 1) {
+    if (enableHsrCpiii && standardReport && standardReport.cpiiiPointInfoCsvRows.length > 1) {
       sheets.push({ name: 'CPIII测点信息表', rows: standardReport.cpiiiPointInfoCsvRows })
     }
-    if (standardReport && standardReport.stationInfoCsvRows.length > 1) {
+    if (enableHsrCpiii && standardReport && standardReport.stationInfoCsvRows.length > 1) {
       sheets.push({ name: '自由测站观测信息表', rows: standardReport.stationInfoCsvRows })
     }
     if (packageState.dualProjectionZoneSummary && packageState.dualProjectionZoneSummary.combinedComparisonCsvRows.length > 1) {
@@ -1208,8 +1228,10 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     }
     if (sheets.length > 0) {
       const xlsxBytes = await buildMultiSheetXlsx(sheets)
-      writeEntry('05_控制点成果表', 'CPIII控制网平差成果全表.xlsx', xlsxBytes)
-      if (!packageState.stationChecks.length) {
+      if (enableHsrCpiii) {
+        writeEntry('05_控制点成果表', 'CPIII控制网平差成果全表.xlsx', xlsxBytes)
+      }
+      if (!enableHsrCpiii || !packageState.stationChecks.length) {
         writeEntry('05_控制点成果表', '控制网严密平差成果全表.xlsx', xlsxBytes)
       }
     }

@@ -6,27 +6,32 @@ const RAD_TO_DEG = 180 / Math.PI
 export type CpiiiTolerancePresetId = 'cpiii-1sec' | 'cpiii-05sec' | 'metro-precision'
 
 export type PlaneGradePresetId =
+  | 'grade-2-plane'
+  | 'grade-3-plane'
+  | 'grade-4-plane'
+  | 'order-1-traverse'
+  | 'order-2-traverse'
+  | 'order-3-traverse'
+  | 'highway-tunnel-traverse'
+  | 'metro-precision'
   | 'hsr-cp0-gps'
   | 'hsr-cpi-gps'
   | 'hsr-cpii-traverse'
   | 'hsr-cpii-tunnel-grade2'
   | 'cpiii-1sec'
   | 'cpiii-05sec'
-  | 'metro-precision'
-  | 'grade-3-plane'
-  | 'grade-4-plane'
-  | 'order-1-traverse'
-  | 'order-2-traverse'
 
 export type HeightGradePresetId =
   | 'leveling-grade-1'
   | 'leveling-grade-2'
-  | 'hsr-cpiii-precision-leveling'
-  | 'metro-precision-leveling'
-  | 'monitoring-grade-2'
   | 'leveling-grade-3'
   | 'leveling-grade-4'
+  | 'municipal-ordinary-leveling'
+  | 'trig-height-grade-2'
   | 'trig-height-grade-4'
+  | 'metro-precision-leveling'
+  | 'monitoring-grade-2'
+  | 'hsr-cpiii-precision-leveling'
 
 export type SurveyArchiveCategory =
   | '01_原始观测数据'
@@ -631,29 +636,53 @@ export type ControlPackageView = {
   updatedAt: string
 }
 
-export const PLANE_GRADE_OPTIONS: ReadonlyArray<{ id: PlaneGradePresetId; label: string; detail: string }> = [
-  { id: 'cpiii-1sec', label: '轨道控制网 CPIII（1″级 · TB 10601 / GB 50308）', detail: '先验 ±1.0″ / ±(1mm+1.5ppm) · 自由网 ≤3″/2mm · 约束联测 ≤4″/4mm · 相邻相对 ≤1.0mm' },
-  { id: 'cpiii-05sec', label: '高铁精密轨道控制网 CPIII（0.5″级 · TB 10601）', detail: '先验 ±0.5″ / ±(1mm+1ppm) · 测回距离较差 ≤1.0mm · 相邻相对 ≤1.0mm' },
-  { id: 'hsr-cpii-traverse', label: '高铁 CPII 线路平面控制网（三等导线/GPS 400~800m · TB 10601）', detail: '测角中误差 ≤1.8″ · 边长 ±(1mm+1ppm) · 相对闭合差 ≤1/55000 · 相邻相对 ≤8mm' },
-  { id: 'hsr-cpii-tunnel-grade2', label: '高铁长大隧道 CPII 二等导线网（附合长 >7km · TB 10601）', detail: '测角中误差 ≤1.0″ · 方位角闭合 ±2.0√n″ · 相对闭合差 ≤1/80000 · 相邻相对 ≤8mm' },
-  { id: 'hsr-cpi-gps', label: '高铁 CPI 基础平面控制网（二等 GPS ≤4km · TB 10601）', detail: '相邻点相对中误差 ≤10mm · 复测相对精度 ≤1/130000' },
-  { id: 'hsr-cp0-gps', label: '高铁 CP0 框架基准控制网（GPS 50km · TB 10601）', detail: '相邻点相对中误差 ≤20mm · 全线基准框架' },
-  { id: 'metro-precision', label: '城市轨道交通精密导线网（GB/T 50308）', detail: '先验 ±2.5″ / ±(2mm+2ppm) · 导线全长闭合 ≤1:35000 · 最弱边 ≥1:40000' },
-  { id: 'grade-3-plane', label: '国家/工程三等平面控制网（GB 50026）', detail: '先验 ±1.8″ / ±(2mm+2ppm) · 测角闭合 ±3.6√n″ · 最弱边 ≥1:70000' },
-  { id: 'grade-4-plane', label: '国家/工程四等平面控制网（GB 50026）', detail: '先验 ±2.5″ / ±(2mm+2ppm) · 测角闭合 ±5√n″ · 最弱边 ≥1:40000' },
-  { id: 'order-1-traverse', label: '工程一级导线控制网（GB 50026）', detail: '先验 ±5.0″ / ±(5mm+5ppm) · 测角闭合 ±10√n″ · 最弱边 ≥1:14000' },
-  { id: 'order-2-traverse', label: '工程二级导线控制网（GB 50026）', detail: '先验 ±8.0″ / ±(5mm+5ppm) · 测角闭合 ±16√n″ · 最弱边 ≥1:8000' }
+export type GradeOptionGroupId = 'general-gb50026' | 'highway-bridge-tunnel' | 'urban-metro' | 'railway-hsr'
+
+export const GRADE_OPTION_GROUPS: ReadonlyArray<{ id: GradeOptionGroupId; labelZh: string }> = [
+  { id: 'general-gb50026', labelZh: '国家与市政通用工程测量标准（GB 50026 / CJJ/T 8 / GB 12897）' },
+  { id: 'highway-bridge-tunnel', labelZh: '公路、特大桥与长大隧道独立控制网（JTG/T 3360-01）' },
+  { id: 'urban-metro', labelZh: '城市轨道交通精密测量（GB/T 50308 / GB 50911）' },
+  { id: 'railway-hsr', labelZh: '高速铁路与铁路精测网（TB 10601 / TB 10101）' }
 ]
 
-export const HEIGHT_GRADE_OPTIONS: ReadonlyArray<{ id: HeightGradePresetId; label: string; detail: string }> = [
-  { id: 'hsr-cpiii-precision-leveling', label: '高铁 CPIII 精密水准控制网（矩形环 ±8√L · 左右路线 ±6√K · TB 10601）', detail: 'MΔ ≤ 2.0 mm/km · MW ≤ 4.0 mm/km · 附合长 ≤3km · 至少联测 3 个水准基点' },
-  { id: 'leveling-grade-2', label: '高铁线路水准基点二等水准（±4√L mm · TB 10601 / GB/T 12897）', detail: '每公里全中误差 μ ≤ 2.0 mm/√km · 偶然中误差 MΔ ≤ 1.0 mm/√km · 山区 ≥25站按 ±0.8√n' },
-  { id: 'leveling-grade-1', label: '国家一等精密水准（±2√L mm · GB/T 12897）', detail: '每公里全中误差 μ ≤ 1.0 mm/√km · 偶然中误差 MΔ ≤ 0.45 mm/√km' },
-  { id: 'metro-precision-leveling', label: '地铁轨道交通精密水准（±8√L mm · GB/T 50308）', detail: '每公里全中误差 μ ≤ 2.0 mm/√km · 适用于地铁地面/联系/地下高程网' },
-  { id: 'monitoring-grade-2', label: '变形监测Ⅱ级水准（±0.5√n mm · GB 50911）', detail: '运营期结构沉降监测基准网 · 单站高差较差 ≤ 0.3 mm' },
-  { id: 'leveling-grade-3', label: '国家/工程三等水准（±12√L mm · GB/T 12898）', detail: '每公里全中误差 μ ≤ 6.0 mm/√km · 偶然中误差 MΔ ≤ 3.0 mm/√km' },
-  { id: 'leveling-grade-4', label: '国家/工程四等水准（±20√L mm · GB/T 12898）', detail: '每公里全中误差 μ ≤ 10.0 mm/√km · 偶然中误差 MΔ ≤ 5.0 mm/√km' },
-  { id: 'trig-height-grade-4', label: '四等光电测距三角高程网（±20√L mm · GB 50026）', detail: '对向电磁波三角高程平差 · 自动顾及地球曲率与大气折光改正' }
+export const PLANE_GRADE_OPTIONS: ReadonlyArray<{
+  id: PlaneGradePresetId
+  group: GradeOptionGroupId
+  label: string
+  detail: string
+}> = [
+  { id: 'grade-2-plane', group: 'general-gb50026', label: '二等平面控制网 / 特大桥首级网（GB 50026）', detail: '先验 ±1.0″ / ±(1mm+1ppm) · 方位角闭合 ±2.0√n″ · 相对闭合 ≤1/130000' },
+  { id: 'grade-3-plane', group: 'general-gb50026', label: '国家/工程三等平面控制网（GB 50026）', detail: '先验 ±1.8″ / ±(2mm+2ppm) · 测角闭合 ±3.6√n″ · 最弱边 ≥1:80000' },
+  { id: 'grade-4-plane', group: 'general-gb50026', label: '国家/工程四等平面控制网（GB 50026）', detail: '先验 ±2.5″ / ±(2mm+2ppm) · 测角闭合 ±5√n″ · 最弱边 ≥1:45000' },
+  { id: 'order-1-traverse', group: 'general-gb50026', label: '工程一级导线控制网（GB 50026）', detail: '先验 ±5.0″ / ±(3mm+3ppm) · 测角闭合 ±10√n″ · 相对闭合 ≤1:15000' },
+  { id: 'order-2-traverse', group: 'general-gb50026', label: '工程二级导线控制网（GB 50026）', detail: '先验 ±8.0″ / ±(5mm+5ppm) · 测角闭合 ±16√n″ · 相对闭合 ≤1:10000' },
+  { id: 'order-3-traverse', group: 'general-gb50026', label: '三级 / 图根导线控制网（GB 50026 / CJJ/T 8）', detail: '先验 ±12.0″ / ±(5mm+5ppm) · 测角闭合 ±24√n″ · 相对闭合 ≤1:5000' },
+  { id: 'highway-tunnel-traverse', group: 'highway-bridge-tunnel', label: '公路长大隧道洞内精密导线网（JTG/T 3360-01）', detail: '测角 ±1.8″ · 测距 ±(2mm+2ppm) · 相对闭合 ≤1:50000 · 贯通控制' },
+  { id: 'metro-precision', group: 'urban-metro', label: '城市轨道交通精密导线网（GB/T 50308）', detail: '先验 ±2.5″ / ±(2mm+2ppm) · 导线全长闭合 ≤1:40000 · 最弱点 ≤15mm' },
+  { id: 'cpiii-1sec', group: 'railway-hsr', label: '轨道控制网 CPIII（1″级 · TB 10601 / GB 50308）', detail: '先验 ±1.0″ / ±(1mm+1.5ppm) · 自由网 ≤3″/2mm · 约束联测 ≤4″/4mm · 相邻相对 ≤1.0mm' },
+  { id: 'cpiii-05sec', group: 'railway-hsr', label: '高铁精密轨道控制网 CPIII（0.5″级 · TB 10601）', detail: '先验 ±0.5″ / ±(1mm+1ppm) · 测回距离较差 ≤1.0mm · 相邻相对 ≤1.0mm' },
+  { id: 'hsr-cpii-traverse', group: 'railway-hsr', label: '高铁 CPII 线路平面控制网（三等导线/GPS 400~800m · TB 10601）', detail: '测角中误差 ≤1.8″ · 边长 ±(1mm+1ppm) · 相对闭合差 ≤1/55000 · 相邻相对 ≤8mm' },
+  { id: 'hsr-cpii-tunnel-grade2', group: 'railway-hsr', label: '高铁长大隧道 CPII 二等导线网（附合长 >7km · TB 10601）', detail: '测角中误差 ≤1.0″ · 方位角闭合 ±2.0√n″ · 相对闭合差 ≤1/80000 · 相邻相对 ≤8mm' },
+  { id: 'hsr-cpi-gps', group: 'railway-hsr', label: '高铁 CPI 基础平面控制网（二等 GPS ≤4km · TB 10601）', detail: '相邻点相对中误差 ≤10mm · 复测相对精度 ≤1/130000' },
+  { id: 'hsr-cp0-gps', group: 'railway-hsr', label: '高铁 CP0 框架基准控制网（GPS 50km · TB 10601）', detail: '相邻点相对中误差 ≤20mm · 全线基准框架' }
+]
+
+export const HEIGHT_GRADE_OPTIONS: ReadonlyArray<{
+  id: HeightGradePresetId
+  group: GradeOptionGroupId
+  label: string
+  detail: string
+}> = [
+  { id: 'leveling-grade-1', group: 'general-gb50026', label: '国家一等精密水准（±2√L mm · GB/T 12897）', detail: '每公里全中误差 μ ≤ 1.0 mm/√km · 偶然中误差 MΔ ≤ 0.45 mm/√km' },
+  { id: 'leveling-grade-2', group: 'general-gb50026', label: '国家/线路二等精密水准（±4√L mm · GB/T 12897 / TB 10601）', detail: '每公里全中误差 μ ≤ 2.0 mm/√km · 偶然中误差 MΔ ≤ 1.0 mm/√km · 山区按 ±0.8√n' },
+  { id: 'leveling-grade-3', group: 'general-gb50026', label: '国家/工程三等水准（±12√L mm · GB/T 12898）', detail: '每公里全中误差 μ ≤ 6.0 mm/√km · 偶然中误差 MΔ ≤ 3.0 mm/√km' },
+  { id: 'leveling-grade-4', group: 'general-gb50026', label: '国家/工程四等水准（±20√L mm · GB/T 12898）', detail: '每公里全中误差 μ ≤ 10.0 mm/√km · 偶然中误差 MΔ ≤ 5.0 mm/√km' },
+  { id: 'municipal-ordinary-leveling', group: 'general-gb50026', label: '图根 / 普通工程水准（±40√L mm · GB 50026）', detail: '市政场平与施工普通水准控制 · 闭合差 ±40√L mm' },
+  { id: 'trig-height-grade-4', group: 'general-gb50026', label: '四等光电测距三角高程网（±20√L mm · GB 50026）', detail: '对向电磁波三角高程平差 · 自动顾及地球曲率与大气折光改正' },
+  { id: 'trig-height-grade-2', group: 'highway-bridge-tunnel', label: '桥隧跨河二/三等光电三角高程网（±12√L mm · GB 50026 / JTG）', detail: '特大桥与长大隧道跨河中间设站 / 对向电磁波三角高程传递平差' },
+  { id: 'metro-precision-leveling', group: 'urban-metro', label: '地铁轨道交通精密水准（±8√L mm · GB/T 50308）', detail: '每公里全中误差 μ ≤ 2.0 mm/√km · 适用于地铁地面/联系/地下高程网' },
+  { id: 'monitoring-grade-2', group: 'urban-metro', label: '变形监测Ⅱ级水准（±0.3√n 或 ±4√L mm · GB 50911）', detail: '运营期与深基坑结构沉降监测基准网 · 单站高差较差 ≤ 0.4 mm' },
+  { id: 'hsr-cpiii-precision-leveling', group: 'railway-hsr', label: '高铁 CPIII 精密水准控制网（矩形环 ±8√L · 左右 ±6√K · TB 10601）', detail: 'MΔ ≤ 2.0 mm/km · MW ≤ 4.0 mm/km · 附合长 ≤3km · 至少联测 3 个水准基点' }
 ]
 
 export const ARCHIVE_CATEGORIES: ReadonlyArray<{
@@ -662,10 +691,10 @@ export const ARCHIVE_CATEGORIES: ReadonlyArray<{
   descZh: string
 }> = [
   { id: '01_原始观测数据', titleZh: '01_原始观测数据', descZh: '原始外业观测手簿（.suc / .in1 / .in2 / .dat / .gsi / .sdr / .xlsx）与 SHA-256 校验台账' },
-  { id: '02_已知点与网形配置', titleZh: '02_已知点与网形配置', descZh: '标准 CPIII 边角交会网形图（.png）、AutoCAD 矢量网图与误差椭圆（.dxf）、已知点表及科傻输入（.in2 / .in1）' },
-  { id: '03_外业测站检核', titleZh: '03_外业测站检核', descZh: '全站仪多测回限差表、电子水准视距差检核表与平差前路线/闭合环闭合差检核表' },
-  { id: '04_严密平差报告', titleZh: '04_严密平差报告', descZh: '建网/复测 × 测量单位技术总结/评估单位第三方评估标准报告（.docx / .pdf / .md）及科傻结果（.ou2 / .ou1）' },
-  { id: '05_控制点成果表', titleZh: '05_控制点成果表', descZh: '铁路标准成果（.cor / .our）、复测新旧较差与相邻相对精度表（1:T）及多工作表全集（.xlsx）' }
+  { id: '02_已知点与网形配置', titleZh: '02_已知点与网形配置', descZh: '控制网网形与误差椭圆图（.png / AutoCAD .dxf）、已知控制点表及科傻输入（.in2 / .in1）' },
+  { id: '03_外业测站检核', titleZh: '03_外业测站检核', descZh: '全站仪多测回限差表、电子水准视距差检核表、多站几何检核与路线闭合差表' },
+  { id: '04_严密平差报告', titleZh: '04_严密平差报告', descZh: '匹配工程场景的建网/复测平差技术报告与评估报告（.docx / .pdf / .md）及科傻结果（.ou2 / .ou1）' },
+  { id: '05_控制点成果表', titleZh: '05_控制点成果表', descZh: '平面与高程控制点成果表（.csv / .xlsx；高铁 CPIII 场景同步附铁路 .cor / .our 与送审四表）' }
 ]
 
 export function formatDmsRad(rad: number): string {

@@ -33,7 +33,15 @@ const PLAN_MODE_ALLOWED_TOOL_NAMES = new Set([
   'ls',
   'create_plan',
   'user_input',
-  'request_user_input'
+  'request_user_input',
+  'survey_read_context',
+  'survey_read_evidence',
+  'standard_query',
+  'tool_norm_cite',
+  'read_skill_resource',
+  'list_attachment_sections',
+  'search_attachment',
+  'read_attachment_section'
 ])
 
 export class CapabilityRegistry {
@@ -191,6 +199,9 @@ export class CapabilityRegistry {
   }
 
   private canUseTool(toolName: string, context?: ToolHostContext): boolean {
+    if (context?.disallowedToolNames?.includes(toolName)) {
+      return false
+    }
     if (isPlanModeContext(context) && !PLAN_MODE_ALLOWED_TOOL_NAMES.has(toolName)) {
       return false
     }

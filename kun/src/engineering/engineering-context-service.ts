@@ -6,6 +6,10 @@ import { EngineeringEvidenceCardV1, EngineeringWatchRuleV1, type EngineeringCont
 import type { EngineeringService } from './engineering-service.js'
 import type { SurveyRawSourceIntegrity, SurveyService, SurveySourceEligibility } from './survey-service.js'
 import { surveyAiAdjustmentSemantics } from './survey-ai-adjustment-semantics.js'
+import {
+  resolveEngineeringScenario,
+  type EngineeringScenarioSpec
+} from './survey-scenario-catalog.js'
 
 const MAX_FINDINGS_PER_DATASET = 200
 const MAX_DATASETS = 20
@@ -81,6 +85,24 @@ export class EngineeringContextService {
       Partial<Pick<SurveyService, 'getProfessionalReview' | 'getControlPackageOverview' | 'ensureControlPackageUpgraded'>>
   ) {}
 
+  resolveProjectScenario(projectId: string): EngineeringScenarioSpec {
+    const overview = this.engineering.getProjectOverview(projectId)
+    const proj = overview.project
+    const pkg = this.survey?.getControlPackageOverview?.(projectId)?.package ?? null
+    return resolveEngineeringScenario({
+      name: proj.name,
+      taskType: proj.taskType,
+      monitoringType: proj.monitoringType,
+      taskContext: proj.taskContext,
+      hasDatasets: overview.datasets.length > 0,
+      hasControlPackage: Boolean(pkg),
+      hasPlaneNetwork: Boolean(pkg?.hasPlaneNetwork),
+      hasHeightNetwork: Boolean(pkg?.hasHeightNetwork),
+      planeGradePreset: pkg?.planeGradePreset ?? pkg?.tolerancePreset ?? null,
+      heightGradePreset: pkg?.heightGradePreset ?? null
+    })
+  }
+
   async controlPackagePromptDigest(projectId: string): Promise<string | null> {
     await this.survey?.ensureControlPackageUpgraded?.(projectId)
     const pkg = this.survey?.getControlPackageOverview?.(projectId)?.package
@@ -95,10 +117,21 @@ export class EngineeringContextService {
     const dualZone = pkg.dualProjectionZoneSummary
     const comp = pkg.comparisonSummary
     const homog = pkg.homogeneousUpdateSummary
+    const keyArchivePaths = (pkg.archiveFiles ?? [])
+      .filter((f) => f.category === '04_严密平差报告' || f.category === '05_控制点成果表' || f.fileName.endsWith('.md'))
+      .slice(0, 14)
+      .map((f) => f.relativePath)
+    const topPlaneResiduals = (ps?.observations ?? [])
+      .filter((o) => o.outlier || o.residualPassed === false || Math.abs(o.baardaW) >= 2.5)
+      .sort((a, b) => Math.abs(b.baardaW) - Math.abs(a.baardaW))
+      .slice(0, 8)
     const lines = [
       `[Active Control-Network Adjustment Package: "${pkg.projectFolderName}"]`,
       `- Archive root in workspace: ${pkg.archiveRootRelativePath || pkg.projectFolderName}/ (5 categorized folders: 01_原始观测数据, 02_已知点与网形配置, 03_外业测站检核, 04_严密平差报告, 05_控制点成果表; total ${pkg.archiveFiles.length} files).`,
-      `- Imported raw files: ${pkg.stationFiles.length} (${(pkg.detectedFormats ?? []).join(', ') || 'survey fieldbooks'}). Active domain: ${pkg.activeDomain ?? 'plane'} (hasPlane=${Boolean(pkg.hasPlaneNetwork)}, hasHeight=${Boolean(pkg.hasHeightNetwork)}). Candidate end/link control points: ${(pkg.candidateControlPointIds ?? []).join(', ') || 'none'}.`,
+      keyArchivePaths.length > 0
+        ? `- Key already-generated archive deliverables on disk (use directly; avoid scanning 01_..05_ with ls): ${keyArchivePaths.join(', ')}.`
+        : null,
+      `- Imported raw files: ${pkg.stationFiles.length} (${(pkg.detectedFormats ?? []).join(', ') || 'survey fieldbooks'}). Active domain: ${pkg.activeDomain ?? 'plane'} (hasPlane=${Boolean(pkg.hasPlaneNetwork)}, hasHeight=${Boolean(pkg.hasHeightNetwork)}). Plane known points: ${(pkg.planeKnownPoints ?? []).map((k) => k.id).join(', ') || 'none'}. Height benchmarks: ${(pkg.heightBenchmarks ?? []).map((b) => b.id).join(', ') || 'none'}. Candidate end/link control points: ${(pkg.candidateControlPointIds ?? []).join(', ') || 'none'}.`,
       pkg.stationChecks.length > 0
         ? `- Multi-round total-station QC: ${pkg.stationChecks.length - failedStations.length}/${pkg.stationChecks.length} stations passed.${
             failedStations.length > 0
@@ -112,7 +145,7 @@ export class EngineeringContextService {
           }`
         : null,
       thirdSide && thirdSide.evaluatedPairCount > 0
-        ? `- Pre-adjustment CPIII Third-Side Law-of-Cosines Discrepancy Check (limit <= ${thirdSide.limitMm.toFixed(1)}mm): ${thirdSide.evaluatedPairCount} co-visible pairs evaluated, ${thirdSide.exceededPairCount} exceeded, maxSpread=${thirdSide.maxSpreadMm.toFixed(2)}mm.${
+        ? `- Pre-adjustment Multi-Station Third-Side Law-of-Cosines Check (limit <= ${thirdSide.limitMm.toFixed(1)}mm): ${thirdSide.evaluatedPairCount} co-visible pairs evaluated, ${thirdSide.exceededPairCount} exceeded, maxSpread=${thirdSide.maxSpreadMm.toFixed(2)}mm.${
             thirdSide.suspectBlunders.length > 0
               ? ` Top suspect blunders: ${thirdSide.suspectBlunders
                   .slice(0, 5)
@@ -126,6 +159,14 @@ export class EngineeringContextService {
         : null,
       ps
         ? `- Plane rigorous adjustment (${ps.datumMode}, grade=${pkg.planeGradePreset ?? pkg.tolerancePreset}, HVCE=${ps.hvceEnabled}, robust=${ps.robustIgg3Enabled}): n=${ps.observationCount}, dof=${ps.degreesOfFreedom}, posterior sigma0=${ps.sigma0.toFixed(4)}, weakestPoint=${ps.weakestPoint ? `${ps.weakestPoint.id} (±${ps.weakestPoint.mpMm.toFixed(2)}mm)` : 'n/a'}, weakestAdjacentPair=${ps.weakestAdjacentPair ? `${ps.weakestAdjacentPair.from}-${ps.weakestAdjacentPair.to} (M_ΔP=${ps.weakestAdjacentPair.mdpMm.toFixed(2)}mm, limit=${ps.weakestAdjacentPair.limitMm.toFixed(2)}mm, passed=${ps.weakestAdjacentPair.passed})` : 'n/a'}, weakestRelativeEdge=${ps.weakestRelativeEdge ? `${ps.weakestRelativeEdge.from}-${ps.weakestRelativeEdge.to} (1:${ps.weakestRelativeEdge.denom})` : 'n/a'}, Baarda outliers=${ps.outlierCount}${ps.tb10601ResidualCheck ? `, TB10601ResidualCheck(passed=${ps.tb10601ResidualCheck.passed}, exceeded=${ps.tb10601ResidualCheck.exceededCount})` : ''}.`
+        : null,
+      topPlaneResiduals.length > 0
+        ? `- Notable plane residual / Baarda items: ${topPlaneResiduals
+            .map(
+              (o) =>
+                `${o.station}->${o.target}(${o.type}, v=${o.residual.toFixed(2)}${o.unit}, |w|=${Math.abs(o.baardaW).toFixed(2)}${o.residualPassed === false ? ', EXCEEDED' : ''})`
+            )
+            .join('; ')}.`
         : null,
       hs
         ? `- Height / leveling rigorous adjustment (${hs.datumMode}, grade=${pkg.heightGradePreset ?? 'leveling-grade-2'}, weighting=${hs.weightingMode}): n=${hs.observationCount}, dof=${hs.degreesOfFreedom}, routeLength=${hs.totalRouteLengthKm.toFixed(3)}km, unitWeightMu=±${hs.unitWeightMuMm.toFixed(3)} ${hs.unitWeightLabel}, weakestPoint=${hs.weakestPoint ? `${hs.weakestPoint.id} (±${hs.weakestPoint.mhMm.toFixed(2)}mm)` : 'n/a'}, Baarda outliers=${hs.outlierCount}${levSpecial && (levSpecial.roundTripCount > 0 || levSpecial.leftRightSegmentCount > 0) ? `, CPIIIRectangularLoops(roundTrips=${levSpecial.roundTripCount}, leftRight=${levSpecial.leftRightSegmentCount}, exceeded=${levSpecial.exceededCount})` : ''}.`
@@ -147,9 +188,11 @@ export class EngineeringContextService {
   async buildLiveProjectPromptDigest(projectId: string): Promise<string | null> {
     const overview = this.engineering.getProjectOverview(projectId)
     const proj = overview.project
+    const scenario = this.resolveProjectScenario(projectId)
     const thresholdEntries = Object.entries(proj.thresholds ?? {})
     const lines: string[] = [
       `[Active Engineering Project Context: "${proj.name}"]`,
+      `- Scenario classification: tier="${scenario.tierLabelZh}" (${scenario.tier}), scenario="${scenario.nameZh}" (${scenario.id}), primaryStandard="${scenario.standardCode}", defaultReportTitle="${scenario.defaultReportTitleZh}".`,
       `- Project identity: name="${proj.name}", taskType=${proj.taskType ?? proj.monitoringType}, monitoringType=${proj.monitoringType}, unit=${proj.unit}, signConvention=${proj.signConvention}${
         proj.reportPeriod?.start || proj.reportPeriod?.end
           ? `, reportPeriod=${proj.reportPeriod.start ?? '?'} ~ ${proj.reportPeriod.end ?? '?'}`
@@ -352,31 +395,95 @@ export class EngineeringContextService {
     if (selection?.outputSha256 && !selectedOutputs?.length) throw new Error('output hash is not in the selected manifest or preview')
     const pkgOverview = this.survey?.getControlPackageOverview?.(projectId)
     const pkg = pkgOverview?.package ?? null
+    const scenario = this.resolveProjectScenario(projectId)
     return {
       context: this.snapshot(projectId),
+      scenario: {
+        id: scenario.id,
+        tier: scenario.tier,
+        tierLabelZh: scenario.tierLabelZh,
+        nameZh: scenario.nameZh,
+        standardCode: scenario.standardCode,
+        defaultReportTitleZh: scenario.defaultReportTitleZh,
+        enableHsrCpiiiTables: scenario.enableHsrCpiiiTables
+      },
       ...(pkg
         ? {
             controlNetworkPackage: {
               projectFolderName: pkg.projectFolderName,
+              archiveRootRelativePath: pkg.archiveRootRelativePath ?? pkg.projectFolderName,
+              archiveFilesIndex: (pkg.archiveFiles ?? []).slice(0, 40).map((f) => ({
+                category: f.category,
+                fileName: f.fileName,
+                relativePath: f.relativePath
+              })),
               detectedFormats: pkg.detectedFormats ?? [],
               activeDomain: pkg.activeDomain ?? 'plane',
               hasPlaneNetwork: Boolean(pkg.hasPlaneNetwork),
               hasHeightNetwork: Boolean(pkg.hasHeightNetwork),
               planeGradePreset: pkg.planeGradePreset ?? pkg.tolerancePreset,
               heightGradePreset: pkg.heightGradePreset,
+              knownPoints: (pkg.planeKnownPoints ?? []).slice(0, 40),
+              heightBenchmarks: (pkg.heightBenchmarks ?? []).slice(0, 40),
+              stationChecksSummary: (pkg.stationChecks ?? []).slice(0, 60).map((s) => ({
+                stationId: s.stationId,
+                fileName: s.fileName,
+                observedRounds: s.observedRounds,
+                observedDirections: s.observedDirections,
+                maxHalfRoundZeroClosureArcSec: s.maxHalfRoundZeroClosureArcSec,
+                maxTwoCSpreadArcSec: s.maxTwoCSpreadArcSec,
+                maxIndexSpreadArcSec: s.maxIndexSpreadArcSec,
+                maxDirectionSpreadArcSec: s.maxDirectionSpreadArcSec,
+                maxDistanceSpreadMm: s.maxDistanceSpreadMm,
+                passed: s.passed,
+                exceededChecks: s.exceededChecks
+              })),
               planeSummary: pkg.planeSolution
                 ? {
                     datumMode: pkg.planeSolution.datumMode,
                     hvceEnabled: pkg.planeSolution.hvceEnabled,
                     robustIgg3Enabled: pkg.planeSolution.robustIgg3Enabled,
                     observationCount: pkg.planeSolution.observationCount,
+                    unknownPointCount: pkg.planeSolution.unknownPointCount,
                     degreesOfFreedom: pkg.planeSolution.degreesOfFreedom,
                     sigma0: pkg.planeSolution.sigma0,
                     weakestPoint: pkg.planeSolution.weakestPoint,
                     weakestAdjacentPair: pkg.planeSolution.weakestAdjacentPair,
                     weakestRelativeEdge: pkg.planeSolution.weakestRelativeEdge,
                     outlierCount: pkg.planeSolution.outlierCount,
-                    freeComparison: pkg.planeSolution.freeComparison ?? null
+                    tb10601ResidualCheck: pkg.planeSolution.tb10601ResidualCheck ?? null,
+                    freeComparison: pkg.planeSolution.freeComparison ?? null,
+                    closures: (pkg.planeSolution.closures ?? []).slice(0, 12),
+                    topWeakestPoints: [...pkg.planeSolution.points]
+                      .filter((p) => !p.isFixed)
+                      .sort((a, b) => b.mpMm - a.mpMm)
+                      .slice(0, 12)
+                      .map((p) => ({
+                        id: p.id,
+                        role: p.role,
+                        x: p.x,
+                        y: p.y,
+                        mxMm: p.mxMm,
+                        myMm: p.myMm,
+                        mpMm: p.mpMm,
+                        ellipseMajorMm: p.ellipseMajorMm
+                      })),
+                    topExceededObservations: [...pkg.planeSolution.observations]
+                      .filter((o) => o.outlier || o.residualPassed === false || Math.abs(o.baardaW) >= 2.0)
+                      .sort((a, b) => Math.abs(b.baardaW) - Math.abs(a.baardaW))
+                      .slice(0, 15)
+                      .map((o) => ({
+                        id: o.id,
+                        type: o.type,
+                        station: o.station,
+                        target: o.target,
+                        residual: o.residual,
+                        unit: o.unit,
+                        baardaW: o.baardaW,
+                        residualLimit: o.residualLimit,
+                        residualPassed: o.residualPassed,
+                        outlier: o.outlier
+                      }))
                   }
                 : null,
               heightSummary: pkg.heightSolution
@@ -384,6 +491,7 @@ export class EngineeringContextService {
                     datumMode: pkg.heightSolution.datumMode,
                     weightingMode: pkg.heightSolution.weightingMode,
                     observationCount: pkg.heightSolution.observationCount,
+                    unknownPointCount: pkg.heightSolution.unknownPointCount,
                     degreesOfFreedom: pkg.heightSolution.degreesOfFreedom,
                     totalRouteLengthKm: pkg.heightSolution.totalRouteLengthKm,
                     unitWeightMuMm: pkg.heightSolution.unitWeightMuMm,
@@ -391,7 +499,29 @@ export class EngineeringContextService {
                     accidentalPerKmMm: pkg.heightSolution.accidentalPerKmMm,
                     weakestPoint: pkg.heightSolution.weakestPoint,
                     outlierCount: pkg.heightSolution.outlierCount,
-                    freeComparison: pkg.heightSolution.freeComparison ?? null
+                    freeComparison: pkg.heightSolution.freeComparison ?? null,
+                    closures: (pkg.heightSolution.closures ?? []).slice(0, 12),
+                    topWeakestPoints: [...pkg.heightSolution.points]
+                      .filter((p) => !p.isFixed)
+                      .sort((a, b) => b.mhMm - a.mhMm)
+                      .slice(0, 12)
+                      .map((p) => ({
+                        id: p.id,
+                        height: p.height,
+                        mhMm: p.mhMm
+                      })),
+                    topExceededObservations: [...pkg.heightSolution.observations]
+                      .filter((o) => o.outlier || Math.abs(o.baardaW) >= 2.0)
+                      .sort((a, b) => Math.abs(b.baardaW) - Math.abs(a.baardaW))
+                      .slice(0, 12)
+                      .map((o) => ({
+                        id: o.id,
+                        from: o.from,
+                        to: o.to,
+                        residualMm: o.residualMm,
+                        baardaW: o.baardaW,
+                        outlier: o.outlier
+                      }))
                   }
                 : null,
               smartDiagnostics: pkg.smartDiagnostics ?? null,

@@ -101,7 +101,9 @@ export function buildEngineeringConversationTools(
     tools: [
       ...(evidenceReader ? [LocalToolHost.defineTool({
         name: 'survey_read_evidence',
-        shouldAdvertise: context => context.allowedToolNames?.includes('survey_read_evidence') === true,
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_read_evidence') === true,
         description: 'Read the exact selected typed Survey evidence reference. Copy its kind, IDs, revisions, hashes and selector. No latest fallback, new calculation, write, verification attempt or approval. Existing strict readers may replay saved calculations for integrity. Professional review distinguishes observed route closures from fitted residual norms, coordinate corrections from movement, and prior from posterior precision; not-evaluated checks and unsigned drafts never mean standards conformity or professional acceptance. Nested selectors use exact own JSON fields and array indices; object rows require identity fields. Output-limit returns selector-required, never a partial result. Trial and caller-declared evidence remain unauthenticated; receipt reads are historical, not fresh verification.',
         // Zod emits a bare oneOf for this object-only union. Model providers
         // require an explicit object root even though each branch has one.
@@ -115,7 +117,9 @@ export function buildEngineeringConversationTools(
       })] : []),
       LocalToolHost.defineTool({
         name: 'survey_read_context',
-        shouldAdvertise: (context) => context.allowedToolNames?.includes('survey_read_context') === true,
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_read_context') === true,
         description: 'Read the current Survey project summary and existing deterministic results, residuals, precision, units and evidence. Does not calculate, import or write anything. Results are bounded and project-scoped. Pass exact IDs from selected evidence; revision and hash selectors reject stale evidence. observationId and sourceRecordId read a specific record even beyond the first 20 rows. manifestId or runId plus outputSha256 reads recorded artifact metadata, not a new file-integrity check.',
         inputSchema: z.toJSONSchema(selectionSchema),
         policy: 'auto',
@@ -123,7 +127,9 @@ export function buildEngineeringConversationTools(
       }),
       LocalToolHost.defineTool({
         name: 'survey_request_plan',
-        shouldAdvertise: (context) => context.allowedToolNames?.includes('survey_request_plan') === true,
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_request_plan') === true,
         description: 'Propose a typed Survey execution plan ONLY for requested computation, analysis or deliverables. Use the per-tool parameter fields below, with exact IDs and revisions from survey_read_context. For existing height data needing a declared starting point/datum, survey_network_reimport creates a new source-bound network after approval; use only user-declared knownPointId/knownPointHeight/verticalDatum and bind successor networkId/expectedRevision to its network.id/network.revision. Required values can be literals or bindings. Steps get IDs step-1, step-2, etc.; bind expectedRevision to validation network.revision, or adjustmentIds to calculation run.id with asArray:true. report_export or excel_export produces all three draft files (DOCX, PDF, XLSX) in one step; neither accepts format or draft. The manifest is created separately in the human Review UI, not by an export step. Include only requested operations in dependency order. Runtime fixes risk, outputs and reversibility. If parameterIssues are returned, correct them and request a new draft in this turn; the previous draft remains blocked. No work executes until UI approval. Never request or return approval tokens.',
         inputSchema: draftInputSchema,
         policy: 'auto',
@@ -145,7 +151,9 @@ export function buildEngineeringConversationTools(
       }),
       LocalToolHost.defineTool({
         name: 'survey_propose_project_change',
-        shouldAdvertise: context => context.allowedToolNames?.includes('survey_propose_project_change') === true,
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_propose_project_change') === true,
         description: 'Propose requested project metadata or parameter changes for explicit human confirmation. Show the reason. Does not apply changes, calculate results or transform coordinates. Nested objects replace their corresponding project settings; include fields that must be retained. Existing observations and results remain unchanged. Never request confirmation tokens.',
         inputSchema: z.toJSONSchema(EngineeringProjectSuggestionRequestV1),
         policy: 'auto',
@@ -155,7 +163,9 @@ export function buildEngineeringConversationTools(
         ? [
             LocalToolHost.defineTool({
               name: 'survey_configure_control_package',
-              shouldAdvertise: (context) => context.allowedToolNames?.includes('survey_configure_control_package') === true,
+              shouldAdvertise: (context) =>
+                context.engineeringConversationEnabled === true ||
+                context.allowedToolNames?.includes('survey_configure_control_package') === true,
               description:
                 'Configure and deterministically re-solve the project Control-Network Adjustment Package (plane + height/leveling rigorous least-squares adjustment) and sync its 5-folder workspace deliverables (.dxf, .png network diagram, .in2/.ou2, .in1/.ou1, .cor/.our, structured .docx/.pdf/.md report, .xlsx). Supports switching reportProfile (surveyStage: initial-build vs re-measurement; reportRole: survey-unit 测量单位技术总结报告 vs assessment-unit 评估单位第三方独立评估报告) and importing previous-epoch or submitted coordinates via referenceComparisonText (.cor/.our/.csv/.txt) for ΔX/ΔY/ΔH & adjacent relative discrepancy evaluation. Raw fieldbook files remain strictly read-only.',
               inputSchema: z.toJSONSchema(configureControlPackageToolSchema),

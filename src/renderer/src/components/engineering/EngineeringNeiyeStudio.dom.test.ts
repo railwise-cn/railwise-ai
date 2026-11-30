@@ -189,13 +189,14 @@ describe('Neiye side-by-side studio, template creation, native preview, and serv
     }
 
     // Template project creation sets mm unit and warning/alarm thresholds automatically
+    const metroMonTpl = ENGINEERING_PROJECT_TEMPLATES.find((tpl) => tpl.id === 'metro-protection-operational')!
     await act(async () => {
-      dispatchEngineeringProjectCreate(ENGINEERING_PROJECT_TEMPLATES[0])
+      dispatchEngineeringProjectCreate(metroMonTpl)
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(createdPayloads).toHaveLength(1)
     expect(createdPayloads[0]).toMatchObject({
-      name: '地铁保护区第三方监测',
+      name: '轨道交通保护区（地保）与运营期监测',
       taskType: 'deformation',
       unit: 'mm',
       thresholds: { warning: 10, alarm: 20 }
@@ -349,7 +350,7 @@ describe('Neiye side-by-side studio, template creation, native preview, and serv
     expect(aiPane.hasAttribute('hidden')).toBe(true)
 
     const dibaoCard = [...container.querySelectorAll('button')].find((btn) =>
-      btn.textContent?.includes('地铁保护区第三方监测')
+      btn.textContent?.includes('轨道交通保护区（地保）与运营期监测')
     )!
     expect(dibaoCard).toBeDefined()
     await act(async () => dibaoCard.click())
