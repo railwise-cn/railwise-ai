@@ -211,7 +211,17 @@ export type ChatState = {
   openFlow: (filter?: 'scheduled') => void
   openDesign: () => void
   openEngineering: () => void
-  ensureEngineeringThread: (projectId: string, workspaceRoot?: string, title?: string) => Promise<string | null>
+  ensureEngineeringThread: (
+    projectId: string,
+    workspaceRoot?: string,
+    title?: string,
+    options?: { freshAfterIso?: string; projectName?: string; preferredThreadId?: string }
+  ) => Promise<string | null>
+  createEngineeringProjectThread: (
+    projectId: string,
+    workspaceRoot?: string,
+    title?: string
+  ) => Promise<string | null>
   refreshClawChannels: () => Promise<void>
   addClawChannel: (
     provider: ClawImProvider,

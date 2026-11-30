@@ -239,7 +239,7 @@ export function buildRouter(runtime: ServerRuntime): Router {
   router.add('GET', '/v1/engineering/projects', async (request) => authorize(request, runtime) ? engineeringRoutes.listProjects(runtime.engineeringService) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/projects', async (request) => authorize(request, runtime) ? engineeringRoutes.createProject(runtime.engineeringService, request) : ERRORS.unauthorized())
   router.add('GET', '/v1/engineering/projects/:id/overview', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.getProjectOverview(runtime.engineeringService, ctx.params.id) : ERRORS.unauthorized())
-  router.add('PATCH', '/v1/engineering/projects/:id', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.updateProject(runtime.engineeringService, ctx.params.id, request) : ERRORS.unauthorized())
+  router.add('PATCH', '/v1/engineering/projects/:id', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.updateProject(runtime.engineeringService, ctx.params.id, request, runtime.threadService) : ERRORS.unauthorized())
   router.add('DELETE', '/v1/engineering/projects/:id', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.deleteProject(runtime.engineeringService, ctx.params.id, request) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/datasets/import', async (request) => authorize(request, runtime) ? engineeringRoutes.importDataset(runtime.engineeringService, request) : ERRORS.unauthorized())
   router.add('POST', '/v1/engineering/datasets/:id/remap', async (request, ctx) => authorize(request, runtime) ? engineeringRoutes.remapDataset(runtime.engineeringService, request, ctx.params.id) : ERRORS.unauthorized())

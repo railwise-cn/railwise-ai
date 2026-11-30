@@ -125,7 +125,21 @@ const MONITORING_CARD_IDS = new Set([
 export function scenarioCardsForTaskType(taskType?: string): ReadonlyArray<EngineeringScenarioCard> {
   if (
     taskType &&
-    ['control-network', 'leveling', 'height-control', 'traverse', 'plane-control', 'triangulation', 'cpiii-free-station', 'cpiii-resection', 'gnss', 'coordinate-transform'].includes(taskType)
+    [
+      'control-network',
+      'leveling',
+      'leveling-network',
+      'height-control',
+      'traverse',
+      'traverse-network',
+      'plane-control',
+      'triangulation',
+      'cpiii-free-station',
+      'cpiii-resection',
+      'resection',
+      'gnss',
+      'coordinate-transform'
+    ].includes(taskType)
   ) {
     const order = ['cpiii-station-check', 'survey-adjustment', 'control-network-report', 'expert-ppt']
     return order

@@ -627,6 +627,7 @@ export type ControlPackageView = {
   } | null
   archiveRootRelativePath?: string
   archiveFiles: SurveyArchiveFileView[]
+  createdAt?: string
   updatedAt: string
 }
 

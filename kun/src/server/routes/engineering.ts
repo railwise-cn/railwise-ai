@@ -3,6 +3,7 @@ import { jsonResponse, type JsonResponse } from '../response.js'
 import { ERRORS } from './runtime-error.js'
 import type { EngineeringService } from '../../engineering/engineering-service.js'
 import type { SurveyService } from '../../engineering/survey-service.js'
+import type { ThreadService } from '../../services/thread-service.js'
 import { CosaFileGroupInspectionRequestV1, SkillProvenanceV1, type EngineeringCapabilityV1 } from '../../contracts/survey.js'
 import { identifyCosaFileGroups } from '../../engineering/survey-file-groups.js'
 import { AUDITED_SPECIALIST_SKILLS, SPECIALIST_SKILL_ALIASES, SPECIALIST_SKILL_SOURCE } from '../../engineering/specialist-skill-provenance.generated.js'
@@ -21,10 +22,22 @@ export async function getProjectOverview(service: EngineeringService | undefined
   if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
   try { return jsonResponse(service.getProjectOverview(id)) } catch (error) { return mapError(error) }
 }
-export async function updateProject(service: EngineeringService | undefined, id: string, request: Request): Promise<JsonResponse | Response> {
+export async function updateProject(
+  service: EngineeringService | undefined,
+  id: string,
+  request: Request,
+  threads?: ThreadService
+): Promise<JsonResponse | Response> {
   if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
   const body = await readJsonBody(request); if (!body.ok) return body.response
-  try { return jsonResponse({ project: service.updateProject(id, body.value) }) } catch (error) { return mapError(error) }
+  try {
+    const previousName = service.getProject(id)?.name
+    const updated = service.updateProject(id, body.value)
+    if (threads && updated.name && updated.name !== previousName) {
+      await threads.syncEngineeringProjectTitle(updated.id, updated.workspace, previousName, updated.name)
+    }
+    return jsonResponse({ project: updated })
+  } catch (error) { return mapError(error) }
 }
 export async function deleteProject(service: EngineeringService | undefined, id: string, request: Request): Promise<JsonResponse | Response> {
   if (!service) return ERRORS.unavailable('engineering workbench is unavailable')

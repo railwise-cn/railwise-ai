@@ -195,6 +195,37 @@ export class ThreadService {
     return null
   }
 
+  async syncEngineeringProjectTitle(
+    projectId: string,
+    workspace: string,
+    previousProjectName: string | undefined,
+    nextProjectName: string
+  ): Promise<void> {
+    const trimmedNext = nextProjectName.trim()
+    if (!projectId.trim() || !trimmedNext) return
+    const workspaceKey = normalizeEngineeringWorkspace(workspace)
+    const candidates = await this.threadStore.list({
+      domain: 'engineering',
+      projectId,
+      includeArchived: false
+    })
+    const defaultTitles = new Set(
+      [
+        'Survey AI 会话',
+        'Survey AI',
+        'Survey AI · 新建内业任务',
+        'Survey AI · New Survey Job',
+        previousProjectName ? `Survey AI · ${previousProjectName.trim()}` : ''
+      ].filter(Boolean)
+    )
+    const nextTitle = `Survey AI · ${trimmedNext}`
+    for (const summary of candidates) {
+      if (normalizeEngineeringWorkspace(summary.workspace) !== workspaceKey) continue
+      if (!defaultTitles.has(summary.title.trim()) || summary.title.trim() === nextTitle) continue
+      await this.update(summary.id, { title: nextTitle }).catch(() => undefined)
+    }
+  }
+
   async update(threadId: string, patch: {
     title?: string
     workspace?: string

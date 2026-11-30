@@ -83,7 +83,7 @@ export async function createThread(
   if (!parsed.success) {
     return validationError('invalid create thread body', parsed.error.issues)
   }
-  if (parsed.data.domain === 'engineering' && parsed.data.projectId) {
+  if (parsed.data.domain === 'engineering' && parsed.data.projectId && parsed.data.forceNew !== true) {
     const result = await service.ensureEngineeringThread(parsed.data)
     return jsonResponse(ThreadSchema.parse(result.thread), result.created ? 201 : 200)
   }
