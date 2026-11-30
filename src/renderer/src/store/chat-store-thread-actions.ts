@@ -295,7 +295,6 @@ export function createThreadActions(
           if (!preferred && shouldRotateLegacyThread(picked, inMemoryCandidates)) {
             return await get().createEngineeringProjectThread(normalizedProjectId, targetWorkspace, title)
           }
-          setPreferredEngineeringThreadId(normalizedProjectId, picked.id)
           set({ route: 'engineering' })
           if (current.activeThreadId !== picked.id) await get().selectThread(picked.id)
           return picked.id
@@ -322,7 +321,6 @@ export function createThreadActions(
           if (!preferred && shouldRotateLegacyThread(picked, remote)) {
             return await get().createEngineeringProjectThread(normalizedProjectId, targetWorkspace, title)
           }
-          setPreferredEngineeringThreadId(normalizedProjectId, picked.id)
           if (get().activeThreadId !== picked.id) await get().selectThread(picked.id)
           return picked.id
         }

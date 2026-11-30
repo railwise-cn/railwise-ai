@@ -470,7 +470,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     : sessionReadStatus === 'partial'
       ? sessionReadErrors.length ? t('engineeringSessionPartialError', { detail: sessionReadErrors.join('；') }) : t('engineeringSessionPartialLoading')
       : sessionReadStatus === 'error' ? t('engineeringSessionReadError', { detail: sessionReadErrors.join('；') }) : ''
-  const iconButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-slate-100 hover:text-ds-ink disabled:opacity-50 dark:hover:bg-white/[0.06]'
+  const iconButton = 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-slate-100 hover:text-ds-ink disabled:opacity-50 dark:hover:bg-white/[0.06]'
 
   const liveContextActions: Array<{ id: string; label: string; prompt: string }> = (() => {
     if (!project || !isZh) return []
@@ -554,17 +554,17 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       : null
 
   return <section className="engineering-conversation-surface flex h-full min-h-0 min-w-0 flex-col bg-white dark:bg-[#16181d]" aria-label={t('engineeringSession')}>
-    <header className="flex min-h-[40px] shrink-0 items-center gap-2 border-b border-slate-200/75 px-3.5 py-2 dark:border-white/[0.07]">
+    <header className="flex min-h-[40px] shrink-0 items-center gap-1.5 border-b border-slate-200/75 px-3 py-2 dark:border-white/[0.07]">
       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
         <Sparkles className="h-3.5 w-3.5" strokeWidth={1.9} />
       </span>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <h2 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-ds-ink">{t('engineeringSession')}</h2>
+        <h2 className="shrink-0 text-[12px] font-semibold tracking-[-0.01em] text-ds-ink">{isZh ? 'Survey AI' : t('engineeringSession')}</h2>
         {project ? (
           <span
             data-testid="survey-ai-bound-project-badge"
             title={project.name}
-            className="inline-flex max-w-[130px] items-center gap-1 truncate rounded-md bg-accent/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-accent"
+            className="inline-flex min-w-0 max-w-[116px] items-center gap-1 rounded-md bg-accent/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-accent"
           >
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
             <span className="truncate">{project.name}</span>
@@ -580,7 +580,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
             onClick={() => void handleStartFreshProjectThread()}
             title={isZh ? `为「${project.name}」开启新对话` : `New conversation for ${project.name}`}
             aria-label={isZh ? '新建项目对话' : 'New project conversation'}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 text-[11px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05]"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-slate-200/80 bg-slate-50 px-1.5 text-[10.5px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05]"
           >
             {creatingNewThread ? <Loader2 className="h-3 w-3 animate-spin" /> : <MessageSquarePlus className="h-3 w-3" />}
             <span>{isZh ? '新对话' : 'New'}</span>
