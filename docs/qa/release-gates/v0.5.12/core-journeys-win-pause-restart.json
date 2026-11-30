@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.5.12",
+  "sourceHead": "209d56dad1abacce23e1f3fa98faa5916504281f",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "ee1889a6836cbf6c6c98fd09599089b6b7c3d8f19e0d7d47a5c6fa6b6bbc9d7e",
+  "installedAsarSha256": "7e8986bb1a1ad263591c8be5595f2319e1ea7d961d0ff02e328f2116e51c8f95",
+  "buildRunId": 46501942441,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "pause-restart-recovery",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-ui-smoke.json records the exact installed application pausing an open question, restarting with the same profile, answering in the original conversation and resolving one visible approval once.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "75ea3b1c3ed1f55883c14cfb86f872c081846dc7d7cf69559532b065599ef8b4"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "af4774a42f197f82148ff069a7518a723fee1c57",
+    "runId": 46518319568,
+    "runAttempt": 1
+  }
+}

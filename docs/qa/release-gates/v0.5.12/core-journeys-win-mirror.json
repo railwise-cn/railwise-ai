@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.5.12",
+  "sourceHead": "209d56dad1abacce23e1f3fa98faa5916504281f",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "ee1889a6836cbf6c6c98fd09599089b6b7c3d8f19e0d7d47a5c6fa6b6bbc9d7e",
+  "installedAsarSha256": "7e8986bb1a1ad263591c8be5595f2319e1ea7d961d0ff02e328f2116e51c8f95",
+  "buildRunId": 46501942441,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "marketplace-mirror",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-install-smoke.json records cold mirrored market installs, installed Skill entries, Docling startup and Playwright navigation.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "e7c1443ffdf36771b8e0ab857fe4fce4c1e7d0f807f48937d07c56fd80484c87"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "5e732057255bc00148237766923310f7ead96b44",
+    "runId": 46520827727,
+    "runAttempt": 1
+  }
+}
