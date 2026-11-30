@@ -14,6 +14,10 @@ const releaseHighlights = {
   '0.5.11': {
     zh: '补交官网地址后可在原对话继续制作演示文稿。技能名称统一为 PPT Master，执行遇到问题时可在对话里查看原因。',
     en: 'Continue a presentation in the original conversation after sharing a website. The skill appears as PPT Master, and conversation notices show execution problems.'
+  },
+  '0.5.12': {
+    zh: '工程测量内业新增三大层级 12 类通用场景、双网严密平差与五级成果归档；Survey AI 全面绑定项目上下文并接入统一智能体引擎。',
+    en: 'Survey workbench adds 3-tier universal engineering scenarios, dual plane/leveling adjustment, 5-folder archive, and unified project-bound Survey AI.'
   }
 } satisfies Record<string, { zh: string; en: string }>
 
