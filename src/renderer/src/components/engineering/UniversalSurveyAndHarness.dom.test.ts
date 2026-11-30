@@ -7,9 +7,10 @@ import i18n from '../../i18n'
 import { useChatStore } from '../../store/chat-store'
 import { EngineeringAiCommandCenter } from './EngineeringAiCommandCenter'
 import { EngineeringComposer } from './EngineeringComposer'
+import { EngineeringSidebarContent } from './EngineeringSidebarContent'
 import { useEngineeringConversationDrafts } from './engineering-conversation-drafts'
 import { ENGINEERING_SCENARIOS, ENGINEERING_SURVEY_TIERS } from './engineering-scenario-catalog'
-import { ENGINEERING_PROJECT_TEMPLATES } from './engineering-project-navigation'
+import { ENGINEERING_PROJECT_TEMPLATES, setActiveEngineeringProject } from './engineering-project-navigation'
 
 let capturedTimelineProps: Record<string, unknown> = {}
 let capturedComposerProps: Record<string, unknown> = {}
@@ -261,5 +262,77 @@ describe('Universal survey scenarios & Code-parity Survey AI harness', () => {
     expect((capturedTimelineProps.activeControls as Array<{ kind: string; approvalId?: string }>).some(
       (item) => item.kind === 'approval' && item.approvalId === 'appr_write_1'
     )).toBe(true)
+  })
+
+  it('distinguishes multiple Survey AI project sub-threads in the sidebar and highlights the active one', async () => {
+    const workspaceRoot = '/survey-ws'
+    const project = {
+      id: 'proj-y7',
+      name: 'y7',
+      taskType: 'control-network',
+      monitoringType: 'control-network',
+      unit: 'm',
+      workspace: workspaceRoot,
+      revision: 3,
+      updatedAt: '2026-11-30T13:50:00Z'
+    }
+    ;(window.workwise.runtimeRequest as ReturnType<typeof vi.fn>).mockImplementation(async (reqPath: string) => {
+      if (reqPath === '/v1/engineering/projects') {
+        return { ok: true, status: 200, body: JSON.stringify({ projects: [project] }) }
+      }
+      return { ok: true, status: 200, body: JSON.stringify({}) }
+    })
+
+    useChatStore.setState({
+      route: 'engineering',
+      workspaceRoot,
+      runtimeConnection: 'ready',
+      activeThreadId: 'thr-y7-1',
+      threads: [
+        {
+          id: 'thr-y7-1',
+          title: 'Survey AI · y7',
+          domain: 'engineering',
+          projectId: project.id,
+          workspace: workspaceRoot,
+          messageCount: 5,
+          updatedAt: '2026-11-30T13:50:00Z'
+        },
+        {
+          id: 'thr-y7-2',
+          title: 'Survey AI · 新建内业任务',
+          domain: 'engineering',
+          projectId: project.id,
+          workspace: workspaceRoot,
+          messageCount: 3,
+          updatedAt: '2026-11-29T11:20:00Z'
+        }
+      ] as never,
+      refreshThreads: vi.fn(async () => undefined),
+      selectThread: vi.fn(async () => undefined),
+      setRoute: vi.fn()
+    })
+
+    setActiveEngineeringProject(project.id)
+
+    await act(async () => {
+      root.render(createElement(EngineeringSidebarContent, { workspaceRoot, runtimeReady: true }))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    const threadList = container.querySelector('[data-testid="engineering-sidebar-project-threads"]')
+    expect(threadList).not.toBeNull()
+    const buttons = [...threadList!.querySelectorAll('button')]
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].textContent).toContain('会话 #1')
+    expect(buttons[0].textContent).toContain('5条')
+    expect(buttons[0].getAttribute('aria-current')).toBe('page')
+    expect(buttons[0].className).toContain('text-accent')
+    expect(buttons[1].textContent).toContain('新建内业任务')
+    expect(buttons[1].textContent).toContain('3条')
+    expect(buttons[1].getAttribute('aria-current')).toBeNull()
+    expect(threadList!.textContent).not.toContain('继续对话')
   })
 })

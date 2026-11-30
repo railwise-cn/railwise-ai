@@ -1482,6 +1482,10 @@ export function PlaneNetworkDiagram({
                   <text
                     y={pt.labelOffsetY < 0 ? pt.labelOffsetY - 2 : pt.labelOffsetY + 2}
                     textAnchor="middle"
+                    style={{ paintOrder: 'stroke' }}
+                    stroke="var(--ds-card)"
+                    strokeWidth={3}
+                    strokeLinejoin="round"
                     className="fill-rose-700 text-[10px] font-bold dark:fill-rose-300"
                   >
                     {pt.id}
@@ -1506,10 +1510,14 @@ export function PlaneNetworkDiagram({
                   <text
                     y={pt.labelOffsetY}
                     textAnchor="middle"
+                    style={{ paintOrder: 'stroke' }}
+                    stroke="var(--ds-card)"
+                    strokeWidth={3}
+                    strokeLinejoin="round"
                     className={
                       isFocused
                         ? 'fill-blue-700 text-[9px] font-bold dark:fill-blue-300'
-                        : 'fill-slate-600 text-[8.5px] font-semibold dark:fill-slate-400'
+                        : 'fill-slate-700 text-[8.5px] font-semibold dark:fill-slate-300'
                     }
                   >
                     {pt.id}
@@ -1531,6 +1539,10 @@ export function PlaneNetworkDiagram({
                   <text
                     y={pt.labelOffsetY < 0 ? pt.labelOffsetY - 1 : pt.labelOffsetY + 2}
                     textAnchor="middle"
+                    style={{ paintOrder: 'stroke' }}
+                    stroke="var(--ds-card)"
+                    strokeWidth={3}
+                    strokeLinejoin="round"
                     className="fill-emerald-800 text-[10px] font-bold dark:fill-emerald-300"
                   >
                     {pt.id}
@@ -1556,6 +1568,10 @@ export function PlaneNetworkDiagram({
                 <text
                   y={pt.labelOffsetY}
                   textAnchor="middle"
+                  style={{ paintOrder: 'stroke' }}
+                  stroke="var(--ds-card)"
+                  strokeWidth={3}
+                  strokeLinejoin="round"
                   className={
                     isFocused
                       ? 'fill-blue-700 text-[9.5px] font-bold dark:fill-blue-300'

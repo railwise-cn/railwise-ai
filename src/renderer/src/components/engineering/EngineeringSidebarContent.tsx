@@ -80,6 +80,35 @@ function formatUpdatedAt(value: string, locale: string, fallback: string): strin
   return new Date(time).toLocaleDateString(locale.startsWith('zh') ? 'zh-CN' : 'en-US', { month: 'numeric', day: 'numeric' })
 }
 
+function formatProjectSubThreadDisplay(
+  thread: NormalizedThread,
+  index: number,
+  projectName: string,
+  locale: string,
+  isZh: boolean
+): { label: string; meta: string; fullTitle: string } {
+  const rawTitle = (thread.title ?? '').trim()
+  const escapedProject = projectName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const strippedTitle = rawTitle
+    .replace(new RegExp(`^Survey\\s+AI\\s*·\\s*${escapedProject}\\s*(?:[·—–-]\\s*)?`, 'i'), '')
+    .replace(/^Survey\s+AI\s*·\s*/i, '')
+    .trim()
+  const isGenericTitle = !strippedTitle || strippedTitle === projectName
+  const count = typeof thread.messageCount === 'number' ? thread.messageCount : null
+  const dateTag = formatUpdatedAt(thread.updatedAt, locale, '')
+  const label = !isGenericTitle
+    ? strippedTitle
+    : count === 0
+      ? (isZh ? `新对话 #${index + 1}` : `New chat #${index + 1}`)
+      : (isZh ? `会话 #${index + 1}` : `Chat #${index + 1}`)
+  const metaParts: string[] = []
+  if (count !== null && count > 0) metaParts.push(isZh ? `${count}条` : `${count}`)
+  if (dateTag) metaParts.push(dateTag)
+  const meta = metaParts.join(' · ')
+  const fullTitle = meta ? `${label} (${meta})` : label
+  return { label, meta, fullTitle }
+}
+
 function collapseRedundantEmptyEngineeringThreads(
   threads: NormalizedThread[],
   activeThreadId: string | null
@@ -492,7 +521,7 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                         if (event.key === 'Enter') void handleRenameSubmit(project)
                         if (event.key === 'Escape') setRenamingProjectId(null)
                       }}
-                      className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-[12px] font-medium text-ds-ink outline-none"
+                      className="ds-inline-field min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-[12px] font-medium text-ds-ink outline-none"
                     />
                     <button
                       type="button"
@@ -645,29 +674,47 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                 ) : null}
 
                 {active && engineeringThreads.filter((thread) => thread.projectId === project.id).length > 1 ? (
-                  <div className="ml-5 mt-0.5 border-l border-ds-border-muted pl-2">
+                  <div className="ml-5 mt-1 space-y-0.5 border-l border-ds-border-muted pl-2" data-testid="engineering-sidebar-project-threads">
                     {engineeringThreads
                       .filter((thread) => thread.projectId === project.id)
-                      .map((thread) => (
-                        <button
-                          key={thread.id}
-                          type="button"
-                          onClick={() => {
-                            setRoute('engineering')
-                            setPreferredEngineeringThreadId(project.id, thread.id)
-                            void selectThread(thread.id)
-                            dispatchEngineeringProjectOpen(project.id)
-                            dispatchEngineeringAiOpen()
-                          }}
-                          className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[11px] text-ds-muted hover:bg-ds-hover"
-                          aria-current={thread.id === activeThreadId ? 'page' : undefined}
-                        >
-                          <MessageSquareText className="h-3 w-3 shrink-0" />
-                          <span className="min-w-0 truncate">
-                            {thread.title && !thread.title.startsWith('Survey AI ·') ? thread.title : t('engineeringContinueConversation')}
-                          </span>
-                        </button>
-                      ))}
+                      .map((thread, idx) => {
+                        const threadActive = thread.id === activeThreadId
+                        const display = formatProjectSubThreadDisplay(thread, idx, project.name, i18n.language, isZh)
+                        return (
+                          <button
+                            key={thread.id}
+                            type="button"
+                            title={display.fullTitle}
+                            onClick={() => {
+                              setRoute('engineering')
+                              setPreferredEngineeringThreadId(project.id, thread.id)
+                              void selectThread(thread.id)
+                              dispatchEngineeringProjectOpen(project.id)
+                              dispatchEngineeringAiOpen()
+                            }}
+                            className={`flex min-h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-[11px] transition ${
+                              threadActive
+                                ? 'bg-accent/10 font-medium text-accent'
+                                : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                            }`}
+                            aria-current={threadActive ? 'page' : undefined}
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              {threadActive ? (
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                              ) : (
+                                <MessageSquareText className="h-3 w-3 shrink-0 opacity-75" />
+                              )}
+                              <span className="min-w-0 truncate">{display.label}</span>
+                            </span>
+                            {display.meta ? (
+                              <span className={`shrink-0 tabular-nums text-[10px] ${threadActive ? 'text-accent/80' : 'text-ds-faint'}`}>
+                                {display.meta}
+                              </span>
+                            ) : null}
+                          </button>
+                        )
+                      })}
                   </div>
                 ) : null}
               </div>

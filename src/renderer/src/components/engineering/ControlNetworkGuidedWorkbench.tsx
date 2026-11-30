@@ -1003,14 +1003,14 @@ export function ControlNetworkGuidedWorkbench({
               {
                 id: 1 as GuidedStep,
                 num: '01',
-                title: '工程目录与录入',
+                title: '工程导入与录入',
                 sub: pkg ? `${pkg.stationFiles.length} 个文件已入库` : '导入文件夹或手簿录入',
                 done: Boolean(pkg)
               },
               {
                 id: 2 as GuidedStep,
                 num: '02',
-                title: '测站与闭合差检核',
+                title: '测站与闭合检核',
                 sub:
                   totalStationCount > 0
                     ? `${passedStationCount}/${totalStationCount} 站合格`
@@ -1022,19 +1022,21 @@ export function ControlNetworkGuidedWorkbench({
               {
                 id: 3 as GuidedStep,
                 num: '03',
-                title: '起算基准与两化改化',
+                title: '基准与两化改正',
                 sub:
                   domain === 'height'
                     ? `水准基准点 ${pkg?.heightBenchmarks?.length ?? 0} 个`
-                    : pkg?.planeDatumMode === 'free'
+                    : (solvedPlane?.datumMode ?? pkg?.planeDatumMode) === 'free'
                       ? '重心秩亏自由网'
-                      : `平面起算点 ${pkg?.planeKnownPoints?.length ?? pkg?.knownPoints.length ?? 0} 个`,
+                      : (solvedPlane?.datumMode ?? pkg?.planeDatumMode) === 'minimum-constraint'
+                        ? '最小约束内符合'
+                        : `固定起算点 ${pkg?.planeKnownPoints?.length ?? pkg?.knownPoints.length ?? 0} 个`,
                 done: Boolean(pkg && (pkg.datumMode !== 'pending' || solvedHeight || solvedPlane))
               },
               {
                 id: 4 as GuidedStep,
                 num: '04',
-                title: '严密平差与 AI 诊断',
+                title: '严密平差与诊断',
                 sub:
                   domain === 'height' && solvedHeight
                     ? `μ = ±${solvedHeight.unitWeightMuMm.toFixed(2)} ${solvedHeight.unitWeightLabel}`
@@ -1048,7 +1050,7 @@ export function ControlNetworkGuidedWorkbench({
               {
                 id: 5 as GuidedStep,
                 num: '05',
-                title: 'CAD 网图与五级归档',
+                title: 'CAD 网图与归档',
                 sub: pkg?.archiveFiles.length ? `${pkg.archiveFiles.length} 份分类成果` : 'DXF / COSA / Word / Excel',
                 done: Boolean(pkg && pkg.archiveFiles.length >= 4)
               }
@@ -1061,7 +1063,8 @@ export function ControlNetworkGuidedWorkbench({
                 type="button"
                 onClick={() => setStep(item.id)}
                 data-testid={`cpiii-step-${item.id}`}
-                className={`flex flex-col items-start px-3.5 py-2.5 text-left transition ${
+                title={item.title}
+                className={`flex min-w-0 flex-col items-start px-3 py-2.5 text-left transition ${
                   active
                     ? 'bg-white ring-2 ring-inset ring-accent dark:bg-[#1d212a]'
                     : 'bg-white/90 hover:bg-slate-50 dark:bg-[#171a20] dark:hover:bg-white/[0.04]'
@@ -1071,9 +1074,9 @@ export function ControlNetworkGuidedWorkbench({
                   <span className={`text-[10.5px] font-bold tracking-wider ${active ? 'text-accent' : 'text-ds-faint'}`}>
                     STEP {item.num}
                   </span>
-                  {item.done ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : null}
+                  {item.done ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" /> : null}
                 </div>
-                <span className={`mt-0.5 text-[12.5px] font-semibold ${active ? 'text-ds-ink' : 'text-ds-muted'}`}>
+                <span className={`mt-0.5 w-full truncate whitespace-nowrap text-[12.5px] font-semibold ${active ? 'text-ds-ink' : 'text-ds-muted'}`}>
                   {item.title}
                 </span>
                 <span className="mt-0.5 w-full truncate text-[11px] text-ds-faint">{item.sub}</span>
@@ -1387,7 +1390,7 @@ export function ControlNetworkGuidedWorkbench({
                         'step1-import-check'
                       )
                     }
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 text-[11.5px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 text-[11.5px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     <span>Survey AI 核查入库资料</span>
@@ -1395,7 +1398,7 @@ export function ControlNetworkGuidedWorkbench({
                   <button
                     type="button"
                     onClick={() => setStep(2)}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-zinc-900 px-3 text-[12px] font-semibold text-white dark:bg-white dark:text-zinc-950"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105"
                   >
                     <span>进入外业与闭合差检核</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -1580,7 +1583,7 @@ export function ControlNetworkGuidedWorkbench({
                         const firstFailed = pkg.stationChecks.find((s) => !s.passed)
                         if (firstFailed) setExpandedStationId(firstFailed.sha256)
                       }}
-                      className="inline-flex h-8 items-center rounded-lg border border-amber-400/70 bg-white px-2.5 text-[11.5px] font-semibold text-amber-900 hover:bg-amber-100"
+                      className="inline-flex h-8 items-center rounded-lg border border-amber-400/70 bg-white px-2.5 text-[11.5px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-100 dark:hover:bg-amber-500/25"
                     >
                       展开超限测站明细
                     </button>
@@ -1635,19 +1638,19 @@ export function ControlNetworkGuidedWorkbench({
 
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                  <table className="min-w-[820px] w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                       <tr>
-                        <th className="w-8 px-3 py-2.5" />
-                        <th className="px-3 py-2.5 font-medium">测站号</th>
-                        <th className="px-3 py-2.5 font-medium">测回/方向</th>
-                        <th className="px-3 py-2.5 font-medium">零方向点</th>
-                        <th className="px-3 py-2.5 font-medium">半测回归零差</th>
-                        <th className="px-3 py-2.5 font-medium">同测回2C互差</th>
-                        <th className="px-3 py-2.5 font-medium">指标差互差</th>
-                        <th className="px-3 py-2.5 font-medium">测回方向较差</th>
-                        <th className="px-3 py-2.5 font-medium">测回距离较差</th>
-                        <th className="px-3 py-2.5 font-medium">结论</th>
+                        <th className="w-8 whitespace-nowrap px-3 py-2.5" />
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">测站号</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">测回/方向</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">零方向点</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">半测回归零差</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">同测回2C互差</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">指标差互差</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">测回方向较差</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">测回距离较差</th>
+                        <th className="whitespace-nowrap px-3 py-2.5 font-medium">结论</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-ds-border-muted/70">
@@ -1674,44 +1677,48 @@ export function ControlNetworkGuidedWorkbench({
             <div className="space-y-2">
               <h4 className="text-[13px] font-semibold text-ds-ink">数字水准仪外业测站视距与读数限差检核</h4>
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                <table className="min-w-full text-left text-[12px]">
-                  <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
-                    <tr>
-                      <th className="px-3.5 py-2">手簿文件</th>
-                      <th className="px-3.5 py-2">仪器型号</th>
-                      <th className="px-3.5 py-2">合格/总站数</th>
-                      <th className="px-3.5 py-2">路线总长</th>
-                      <th className="px-3.5 py-2">最大视线长</th>
-                      <th className="px-3.5 py-2">最大前后视距差</th>
-                      <th className="px-3.5 py-2">最大累计视距差</th>
-                      <th className="px-3.5 py-2">外业结论</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-ds-border-muted/70">
-                    {pkg.levelingFileChecks.map((lf) => (
-                      <tr key={lf.fileName}>
-                        <td className="px-3.5 py-2 font-mono font-medium text-ds-ink">{lf.fileName}</td>
-                        <td className="px-3.5 py-2 text-ds-muted">{lf.instrumentType}</td>
-                        <td className="px-3.5 py-2 tabular-nums">
-                          {lf.passedStationCount} / {lf.stationCount}
-                        </td>
-                        <td className="px-3.5 py-2 tabular-nums">{lf.totalRouteLengthKm.toFixed(3)} km</td>
-                        <td className="px-3.5 py-2 tabular-nums">{lf.maxSightLengthM.toFixed(2)} m</td>
-                        <td className="px-3.5 py-2 tabular-nums">{lf.maxSightImbalanceM.toFixed(2)} m</td>
-                        <td className="px-3.5 py-2 tabular-nums">{lf.maxCumulativeImbalanceM.toFixed(2)} m</td>
-                        <td className="px-3.5 py-2">
-                          <span
-                            className={`inline-flex rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                              lf.passed ? 'bg-emerald-500/12 text-emerald-700' : 'bg-amber-500/15 text-amber-800'
-                            }`}
-                          >
-                            {lf.passed ? '合格' : '部分超限'}
-                          </span>
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="min-w-[740px] w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <tr>
+                        <th className="whitespace-nowrap px-3.5 py-2">手簿文件</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">仪器型号</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">合格/总站数</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">路线总长</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">最大视线长</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">最大前后视距差</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">最大累计视距差</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">外业结论</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {pkg.levelingFileChecks.map((lf) => (
+                        <tr key={lf.fileName}>
+                          <td className="whitespace-nowrap px-3.5 py-2 font-mono font-medium text-ds-ink">{lf.fileName}</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 text-ds-muted">{lf.instrumentType}</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">
+                            {lf.passedStationCount} / {lf.stationCount}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{lf.totalRouteLengthKm.toFixed(3)} km</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{lf.maxSightLengthM.toFixed(2)} m</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{lf.maxSightImbalanceM.toFixed(2)} m</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{lf.maxCumulativeImbalanceM.toFixed(2)} m</td>
+                          <td className="whitespace-nowrap px-3.5 py-2">
+                            <span
+                              className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                lf.passed
+                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {lf.passed ? '合格' : '部分超限'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           ) : null}
@@ -1724,39 +1731,41 @@ export function ControlNetworkGuidedWorkbench({
             {(solvedPlane?.closures.length ?? 0) + (solvedHeight?.closures.length ?? 0) > 0 ? (
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                 <div className="overflow-x-auto">
-                  <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                  <table className="min-w-[740px] w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                       <tr>
-                        <th className="px-3.5 py-2">所属网络</th>
-                        <th className="px-3.5 py-2">闭合环 / 附合路线</th>
-                        <th className="px-3.5 py-2">路线长度</th>
-                        <th className="px-3.5 py-2">站数/角数</th>
-                        <th className="px-3.5 py-2">实测闭合差</th>
-                        <th className="px-3.5 py-2">规范允许限差</th>
-                        <th className="px-3.5 py-2">结论</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">所属网络</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">闭合环 / 附合路线</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">路线长度</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">站数/角数</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">实测闭合差</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">规范允许限差</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">结论</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-ds-border-muted/70">
                       {(solvedPlane?.closures ?? []).map((pc) => (
                         <tr key={pc.id}>
-                          <td className="px-3.5 py-2 text-accent font-medium">平面网</td>
-                          <td className="px-3.5 py-2 font-medium text-ds-ink">{pc.label}</td>
-                          <td className="px-3.5 py-2 tabular-nums">{pc.totalLengthM.toFixed(2)} m</td>
-                          <td className="px-3.5 py-2 tabular-nums">{pc.angleCount}</td>
-                          <td className="px-3.5 py-2 tabular-nums font-medium">
+                          <td className="whitespace-nowrap px-3.5 py-2 font-medium text-accent">平面网</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 font-medium text-ds-ink">{pc.label}</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{pc.totalLengthM.toFixed(2)} m</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{pc.angleCount}</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-medium">
                             {pc.fsMm !== undefined
                               ? `fβ=${pc.angularClosureArcSec?.toFixed(1) ?? '—'}″ · fs=${pc.fsMm.toFixed(1)}mm (1:${pc.relativeClosureDenom ?? '—'})`
                               : `${pc.angularClosureArcSec?.toFixed(1) ?? '—'}″`}
                           </td>
-                          <td className="px-3.5 py-2 tabular-nums text-ds-muted">
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums text-ds-muted">
                             {pc.relativeLimitDenom !== undefined
                               ? `±${pc.angularLimitArcSec?.toFixed(1) ?? '—'}″ · 1:${pc.relativeLimitDenom}`
                               : `±${pc.angularLimitArcSec?.toFixed(1) ?? '—'}″`}
                           </td>
-                          <td className="px-3.5 py-2">
+                          <td className="whitespace-nowrap px-3.5 py-2">
                             <span
-                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                                pc.passed ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/15 text-rose-700'
+                              className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                pc.passed
+                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                               }`}
                             >
                               {pc.passed ? '合格' : '超限'}
@@ -1766,18 +1775,20 @@ export function ControlNetworkGuidedWorkbench({
                       ))}
                       {(solvedHeight?.closures ?? []).map((hc) => (
                         <tr key={hc.id}>
-                          <td className="px-3.5 py-2 text-teal-700 dark:text-teal-300 font-medium">高程网</td>
-                          <td className="px-3.5 py-2 font-medium text-ds-ink">{hc.label}</td>
-                          <td className="px-3.5 py-2 tabular-nums">{hc.lengthKm.toFixed(3)} km</td>
-                          <td className="px-3.5 py-2 tabular-nums">{hc.stationCount} 站</td>
-                          <td className="px-3.5 py-2 tabular-nums font-semibold">
+                          <td className="whitespace-nowrap px-3.5 py-2 font-medium text-teal-700 dark:text-teal-300">高程网</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 font-medium text-ds-ink">{hc.label}</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{hc.lengthKm.toFixed(3)} km</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{hc.stationCount} 站</td>
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-semibold">
                             {hc.closureMm >= 0 ? `+${hc.closureMm.toFixed(2)}` : hc.closureMm.toFixed(2)} mm
                           </td>
-                          <td className="px-3.5 py-2 tabular-nums text-ds-muted">±{hc.limitMm.toFixed(2)} mm</td>
-                          <td className="px-3.5 py-2">
+                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums text-ds-muted">±{hc.limitMm.toFixed(2)} mm</td>
+                          <td className="whitespace-nowrap px-3.5 py-2">
                             <span
-                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                                hc.passed ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/15 text-rose-700'
+                              className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                hc.passed
+                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                               }`}
                             >
                               {hc.passed ? '合格' : '超限'}
@@ -1834,10 +1845,10 @@ export function ControlNetworkGuidedWorkbench({
                         {pkg.hsrLayoutAudit ? 'CPIII 第三边余弦较差检核' : '多站共视隐含边余弦检核'}
                       </span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
                           pkg.thirdSideCheck.passed
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-rose-100 text-rose-800'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                            : 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
                         }`}
                       >
                         {pkg.thirdSideCheck.passed
@@ -1854,13 +1865,13 @@ export function ControlNetworkGuidedWorkbench({
 
                 {pkg.reciprocalDistanceCheck ? (
                   <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-ds-ink">对向观测边距离较差检核</span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
                           pkg.reciprocalDistanceCheck.passed
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-rose-100 text-rose-800'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                            : 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
                         }`}
                       >
                         {pkg.reciprocalDistanceCheck.pairCount === 0
@@ -1880,13 +1891,13 @@ export function ControlNetworkGuidedWorkbench({
 
                 {pkg.hsrLayoutAudit ? (
                   <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-ds-ink">TB 10601 布网与联测审查</span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
                           pkg.hsrLayoutAudit.overallPassed
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-900'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                            : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
                         }`}
                       >
                         {pkg.hsrLayoutAudit.overallPassed ? '合规' : '含提示项'}
@@ -2008,7 +2019,7 @@ export function ControlNetworkGuidedWorkbench({
                           2
                         )
                       }}
-                      className="rounded-md bg-zinc-900 px-3 py-1 text-[11px] font-semibold text-white dark:bg-white dark:text-zinc-950"
+                      className="rounded-md bg-accent px-3 py-1 text-[11px] font-semibold text-white transition hover:brightness-105"
                     >
                       施加气象 PPM 改正并重算
                     </button>
@@ -2114,7 +2125,7 @@ export function ControlNetworkGuidedWorkbench({
             <div>
               <h3 className="text-[14.5px] font-semibold text-ds-ink">
                 {domain === 'plane'
-                  ? '第三步：平面控制网拓扑预览、两化改化与起算控制点配置'
+                  ? '第三步：平面控制网拓扑预览、两化改正与起算控制点配置'
                   : '第三步：高程/水准网路线拓扑、定权方式与已知水准点配置'}
               </h3>
               <p className="mt-0.5 text-[12px] text-ds-muted">
@@ -2168,7 +2179,7 @@ export function ControlNetworkGuidedWorkbench({
                     key={pid}
                     type="button"
                     onClick={() => void handleToggleRelaxPoint(pid, false)}
-                    className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 shadow-2xs"
+                    className="rounded-md border border-amber-300/70 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 shadow-2xs dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-100"
                   >
                     恢复 {pid} 固定约束
                   </button>
@@ -2342,7 +2353,7 @@ export function ControlNetworkGuidedWorkbench({
                             3
                           )
                         }
-                        className="rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800"
+                        className="rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
                       >
                         先检核重叠点差值
                       </button>
@@ -2490,7 +2501,7 @@ export function ControlNetworkGuidedWorkbench({
                             <button
                               type="button"
                               onClick={() => setKnownRows((cur) => cur.filter((_, i) => i !== idx))}
-                              className="rounded p-1 text-ds-faint hover:bg-rose-50 hover:text-rose-600"
+                              className="rounded p-1 text-ds-faint hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -2554,7 +2565,7 @@ export function ControlNetworkGuidedWorkbench({
                   </button>
                 </div>
                 <table className="min-w-full text-left text-[12px]">
-                  <thead className="border-b border-ds-border-muted bg-slate-50/50 text-[11px] text-ds-muted">
+                  <thead className="border-b border-ds-border-muted bg-slate-50/50 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                     <tr>
                       <th className="px-3.5 py-2">水准点号 (BM)</th>
                       <th className="px-3.5 py-2">已知高程 H (m)</th>
@@ -2622,7 +2633,7 @@ export function ControlNetworkGuidedWorkbench({
                     'step3-datum-assistant'
                   )
                 }
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/80 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/80 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>让 Survey AI 协助录入/核查起算基准</span>
@@ -2722,7 +2733,7 @@ export function ControlNetworkGuidedWorkbench({
                         key={oid}
                         type="button"
                         onClick={() => void handleToggleDisableObservation(oid, false)}
-                        className="rounded bg-white px-2 py-0.5 font-semibold text-amber-900 shadow-2xs"
+                        className="rounded border border-amber-300/70 bg-white px-2 py-0.5 font-semibold text-amber-900 shadow-2xs hover:bg-amber-50 dark:border-amber-400/40 dark:bg-amber-500/20 dark:text-amber-100 dark:hover:bg-amber-500/30"
                       >
                         恢复 {oid}
                       </button>
@@ -2786,14 +2797,18 @@ export function ControlNetworkGuidedWorkbench({
               {solvedPlane.datumMode !== 'fixed' ? (
                 <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sky-200/85 bg-sky-50/80 px-4 py-2.5 text-[12px] text-sky-950 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100">
                   <span>
-                    <strong>已自动完成内符合严密平差：</strong>当前尚未输入外部绝对坐标已知点，系统已按「
+                    <strong>已自动完成内符合严密平差：</strong>
+                    {(pkg?.planeKnownPoints?.length ?? pkg?.knownPoints.length ?? 0) === 0
+                      ? '当前尚未输入外部绝对坐标已知点，'
+                      : `当前已启用 ${pkg?.planeKnownPoints?.length ?? pkg?.knownPoints.length ?? 0} 个起算参考点（尚未形成多点固定约束），`}
+                    系统已按「
                     {solvedPlane.datumMode === 'free' ? '重心基准秩亏自由网' : '最小约束内符合基准'}
-                    」自动完成整网最小二乘严密解算（可直接检核观测残差、点位误差椭圆与相邻相对精度）。如需输出施工绝对坐标，可在第三步填入联测 CPII 已知点一键升级。
+                    」自动完成整网最小二乘严密解算（可直接检核观测残差、点位误差椭圆与相邻相对精度）。如需输出施工绝对坐标，可在第三步补充多点已知坐标一键升级。
                   </span>
                   <button
                     type="button"
                     onClick={() => setStep(3)}
-                    className="inline-flex h-7 shrink-0 items-center rounded-lg border border-sky-300 bg-white px-2.5 text-[11.5px] font-semibold text-sky-800 hover:bg-sky-100"
+                    className="inline-flex h-7 shrink-0 items-center rounded-lg border border-sky-300 bg-white px-2.5 text-[11.5px] font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-400/40 dark:bg-sky-500/20 dark:text-sky-100 dark:hover:bg-sky-500/30"
                   >
                     去补充外部已知点 →
                   </button>
@@ -2831,50 +2846,50 @@ export function ControlNetworkGuidedWorkbench({
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">验后单位权中误差 σ₀</span>
-                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">±{solvedPlane.sigma0.toFixed(4)}</p>
-                  <span className="text-[10.5px] text-ds-faint">迭代 {solvedPlane.iterations} 次收敛</span>
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">验后单位权中误差 σ₀</span>
+                  <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">±{solvedPlane.sigma0.toFixed(4)}</p>
+                  <span className="block truncate text-[10.5px] text-ds-faint">迭代 {solvedPlane.iterations} 次收敛</span>
                 </div>
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">多余观测数 (自由度 f)</span>
-                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">{solvedPlane.degreesOfFreedom}</p>
-                  <span className="text-[10.5px] text-ds-faint">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">多余观测数 (自由度 f)</span>
+                  <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">{solvedPlane.degreesOfFreedom}</p>
+                  <span className="block truncate text-[10.5px] text-ds-faint">
                     n={solvedPlane.observationCount} / u={solvedPlane.unknownParameterCount}
                   </span>
                 </div>
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">最弱点点位中误差 Mp</span>
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">最弱点点位中误差 Mp</span>
                   <p
-                    className={`mt-1 text-[19px] font-semibold tabular-nums ${
-                      solvedPlane.weakestPoint?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700'
+                    className={`mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums xl:text-[18px] ${
+                      solvedPlane.weakestPoint?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'
                     }`}
                   >
                     ±{solvedPlane.weakestPoint?.mpMm.toFixed(2) ?? '0.00'} mm
                   </p>
-                  <span className="text-[10.5px] text-ds-faint">点号：{solvedPlane.weakestPoint?.id ?? '—'}</span>
+                  <span className="block truncate text-[10.5px] text-ds-faint">点号：{solvedPlane.weakestPoint?.id ?? '—'}</span>
                 </div>
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">最弱边相对中误差</span>
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">最弱边相对中误差</span>
                   <p
-                    className={`mt-1 text-[19px] font-semibold tabular-nums ${
-                      solvedPlane.weakestRelativeEdge?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700'
+                    className={`mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums xl:text-[18px] ${
+                      solvedPlane.weakestRelativeEdge?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'
                     }`}
                   >
                     1 : {solvedPlane.weakestRelativeEdge?.denom ?? '—'}
                   </p>
-                  <span className="text-[10.5px] text-ds-faint">
+                  <span className="block truncate text-[10.5px] text-ds-faint">
                     {solvedPlane.weakestRelativeEdge
                       ? `${solvedPlane.weakestRelativeEdge.from}—${solvedPlane.weakestRelativeEdge.to}`
                       : '边长相对精度'}
                   </span>
                 </div>
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">相邻点最大相对中误差</span>
-                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">相邻点最大相对中误差</span>
+                  <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">
                     ±{solvedPlane.weakestAdjacentPair?.mdpMm.toFixed(2) ?? '0.00'} mm
                   </p>
-                  <span className="text-[10.5px] text-ds-faint">
+                  <span className="block truncate text-[10.5px] text-ds-faint">
                     Baarda 超限：{solvedPlane.outlierCount} 条
                   </span>
                 </div>
@@ -2912,7 +2927,7 @@ export function ControlNetworkGuidedWorkbench({
                     onClick={() => setPlaneResultTab(tabKey)}
                     className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition ${
                       planeResultTab === tabKey
-                        ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950'
+                        ? 'bg-accent text-white shadow-2xs'
                         : 'border border-ds-border-muted bg-ds-card text-ds-muted hover:text-ds-ink'
                     }`}
                   >
@@ -2924,54 +2939,54 @@ export function ControlNetworkGuidedWorkbench({
               {planeResultTab === 'coords' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
-                    <table className="min-w-full text-left text-[12px]">
+                    <table className="min-w-[820px] w-full text-left text-[12px]">
                       <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                         <tr>
-                          <th className="px-3.5 py-2.5">点号</th>
-                          <th className="px-3.5 py-2.5">属性</th>
-                          <th className="px-3.5 py-2.5">X 北坐标 (m)</th>
-                          <th className="px-3.5 py-2.5">Y 东坐标 (m)</th>
-                          <th className="px-3.5 py-2.5">Mx (mm)</th>
-                          <th className="px-3.5 py-2.5">My (mm)</th>
-                          <th className="px-3.5 py-2.5">Mp (mm)</th>
-                          <th className="px-3.5 py-2.5">长半轴 E (mm)</th>
-                          <th className="px-3.5 py-2.5">短半轴 F (mm)</th>
-                          <th className="px-3.5 py-2.5">主轴方位 (°)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">点号</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">属性</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">X 北坐标 (m)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">Y 东坐标 (m)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">Mx (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">My (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">Mp (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">长半轴 E (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">短半轴 F (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">主轴方位 (°)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-ds-border-muted/70">
                         {solvedPlane.points.map((pt) => (
                           <tr key={pt.id} className="hover:bg-slate-50/60 dark:hover:bg-white/[0.02]">
-                            <td className="px-3.5 py-2 font-mono font-semibold text-ds-ink">{pt.id}</td>
-                            <td className="px-3.5 py-2 text-[11px]">
+                            <td className="whitespace-nowrap px-3.5 py-2 font-mono font-semibold text-ds-ink">{pt.id}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 text-[11px]">
                               {pt.isFixed ? (
-                                <span className="rounded bg-rose-500/12 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
+                                <span className="inline-flex whitespace-nowrap rounded bg-rose-500/12 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
                                   已知起算点
                                 </span>
                               ) : pt.role === 'station' ? (
-                                <span className="rounded bg-amber-500/12 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300">
+                                <span className="inline-flex whitespace-nowrap rounded bg-amber-500/12 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300">
                                   测站点
                                 </span>
                               ) : (
-                                <span className="rounded bg-sky-500/12 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300">
+                                <span className="inline-flex whitespace-nowrap rounded bg-sky-500/12 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300">
                                   待定点
                                 </span>
                               )}
                             </td>
-                            <td className="px-3.5 py-2 tabular-nums font-medium text-ds-ink">{pt.x.toFixed(5)}</td>
-                            <td className="px-3.5 py-2 tabular-nums font-medium text-ds-ink">{pt.y.toFixed(5)}</td>
-                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">{pt.isFixed ? '0.00' : pt.mxMm.toFixed(2)}</td>
-                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">{pt.isFixed ? '0.00' : pt.myMm.toFixed(2)}</td>
-                            <td className="px-3.5 py-2 tabular-nums font-semibold text-ds-ink">
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-medium text-ds-ink">{pt.x.toFixed(5)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-medium text-ds-ink">{pt.y.toFixed(5)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums text-ds-muted">{pt.isFixed ? '0.00' : pt.mxMm.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums text-ds-muted">{pt.isFixed ? '0.00' : pt.myMm.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-semibold text-ds-ink">
                               {pt.isFixed ? '0.00' : pt.mpMm.toFixed(2)}
                             </td>
-                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums text-ds-muted">
                               {pt.isFixed ? '0.00' : pt.ellipseMajorMm.toFixed(2)}
                             </td>
-                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums text-ds-muted">
                               {pt.isFixed ? '0.00' : pt.ellipseMinorMm.toFixed(2)}
                             </td>
-                            <td className="px-3.5 py-2 tabular-nums text-ds-muted">
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums text-ds-muted">
                               {pt.isFixed ? '—' : `${pt.ellipseAzimuthDeg.toFixed(1)}°`}
                             </td>
                           </tr>
@@ -2985,30 +3000,30 @@ export function ControlNetworkGuidedWorkbench({
               {planeResultTab === 'edges' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
-                    <table className="min-w-full text-left text-[12px]">
+                    <table className="min-w-[780px] w-full text-left text-[12px]">
                       <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                         <tr>
-                          <th className="px-3.5 py-2.5">起点</th>
-                          <th className="px-3.5 py-2.5">终点</th>
-                          <th className="px-3.5 py-2.5">平差边长 S (m)</th>
-                          <th className="px-3.5 py-2.5">坐标方位角</th>
-                          <th className="px-3.5 py-2.5">相邻相对中误差 M_ΔP (mm)</th>
-                          <th className="px-3.5 py-2.5">边长中误差 m_S (mm)</th>
-                          <th className="px-3.5 py-2.5">边长相对精度 (1:T)</th>
-                          <th className="px-3.5 py-2.5">方位角中误差 m_α (″)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">起点</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">终点</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">平差边长 S (m)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">坐标方位角</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">相邻相对中误差 M_ΔP (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">边长中误差 m_S (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">边长相对精度 (1:T)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">方位角中误差 m_α (″)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-ds-border-muted/70">
                         {solvedPlane.relativeEdges.map((edge) => (
                           <tr key={`${edge.from}-${edge.to}`} className="hover:bg-slate-50/60 dark:hover:bg-white/[0.02]">
-                            <td className="px-3.5 py-2 font-mono font-semibold">{edge.from}</td>
-                            <td className="px-3.5 py-2 font-mono font-semibold">{edge.to}</td>
-                            <td className="px-3.5 py-2 tabular-nums">{edge.distanceM.toFixed(5)}</td>
-                            <td className="px-3.5 py-2 font-mono text-[11.5px]">{edge.azimuthDms}</td>
-                            <td className="px-3.5 py-2 tabular-nums font-semibold">±{edge.mdpMm.toFixed(2)}</td>
-                            <td className="px-3.5 py-2 tabular-nums">±{edge.msMm.toFixed(2)}</td>
-                            <td className="px-3.5 py-2 tabular-nums font-semibold text-accent">1 : {edge.relativePrecisionDenom}</td>
-                            <td className="px-3.5 py-2 tabular-nums">±{edge.mAlphaArcSec.toFixed(2)}″</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 font-mono font-semibold">{edge.from}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 font-mono font-semibold">{edge.to}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{edge.distanceM.toFixed(5)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 font-mono text-[11.5px]">{edge.azimuthDms}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-semibold">±{edge.mdpMm.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">±{edge.msMm.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-semibold text-accent">1 : {edge.relativePrecisionDenom}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">±{edge.mAlphaArcSec.toFixed(2)}″</td>
                           </tr>
                         ))}
                       </tbody>
@@ -3019,60 +3034,62 @@ export function ControlNetworkGuidedWorkbench({
 
               {planeResultTab === 'stations' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                  <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted">
-                      <tr>
-                        <th className="px-3.5 py-2.5">测站号</th>
-                        <th className="px-3.5 py-2.5">定向角平差值 Z₀</th>
-                        <th className="px-3.5 py-2.5">定向角中误差 m_Z (″)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-ds-border-muted/70">
-                      {solvedPlane.stationOrientations.map((so) => (
-                        <tr key={so.stationId}>
-                          <td className="px-3.5 py-2 font-mono font-semibold">{so.stationId}</td>
-                          <td className="px-3.5 py-2 font-mono">{so.orientationDms}</td>
-                          <td className="px-3.5 py-2 tabular-nums">±{so.sigmaArcSec.toFixed(2)}″</td>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-[520px] w-full text-left text-[12px]">
+                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                        <tr>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">测站号</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">定向角平差值 Z₀</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">定向角中误差 m_Z (″)</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-ds-border-muted/70">
+                        {solvedPlane.stationOrientations.map((so) => (
+                          <tr key={so.stationId}>
+                            <td className="whitespace-nowrap px-3.5 py-2 font-mono font-semibold">{so.stationId}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 font-mono">{so.orientationDms}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">±{so.sigmaArcSec.toFixed(2)}″</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               ) : null}
 
               {planeResultTab === 'residuals' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
-                    <table className="min-w-full text-left text-[12px]">
+                    <table className="min-w-[840px] w-full text-left text-[12px]">
                       <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                         <tr>
-                          <th className="px-3 py-2.5">测站</th>
-                          <th className="px-3 py-2.5">目标</th>
-                          <th className="px-3 py-2.5">类型</th>
-                          <th className="px-3 py-2.5">观测值</th>
-                          <th className="px-3 py-2.5">平差残差 v</th>
-                          <th className="px-3 py-2.5">多余观测 r_i</th>
-                          <th className="px-3 py-2.5">Baarda |w_i|</th>
-                          <th className="px-3 py-2.5">可发现粗差 MDB</th>
-                          <th className="px-3 py-2.5">操作</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">测站</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">目标</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">类型</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">观测值</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">平差残差 v</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">多余观测 r_i</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">Baarda |w_i|</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">可发现粗差 MDB</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">操作</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-ds-border-muted/70">
                         {solvedPlane.observations.map((obs) => (
                           <tr key={obs.id} className={obs.outlier ? 'bg-rose-50/60 dark:bg-rose-500/10' : ''}>
-                            <td className="px-3 py-2 font-mono">{obs.station}</td>
-                            <td className="px-3 py-2 font-mono">{obs.target}</td>
-                            <td className="px-3 py-2 text-ds-muted">
+                            <td className="whitespace-nowrap px-3 py-2 font-mono">{obs.station}</td>
+                            <td className="whitespace-nowrap px-3 py-2 font-mono">{obs.target}</td>
+                            <td className="whitespace-nowrap px-3 py-2 text-ds-muted">
                               {obs.type === 'direction' ? '水平方向' : obs.type === 'distance' ? '水平距离' : obs.type === 'angle' ? '水平角' : '方位角'}
                             </td>
-                            <td className="px-3 py-2 font-mono text-[11.5px]">
+                            <td className="whitespace-nowrap px-3 py-2 font-mono text-[11.5px]">
                               {obs.unit === 'mm' ? `${obs.observedValue.toFixed(5)} m` : formatDmsRad(obs.observedValue)}
                             </td>
-                            <td className="px-3 py-2 tabular-nums font-medium">
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums font-medium">
                               {obs.residual.toFixed(2)} {obs.unit === 'mm' ? 'mm' : '″'}
                               {obs.residualLimit !== undefined ? (
                                 <span
-                                  className={`ml-1.5 rounded px-1 py-0.5 text-[10px] ${
+                                  className={`ml-1.5 inline-flex whitespace-nowrap rounded px-1 py-0.5 text-[10px] ${
                                     obs.residualPassed !== false
                                       ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                       : 'bg-rose-500/15 font-bold text-rose-700 dark:text-rose-300'
@@ -3082,18 +3099,18 @@ export function ControlNetworkGuidedWorkbench({
                                 </span>
                               ) : null}
                             </td>
-                            <td className="px-3 py-2 tabular-nums">{obs.redundancy.toFixed(3)}</td>
-                            <td className={`px-3 py-2 tabular-nums font-semibold ${obs.outlier ? 'text-rose-700' : ''}`}>
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums">{obs.redundancy.toFixed(3)}</td>
+                            <td className={`whitespace-nowrap px-3 py-2 tabular-nums font-semibold ${obs.outlier ? 'text-rose-700 dark:text-rose-300' : ''}`}>
                               {obs.baardaW.toFixed(2)}
                             </td>
-                            <td className="px-3 py-2 tabular-nums text-ds-muted">
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums text-ds-muted">
                               {obs.mdb.toFixed(2)} {obs.unit === 'mm' ? 'mm' : '″'}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="whitespace-nowrap px-3 py-2">
                               <button
                                 type="button"
                                 onClick={() => void handleToggleDisableObservation(obs.id, true)}
-                                className="rounded border border-ds-border-muted px-2 py-0.5 text-[11px] text-ds-muted hover:border-rose-400 hover:text-rose-600"
+                                className="whitespace-nowrap rounded border border-ds-border-muted px-2 py-0.5 text-[11px] text-ds-muted hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-300"
                               >
                                 禁用重算
                               </button>
@@ -3135,37 +3152,37 @@ export function ControlNetworkGuidedWorkbench({
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">每公里高差全中误差 μ</span>
-                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-teal-700 dark:text-teal-300">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">每公里高差全中误差 μ</span>
+                  <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-teal-700 dark:text-teal-300 xl:text-[18px]">
                     ±{solvedHeight.unitWeightMuMm.toFixed(3)} {solvedHeight.unitWeightLabel}
                   </p>
-                  <span className="text-[10.5px] text-ds-faint">自由度 f = {solvedHeight.degreesOfFreedom}</span>
+                  <span className="block truncate text-[10.5px] text-ds-faint">自由度 f = {solvedHeight.degreesOfFreedom}</span>
                 </div>
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">往返每公里偶然中误差 M_Δ</span>
-                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">往返每公里偶然中误差 M_Δ</span>
+                  <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">
                     {solvedHeight.accidentalPerKmMm !== null ? `±${solvedHeight.accidentalPerKmMm.toFixed(3)} mm/√km` : '单程闭合网'}
                   </p>
-                  <span className="text-[10.5px] text-ds-faint">共 {solvedHeight.observationCount} 个测段</span>
+                  <span className="block truncate text-[10.5px] text-ds-faint">共 {solvedHeight.observationCount} 个测段</span>
                 </div>
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">最弱点高程中误差 M_H</span>
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">最弱点高程中误差 M_H</span>
                   <p
-                    className={`mt-1 text-[19px] font-semibold tabular-nums ${
-                      solvedHeight.weakestPoint?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700'
+                    className={`mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums xl:text-[18px] ${
+                      solvedHeight.weakestPoint?.passed !== false ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'
                     }`}
                   >
                     ±{solvedHeight.weakestPoint?.mhMm.toFixed(2) ?? '0.00'} mm
                   </p>
-                  <span className="text-[10.5px] text-ds-faint">点号：{solvedHeight.weakestPoint?.id ?? '—'}</span>
+                  <span className="block truncate text-[10.5px] text-ds-faint">点号：{solvedHeight.weakestPoint?.id ?? '—'}</span>
                 </div>
-                <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
-                  <span className="text-[11px] text-ds-muted">水准路线总长 / 闭合环</span>
-                  <p className="mt-1 text-[19px] font-semibold tabular-nums text-ds-ink">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                  <span className="block truncate text-[11px] text-ds-muted">水准路线总长 / 闭合环</span>
+                  <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">
                     {solvedHeight.totalRouteLengthKm.toFixed(3)} km
                   </p>
-                  <span className="text-[10.5px] text-ds-faint">检核 {solvedHeight.closures.length} 条路线/闭合环</span>
+                  <span className="block truncate text-[10.5px] text-ds-faint">检核 {solvedHeight.closures.length} 条路线/闭合环</span>
                 </div>
               </div>
 
@@ -3185,7 +3202,7 @@ export function ControlNetworkGuidedWorkbench({
                     onClick={() => setHeightResultTab(tk)}
                     className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition ${
                       heightResultTab === tk
-                        ? 'bg-teal-700 text-white'
+                        ? 'bg-teal-700 text-white shadow-2xs'
                         : 'border border-ds-border-muted bg-ds-card text-ds-muted hover:text-ds-ink'
                     }`}
                   >
@@ -3196,124 +3213,132 @@ export function ControlNetworkGuidedWorkbench({
 
               {heightResultTab === 'elevations' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                  <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
-                      <tr>
-                        <th className="px-3.5 py-2.5">点号</th>
-                        <th className="px-3.5 py-2.5">点位属性</th>
-                        <th className="px-3.5 py-2.5">概算高程 H⁰ (m)</th>
-                        <th className="px-3.5 py-2.5">严密平差高程 H (m)</th>
-                        <th className="px-3.5 py-2.5">平差改正数 dH (mm)</th>
-                        <th className="px-3.5 py-2.5">高程中误差 M_H (mm)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-ds-border-muted/70">
-                      {solvedHeight.points.map((pt) => (
-                        <tr key={pt.id}>
-                          <td className="px-3.5 py-2 font-mono font-semibold text-ds-ink">{pt.id}</td>
-                          <td className="px-3.5 py-2">
-                            {pt.isFixed ? (
-                              <span className="rounded bg-rose-500/12 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
-                                已知水准点
-                              </span>
-                            ) : (
-                              <span className="rounded bg-teal-500/12 px-2 py-0.5 text-[11px] font-semibold text-teal-700">
-                                待定高程点
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3.5 py-2 tabular-nums text-ds-muted">{pt.approxH.toFixed(5)}</td>
-                          <td className="px-3.5 py-2 tabular-nums font-semibold text-ds-ink">{pt.height.toFixed(5)}</td>
-                          <td className="px-3.5 py-2 tabular-nums">{pt.dhMm.toFixed(2)}</td>
-                          <td className="px-3.5 py-2 tabular-nums font-semibold">
-                            {pt.isFixed ? '0.00' : `±${pt.mhMm.toFixed(2)}`}
-                          </td>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-[680px] w-full text-left text-[12px]">
+                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                        <tr>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">点号</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">点位属性</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">概算高程 H⁰ (m)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">严密平差高程 H (m)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">平差改正数 dH (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">高程中误差 M_H (mm)</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-ds-border-muted/70">
+                        {solvedHeight.points.map((pt) => (
+                          <tr key={pt.id}>
+                            <td className="whitespace-nowrap px-3.5 py-2 font-mono font-semibold text-ds-ink">{pt.id}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2">
+                              {pt.isFixed ? (
+                                <span className="inline-flex whitespace-nowrap rounded bg-rose-500/12 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                                  已知水准点
+                                </span>
+                              ) : (
+                                <span className="inline-flex whitespace-nowrap rounded bg-teal-500/12 px-2 py-0.5 text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+                                  待定高程点
+                                </span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums text-ds-muted">{pt.approxH.toFixed(5)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-semibold text-ds-ink">{pt.height.toFixed(5)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{pt.dhMm.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-semibold">
+                              {pt.isFixed ? '0.00' : `±${pt.mhMm.toFixed(2)}`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               ) : null}
 
               {heightResultTab === 'sections' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                  <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted">
-                      <tr>
-                        <th className="px-3 py-2.5">起点</th>
-                        <th className="px-3 py-2.5">终点</th>
-                        <th className="px-3 py-2.5">观测高差 (m)</th>
-                        <th className="px-3 py-2.5">平差高差 (m)</th>
-                        <th className="px-3 py-2.5">改正数 v (mm)</th>
-                        <th className="px-3 py-2.5">路线长 (km)</th>
-                        <th className="px-3 py-2.5">多余观测 r_i</th>
-                        <th className="px-3 py-2.5">Baarda |w_i|</th>
-                        <th className="px-3 py-2.5">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-ds-border-muted/70">
-                      {solvedHeight.observations.map((ho) => (
-                        <tr key={ho.id} className={ho.outlier ? 'bg-rose-50/60 dark:bg-rose-500/10' : ''}>
-                          <td className="px-3 py-2 font-mono">{ho.from}</td>
-                          <td className="px-3 py-2 font-mono">{ho.to}</td>
-                          <td className="px-3 py-2 tabular-nums">{ho.observedDhM.toFixed(5)}</td>
-                          <td className="px-3 py-2 tabular-nums font-medium">{ho.adjustedDhM.toFixed(5)}</td>
-                          <td className="px-3 py-2 tabular-nums font-semibold">{ho.residualMm.toFixed(2)}</td>
-                          <td className="px-3 py-2 tabular-nums">{ho.routeLengthKm.toFixed(3)}</td>
-                          <td className="px-3 py-2 tabular-nums">{ho.redundancy.toFixed(3)}</td>
-                          <td className={`px-3 py-2 tabular-nums font-semibold ${ho.outlier ? 'text-rose-700' : ''}`}>
-                            {ho.baardaW.toFixed(2)}
-                          </td>
-                          <td className="px-3 py-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleDisableObservation(ho.id, true)}
-                              className="rounded border border-ds-border-muted px-2 py-0.5 text-[11px] text-ds-muted hover:border-rose-400 hover:text-rose-600"
-                            >
-                              禁用重算
-                            </button>
-                          </td>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-[820px] w-full text-left text-[12px]">
+                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                        <tr>
+                          <th className="whitespace-nowrap px-3 py-2.5">起点</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">终点</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">观测高差 (m)</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">平差高差 (m)</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">改正数 v (mm)</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">路线长 (km)</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">多余观测 r_i</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">Baarda |w_i|</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">操作</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-ds-border-muted/70">
+                        {solvedHeight.observations.map((ho) => (
+                          <tr key={ho.id} className={ho.outlier ? 'bg-rose-50/60 dark:bg-rose-500/10' : ''}>
+                            <td className="whitespace-nowrap px-3 py-2 font-mono">{ho.from}</td>
+                            <td className="whitespace-nowrap px-3 py-2 font-mono">{ho.to}</td>
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums">{ho.observedDhM.toFixed(5)}</td>
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums font-medium">{ho.adjustedDhM.toFixed(5)}</td>
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums font-semibold">{ho.residualMm.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums">{ho.routeLengthKm.toFixed(3)}</td>
+                            <td className="whitespace-nowrap px-3 py-2 tabular-nums">{ho.redundancy.toFixed(3)}</td>
+                            <td className={`whitespace-nowrap px-3 py-2 tabular-nums font-semibold ${ho.outlier ? 'text-rose-700 dark:text-rose-300' : ''}`}>
+                              {ho.baardaW.toFixed(2)}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleDisableObservation(ho.id, true)}
+                                className="whitespace-nowrap rounded border border-ds-border-muted px-2 py-0.5 text-[11px] text-ds-muted hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-300"
+                              >
+                                禁用重算
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               ) : null}
 
               {heightResultTab === 'closures' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                  <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted">
-                      <tr>
-                        <th className="px-3.5 py-2.5">水准路线 / 闭合环</th>
-                        <th className="px-3.5 py-2.5">长度 (km)</th>
-                        <th className="px-3.5 py-2.5">站数</th>
-                        <th className="px-3.5 py-2.5">实测闭合差 (mm)</th>
-                        <th className="px-3.5 py-2.5">规范限差 (mm)</th>
-                        <th className="px-3.5 py-2.5">结论</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-ds-border-muted/70">
-                      {solvedHeight.closures.map((hc) => (
-                        <tr key={hc.id}>
-                          <td className="px-3.5 py-2 font-medium">{hc.label}</td>
-                          <td className="px-3.5 py-2 tabular-nums">{hc.lengthKm.toFixed(3)}</td>
-                          <td className="px-3.5 py-2 tabular-nums">{hc.stationCount}</td>
-                          <td className="px-3.5 py-2 tabular-nums font-semibold">{hc.closureMm.toFixed(2)}</td>
-                          <td className="px-3.5 py-2 tabular-nums">±{hc.limitMm.toFixed(2)}</td>
-                          <td className="px-3.5 py-2">
-                            <span
-                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                                hc.passed ? 'bg-emerald-500/12 text-emerald-700' : 'bg-rose-500/15 text-rose-700'
-                              }`}
-                            >
-                              {hc.passed ? '合格' : '超限'}
-                            </span>
-                          </td>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-[660px] w-full text-left text-[12px]">
+                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                        <tr>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">水准路线 / 闭合环</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">长度 (km)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">站数</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">实测闭合差 (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">规范限差 (mm)</th>
+                          <th className="whitespace-nowrap px-3.5 py-2.5">结论</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-ds-border-muted/70">
+                        {solvedHeight.closures.map((hc) => (
+                          <tr key={hc.id}>
+                            <td className="whitespace-nowrap px-3.5 py-2 font-medium">{hc.label}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{hc.lengthKm.toFixed(3)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{hc.stationCount}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums font-semibold">{hc.closureMm.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">±{hc.limitMm.toFixed(2)}</td>
+                            <td className="whitespace-nowrap px-3.5 py-2">
+                              <span
+                                className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                  hc.passed
+                                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                }`}
+                              >
+                                {hc.passed ? '合格' : '超限'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               ) : null}
             </>
@@ -3362,7 +3387,7 @@ export function ControlNetworkGuidedWorkbench({
                     'step5-tech-report'
                   )
                 }
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/85 px-3.5 text-[12px] font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/85 px-3.5 text-[12px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>让 Survey AI 辅助审校报告</span>
@@ -3500,7 +3525,7 @@ export function ControlNetworkGuidedWorkbench({
                                   suggestedName: file.fileName
                                 })
                               }
-                              className="inline-flex h-7 items-center gap-1 rounded-md bg-zinc-900 px-2.5 text-[11px] font-semibold text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                              className="inline-flex h-7 items-center gap-1 rounded-md bg-slate-900 px-2.5 text-[11px] font-semibold text-white transition hover:bg-slate-800 dark:bg-white/14 dark:text-slate-100 dark:hover:bg-white/22"
                             >
                               <Download className="h-3 w-3" /> 另存为
                             </button>
@@ -3533,33 +3558,33 @@ function StationCheckRowGroup({
   return (
     <>
       <tr onClick={onToggle} className="cursor-pointer transition hover:bg-slate-50/75 dark:hover:bg-white/[0.03]">
-        <td className="px-3 py-2.5 text-ds-muted">
+        <td className="whitespace-nowrap px-3 py-2.5 text-ds-muted">
           {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         </td>
-        <td className="px-3 py-2.5 font-mono font-semibold text-ds-ink">
+        <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-ds-ink">
           {station.stationId}
           <span className="ml-1.5 font-sans text-[10.5px] font-normal text-ds-faint">({station.fileName})</span>
         </td>
-        <td className="px-3 py-2.5 tabular-nums text-ds-muted">
+        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ds-muted">
           {station.observedRounds} 测回 · {station.observedDirections} 方向
         </td>
-        <td className="px-3 py-2.5 font-mono text-ds-ink">{station.zeroTargetId}</td>
-        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxHalfRoundZeroClosureArcSec.toFixed(2)}″</td>
-        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxTwoCSpreadArcSec.toFixed(2)}″</td>
-        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxIndexSpreadArcSec.toFixed(2)}″</td>
-        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxDirectionSpreadArcSec.toFixed(2)}″</td>
-        <td className="px-3 py-2.5 tabular-nums text-ds-ink">{station.maxDistanceSpreadMm.toFixed(2)} mm</td>
-        <td className="px-3 py-2.5">
+        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-ds-ink">{station.zeroTargetId}</td>
+        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ds-ink">{station.maxHalfRoundZeroClosureArcSec.toFixed(2)}″</td>
+        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ds-ink">{station.maxTwoCSpreadArcSec.toFixed(2)}″</td>
+        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ds-ink">{station.maxIndexSpreadArcSec.toFixed(2)}″</td>
+        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ds-ink">{station.maxDirectionSpreadArcSec.toFixed(2)}″</td>
+        <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ds-ink">{station.maxDistanceSpreadMm.toFixed(2)} mm</td>
+        <td className="whitespace-nowrap px-3 py-2.5">
           {station.passed ? (
-            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="h-3 w-3" /> 合格
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="h-3 w-3 shrink-0" /> 合格
             </span>
           ) : (
             <span
               title={station.exceededChecks.join('；')}
-              className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
             >
-              <AlertTriangle className="h-3 w-3" /> 超限待核
+              <AlertTriangle className="h-3 w-3 shrink-0" /> 超限待核
             </span>
           )}
         </td>
@@ -3568,39 +3593,39 @@ function StationCheckRowGroup({
         <tr className="bg-slate-50/70 dark:bg-white/[0.015]">
           <td colSpan={10} className="px-6 py-3">
             <div className="overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card">
-              <table className="min-w-full text-left text-[11.5px]">
-                <thead className="border-b border-ds-border-muted bg-slate-50/80 text-[10.5px] text-ds-muted dark:bg-white/[0.02]">
+              <table className="min-w-[740px] w-full text-left text-[11.5px]">
+                <thead className="border-b border-ds-border-muted bg-slate-50/80 text-[10.5px] text-ds-muted dark:bg-[#1c1f26]">
                   <tr>
-                    <th className="px-3 py-1.5 font-medium">照准点号</th>
-                    <th className="px-3 py-1.5 font-medium">测回数</th>
-                    <th className="px-3 py-1.5 font-medium">归零方向中数</th>
-                    <th className="px-3 py-1.5 font-medium">平距中数 (m)</th>
-                    <th className="px-3 py-1.5 font-medium">斜距中数 (m)</th>
-                    <th className="px-3 py-1.5 font-medium">高差中数 (m)</th>
-                    <th className="px-3 py-1.5 font-medium">平均 2C (″)</th>
-                    <th className="px-3 py-1.5 font-medium">测回方向较差 (″)</th>
-                    <th className="px-3 py-1.5 font-medium">测回平距较差 (mm)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">照准点号</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">测回数</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">归零方向中数</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">平距中数 (m)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">斜距中数 (m)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">高差中数 (m)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">平均 2C (″)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">测回方向较差 (″)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">测回平距较差 (mm)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ds-border-muted/50">
                   {station.targets.map((t) => (
                     <tr key={t.targetId}>
-                      <td className="px-3 py-1.5 font-mono font-semibold text-ds-ink">
+                      <td className="whitespace-nowrap px-3 py-1.5 font-mono font-semibold text-ds-ink">
                         {t.targetId}
                         {t.isZeroDirection ? (
-                          <span className="ml-1.5 rounded bg-accent/12 px-1.5 py-0.2 text-[10px] font-sans text-accent">
+                          <span className="ml-1.5 inline-flex whitespace-nowrap rounded bg-accent/12 px-1.5 py-0.2 text-[10px] font-sans text-accent">
                             零方向
                           </span>
                         ) : null}
                       </td>
-                      <td className="px-3 py-1.5 tabular-nums text-ds-muted">{t.roundsObserved}</td>
-                      <td className="px-3 py-1.5 font-mono text-ds-ink">{t.meanDirectionDisplayDms}</td>
-                      <td className="px-3 py-1.5 tabular-nums text-ds-ink">{t.meanHorizontalDistanceM.toFixed(5)}</td>
-                      <td className="px-3 py-1.5 tabular-nums text-ds-muted">{t.meanSlopeDistanceM.toFixed(5)}</td>
-                      <td className="px-3 py-1.5 tabular-nums text-ds-muted">{t.meanHeightDiffM.toFixed(5)}</td>
-                      <td className="px-3 py-1.5 tabular-nums text-ds-muted">{t.meanTwoCArcSec.toFixed(2)}</td>
-                      <td className="px-3 py-1.5 tabular-nums text-ds-ink">{t.directionSpreadArcSec.toFixed(2)}</td>
-                      <td className="px-3 py-1.5 tabular-nums text-ds-ink">{t.horizontalDistanceSpreadMm.toFixed(2)}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-muted">{t.roundsObserved}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5 font-mono text-ds-ink">{t.meanDirectionDisplayDms}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-ink">{t.meanHorizontalDistanceM.toFixed(5)}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-muted">{t.meanSlopeDistanceM.toFixed(5)}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-muted">{t.meanHeightDiffM.toFixed(5)}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-muted">{t.meanTwoCArcSec.toFixed(2)}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-ink">{t.directionSpreadArcSec.toFixed(2)}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-ink">{t.horizontalDistanceSpreadMm.toFixed(2)}</td>
                     </tr>
                   ))}
                 </tbody>
