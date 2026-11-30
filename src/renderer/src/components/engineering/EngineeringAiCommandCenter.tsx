@@ -13,8 +13,11 @@ import { extractSessionDeliverables, isSlideDeckTargetPath, slideDeckDisplayName
 import { surveyLegacyDiagnosticText, surveyRuntimeErrorText } from './survey-diagnostic-text'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { useChatStore } from '../../store/chat-store'
+import { hasPendingRuntimeWork } from '../../store/chat-store-runtime-helpers'
+import { usePausedTaskQuestionRequestIds } from '../../store/task-live-store'
 import { MessageTimeline } from '../chat/MessageTimeline'
 import { ConversationChecklist } from '../chat/ConversationChecklist'
+import { TaskRunStatusBar } from '../chat/TaskRunStatusBar'
 import { activeConversationControls, composerReplyQuestion, stripHallucinatedRuntimeRecords } from '../chat/conversation-visibility'
 import { EngineeringComposer } from './EngineeringComposer'
 import { composerReasoningEffortRequestValue } from '../chat/FloatingComposerModelPicker'
@@ -195,11 +198,27 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     [conversationControls]
   )
   const timelineThreadId = engineeringThreadActive ? activeThreadId : null
+  const pausedTaskQuestionRequestIds = usePausedTaskQuestionRequestIds(timelineThreadId)
+  const timelineMessageIds = useMemo(
+    () => new Set(timelineBlocks.map((block) => block.id)),
+    [timelineBlocks]
+  )
+  const hasTaskStatusBridge =
+    typeof window !== 'undefined' &&
+    typeof window.workwise?.listTaskPage === 'function' &&
+    typeof window.workwise?.onSseEvent === 'function' &&
+    typeof window.workwise?.onSseEnd === 'function' &&
+    typeof window.workwise?.onSseError === 'function'
   const timelineLiveReasoning = engineeringThreadActive ? liveReasoning : ''
   const timelineLiveAssistant = useMemo(
     () => (engineeringThreadActive ? stripHallucinatedRuntimeRecords(liveAssistant) : ''),
     [engineeringThreadActive, liveAssistant]
   )
+  const conversationActive =
+    busy ||
+    Boolean(timelineLiveAssistant.trim()) ||
+    Boolean(timelineLiveReasoning.trim()) ||
+    timelineBlocks.some(hasPendingRuntimeWork)
   const sessionDeliverables = engineeringThreadActive
     ? extractSessionDeliverables({
         blocks,
@@ -678,14 +697,34 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           blocks={timelineBlocks}
           activeControls={conversationControls}
           replyQuestionId={replyQuestion?.id}
+          pausedTaskQuestionRequestIds={pausedTaskQuestionRequestIds}
           taskActivity={
             timelineThreadId ? (
-              <ConversationChecklist
-                key={timelineThreadId}
-                threadId={timelineThreadId}
-                conversationActive={busy || Boolean(timelineLiveAssistant.trim()) || Boolean(timelineLiveReasoning.trim())}
-                onOpenPlan={() => undefined}
-              />
+              <>
+                {hasTaskStatusBridge ? (
+                  <TaskRunStatusBar
+                    threadId={timelineThreadId}
+                    runtimeReady={connected}
+                    conversationActive={conversationActive}
+                    conversationControls={conversationControls}
+                    visibleMessageIds={timelineMessageIds}
+                    onOpenArtifact={(task, artifact) => {
+                      if (task.workspaceRoot && artifact.relativePath) {
+                        previewWorkspaceFile({
+                          workspaceRoot: task.workspaceRoot,
+                          path: artifact.relativePath
+                        })
+                      }
+                    }}
+                  />
+                ) : null}
+                <ConversationChecklist
+                  key={timelineThreadId}
+                  threadId={timelineThreadId}
+                  conversationActive={conversationActive}
+                  onOpenPlan={() => undefined}
+                />
+              </>
             ) : undefined
           }
           liveReasoning={timelineLiveReasoning}

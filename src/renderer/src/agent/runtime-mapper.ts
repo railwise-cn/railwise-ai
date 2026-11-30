@@ -889,7 +889,7 @@ function approvalBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRuntimeM
     summary: item.summary?.trim() || 'Approval required',
     toolName: item.toolName,
     status:
-      item.status === 'allowed' || item.status === 'denied'
+      item.status === 'allowed' || item.status === 'denied' || item.status === 'expired'
         ? item.status
         : item.status === 'failed'
           ? 'error'
@@ -1408,6 +1408,17 @@ export async function dispatchRuntimeEvent(
     case 'approval_requested':
       await handleApprovalRequest(event, sink)
       return
+    case 'approval_resolved': {
+      const approvalId = event.approvalId ?? event.itemId ?? ''
+      if (approvalId) {
+        const status =
+          event.status === 'allowed' || event.status === 'denied' || event.status === 'expired'
+            ? event.status
+            : 'denied'
+        sink.onApprovalStatus?.({ approvalId, status })
+      }
+      return
+    }
     case 'user_input_requested':
       sink.onUserInput(
         userInputRequestFromCore({

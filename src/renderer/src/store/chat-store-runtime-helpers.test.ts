@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatBlock } from '../agent/types'
 import {
+  hasPendingHumanControl,
   hasPendingRuntimeWork,
   settlePendingRuntimeWorkAfterInterrupt,
   threadSnapshotLooksRunning
@@ -83,5 +84,7 @@ describe('chat-store-runtime-helpers compaction state', () => {
       'success'
     ])
     expect(settled.some(hasPendingRuntimeWork)).toBe(false)
+    expect(hasPendingHumanControl(blocks)).toBe(true)
+    expect(hasPendingHumanControl(settled)).toBe(false)
   })
 })

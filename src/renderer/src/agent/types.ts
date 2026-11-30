@@ -436,6 +436,7 @@ export type ThreadEventSink = {
   onCompaction(ev: CompactionEventPayload): void
   onReview?(ev: ReviewEventPayload): void
   onApproval(req: ApprovalRequestPayload): void
+  onApprovalStatus?(ev: { approvalId: string; status: 'allowed' | 'denied' | 'expired' }): void
   onUserInput(req: UserInputRequestPayload): void
   onUserInputStatus(ev: UserInputStatusPayload): void
   onRuntimeStatus?(ev: RuntimeStatusEventPayload): void

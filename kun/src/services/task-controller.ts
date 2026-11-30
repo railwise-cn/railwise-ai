@@ -1578,10 +1578,10 @@ export class TaskController {
     return { ...approval, status: request.status === 'expired' ? 'expired' : resolution?.decision === 'allow' ? 'allowed' : 'denied', decidedAt: request.updatedAt }
   }
 
-  /** Only DB-linked historical controls are projected; the original transcript stays intact. */
+  /** Only DB-linked historical controls and live pending approvals are projected; the original transcript stays intact. */
   projectApprovalHistory(threadId: string, items: TurnItem[]): TurnItem[] {
     const deliveries = new Map(this.repository.execution.deliveriesForThread(threadId).map(delivery => [delivery.messageItemId, delivery]))
-    return items.map(item => {
+    const mapped: TurnItem[] = items.map((item): TurnItem => {
       if (item.kind === 'approval' && !item.taskInputId) {
         const request = this.repository.humanRequest(item.approvalId)
         if (request?.kind === 'approval' && request.threadId === threadId && request.status !== 'pending') {
@@ -1600,6 +1600,39 @@ export class TaskController {
         status:approval.status, summary:approval.status === 'allowed' ? '已允许本次操作' : '本次操作未获授权',
         taskInputId:input!.id, sourceRequestId:approval.id}
     })
+    const seenApprovalIds = new Set(
+      mapped
+        .filter((item): item is Extract<TurnItem, { kind: 'approval' }> => item.kind === 'approval')
+        .map(item => item.approvalId)
+    )
+    const pendingApprovals = this.repository.humanRequests('approval', true)
+      .filter(request => request.threadId === threadId && typeof request.turnId === 'string' && request.turnId.trim().length > 0 && !seenApprovalIds.has(request.id))
+      .map((request): TurnItem => {
+        const approval = request.payload.approval as ApprovalRequest | undefined
+        const toolName = typeof approval?.toolName === 'string' && approval.toolName.trim()
+          ? approval.toolName.trim()
+          : 'tool'
+        const summary = typeof approval?.summary === 'string' && approval.summary.trim()
+          ? approval.summary
+          : request.message?.trim() || 'Approval required'
+        const requestHash = typeof approval?.requestHash === 'string' && approval.requestHash.trim()
+          ? approval.requestHash.trim().slice(0, 128)
+          : undefined
+        return {
+          id: `approval-${request.id}`,
+          turnId: request.turnId!,
+          threadId,
+          role: 'tool',
+          kind: 'approval',
+          status: 'pending',
+          approvalId: request.id,
+          ...(requestHash ? { requestHash } : {}),
+          toolName,
+          summary,
+          createdAt: request.createdAt
+        }
+      })
+    return pendingApprovals.length ? [...mapped, ...pendingApprovals] : mapped
   }
 
   markInputsDelivered(turnId:string,deliveries:InputDelivery[],sessionItemId:string,sessionHash:string):void {

@@ -1223,8 +1223,14 @@ export class AgentLoop {
       executionSkills.selectionKey = selectionKey
       executionSkills.resolution = undefined
     }
+    // Strip the UI-injected "[Current Left-Pane Workspace View: ...]" envelope
+    // before automatic skill matching so generic tokens like "Workspace" or
+    // "project" do not falsely activate coding/git-worktree skills in Survey AI.
+    const skillMatchingPrompt = (turn?.prompt ?? '')
+      .replace(/\n*\[Current Left-Pane Workspace View:[\s\S]*?\]\s*$/u, '')
+      .trim()
     const rawSkillResolution = executionSkills.resolution ??= this.opts.skillRuntime?.resolveTurn({
-      prompt: turn?.prompt ?? '',
+      prompt: skillMatchingPrompt || (turn?.prompt ?? ''),
       workspace: thread?.workspace ?? '',
       requestedSkillId,
       selectedSkillIds,
