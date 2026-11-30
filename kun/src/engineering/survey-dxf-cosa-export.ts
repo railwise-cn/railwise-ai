@@ -202,7 +202,7 @@ export function buildPlaneNetworkDxf(projectName: string, sol: PlaneAdjustmentSo
     }
   }
 
-  // 3. Title & Legend Block
+  // 3. Title & Legend Block + Standard Railway CPIII Unfolded Bian-Jiao Schematic Frame (when >= 2 free stations)
   const titleY = minN - span * 0.08
   entities.push(
     dxfText(
@@ -214,6 +214,98 @@ export function buildPlaneNetworkDxf(projectName: string, sol: PlaneAdjustmentSo
       `${projectName} - Plane Control Network & Error Ellipses (sigma0=${sol.sigma0.toFixed(4)}, DOF=${sol.degreesOfFreedom}, Weakest Mp=${sol.weakestPoint?.mpMm.toFixed(2) ?? '0'}mm, 1mm Ellipse=${ellipseScaleMPerMm.toFixed(2)}m)`
     )
   )
+
+  const stationPoints = sol.points.filter((p) => p.role === 'station')
+  if (stationPoints.length >= 2) {
+    // Project points along principal axis to draw standard railway CPIII Bian-Jiao X-lattice schematic below
+    const meanE = easts.reduce((s, v) => s + v, 0) / easts.length
+    const meanN = norths.reduce((s, v) => s + v, 0) / norths.length
+    let see = 0
+    let snn = 0
+    let sen = 0
+    for (const p of sol.points) {
+      const de = p.y - meanE
+      const dn = p.x - meanN
+      see += de * de
+      snn += dn * dn
+      sen += de * dn
+    }
+    const axisRad = 0.5 * Math.atan2(2 * sen, see - snn)
+    const cosA = Math.cos(-axisRad)
+    const sinA = Math.sin(-axisRad)
+    const proj = sol.points.map((p) => {
+      const de = p.y - meanE
+      const dn = p.x - meanN
+      return {
+        ...p,
+        u: de * cosA - dn * sinA,
+        v: de * sinA + dn * cosA
+      }
+    })
+    const minU = Math.min(...proj.map((p) => p.u))
+    const maxU = Math.max(...proj.map((p) => p.u))
+    const spanU = Math.max(1e-3, maxU - minU)
+    const sPts = proj.filter((p) => /^s\d/i.test(p.id))
+    const flip = sPts.length > 0 && sPts.reduce((a, p) => a + p.v, 0) < 0 ? -1 : 1
+
+    const frameW = Math.max(span * 0.92, maxE - minE)
+    const frameH = Math.max(span * 0.22, 40)
+    const frameX0 = minE
+    const frameMidY = minN - span * 0.28
+    const rowHalfH = frameH * 0.42
+    const schSym = Math.max(0.7, frameH * 0.032)
+    const schTxt = Math.max(0.8, frameH * 0.038)
+
+    entities.push(
+      dxfText(
+        'CPIII_SCHEMATIC_TITLE',
+        7,
+        frameX0,
+        frameMidY + rowHalfH + schTxt * 2.6,
+        schTxt * 1.15,
+        `${projectName} - Standard CPIII Multi-Station Bian-Jiao Intersection Schematic (TB 10601)`
+      )
+    )
+
+    const schCoords = new Map<string, { x: number; y: number }>()
+    for (const p of proj) {
+      const sx = frameX0 + ((p.u - minU) / spanU) * frameW
+      let sy = frameMidY
+      if (p.role !== 'station') {
+        const isUp = /^s\d/i.test(p.id) ? true : /^x\d/i.test(p.id) ? false : p.v * flip >= 0
+        sy = isUp ? frameMidY + rowHalfH : frameMidY - rowHalfH
+      }
+      schCoords.set(p.id, { x: sx, y: sy })
+    }
+
+    const schSeen = new Set<string>()
+    for (const obs of sol.observations) {
+      const k = obs.station < obs.target ? `${obs.station}::${obs.target}` : `${obs.target}::${obs.station}`
+      if (schSeen.has(k)) continue
+      schSeen.add(k)
+      const a = schCoords.get(obs.station)
+      const b = schCoords.get(obs.target)
+      if (!a || !b) continue
+      entities.push(dxfLine('CPIII_SCHEMATIC_EDGES', 7, a.x, a.y, b.x, b.y))
+    }
+
+    for (const p of proj) {
+      const c = schCoords.get(p.id)
+      if (!c) continue
+      if (p.isFixed || p.role === 'known') {
+        entities.push(dxfTriangle('CPIII_SCHEMATIC_KNOWN', 1, c.x, c.y, schSym * 1.3))
+        entities.push(dxfText('CPIII_SCHEMATIC_LABELS', 1, c.x - schSym, c.y + schSym * 1.5, schTxt, p.id))
+      } else if (p.role === 'station') {
+        entities.push(dxfCircle('CPIII_SCHEMATIC_STATIONS', 4, c.x, c.y, schSym * 0.55))
+        entities.push(dxfCircle('CPIII_SCHEMATIC_STATIONS', 4, c.x, c.y, schSym * 0.25))
+        entities.push(dxfText('CPIII_SCHEMATIC_LABELS', 4, c.x - schSym, c.y - schSym * 1.8, schTxt * 0.85, p.id))
+      } else {
+        entities.push(dxfCircle('CPIII_SCHEMATIC_CPIII', 7, c.x, c.y, schSym * 0.8))
+        const ly = c.y >= frameMidY ? c.y + schSym * 1.3 : c.y - schSym * 2.1
+        entities.push(dxfText('CPIII_SCHEMATIC_LABELS', 7, c.x - schSym, ly, schTxt * 0.9, p.id))
+      }
+    }
+  }
 
   return [
     '0',

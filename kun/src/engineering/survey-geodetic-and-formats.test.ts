@@ -16,7 +16,7 @@ import {
 } from './survey-geodetic-engine.js'
 import { SurveyService } from './survey-service.js'
 import { ingestUniversalSurveyFiles } from './survey-universal-import.js'
-import { writeControlPackageState } from './survey-control-package.js'
+import { CURRENT_CONTROL_PACKAGE_ENGINE_VERSION, writeControlPackageState } from './survey-control-package.js'
 import { EngineeringService } from './engineering-service.js'
 import { EngineeringContextService } from './engineering-context-service.js'
 import { buildEngineeringConversationTools } from '../adapters/tool/engineering-conversation-tools.js'
@@ -456,7 +456,7 @@ describe('Domestic-Standard Dual-Network Geodetic Engine, Universal Formats & AI
       })
 
       // 1. Even with 0 known points, both Plane & Trigonometric Height rigorous inner-constraint adjustments + 5-folder archive are immediately ready!
-      expect(imported.package!.engineVersion).toBe(2)
+      expect(imported.package!.engineVersion).toBe(CURRENT_CONTROL_PACKAGE_ENGINE_VERSION)
       expect(imported.package!.planeSolution).not.toBeNull()
       expect(imported.package!.heightSolution).not.toBeNull()
       expect(existsSync(join(workspace, 'y7', '02_已知点与网形配置', 'y7_平面控制网与误差椭圆图.dxf'))).toBe(true)
@@ -477,7 +477,7 @@ describe('Domestic-Standard Dual-Network Geodetic Engine, Universal Formats & AI
 
       await service.ensureControlPackageUpgraded(project.id)
       const upgraded = service.getControlPackageOverview(project.id).package!
-      expect(upgraded.engineVersion).toBe(2)
+      expect(upgraded.engineVersion).toBe(CURRENT_CONTROL_PACKAGE_ENGINE_VERSION)
       expect(upgraded.planeSolution?.observationCount).toBeGreaterThan(10)
       expect(upgraded.heightSolution?.observationCount).toBeGreaterThan(5)
 

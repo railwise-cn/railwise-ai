@@ -42,6 +42,13 @@ import {
   type HeightGradePresetId,
   type PlaneGradePresetId
 } from './survey-grade-standards.js'
+import {
+  generateStandardSurveyReportBundle,
+  type SurveyAssessmentVerdict,
+  type SurveyComparisonSummary,
+  type SurveyReferencePoint,
+  type SurveyReportProfile
+} from './survey-report-templates.js'
 import type { LevelingFileQcSummary } from './survey-universal-import.js'
 
 const RAD_TO_ARCSEC = (180 * 3_600) / Math.PI
@@ -69,7 +76,7 @@ export type SurveyControlPackageStationFile = Readonly<{
   sizeBytes: number
 }>
 
-export const CURRENT_CONTROL_PACKAGE_ENGINE_VERSION = 2
+export const CURRENT_CONTROL_PACKAGE_ENGINE_VERSION = 3
 
 export type SurveyControlPackageState = {
   schemaVersion: 1
@@ -112,6 +119,15 @@ export type SurveyControlPackageState = {
   planeSolution?: PlaneAdjustmentSolution | null
   heightSolution?: HeightAdjustmentSolution | null
   smartDiagnostics?: SurveySmartDiagnosticsReport | null
+  // --- Standard Report & Re-measurement / Assessment Comparison ---
+  reportProfile?: SurveyReportProfile
+  referenceComparisonPoints?: SurveyReferencePoint[]
+  comparisonSummary?: SurveyComparisonSummary | null
+  reportVerdict?: {
+    verdict: SurveyAssessmentVerdict
+    reasonsZh: string[]
+    reportTitle: string
+  } | null
   // --- Workspace Archive ---
   archiveRootRelativePath?: string
   archiveFiles: SurveyArchiveFileEntry[]
@@ -716,13 +732,56 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
   readRawSourceBytes: (sha256: string) => Buffer | null
   network?: SurveyNetworkV1
   adjustment?: { run: AdjustmentRunV1; result: AdjustmentResultV1 } | null
-}>): Promise<{ archiveRootRelativePath?: string; archiveFiles: SurveyArchiveFileEntry[] }> {
+}>): Promise<{
+  archiveRootRelativePath?: string
+  archiveFiles: SurveyArchiveFileEntry[]
+  comparisonSummary?: SurveyComparisonSummary | null
+  reportVerdict?: {
+    verdict: SurveyAssessmentVerdict
+    reasonsZh: string[]
+    reportTitle: string
+  } | null
+}> {
   const { workspaceRoot, projectName, packageState, readRawSourceBytes, network, adjustment } = options
+  const folderName = sanitizeEngineeringFolderName(projectName || packageState.projectFolderName)
+  const netPngFileName = `${folderName}_标准CPIII边角交会网形图.png`
+
+  const hasSolvedPlane = Boolean(packageState.planeSolution && packageState.planeSolution.points.length > 0)
+  const hasSolvedHeight = Boolean(packageState.heightSolution && packageState.heightSolution.points.length > 0)
+  const hasLegacySolved = Boolean(
+    adjustment &&
+      adjustment.result.points.length > 0 &&
+      (adjustment.run.status === 'completed' || adjustment.run.status === 'needs_attention')
+  )
+
+  const standardReport =
+    hasSolvedPlane || hasSolvedHeight || hasLegacySolved
+      ? await generateStandardSurveyReportBundle({
+          projectName: folderName,
+          packageState,
+          legacyNetwork: network,
+          legacyRun: adjustment?.run,
+          legacyResult: adjustment?.result,
+          networkPngRelPathFromReportDir: `../02_已知点与网形配置/${netPngFileName}`
+        })
+      : null
+
+  const reportVerdict = standardReport
+    ? {
+        verdict: standardReport.verdict,
+        reasonsZh: standardReport.verdictReasonsZh,
+        reportTitle: standardReport.reportTitle
+      }
+    : null
+
   if (!workspaceRoot || !workspaceRoot.trim()) {
-    return { archiveFiles: [] }
+    return {
+      archiveFiles: [],
+      comparisonSummary: standardReport?.comparisonSummary ?? null,
+      reportVerdict
+    }
   }
 
-  const folderName = sanitizeEngineeringFolderName(projectName || packageState.projectFolderName)
   const projectDir = join(workspaceRoot, folderName)
   const dirs: Record<SurveyArchiveCategory, string> = {
     '01_原始观测数据': join(projectDir, '01_原始观测数据'),
@@ -888,13 +947,9 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     writeEntry('03_外业测站检核', '数字水准测站限差检核表.csv', csvFromRows(lvlRows))
   }
 
-  const hasSolvedPlane = Boolean(packageState.planeSolution && packageState.planeSolution.points.length > 0)
-  const hasSolvedHeight = Boolean(packageState.heightSolution && packageState.heightSolution.points.length > 0)
-  const hasLegacySolved = Boolean(
-    adjustment &&
-      adjustment.result.points.length > 0 &&
-      (adjustment.run.status === 'completed' || adjustment.run.status === 'needs_attention')
-  )
+  if (standardReport && standardReport.networkPng.controlPointCount > 0) {
+    writeEntry('02_已知点与网形配置', netPngFileName, standardReport.networkPng.pngBytes)
+  }
 
   if (hasSolvedPlane || hasSolvedHeight || hasLegacySolved) {
     const formatted = formatDualNetworkReport({
@@ -925,19 +980,53 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
       )
     }
 
-    writeEntry('04_严密平差报告', '控制网严密平差计算书.md', Buffer.from(formatted.markdown, 'utf8'))
     writeEntry('04_严密平差报告', '观测值平差残差明细表.csv', csvFromRows(formatted.residualRows))
-    writeEntry('04_严密平差报告', '控制网严密平差报告.docx', await buildSimpleDocx(formatted.plainText))
-    try {
-      const pdfBytes = await makeReportPdf(formatted.plainText)
-      writeEntry('04_严密平差报告', '控制网严密平差报告.pdf', pdfBytes)
-    } catch {
-      // Keep markdown/docx intact if PDF font check fails in headless test env
+
+    if (standardReport) {
+      // Role & stage specific formal report files (建网/复测 × 测量单位/评估单位)
+      writeEntry('04_严密平差报告', `${standardReport.reportFileStem}.md`, Buffer.from(standardReport.markdown, 'utf8'))
+      writeEntry('04_严密平差报告', `${standardReport.reportFileStem}.docx`, standardReport.docxBytes)
+      if (standardReport.pdfBytes) {
+        writeEntry('04_严密平差报告', `${standardReport.reportFileStem}.pdf`, standardReport.pdfBytes)
+      }
+      // Keep canonical filenames updated with the same rich structured report
+      writeEntry('04_严密平差报告', '控制网严密平差计算书.md', Buffer.from(standardReport.markdown, 'utf8'))
+      writeEntry('04_严密平差报告', '控制网严密平差报告.docx', standardReport.docxBytes)
+      if (standardReport.pdfBytes) {
+        writeEntry('04_严密平差报告', '控制网严密平差报告.pdf', standardReport.pdfBytes)
+      } else {
+        try {
+          const pdfFallback = await makeReportPdf(standardReport.plainText)
+          writeEntry('04_严密平差报告', '控制网严密平差报告.pdf', pdfFallback)
+        } catch {
+          // Keep markdown/docx intact if PDF font check fails in headless test env
+        }
+      }
+    } else {
+      writeEntry('04_严密平差报告', '控制网严密平差计算书.md', Buffer.from(formatted.markdown, 'utf8'))
+      writeEntry('04_严密平差报告', '控制网严密平差报告.docx', await buildSimpleDocx(formatted.plainText))
     }
 
     // ==================== 05_控制点成果表 ====================
     if (formatted.cpiiiCoordRows.length > 1) {
       writeEntry('05_控制点成果表', 'CPIII控制网平差坐标成果表.csv', csvFromRows(formatted.cpiiiCoordRows))
+    }
+    if (packageState.planeSolution && packageState.planeSolution.points.length > 0) {
+      const nonStPts = packageState.planeSolution.points.filter((p) => p.role !== 'station')
+      const corLines = [
+        String(nonStPts.length),
+        ...nonStPts.map(
+          (pt, idx) =>
+            `${idx + 1}  ${pt.id}  ${pt.x.toFixed(4)}  ${pt.y.toFixed(4)}  ${pt.mxMm.toFixed(2)}  ${pt.myMm.toFixed(2)}  ${pt.mpMm.toFixed(2)}`
+        )
+      ]
+      writeEntry('05_控制点成果表', `${folderName}_铁路标准平面坐标.cor`, Buffer.from(`${corLines.join('\n')}\n`, 'utf8'))
+    }
+    if (packageState.heightSolution && packageState.heightSolution.points.length > 0) {
+      const ourLines = packageState.heightSolution.points.map(
+        (pt, idx) => `${idx + 1},${pt.id},${pt.height.toFixed(4)},${pt.mhMm.toFixed(2)}`
+      )
+      writeEntry('05_控制点成果表', `${folderName}_铁路标准高程成果.our`, Buffer.from(`${ourLines.join('\n')}\n`, 'utf8'))
     }
     if (formatted.stationCoordRows.length > 1) {
       writeEntry('05_控制点成果表', '自由测站平差坐标成果表.csv', csvFromRows(formatted.stationCoordRows))
@@ -947,6 +1036,16 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     }
     if (formatted.heightCoordRows.length > 1) {
       writeEntry('05_控制点成果表', '高程水准点平差成果表.csv', csvFromRows(formatted.heightCoordRows))
+    }
+    if (standardReport && standardReport.comparisonPointCsvRows.length > 1) {
+      const cmpCsvTitle =
+        standardReport.comparisonSummary?.mode === 're-measurement'
+          ? '复测新旧较差与稳定性逐点对比表.csv'
+          : '第三方独立复算与报送成果一致性比对表.csv'
+      writeEntry('05_控制点成果表', cmpCsvTitle, csvFromRows(standardReport.comparisonPointCsvRows))
+    }
+    if (standardReport && standardReport.comparisonAdjacentCsvRows.length > 1) {
+      writeEntry('05_控制点成果表', '相邻控制点相对复测较差检核表.csv', csvFromRows(standardReport.comparisonAdjacentCsvRows))
     }
 
     const sheets: Array<{ name: string; rows: string[][] }> = []
@@ -961,6 +1060,12 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     }
     if (formatted.heightCoordRows.length > 1) {
       sheets.push({ name: '高程水准点平差成果', rows: formatted.heightCoordRows })
+    }
+    if (standardReport && standardReport.comparisonPointCsvRows.length > 1) {
+      sheets.push({ name: '复测与独立复算逐点较差', rows: standardReport.comparisonPointCsvRows })
+    }
+    if (standardReport && standardReport.comparisonAdjacentCsvRows.length > 1) {
+      sheets.push({ name: '相邻点相对较差检核', rows: standardReport.comparisonAdjacentCsvRows })
     }
     if (formatted.closureRows.length > 1) {
       sheets.push({ name: '闭合差与附合路线检核', rows: formatted.closureRows })
@@ -979,6 +1084,8 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
 
   return {
     archiveRootRelativePath: relative(workspaceRoot, projectDir).replaceAll('\\', '/'),
-    archiveFiles: written
+    archiveFiles: written,
+    comparisonSummary: standardReport?.comparisonSummary ?? null,
+    reportVerdict
   }
 }

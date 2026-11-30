@@ -40,6 +40,7 @@ import {
   LevelingNetworkDiagram,
   PLANE_GRADE_OPTIONS,
   PlaneNetworkDiagram,
+  StandardReportCenterCard,
   type ControlPackageView,
   type CpiiiTolerancePresetId,
   type HeightGradePresetId,
@@ -535,14 +536,14 @@ export function ControlNetworkGuidedWorkbench({
       overrides: Record<string, unknown>,
       successMsg: string,
       targetStep?: GuidedStep
-    ) => {
-      if (!runtimeReady || busy) return
+    ): Promise<{ package?: ControlPackageView } | null> => {
+      if (!runtimeReady || busy) return null
       setBusy(true)
       setFeedback(null)
       try {
         const tolerancePreset: CpiiiTolerancePresetId =
           planeGrade === 'cpiii-05sec' ? 'cpiii-05sec' : planeGrade === 'metro-precision' ? 'metro-precision' : 'cpiii-1sec'
-        await runtimeJson(
+        const response = await runtimeJson<{ package?: ControlPackageView }>(
           `/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/configure`,
           'POST',
           {
@@ -571,9 +572,11 @@ export function ControlNetworkGuidedWorkbench({
         await onReloadAll()
         if (targetStep) setStep(targetStep)
         setFeedback({ tone: 'success', message: successMsg })
+        return response
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         setFeedback({ tone: 'error', message: surveyRuntimeErrorText(msg, 'zh-CN') })
+        return null
       } finally {
         setBusy(false)
       }
@@ -2847,10 +2850,10 @@ export function ControlNetworkGuidedWorkbench({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-[14.5px] font-semibold text-ds-ink">
-                第五步：工程成果分类归档（含 AutoCAD .dxf 网图、科傻 .in1/.ou1/.in2/.ou2 与正式计算书）
+                第五步：标准平差/评估报告生成与五级工程成果归档
               </h3>
               <p className="mt-0.5 text-[12px] text-ds-muted">
-                所有原始数据、CAD 矢量误差椭圆图、科傻兼容文件、平差计算书（Word/PDF）与多工作表 Excel 成果已自动按五级文件夹归档在{' '}
+                覆盖「建网测量 / 复测测量」与「测量单位技术总结 / 评估单位第三方独立评估」全流程标准报告（Word/PDF/MD），并同步输出标准 CPIII 网形图、CAD .dxf、科傻与铁路 .cor/.our 成果至{' '}
                 <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11.5px] text-ds-ink dark:bg-white/10">
                   {pkg?.archiveRootRelativePath || project.name}/
                 </code>
@@ -2868,7 +2871,7 @@ export function ControlNetworkGuidedWorkbench({
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/85 px-3.5 text-[12px] font-semibold text-indigo-700 transition hover:bg-indigo-100"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>让 Survey AI 撰写技术总结报告</span>
+                <span>让 Survey AI 辅助审校报告</span>
               </button>
               {pkg?.archiveRootRelativePath ? (
                 <button
@@ -2891,6 +2894,55 @@ export function ControlNetworkGuidedWorkbench({
               </button>
             </div>
           </div>
+
+          {pkg ? (
+            <StandardReportCenterCard
+              projectName={project.name}
+              pkg={pkg}
+              busy={busy}
+              runtimeReady={runtimeReady}
+              onGenerateStandardReport={async ({
+                reportProfile,
+                referenceComparisonText,
+                clearReferenceComparison,
+                openPreviewFormat
+              }) => {
+                const roleLabel =
+                  reportProfile.reportRole === 'assessment-unit' ? '第三方独立评估报告' : '测量技术总结报告'
+                const stageLabel =
+                  reportProfile.surveyStage === 're-measurement' ? '复测测量' : '建网初测'
+                const res = await runConfigureRequest(
+                  {
+                    reportProfile,
+                    ...(referenceComparisonText ? { referenceComparisonText } : {}),
+                    ...(clearReferenceComparison ? { clearReferenceComparison: true } : {}),
+                    autoAdjust: true
+                  },
+                  `已按「${stageLabel} × ${roleLabel}」生成标准 Word / PDF / Markdown 报告并更新五级归档！`,
+                  5
+                )
+                const updatedFiles = res?.package?.archiveFiles ?? []
+                if (openPreviewFormat && updatedFiles.length > 0) {
+                  const ext = `.${openPreviewFormat}`
+                  const targetReport =
+                    updatedFiles.find(
+                      (f) =>
+                        f.category === '04_严密平差报告' &&
+                        f.fileName.endsWith(ext) &&
+                        !f.fileName.startsWith('控制网严密平差')
+                    ) ??
+                    updatedFiles.find(
+                      (f) => f.category === '04_严密平差报告' && f.fileName.endsWith(ext)
+                    )
+                  if (targetReport) {
+                    previewWorkspaceFile({ workspaceRoot, path: targetReport.relativePath })
+                  }
+                }
+              }}
+              onPreviewArchiveFile={(relPath) => previewWorkspaceFile({ workspaceRoot, path: relPath })}
+              onAskAiReview={(promptText) => sendContextualAiPrompt(promptText, 'step5-standard-report')}
+            />
+          ) : null}
 
           <div className="grid gap-3.5">
             {ARCHIVE_CATEGORIES.map((cat) => {

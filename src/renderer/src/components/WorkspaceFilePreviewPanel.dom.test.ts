@@ -220,4 +220,58 @@ describe('WorkspaceFilePreviewPanel PDF retries', () => {
     expect(container.textContent).toContain('1 / 2')
     expect(container.textContent).not.toContain('1 / 99')
   })
+
+  it('renders per-tab close buttons for open files and closes individual tabs without collapsing the sidebar', async () => {
+    const readWorkspaceFile = vi.fn(async (req: { path: string }) => ({
+      ok: true as const,
+      path: req.path,
+      content: `STN,${req.path}`,
+      size: 64,
+      truncated: false
+    }))
+    const onSelectTarget = vi.fn()
+    const onCloseTab = vi.fn()
+    const onClose = vi.fn()
+    vi.stubGlobal('window', Object.assign(window, {
+      workwise: {
+        previewWorkspaceFile: vi.fn(),
+        cancelDocumentParse: vi.fn(async () => true),
+        readWorkspaceFile,
+        openWorkspacePathInEditor: vi.fn(),
+        logError: vi.fn()
+      }
+    }))
+
+    const tabs = [
+      { path: 'y7/01_原始观测数据/0325.suc', workspaceRoot: '/workspace' },
+      { path: 'y7/01_原始观测数据/0325c02.suc', workspaceRoot: '/workspace' }
+    ]
+
+    await act(async () => {
+      root.render(createElement(WorkspaceFilePreviewPanel, {
+        target: tabs[1],
+        openTabs: tabs,
+        onSelectTarget,
+        onCloseTab,
+        workspaceRoot: '/workspace',
+        onClose
+      }))
+    })
+    await settle()
+
+    const renderedTabs = container.querySelectorAll('[role="tab"]')
+    expect(renderedTabs.length).toBe(2)
+
+    const firstTabButton = [...container.querySelectorAll<HTMLButtonElement>('.ds-code-sidebar-tab-main')]
+      .find((btn) => btn.textContent?.includes('0325.suc'))
+    expect(firstTabButton).toBeTruthy()
+    await act(async () => firstTabButton?.click())
+    expect(onSelectTarget).toHaveBeenCalledWith(tabs[0])
+
+    const closeSecondBtn = container.querySelector<HTMLButtonElement>('button[aria-label="关闭 0325c02.suc"]')
+    expect(closeSecondBtn).toBeTruthy()
+    await act(async () => closeSecondBtn?.click())
+    expect(onCloseTab).toHaveBeenCalledWith(tabs[1])
+    expect(onClose).not.toHaveBeenCalled()
+  })
 })

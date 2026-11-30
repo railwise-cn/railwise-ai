@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { WorkspaceFileTarget } from '@shared/workspace-file'
 import type { AppRoute } from '../store/chat-store-types'
 import {
@@ -22,6 +22,26 @@ const WRITE_ASSISTANT_MAX = 420
 export const CODE_PANEL_PREFERRED = 560
 const ENGINEERING_FILE_PANEL_PREFERRED = 480
 const ENGINEERING_AUTO_TUCK_NAV_BELOW = 1680
+const MAX_FILE_PREVIEW_TABS = 24
+
+function normalizeFilePreviewTarget(
+  target: WorkspaceFileTarget,
+  fallbackWorkspaceRoot: string
+): WorkspaceFileTarget {
+  return {
+    ...target,
+    workspaceRoot: target.workspaceRoot ?? fallbackWorkspaceRoot
+  }
+}
+
+export function filePreviewTabKey(
+  target: WorkspaceFileTarget,
+  fallbackWorkspaceRoot = ''
+): string {
+  const root = (target.workspaceRoot ?? fallbackWorkspaceRoot).replaceAll('\\', '/').replace(/\/+$/, '')
+  const path = target.path.replaceAll('\\', '/')
+  return `${root}::${path}`
+}
 function clampWidth(value: number, min: number, max: number): number {
   return clampPanelWidth(value, min, max)
 }
@@ -84,7 +104,58 @@ export function useWorkbenchLayout({
   writeAssistantOpen: boolean
 }) {
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>(readStoredRightPanelMode)
-  const [filePreviewTarget, setFilePreviewTarget] = useState<WorkspaceFileTarget | null>(null)
+  const [filePreviewTarget, setFilePreviewTargetState] = useState<WorkspaceFileTarget | null>(null)
+  const [filePreviewTabs, setFilePreviewTabs] = useState<WorkspaceFileTarget[]>([])
+  const filePreviewTabsRef = useRef<WorkspaceFileTarget[]>([])
+
+  const setFilePreviewTarget = useCallback((next: WorkspaceFileTarget | null): void => {
+    if (!next) {
+      setFilePreviewTargetState(null)
+      return
+    }
+    const normalized = normalizeFilePreviewTarget(next, workspaceRoot)
+    const nextKey = filePreviewTabKey(normalized, workspaceRoot)
+    setFilePreviewTargetState(normalized)
+    const current = filePreviewTabsRef.current
+    const existingIndex = current.findIndex(
+      (item) => filePreviewTabKey(item, workspaceRoot) === nextKey
+    )
+    let nextTabs: WorkspaceFileTarget[]
+    if (existingIndex >= 0) {
+      nextTabs = [...current]
+      nextTabs[existingIndex] = normalized
+    } else {
+      const appended = [...current, normalized]
+      nextTabs = appended.length > MAX_FILE_PREVIEW_TABS
+        ? appended.slice(appended.length - MAX_FILE_PREVIEW_TABS)
+        : appended
+    }
+    filePreviewTabsRef.current = nextTabs
+    setFilePreviewTabs(nextTabs)
+  }, [workspaceRoot])
+
+  const closeFilePreviewTab = useCallback((targetToClose: WorkspaceFileTarget): void => {
+    const closeKey = filePreviewTabKey(targetToClose, workspaceRoot)
+    if (
+      latestAutoOpenFileDeliverable &&
+      filePreviewTabKey(latestAutoOpenFileDeliverable.target, workspaceRoot) === closeKey
+    ) {
+      dismissedFileDeliverables.current.set(activeThreadId, latestAutoOpenFileDeliverable.key)
+    }
+    const current = filePreviewTabsRef.current
+    const idx = current.findIndex((item) => filePreviewTabKey(item, workspaceRoot) === closeKey)
+    const nextTabs = idx >= 0 ? current.filter((_, index) => index !== idx) : current
+    filePreviewTabsRef.current = nextTabs
+    setFilePreviewTabs(nextTabs)
+    setFilePreviewTargetState((active) => {
+      if (!active || filePreviewTabKey(active, workspaceRoot) !== closeKey) {
+        return active
+      }
+      if (nextTabs.length === 0) return null
+      const fallbackIndex = idx >= 0 ? Math.min(idx, nextTabs.length - 1) : nextTabs.length - 1
+      return nextTabs[fallbackIndex] ?? null
+    })
+  }, [activeThreadId, latestAutoOpenFileDeliverable, workspaceRoot])
   const [preferredLeftWidth, setLeftSidebarWidth] = useState(() =>
     readStoredWidth(LEFT_PANEL_WIDTH_KEY, LEFT_PANEL_DEFAULT)
   )
@@ -160,7 +231,7 @@ export function useWorkbenchLayout({
 
     window.addEventListener(WORKSPACE_FILE_PREVIEW_EVENT, onPreview)
     return () => window.removeEventListener(WORKSPACE_FILE_PREVIEW_EVENT, onPreview)
-  }, [route, workspaceRoot])
+  }, [route, setFilePreviewTarget, workspaceRoot])
 
   useEffect(() => {
     if (previewThreadId.current === activeThreadId) return
@@ -168,7 +239,9 @@ export function useWorkbenchLayout({
     autoOpenedPreviewKeyRef.current = null
     autoOpenedFileKeyRef.current = latestAutoOpenFileDeliverable?.key ?? null
     if (rightPanelMode === 'browser') setRightPanelMode(null)
-    setFilePreviewTarget(null)
+    setFilePreviewTargetState(null)
+    filePreviewTabsRef.current = []
+    setFilePreviewTabs([])
     if (rightPanelMode === 'file') setRightPanelMode(null)
   }, [activeThreadId, rightPanelMode, latestAutoOpenFileDeliverable?.key])
 
@@ -185,7 +258,7 @@ export function useWorkbenchLayout({
     const targetWidth = route === 'engineering' ? ENGINEERING_FILE_PANEL_PREFERRED : CODE_PANEL_PREFERRED
     setRightSidebarWidth((width) => Math.max(width, targetWidth))
     setRightPanelMode('file')
-  }, [activeThreadId, latestAutoOpenFileDeliverable, route, workspaceRoot])
+  }, [activeThreadId, latestAutoOpenFileDeliverable, route, setFilePreviewTarget, workspaceRoot])
 
   useEffect(() => {
     if (!latestAutoOpenDevPreviewUrl || !currentPreviewKey || route !== 'chat') return
@@ -314,7 +387,9 @@ export function useWorkbenchLayout({
     activeOverlay,
     leftSidebarOverlay,
     rightSidebarOverlay,
+    filePreviewTabs,
     filePreviewTarget,
+    closeFilePreviewTab,
     leftSidebarCollapsed,
     leftSidebarWidth,
     openDevPreview,
