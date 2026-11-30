@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
-import { installedChineseWorkbenchReadyExpression, parseMacWindowObservation } from './run-mac-ppt-journey.mjs'
+import { installedChineseWorkbenchReadyExpression, openPreviewedPptxInSystemApp, parseMacWindowObservation } from './run-mac-ppt-journey.mjs'
 
 const expression = installedChineseWorkbenchReadyExpression()
 const runnerSourcePath = fileURLToPath(new URL('./run-mac-ppt-journey.mjs', import.meta.url))
@@ -49,7 +49,7 @@ test('Mac PPT receipts retain the last chat journey stage when CDP stalls', asyn
   assert.doesNotMatch(runner, /soffice', \['--headless', '--terminate_after_init'\]/,
     'The external app must first launch from the delivered-file open action')
   const nativeOpenStart = runner.indexOf('async function waitForNativeMacDocument')
-  const nativeOpenEnd = runner.indexOf('\n}\n\nasync function readNativeOpenResult', nativeOpenStart)
+  const nativeOpenEnd = runner.indexOf('\n}\n\nexport async function openPreviewedPptxInSystemApp', nativeOpenStart)
   const nativeOpenObserver = runner.slice(nativeOpenStart, nativeOpenEnd)
   assert.match(nativeOpenObserver, /readArtifactOpenFailure\(cdp\)/, 'The observer should read visible failure state after the original UI click')
   assert.doesNotMatch(nativeOpenObserver, /openTaskArtifact\(|openWorkspaceFile\(/,
@@ -91,4 +91,22 @@ test('Mac document-window observations retain the app and title for every visibl
       { processName: 'LibreOffice', title: 'website.pptx - LibreOffice' }
     ]
   })
+})
+
+test('Mac PPT journey hands off from the built-in PPTX preview panel via the real 系统打开 control', async () => {
+  const clicks = []
+  const cdp = {
+    async wait(expr) {
+      if (expr.includes("querySelector('#workbench-inspector')")) {
+        return expr.includes('系统打开') ? '系统打开' : true
+      }
+      return true
+    },
+    async click(selector, label) {
+      clicks.push({ selector, label })
+    }
+  }
+  const clicked = await openPreviewedPptxInSystemApp(cdp)
+  assert.equal(clicked, '系统打开')
+  assert.deepEqual(clicks, [{ selector: '#workbench-inspector button', label: '系统打开' }])
 })
