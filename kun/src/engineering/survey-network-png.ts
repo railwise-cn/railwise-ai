@@ -562,3 +562,135 @@ export function renderCpiiiNetworkPng(params: Readonly<{
     meanRayCount
   }
 }
+
+export type RelativePrecisionPointSample = Readonly<{
+  label: string
+  mdpMm: number
+  mdxMm: number
+  mdyMm: number
+}>
+
+export type RenderedRelativePrecisionChart = Readonly<{
+  pngBytes: Buffer
+  width: number
+  height: number
+  sampleCount: number
+  minMdpMm: number
+  maxMdpMm: number
+  meanMdpMm: number
+  limitMm: number
+  passed: boolean
+}>
+
+/**
+ * Render Third Survey & Design Institute (`TSDI_HRSADJ`) style Adjacent Point Relative Position Precision Curve PNG.
+ */
+export function renderRelativePrecisionChartPng(params: Readonly<{
+  samples: ReadonlyArray<RelativePrecisionPointSample>
+  limitMm?: number
+}>): RenderedRelativePrecisionChart {
+  const width = 1400
+  const height = 360
+  const canvas = new BitmapCanvas(width, height, COLOR_WHITE)
+  const limitMm = params.limitMm ?? 1.0
+  const samples = params.samples
+
+  canvas.drawLine(14, 14, width - 14, 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(width - 14, 14, width - 14, height - 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(width - 14, height - 14, 14, height - 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(14, height - 14, 14, 14, COLOR_BORDER, 1.4)
+
+  if (samples.length === 0) {
+    canvas.drawAsciiText('NO ADJACENT RELATIVE PRECISION SAMPLES', width / 2, height / 2 - 6, COLOR_MUTED, 2)
+    return {
+      pngBytes: canvas.toPngBuffer(),
+      width,
+      height,
+      sampleCount: 0,
+      minMdpMm: 0,
+      maxMdpMm: 0,
+      meanMdpMm: 0,
+      limitMm,
+      passed: true
+    }
+  }
+
+  const mdps = samples.map((s) => s.mdpMm)
+  const minMdpMm = Math.min(...mdps)
+  const maxMdpMm = Math.max(...mdps)
+  const meanMdpMm = mdps.reduce((a, b) => a + b, 0) / mdps.length
+  const yMax = Math.max(limitMm * 1.35, maxMdpMm * 1.2, 0.5)
+
+  const padL = 82
+  const padR = 46
+  const padT = 52
+  const padB = 58
+  const plotW = width - padL - padR
+  const plotH = height - padT - padB
+
+  const yToPx = (val: number) => padT + plotH - (Math.max(0, Math.min(yMax, val)) / yMax) * plotH
+  const xToPx = (idx: number) =>
+    samples.length === 1 ? padL + plotW / 2 : padL + (idx / (samples.length - 1)) * plotW
+
+  // Horizontal grid lines
+  for (let step = 0; step <= 4; step += 1) {
+    const v = (yMax * step) / 4
+    const py = yToPx(v)
+    canvas.drawLine(padL, py, padL + plotW, py, COLOR_GUIDE, 1.0)
+    canvas.drawAsciiText(v.toFixed(2), padL - 28, py - 3, COLOR_MUTED, 1)
+  }
+  canvas.drawLine(padL, padT, padL, padT + plotH, COLOR_CENTER_GUIDE, 1.4)
+  canvas.drawLine(padL, padT + plotH, padL + plotW, padT + plotH, COLOR_CENTER_GUIDE, 1.4)
+
+  // Dashed red normative limit line (e.g. 1.00 mm)
+  const limitY = yToPx(limitMm)
+  canvas.drawLine(padL, limitY, padL + plotW, limitY, COLOR_RED, 1.8, true)
+  canvas.drawAsciiText(`LIMIT ${limitMm.toFixed(2)}MM`, padL + plotW - 60, limitY - 11, COLOR_RED, 1)
+
+  // Plot M_dx (emerald) and M_dp (royal blue) curves
+  for (let i = 1; i < samples.length; i += 1) {
+    const x0 = xToPx(i - 1)
+    const x1 = xToPx(i)
+    canvas.drawLine(x0, yToPx(samples[i - 1]!.mdxMm), x1, yToPx(samples[i]!.mdxMm), COLOR_EMERALD, 1.4)
+    canvas.drawLine(x0, yToPx(samples[i - 1]!.mdpMm), x1, yToPx(samples[i]!.mdpMm), COLOR_EDGE_BLUE, 2.2)
+  }
+
+  const labelStep = Math.max(1, Math.ceil(samples.length / 14))
+  samples.forEach((s, i) => {
+    const px = xToPx(i)
+    const py = yToPx(s.mdpMm)
+    const over = s.mdpMm > limitMm
+    canvas.drawCircle(px, py, 3.5, over ? COLOR_RED : COLOR_EDGE_BLUE, COLOR_WHITE, 1.2)
+    if (i % labelStep === 0 || i === samples.length - 1) {
+      canvas.drawAsciiText(s.label.slice(0, 12), px, padT + plotH + 12, COLOR_MUTED, 1)
+    }
+  })
+
+  canvas.drawAsciiText(
+    `ADJACENT RELATIVE PRECISION PROFILE (TSDI STYLE)  |  PAIRS: ${samples.length}  |  MIN: ${minMdpMm.toFixed(2)}MM  MAX: ${maxMdpMm.toFixed(2)}MM  AVG: ${meanMdpMm.toFixed(2)}MM`,
+    width / 2,
+    24,
+    COLOR_INK,
+    1
+  )
+  canvas.drawAsciiText(
+    'LEGEND:  BLUE = ADJACENT RELATIVE ERROR MDP(MM)    GREEN = COMPONENT MDX(MM)    RED DASH = TB10601 LIMIT',
+    width / 2,
+    height - 28,
+    COLOR_MUTED,
+    1
+  )
+
+  return {
+    pngBytes: canvas.toPngBuffer(),
+    width,
+    height,
+    sampleCount: samples.length,
+    minMdpMm,
+    maxMdpMm,
+    meanMdpMm,
+    limitMm,
+    passed: maxMdpMm <= limitMm
+  }
+}
+

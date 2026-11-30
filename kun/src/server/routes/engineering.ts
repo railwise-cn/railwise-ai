@@ -315,6 +315,21 @@ export function listDeformations(service: SurveyService | undefined, projectId?:
   return jsonResponse({ deformations: service.listDeformations(projectId) })
 }
 
+export async function runHsrSpecialAnalysis(
+  service: EngineeringService | undefined,
+  request: Request,
+  projectId: string
+): Promise<JsonResponse | Response> {
+  if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
+  const body = await readJsonBody(request)
+  if (!body.ok) return body.response
+  try {
+    return jsonResponse(service.runHsrSpecialAnalysis(projectId, body.value))
+  } catch (error) {
+    return mapError(error)
+  }
+}
+
 export function engineeringCapabilities(service: SurveyService | undefined): JsonResponse {
   const available = Boolean(service)
   const capabilities: EngineeringCapabilityV1[] = [

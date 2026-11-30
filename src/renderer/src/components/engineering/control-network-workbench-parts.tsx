@@ -6,6 +6,10 @@ const RAD_TO_DEG = 180 / Math.PI
 export type CpiiiTolerancePresetId = 'cpiii-1sec' | 'cpiii-05sec' | 'metro-precision'
 
 export type PlaneGradePresetId =
+  | 'hsr-cp0-gps'
+  | 'hsr-cpi-gps'
+  | 'hsr-cpii-traverse'
+  | 'hsr-cpii-tunnel-grade2'
   | 'cpiii-1sec'
   | 'cpiii-05sec'
   | 'metro-precision'
@@ -17,6 +21,7 @@ export type PlaneGradePresetId =
 export type HeightGradePresetId =
   | 'leveling-grade-1'
   | 'leveling-grade-2'
+  | 'hsr-cpiii-precision-leveling'
   | 'metro-precision-leveling'
   | 'monitoring-grade-2'
   | 'leveling-grade-3'
@@ -204,6 +209,9 @@ export type PlaneAdjustmentSolutionView = {
     mdb: number
     iggWeightFactor: number
     outlier: boolean
+    residualLimit?: number
+    residualCategory?: 'free' | 'constrained-tie' | 'constrained-internal'
+    residualPassed?: boolean
   }>
   relativeEdges: Array<{
     from: string
@@ -223,6 +231,14 @@ export type PlaneAdjustmentSolutionView = {
   }>
   weakestPoint: { id: string; mpMm: number; limitMm: number; passed: boolean } | null
   weakestAdjacentPair: { from: string; to: string; mdpMm: number; limitMm: number; passed: boolean } | null
+  tb10601ResidualCheck?: {
+    passed: boolean
+    exceededCount: number
+    maxTieDirArcSec: number
+    maxTieDistMm: number
+    maxInternalDirArcSec: number
+    maxInternalDistMm: number
+  }
   weakestRelativeEdge: { from: string; to: string; denom: number; limitDenom: number; passed: boolean } | null
   outlierCount: number
   freeComparison?: {
@@ -338,6 +354,15 @@ export type SurveyReportStageView = 'initial-build' | 're-measurement'
 export type SurveyReportRoleView = 'survey-unit' | 'assessment-unit'
 export type SurveyAssessmentVerdictView = '合格' | '条件通过' | '待复核' | '不合格'
 
+export type SurveyComparisonTolerancePresetView =
+  | 'cpiii-tb10601'
+  | 'metro-gb50308'
+  | 'cp0-tb10601'
+  | 'cpi-tb10601'
+  | 'cpii-gps-tb10601'
+  | 'cpii-traverse-tb10601'
+  | 'cpii-tunnel2-tb10601'
+
 export type SurveyReportProfileView = {
   surveyStage: SurveyReportStageView
   reportRole: SurveyReportRoleView
@@ -353,7 +378,7 @@ export type SurveyReportProfileView = {
   heightInstrumentModel?: string
   prismHeightOffsetM?: number
   previousEpochLabel?: string
-  comparisonTolerancePreset?: 'cpiii-tb10601' | 'metro-gb50308'
+  comparisonTolerancePreset?: SurveyComparisonTolerancePresetView
 }
 
 export type SurveyComparisonSummaryView = {
@@ -466,14 +491,152 @@ export type ControlPackageView = {
     reasonsZh: string[]
     reportTitle: string
   } | null
+  hsrLayoutAudit?: {
+    overallPassed: boolean
+    tb10601CodeMatchedCount: number
+    totalEvaluatedPoints: number
+    pairCount: number
+    minLongitudinalSpacingM?: number
+    maxLongitudinalSpacingM?: number
+    maxPairMileageDiffM: number
+    maxCpiiiSightDistanceM: number
+    maxUpperTieSightDistanceM: number
+    minInteriorStationRedundancy: number
+    planarKnownTieCount: number
+    maxPlanarTieSpacingM?: number
+    heightBenchmarkCount: number
+    totalHeightRouteKm: number
+    checks: Array<{
+      code: string
+      category: string
+      titleZh: string
+      severity: 'pass' | 'warning' | 'fail' | 'info'
+      standardLimitZh: string
+      measuredValueZh: string
+      detailZh: string
+    }>
+  } | null
+  thirdSideCheck?: {
+    evaluatedPairCount: number
+    exceededPairCount: number
+    maxSpreadMm: number
+    limitMm: number
+    passed: boolean
+    suspectBlunders: Array<{
+      stationId: string
+      suspectTargetId?: string
+      failedPairCount: number
+      maxDeviationMm: number
+      diagnosisZh: string
+    }>
+    rows: Array<{
+      pointA: string
+      pointB: string
+      stationCount: number
+      meanChordM: number
+      spreadMm: number
+      limitMm: number
+      passed: boolean
+      suspectStationId?: string
+    }>
+  } | null
+  reciprocalDistanceCheck?: {
+    pairCount: number
+    exceededCount: number
+    maxAbsDiffMm: number
+    passed: boolean
+    rows: Array<{
+      from: string
+      to: string
+      forwardDistanceM: number
+      backwardDistanceM: number
+      diffMm: number
+      limitMm: number
+      passed: boolean
+    }>
+  } | null
+  cpiiiLevelingSpecialCheck?: {
+    roundTripCount: number
+    leftRightSegmentCount: number
+    exceededCount: number
+    passed: boolean
+    rows: Array<{
+      kind: 'round-trip' | 'left-right-route'
+      label: string
+      lengthKm: number
+      discrepancyMm: number
+      limitMm: number
+      passed: boolean
+    }>
+  } | null
+  stationMeteorologyAudit?: Array<{
+    stationId: string
+    temperatureC: number
+    pressureHpa: number
+    ppmCorrection: number
+    prismConstantOffsetMm: number
+    affectedDistanceCount: number
+    maxDistanceCorrectionMm: number
+  }>
+  bridgeTrigResults?: Array<{
+    fromId: string
+    toId: string
+    roundCount: number
+    meanDeltaHeightM: number
+    interRoundSpreadMm: number
+    interRoundLimitMm: number
+    meanSightImbalanceM: number
+    passed: boolean
+  }>
+  sectionOverlapSummary?: {
+    overlapPointCount: number
+    overlapPairEstimate: number
+    minRequiredPoints: number
+    countPassed: boolean
+    maxAbsDxMm: number
+    maxAbsDyMm: number
+    maxAbsDhMm: number
+    diffPassed: boolean
+    overallPassed: boolean
+    selectedTiePairCount: number
+    recommendedPlanarTiePoints: Array<{ id: string; x: number; y: number }>
+    conclusionZh: string
+  } | null
+  projectionDeformationCheck?: {
+    meanYOffsetKm: number
+    netDeformationMmPerKm: number
+    limitMmPerKm: number
+    passed: boolean
+    detailZh: string
+  } | null
+  dualProjectionZoneSummary?: {
+    overlapLengthM: number
+    minRequiredOverlapLengthM: number
+    overlapLengthPassed: boolean
+    zone1Label: string
+    zone2Label: string
+    commonPointCount: number
+    summaryZh: string
+  } | null
+  homogeneousUpdateSummary?: {
+    exceededPointIds: string[]
+    anchorKnownPointIds: string[]
+    maxBoundaryAdjacentErrorMm: number
+    passed: boolean
+    summaryZh: string
+  } | null
   archiveRootRelativePath?: string
   archiveFiles: SurveyArchiveFileView[]
   updatedAt: string
 }
 
 export const PLANE_GRADE_OPTIONS: ReadonlyArray<{ id: PlaneGradePresetId; label: string; detail: string }> = [
-  { id: 'cpiii-1sec', label: '轨道控制网 CPIII（1″级 · TB 10601 / GB 50308）', detail: '先验 ±1.0″ / ±(1mm+1.5ppm) · 相邻相对 ≤1.0mm · 最弱边 ≥1:50000' },
-  { id: 'cpiii-05sec', label: '高铁精密轨道控制网 CPIII（0.5″级 · TB 10601）', detail: '先验 ±0.5″ / ±(1mm+1ppm) · 相邻相对 ≤1.0mm · 最弱边 ≥1:80000' },
+  { id: 'cpiii-1sec', label: '轨道控制网 CPIII（1″级 · TB 10601 / GB 50308）', detail: '先验 ±1.0″ / ±(1mm+1.5ppm) · 自由网 ≤3″/2mm · 约束联测 ≤4″/4mm · 相邻相对 ≤1.0mm' },
+  { id: 'cpiii-05sec', label: '高铁精密轨道控制网 CPIII（0.5″级 · TB 10601）', detail: '先验 ±0.5″ / ±(1mm+1ppm) · 测回距离较差 ≤1.0mm · 相邻相对 ≤1.0mm' },
+  { id: 'hsr-cpii-traverse', label: '高铁 CPII 线路平面控制网（三等导线/GPS 400~800m · TB 10601）', detail: '测角中误差 ≤1.8″ · 边长 ±(1mm+1ppm) · 相对闭合差 ≤1/55000 · 相邻相对 ≤8mm' },
+  { id: 'hsr-cpii-tunnel-grade2', label: '高铁长大隧道 CPII 二等导线网（附合长 >7km · TB 10601）', detail: '测角中误差 ≤1.0″ · 方位角闭合 ±2.0√n″ · 相对闭合差 ≤1/80000 · 相邻相对 ≤8mm' },
+  { id: 'hsr-cpi-gps', label: '高铁 CPI 基础平面控制网（二等 GPS ≤4km · TB 10601）', detail: '相邻点相对中误差 ≤10mm · 复测相对精度 ≤1/130000' },
+  { id: 'hsr-cp0-gps', label: '高铁 CP0 框架基准控制网（GPS 50km · TB 10601）', detail: '相邻点相对中误差 ≤20mm · 全线基准框架' },
   { id: 'metro-precision', label: '城市轨道交通精密导线网（GB/T 50308）', detail: '先验 ±2.5″ / ±(2mm+2ppm) · 导线全长闭合 ≤1:35000 · 最弱边 ≥1:40000' },
   { id: 'grade-3-plane', label: '国家/工程三等平面控制网（GB 50026）', detail: '先验 ±1.8″ / ±(2mm+2ppm) · 测角闭合 ±3.6√n″ · 最弱边 ≥1:70000' },
   { id: 'grade-4-plane', label: '国家/工程四等平面控制网（GB 50026）', detail: '先验 ±2.5″ / ±(2mm+2ppm) · 测角闭合 ±5√n″ · 最弱边 ≥1:40000' },
@@ -482,8 +645,9 @@ export const PLANE_GRADE_OPTIONS: ReadonlyArray<{ id: PlaneGradePresetId; label:
 ]
 
 export const HEIGHT_GRADE_OPTIONS: ReadonlyArray<{ id: HeightGradePresetId; label: string; detail: string }> = [
+  { id: 'hsr-cpiii-precision-leveling', label: '高铁 CPIII 精密水准控制网（矩形环 ±8√L · 左右路线 ±6√K · TB 10601）', detail: 'MΔ ≤ 2.0 mm/km · MW ≤ 4.0 mm/km · 附合长 ≤3km · 至少联测 3 个水准基点' },
+  { id: 'leveling-grade-2', label: '高铁线路水准基点二等水准（±4√L mm · TB 10601 / GB/T 12897）', detail: '每公里全中误差 μ ≤ 2.0 mm/√km · 偶然中误差 MΔ ≤ 1.0 mm/√km · 山区 ≥25站按 ±0.8√n' },
   { id: 'leveling-grade-1', label: '国家一等精密水准（±2√L mm · GB/T 12897）', detail: '每公里全中误差 μ ≤ 1.0 mm/√km · 偶然中误差 MΔ ≤ 0.45 mm/√km' },
-  { id: 'leveling-grade-2', label: '国家二等精密水准（±4√L mm · GB/T 12897）', detail: '每公里全中误差 μ ≤ 2.0 mm/√km · 偶然中误差 MΔ ≤ 1.0 mm/√km' },
   { id: 'metro-precision-leveling', label: '地铁轨道交通精密水准（±8√L mm · GB/T 50308）', detail: '每公里全中误差 μ ≤ 2.0 mm/√km · 适用于地铁地面/联系/地下高程网' },
   { id: 'monitoring-grade-2', label: '变形监测Ⅱ级水准（±0.5√n mm · GB 50911）', detail: '运营期结构沉降监测基准网 · 单站高差较差 ≤ 0.3 mm' },
   { id: 'leveling-grade-3', label: '国家/工程三等水准（±12√L mm · GB/T 12898）', detail: '每公里全中误差 μ ≤ 6.0 mm/√km · 偶然中误差 MΔ ≤ 3.0 mm/√km' },
@@ -1431,13 +1595,63 @@ export function LevelingNetworkDiagram({
 }): ReactElement {
   const layout = useMemo(() => {
     if (!points.length) return null
-    const width = 880
+    const width = 940
     const height = 250
     const cx = width / 2
     const cy = height / 2
-    const rx = Math.min(340, Math.max(180, points.length * 42))
-    const ry = 84
 
+    // Detect HSR CPIII dual-rail rectangular loop structure (odd/even trailing numbers or >=6 points with short cross-track rungs)
+    const fixedPts = points.filter((p) => p.isFixed)
+    const movablePts = points.filter((p) => !p.isFixed)
+    const hasShortRungs = observations.some((o) => o.routeLengthKm > 0 && o.routeLengthKm <= 0.032)
+    const oddPts: typeof points[number][] = []
+    const evenPts: typeof points[number][] = []
+    for (const pt of movablePts) {
+      const m = /(\d{2,3})$/.exec(pt.id)
+      if (m) {
+        const n = Number(m[1])
+        if (n % 2 === 1) oddPts.push(pt)
+        else evenPts.push(pt)
+      }
+    }
+    const isRectangularCpiii =
+      movablePts.length >= 4 &&
+      (hasShortRungs || (oddPts.length >= 2 && evenPts.length >= 2 && Math.abs(oddPts.length - evenPts.length) <= 2))
+
+    if (isRectangularCpiii) {
+      const topRow = oddPts.length >= 2 && evenPts.length >= 2 ? oddPts : movablePts.filter((_, i) => i % 2 === 0)
+      const botRow = oddPts.length >= 2 && evenPts.length >= 2 ? evenPts : movablePts.filter((_, i) => i % 2 === 1)
+      const padX = 105
+      const spanW = width - padX * 2
+      const mapped: Array<typeof points[number] & { sx: number; sy: number; rowTag: 'top' | 'bot' | 'bm' }> = []
+
+      topRow.forEach((pt, idx) => {
+        const sx = topRow.length === 1 ? cx : padX + (idx / (topRow.length - 1)) * spanW
+        mapped.push({ ...pt, sx, sy: 68, rowTag: 'top' })
+      })
+      botRow.forEach((pt, idx) => {
+        const sx = botRow.length === 1 ? cx : padX + (idx / (botRow.length - 1)) * spanW
+        mapped.push({ ...pt, sx, sy: 178, rowTag: 'bot' })
+      })
+      fixedPts.forEach((pt, idx) => {
+        const sx =
+          fixedPts.length === 1
+            ? 50
+            : idx === 0
+              ? 48
+              : idx === fixedPts.length - 1
+                ? width - 48
+                : padX + ((idx / Math.max(1, fixedPts.length - 1)) * spanW)
+        const sy = idx % 2 === 0 ? 123 : 36
+        mapped.push({ ...pt, sx, sy, rowTag: 'bm' })
+      })
+
+      const byId = new Map(mapped.map((m) => [m.id, m]))
+      return { width, height, mapped, byId, isRectangularCpiii: true }
+    }
+
+    const rx = Math.min(350, Math.max(180, points.length * 42))
+    const ry = 84
     const mapped = points.map((pt, idx) => {
       if (points.length <= 4) {
         const step = (width - 180) / Math.max(1, points.length - 1)
@@ -1445,19 +1659,21 @@ export function LevelingNetworkDiagram({
         return {
           ...pt,
           sx: points.length === 1 ? cx : 90 + idx * step,
-          sy: cy + (points.length > 2 ? wave : 0)
+          sy: cy + (points.length > 2 ? wave : 0),
+          rowTag: 'top' as const
         }
       }
       const ang = -Math.PI / 2 + (2 * Math.PI * idx) / points.length
       return {
         ...pt,
         sx: cx + rx * Math.cos(ang),
-        sy: cy + ry * Math.sin(ang)
+        sy: cy + ry * Math.sin(ang),
+        rowTag: 'top' as const
       }
     })
     const byId = new Map(mapped.map((m) => [m.id, m]))
-    return { width, height, mapped, byId }
-  }, [points])
+    return { width, height, mapped, byId, isRectangularCpiii: false }
+  }, [points, observations])
 
   if (!layout) {
     return (
@@ -1473,13 +1689,23 @@ export function LevelingNetworkDiagram({
         viewBox={`0 0 ${layout.width} ${layout.height}`}
         className="h-[235px] w-full select-none"
         role="img"
-        aria-label="高程水准路线与闭合环拓扑示意图"
+        aria-label={layout.isRectangularCpiii ? '高铁CPIII矩形环闭合水准路线示意图' : '高程水准路线与闭合环拓扑示意图'}
       >
         <defs>
           <marker id="lvl-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" className="fill-slate-400 dark:fill-slate-500" />
+            <path d="M 0 1 L 10 5 L 0 9 z" className="fill-teal-700 dark:fill-teal-400" />
           </marker>
         </defs>
+
+        {layout.isRectangularCpiii ? (
+          <>
+            <line x1={80} y1={68} x2={layout.width - 80} y2={68} strokeDasharray="4 4" className="stroke-slate-300 dark:stroke-slate-800" />
+            <line x1={80} y1={178} x2={layout.width - 80} y2={178} strokeDasharray="4 4" className="stroke-slate-300 dark:stroke-slate-800" />
+            <text x={layout.width / 2} y={18} textAnchor="middle" className="fill-slate-500 text-[10px] font-semibold">
+              高铁 CPIII 矩形闭合环精密水准路线示意图（上行侧纵向路线 + 过轨横联 + 下行侧纵向路线 + 联测水准基点 ▲）
+            </text>
+          </>
+        ) : null}
 
         {observations.map((obs) => {
           const a = layout.byId.get(obs.from)
@@ -1487,6 +1713,7 @@ export function LevelingNetworkDiagram({
           if (!a || !b) return null
           const mx = (a.sx + b.sx) / 2
           const my = (a.sy + b.sy) / 2
+          const isRung = layout.isRectangularCpiii && Math.abs(a.sy - b.sy) > 80 && Math.abs(a.sx - b.sx) < 90
           return (
             <g key={obs.id}>
               <line
@@ -1494,13 +1721,22 @@ export function LevelingNetworkDiagram({
                 y1={a.sy}
                 x2={b.sx}
                 y2={b.sy}
-                strokeWidth={obs.outlier ? 2 : 1.5}
+                strokeWidth={obs.outlier ? 2.2 : isRung ? 1.8 : 1.6}
+                strokeDasharray={isRung ? '3 2' : undefined}
                 markerEnd="url(#lvl-arrow)"
-                className={obs.outlier ? 'stroke-rose-500' : 'stroke-teal-600/65 dark:stroke-teal-400/65'}
+                className={
+                  obs.outlier
+                    ? 'stroke-rose-500'
+                    : isRung
+                      ? 'stroke-indigo-600/80 dark:stroke-indigo-400/80'
+                      : 'stroke-teal-700/75 dark:stroke-teal-400/75'
+                }
               />
-              <text x={mx} y={my - 5} textAnchor="middle" className="fill-slate-600 text-[9.5px] font-medium dark:fill-slate-300">
-                {obs.observedDhM >= 0 ? `+${obs.observedDhM.toFixed(4)}m` : `${obs.observedDhM.toFixed(4)}m`} ({obs.routeLengthKm.toFixed(2)}km)
-              </text>
+              {observations.length <= 28 ? (
+                <text x={mx} y={my - 4} textAnchor="middle" className="fill-slate-600 text-[9px] font-medium dark:fill-slate-300">
+                  {obs.observedDhM >= 0 ? `+${obs.observedDhM.toFixed(4)}` : obs.observedDhM.toFixed(4)}
+                </text>
+              ) : null}
             </g>
           )
         })}
@@ -1510,17 +1746,18 @@ export function LevelingNetworkDiagram({
             return (
               <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`}>
                 <polygon points="0,-9 8.5,7 -8.5,7" className="fill-rose-600 stroke-white dark:stroke-slate-900" strokeWidth={1.5} />
-                <text y={-13} textAnchor="middle" className="fill-rose-700 text-[10.5px] font-bold dark:fill-rose-300">
+                <text y={-13} textAnchor="middle" className="fill-rose-700 text-[10px] font-bold dark:fill-rose-300">
                   {pt.id} ({pt.height.toFixed(4)}m)
                 </text>
               </g>
             )
           }
+          const labelY = pt.rowTag === 'top' ? -11 : 18
           return (
             <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`}>
-              <circle r={5.5} className="fill-teal-600 stroke-white dark:fill-teal-400 dark:stroke-slate-900" strokeWidth={1.4} />
-              <text y={18} textAnchor="middle" className="fill-slate-800 text-[10px] font-semibold dark:fill-slate-200">
-                {pt.id} · {pt.height.toFixed(4)}m (±{pt.mhMm.toFixed(2)}mm)
+              <circle r={5.5} className="fill-white stroke-teal-700 dark:fill-slate-900 dark:stroke-teal-400" strokeWidth={2} />
+              <text y={labelY} textAnchor="middle" className="fill-slate-800 text-[9.5px] font-semibold dark:fill-slate-200">
+                {pt.id}
               </text>
             </g>
           )
@@ -1530,16 +1767,146 @@ export function LevelingNetworkDiagram({
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/75 pt-2 text-[11px] text-ds-muted dark:border-white/10">
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rotate-45 bg-rose-600" /> 已知水准起算点 (BM)
+            <span className="inline-block h-2.5 w-2.5 rotate-45 bg-rose-600" /> 已知水准基点 (BM ▲)
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-teal-600" /> 待定高程控制点（标注平差高程与中误差 M_H）
+            <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-teal-700 bg-white" /> CPIII / 待定水准点 ○
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-4 bg-teal-600" /> 水准/三角高程测段（观测高差 Δh · 路线长 km）
+            <span className="inline-block h-0.5 w-4 bg-teal-700" /> 纵向水准推进测段
+          </span>
+          {layout.isRectangularCpiii ? (
+            <span className="inline-flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300">
+              <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-indigo-600" /> 过轨横向水准联测（构成矩形闭合环 · 检核左右路线 ±6√K）
+            </span>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function RelativePrecisionProfileChart({
+  relativeEdges,
+  stationIds,
+  limitMm = 1.0
+}: {
+  relativeEdges: ReadonlyArray<{
+    from: string
+    to: string
+    distanceM: number
+    mdxMm: number
+    mdyMm: number
+    mdpMm: number
+  }>
+  stationIds: ReadonlySet<string>
+  limitMm?: number
+}): ReactElement | null {
+  const samples = useMemo(
+    () =>
+      relativeEdges.filter(
+        (e) => e.distanceM <= 95 && !stationIds.has(e.from) && !stationIds.has(e.to)
+      ),
+    [relativeEdges, stationIds]
+  )
+
+  if (samples.length < 2) return null
+
+  const mdps = samples.map((s) => s.mdpMm)
+  const minVal = Math.min(...mdps)
+  const maxVal = Math.max(...mdps)
+  const meanVal = mdps.reduce((a, b) => a + b, 0) / mdps.length
+  const yMax = Math.max(limitMm * 1.3, maxVal * 1.2, 0.5)
+
+  const width = 940
+  const height = 215
+  const padL = 52
+  const padR = 28
+  const padT = 26
+  const padB = 38
+  const plotW = width - padL - padR
+  const plotH = height - padT - padB
+
+  const xOf = (i: number) => padL + (i / (samples.length - 1)) * plotW
+  const yOf = (v: number) => padT + plotH - (Math.max(0, Math.min(yMax, v)) / yMax) * plotH
+
+  const mdpPoints = samples.map((s, i) => `${xOf(i).toFixed(1)},${yOf(s.mdpMm).toFixed(1)}`).join(' ')
+  const mdxPoints = samples.map((s, i) => `${xOf(i).toFixed(1)},${yOf(s.mdxMm).toFixed(1)}`).join(' ')
+  const limitY = yOf(limitMm)
+  const labelStride = Math.max(1, Math.ceil(samples.length / 10))
+
+  return (
+    <div
+      className="rounded-xl border border-slate-200/85 bg-white p-3.5 shadow-2xs dark:border-white/10 dark:bg-slate-950/60"
+      data-testid="tsdi-relative-precision-chart"
+    >
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded bg-blue-600/10 px-2 py-0.5 text-[10.5px] font-bold text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
+            铁三院 TSDI_HRSADJ 标准图式
+          </span>
+          <span className="font-semibold text-ds-ink">相邻控制点相对点位精度 M_ΔP 沿线分布曲线图</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-ds-muted">
+          <span>样本对：{samples.length}</span>
+          <span>最小：{minVal.toFixed(2)} mm</span>
+          <span>平均：{meanVal.toFixed(2)} mm</span>
+          <span className={maxVal <= limitMm ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'font-bold text-rose-600'}>
+            最大：{maxVal.toFixed(2)} mm（限差 ≤{limitMm.toFixed(2)} mm）
           </span>
         </div>
       </div>
+
+      <svg viewBox={`0 0 ${width} ${height}`} className="h-[195px] w-full select-none">
+        {[0, 0.25, 0.5, 0.75, 1].map((f) => {
+          const val = yMax * f
+          const py = yOf(val)
+          return (
+            <g key={f}>
+              <line x1={padL} y1={py} x2={padL + plotW} y2={py} className="stroke-slate-200/80 dark:stroke-slate-800" />
+              <text x={padL - 6} y={py + 3} textAnchor="end" className="fill-slate-500 font-mono text-[9.5px]">
+                {val.toFixed(2)}
+              </text>
+            </g>
+          )
+        })}
+
+        <line
+          x1={padL}
+          y1={limitY}
+          x2={padL + plotW}
+          y2={limitY}
+          strokeWidth={1.5}
+          strokeDasharray="5 4"
+          className="stroke-rose-600"
+        />
+        <text x={padL + plotW - 4} y={limitY - 5} textAnchor="end" className="fill-rose-600 text-[9.5px] font-bold">
+          TB 10601 相邻相对中误差限差 {limitMm.toFixed(2)} mm
+        </text>
+
+        <polyline fill="none" points={mdxPoints} strokeWidth={1.3} className="stroke-emerald-600/85" />
+        <polyline fill="none" points={mdpPoints} strokeWidth={2.1} className="stroke-blue-600 dark:stroke-blue-400" />
+
+        {samples.map((s, i) => {
+          const px = xOf(i)
+          const py = yOf(s.mdpMm)
+          return (
+            <g key={`${s.from}-${s.to}`}>
+              <circle
+                cx={px}
+                cy={py}
+                r={2.8}
+                className={s.mdpMm > limitMm ? 'fill-rose-600' : 'fill-blue-600 dark:fill-blue-400'}
+              />
+              {i % labelStride === 0 || i === samples.length - 1 ? (
+                <text x={px} y={padT + plotH + 15} textAnchor="middle" className="fill-slate-500 font-mono text-[9px]">
+                  {s.from}-{s.to}
+                </text>
+              ) : null}
+            </g>
+          )
+        })}
+      </svg>
     </div>
   )
 }
@@ -1561,6 +1928,7 @@ export function StandardReportCenterCard({
     reportProfile: SurveyReportProfileView
     referenceComparisonText?: string
     clearReferenceComparison?: boolean
+    applyHomogeneousRemeasureUpdate?: boolean
     openPreviewFormat?: 'md' | 'docx' | 'pdf'
   }) => Promise<void>
   onPreviewArchiveFile: (relativePath: string) => void
@@ -1577,7 +1945,7 @@ export function StandardReportCenterCard({
   const [prismOffsetStr, setPrismOffsetStr] = useState(
     String(savedProfile?.prismHeightOffsetM !== undefined ? savedProfile.prismHeightOffsetM : -0.01)
   )
-  const [comparisonTolerancePreset, setComparisonTolerancePreset] = useState<'cpiii-tb10601' | 'metro-gb50308'>(
+  const [comparisonTolerancePreset, setComparisonTolerancePreset] = useState<SurveyComparisonTolerancePresetView>(
     savedProfile?.comparisonTolerancePreset ?? 'cpiii-tb10601'
   )
   const [referenceTextDraft, setReferenceTextDraft] = useState('')
@@ -1849,10 +2217,15 @@ export function StandardReportCenterCard({
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={comparisonTolerancePreset}
-                onChange={(e) => setComparisonTolerancePreset(e.target.value as 'cpiii-tb10601' | 'metro-gb50308')}
+                onChange={(e) => setComparisonTolerancePreset(e.target.value as SurveyComparisonTolerancePresetView)}
                 className="h-7.5 rounded-md border border-ds-border bg-ds-card px-2 text-[11px] text-ds-ink"
               >
-                <option value="cpiii-tb10601">高速铁路 CPIII 限差（TB 10601：点位4mm / 相邻2mm / 高程3mm）</option>
+                <option value="cpiii-tb10601">高铁 CPIII 复测限差（TB 10601：|ΔX|,|ΔY|≤3mm · 相邻≤2mm · |ΔH|≤3mm · 高差≤2mm）</option>
+                <option value="cpii-traverse-tb10601">高铁 CPII 三等导线复测限差（TB 10601：水平角3.6″ · 坐标≤15mm · 相对≤1/80000）</option>
+                <option value="cpii-tunnel2-tb10601">高铁长大隧道 CPII 二等导线复测（TB 10601：水平角2.6″ · 坐标≤15mm）</option>
+                <option value="cpii-gps-tb10601">高铁 CPII GPS 复测限差（TB 10601：坐标≤15mm · 相邻坐标差之差≤1/80000）</option>
+                <option value="cpi-tb10601">高铁 CPI 二等复测限差（TB 10601：坐标≤20mm · 相邻坐标差之差≤1/130000）</option>
+                <option value="cp0-tb10601">高铁 CP0 框架网复测限差（TB 10601：坐标较差≤20mm）</option>
                 <option value="metro-gb50308">城市轨道交通限差（GB/T 50308：点位6mm / 相邻3mm / 高程4mm）</option>
               </select>
               <input
@@ -1940,6 +2313,25 @@ export function StandardReportCenterCard({
               </div>
               <p className="text-[11px] leading-5 text-ds-muted">{cmp.conclusionZh}</p>
 
+              {pkg.homogeneousUpdateSummary && surveyStage === 're-measurement' && !cmp.passed ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/90 px-3 py-2 text-[11px] text-indigo-950 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-100">
+                  <span className="min-w-0 flex-1">{pkg.homogeneousUpdateSummary.summaryZh}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void onGenerateStandardReport({
+                        reportProfile: buildProfilePayload(),
+                        applyHomogeneousRemeasureUpdate: true
+                      })
+                    }
+                    className="shrink-0 rounded-md bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    一键执行同精度内插更新平差
+                  </button>
+                </div>
+              ) : null}
+
               {showComparisonRows ? (
                 <div className="max-h-56 overflow-auto rounded-md border border-ds-border-muted bg-ds-card">
                   <table className="min-w-full text-left text-[11px]">
@@ -2019,6 +2411,45 @@ export function StandardReportCenterCard({
               className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               预览标准 CPIII 网形图 (.png)
+            </button>
+          ) : null}
+          {pkg.archiveFiles.find((f) => f.fileName === '相邻点相对点位精度分布图.png') ? (
+            <button
+              type="button"
+              onClick={() =>
+                onPreviewArchiveFile(
+                  pkg.archiveFiles.find((f) => f.fileName === '相邻点相对点位精度分布图.png')!.relativePath
+                )
+              }
+              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+            >
+              预览相邻相对精度曲线 (.png)
+            </button>
+          ) : null}
+          {pkg.archiveFiles.find((f) => f.fileName === 'CPIII测量成果独立评估送审核查表.md') ? (
+            <button
+              type="button"
+              onClick={() =>
+                onPreviewArchiveFile(
+                  pkg.archiveFiles.find((f) => f.fileName === 'CPIII测量成果独立评估送审核查表.md')!.relativePath
+                )
+              }
+              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+            >
+              预览评估送审核查表 (.md)
+            </button>
+          ) : null}
+          {pkg.archiveFiles.find((f) => f.fileName === 'CPIII测点信息表.csv') ? (
+            <button
+              type="button"
+              onClick={() =>
+                onPreviewArchiveFile(
+                  pkg.archiveFiles.find((f) => f.fileName === 'CPIII测点信息表.csv')!.relativePath
+                )
+              }
+              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+            >
+              预览CPIII测点信息表 (.csv)
             </button>
           ) : null}
         </div>

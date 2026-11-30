@@ -2,14 +2,18 @@
  * National & rail/metro engineering surveying grade tolerance library.
  *
  * Covers:
+ * - TB 10601-2022 《高速铁路工程测量规范》 & 铁建设〔2009〕20号（CP0 / CPI / CPII / 长大隧道二等 / CPIII / CPIII精密水准）
  * - GB 50026-2020 《工程测量标准》
  * - GB/T 50308-2017 《城市轨道交通工程测量规范》
- * - TB 10601-2022 《高速铁路工程测量规范》
  * - GB/T 12897-2006 《国家一、二等水准测量规范》
  * - GB/T 12898-2009 《国家三、四等水准测量规范》
  */
 
 export type PlaneGradePresetId =
+  | 'hsr-cp0-gps'
+  | 'hsr-cpi-gps'
+  | 'hsr-cpii-traverse'
+  | 'hsr-cpii-tunnel-grade2'
   | 'cpiii-1sec'
   | 'cpiii-05sec'
   | 'metro-precision'
@@ -44,9 +48,88 @@ export type PlaneGradeStandard = Readonly<{
   maxAdjacentRelativeErrorMm: number
   /** Post-adjustment weakest edge relative precision denominator T (m_S / S <= 1/T). */
   minEdgeRelativePrecisionDenom: number
+  /** TB 10601 post-adjustment residual limits (free network vs constrained CPI/CPII tie vs CPIII internal). */
+  freeDirResidualLimitArcSec?: number
+  freeDistResidualLimitMm?: number
+  constrainedTieDirResidualLimitArcSec?: number
+  constrainedTieDistResidualLimitMm?: number
+  constrainedInternalDirResidualLimitArcSec?: number
+  constrainedInternalDistResidualLimitMm?: number
 }>
 
 export const PLANE_GRADE_STANDARDS: Readonly<Record<PlaneGradePresetId, PlaneGradeStandard>> = {
+  'hsr-cp0-gps': {
+    id: 'hsr-cp0-gps',
+    labelZh: '高铁 CP0 框架基准网（GPS 50km · TB 10601）',
+    standardCode: 'TB 10601-2022',
+    directionSigmaArcSec: 0.5,
+    distanceFixedMm: 3.0,
+    distancePpm: 0.5,
+    halfRoundZeroClosureArcSec: 4.0,
+    twoCSpreadArcSec: 6.0,
+    indexSpreadArcSec: 6.0,
+    interRoundDirectionSpreadArcSec: 4.0,
+    interRoundDistanceSpreadMm: 2.0,
+    angularClosureCoeffArcSec: 1.4,
+    traverseRelativeClosureDenom: 250_000,
+    maxPointErrorMm: 20.0,
+    maxAdjacentRelativeErrorMm: 20.0,
+    minEdgeRelativePrecisionDenom: 1_000_000
+  },
+  'hsr-cpi-gps': {
+    id: 'hsr-cpi-gps',
+    labelZh: '高铁 CPI 基础平面控制网（二等 GPS ≤4km · TB 10601）',
+    standardCode: 'TB 10601-2022',
+    directionSigmaArcSec: 1.0,
+    distanceFixedMm: 2.0,
+    distancePpm: 1.0,
+    halfRoundZeroClosureArcSec: 5.0,
+    twoCSpreadArcSec: 8.0,
+    indexSpreadArcSec: 8.0,
+    interRoundDirectionSpreadArcSec: 5.0,
+    interRoundDistanceSpreadMm: 2.0,
+    angularClosureCoeffArcSec: 2.0,
+    traverseRelativeClosureDenom: 130_000,
+    maxPointErrorMm: 15.0,
+    maxAdjacentRelativeErrorMm: 10.0,
+    minEdgeRelativePrecisionDenom: 180_000
+  },
+  'hsr-cpii-traverse': {
+    id: 'hsr-cpii-traverse',
+    labelZh: '高铁 CPII 线路平面控制网（三等导线/GPS 400~800m · TB 10601）',
+    standardCode: 'TB 10601-2022',
+    directionSigmaArcSec: 1.8,
+    distanceFixedMm: 1.0,
+    distancePpm: 1.0,
+    halfRoundZeroClosureArcSec: 6.0,
+    twoCSpreadArcSec: 9.0,
+    indexSpreadArcSec: 9.0,
+    interRoundDirectionSpreadArcSec: 6.0,
+    interRoundDistanceSpreadMm: 2.0,
+    angularClosureCoeffArcSec: 3.6,
+    traverseRelativeClosureDenom: 55_000,
+    maxPointErrorMm: 12.0,
+    maxAdjacentRelativeErrorMm: 8.0,
+    minEdgeRelativePrecisionDenom: 100_000
+  },
+  'hsr-cpii-tunnel-grade2': {
+    id: 'hsr-cpii-tunnel-grade2',
+    labelZh: '高铁长大隧道 CPII 二等导线控制网（附合长 >7km · TB 10601）',
+    standardCode: 'TB 10601-2022',
+    directionSigmaArcSec: 1.0,
+    distanceFixedMm: 1.0,
+    distancePpm: 1.0,
+    halfRoundZeroClosureArcSec: 4.0,
+    twoCSpreadArcSec: 6.0,
+    indexSpreadArcSec: 6.0,
+    interRoundDirectionSpreadArcSec: 4.0,
+    interRoundDistanceSpreadMm: 2.0,
+    angularClosureCoeffArcSec: 2.0,
+    traverseRelativeClosureDenom: 80_000,
+    maxPointErrorMm: 12.0,
+    maxAdjacentRelativeErrorMm: 8.0,
+    minEdgeRelativePrecisionDenom: 120_000
+  },
   'cpiii-1sec': {
     id: 'cpiii-1sec',
     labelZh: '轨道控制网 CPIII（1″级全站仪 · TB 10601 / GB 50308）',
@@ -63,7 +146,13 @@ export const PLANE_GRADE_STANDARDS: Readonly<Record<PlaneGradePresetId, PlaneGra
     traverseRelativeClosureDenom: 50_000,
     maxPointErrorMm: 10.0,
     maxAdjacentRelativeErrorMm: 1.0,
-    minEdgeRelativePrecisionDenom: 50_000
+    minEdgeRelativePrecisionDenom: 50_000,
+    freeDirResidualLimitArcSec: 3.0,
+    freeDistResidualLimitMm: 2.0,
+    constrainedTieDirResidualLimitArcSec: 4.0,
+    constrainedTieDistResidualLimitMm: 4.0,
+    constrainedInternalDirResidualLimitArcSec: 3.0,
+    constrainedInternalDistResidualLimitMm: 2.0
   },
   'cpiii-05sec': {
     id: 'cpiii-05sec',
@@ -76,12 +165,18 @@ export const PLANE_GRADE_STANDARDS: Readonly<Record<PlaneGradePresetId, PlaneGra
     twoCSpreadArcSec: 6.0,
     indexSpreadArcSec: 6.0,
     interRoundDirectionSpreadArcSec: 4.0,
-    interRoundDistanceSpreadMm: 2.0,
+    interRoundDistanceSpreadMm: 1.0,
     angularClosureCoeffArcSec: 2.0,
     traverseRelativeClosureDenom: 80_000,
     maxPointErrorMm: 8.0,
     maxAdjacentRelativeErrorMm: 1.0,
-    minEdgeRelativePrecisionDenom: 80_000
+    minEdgeRelativePrecisionDenom: 80_000,
+    freeDirResidualLimitArcSec: 3.0,
+    freeDistResidualLimitMm: 2.0,
+    constrainedTieDirResidualLimitArcSec: 4.0,
+    constrainedTieDistResidualLimitMm: 4.0,
+    constrainedInternalDirResidualLimitArcSec: 3.0,
+    constrainedInternalDistResidualLimitMm: 2.0
   },
   'metro-precision': {
     id: 'metro-precision',
@@ -178,6 +273,7 @@ export const PLANE_GRADE_STANDARDS: Readonly<Record<PlaneGradePresetId, PlaneGra
 export type HeightGradePresetId =
   | 'leveling-grade-1'
   | 'leveling-grade-2'
+  | 'hsr-cpiii-precision-leveling'
   | 'metro-precision-leveling'
   | 'monitoring-grade-2'
   | 'leveling-grade-3'
@@ -194,6 +290,14 @@ export type HeightGradeStandard = Readonly<{
   closurePerSqrtStationMm: number
   /** Forward-backward section discrepancy coefficient in ±d * sqrt(R_km) (mm). */
   roundTripPerSqrtKmMm: number
+  /** Left-right parallel rail route discrepancy coefficient in ±c_LR * sqrt(K_km) (mm), TB 10601 CPIII = 6.0. */
+  leftRightRoutePerSqrtKmMm?: number
+  /** Check against previously measured section discrepancy coefficient in ±c_chk * sqrt(R_i) (mm). */
+  checkMeasuredSectionPerSqrtKmMm?: number
+  /** Maximum attached leveling route length (km). */
+  maxAttachedRouteKm?: number
+  /** Minimum known benchmarks required per independent leveling section. */
+  minBenchmarkCount?: number
   /** Per-km accidental standard error limit M_Delta (mm/sqrt(km)). */
   maxAccidentalPerKmMm: number
   /** Per-km full standard error limit M_W / mu (mm/sqrt(km)). */
@@ -217,6 +321,7 @@ export const HEIGHT_GRADE_STANDARDS: Readonly<Record<HeightGradePresetId, Height
     closurePerSqrtKmMm: 2.0,
     closurePerSqrtStationMm: 0.5,
     roundTripPerSqrtKmMm: 2.0,
+    checkMeasuredSectionPerSqrtKmMm: 3.0,
     maxAccidentalPerKmMm: 0.45,
     maxFullPerKmMm: 1.0,
     maxPointElevationErrorMm: 2.0,
@@ -229,11 +334,14 @@ export const HEIGHT_GRADE_STANDARDS: Readonly<Record<HeightGradePresetId, Height
   },
   'leveling-grade-2': {
     id: 'leveling-grade-2',
-    labelZh: '国家二等精密水准 / CPIII 高程网（±4√L mm · GB/T 12897 / TB 10601）',
-    standardCode: 'GB/T 12897 / TB 10601',
+    labelZh: '高铁线路水准基点二等水准（±4√L mm · TB 10601 / GB/T 12897）',
+    standardCode: 'TB 10601-2022 / GB/T 12897',
     closurePerSqrtKmMm: 4.0,
-    closurePerSqrtStationMm: 1.0,
+    closurePerSqrtStationMm: 0.8,
     roundTripPerSqrtKmMm: 4.0,
+    checkMeasuredSectionPerSqrtKmMm: 6.0,
+    maxAttachedRouteKm: 400,
+    minBenchmarkCount: 2,
     maxAccidentalPerKmMm: 1.0,
     maxFullPerKmMm: 2.0,
     maxPointElevationErrorMm: 3.0,
@@ -244,6 +352,27 @@ export const HEIGHT_GRADE_STANDARDS: Readonly<Record<HeightGradePresetId, Height
     maxRepeatReadingDiffMm: 0.4,
     maxStationHeightDiffDiscrepancyMm: 0.6
   },
+  'hsr-cpiii-precision-leveling': {
+    id: 'hsr-cpiii-precision-leveling',
+    labelZh: '高铁 CPIII 精密水准控制网（矩形环 ±8√L · 左右路线 ±6√K · TB 10601）',
+    standardCode: 'TB 10601-2022',
+    closurePerSqrtKmMm: 8.0,
+    closurePerSqrtStationMm: 1.6,
+    roundTripPerSqrtKmMm: 8.0,
+    leftRightRoutePerSqrtKmMm: 6.0,
+    checkMeasuredSectionPerSqrtKmMm: 8.0,
+    maxAttachedRouteKm: 3.0,
+    minBenchmarkCount: 3,
+    maxAccidentalPerKmMm: 2.0,
+    maxFullPerKmMm: 4.0,
+    maxPointElevationErrorMm: 3.0,
+    maxSightLengthM: 60,
+    maxSightImbalanceM: 1.5,
+    maxCumulativeImbalanceM: 5.0,
+    minGroundClearanceM: 0.3,
+    maxRepeatReadingDiffMm: 0.5,
+    maxStationHeightDiffDiscrepancyMm: 0.7
+  },
   'metro-precision-leveling': {
     id: 'metro-precision-leveling',
     labelZh: '城市轨道交通精密水准网（±8√L mm · GB/T 50308）',
@@ -251,6 +380,7 @@ export const HEIGHT_GRADE_STANDARDS: Readonly<Record<HeightGradePresetId, Height
     closurePerSqrtKmMm: 8.0,
     closurePerSqrtStationMm: 2.0,
     roundTripPerSqrtKmMm: 8.0,
+    checkMeasuredSectionPerSqrtKmMm: 8.0,
     maxAccidentalPerKmMm: 2.0,
     maxFullPerKmMm: 4.0,
     maxPointElevationErrorMm: 5.0,

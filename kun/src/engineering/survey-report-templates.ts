@@ -25,11 +25,25 @@ import {
   type PlaneAdjustmentSolution
 } from './survey-geodetic-engine.js'
 import { HEIGHT_GRADE_STANDARDS, PLANE_GRADE_STANDARDS } from './survey-grade-standards.js'
-import { renderCpiiiNetworkPng, type RenderedNetworkDiagramSummary } from './survey-network-png.js'
+import { auditHsrCpiiiLayoutAndTieRules } from './survey-hsr-network-rules.js'
+import {
+  renderCpiiiNetworkPng,
+  renderRelativePrecisionChartPng,
+  type RenderedNetworkDiagramSummary,
+  type RenderedRelativePrecisionChart
+} from './survey-network-png.js'
 
 export type SurveyReportStage = 'initial-build' | 're-measurement'
 export type SurveyReportRole = 'survey-unit' | 'assessment-unit'
 export type SurveyAssessmentVerdict = '合格' | '条件通过' | '待复核' | '不合格'
+export type SurveyComparisonTolerancePreset =
+  | 'cpiii-tb10601'
+  | 'metro-gb50308'
+  | 'cp0-tb10601'
+  | 'cpi-tb10601'
+  | 'cpii-gps-tb10601'
+  | 'cpii-traverse-tb10601'
+  | 'cpii-tunnel2-tb10601'
 
 export type SurveyReportProfile = {
   surveyStage: SurveyReportStage
@@ -46,7 +60,7 @@ export type SurveyReportProfile = {
   heightInstrumentModel?: string
   prismHeightOffsetM?: number
   previousEpochLabel?: string
-  comparisonTolerancePreset?: 'cpiii-tb10601' | 'metro-gb50308'
+  comparisonTolerancePreset?: SurveyComparisonTolerancePreset
 }
 
 export type SurveyReferencePoint = {
@@ -238,21 +252,59 @@ export function evaluateCoordinateComparison(params: Readonly<{
   planeSolution?: PlaneAdjustmentSolution | null
   heightSolution?: HeightAdjustmentSolution | null
   mode: 're-measurement' | 'assessment-check'
-  tolerancePreset?: 'cpiii-tb10601' | 'metro-gb50308'
+  tolerancePreset?: SurveyComparisonTolerancePreset
   referenceLabel?: string
 }>): SurveyComparisonSummary | null {
   const { referencePoints, planeSolution, heightSolution, mode } = params
   if (referencePoints.length === 0) return null
 
-  const isMetro = params.tolerancePreset === 'metro-gb50308'
-  const planarPointLimitMm =
-    mode === 'assessment-check' ? 1.0 : isMetro ? 6.0 : 4.0
-  const planarAdjacentLimitMm =
-    mode === 'assessment-check' ? 0.8 : isMetro ? 3.0 : 2.0
-  const heightPointLimitMm =
-    mode === 'assessment-check' ? 1.0 : isMetro ? 4.0 : 3.0
-  const heightAdjacentLimitMm =
-    mode === 'assessment-check' ? 0.5 : isMetro ? 2.0 : 1.0
+  const preset = params.tolerancePreset ?? 'cpiii-tb10601'
+  let planarPointLimitMm = 3.0
+  let planarAdjacentLimitMm = 2.0
+  let heightPointLimitMm = 3.0
+  let heightAdjacentLimitMm = 2.0
+  let relativeDenomLimit: number | undefined
+
+  if (mode === 'assessment-check') {
+    planarPointLimitMm = 1.0
+    planarAdjacentLimitMm = 0.8
+    heightPointLimitMm = 1.0
+    heightAdjacentLimitMm = 0.5
+  } else if (preset === 'metro-gb50308') {
+    planarPointLimitMm = 6.0
+    planarAdjacentLimitMm = 3.0
+    heightPointLimitMm = 4.0
+    heightAdjacentLimitMm = 2.0
+  } else if (preset === 'cp0-tb10601') {
+    planarPointLimitMm = 20.0
+    planarAdjacentLimitMm = 20.0
+    heightPointLimitMm = 15.0
+    heightAdjacentLimitMm = 10.0
+  } else if (preset === 'cpi-tb10601') {
+    planarPointLimitMm = 20.0
+    planarAdjacentLimitMm = 15.0
+    relativeDenomLimit = 130_000
+    heightPointLimitMm = 10.0
+    heightAdjacentLimitMm = 6.0
+  } else if (
+    preset === 'cpii-gps-tb10601' ||
+    preset === 'cpii-traverse-tb10601' ||
+    preset === 'cpii-tunnel2-tb10601'
+  ) {
+    planarPointLimitMm = 15.0
+    planarAdjacentLimitMm = 10.0
+    relativeDenomLimit = 80_000
+    heightPointLimitMm = 8.0
+    heightAdjacentLimitMm = 4.0
+  } else {
+    // Exact TB 10601 High-Speed Rail CPIII re-measurement limits:
+    // Planar |ΔX| <= 3.0 mm, |ΔY| <= 3.0 mm; Adjacent |ΔX_ij| <= 2.0 mm, |ΔY_ij| <= 2.0 mm
+    // Height |ΔH| <= 3.0 mm; Adjacent |Δh_ij| <= 2.0 mm
+    planarPointLimitMm = 3.0
+    planarAdjacentLimitMm = 2.0
+    heightPointLimitMm = 3.0
+    heightAdjacentLimitMm = 2.0
+  }
 
   const refById = new Map(referencePoints.map((r) => [r.id, r]))
   const planeById = new Map(
@@ -305,8 +357,17 @@ export function evaluateCoordinateComparison(params: Readonly<{
   const adjacentRows: SurveyAdjacentComparisonRow[] = []
   const seenAdj = new Set<string>()
 
+  const maxAdjDistM =
+    preset === 'cp0-tb10601'
+      ? 80_000
+      : preset === 'cpi-tb10601'
+        ? 10_000
+        : preset.startsWith('cpii-')
+          ? 2_500
+          : 95
+
   for (const edge of planeSolution?.relativeEdges ?? []) {
-    if (edge.distanceM > 95) continue
+    if (edge.distanceM > maxAdjDistM) continue
     const a = rowById.get(edge.from)
     const b = rowById.get(edge.to)
     if (!a || !b) continue
@@ -325,7 +386,17 @@ export function evaluateCoordinateComparison(params: Readonly<{
       ddxMm !== undefined && ddyMm !== undefined ? Math.hypot(ddxMm, ddyMm) : undefined
     const ddhMm = hasHeight ? b.dhMm! - a.dhMm! : undefined
 
-    const planarPassed = ddsMm === undefined || ddsMm <= planarAdjacentLimitMm
+    const effPlanarAdjLimitMm =
+      relativeDenomLimit !== undefined
+        ? Math.max(1.5, (edge.distanceM * 1_000) / relativeDenomLimit)
+        : planarAdjacentLimitMm
+    const planarPassed =
+      ddxMm === undefined ||
+      ddyMm === undefined ||
+      ddsMm === undefined ||
+      (preset === 'cpiii-tb10601' && mode === 're-measurement'
+        ? Math.abs(ddxMm) <= effPlanarAdjLimitMm && Math.abs(ddyMm) <= effPlanarAdjLimitMm
+        : ddsMm <= effPlanarAdjLimitMm)
     const heightPassed = ddhMm === undefined || Math.abs(ddhMm) <= heightAdjacentLimitMm
 
     adjacentRows.push({
@@ -847,9 +918,14 @@ export type GeneratedStandardReportBundle = Readonly<{
   docxBytes: Buffer
   pdfBytes: Buffer | null
   networkPng: RenderedNetworkDiagramSummary
+  relativePrecisionPng: RenderedRelativePrecisionChart | null
   comparisonSummary: SurveyComparisonSummary | null
   comparisonPointCsvRows: string[][]
   comparisonAdjacentCsvRows: string[][]
+  cpiiiPointInfoCsvRows: string[][]
+  stationInfoCsvRows: string[][]
+  prismRepeatabilityCsvRows: string[][]
+  assessmentSubmissionMarkdown: string
 }>
 
 export async function generateStandardSurveyReportBundle(options: Readonly<{
@@ -859,6 +935,7 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
   legacyRun?: AdjustmentRunV1
   legacyResult?: AdjustmentResultV1
   networkPngRelPathFromReportDir: string
+  relativePrecisionPngRelPathFromReportDir?: string
 }>): Promise<GeneratedStandardReportBundle> {
   const { projectName, packageState, networkPngRelPathFromReportDir } = options
   const profile: SurveyReportProfile = {
@@ -918,6 +995,41 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
         )
 
   const networkPng = renderCpiiiNetworkPng({ points: diagPoints, edges: diagEdges })
+
+  const stationIdSetForRel = new Set(
+    (planeSol?.points ?? []).filter((p) => p.role === 'station').map((p) => p.id)
+  )
+  const relSamples = (planeSol?.relativeEdges ?? [])
+    .filter(
+      (e) =>
+        e.distanceM <= 95 &&
+        !stationIdSetForRel.has(e.from) &&
+        !stationIdSetForRel.has(e.to)
+    )
+    .map((e) => ({
+      label: `${e.from}-${e.to}`,
+      mdpMm: e.mdpMm,
+      mdxMm: e.mdxMm,
+      mdyMm: e.mdyMm
+    }))
+  const relativePrecisionPng =
+    relSamples.length >= 2
+      ? renderRelativePrecisionChartPng({
+          samples: relSamples,
+          limitMm: planeGrade.maxAdjacentRelativeErrorMm
+        })
+      : null
+
+  const heightValMap = new Map<string, number>()
+  for (const hp of heightSol?.points ?? []) heightValMap.set(hp.id, hp.height)
+  const hsrLayoutAudit = auditHsrCpiiiLayoutAndTieRules({
+    points: planeSol?.points ?? packageState.localTopologyPoints,
+    planeKnownPoints: packageState.planeKnownPoints,
+    planeObservations: packageState.planeObservations,
+    heightBenchmarks: packageState.heightBenchmarks,
+    heightObservations: packageState.heightObservations,
+    heightMap: heightValMap
+  })
 
   // Evaluate Re-measurement or Assessment Reference Comparison
   const refPts = packageState.referenceComparisonPoints ?? []
@@ -1369,6 +1481,18 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
             ]
           ]
     })
+    if (relativePrecisionPng) {
+      blocks.push({
+        kind: 'image',
+        caption: `${isAssessment ? '图 4.3-1' : '图 5-1'} ${sectionName}相邻控制点相对点位精度 MΔP 沿线分布曲线图（蓝线为相邻相对点位中误差，绿线为分量中误差，红色虚线为 ${planeGrade.maxAdjacentRelativeErrorMm.toFixed(2)} mm 规范限差）`,
+        pngBytes: relativePrecisionPng.pngBytes,
+        widthPx: relativePrecisionPng.width,
+        heightPx: relativePrecisionPng.height,
+        mdRelPath:
+          options.relativePrecisionPngRelPathFromReportDir ??
+          '../04_严密平差报告/相邻点相对点位精度分布图.png'
+      })
+    }
   }
 
   if (heightSol) {
@@ -1659,6 +1783,125 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
     pdfBytes = null
   }
 
+  // ==================== Standard HSR Delivery & Assessment Submission Forms ====================
+  const cpiiiPointInfoCsvRows: string[][] = [
+    [
+      '序号',
+      '测点编号',
+      '编码规范',
+      '推算/对应里程',
+      '线路侧别',
+      '埋设结构部位',
+      'X_北坐标(m)',
+      'Y_东坐标(m)',
+      '高程H(m)',
+      '棱镜常数(mm)',
+      '独立观测测站数',
+      '最大照准距离(m)',
+      '配对点号',
+      '同对里程差(m)'
+    ],
+    ...hsrLayoutAudit.pointInfoRows.map((r) => [
+      String(r.index),
+      r.pointId,
+      r.codeStandard === 'tb10601-7digit' ? 'TB10601国标7位码' : '工程区间点名',
+      r.mileageLabel,
+      r.railSideLabel,
+      r.structureType,
+      r.x !== undefined ? r.x.toFixed(4) : '—',
+      r.y !== undefined ? r.y.toFixed(4) : '—',
+      r.height !== undefined ? r.height.toFixed(4) : '—',
+      r.prismConstantMm.toFixed(1),
+      String(r.stationCount),
+      r.maxSightDistanceM.toFixed(2),
+      r.pairPartnerId ?? '—',
+      r.pairMileageDiffM !== undefined ? r.pairMileageDiffM.toFixed(2) : '—'
+    ])
+  ]
+
+  const stationInfoCsvRows: string[][] = [
+    [
+      '序号',
+      '自由测站号',
+      '原始手簿文件',
+      '仪器型号',
+      '观测测回数',
+      '照准方向数',
+      '温度(℃)',
+      '气压(hPa)',
+      '归零方向点',
+      '最大2C互差(″)',
+      '最大方向互差(″)',
+      '最大距离互差(mm)',
+      '外业检核结论'
+    ],
+    ...packageState.stationChecks.map((st, idx) => [
+      String(idx + 1),
+      st.stationId,
+      st.fileName,
+      st.instrumentModel ?? planeInstrument,
+      String(st.observedRounds),
+      String(st.observedDirections),
+      st.temperatureC !== null ? st.temperatureC.toFixed(1) : '现场手簿默认',
+      st.pressureHpa !== null ? st.pressureHpa.toFixed(1) : '现场手簿默认',
+      st.zeroTargetId,
+      st.maxTwoCSpreadArcSec.toFixed(2),
+      st.maxDirectionSpreadArcSec.toFixed(2),
+      st.maxDistanceSpreadMm.toFixed(2),
+      st.passed ? '合格' : '超限待复核'
+    ])
+  ]
+
+  const prismRepeatabilityCsvRows: string[][] = [
+    ['检验项目', '规范限差要求（TB 10601）', '抽检组件套数', '实测最大偏差', '棱镜-水准高差常数(mm)', '核验状态', '现场测试人签字'],
+    ['CPIII 棱镜组件重复性安装精度（X/Y）', '≤ 0.4 mm', '≥ 3 套（10次插拔）', '待填实测值（≤0.4mm）', (prismOffsetM * 1_000).toFixed(1), '待实测签认', '____________'],
+    ['CPIII 水准标志重复性安装精度（H）', '≤ 0.2 mm', '≥ 3 套（10次插拔）', '待填实测值（≤0.2mm）', (prismOffsetM * 1_000).toFixed(1), '待实测签认', '____________'],
+    ['不同套筒棱镜组件互换性精度（X/Y/H）', 'X/Y ≤ 0.5 mm · H ≤ 0.3 mm', '全批次抽检', '待填实测值', (prismOffsetM * 1_000).toFixed(1), '待实测签认', '____________']
+  ]
+
+  const thirdSideSummary = packageState.thirdSideCheck
+  const overlapSummary = packageState.sectionOverlapSummary
+  const submissionLines = [
+    `# ${projectTitle} · ${sectionName} CPIII 测量成果评估送审核查表`,
+    '',
+    `> **系统生成待审查送审单 · 签字盖章栏留空供人工审签**`,
+    '',
+    `- **项目名称**：${projectTitle}`,
+    `- **送审区段**：${sectionName}${mileageRange ? `（${mileageRange}）` : ''}`,
+    `- **施测单位**：${surveyUnitName} ｜ **评估单位**：${assessmentUnitName} ｜ **建设单位**：${clientUnitName}`,
+    `- **测量阶段**：${isRemeasure ? '定期复测' : '初测建网'} ｜ **综合评定预审结论**：**${verdict}**`,
+    '',
+    '## 一、TB 10601 七大关键技术指标量化对标表',
+    '',
+    '| 序号 | 评估审查分项 | TB 10601 规范限差标准 | 本测段实测统计指标 | 单项核查结果 |',
+    '| --- | --- | --- | --- | --- |',
+    `| 1 | 标志布设与多站交会网形 | 纵向 50~70m，同对里程差 ≤3.0m，内部点 ≥3站交会，视线 ≤180m | 共 ${hsrLayoutAudit.pairCount} 对点，最大同对差 ${hsrLayoutAudit.maxPairMileageDiffM.toFixed(2)}m，最远视线 ${hsrLayoutAudit.maxCpiiiSightDistanceM.toFixed(1)}m，最少 ${hsrLayoutAudit.minInteriorStationRedundancy} 站 | ${hsrLayoutAudit.overallPassed ? '合格' : '待复核'} |`,
+    `| 2 | 外业多测回方向与距离检核 | 半测回归零 ≤${planeGrade.halfRoundZeroClosureArcSec}″，2C ≤${planeGrade.twoCSpreadArcSec}″，方向互差 ≤${planeGrade.interRoundDirectionSpreadArcSec}″，距离互差 ≤${planeGrade.interRoundDistanceSpreadMm}mm | ${packageState.stationChecks.length} 站：归零 ${fieldDirMaxZero.toFixed(1)}″，2C ${fieldDirMax2C.toFixed(1)}″，方向 ${fieldDirMaxSpread.toFixed(1)}″，距离 ${fieldDistMaxSpread.toFixed(2)}mm | ${failedFieldStations.length === 0 ? '合格' : `${failedFieldStations.length}站待复核`} |`,
+    `| 3 | 平差前 CPIII 第三边余弦较差 | 相邻/同断面共视点对跨站隐含第三边极差 ≤ 2.0 mm | ${thirdSideSummary ? `共检核 ${thirdSideSummary.evaluatedPairCount} 对，最大极差 ${thirdSideSummary.maxSpreadMm.toFixed(2)} mm` : '未单独触发或无共视边'} | ${!thirdSideSummary || thirdSideSummary.passed ? '合格' : `超限 ${thirdSideSummary.exceededPairCount} 对`} |`,
+    `| 4 | 自由网严密平差内符合精度 | 方向残差 ≤ 3.0″，距离残差 ≤ 2.0 mm | 最大方向残差 ${maxFreeDirRes.toFixed(2)}″，最大距离残差 ${maxFreeDistRes.toFixed(2)} mm，σ₀=${freePlaneSol?.sigma0.toFixed(3) ?? '—'} | ${maxFreeDirRes <= 3.0 && maxFreeDistRes <= 2.0 ? '合格' : '超限'} |`,
+    `| 5 | 约束网平差残差与相对点位精度 | 联测CPI/CPII ≤4″/4mm，内部 ≤3″/2mm，相邻相对中误差 ≤${planeGrade.maxAdjacentRelativeErrorMm.toFixed(1)}mm | ${constrainedPlaneSol ? `最大残差 ${maxFixedDirRes.toFixed(2)}″/${maxFixedDistRes.toFixed(2)}mm，最弱相邻 MΔP=${constrainedPlaneSol.weakestAdjacentPair?.mdpMm.toFixed(2) ?? '0.00'}mm` : '尚未配置外部固定CPI/CPII起算点'} | ${constrainedPlaneSol ? (constrainedPlaneSol.weakestAdjacentPair?.passed !== false ? '合格' : '超限') : '待补充起算点'} |`,
+    `| 6 | 高程精密水准网平差精度 | 附合/环闭合差 ±${heightGrade.closurePerSqrtKmMm}√L mm，每km全中误差 ≤${heightGrade.maxFullPerKmMm} mm | ${heightSol ? `路线总长 ${heightSol.totalRouteLengthKm.toFixed(2)}km，验后 μ=${heightSol.unitWeightMuMm.toFixed(3)} ${heightSol.unitWeightLabel}` : '本工程包未含独立水准路线'} | ${!heightSol || heightSol.unitWeightMuMm <= heightGrade.maxFullPerKmMm ? '合格' : '超限'} |`,
+    `| 7 | 相邻区段搭接 / 复测较差评定 | 区段重叠 ≥6对点（|ΔX|,|ΔY|≤3mm, |ΔH|≤2mm）；复测 |ΔX|,|ΔY|≤3mm, 相邻≤2mm | ${overlapSummary ? `区段重叠 ${overlapSummary.overlapPointCount} 点（最大 |ΔX|=${overlapSummary.maxAbsDxMm.toFixed(2)}mm, |ΔY|=${overlapSummary.maxAbsDyMm.toFixed(2)}mm）` : comparisonSummary ? `复测比对 ${comparisonSummary.pointRows.length} 点（最大 |ΔX|=${comparisonSummary.maxAbsDxMm.toFixed(2)}mm, 相邻=${comparisonSummary.maxAdjacentPlanarMm.toFixed(2)}mm）` : '单测段初测（无搭接/复测输入）'} | ${(overlapSummary ? overlapSummary.overallPassed : comparisonSummary ? comparisonSummary.passed : true) ? '合格' : '超限待处理'} |`,
+    '',
+    '## 二、送审成套成果资料核对清单',
+    '',
+    '- [x] `01_原始观测数据`：全站仪/电子水准原始观测手簿及 SHA-256 电子指纹清单',
+    '- [x] `02_已知点与网形配置`：已知起算控制点表、标准 CPIII 边角交会网形图（PNG/DXF）、科傻（`.in2/.in1`）互检输入文件',
+    '- [x] `03_外业测站检核`：多测回限差总表、CPIII 第三边余弦较差检核表、布网与联测合规审查表、闭合差检核表',
+    '- [x] `04_严密平差报告`：正式技术总结报告 / 独立评估报告（`.docx` / `.pdf` / `.md`）、相邻点相对精度分布图、平差残差明细表',
+    '- [x] `05_控制点成果表`：CPIII 平面与高程成果表（`.cor` / `.our` / `.csv` / `.xlsx`）、CPIII 测点信息表、自由测站信息表、标志重复性检查表',
+    '',
+    '## 三、送审与接收签认栏（人工签署）',
+    '',
+    '| 单位角色 | 经办/技术负责人（手签） | 职务/注册资格 | 日期 | 单位公章/签收意见 |',
+    '| --- | --- | --- | --- | --- |',
+    '| 施测报审单位 | ________________ | ________________ | ____-__-__ | __________________ |',
+    '| 监理审查单位 | ________________ | ________________ | ____-__-__ | __________________ |',
+    '| 独立评估单位 | ________________ | ________________ | ____-__-__ | __________________ |',
+    ''
+  ]
+  const assessmentSubmissionMarkdown = submissionLines.join('\n')
+
   return {
     reportFileStem,
     reportTitle,
@@ -1669,8 +1912,13 @@ export async function generateStandardSurveyReportBundle(options: Readonly<{
     docxBytes,
     pdfBytes,
     networkPng,
+    relativePrecisionPng,
     comparisonSummary,
     comparisonPointCsvRows,
-    comparisonAdjacentCsvRows
+    comparisonAdjacentCsvRows,
+    cpiiiPointInfoCsvRows,
+    stationInfoCsvRows,
+    prismRepeatabilityCsvRows,
+    assessmentSubmissionMarkdown
   }
 }

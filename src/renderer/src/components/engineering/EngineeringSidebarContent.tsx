@@ -99,6 +99,8 @@ function collapseRedundantEmptyEngineeringThreads(
 function templateDisplayName(template: EngineeringProjectTemplatePreset, isZh: boolean): { title: string; badge: string } {
   if (!isZh) {
     const english: Record<EngineeringProjectTemplatePreset['id'], { title: string; badge: string }> = {
+      'hsr-cpiii': { title: 'HSR CPI/CPII/CPIII Precision Control', badge: 'TB 10601 · CPIII' },
+      'hsr-settlement-saa': { title: 'HSR Settlement & Tunnel SAA', badge: 'R≥0.92 · SAA' },
       'di-bao': { title: 'Metro Protection Monitoring', badge: 'mm · ±10/20' },
       operational: { title: 'Operational Long-Term Monitoring', badge: 'mm · ±5/10' },
       leveling: { title: 'Leveling / Elevation Network', badge: 'm · H' },
@@ -107,6 +109,8 @@ function templateDisplayName(template: EngineeringProjectTemplatePreset, isZh: b
     return english[template.id]
   }
   const chinese: Record<EngineeringProjectTemplatePreset['id'], { title: string; badge: string }> = {
+    'hsr-cpiii': { title: '高铁 CPI/CPII/CPIII 精测评估', badge: 'TB 10601 · 三网合一' },
+    'hsr-settlement-saa': { title: '高铁沉降铺轨评估与隧道 SAA', badge: 'R≥0.92 · SAA/DSMS' },
     'di-bao': { title: '地保第三方监测', badge: 'mm · 预警10/报警20' },
     operational: { title: '运营期长期变形监测', badge: 'mm · 预警5/报警10' },
     leveling: { title: '水准/高程控制网', badge: 'm · 高程网' },

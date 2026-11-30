@@ -77,10 +77,27 @@ import {
 } from './survey-universal-import.js'
 import {
   DEFAULT_SURVEY_REPORT_PROFILE,
+  evaluateCoordinateComparison,
   parseReferenceCoordinatesText,
   type SurveyReferencePoint,
   type SurveyReportProfile
 } from './survey-report-templates.js'
+import { auditHsrCpiiiLayoutAndTieRules } from './survey-hsr-network-rules.js'
+import {
+  applyMeteorologicalCorrectionsToPlaneObservations,
+  checkCpiiiLevelingLoopDiscrepancies,
+  checkCpiiiThirdSideCosineDiscrepancy,
+  checkReciprocalDistances,
+  solveBridgeTrigElevationTransfer,
+  type BridgeTrigRoundInput,
+  type StationMeteorologyInput
+} from './survey-hsr-precheck-and-trig.js'
+import {
+  buildRemeasurementHomogeneousUpdatePlan,
+  evaluateIndependentProjectionDeformation,
+  evaluateSectionOverlapAndBuildTieConstraints,
+  solveDualProjectionZoneCoordinates
+} from './survey-section-overlap-and-zone.js'
 import { choleskyDecompose, iterativeWeightedLeastSquares, numericalJacobian, surveyMatrix, weightedLeastSquares, whitenCorrelatedEquations, wrapRadians, type Matrix } from './survey-adjustment-core.js'
 import { applyHeightPlane, applyHelmert7, applySimilarity2d, fitHeightPlane, fitHelmert7, fitSimilarity2d, gaussKrugerForward, gaussKrugerInverse, resolveEllipsoid, type HeightPlaneParameters, type Helmert7Parameters, type Similarity2dParameters } from './survey-coordinate-transform.js'
 import { compareAdjustedEpochs, DEFORMATION_ALGORITHM_VERSION } from './survey-deformation.js'
@@ -4539,6 +4556,16 @@ export class SurveyService {
       mergedRefPoints = [...refMap.values()]
     }
 
+    let mergedOverlapPoints: SurveyReferencePoint[] = existingPkg?.previousSectionOverlapPoints ?? []
+    if (req.clearSectionOverlap) {
+      mergedOverlapPoints = []
+    } else if (req.previousSectionOverlapText?.trim()) {
+      mergedOverlapPoints = parseReferenceCoordinatesText(req.previousSectionOverlapText)
+    }
+
+    const stationMeteorology: StationMeteorologyInput[] =
+      req.stationMeteorology ?? existingPkg?.stationMeteorologyInputs ?? []
+
     return await this.materializeDualControlPackage({
       projectId: req.projectId,
       expectedRevision: req.expectedRevision,
@@ -4578,6 +4605,13 @@ export class SurveyService {
       manualHeightObservations: req.manualHeightObservations,
       reportProfile: mergedReportProfile,
       referenceComparisonPoints: mergedRefPoints,
+      stationMeteorology,
+      bridgeTrigTransfers: req.bridgeTrigTransfers,
+      previousSectionOverlapPoints: mergedOverlapPoints,
+      overlapTiePairCount: req.overlapTiePairCount,
+      applySectionOverlapTie: req.applySectionOverlapTie,
+      dualProjectionZone: req.dualProjectionZone,
+      applyHomogeneousRemeasureUpdate: req.applyHomogeneousRemeasureUpdate,
       autoAdjust: req.autoAdjust,
       supersededIds: projectNetworks.map((n) => n.id),
       existingCreatedAt: existingPkg?.createdAt,
@@ -4648,6 +4682,26 @@ export class SurveyService {
     manualHeightObservations?: HeightObservationInput[]
     reportProfile?: SurveyReportProfile
     referenceComparisonPoints?: SurveyReferencePoint[]
+    stationMeteorology?: StationMeteorologyInput[]
+    bridgeTrigTransfers?: ReadonlyArray<{
+      fromId: string
+      toId: string
+      rounds: ReadonlyArray<BridgeTrigRoundInput>
+      reverseDeltaHeightM?: number
+      refractionK?: number
+    }>
+    previousSectionOverlapPoints?: SurveyReferencePoint[]
+    overlapTiePairCount?: number
+    applySectionOverlapTie?: boolean
+    dualProjectionZone?: {
+      enabled: boolean
+      zone1Label: string
+      zone2Label: string
+      zone2KnownPointsText?: string
+      zone2KnownPoints?: SurveyKnownPointInputV1[]
+      zone2ProjectionSurfaceHeightM?: number
+    }
+    applyHomogeneousRemeasureUpdate?: boolean
     autoAdjust: boolean
     supersededIds: string[]
     existingCreatedAt?: string
@@ -4681,14 +4735,36 @@ export class SurveyService {
         ? params.manualHeightObservations
         : bundle.heightObservations
 
-    const planeObservations: PlaneObservationInput[] = rawPlaneObs.map((o) => ({
+    const basePlaneObservations: PlaneObservationInput[] = rawPlaneObs.map((o) => ({
       ...o,
       disabled: Boolean(o.disabled || disabledSet.has(o.id))
     }))
-    const heightObservations: HeightObservationInput[] = rawHeightObs.map((o) => ({
-      ...o,
-      disabled: Boolean(o.disabled || disabledSet.has(o.id))
-    }))
+
+    // Apply audited station meteorological (T, P) & prism constant corrections if configured
+    const meteoApplied =
+      params.stationMeteorology && params.stationMeteorology.length > 0
+        ? applyMeteorologicalCorrectionsToPlaneObservations({
+            observations: basePlaneObservations,
+            stationMeteo: params.stationMeteorology
+          })
+        : null
+    const planeObservations: PlaneObservationInput[] =
+      meteoApplied?.correctedObservations ?? basePlaneObservations
+
+    // Evaluate bridge pier mid-station trigonometric elevation transfers & merge into height observations
+    const bridgeTrigResults = (params.bridgeTrigTransfers ?? []).map((bt) =>
+      solveBridgeTrigElevationTransfer(bt)
+    )
+    const heightObservations: HeightObservationInput[] = [
+      ...rawHeightObs.map((o) => ({
+        ...o,
+        disabled: Boolean(o.disabled || disabledSet.has(o.id))
+      })),
+      ...bridgeTrigResults.map((bt) => ({
+        ...bt.heightObservation,
+        disabled: disabledSet.has(bt.heightObservation.id)
+      }))
+    ]
 
     const hasPlaneNetwork = planeObservations.length > 0
     const hasHeightNetwork = heightObservations.length > 0
@@ -4697,6 +4773,20 @@ export class SurveyService {
         '未在所选文件中解析到有效的平面方向/角度/边长或水准/三角高差观测值（支持 .in2/.in1/.suc/.gsi/.dat/.m5/.sdr/.rw5/.xlsx/.csv）'
       )
     }
+
+    // Pre-adjustment geometric checks (FSDI-GDPAS / TSDI_HRSADJ: Third-side cosine check & Reciprocal distance check)
+    const thirdSideCheck = hasPlaneNetwork
+      ? checkCpiiiThirdSideCosineDiscrepancy({ observations: planeObservations })
+      : null
+    const reciprocalDistanceCheck = hasPlaneNetwork
+      ? checkReciprocalDistances({
+          observations: planeObservations,
+          gradePreset: params.planeGradePreset
+        })
+      : null
+    const cpiiiLevelingSpecialCheck = hasHeightNetwork
+      ? checkCpiiiLevelingLoopDiscrepancies({ observations: heightObservations })
+      : null
 
     // Merge plane known points (explicit user edits override file-embedded values)
     const planeKnownById = new Map<string, PlaneKnownPoint>()
@@ -4761,7 +4851,7 @@ export class SurveyService {
             ? 'minimum-constraint'
             : 'free')
 
-    const planeSolution = hasPlaneNetwork
+    let planeSolution = hasPlaneNetwork
       ? solveRigorousPlaneNetwork({
           knownPoints: activePlaneKnownPoints,
           observations: planeObservations,
@@ -4781,7 +4871,7 @@ export class SurveyService {
     const effectiveHeightDatumMode: 'fixed' | 'minimum-constraint' | 'free' =
       params.requestedHeightDatumMode ?? (activeHeightBenchmarks.length >= 1 ? 'fixed' : 'minimum-constraint')
 
-    const heightSolution = hasHeightNetwork
+    let heightSolution = hasHeightNetwork
       ? solveRigorousHeightNetwork({
           benchmarks: activeHeightBenchmarks,
           observations: heightObservations,
@@ -4791,6 +4881,139 @@ export class SurveyService {
           enableRobustIgg3: effectiveRobust
         })
       : null
+
+    // 2.5 Adjacent Section Overlap Tie Check & Optional Stitched Constrained Re-Adjustment (TB 10601: >=6 pairs check, 1~3 pairs constraint)
+    const sectionOverlapSummary =
+      params.previousSectionOverlapPoints && params.previousSectionOverlapPoints.length > 0
+        ? evaluateSectionOverlapAndBuildTieConstraints({
+            previousSectionPoints: params.previousSectionOverlapPoints,
+            planeSolution,
+            heightSolution,
+            tiePairCount: params.overlapTiePairCount ?? 2
+          })
+        : null
+
+    if (params.applySectionOverlapTie && sectionOverlapSummary) {
+      if (hasPlaneNetwork && sectionOverlapSummary.recommendedPlanarTiePoints.length > 0) {
+        const tieMergedMap = new Map(activePlaneKnownPoints.map((k) => [k.id, k]))
+        for (const tp of sectionOverlapSummary.recommendedPlanarTiePoints) {
+          tieMergedMap.set(tp.id, tp)
+          planeKnownById.set(tp.id, tp)
+        }
+        planeSolution = solveRigorousPlaneNetwork({
+          knownPoints: [...tieMergedMap.values()],
+          observations: planeObservations,
+          seedCoordinates: bundle.seedCoordinates,
+          datumMode: 'fixed',
+          gradePreset: params.planeGradePreset,
+          enableHvce: effectiveHvce,
+          enableRobustIgg3: effectiveRobust,
+          projectionReduction: params.projectionReduction
+        })
+      }
+      if (hasHeightNetwork && sectionOverlapSummary.recommendedHeightTieBenchmarks.length > 0) {
+        const tieBmMap = new Map(activeHeightBenchmarks.map((b) => [b.id, b]))
+        for (const tb of sectionOverlapSummary.recommendedHeightTieBenchmarks) {
+          tieBmMap.set(tb.id, tb)
+          bmById.set(tb.id, tb)
+        }
+        heightSolution = solveRigorousHeightNetwork({
+          benchmarks: [...tieBmMap.values()],
+          observations: heightObservations,
+          datumMode: 'fixed',
+          weightingMode: params.requestedHeightWeightingMode,
+          gradePreset: params.heightGradePreset,
+          enableRobustIgg3: effectiveRobust
+        })
+      }
+    }
+
+    // 2.6 Re-measurement Homogeneous Interpolation Update (同精度内插更新)
+    let homogeneousUpdateSummary: SurveyControlPackageState['homogeneousUpdateSummary'] = null
+    if (
+      (params.referenceComparisonPoints ?? []).length > 0 &&
+      (params.reportProfile?.surveyStage ?? 'initial-build') === 're-measurement'
+    ) {
+      const prelimCmp = evaluateCoordinateComparison({
+        referencePoints: params.referenceComparisonPoints!,
+        planeSolution,
+        heightSolution,
+        mode: 're-measurement',
+        tolerancePreset: params.reportProfile?.comparisonTolerancePreset ?? 'cpiii-tb10601'
+      })
+      if (prelimCmp && !prelimCmp.passed) {
+        const plan = buildRemeasurementHomogeneousUpdatePlan({
+          comparisonSummary: prelimCmp,
+          referencePoints: params.referenceComparisonPoints!,
+          planeObservations,
+          heightObservations,
+          planeGradePreset: params.planeGradePreset,
+          heightGradePreset: params.heightGradePreset
+        })
+        if (plan) {
+          const { updatedPlaneSolution, updatedHeightSolution, ...restPlan } = plan
+          homogeneousUpdateSummary = restPlan
+          if (params.applyHomogeneousRemeasureUpdate) {
+            if (updatedPlaneSolution) planeSolution = updatedPlaneSolution
+            if (updatedHeightSolution) heightSolution = updatedHeightSolution
+          }
+        }
+      }
+    }
+
+    // 2.7 Independent Projection Surface Deformation Check & Zone-Change Dual-Projection Solver
+    const projectionDeformationCheck =
+      planeSolution && planeSolution.points.length > 0 && params.projectionReduction?.enabled
+        ? evaluateIndependentProjectionDeformation({
+            meanEastingYM:
+              planeSolution.points.reduce((s, p) => s + p.y, 0) / planeSolution.points.length,
+            falseEastingM: params.projectionReduction.falseEastingM ?? 500_000,
+            meanGroundHeightM: params.projectionReduction.defaultGroundHeightM ?? 0,
+            projectionSurfaceHeightM: params.projectionReduction.projectionSurfaceHeightM ?? 0
+          })
+        : null
+
+    let dualProjectionZoneSummary: SurveyControlPackageState['dualProjectionZoneSummary'] = null
+    if (params.dualProjectionZone?.enabled && hasPlaneNetwork) {
+      const z2KnownsFromText = params.dualProjectionZone.zone2KnownPointsText?.trim()
+        ? parseUniversalKnownPointsText(params.dualProjectionZone.zone2KnownPointsText).planeKnownPoints
+        : []
+      const z2KnownsExplicit = (params.dualProjectionZone.zone2KnownPoints ?? [])
+        .filter((k): k is SurveyKnownPointInputV1 & { x: number; y: number } =>
+          typeof k.x === 'number' && typeof k.y === 'number'
+        )
+        .map((k) => ({ id: k.id, x: k.x, y: k.y }))
+      const z2Knowns = z2KnownsExplicit.length > 0 ? z2KnownsExplicit : z2KnownsFromText
+      if (z2Knowns.length >= 2) {
+        const dzFull = solveDualProjectionZoneCoordinates({
+          zone1: {
+            zoneLabel: params.dualProjectionZone.zone1Label,
+            knownPoints: activePlaneKnownPoints,
+            projectionReduction: params.projectionReduction
+          },
+          zone2: {
+            zoneLabel: params.dualProjectionZone.zone2Label,
+            knownPoints: z2Knowns,
+            projectionReduction: params.projectionReduction
+              ? {
+                  ...params.projectionReduction,
+                  ...(params.dualProjectionZone.zone2ProjectionSurfaceHeightM !== undefined
+                    ? {
+                        projectionSurfaceHeightM:
+                          params.dualProjectionZone.zone2ProjectionSurfaceHeightM
+                      }
+                    : {})
+                }
+              : undefined
+          },
+          observations: planeObservations,
+          gradePreset: params.planeGradePreset,
+          enableHvce: effectiveHvce
+        })
+        const { zone1Solution: _z1, zone2Solution: _z2, ...restDz } = dzFull
+        dualProjectionZoneSummary = restDz
+      }
+    }
 
     // 3. Deterministic Chief-Engineer AI Diagnostics
     const smartDiagnostics = buildSurveySmartDiagnostics({
@@ -5080,6 +5303,17 @@ export class SurveyService {
 
     const now = this.nowIso()
     const supersededSet = new Set(params.supersededIds.filter((id) => id !== checked.id))
+    const hMap = new Map<string, number>()
+    for (const hp of heightSolution?.points ?? []) hMap.set(hp.id, hp.height)
+    const hsrLayoutAudit = auditHsrCpiiiLayoutAndTieRules({
+      points: planeSolution?.points ?? localTopologyPoints,
+      planeKnownPoints: [...planeKnownById.values()],
+      planeObservations,
+      heightBenchmarks: [...bmById.values()],
+      heightObservations,
+      heightMap: hMap
+    })
+
     const draftPkg: SurveyControlPackageState = {
       schemaVersion: 1,
       engineVersion: CURRENT_CONTROL_PACKAGE_ENGINE_VERSION,
@@ -5110,8 +5344,8 @@ export class SurveyService {
       enableHvce: effectiveHvce,
       enableRobustIgg3: effectiveRobust,
       ...(params.projectionReduction ? { projectionReduction: params.projectionReduction } : {}),
-      planeKnownPoints: allPlaneKnownPoints,
-      heightBenchmarks: allHeightBenchmarks,
+      planeKnownPoints: [...planeKnownById.values()],
+      heightBenchmarks: [...bmById.values()],
       planeObservations,
       heightObservations,
       disabledObservationIds: params.disabledObservationIds,
@@ -5122,6 +5356,18 @@ export class SurveyService {
       smartDiagnostics,
       reportProfile: params.reportProfile ?? DEFAULT_SURVEY_REPORT_PROFILE,
       referenceComparisonPoints: params.referenceComparisonPoints ?? [],
+      hsrLayoutAudit,
+      thirdSideCheck,
+      reciprocalDistanceCheck,
+      cpiiiLevelingSpecialCheck,
+      stationMeteorologyInputs: params.stationMeteorology ?? [],
+      stationMeteorologyAudit: meteoApplied?.auditRows ?? [],
+      bridgeTrigResults,
+      previousSectionOverlapPoints: params.previousSectionOverlapPoints ?? [],
+      sectionOverlapSummary,
+      projectionDeformationCheck,
+      dualProjectionZoneSummary,
+      homogeneousUpdateSummary,
       archiveFiles: [],
       createdAt: params.existingCreatedAt ?? now,
       updatedAt: now

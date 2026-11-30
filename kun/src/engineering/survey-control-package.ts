@@ -42,6 +42,21 @@ import {
   type HeightGradePresetId,
   type PlaneGradePresetId
 } from './survey-grade-standards.js'
+import type { HsrLayoutAndTieAuditSummary } from './survey-hsr-network-rules.js'
+import type {
+  BridgeTrigTransferResult,
+  CpiiiLevelingSpecialCheckSummary,
+  CpiiiThirdSideCheckSummary,
+  ReciprocalDistanceCheckSummary,
+  StationMeteorologyAuditRow,
+  StationMeteorologyInput
+} from './survey-hsr-precheck-and-trig.js'
+import type {
+  DualProjectionZoneResult,
+  HomogeneousUpdatePlanResult,
+  ProjectionDeformationCheckResult,
+  SectionOverlapTieSummary
+} from './survey-section-overlap-and-zone.js'
 import {
   generateStandardSurveyReportBundle,
   type SurveyAssessmentVerdict,
@@ -76,7 +91,7 @@ export type SurveyControlPackageStationFile = Readonly<{
   sizeBytes: number
 }>
 
-export const CURRENT_CONTROL_PACKAGE_ENGINE_VERSION = 3
+export const CURRENT_CONTROL_PACKAGE_ENGINE_VERSION = 4
 
 export type SurveyControlPackageState = {
   schemaVersion: 1
@@ -128,6 +143,19 @@ export type SurveyControlPackageState = {
     reasonsZh: string[]
     reportTitle: string
   } | null
+  // --- High-Speed Railway Precision Surveying Extensions (TB 10601 / Four Design Institutes) ---
+  hsrLayoutAudit?: HsrLayoutAndTieAuditSummary | null
+  thirdSideCheck?: CpiiiThirdSideCheckSummary | null
+  reciprocalDistanceCheck?: ReciprocalDistanceCheckSummary | null
+  cpiiiLevelingSpecialCheck?: CpiiiLevelingSpecialCheckSummary | null
+  stationMeteorologyInputs?: StationMeteorologyInput[]
+  stationMeteorologyAudit?: StationMeteorologyAuditRow[]
+  bridgeTrigResults?: BridgeTrigTransferResult[]
+  previousSectionOverlapPoints?: SurveyReferencePoint[]
+  sectionOverlapSummary?: SectionOverlapTieSummary | null
+  projectionDeformationCheck?: ProjectionDeformationCheckResult | null
+  dualProjectionZoneSummary?: Omit<DualProjectionZoneResult, 'zone1Solution' | 'zone2Solution'> | null
+  homogeneousUpdateSummary?: Omit<HomogeneousUpdatePlanResult, 'updatedPlaneSolution' | 'updatedHeightSolution'> | null
   // --- Workspace Archive ---
   archiveRootRelativePath?: string
   archiveFiles: SurveyArchiveFileEntry[]
@@ -951,6 +979,57 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     writeEntry('02_已知点与网形配置', netPngFileName, standardReport.networkPng.pngBytes)
   }
 
+  // Write HSR Third-Side Cosine Discrepancy & Layout Compliance Audit Tables into 03_外业测站检核
+  if (packageState.thirdSideCheck && packageState.thirdSideCheck.rows.length > 0) {
+    const tsRows: string[][] = [
+      ['序号', '点A', '点B', '共视测站数', '隐含第三边均值(m)', '跨站极差(mm)', '规范限差(mm)', '疑似异常测站', '检核结论'],
+      ...packageState.thirdSideCheck.rows.map((r, idx) => [
+        String(idx + 1),
+        r.pointA,
+        r.pointB,
+        String(r.stationCount),
+        r.meanChordM.toFixed(4),
+        r.spreadMm.toFixed(2),
+        r.limitMm.toFixed(1),
+        r.suspectStationId ?? '—',
+        r.passed ? '合格' : '超限'
+      ])
+    ]
+    writeEntry('03_外业测站检核', 'CPIII网第三边余弦较差检核表.csv', csvFromRows(tsRows))
+  }
+
+  if (packageState.reciprocalDistanceCheck && packageState.reciprocalDistanceCheck.rows.length > 0) {
+    const rdRows: string[][] = [
+      ['序号', '起点', '终点', '正向平距(m)', '反向平距(m)', '对向较差(mm)', '限差2mD(mm)', '检核结论'],
+      ...packageState.reciprocalDistanceCheck.rows.map((r, idx) => [
+        String(idx + 1),
+        r.from,
+        r.to,
+        r.forwardDistanceM.toFixed(4),
+        r.backwardDistanceM.toFixed(4),
+        r.diffMm.toFixed(2),
+        r.limitMm.toFixed(2),
+        r.passed ? '合格' : '超限'
+      ])
+    ]
+    writeEntry('03_外业测站检核', '对向观测边距离较差检核表.csv', csvFromRows(rdRows))
+  }
+
+  if (packageState.hsrLayoutAudit && packageState.hsrLayoutAudit.checks.length > 0) {
+    const auditRows: string[][] = [
+      ['序号', '审查项目', 'TB10601标准要求', '实测统计指标', '判定级别', '审查说明'],
+      ...packageState.hsrLayoutAudit.checks.map((c, idx) => [
+        String(idx + 1),
+        c.titleZh,
+        c.standardLimitZh,
+        c.measuredValueZh,
+        c.severity === 'pass' ? '合格' : c.severity === 'info' ? '提示' : c.severity === 'warning' ? '预警' : '超限',
+        c.detailZh
+      ])
+    ]
+    writeEntry('03_外业测站检核', '高铁布网与上级点联测合规审查表.csv', csvFromRows(auditRows))
+  }
+
   if (hasSolvedPlane || hasSolvedHeight || hasLegacySolved) {
     const formatted = formatDualNetworkReport({
       projectName: folderName,
@@ -983,6 +1062,18 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     writeEntry('04_严密平差报告', '观测值平差残差明细表.csv', csvFromRows(formatted.residualRows))
 
     if (standardReport) {
+      if (standardReport.relativePrecisionPng) {
+        writeEntry(
+          '04_严密平差报告',
+          '相邻点相对点位精度分布图.png',
+          standardReport.relativePrecisionPng.pngBytes
+        )
+      }
+      writeEntry(
+        '04_严密平差报告',
+        'CPIII测量成果独立评估送审核查表.md',
+        Buffer.from(standardReport.assessmentSubmissionMarkdown, 'utf8')
+      )
       // Role & stage specific formal report files (建网/复测 × 测量单位/评估单位)
       writeEntry('04_严密平差报告', `${standardReport.reportFileStem}.md`, Buffer.from(standardReport.markdown, 'utf8'))
       writeEntry('04_严密平差报告', `${standardReport.reportFileStem}.docx`, standardReport.docxBytes)
@@ -1047,10 +1138,52 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
     if (standardReport && standardReport.comparisonAdjacentCsvRows.length > 1) {
       writeEntry('05_控制点成果表', '相邻控制点相对复测较差检核表.csv', csvFromRows(standardReport.comparisonAdjacentCsvRows))
     }
+    if (standardReport && standardReport.cpiiiPointInfoCsvRows.length > 1) {
+      writeEntry('05_控制点成果表', 'CPIII测点信息表.csv', csvFromRows(standardReport.cpiiiPointInfoCsvRows))
+    }
+    if (standardReport && standardReport.stationInfoCsvRows.length > 1) {
+      writeEntry('05_控制点成果表', 'CPIII自由测站观测信息表.csv', csvFromRows(standardReport.stationInfoCsvRows))
+    }
+    if (standardReport && standardReport.prismRepeatabilityCsvRows.length > 1) {
+      writeEntry(
+        '05_控制点成果表',
+        'CPIII测量标志重复性与互换性检查记录表.csv',
+        csvFromRows(standardReport.prismRepeatabilityCsvRows)
+      )
+    }
+    if (packageState.dualProjectionZoneSummary) {
+      const dz = packageState.dualProjectionZoneSummary
+      if (dz.zone2CoordCsvRows.length > 1) {
+        writeEntry(
+          '05_控制点成果表',
+          `换带区_${dz.zone2Label}_平面坐标成果表.csv`,
+          csvFromRows(dz.zone2CoordCsvRows)
+        )
+      }
+      if (dz.combinedComparisonCsvRows.length > 1) {
+        writeEntry(
+          '05_控制点成果表',
+          '换带重叠区双投影带两套坐标对照表.csv',
+          csvFromRows(dz.combinedComparisonCsvRows)
+        )
+      }
+    }
 
     const sheets: Array<{ name: string; rows: string[][] }> = []
     if (formatted.cpiiiCoordRows.length > 1) {
       sheets.push({ name: '平面控制点坐标及精度', rows: formatted.cpiiiCoordRows })
+    }
+    if (standardReport && standardReport.cpiiiPointInfoCsvRows.length > 1) {
+      sheets.push({ name: 'CPIII测点信息表', rows: standardReport.cpiiiPointInfoCsvRows })
+    }
+    if (standardReport && standardReport.stationInfoCsvRows.length > 1) {
+      sheets.push({ name: '自由测站观测信息表', rows: standardReport.stationInfoCsvRows })
+    }
+    if (packageState.dualProjectionZoneSummary && packageState.dualProjectionZoneSummary.combinedComparisonCsvRows.length > 1) {
+      sheets.push({
+        name: '换带区双投影带两套坐标',
+        rows: packageState.dualProjectionZoneSummary.combinedComparisonCsvRows
+      })
     }
     if (formatted.stationCoordRows.length > 1) {
       sheets.push({ name: '自由测站坐标与定向角', rows: formatted.stationCoordRows })

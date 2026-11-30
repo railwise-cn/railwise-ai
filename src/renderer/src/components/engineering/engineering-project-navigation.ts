@@ -74,7 +74,7 @@ export function chooseEngineeringProjectId(
 }
 
 export type EngineeringProjectTemplatePreset = {
-  id: 'di-bao' | 'operational' | 'leveling' | 'plane-control'
+  id: 'hsr-cpiii' | 'hsr-settlement-saa' | 'di-bao' | 'operational' | 'leveling' | 'plane-control'
   name: string
   taskType: 'deformation' | 'leveling-network' | 'control-network' | 'traverse-network' | 'gnss' | 'resection'
   monitoringType: string
@@ -115,6 +115,22 @@ export const ENGINEERING_PROJECT_TEMPLATES: ReadonlyArray<EngineeringProjectTemp
     taskType: 'control-network',
     monitoringType: 'displacement',
     unit: 'm'
+  },
+  {
+    id: 'hsr-cpiii',
+    name: '高铁 CPI/CPII/CPIII 精测平差与评估',
+    taskType: 'control-network',
+    monitoringType: 'displacement',
+    unit: 'm'
+  },
+  {
+    id: 'hsr-settlement-saa',
+    name: '高铁线下沉降铺轨评估与隧道 SAA 量测',
+    taskType: 'deformation',
+    monitoringType: 'settlement',
+    unit: 'mm',
+    warningThreshold: 10,
+    alarmThreshold: 15
   }
 ]
 

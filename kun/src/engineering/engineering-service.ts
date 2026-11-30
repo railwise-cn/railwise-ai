@@ -18,6 +18,16 @@ import { surveyWeightingReportLine, surveyScaleReportLine, surveyWeightingSemant
 import { monitoringTrendInstant, renderMonitoringTrendChart } from './engineering-trend-chart.js'
 import { EngineeringVerificationAudit, EngineeringVerificationAuditError } from './engineering-verification-audit.js'
 import { calculateMonitoringAnalysisV2 } from './monitoring-analysis.js'
+import {
+  evaluateSlabTrackFineAdjustment,
+  evaluateSubgradeSettlementPrediction,
+  evaluateTunnelDsmsConvergence,
+  reconstructTunnelSaaSection,
+  type HsrStructureType,
+  type SettlementEpochSample,
+  type SettlementModelId,
+  type SlabTrackMeasurementRow
+} from './hsr-settlement-and-tunnel-saa.js'
 import { buildMonitoringProfessionalReport } from './engineering-monitoring-report.js'
 import { MonitoringReplayAudit } from './monitoring-replay-audit.js'
 import {
@@ -1662,6 +1672,130 @@ export class EngineeringService {
       release()
       if (this.idempotencyLocks.get(key) === queued) this.idempotencyLocks.delete(key)
     }
+  }
+
+  runHsrSpecialAnalysis(projectId: string, rawInput: unknown): Record<string, unknown> {
+    const project = this.mustProject(projectId)
+    const body = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>
+    const mode = typeof body.mode === 'string' ? body.mode : 'settlement'
+
+    if (mode === 'tunnel-saa') {
+      const sectionName = typeof body.sectionName === 'string' && body.sectionName.trim() ? body.sectionName.trim() : 'DK125+420 软弱围岩段'
+      const segmentLengthM = typeof body.segmentLengthM === 'number' && body.segmentLengthM > 0 ? body.segmentLengthM : 0.5
+      const baselineAnglesDeg = Array.isArray(body.baselineAnglesDeg)
+        ? body.baselineAnglesDeg.map(Number).filter(Number.isFinite)
+        : []
+      const currentAnglesDeg = Array.isArray(body.currentAnglesDeg)
+        ? body.currentAnglesDeg.map(Number).filter(Number.isFinite)
+        : []
+      const epochLabel = typeof body.epochLabel === 'string' && body.epochLabel.trim() ? body.epochLabel.trim() : '当前观测期'
+      const ultimateAllowanceMm = typeof body.ultimateAllowanceMm === 'number' && body.ultimateAllowanceMm > 0 ? body.ultimateAllowanceMm : 60
+      const saaResult = reconstructTunnelSaaSection({
+        sectionName,
+        segmentLengthM,
+        baselineAnglesDeg,
+        currentEpoch: { epochLabel, segmentAnglesDeg: currentAnglesDeg },
+        ultimateAllowanceMm
+      })
+      const dsmsSamples = Array.isArray(body.dsmsSamples)
+        ? (body.dsmsSamples as Array<Record<string, unknown>>)
+            .map((s) => ({ day: Number(s.day), chordLengthM: Number(s.chordLengthM) }))
+            .filter((s) => Number.isFinite(s.day) && Number.isFinite(s.chordLengthM))
+        : []
+      const dsmsResult =
+        dsmsSamples.length >= 2
+          ? evaluateTunnelDsmsConvergence({
+              chordName: `${sectionName} 水平收敛测线`,
+              ultimateAllowanceMm,
+              samples: dsmsSamples
+            })
+          : null
+      return { mode: 'tunnel-saa', saaResult, dsmsResult }
+    }
+
+    if (mode === 'slab-track') {
+      const rawRows = Array.isArray(body.rows) ? (body.rows as Array<Record<string, unknown>>) : []
+      const rows: SlabTrackMeasurementRow[] = rawRows
+        .map((r) => ({
+          mileageM: Number(r.mileageM),
+          gaugeDevMm: Number(r.gaugeDevMm ?? 0),
+          crossLevelDevMm: Number(r.crossLevelDevMm ?? 0),
+          profileDevMm: Number(r.profileDevMm ?? 0),
+          alignmentDevMm: Number(r.alignmentDevMm ?? 0)
+        }))
+        .filter((r) => Number.isFinite(r.mileageM))
+      return { mode: 'slab-track', report: evaluateSlabTrackFineAdjustment(rows) }
+    }
+
+    // Default mode: 'settlement' (Offline Subgrade/Bridge Settlement Curve Fitting & Track-Laying Readiness)
+    const structureType = (
+      ['bridge-pier', 'subgrade', 'tunnel', 'transition-zone'].includes(String(body.structureType))
+        ? body.structureType
+        : 'bridge-pier'
+    ) as HsrStructureType
+    const preferredModel = (
+      ['auto-best', 'load-time-exponential', 'hyperbolic', 'exponential', 'hoshino'].includes(String(body.preferredModel))
+        ? body.preferredModel
+        : 'auto-best'
+    ) as SettlementModelId | 'auto-best'
+
+    let pointSeries: Array<{ pointId: string; samples: SettlementEpochSample[] }> = []
+    if (Array.isArray(body.pointSeries) && body.pointSeries.length > 0) {
+      pointSeries = (body.pointSeries as Array<Record<string, unknown>>).map((ps) => ({
+        pointId: String(ps.pointId ?? 'P1'),
+        samples: (Array.isArray(ps.samples) ? (ps.samples as Array<Record<string, unknown>>) : [])
+          .map((s) => ({
+            day: Number(s.day),
+            settlementMm: Number(s.settlementMm),
+            ...(typeof s.loadRatio === 'number' && Number.isFinite(s.loadRatio) ? { loadRatio: s.loadRatio } : {})
+          }))
+          .filter((s) => Number.isFinite(s.day) && Number.isFinite(s.settlementMm))
+      }))
+    } else {
+      const datasetId = typeof body.datasetId === 'string' ? body.datasetId : undefined
+      const overview = this.getProjectOverview(project.id)
+      const targetDsId = datasetId ?? overview.datasets[0]?.id
+      if (targetDsId) {
+        const ds = this.mustDataset(targetDsId)
+        const byPt = new Map<string, Array<{ ms: number; valMm: number; timestamp: string }>>()
+        for (const obs of ds.observations) {
+          let ms = Number.NaN
+          try {
+            ms = monitoringTrendInstant(obs.timestamp).instant
+          } catch {
+            continue
+          }
+          const rawVal = obs.cumulative ?? obs.value
+          const u = (obs.unit || project.unit || 'mm').toLowerCase()
+          const scale = u === 'm' ? 1_000 : u === 'cm' ? 10 : 1
+          const arr = byPt.get(obs.point) ?? []
+          arr.push({ ms, valMm: rawVal * scale, timestamp: obs.timestamp })
+          byPt.set(obs.point, arr)
+        }
+        for (const [ptId, list] of byPt) {
+          if (list.length < 3) continue
+          list.sort((a, b) => a.ms - b.ms)
+          const t0Ms = list[0]!.ms
+          pointSeries.push({
+            pointId: ptId,
+            samples: list.map((item) => ({
+              day: (item.ms - t0Ms) / 86_400_000,
+              timestamp: item.timestamp,
+              settlementMm: item.valMm
+            }))
+          })
+        }
+      }
+    }
+
+    const report = evaluateSubgradeSettlementPrediction({
+      structureType,
+      preferredModel,
+      ...(typeof body.postSettlementLimitMm === 'number' ? { postSettlementLimitMm: body.postSettlementLimitMm } : {}),
+      ...(typeof body.differentialLimitMm === 'number' ? { differentialLimitMm: body.differentialLimitMm } : {}),
+      pointSeries
+    })
+    return { mode: 'settlement', report }
   }
 }
 
