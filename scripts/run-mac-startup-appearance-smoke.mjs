@@ -25,6 +25,7 @@ const acceptedDriverFiles = new Set([
   'scripts/run-windows-ui-smoke.mjs',
   'scripts/prepare-windows-install-smoke.mjs',
   'scripts/prepare-windows-install-smoke.test.mjs',
+  'scripts/verify-windows-cold-marketplace.mjs',
   'scripts/verify-windows-composer-acceptance.mjs',
   'scripts/run-windows-offline-spreadsheet-journey.mjs',
   'scripts/run-windows-offline-spreadsheet-journey.test.mjs',

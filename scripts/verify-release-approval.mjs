@@ -73,6 +73,7 @@ const PACKAGE_EXTERNAL_EVIDENCE_FILES = new Set([
   'scripts/run-windows-offline-spreadsheet-journey.test.mjs',
   'scripts/web-ppt-journey.mjs',
   'scripts/web-ppt-approval.test.mjs',
+  'scripts/verify-windows-cold-marketplace.mjs',
   'scripts/verify-windows-install-smoke.mjs',
   'scripts/verify-windows-startup-appearance.test.mjs',
   'scripts/verify-reviewed-release-artifacts.mjs',
