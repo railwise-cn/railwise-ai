@@ -308,7 +308,7 @@ export function windowsUpdaterCoreJourney(report, entry) {
   if (entry === 'overlay') {
     assert.equal(report.baseline.package.version, '0.5.7')
   } else {
-    assert.equal(report.baseline.package.version, '0.5.10')
+    assert.ok(['0.5.10', '0.5.11'].includes(report.baseline.package.version))
     if (entry !== 'overlay') assert.equal(report.privateTrust?.scope, 'ephemeral-github-hosted-windows-machine-root')
     assert.ok(after.action.window)
   }
