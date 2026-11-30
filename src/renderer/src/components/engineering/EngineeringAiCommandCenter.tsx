@@ -891,10 +891,10 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
             type="button"
             title={isZh ? `${card.titleZh}：${card.descZh}` : `${card.titleEn}: ${card.descEn}`}
             onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
-            className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-200/80 bg-slate-50/70 px-2 text-[10.5px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent dark:border-white/[0.08] dark:bg-white/[0.03]"
+            className="inline-flex h-6 max-w-[168px] shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50/70 px-2 text-[10.5px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent dark:border-white/[0.08] dark:bg-white/[0.03]"
           >
             <Sparkles className="h-2.5 w-2.5 shrink-0 text-accent" />
-            <span>{isZh ? card.titleZh : card.titleEn}</span>
+            <span className="truncate">{isZh ? card.titleZh : card.titleEn}</span>
           </button>
         ))}
       </div>
