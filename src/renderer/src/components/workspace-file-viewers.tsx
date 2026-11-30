@@ -48,6 +48,7 @@ builtinWorkspaceFileViewers.registerFileViewer({
     'js', 'jsx', 'ts', 'tsx', 'css', 'scss', 'html', 'sh', 'zsh', 'py',
     'go', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'sql',
     'suc', 'in1', 'in2', 'ou1', 'ou2', 'clo', 'gco', 'xyo', 'gsi', 'dat',
+    'cor', 'our', 'obs', 'dis', 'dir', 'hgt',
     'm5', 'sdr', 'sdr20', 'sdr33', 'rw5', 'raw', 'jxl', 'hexml',
     'ini', 'conf', 'cfg', 'env'
   ],

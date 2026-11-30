@@ -75,6 +75,12 @@ import {
   ingestUniversalSurveyFiles,
   parseUniversalKnownPointsText
 } from './survey-universal-import.js'
+import {
+  DEFAULT_SURVEY_REPORT_PROFILE,
+  parseReferenceCoordinatesText,
+  type SurveyReferencePoint,
+  type SurveyReportProfile
+} from './survey-report-templates.js'
 import { choleskyDecompose, iterativeWeightedLeastSquares, numericalJacobian, surveyMatrix, weightedLeastSquares, whitenCorrelatedEquations, wrapRadians, type Matrix } from './survey-adjustment-core.js'
 import { applyHeightPlane, applyHelmert7, applySimilarity2d, fitHeightPlane, fitHelmert7, fitSimilarity2d, gaussKrugerForward, gaussKrugerInverse, resolveEllipsoid, type HeightPlaneParameters, type Helmert7Parameters, type Similarity2dParameters } from './survey-coordinate-transform.js'
 import { compareAdjustedEpochs, DEFORMATION_ALGORITHM_VERSION } from './survey-deformation.js'
@@ -4281,6 +4287,8 @@ export class SurveyService {
           explicitHeightBenchmarks: existingPkg.heightBenchmarks ?? [],
           disabledObservationIds: existingPkg.disabledObservationIds ?? [],
           relaxedKnownPointIds: existingPkg.relaxedKnownPointIds ?? [],
+          reportProfile: existingPkg.reportProfile,
+          referenceComparisonPoints: existingPkg.referenceComparisonPoints,
           autoAdjust: existingPkg.datumMode !== 'pending',
           supersededIds: projectNetworks.map((n) => n.id),
           existingCreatedAt: existingPkg.createdAt,
@@ -4484,16 +4492,52 @@ export class SurveyService {
       for (const hb of existingPkg?.heightBenchmarks ?? []) pushBm(hb)
     }
 
+    const effectiveReqDatumMode: 'known-points' | 'assumed-minimal' =
+      req.datumMode ??
+      (mergedKnowns.length >= 2 || mergedBenchmarks.length >= 1
+        ? 'known-points'
+        : existingPkg?.datumMode === 'assumed-minimal'
+          ? 'assumed-minimal'
+          : 'known-points')
+
     const coordinateSystem =
       req.coordinateSystem?.trim() ||
       existingPkg?.coordinateSystem ||
-      (req.datumMode === 'assumed-minimal'
+      (effectiveReqDatumMode === 'assumed-minimal'
         ? '工程独立假定基准（内符合精度检核）'
         : '工程独立坐标系 / CGCS2000')
     const verticalDatum = req.verticalDatum?.trim() || existingPkg?.verticalDatum || '1985国家高程基准'
     const folderTitle = sanitizeEngineeringFolderName(
       req.folderName?.trim() || project?.name?.trim() || existingPkg?.projectFolderName || '控制网测量平差工程'
     )
+
+    const mergedReportProfile: SurveyReportProfile = {
+      ...DEFAULT_SURVEY_REPORT_PROFILE,
+      ...(existingPkg?.reportProfile ?? {}),
+      ...(req.reportProfile ?? {})
+    }
+
+    let mergedRefPoints: SurveyReferencePoint[] = existingPkg?.referenceComparisonPoints ?? []
+    if (req.clearReferenceComparison) {
+      mergedRefPoints = []
+    } else if (req.referenceComparisonPoints || req.referenceComparisonText?.trim()) {
+      const refMap = new Map<string, SurveyReferencePoint>()
+      for (const rp of req.referenceComparisonPoints ?? []) {
+        refMap.set(rp.id, rp)
+      }
+      if (req.referenceComparisonText?.trim()) {
+        for (const parsedRp of parseReferenceCoordinatesText(req.referenceComparisonText)) {
+          const prev = refMap.get(parsedRp.id)
+          refMap.set(parsedRp.id, {
+            id: parsedRp.id,
+            ...(parsedRp.x !== undefined ? { x: parsedRp.x } : prev?.x !== undefined ? { x: prev.x } : {}),
+            ...(parsedRp.y !== undefined ? { y: parsedRp.y } : prev?.y !== undefined ? { y: prev.y } : {}),
+            ...(parsedRp.height !== undefined ? { height: parsedRp.height } : prev?.height !== undefined ? { height: prev.height } : {})
+          })
+        }
+      }
+      mergedRefPoints = [...refMap.values()]
+    }
 
     return await this.materializeDualControlPackage({
       projectId: req.projectId,
@@ -4504,17 +4548,17 @@ export class SurveyService {
       planeGradePreset: planeGrade,
       heightGradePreset: heightGrade,
       requestedActiveDomain: req.activeDomain ?? existingPkg?.activeDomain,
-      requestedDatumMode: req.datumMode,
+      requestedDatumMode: effectiveReqDatumMode,
       requestedPlaneDatumMode:
         req.planeDatumMode ??
-        (req.datumMode === 'assumed-minimal'
+        (effectiveReqDatumMode === 'assumed-minimal'
           ? 'minimum-constraint'
           : mergedKnowns.length >= 2
             ? 'fixed'
             : existingPkg?.planeDatumMode),
       requestedHeightDatumMode:
         req.heightDatumMode ??
-        (req.datumMode === 'assumed-minimal'
+        (effectiveReqDatumMode === 'assumed-minimal'
           ? 'minimum-constraint'
           : mergedBenchmarks.length >= 1
             ? 'fixed'
@@ -4532,6 +4576,8 @@ export class SurveyService {
       relaxedKnownPointIds: req.relaxedKnownPointIds ?? existingPkg?.relaxedKnownPointIds ?? [],
       manualPlaneObservations: req.manualPlaneObservations,
       manualHeightObservations: req.manualHeightObservations,
+      reportProfile: mergedReportProfile,
+      referenceComparisonPoints: mergedRefPoints,
       autoAdjust: req.autoAdjust,
       supersededIds: projectNetworks.map((n) => n.id),
       existingCreatedAt: existingPkg?.createdAt,
@@ -4565,6 +4611,8 @@ export class SurveyService {
       ...pkg,
       projectFolderName: folderTitle,
       ...(targetAdjustmentId ? { latestAdjustmentId: targetAdjustmentId } : {}),
+      comparisonSummary: archiveResult.comparisonSummary ?? null,
+      reportVerdict: archiveResult.reportVerdict ?? null,
       archiveRootRelativePath: archiveResult.archiveRootRelativePath,
       archiveFiles: archiveResult.archiveFiles,
       updatedAt: this.nowIso()
@@ -4598,6 +4646,8 @@ export class SurveyService {
     relaxedKnownPointIds: string[]
     manualPlaneObservations?: PlaneObservationInput[]
     manualHeightObservations?: HeightObservationInput[]
+    reportProfile?: SurveyReportProfile
+    referenceComparisonPoints?: SurveyReferencePoint[]
     autoAdjust: boolean
     supersededIds: string[]
     existingCreatedAt?: string
@@ -5070,6 +5120,8 @@ export class SurveyService {
       planeSolution,
       heightSolution,
       smartDiagnostics,
+      reportProfile: params.reportProfile ?? DEFAULT_SURVEY_REPORT_PROFILE,
+      referenceComparisonPoints: params.referenceComparisonPoints ?? [],
       archiveFiles: [],
       createdAt: params.existingCreatedAt ?? now,
       updatedAt: now
@@ -5086,6 +5138,8 @@ export class SurveyService {
 
     const finalPkg: SurveyControlPackageState = {
       ...draftPkg,
+      comparisonSummary: archiveResult.comparisonSummary ?? null,
+      reportVerdict: archiveResult.reportVerdict ?? null,
       archiveRootRelativePath: archiveResult.archiveRootRelativePath,
       archiveFiles: archiveResult.archiveFiles
     }

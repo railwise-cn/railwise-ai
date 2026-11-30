@@ -686,7 +686,9 @@ export function Workbench(): ReactElement {
     rightSidebarOverlay,
     resizeLeftBy,
     resizeRightBy,
+    filePreviewTabs,
     filePreviewTarget,
+    closeFilePreviewTab,
     leftSidebarCollapsed,
     leftSidebarWidth,
     openDevPreview,
@@ -2193,7 +2195,6 @@ export function Workbench(): ReactElement {
       return
     }
     setRightPanelMode(null)
-    setFilePreviewTarget(null)
   }
 
   const openWorkspaceArtifact = async (request: { taskId: string; artifactId: string }): Promise<void> => {
@@ -2396,6 +2397,8 @@ export function Workbench(): ReactElement {
       return (
         <Panel
           target={filePreviewTarget}
+          openTabs={filePreviewTabs}
+          onCloseTab={closeFilePreviewTab}
           workspaceRoot={workspaceRoot}
           deliverables={sessionDeliverables}
           onSelectTarget={setFilePreviewTarget}

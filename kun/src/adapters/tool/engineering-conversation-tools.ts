@@ -79,7 +79,26 @@ const configureControlPackageToolSchema = z.object({
     }).strict()
   ).max(2_000).optional(),
   disabledObservationIds: z.array(z.string().min(1).max(200)).max(10_000).optional(),
-  relaxedKnownPointIds: z.array(z.string().min(1).max(200)).max(500).optional()
+  relaxedKnownPointIds: z.array(z.string().min(1).max(200)).max(500).optional(),
+  reportProfile: z.object({
+    surveyStage: z.enum(['initial-build', 're-measurement']).default('initial-build'),
+    reportRole: z.enum(['survey-unit', 'assessment-unit']).default('survey-unit'),
+    projectTitle: z.string().trim().max(256).optional(),
+    sectionName: z.string().trim().max(256).optional(),
+    mileageRange: z.string().trim().max(256).optional(),
+    surveyUnitName: z.string().trim().max(256).optional(),
+    assessmentUnitName: z.string().trim().max(256).optional(),
+    clientUnitName: z.string().trim().max(256).optional(),
+    reportCode: z.string().trim().max(128).optional(),
+    surveyDateRange: z.string().trim().max(128).optional(),
+    planeInstrumentModel: z.string().trim().max(256).optional(),
+    heightInstrumentModel: z.string().trim().max(256).optional(),
+    prismHeightOffsetM: z.number().finite().min(-5).max(5).optional(),
+    previousEpochLabel: z.string().trim().max(256).optional(),
+    comparisonTolerancePreset: z.enum(['cpiii-tb10601', 'metro-gb50308']).optional()
+  }).strict().optional(),
+  referenceComparisonText: z.string().max(400_000).optional(),
+  clearReferenceComparison: z.boolean().optional()
 }).strict()
 
 export function buildEngineeringConversationTools(
@@ -154,7 +173,7 @@ export function buildEngineeringConversationTools(
               name: 'survey_configure_control_package',
               shouldAdvertise: (context) => context.allowedToolNames?.includes('survey_configure_control_package') === true,
               description:
-                'Configure and deterministically re-solve the project Control-Network Adjustment Package (plane + height/leveling rigorous least-squares adjustment) and sync its 5-folder workspace deliverables (.dxf, .in2/.ou2, .in1/.ou1, .docx, .xlsx). Use when the user supplies known control points or benchmarks (via knownPoints, heightBenchmarks, or companionKnownPointsText), switches grade standards, datum mode (fixed / minimum-constraint / free), HVCE or IGG-III robust estimation, disables/restores outlier observations, or relaxes unstable known points. Raw fieldbook files remain strictly read-only.',
+                'Configure and deterministically re-solve the project Control-Network Adjustment Package (plane + height/leveling rigorous least-squares adjustment) and sync its 5-folder workspace deliverables (.dxf, .png network diagram, .in2/.ou2, .in1/.ou1, .cor/.our, structured .docx/.pdf/.md report, .xlsx). Supports switching reportProfile (surveyStage: initial-build vs re-measurement; reportRole: survey-unit 测量单位技术总结报告 vs assessment-unit 评估单位第三方独立评估报告) and importing previous-epoch or submitted coordinates via referenceComparisonText (.cor/.our/.csv/.txt) for ΔX/ΔY/ΔH & adjacent relative discrepancy evaluation. Raw fieldbook files remain strictly read-only.',
               inputSchema: z.toJSONSchema(configureControlPackageToolSchema),
               policy: 'auto',
               execute: async (args, context) => {
@@ -165,13 +184,7 @@ export function buildEngineeringConversationTools(
                   expectedRevision: 0,
                   idempotencyKey: `ai-pkg-cfg:${context.turnId}:${draftFingerprint(parsed)}`.slice(0, 200),
                   ...parsed,
-                  datumMode:
-                    parsed.datumMode ??
-                    ((parsed.knownPoints && parsed.knownPoints.length > 0) ||
-                    (parsed.heightBenchmarks && parsed.heightBenchmarks.length > 0) ||
-                    Boolean(parsed.companionKnownPointsText?.trim())
-                      ? 'known-points'
-                      : 'assumed-minimal'),
+                  ...(parsed.datumMode ? { datumMode: parsed.datumMode } : {}),
                   autoAdjust: true
                 })
                 const pkg = configured.package
@@ -180,6 +193,23 @@ export function buildEngineeringConversationTools(
                     projectFolderName: pkg.projectFolderName,
                     archiveRootRelativePath: pkg.archiveRootRelativePath,
                     archiveFileCount: pkg.archiveFiles.length,
+                    reportProfile: pkg.reportProfile ?? null,
+                    reportVerdict: pkg.reportVerdict ?? null,
+                    comparisonSummary: pkg.comparisonSummary
+                      ? {
+                          mode: pkg.comparisonSummary.mode,
+                          matchedPlanarCount: pkg.comparisonSummary.matchedPlanarCount,
+                          matchedHeightCount: pkg.comparisonSummary.matchedHeightCount,
+                          maxAbsDxMm: pkg.comparisonSummary.maxAbsDxMm,
+                          maxAbsDyMm: pkg.comparisonSummary.maxAbsDyMm,
+                          maxAdjacentPlanarMm: pkg.comparisonSummary.maxAdjacentPlanarMm,
+                          maxAbsDhMm: pkg.comparisonSummary.maxAbsDhMm,
+                          exceededPointCount: pkg.comparisonSummary.exceededPointCount,
+                          exceededAdjacentCount: pkg.comparisonSummary.exceededAdjacentCount,
+                          passed: pkg.comparisonSummary.passed,
+                          conclusionZh: pkg.comparisonSummary.conclusionZh
+                        }
+                      : null,
                     planeSummary: pkg.planeSolution
                       ? {
                           datumMode: pkg.planeSolution.datumMode,

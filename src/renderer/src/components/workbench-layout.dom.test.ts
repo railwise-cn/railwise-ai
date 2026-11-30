@@ -31,10 +31,17 @@ function Harness(props: {
   return createElement('div', { ref: layout.shellRef, id: 'layout-host' },
     createElement('output', null, JSON.stringify({ left: layout.leftSidebarWidth, right: layout.rightSidebarWidth,
       collapsed: layout.leftSidebarCollapsed, overlay: layout.activeOverlay, rightVisible: layout.rightPanelVisible,
-      rightPanelMode: layout.rightPanelMode, filePath: layout.filePreviewTarget?.path ?? null })),
+      rightPanelMode: layout.rightPanelMode, filePath: layout.filePreviewTarget?.path ?? null,
+      openTabs: layout.filePreviewTabs.map((item) => item.path) })),
     createElement('button', { id: 'navigation', onClick: layout.toggleLeftSidebar }, 'navigation'),
     createElement('button', { id: 'preview', onClick: layout.openDevPreview }, 'preview'),
     createElement('button', { id: 'file-panel', onClick: () => layout.toggleRightPanelMode('file') }, 'file'),
+    createElement('button', {
+      id: 'close-active-tab',
+      onClick: () => {
+        if (layout.filePreviewTarget) layout.closeFilePreviewTab(layout.filePreviewTarget)
+      }
+    }, 'close-active-tab'),
     createElement('button', { id: 'wide-inspector', onClick: () => layout.setRightSidebarWidth(700) }, 'wide'),
     createElement('div', { id: 'resize-left', onPointerDown: layout.beginLeftResize }))
 }
@@ -192,6 +199,58 @@ describe('measured workbench resize and navigation preferences', () => {
       rightVisible: false,
       rightPanelMode: null,
       collapsed: false
+    })
+  })
+
+  it('tracks multiple previewed files as tabs and closes individual tabs without collapsing the sidebar', async () => {
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          route: 'engineering',
+          threadId: 'eng-tabs-1'
+        })
+      )
+    )
+
+    await act(async () => {
+      previewWorkspaceFile({ path: 'y7/01_原始观测数据/0325.suc', workspaceRoot: '/workspace' })
+      previewWorkspaceFile({ path: 'y7/01_原始观测数据/0325c02.suc', workspaceRoot: '/workspace' })
+      previewWorkspaceFile({ path: 'y7/03_网形图与误差椭圆/y7-平面控制网图.dxf', workspaceRoot: '/workspace' })
+      // Re-opening the first file switches active target without duplicating its tab
+      previewWorkspaceFile({ path: 'y7/01_原始观测数据/0325.suc', workspaceRoot: '/workspace' })
+    })
+
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      rightPanelMode: 'file',
+      filePath: 'y7/01_原始观测数据/0325.suc',
+      openTabs: [
+        'y7/01_原始观测数据/0325.suc',
+        'y7/01_原始观测数据/0325c02.suc',
+        'y7/03_网形图与误差椭圆/y7-平面控制网图.dxf'
+      ]
+    })
+
+    // Closing active tab switches to adjacent open tab and keeps sidebar open
+    await click('close-active-tab')
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      rightPanelMode: 'file',
+      filePath: 'y7/01_原始观测数据/0325c02.suc',
+      openTabs: [
+        'y7/01_原始观测数据/0325c02.suc',
+        'y7/03_网形图与误差椭圆/y7-平面控制网图.dxf'
+      ]
+    })
+
+    // Closing remaining tabs keeps the sidebar open in empty preview state rather than slamming shut
+    await click('close-active-tab')
+    await click('close-active-tab')
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      rightPanelMode: 'file',
+      filePath: null,
+      openTabs: []
     })
   })
 })

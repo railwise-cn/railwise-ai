@@ -16,7 +16,8 @@ import {
   FolderOpen,
   Loader2,
   PanelRightClose,
-  Save
+  Save,
+  X
 } from 'lucide-react'
 import {
   lazy,
@@ -42,6 +43,8 @@ import {
 
 type Props = {
   target: WorkspaceFileTarget | null
+  openTabs?: WorkspaceFileTarget[]
+  onCloseTab?: (target: WorkspaceFileTarget) => void
   workspaceRoot: string
   className?: string
   deliverables?: WorkspaceFileTarget[]
@@ -85,8 +88,16 @@ function extensionBadge(path: string, language: string): string {
   return value.slice(0, 3).toUpperCase()
 }
 
+function previewTabIdentity(item: WorkspaceFileTarget, fallbackWorkspaceRoot: string): string {
+  const root = (item.workspaceRoot ?? fallbackWorkspaceRoot).replaceAll('\\', '/').replace(/\/+$/, '')
+  const path = item.path.replaceAll('\\', '/')
+  return `${root}::${path}`
+}
+
 export function WorkspaceFilePreviewPanel({
   target,
+  openTabs,
+  onCloseTab,
   workspaceRoot,
   className,
   deliverables,
@@ -223,9 +234,31 @@ export function WorkspaceFilePreviewPanel({
     : displayPath
       ? fileNameFromPath(displayPath)
       : t('filePreviewTitle')
-  const badge = isSlideDeck
-    ? 'PPT'
-    : extensionBadge(result?.ok ? result.path : target?.path ?? '', language)
+  const effectiveTabs = useMemo(() => {
+    const base = openTabs ? [...openTabs] : []
+    if (target) {
+      const targetId = previewTabIdentity(target, workspaceRoot)
+      if (!base.some((item) => previewTabIdentity(item, workspaceRoot) === targetId)) {
+        base.push(target)
+      }
+    }
+    return base
+  }, [openTabs, target, workspaceRoot])
+  const activeTabId = target ? previewTabIdentity(target, workspaceRoot) : null
+  const activeTabElRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    activeTabElRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeTabId])
+  const handleCloseTab = (tab: WorkspaceFileTarget): void => {
+    if (activeTabId && previewTabIdentity(tab, workspaceRoot) === activeTabId) {
+      cancelActiveParse()
+    }
+    if (onCloseTab) {
+      onCloseTab(tab)
+    } else {
+      onClose()
+    }
+  }
   const activeViewer = useMemo(() => {
     if (!richResult && !result?.ok) return null
     const resolved = resolveBuiltinWorkspaceFileViewer({
@@ -353,16 +386,68 @@ export function WorkspaceFilePreviewPanel({
       className={`ds-opaque-work-surface ds-no-drag ds-code-sidebar flex min-h-0 flex-col border-l border-ds-border-muted ${className ?? ''}`}
     >
       <div className="ds-code-sidebar-topbar">
-        <button
-          type="button"
-          onDoubleClick={openInEditor}
-          className="ds-code-sidebar-tab"
-          title={displayPath}
-          disabled={!target}
+        <div
+          role="tablist"
+          aria-label={zh ? '已打开的预览文件标签' : 'Open file preview tabs'}
+          className="ds-code-sidebar-tabs"
         >
-          <span className="ds-code-sidebar-file-badge">{badge}</span>
-          <span className="truncate">{currentFileName}</span>
-        </button>
+          {effectiveTabs.length > 0 ? effectiveTabs.map((tab) => {
+            const tabId = previewTabIdentity(tab, workspaceRoot)
+            const isActive = tabId === activeTabId
+            const tabIsSlideDeck = isSlideDeckTargetPath(tab.path)
+            const tabLanguage = languageFromFilePath(tab.path)
+            const tabBadge = tabIsSlideDeck ? 'PPT' : extensionBadge(tab.path, tabLanguage)
+            const tabFileName = tabIsSlideDeck
+              ? slideDeckDisplayName(tab.path, zh)
+              : fileNameFromPath(tab.path)
+            const closeLabel = zh ? `关闭 ${tabFileName}` : `Close ${tabFileName}`
+            return (
+              <div
+                key={tabId}
+                ref={isActive ? activeTabElRef : null}
+                role="tab"
+                aria-selected={isActive}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault()
+                    handleCloseTab(tab)
+                  }
+                }}
+                className={`ds-code-sidebar-tab ${isActive ? 'is-active' : 'is-inactive'}`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isActive) onSelectTarget?.(tab)
+                  }}
+                  onDoubleClick={isActive ? openInEditor : undefined}
+                  className="ds-code-sidebar-tab-main"
+                  title={isActive && displayPath ? displayPath : tab.path}
+                >
+                  <span className="ds-code-sidebar-file-badge">{tabBadge}</span>
+                  <span className="truncate">{tabFileName}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    handleCloseTab(tab)
+                  }}
+                  className="ds-code-sidebar-tab-close"
+                  title={closeLabel}
+                  aria-label={closeLabel}
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={2.1} />
+                </button>
+              </div>
+            )
+          }) : (
+            <div className="ds-code-sidebar-tab is-empty" aria-disabled="true">
+              <span className="ds-code-sidebar-file-badge">TXT</span>
+              <span className="truncate">{t('filePreviewTitle')}</span>
+            </div>
+          )}
+        </div>
 
         <div className="ds-code-sidebar-actions">
           {isEditableText && richResult?.kind === 'markdown' ? (

@@ -135,6 +135,10 @@ export async function makeProfessionalReportPdf(model: ProfessionalReportModel):
   })
 }
 
+export async function loadBundledReportFont(): Promise<Buffer> {
+  return reportFont()
+}
+
 /** Offline Unicode layout with a bundled OFL font; never truncate report facts. */
 export async function makeReportPdf(text: string): Promise<Buffer> {
   if (text.length > 2_000_000) throw new Error('report exceeds the PDF layout limit; split the selected results into separate reports')

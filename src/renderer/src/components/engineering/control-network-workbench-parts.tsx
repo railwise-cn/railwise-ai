@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 
 const RAD_TO_ARCSEC = (180 * 3_600) / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
@@ -334,6 +334,79 @@ export type SmartDiagnosticsView = {
   }>
 }
 
+export type SurveyReportStageView = 'initial-build' | 're-measurement'
+export type SurveyReportRoleView = 'survey-unit' | 'assessment-unit'
+export type SurveyAssessmentVerdictView = '合格' | '条件通过' | '待复核' | '不合格'
+
+export type SurveyReportProfileView = {
+  surveyStage: SurveyReportStageView
+  reportRole: SurveyReportRoleView
+  projectTitle?: string
+  sectionName?: string
+  mileageRange?: string
+  surveyUnitName?: string
+  assessmentUnitName?: string
+  clientUnitName?: string
+  reportCode?: string
+  surveyDateRange?: string
+  planeInstrumentModel?: string
+  heightInstrumentModel?: string
+  prismHeightOffsetM?: number
+  previousEpochLabel?: string
+  comparisonTolerancePreset?: 'cpiii-tb10601' | 'metro-gb50308'
+}
+
+export type SurveyComparisonSummaryView = {
+  mode: 're-measurement' | 'assessment-check'
+  referenceLabel: string
+  matchedPlanarCount: number
+  matchedHeightCount: number
+  planarPointLimitMm: number
+  planarAdjacentLimitMm: number
+  heightPointLimitMm: number
+  heightAdjacentLimitMm: number
+  maxAbsDxMm: number
+  maxAbsDyMm: number
+  maxDpMm: number
+  rmsPlanarMm: number
+  maxAbsDhMm: number
+  rmsHeightMm: number
+  maxAdjacentPlanarMm: number
+  maxAdjacentHeightMm: number
+  exceededPointCount: number
+  exceededAdjacentCount: number
+  passed: boolean
+  conclusionZh: string
+  pointRows: Array<{
+    id: string
+    refX?: number
+    refY?: number
+    curX?: number
+    curY?: number
+    dxMm?: number
+    dyMm?: number
+    dpMm?: number
+    refH?: number
+    curH?: number
+    dhMm?: number
+    planarPassed: boolean
+    heightPassed: boolean
+    passed: boolean
+  }>
+  adjacentRows: Array<{
+    from: string
+    to: string
+    distanceM: number
+    ddxMm?: number
+    ddyMm?: number
+    ddsMm?: number
+    ddhMm?: number
+    planarPassed: boolean
+    heightPassed: boolean
+    passed: boolean
+  }>
+}
+
 export type ControlPackageView = {
   projectId: string
   projectFolderName: string
@@ -385,6 +458,14 @@ export type ControlPackageView = {
   planeSolution?: PlaneAdjustmentSolutionView | null
   heightSolution?: HeightAdjustmentSolutionView | null
   smartDiagnostics?: SmartDiagnosticsView | null
+  reportProfile?: SurveyReportProfileView
+  referenceComparisonPoints?: Array<{ id: string; x?: number; y?: number; height?: number }>
+  comparisonSummary?: SurveyComparisonSummaryView | null
+  reportVerdict?: {
+    verdict: SurveyAssessmentVerdictView
+    reasonsZh: string[]
+    reportTitle: string
+  } | null
   archiveRootRelativePath?: string
   archiveFiles: SurveyArchiveFileView[]
   updatedAt: string
@@ -416,10 +497,10 @@ export const ARCHIVE_CATEGORIES: ReadonlyArray<{
   descZh: string
 }> = [
   { id: '01_原始观测数据', titleZh: '01_原始观测数据', descZh: '原始外业观测手簿（.suc / .in1 / .in2 / .dat / .gsi / .sdr / .xlsx）与 SHA-256 校验台账' },
-  { id: '02_已知点与网形配置', titleZh: '02_已知点与网形配置', descZh: '已知控制点/水准点表、AutoCAD 矢量网图与误差椭圆（.dxf）及科傻输入文件（.in2 / .in1）' },
+  { id: '02_已知点与网形配置', titleZh: '02_已知点与网形配置', descZh: '标准 CPIII 边角交会网形图（.png）、AutoCAD 矢量网图与误差椭圆（.dxf）、已知点表及科傻输入（.in2 / .in1）' },
   { id: '03_外业测站检核', titleZh: '03_外业测站检核', descZh: '全站仪多测回限差表、电子水准视距差检核表与平差前路线/闭合环闭合差检核表' },
-  { id: '04_严密平差报告', titleZh: '04_严密平差报告', descZh: '严密平差计算书（.docx / .pdf / .md）、科傻标准结果（.ou2 / .ou1）与残差可靠性表' },
-  { id: '05_控制点成果表', titleZh: '05_控制点成果表', descZh: '平面坐标与误差椭圆表、相邻边长相对精度表（1:T）、高程成果表与多工作表全集（.xlsx）' }
+  { id: '04_严密平差报告', titleZh: '04_严密平差报告', descZh: '建网/复测 × 测量单位技术总结/评估单位第三方评估标准报告（.docx / .pdf / .md）及科傻结果（.ou2 / .ou1）' },
+  { id: '05_控制点成果表', titleZh: '05_控制点成果表', descZh: '铁路标准成果（.cor / .our）、复测新旧较差与相邻相对精度表（1:T）及多工作表全集（.xlsx）' }
 ]
 
 export function formatDmsRad(rad: number): string {
@@ -441,6 +522,83 @@ export function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
+export type CpiiiIntersectionAuditSummary = {
+  isFreeStationCpiii: boolean
+  totalControlPointCount: number
+  qualifiedMin3RayCount: number
+  transitionUnder3RayCount: number
+  meanRayCount: number
+  minRayCount: number
+  maxRayCount: number
+  exemplarStationId: string | null
+  rayStationsByPointId: ReadonlyMap<string, string[]>
+  targetsByStationId: ReadonlyMap<string, string[]>
+}
+
+export function computeCpiiiIntersectionAudit(
+  points: ReadonlyArray<{ id: string; role: 'known' | 'station' | 'unknown'; x: number; y: number }>,
+  edges: ReadonlyArray<{ from: string; to: string }>
+): CpiiiIntersectionAuditSummary {
+  const byId = new Map(points.map((p) => [p.id, p]))
+  const stationIds = points.filter((p) => p.role === 'station').map((p) => p.id)
+  const seen = new Set<string>()
+  const rayStationsMap = new Map<string, Set<string>>()
+  const stationTargetsMap = new Map<string, Set<string>>()
+
+  for (const pt of points) {
+    if (pt.role !== 'station') rayStationsMap.set(pt.id, new Set())
+    else stationTargetsMap.set(pt.id, new Set())
+  }
+
+  for (const e of edges) {
+    const a = byId.get(e.from)
+    const b = byId.get(e.to)
+    if (!a || !b || a.id === b.id) continue
+    const k = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`
+    if (seen.has(k)) continue
+    seen.add(k)
+    if (a.role === 'station' && b.role !== 'station') {
+      rayStationsMap.get(b.id)?.add(a.id)
+      stationTargetsMap.get(a.id)?.add(b.id)
+    } else if (b.role === 'station' && a.role !== 'station') {
+      rayStationsMap.get(a.id)?.add(b.id)
+      stationTargetsMap.get(b.id)?.add(a.id)
+    }
+  }
+
+  const controlPts = points.filter((p) => p.role !== 'station')
+  const counts = controlPts.map((p) => rayStationsMap.get(p.id)?.size ?? 0)
+  const qualifiedMin3RayCount = counts.filter((c) => c >= 3).length
+  const transitionUnder3RayCount = counts.filter((c) => c < 3).length
+  const meanRayCount =
+    counts.length > 0 ? counts.reduce((acc, c) => acc + c, 0) / counts.length : 0
+
+  let exemplarStationId: string | null = null
+  if (stationIds.length > 0) {
+    const richStations = stationIds.filter((id) => (stationTargetsMap.get(id)?.size ?? 0) >= 6)
+    const pool = richStations.length > 0 ? richStations : stationIds
+    exemplarStationId = pool[Math.floor(pool.length / 2)] ?? null
+  }
+
+  const rayStationsByPointId = new Map<string, string[]>()
+  for (const [k, v] of rayStationsMap.entries()) rayStationsByPointId.set(k, [...v])
+  const targetsByStationId = new Map<string, string[]>()
+  for (const [k, v] of stationTargetsMap.entries()) targetsByStationId.set(k, [...v])
+
+  return {
+    isFreeStationCpiii: stationIds.length >= 2 && seen.size >= 4,
+    totalControlPointCount: controlPts.length,
+    qualifiedMin3RayCount,
+    transitionUnder3RayCount,
+    meanRayCount,
+    minRayCount: counts.length > 0 ? Math.min(...counts) : 0,
+    maxRayCount: counts.length > 0 ? Math.max(...counts) : 0,
+    exemplarStationId,
+    rayStationsByPointId,
+    targetsByStationId
+  }
+}
+
 export function PlaneNetworkDiagram({
   points,
   edges,
@@ -454,11 +612,13 @@ export function PlaneNetworkDiagram({
   ellipsesById?: ReadonlyMap<string, { majorMm: number; minorMm: number; azimuthDeg: number }>
   showEllipses?: boolean
 }): ReactElement {
-  const [viewModeChoice, setViewModeChoice] = useState<'auto' | 'unfolded' | 'true-plan'>('auto')
-  const [showSightRays, setShowSightRays] = useState(true)
+  const [viewModeChoice, setViewModeChoice] = useState<'auto' | 'cpiii-schematic' | 'unfolded' | 'true-plan'>('auto')
+  const [showSingleStationFan, setShowSingleStationFan] = useState(true)
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null)
   const [hoveredPointId, setHoveredPointId] = useState<string | null>(null)
   const [planZoom, setPlanZoom] = useState(1)
+
+  const cpiiiAudit = useMemo(() => computeCpiiiIntersectionAudit(points, edges), [points, edges])
 
   const geometry = useMemo(() => {
     if (!points.length) return null
@@ -493,11 +653,12 @@ export function PlaneNetworkDiagram({
     const aspectRatio = spanU / spanV
 
     const stationPts = rotated.filter((p) => p.role === 'station').sort((a, b) => a.u - b.u)
-    const isCorridor = aspectRatio > 4.5 || stationPts.length >= 2
+    const isFreeStationCpiii = stationPts.length >= 2
+    const isCorridor = aspectRatio > 4.5 || isFreeStationCpiii
 
-    // Construct full-span smooth curvilinear centerline spine across [minU, maxU] so portals & curves unfold cleanly
+    // Construct full-span smooth curvilinear centerline spine across [minU, maxU]
     let rawSpine: Array<{ x: number; y: number }> = []
-    const binCount = Math.min(16, Math.max(3, Math.round(spanU / 65)))
+    const binCount = Math.min(18, Math.max(3, Math.round(spanU / 60)))
     for (let b = 0; b < binCount; b += 1) {
       const u0 = minU + (spanU * b) / binCount
       const u1 = minU + (spanU * (b + 1)) / binCount
@@ -572,36 +733,33 @@ export function PlaneNetworkDiagram({
       }
     })
 
-    // Ensure upper/lower rail convention puts 's*' (up-line) on top when present
-    const sRailMeanD = curvilinear
-      .filter((p) => /^s\d/i.test(p.id))
-      .reduce((acc, p, _, arr) => acc + p.d / Math.max(1, arr.length), 0)
-    const flipSign = sRailMeanD < -0.1 ? -1 : 1
+    // Ensure upper/lower rail convention puts 's*' (up-line / left-side) on top when present
+    const sRailPts = curvilinear.filter((p) => /^s\d/i.test(p.id))
+    const sRailMeanD =
+      sRailPts.length > 0
+        ? sRailPts.reduce((acc, p) => acc + p.d, 0) / sRailPts.length
+        : 0
+    const flipSign = sRailPts.length > 0 && sRailMeanD < -0.05 ? -1 : 1
     const normalized = curvilinear.map((p) => ({ ...p, d: p.d * flipSign }))
     const byId = new Map(normalized.map((p) => [p.id, p]))
 
-    // Build structured 3-layer network lines so line provenance is 100% transparent
-    const seenSight = new Set<string>()
-    const sightRays: Array<{ key: string; from: string; to: string; stationId?: string }> = []
+    // Build authentic observation edges ONLY from real field measurements (NO fabricated CPIII-to-CPIII rail lines!)
+    const seenEdge = new Set<string>()
+    const sightRays: Array<{ key: string; from: string; to: string; stationId: string }> = []
     const directBaselines: Array<{ key: string; from: string; to: string }> = []
-    const stationTargets = new Map<string, Set<string>>()
 
     for (const e of edges) {
       const a = byId.get(e.from)
       const b = byId.get(e.to)
       if (!a || !b || a.id === b.id) continue
       const k = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`
-      if (seenSight.has(k)) continue
-      seenSight.add(k)
+      if (seenEdge.has(k)) continue
+      seenEdge.add(k)
 
       if (a.role === 'station' && b.role !== 'station') {
         sightRays.push({ key: k, from: a.id, to: b.id, stationId: a.id })
-        if (!stationTargets.has(a.id)) stationTargets.set(a.id, new Set())
-        stationTargets.get(a.id)!.add(b.id)
       } else if (b.role === 'station' && a.role !== 'station') {
         sightRays.push({ key: k, from: b.id, to: a.id, stationId: b.id })
-        if (!stationTargets.has(b.id)) stationTargets.set(b.id, new Set())
-        stationTargets.get(b.id)!.add(a.id)
       } else if (a.role === 'station' && b.role === 'station') {
         sightRays.push({ key: k, from: a.id, to: b.id, stationId: a.id })
       } else {
@@ -609,87 +767,7 @@ export function PlaneNetworkDiagram({
       }
     }
 
-    // Co-observation set: pairs of control points sighted from the same free station
-    const coObserved = new Set<string>()
-    for (const targets of stationTargets.values()) {
-      const arr = [...targets]
-      for (let i = 0; i < arr.length; i += 1) {
-        for (let j = i + 1; j < arr.length; j += 1) {
-          const pk = arr[i]! < arr[j]! ? `${arr[i]}::${arr[j]}` : `${arr[j]}::${arr[i]}`
-          coObserved.add(pk)
-        }
-      }
-    }
-
-    const railBaselines: Array<{ key: string; from: string; to: string }> = [...directBaselines]
-    const crossLinks: Array<{ key: string; from: string; to: string }> = []
-    const baselineSeen = new Set(directBaselines.map((b) => b.key))
-    const addBaseline = (id1: string, id2: string, targetArr: Array<{ key: string; from: string; to: string }>): void => {
-      if (id1 === id2) return
-      const k = id1 < id2 ? `${id1}::${id2}` : `${id2}::${id1}`
-      if (baselineSeen.has(k)) return
-      baselineSeen.add(k)
-      targetArr.push({ key: k, from: id1, to: id2 })
-    }
-
-    if (stationTargets.size > 0) {
-      const nonStations = normalized.filter((p) => p.role !== 'station').sort((a, b) => a.s - b.s)
-      const nonStSpanD =
-        nonStations.length > 0
-          ? Math.max(...nonStations.map((p) => Math.abs(p.d)))
-          : 0
-      const railThreshold = Math.max(0.45, nonStSpanD * 0.22)
-      const upperRail = nonStations.filter((p) => p.d > railThreshold && p.role !== 'known').sort((a, b) => a.s - b.s)
-      const lowerRail = nonStations.filter((p) => p.d < -railThreshold && p.role !== 'known').sort((a, b) => a.s - b.s)
-      const anchorControlPts = nonStations.filter((p) => Math.abs(p.d) <= railThreshold || p.role === 'known')
-
-      for (let i = 0; i + 1 < upperRail.length; i += 1) {
-        const a = upperRail[i]!
-        const b = upperRail[i + 1]!
-        const pk = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`
-        if (coObserved.has(pk) || Math.abs(b.s - a.s) <= 90) addBaseline(a.id, b.id, railBaselines)
-      }
-      for (let i = 0; i + 1 < lowerRail.length; i += 1) {
-        const a = lowerRail[i]!
-        const b = lowerRail[i + 1]!
-        const pk = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`
-        if (coObserved.has(pk) || Math.abs(b.s - a.s) <= 90) addBaseline(a.id, b.id, railBaselines)
-      }
-      for (const up of upperRail) {
-        let bestLow: (typeof lowerRail)[number] | null = null
-        let bestDs = 16
-        for (const low of lowerRail) {
-          const pk = up.id < low.id ? `${up.id}::${low.id}` : `${low.id}::${up.id}`
-          const ds = Math.abs(up.s - low.s)
-          if (coObserved.has(pk) && ds < bestDs) {
-            bestDs = ds
-            bestLow = low
-          }
-        }
-        if (bestLow) addBaseline(up.id, bestLow.id, crossLinks)
-      }
-      for (const anchor of anchorControlPts) {
-        const coPeers = nonStations
-          .filter((p) => {
-            if (p.id === anchor.id) return false
-            const pk = anchor.id < p.id ? `${anchor.id}::${p.id}` : `${p.id}::${anchor.id}`
-            return coObserved.has(pk)
-          })
-          .sort((a, b) => Math.abs(a.s - anchor.s) - Math.abs(b.s - anchor.s))
-          .slice(0, 2)
-        for (const peer of coPeers) addBaseline(anchor.id, peer.id, railBaselines)
-      }
-    }
-
     const orderedStations = normalized.filter((p) => p.role === 'station').sort((a, b) => a.s - b.s)
-    const stationChainEdges: Array<{ key: string; from: string; to: string }> = []
-    for (let i = 0; i + 1 < orderedStations.length; i += 1) {
-      const a = orderedStations[i]!
-      const b = orderedStations[i + 1]!
-      if (Math.abs(b.s - a.s) <= 220) {
-        stationChainEdges.push({ key: `stchain::${a.id}::${b.id}`, from: a.id, to: b.id })
-      }
-    }
 
     const curveSagittaM =
       rawSpine.length >= 3
@@ -708,51 +786,141 @@ export function PlaneNetworkDiagram({
     return {
       normalized,
       byId,
+      isFreeStationCpiii,
       isCorridor,
+      orderedStations,
       principalAngleRad: angle,
       totalLengthM: Math.max(...normalized.map((p) => p.s)) - Math.min(...normalized.map((p) => p.s)),
       curveSagittaM,
       sightRays,
-      railBaselines,
-      crossLinks,
-      stationChainEdges,
-      stationTargets
+      directBaselines
     }
   }, [points, edges])
 
-  const effectiveMode: 'unfolded' | 'true-plan' =
-    viewModeChoice === 'auto' ? (geometry?.isCorridor ? 'unfolded' : 'true-plan') : viewModeChoice
+  const effectiveMode: 'cpiii-schematic' | 'unfolded' | 'true-plan' =
+    viewModeChoice === 'auto'
+      ? geometry?.isFreeStationCpiii
+        ? 'cpiii-schematic'
+        : geometry?.isCorridor
+          ? 'unfolded'
+          : 'true-plan'
+      : viewModeChoice
 
   const layout = useMemo(() => {
     if (!geometry) return null
-    const baseWidth = 880
-    const height = 276
-    const padX = 50
-    const padY = 40
+    const autoBaseWidth =
+      effectiveMode === 'cpiii-schematic'
+        ? Math.max(900, Math.min(1360, geometry.orderedStations.length * 52))
+        : 900
+    const width = Math.round(autoBaseWidth * planZoom)
+    const height = 286
+    const padX = 52
+    const padY = 44
+
+    if (effectiveMode === 'cpiii-schematic') {
+      // Railway Design Institute Standard CPIII Diagram (铁四院 HSR_CPIII / 中铁咨询 图4.2-1 / TB 10601):
+      // Upper horizontal trackside row: Up/Left CPIII hollow circles ○
+      // Center horizontal axis: Free-station solid circles ●
+      // Lower horizontal trackside row: Down/Right CPIII hollow circles ○
+      const minS = Math.min(...geometry.normalized.map((p) => p.s))
+      const maxS = Math.max(...geometry.normalized.map((p) => p.s))
+      const spanS = Math.max(1e-3, maxS - minS)
+      const scaleS = (width - padX * 2) / spanS
+
+      const yTop = 62
+      const yMid = 143
+      const yBottom = 224
+
+      const rawMapped = geometry.normalized.map((p) => {
+        const sx = padX + (p.s - minS) * scaleS
+        let sy = yMid
+        let rowTag: 'top' | 'mid' | 'bottom' | 'top-ext' | 'bottom-ext' = 'mid'
+        if (p.role === 'station') {
+          sy = yMid
+          rowTag = 'mid'
+        } else {
+          const isUpperById = /^s\d/i.test(p.id)
+          const isLowerById = /^x\d/i.test(p.id)
+          const isUpper = isUpperById ? true : isLowerById ? false : p.d >= 0
+          if (p.role === 'known' || candidateIds.has(p.id)) {
+            sy = isUpper ? yTop - 22 : yBottom + 22
+            rowTag = isUpper ? 'top-ext' : 'bottom-ext'
+          } else {
+            sy = isUpper ? yTop : yBottom
+            rowTag = isUpper ? 'top' : 'bottom'
+          }
+        }
+        return {
+          ...p,
+          sx,
+          sy,
+          rowTag,
+          labelOffsetY: 0,
+          localRefAngleRad: p.tangentRad
+        }
+      })
+
+      // Prevent horizontal symbol/label overlap within each row while keeping true longitudinal order
+      for (const targetRow of ['top', 'bottom', 'mid', 'top-ext', 'bottom-ext'] as const) {
+        const rowPts = rawMapped.filter((m) => m.rowTag === targetRow).sort((a, b) => a.sx - b.sx)
+        const minGapPx = targetRow === 'mid' ? 20 : 22
+        for (let i = 1; i < rowPts.length; i += 1) {
+          const prev = rowPts[i - 1]!
+          const curr = rowPts[i]!
+          if (curr.sx - prev.sx < minGapPx) {
+            curr.sx = Math.min(width - 24, prev.sx + minGapPx)
+          }
+        }
+        rowPts.forEach((pt, idx) => {
+          const tightPrev = idx > 0 && pt.sx - rowPts[idx - 1]!.sx < 38
+          if (targetRow === 'top' || targetRow === 'top-ext') {
+            pt.labelOffsetY = tightPrev && idx % 2 === 1 ? -19 : -10
+          } else if (targetRow === 'bottom' || targetRow === 'bottom-ext') {
+            pt.labelOffsetY = tightPrev && idx % 2 === 1 ? 24 : 15
+          } else {
+            pt.labelOffsetY = idx % 2 === 0 ? 15 : -9
+          }
+        })
+      }
+
+      return {
+        width,
+        height,
+        yTop,
+        yMid,
+        yBottom,
+        mapped: rawMapped,
+        byId: new Map(rawMapped.map((m) => [m.id, m]))
+      }
+    }
 
     if (effectiveMode === 'unfolded') {
       const minS = Math.min(...geometry.normalized.map((p) => p.s))
       const maxS = Math.max(...geometry.normalized.map((p) => p.s))
       const maxAbsD = Math.max(1.5, ...geometry.normalized.map((p) => Math.abs(p.d)))
       const spanS = Math.max(1e-3, maxS - minS)
-      const scaleS = (baseWidth - padX * 2) / spanS
+      const scaleS = (width - padX * 2) / spanS
       const scaleD = (height - padY * 2) / (2 * maxAbsD)
       const mapped = geometry.normalized.map((p) => ({
         ...p,
         sx: padX + (p.s - minS) * scaleS,
         sy: height / 2 - p.d * scaleD,
+        rowTag: (p.role === 'station' ? 'mid' : p.d >= 0 ? 'top' : 'bottom') as 'top' | 'mid' | 'bottom' | 'top-ext' | 'bottom-ext',
+        labelOffsetY: p.d >= 0 ? -10 : 15,
         localRefAngleRad: p.tangentRad
       }))
       return {
-        width: baseWidth,
+        width,
         height,
+        yTop: padY,
+        yMid: height / 2,
+        yBottom: height - padY,
         mapped,
         byId: new Map(mapped.map((m) => [m.id, m]))
       }
     }
 
-    // 1:1 True Isometric Coordinate View (preserves authentic horizontal curve without transverse distortion)
-    const width = Math.round(baseWidth * planZoom)
+    // 1:1 True Isometric Coordinate View
     const minU = Math.min(...geometry.normalized.map((p) => p.u))
     const maxU = Math.max(...geometry.normalized.map((p) => p.u))
     const minV = Math.min(...geometry.normalized.map((p) => p.v))
@@ -768,15 +936,20 @@ export function PlaneNetworkDiagram({
       ...p,
       sx: offsetX + (p.u - minU) * isoScale,
       sy: height - (offsetY + (p.v - minV) * isoScale),
+      rowTag: (p.role === 'station' ? 'mid' : p.v >= 0 ? 'top' : 'bottom') as 'top' | 'mid' | 'bottom' | 'top-ext' | 'bottom-ext',
+      labelOffsetY: p.v >= 0 ? -10 : 15,
       localRefAngleRad: geometry.principalAngleRad
     }))
     return {
       width,
       height,
+      yTop: padY,
+      yMid: height / 2,
+      yBottom: height - padY,
       mapped,
       byId: new Map(mapped.map((m) => [m.id, m]))
     }
-  }, [geometry, effectiveMode, planZoom])
+  }, [geometry, effectiveMode, planZoom, candidateIds])
 
   const maxMajMm = useMemo(() => {
     if (!ellipsesById || ellipsesById.size === 0) return 1
@@ -795,21 +968,58 @@ export function PlaneNetworkDiagram({
     )
   }
 
-  const activeFocusId = hoveredPointId ?? selectedPointId
-  const activeFocusPt = activeFocusId ? layout.byId.get(activeFocusId) : undefined
-  const activeStationTargets =
-    activeFocusId && geometry.stationTargets.has(activeFocusId)
-      ? [...(geometry.stationTargets.get(activeFocusId) ?? [])]
-      : []
+  const userFocusId = hoveredPointId ?? selectedPointId
+  const activeHighlightId =
+    userFocusId ??
+    (effectiveMode === 'cpiii-schematic' && showSingleStationFan ? cpiiiAudit.exemplarStationId : null)
+  const activeFocusPt = userFocusId ? layout.byId.get(userFocusId) : undefined
+  const activePointStations = userFocusId ? (cpiiiAudit.rayStationsByPointId.get(userFocusId) ?? []) : []
+  const activeStationTargets = userFocusId ? (cpiiiAudit.targetsByStationId.get(userFocusId) ?? []) : []
 
-  const pxPerMm = 22 / maxMajMm
+  const pxPerMm = 20 / maxMajMm
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-[#f8fafc] p-3 dark:border-white/10 dark:bg-slate-950/60">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2 text-[11px] dark:border-white/10">
+    <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white p-3 shadow-2xs dark:border-white/10 dark:bg-slate-950/70">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 pb-2 text-[11px] dark:border-white/10">
         <div className="flex flex-wrap items-center gap-1.5">
-          {geometry.isCorridor ? (
-            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs dark:border-white/10 dark:bg-white/5">
+          {geometry.isFreeStationCpiii ? (
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-white/10 dark:bg-white/5">
+              <button
+                type="button"
+                onClick={() => setViewModeChoice('cpiii-schematic')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  effectiveMode === 'cpiii-schematic'
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
+              >
+                标准 CPIII 边角交会网形图
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewModeChoice('unfolded')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  effectiveMode === 'unfolded'
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
+              >
+                真实轨距展开图
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewModeChoice('true-plan')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  effectiveMode === 'true-plan'
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
+              >
+                1:1 真实坐标曲线图
+              </button>
+            </div>
+          ) : geometry.isCorridor ? (
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-white/10 dark:bg-white/5">
               <button
                 type="button"
                 onClick={() => setViewModeChoice('unfolded')}
@@ -819,7 +1029,7 @@ export function PlaneNetworkDiagram({
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
                 }`}
               >
-                沿线路中心线展布（标准轨排图）
+                沿线路中心线展开图
               </button>
               <button
                 type="button"
@@ -839,111 +1049,137 @@ export function PlaneNetworkDiagram({
             </span>
           )}
 
-          {geometry.sightRays.length > 0 ? (
+          {geometry.isFreeStationCpiii && effectiveMode === 'cpiii-schematic' ? (
             <button
               type="button"
-              onClick={() => setShowSightRays((v) => !v)}
+              onClick={() => setShowSingleStationFan((v) => !v)}
               className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                showSightRays
-                  ? 'border-indigo-200 bg-indigo-50/80 text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-200'
+                showSingleStationFan
+                  ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-400/30 dark:bg-blue-500/15 dark:text-blue-200'
                   : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-white/5 dark:text-slate-300'
               }`}
             >
-              {showSightRays ? `已叠加实测照准视线 (${geometry.sightRays.length})` : `显示测站照准视线 (${geometry.sightRays.length})`}
+              {showSingleStationFan ? '单站交会扇面示意：开' : '单站交会扇面示意：关'}
             </button>
           ) : null}
 
-          {effectiveMode === 'true-plan' ? (
-            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] text-slate-600">
-              <span>横向缩放:</span>
-              {[1, 2, 3].map((z) => (
-                <button
-                  key={z}
-                  type="button"
-                  onClick={() => setPlanZoom(z)}
-                  className={`rounded px-1.5 py-0.5 font-mono ${planZoom === z ? 'bg-slate-800 text-white' : 'hover:bg-slate-100'}`}
-                >
-                  {z}x
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-300">
+            <span>横向比例:</span>
+            {[1, 2, 3].map((z) => (
+              <button
+                key={z}
+                type="button"
+                onClick={() => setPlanZoom(z)}
+                className={`rounded px-1.5 py-0.5 font-mono font-semibold ${
+                  planZoom === z
+                    ? 'bg-slate-800 text-white dark:bg-blue-600'
+                    : 'hover:bg-slate-100 dark:hover:bg-white/10'
+                }`}
+              >
+                {z}x
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="text-[11px] text-slate-600 dark:text-slate-300">
           {activeFocusPt ? (
-            <span className="font-medium text-indigo-700 dark:text-indigo-300">
+            <span className="font-semibold text-blue-700 dark:text-blue-300">
               {activeFocusPt.role === 'station'
-                ? `测站 ${activeFocusPt.id}：共实测照准 ${activeStationTargets.length} 点（${activeStationTargets.join(', ')}）`
-                : `点号 ${activeFocusPt.id}：X=${activeFocusPt.x.toFixed(3)}m, Y=${activeFocusPt.y.toFixed(3)}m`}
+                ? `自由测站 ${activeFocusPt.id}：多测回实测交会 ${activeStationTargets.length} 点（${activeStationTargets.join(', ')}）`
+                : `控制点 ${activeFocusPt.id}：共受 ${activePointStations.length} 条观测边交会（${
+                    activePointStations.length >= 3 ? '满足 ≥3 边规范' : '区间端头过渡点 <3 边'
+                  }${activePointStations.length > 0 ? ` · 测站: ${activePointStations.join(', ')}` : ''}）`}
+            </span>
+          ) : geometry.isFreeStationCpiii ? (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                ≥3条观测边达标 {cpiiiAudit.qualifiedMin3RayCount}/{cpiiiAudit.totalControlPointCount} 点（点均 {cpiiiAudit.meanRayCount.toFixed(1)} 边）
+              </span>
+              {cpiiiAudit.transitionUnder3RayCount > 0 ? (
+                <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                  端头过渡(&lt;3边) {cpiiiAudit.transitionUnder3RayCount} 点
+                </span>
+              ) : null}
+              <span className="text-slate-500 dark:text-slate-400">· 悬停任一 CPIII 点○或测站●可检视交会边</span>
             </span>
           ) : (
-            <span>
-              网长约 {geometry.totalLengthM.toFixed(0)} m
-              {geometry.curveSagittaM >= 1.5 ? ` · 线路平曲线矢距约 ${geometry.curveSagittaM.toFixed(1)} m` : ''}
-              {' · 悬停或点击测站可高亮照准视线'}
-            </span>
+            <span>网长约 {geometry.totalLengthM.toFixed(0)} m · 悬停或点击点位可高亮关联观测边</span>
           )}
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto rounded-lg border border-slate-100 bg-white dark:border-white/5 dark:bg-slate-950">
         <svg
           viewBox={`0 0 ${layout.width} ${layout.height}`}
-          style={effectiveMode === 'true-plan' && planZoom > 1 ? { minWidth: `${layout.width}px` } : undefined}
-          className="h-[256px] w-full select-none"
+          style={planZoom > 1 || layout.width > 960 ? { minWidth: `${layout.width}px` } : undefined}
+          className="h-[272px] w-full select-none"
           role="img"
-          aria-label="平面控制网拓扑与点位误差椭圆图"
+          aria-label="平面控制网多站边角交会拓扑与点位误差椭圆图"
         >
-          {/* Layer 1: Raw Total Station Sight Rays (.suc / .in2 direction + distance rays) */}
-          {showSightRays || activeFocusId
-            ? geometry.sightRays.map((ray) => {
-                const a = layout.byId.get(ray.from)
-                const b = layout.byId.get(ray.to)
-                if (!a || !b) return null
-                const isHighlighted =
-                  activeFocusId !== null && (ray.from === activeFocusId || ray.to === activeFocusId)
-                if (!showSightRays && !isHighlighted) return null
-                return (
-                  <line
-                    key={`ray-${ray.key}`}
-                    x1={a.sx}
-                    y1={a.sy}
-                    x2={b.sx}
-                    y2={b.sy}
-                    stroke={isHighlighted ? '#4f46e5' : '#94a3b8'}
-                    strokeOpacity={isHighlighted ? 0.92 : activeFocusId ? 0.12 : 0.28}
-                    strokeWidth={isHighlighted ? 1.85 : 0.85}
-                  />
-                )
-              })
-            : null}
+          <defs>
+            <marker
+              id="cpiii-sight-arrow"
+              viewBox="0 0 10 10"
+              refX="9.2"
+              refY="5"
+              markerWidth="5.5"
+              markerHeight="5.5"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#1d4ed8" />
+            </marker>
+          </defs>
 
-          {/* Layer 2: Cross-Track Section Links (CPIII paired left/right rail rungs) */}
-          {geometry.crossLinks.map((edge) => {
-            const a = layout.byId.get(edge.from)
-            const b = layout.byId.get(edge.to)
-            if (!a || !b) return null
-            return (
+          {/* Subtle railway trackside & centerline reference guides in standard CPIII schematic mode */}
+          {effectiveMode === 'cpiii-schematic' ? (
+            <g>
               <line
-                key={`cross-${edge.key}`}
-                x1={a.sx}
-                y1={a.sy}
-                x2={b.sx}
-                y2={b.sy}
-                stroke="#0d9488"
-                strokeOpacity={activeFocusId ? 0.3 : 0.55}
-                strokeDasharray="3 3"
-                strokeWidth={1.05}
+                x1={28}
+                y1={layout.yTop}
+                x2={layout.width - 24}
+                y2={layout.yTop}
+                stroke="#e2e8f0"
+                strokeWidth={1}
+                strokeDasharray="2 3"
               />
-            )
-          })}
+              <line
+                x1={28}
+                y1={layout.yMid}
+                x2={layout.width - 24}
+                y2={layout.yMid}
+                stroke="#cbd5e1"
+                strokeWidth={1}
+                strokeDasharray="6 4"
+              />
+              <line
+                x1={28}
+                y1={layout.yBottom}
+                x2={layout.width - 24}
+                y2={layout.yBottom}
+                stroke="#e2e8f0"
+                strokeWidth={1}
+                strokeDasharray="2 3"
+              />
+              <text x={12} y={layout.yTop + 3} className="fill-slate-400 text-[9px] font-semibold">
+                上/左轨
+              </text>
+              <text x={12} y={layout.yMid + 3} className="fill-slate-400 text-[9px] font-semibold">
+                设站线
+              </text>
+              <text x={12} y={layout.yBottom + 3} className="fill-slate-400 text-[9px] font-semibold">
+                下/右轨
+              </text>
+            </g>
+          ) : null}
 
-          {/* Layer 3: Control Network Baselines & Longitudinal CPIII Rail Pairs */}
-          {geometry.railBaselines.map((edge) => {
+          {/* Layer 1: Direct Control Point Baselines (classic traverse / triangulation networks) */}
+          {geometry.directBaselines.map((edge) => {
             const a = layout.byId.get(edge.from)
             const b = layout.byId.get(edge.to)
             if (!a || !b) return null
+            const isHighlighted =
+              activeHighlightId !== null && (edge.from === activeHighlightId || edge.to === activeHighlightId)
             return (
               <line
                 key={`base-${edge.key}`}
@@ -951,41 +1187,66 @@ export function PlaneNetworkDiagram({
                 y1={a.sy}
                 x2={b.sx}
                 y2={b.sy}
-                stroke="#0284c7"
-                strokeOpacity={activeFocusId ? 0.45 : 0.88}
-                strokeWidth={1.55}
+                stroke={isHighlighted ? '#1d4ed8' : '#1e293b'}
+                strokeOpacity={isHighlighted ? 0.96 : userFocusId ? 0.25 : 0.82}
+                strokeWidth={isHighlighted ? 2.1 : 1.45}
               />
             )
           })}
 
-          {/* Layer 4: Free-Station Sequential Move Trajectory */}
-          {geometry.stationChainEdges.map((edge) => {
-            const a = layout.byId.get(edge.from)
-            const b = layout.byId.get(edge.to)
+          {/* Layer 2: Base Multi-Station Bian-Jiao Observation Edges (crisp solid dark X-truss) */}
+          {geometry.sightRays.map((ray) => {
+            const a = layout.byId.get(ray.from)
+            const b = layout.byId.get(ray.to)
             if (!a || !b) return null
+            const isHighlighted =
+              activeHighlightId !== null && (ray.from === activeHighlightId || ray.to === activeHighlightId)
+            if (isHighlighted) return null
             return (
               <line
-                key={edge.key}
+                key={`ray-${ray.key}`}
                 x1={a.sx}
                 y1={a.sy}
                 x2={b.sx}
                 y2={b.sy}
-                stroke="#d97706"
-                strokeOpacity={0.78}
-                strokeDasharray="5 3"
-                strokeWidth={1.3}
+                className="stroke-slate-800 dark:stroke-slate-300"
+                strokeOpacity={userFocusId ? 0.2 : 0.72}
+                strokeWidth={1.15}
               />
             )
           })}
 
-          {/* Layer 5: Point Error Ellipses */}
+          {/* Layer 3: Highlighted Directional Sight Rays (● ──▶ ○) matching Railway Institute CPIII Diagram */}
+          {activeHighlightId
+            ? geometry.sightRays.map((ray) => {
+                if (ray.from !== activeHighlightId && ray.to !== activeHighlightId) return null
+                const a = layout.byId.get(ray.from)
+                const b = layout.byId.get(ray.to)
+                if (!a || !b) return null
+                return (
+                  <line
+                    key={`ray-hi-${ray.key}`}
+                    x1={a.sx}
+                    y1={a.sy}
+                    x2={b.sx}
+                    y2={b.sy}
+                    stroke="#1d4ed8"
+                    strokeOpacity={0.96}
+                    strokeWidth={2.05}
+                    markerEnd="url(#cpiii-sight-arrow)"
+                  />
+                )
+              })
+            : null}
+
+          {/* Layer 4: Point Error Ellipses */}
           {showEllipses && ellipsesById
             ? layout.mapped.map((pt) => {
                 if (pt.role === 'known') return null
                 const el = ellipsesById.get(pt.id)
                 if (!el || el.majorMm <= 0) return null
-                const rx = Math.max(3, Math.min(28, el.majorMm * pxPerMm))
-                const ry = Math.max(2, Math.min(24, el.minorMm * pxPerMm))
+                const rx = Math.max(3, Math.min(26, el.majorMm * pxPerMm))
+                const ry = Math.max(2, Math.min(22, el.minorMm * pxPerMm))
                 const rotDeg = el.azimuthDeg - pt.localRefAngleRad * RAD_TO_DEG
                 return (
                   <ellipse
@@ -1002,10 +1263,12 @@ export function PlaneNetworkDiagram({
               })
             : null}
 
-          {/* Layer 6: Interactive Control Points & Stations */}
+          {/* Layer 5: Authentic Railway Symbols (▲ Known Control, ● Free Station, ○ Hollow CPIII Prism) */}
           {layout.mapped.map((pt) => {
             const isCandidate = candidateIds.has(pt.id) && pt.role !== 'known'
-            const isFocused = activeFocusId === pt.id
+            const isFocused = activeHighlightId === pt.id
+            const rayCount = cpiiiAudit.rayStationsByPointId.get(pt.id)?.length ?? 0
+            const isUnder3Rays = geometry.isFreeStationCpiii && pt.role !== 'station' && rayCount > 0 && rayCount < 3
             const interactProps = {
               onMouseEnter: () => setHoveredPointId(pt.id),
               onMouseLeave: () => setHoveredPointId((prev) => (prev === pt.id ? null : prev)),
@@ -1016,59 +1279,95 @@ export function PlaneNetworkDiagram({
             if (pt.role === 'known') {
               return (
                 <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`} {...interactProps}>
+                  {isFocused ? <circle r={10} className="fill-rose-500/20" /> : null}
                   <polygon
                     points="0,-8 7.5,6 -7.5,6"
-                    className="fill-rose-600 stroke-white dark:stroke-slate-900"
-                    strokeWidth={isFocused ? 2.2 : 1.4}
+                    className="fill-rose-600 stroke-white dark:stroke-slate-950"
+                    strokeWidth={isFocused ? 2 : 1.3}
                   />
-                  <text y={-11} textAnchor="middle" className="fill-rose-700 text-[10.5px] font-bold dark:fill-rose-300">
+                  <text
+                    y={pt.labelOffsetY < 0 ? pt.labelOffsetY - 2 : pt.labelOffsetY + 2}
+                    textAnchor="middle"
+                    className="fill-rose-700 text-[10px] font-bold dark:fill-rose-300"
+                  >
                     {pt.id}
                   </text>
                 </g>
               )
             }
+
             if (pt.role === 'station') {
               return (
                 <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`} {...interactProps}>
-                  {isFocused ? <circle r={9} className="fill-indigo-500/20" /> : null}
-                  <rect
-                    x={-4.5}
-                    y={-4.5}
-                    width={9}
-                    height={9}
-                    rx={2}
+                  {isFocused ? <circle r={9.5} className="fill-blue-500/20" /> : null}
+                  <circle
+                    r={isFocused ? 4.8 : 3.9}
                     className={
                       isFocused
-                        ? 'fill-indigo-600 stroke-white dark:stroke-slate-900'
-                        : 'fill-amber-500 stroke-white dark:stroke-slate-900'
+                        ? 'fill-blue-700 stroke-white dark:fill-blue-400 dark:stroke-slate-950'
+                        : 'fill-slate-900 stroke-white dark:fill-slate-100 dark:stroke-slate-950'
                     }
                     strokeWidth={1.3}
                   />
-                  <text y={15} textAnchor="middle" className="fill-amber-800 text-[9px] font-semibold dark:fill-amber-300">
+                  <text
+                    y={pt.labelOffsetY}
+                    textAnchor="middle"
+                    className={
+                      isFocused
+                        ? 'fill-blue-700 text-[9px] font-bold dark:fill-blue-300'
+                        : 'fill-slate-600 text-[8.5px] font-semibold dark:fill-slate-400'
+                    }
+                  >
                     {pt.id}
                   </text>
                 </g>
               )
             }
+
+            // Standard CPIII Hollow Circle ○ (or Solid/Double Triangle for CPII candidate tie-in point)
+            if (isCandidate && geometry.isFreeStationCpiii) {
+              return (
+                <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`} {...interactProps}>
+                  {isFocused ? <circle r={10} className="fill-emerald-500/20" /> : null}
+                  <polygon
+                    points="0,-7.5 7,5.5 -7,5.5"
+                    className="fill-emerald-600 stroke-white dark:stroke-slate-950"
+                    strokeWidth={1.3}
+                  />
+                  <text
+                    y={pt.labelOffsetY < 0 ? pt.labelOffsetY - 1 : pt.labelOffsetY + 2}
+                    textAnchor="middle"
+                    className="fill-emerald-800 text-[10px] font-bold dark:fill-emerald-300"
+                  >
+                    {pt.id}
+                  </text>
+                </g>
+              )
+            }
+
             return (
               <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`} {...interactProps}>
-                {isFocused ? <circle r={8.5} className="fill-indigo-500/20" /> : null}
+                {isFocused ? <circle r={9.5} className="fill-blue-500/20" /> : null}
                 <circle
-                  r={isCandidate ? 5.2 : 3.8}
+                  r={5.3}
                   className={
-                    isCandidate
-                      ? 'fill-emerald-600 stroke-white dark:fill-emerald-400 dark:stroke-slate-900'
-                      : 'fill-sky-600 stroke-white dark:fill-sky-400 dark:stroke-slate-900'
+                    isFocused
+                      ? 'fill-white stroke-blue-700 dark:fill-slate-950 dark:stroke-blue-400'
+                      : isUnder3Rays
+                        ? 'fill-amber-50 stroke-amber-600 dark:fill-slate-950 dark:stroke-amber-400'
+                        : 'fill-white stroke-slate-900 dark:fill-slate-950 dark:stroke-slate-100'
                   }
-                  strokeWidth={1.2}
+                  strokeWidth={isFocused ? 2.4 : 1.95}
                 />
                 <text
-                  y={pt.sy > layout.height / 2 ? 13 : -8}
+                  y={pt.labelOffsetY}
                   textAnchor="middle"
                   className={
-                    isCandidate
-                      ? 'fill-emerald-800 text-[10px] font-bold dark:fill-emerald-300'
-                      : 'fill-slate-700 text-[9px] font-medium dark:fill-slate-300'
+                    isFocused
+                      ? 'fill-blue-700 text-[9.5px] font-bold dark:fill-blue-300'
+                      : isUnder3Rays
+                        ? 'fill-amber-800 text-[9px] font-semibold dark:fill-amber-300'
+                        : 'fill-slate-800 text-[9px] font-semibold dark:fill-slate-200'
                   }
                 >
                   {pt.id}
@@ -1083,30 +1382,28 @@ export function PlaneNetworkDiagram({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3.5">
             <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rotate-45 bg-rose-600" /> 已知起算控制点
+              <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-slate-900 bg-white dark:border-slate-100 dark:bg-slate-950" /> CPIII 控制点 ○（≥3边交会）
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-600" /> 推荐联测候选点
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-xs bg-amber-500" /> 自由设站测站
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-sky-600" /> 待定控制点
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-0.5 w-4 bg-sky-600" /> 控制网/轨排基线
-            </span>
-            {geometry.stationChainEdges.length > 0 ? (
+            {cpiiiAudit.transitionUnder3RayCount > 0 ? (
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-0 border-t-2 border-dashed border-amber-600 w-4" /> 搬站路线
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-amber-600 bg-amber-50" /> 端头过渡点 ○（&lt;3边）
               </span>
             ) : null}
-            {geometry.sightRays.length > 0 ? (
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-0.5 w-4 bg-slate-400" /> 测站实测照准视线
-              </span>
-            ) : null}
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-slate-900 dark:bg-slate-100" /> 自由设站测站 ●
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-0 w-0 border-x-[5px] border-b-[9px] border-x-transparent border-b-rose-600" /> 固定起算控制点 ▲
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-0 w-0 border-x-[5px] border-b-[9px] border-x-transparent border-b-emerald-600" /> 联测上级控制点 ▲
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-0.5 w-4 bg-slate-800 dark:bg-slate-200" /> 多测回边角交会观测边
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-300">
+              <span className="inline-block h-0.5 w-4 bg-blue-700" /> 单站/焦点交会方向扇面 ──▶
+            </span>
             {showEllipses ? (
               <span className="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-300">
                 <span className="inline-block h-2.5 w-4 rounded-full border border-sky-600 bg-sky-500/20" /> 点位误差椭圆
@@ -1115,9 +1412,9 @@ export function PlaneNetworkDiagram({
           </div>
         </div>
         <div className="text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
-          网线来源说明：细灰/靛蓝射线由原始手簿（.suc / .in2）全站仪多测回方向与距离实测照准记录直接生成；蓝色实线连接同站共视相邻控制点（左右轨排基线与端头联测边），青色虚线为对侧横联断面，橙色虚线为自由设站顺次搬站轨迹。
-          {effectiveMode === 'unfolded' && geometry.curveSagittaM >= 1.5
-            ? ` 当前已沿隧道平滑中心线展开显示（真实线路含约 ${geometry.curveSagittaM.toFixed(1)} m 平曲线，可切换「1:1 真实坐标曲线图」查看原始走向）。`
+          网形规范说明：参照铁路设计院 CPIII 处理软件（TB 10601）标准样式绘制，仅绘制真实全站仪多测回方向+距离交会观测边（●──○），不虚构轨排连线；区间内部每个 CPIII 空心圆点 ○ 均由连续 3～4 个自由设站实测交会形成多重菱形边角网。
+          {effectiveMode === 'cpiii-schematic' && geometry.curveSagittaM >= 1.5
+            ? ` 真实线路含约 ${geometry.curveSagittaM.toFixed(1)} m 平曲线，可切换「1:1 真实坐标曲线图」检视实际平面线形。`
             : ''}
         </div>
       </div>
@@ -1242,6 +1539,501 @@ export function LevelingNetworkDiagram({
             <span className="inline-block h-0.5 w-4 bg-teal-600" /> 水准/三角高程测段（观测高差 Δh · 路线长 km）
           </span>
         </div>
+      </div>
+    </div>
+  )
+}
+
+export function StandardReportCenterCard({
+  projectName,
+  pkg,
+  busy,
+  runtimeReady,
+  onGenerateStandardReport,
+  onPreviewArchiveFile,
+  onAskAiReview
+}: {
+  projectName: string
+  pkg: ControlPackageView
+  busy: boolean
+  runtimeReady: boolean
+  onGenerateStandardReport: (payload: {
+    reportProfile: SurveyReportProfileView
+    referenceComparisonText?: string
+    clearReferenceComparison?: boolean
+    openPreviewFormat?: 'md' | 'docx' | 'pdf'
+  }) => Promise<void>
+  onPreviewArchiveFile: (relativePath: string) => void
+  onAskAiReview: (promptText: string) => void
+}): ReactElement {
+  const savedProfile = pkg.reportProfile
+  const [surveyStage, setSurveyStage] = useState<SurveyReportStageView>(savedProfile?.surveyStage ?? 'initial-build')
+  const [reportRole, setReportRole] = useState<SurveyReportRoleView>(savedProfile?.reportRole ?? 'survey-unit')
+  const [projectTitle, setProjectTitle] = useState(savedProfile?.projectTitle ?? '')
+  const [sectionName, setSectionName] = useState(savedProfile?.sectionName ?? projectName)
+  const [mileageRange, setMileageRange] = useState(savedProfile?.mileageRange ?? '')
+  const [surveyUnitName, setSurveyUnitName] = useState(savedProfile?.surveyUnitName ?? '')
+  const [assessmentUnitName, setAssessmentUnitName] = useState(savedProfile?.assessmentUnitName ?? '')
+  const [prismOffsetStr, setPrismOffsetStr] = useState(
+    String(savedProfile?.prismHeightOffsetM !== undefined ? savedProfile.prismHeightOffsetM : -0.01)
+  )
+  const [comparisonTolerancePreset, setComparisonTolerancePreset] = useState<'cpiii-tb10601' | 'metro-gb50308'>(
+    savedProfile?.comparisonTolerancePreset ?? 'cpiii-tb10601'
+  )
+  const [referenceTextDraft, setReferenceTextDraft] = useState('')
+  const [referenceFileName, setReferenceFileName] = useState<string | null>(null)
+  const [showMetaFields, setShowMetaFields] = useState(false)
+  const [showComparisonRows, setShowComparisonRows] = useState(false)
+  const refFileInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (!savedProfile) return
+    setSurveyStage(savedProfile.surveyStage ?? 'initial-build')
+    setReportRole(savedProfile.reportRole ?? 'survey-unit')
+    if (savedProfile.projectTitle !== undefined) setProjectTitle(savedProfile.projectTitle)
+    if (savedProfile.sectionName !== undefined) setSectionName(savedProfile.sectionName)
+    if (savedProfile.mileageRange !== undefined) setMileageRange(savedProfile.mileageRange)
+    if (savedProfile.surveyUnitName !== undefined) setSurveyUnitName(savedProfile.surveyUnitName)
+    if (savedProfile.assessmentUnitName !== undefined) setAssessmentUnitName(savedProfile.assessmentUnitName)
+    if (savedProfile.prismHeightOffsetM !== undefined) setPrismOffsetStr(String(savedProfile.prismHeightOffsetM))
+    if (savedProfile.comparisonTolerancePreset) setComparisonTolerancePreset(savedProfile.comparisonTolerancePreset)
+  }, [savedProfile])
+
+  const activeTitle =
+    reportRole === 'assessment-unit'
+      ? surveyStage === 're-measurement'
+        ? '《轨道控制网复测第三方独立评估报告》'
+        : '《轨道控制网初测第三方独立评估报告》'
+      : surveyStage === 're-measurement'
+        ? '《控制网复测严密平差与稳定性分析技术总结报告》'
+        : '《控制网建网测量严密平差技术总结报告》'
+
+  const buildProfilePayload = (
+    overrideStage = surveyStage,
+    overrideRole = reportRole
+  ): SurveyReportProfileView => {
+    const parsedPrism = Number(prismOffsetStr)
+    return {
+      surveyStage: overrideStage,
+      reportRole: overrideRole,
+      ...(projectTitle.trim() ? { projectTitle: projectTitle.trim() } : {}),
+      ...(sectionName.trim() ? { sectionName: sectionName.trim() } : {}),
+      ...(mileageRange.trim() ? { mileageRange: mileageRange.trim() } : {}),
+      ...(surveyUnitName.trim() ? { surveyUnitName: surveyUnitName.trim() } : {}),
+      ...(assessmentUnitName.trim() ? { assessmentUnitName: assessmentUnitName.trim() } : {}),
+      prismHeightOffsetM: Number.isFinite(parsedPrism) ? parsedPrism : -0.01,
+      comparisonTolerancePreset
+    }
+  }
+
+  const handleImportRefFile = async (file: File): Promise<void> => {
+    const text = await file.text()
+    setReferenceFileName(file.name)
+    setReferenceTextDraft((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text))
+  }
+
+  const verdict = pkg.reportVerdict?.verdict ?? '待复核'
+  const verdictTone =
+    verdict === '合格'
+      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200'
+      : verdict === '不合格'
+        ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200'
+        : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200'
+
+  const cmp = pkg.comparisonSummary ?? null
+  const existingRefCount = pkg.referenceComparisonPoints?.length ?? 0
+  const showComparisonBox = surveyStage === 're-measurement' || reportRole === 'assessment-unit' || existingRefCount > 0
+
+  const reportMdFile = pkg.archiveFiles.find(
+    (f) => f.category === '04_严密平差报告' && f.fileName.endsWith('.md') && f.fileName !== '控制网严密平差计算书.md'
+  ) ?? pkg.archiveFiles.find((f) => f.fileName === '控制网严密平差计算书.md')
+  const reportDocxFile = pkg.archiveFiles.find(
+    (f) => f.category === '04_严密平差报告' && f.fileName.endsWith('.docx') && f.fileName !== '控制网严密平差报告.docx'
+  ) ?? pkg.archiveFiles.find((f) => f.fileName === '控制网严密平差报告.docx')
+  const reportPdfFile = pkg.archiveFiles.find(
+    (f) => f.category === '04_严密平差报告' && f.fileName.endsWith('.pdf') && f.fileName !== '控制网严密平差报告.pdf'
+  ) ?? pkg.archiveFiles.find((f) => f.fileName === '控制网严密平差报告.pdf')
+  const netPngFile = pkg.archiveFiles.find((f) => f.fileName.endsWith('_标准CPIII边角交会网形图.png'))
+
+  return (
+    <div
+      className="rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/55 via-white to-slate-50/70 p-4 shadow-2xs dark:border-blue-400/20 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900"
+      data-testid="standard-report-center-card"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/75 pb-3 dark:border-white/10">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+              铁路/城轨规范报告引擎
+            </span>
+            <h4 className="text-[14px] font-semibold text-ds-ink">
+              标准控制网平差技术总结与第三方独立评估报告中心
+            </h4>
+            <span className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${verdictTone}`}>
+              当前综合结论：{verdict}
+            </span>
+          </div>
+          <p className="mt-1 text-[11.5px] text-ds-muted">
+            当前激活模板：<strong className="font-semibold text-ds-ink">{activeTitle}</strong>
+            {' · '}自动嵌入标准 CPIII 多测回边角交会网形图、自由网与约束网精度统计表及留空人工签认页（Word / PDF / Markdown 同步落盘）
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowMetaFields((v) => !v)}
+            className="rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+          >
+            {showMetaFields ? '收起封面与仪器参数' : '填写单位/区间/棱镜常数'}
+          </button>
+          <button
+            type="button"
+            disabled={!runtimeReady || busy}
+            onClick={() =>
+              void onGenerateStandardReport({
+                reportProfile: buildProfilePayload(),
+                ...(referenceTextDraft.trim() ? { referenceComparisonText: referenceTextDraft } : {}),
+                openPreviewFormat: 'md'
+              })
+            }
+            className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-[12px] font-semibold text-white shadow-2xs transition hover:bg-blue-700 disabled:opacity-50"
+          >
+            <span>生成标准报告并在侧栏打开预览</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 2x2 Stage & Role Selector */}
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div className="rounded-lg border border-slate-200/80 bg-white/90 p-2.5 dark:border-white/10 dark:bg-white/[0.03]">
+          <div className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            1. 选择测量阶段性质（建网初测 vs 定期复测）
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSurveyStage('initial-build')}
+              className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                surveyStage === 'initial-build'
+                  ? 'border-blue-500 bg-blue-50/90 text-blue-900 dark:bg-blue-500/20 dark:text-blue-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300'
+              }`}
+            >
+              <div className="text-[12px] font-bold">建网测量（初测）</div>
+              <div className="mt-0.5 text-[10.5px] opacity-80">首期控制网建立、自由网与约束网精度评定</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSurveyStage('re-measurement')}
+              className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                surveyStage === 're-measurement'
+                  ? 'border-blue-500 bg-blue-50/90 text-blue-900 dark:bg-blue-500/20 dark:text-blue-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300'
+              }`}
+            >
+              <div className="text-[12px] font-bold">复测测量（定期复测）</div>
+              <div className="mt-0.5 text-[10.5px] opacity-80">含原测 ΔX/ΔY/ΔH 与相邻相对变形稳定性评定</div>
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200/80 bg-white/90 p-2.5 dark:border-white/10 dark:bg-white/[0.03]">
+          <div className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            2. 选择报告出具角色（测量单位 vs 评估单位）
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setReportRole('survey-unit')}
+              className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                reportRole === 'survey-unit'
+                  ? 'border-indigo-500 bg-indigo-50/90 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300'
+              }`}
+            >
+              <div className="text-[12px] font-bold">测量单位（施测方）</div>
+              <div className="mt-0.5 text-[10.5px] opacity-80">输出《测量技术总结报告》与三部分交付清单</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportRole('assessment-unit')}
+              className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                reportRole === 'assessment-unit'
+                  ? 'border-indigo-500 bg-indigo-50/90 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-100'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300'
+              }`}
+            >
+              <div className="text-[12px] font-bold">评估单位（第三方评估）</div>
+              <div className="mt-0.5 text-[10.5px] opacity-80">输出《第三方独立评估报告》及报送成果复算比对</div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Optional Project & Instrument Metadata Inputs */}
+      {showMetaFields ? (
+        <div className="mt-3 grid gap-2.5 rounded-lg border border-slate-200/80 bg-white p-3 sm:grid-cols-3 dark:border-white/10 dark:bg-white/[0.02]">
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">项目 / 线路全称</span>
+            <input
+              value={projectTitle}
+              onChange={(e) => setProjectTitle(e.target.value)}
+              placeholder="如：新建沪渝蓉高速铁路 / 轨道交通X号线"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">测段区间名称</span>
+            <input
+              value={sectionName}
+              onChange={(e) => setSectionName(e.target.value)}
+              placeholder={projectName}
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">起讫里程范围</span>
+            <input
+              value={mileageRange}
+              onChange={(e) => setMileageRange(e.target.value)}
+              placeholder="如：DK12+000 ～ DK12+960"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">施测单位全称</span>
+            <input
+              value={surveyUnitName}
+              onChange={(e) => setSurveyUnitName(e.target.value)}
+              placeholder="如：中铁XX局集团精密工程测量队"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">评估 / 监理审查单位</span>
+            <input
+              value={assessmentUnitName}
+              onChange={(e) => setAssessmentUnitName(e.target.value)}
+              placeholder="如：铁路设计院航测遥感院 / 第三方测量评估组"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">棱镜中心与水准杆顶高差常数 (m)</span>
+            <input
+              value={prismOffsetStr}
+              onChange={(e) => setPrismOffsetStr(e.target.value)}
+              placeholder="-0.010"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+        </div>
+      ) : null}
+
+      {/* Re-measurement Previous-Epoch OR Assessment Reference Comparison Section */}
+      {showComparisonBox ? (
+        <div className="mt-3 space-y-2.5 rounded-lg border border-slate-200/85 bg-white p-3 dark:border-white/10 dark:bg-white/[0.02]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[12px] font-semibold text-ds-ink">
+                {surveyStage === 're-measurement'
+                  ? '上期原测（首期建网）坐标与高程成果对比（计算 ΔX / ΔY / ΔH 及相邻点相对变形）'
+                  : '施工单位报送平差成果独立复算比对（支持铁路标准 .cor / .our / .csv / .txt）'}
+              </div>
+              <div className="text-[11px] text-ds-muted">
+                已入库对比基准点：{existingRefCount} 个
+                {referenceFileName ? ` · 待提交文件：${referenceFileName}` : ''}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={comparisonTolerancePreset}
+                onChange={(e) => setComparisonTolerancePreset(e.target.value as 'cpiii-tb10601' | 'metro-gb50308')}
+                className="h-7.5 rounded-md border border-ds-border bg-ds-card px-2 text-[11px] text-ds-ink"
+              >
+                <option value="cpiii-tb10601">高速铁路 CPIII 限差（TB 10601：点位4mm / 相邻2mm / 高程3mm）</option>
+                <option value="metro-gb50308">城市轨道交通限差（GB/T 50308：点位6mm / 相邻3mm / 高程4mm）</option>
+              </select>
+              <input
+                ref={refFileInputRef}
+                type="file"
+                accept=".cor,.our,.csv,.txt,.dat,.xyo"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? [])
+                  void Promise.all(files.map((f) => handleImportRefFile(f)))
+                  e.target.value = ''
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => refFileInputRef.current?.click()}
+                className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+              >
+                导入 .cor / .our / .csv 成果文件
+              </button>
+              {existingRefCount > 0 || referenceTextDraft.trim() ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setReferenceTextDraft('')
+                    setReferenceFileName(null)
+                    void onGenerateStandardReport({
+                      reportProfile: buildProfilePayload(),
+                      clearReferenceComparison: true
+                    })
+                  }}
+                  className="rounded-md border border-ds-border px-2 py-1 text-[11px] text-ds-muted hover:text-rose-600"
+                >
+                  清空对比基准
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <textarea
+            rows={3}
+            value={referenceTextDraft}
+            onChange={(e) => setReferenceTextDraft(e.target.value)}
+            placeholder="可直接粘贴上期原测或施工报送坐标高程表（支持 .cor「序号 点号 X Y Mx My Mp」、.our「序号,点号,H,MH」或「点号,X,Y,H」），点击右上角「生成标准报告」自动计算逐点及相邻点相对较差…"
+            className="w-full rounded-md border border-ds-border-muted bg-slate-50/60 p-2 font-mono text-[11.5px] text-ds-ink outline-none focus:border-blue-500 dark:bg-white/[0.03]"
+          />
+
+          {cmp ? (
+            <div className="space-y-2 rounded-lg border border-slate-200/80 bg-slate-50/75 p-2.5 text-[11.5px] dark:border-white/10 dark:bg-white/[0.02]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                  <span className="font-sans font-semibold text-ds-ink">
+                    匹配点数：{cmp.pointRows.length}
+                  </span>
+                  <span>
+                    最大|ΔX|={cmp.maxAbsDxMm.toFixed(2)}mm · |ΔY|={cmp.maxAbsDyMm.toFixed(2)}mm（≤{cmp.planarPointLimitMm}mm）
+                  </span>
+                  <span>
+                    相邻相对={cmp.maxAdjacentPlanarMm.toFixed(2)}mm（≤{cmp.planarAdjacentLimitMm}mm）
+                  </span>
+                  {cmp.matchedHeightCount > 0 ? (
+                    <span>
+                      最大|ΔH|={cmp.maxAbsDhMm.toFixed(2)}mm（≤{cmp.heightPointLimitMm}mm）
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+                      cmp.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {cmp.passed ? '全部满足规范限差' : `点超限 ${cmp.exceededPointCount} · 相邻超限 ${cmp.exceededAdjacentCount}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowComparisonRows((v) => !v)}
+                    className="text-[11px] font-semibold text-blue-600 hover:underline"
+                  >
+                    {showComparisonRows ? '收起逐点较差表' : `展开逐点较差表 (${cmp.pointRows.length})`}
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] leading-5 text-ds-muted">{cmp.conclusionZh}</p>
+
+              {showComparisonRows ? (
+                <div className="max-h-56 overflow-auto rounded-md border border-ds-border-muted bg-ds-card">
+                  <table className="min-w-full text-left text-[11px]">
+                    <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-100/95 text-[10.5px] text-ds-muted dark:bg-slate-900">
+                      <tr>
+                        <th className="px-2.5 py-1.5">点号</th>
+                        <th className="px-2.5 py-1.5">基准 X(m)</th>
+                        <th className="px-2.5 py-1.5">本期 X(m)</th>
+                        <th className="px-2.5 py-1.5">ΔX(mm)</th>
+                        <th className="px-2.5 py-1.5">ΔY(mm)</th>
+                        <th className="px-2.5 py-1.5">ΔP(mm)</th>
+                        <th className="px-2.5 py-1.5">ΔH(mm)</th>
+                        <th className="px-2.5 py-1.5">评定</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/50 font-mono">
+                      {cmp.pointRows.map((r) => (
+                        <tr key={r.id}>
+                          <td className="px-2.5 py-1 font-semibold text-ds-ink">{r.id}</td>
+                          <td className="px-2.5 py-1">{r.refX !== undefined ? r.refX.toFixed(4) : '—'}</td>
+                          <td className="px-2.5 py-1">{r.curX !== undefined ? r.curX.toFixed(4) : '—'}</td>
+                          <td className="px-2.5 py-1">{r.dxMm !== undefined ? r.dxMm.toFixed(2) : '—'}</td>
+                          <td className="px-2.5 py-1">{r.dyMm !== undefined ? r.dyMm.toFixed(2) : '—'}</td>
+                          <td className="px-2.5 py-1">{r.dpMm !== undefined ? r.dpMm.toFixed(2) : '—'}</td>
+                          <td className="px-2.5 py-1">{r.dhMm !== undefined ? r.dhMm.toFixed(2) : '—'}</td>
+                          <td className="px-2.5 py-1 font-sans">
+                            <span className={r.passed ? 'text-emerald-700' : 'font-bold text-rose-600'}>
+                              {r.passed ? '合格' : '超限'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Quick Deliverable Preview Pills (opens each file as an independent closable tab in right sidebar!) */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 text-[11.5px] dark:border-white/10">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-medium text-ds-muted">快捷在右侧多标签栏打开：</span>
+          {reportMdFile ? (
+            <button
+              type="button"
+              onClick={() => onPreviewArchiveFile(reportMdFile.relativePath)}
+              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+            >
+              预览标准报告 (.md)
+            </button>
+          ) : null}
+          {reportDocxFile ? (
+            <button
+              type="button"
+              onClick={() => onPreviewArchiveFile(reportDocxFile.relativePath)}
+              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+            >
+              预览正式 Word (.docx)
+            </button>
+          ) : null}
+          {reportPdfFile ? (
+            <button
+              type="button"
+              onClick={() => onPreviewArchiveFile(reportPdfFile.relativePath)}
+              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+            >
+              预览签审版 (.pdf)
+            </button>
+          ) : null}
+          {netPngFile ? (
+            <button
+              type="button"
+              onClick={() => onPreviewArchiveFile(netPngFile.relativePath)}
+              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+            >
+              预览标准 CPIII 网形图 (.png)
+            </button>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          onClick={() =>
+            onAskAiReview(
+              `请按「${surveyStage === 're-measurement' ? '复测测量' : '建网测量'} × ${reportRole === 'assessment-unit' ? '第三方独立评估单位' : '测量施测单位'}」角色，审查当前「${projectName}」的严密平差成果与综合结论（${verdict}），重点核查外业多测回限差、≥3条边交会网形、自由网与约束网精度统计${cmp ? `及复测/复算较差对比（最大|ΔX|=${cmp.maxAbsDxMm.toFixed(2)}mm, 相邻相对=${cmp.maxAdjacentPlanarMm.toFixed(2)}mm）` : ''}，给出专业审查意见。`
+            )
+          }
+          className="text-[11.5px] font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
+        >
+          让 Survey AI 按当前角色深度审查报告 →
+        </button>
       </div>
     </div>
   )
