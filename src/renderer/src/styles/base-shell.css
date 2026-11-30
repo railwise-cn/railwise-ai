@@ -2774,7 +2774,9 @@ pre {
 .ds-chat-composer textarea:focus,
 .ds-chat-composer textarea:focus-visible,
 .ds-inline-field:focus,
-.ds-inline-field:focus-visible {
+.ds-inline-field:focus-visible,
+:is(input, textarea, select).outline-none:focus,
+:is(input, textarea, select).outline-none:focus-visible {
   outline: none;
   outline-offset: 0;
 }

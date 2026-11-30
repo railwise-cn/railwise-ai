@@ -1939,31 +1939,37 @@ export function ControlNetworkGuidedWorkbench({
 
               {showThirdSideDetail && pkg.thirdSideCheck ? (
                 <div className="max-h-52 overflow-auto rounded-lg border border-ds-border-muted bg-ds-card">
-                  <table className="min-w-full text-left text-[11px]">
-                    <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-100 text-[10.5px] text-ds-muted dark:bg-slate-900">
+                  <table className="min-w-[680px] w-full text-left text-[11px]">
+                    <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-100 text-[10.5px] text-ds-muted dark:bg-[#1c1f26]">
                       <tr>
-                        <th className="px-3 py-1.5">共视点对 (A—B)</th>
-                        <th className="px-3 py-1.5">共视测站数</th>
-                        <th className="px-3 py-1.5">隐含第三边均值 (m)</th>
-                        <th className="px-3 py-1.5">跨站极差 Δd (mm)</th>
-                        <th className="px-3 py-1.5">规范限差</th>
-                        <th className="px-3 py-1.5">定位测站</th>
-                        <th className="px-3 py-1.5">结论</th>
+                        <th className="whitespace-nowrap px-3 py-1.5">共视点对 (A—B)</th>
+                        <th className="whitespace-nowrap px-3 py-1.5">共视测站数</th>
+                        <th className="whitespace-nowrap px-3 py-1.5">隐含第三边均值 (m)</th>
+                        <th className="whitespace-nowrap px-3 py-1.5">跨站极差 Δd (mm)</th>
+                        <th className="whitespace-nowrap px-3 py-1.5">规范限差</th>
+                        <th className="whitespace-nowrap px-3 py-1.5">定位测站</th>
+                        <th className="whitespace-nowrap px-3 py-1.5">结论</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-ds-border-muted/50 font-mono">
                       {pkg.thirdSideCheck.rows.slice(0, 60).map((r) => (
                         <tr key={`${r.pointA}-${r.pointB}`}>
-                          <td className="px-3 py-1 font-semibold text-ds-ink">
+                          <td className="whitespace-nowrap px-3 py-1 font-semibold text-ds-ink">
                             {r.pointA} — {r.pointB}
                           </td>
-                          <td className="px-3 py-1">{r.stationCount} 站</td>
-                          <td className="px-3 py-1">{r.meanChordM.toFixed(4)}</td>
-                          <td className="px-3 py-1 font-semibold">{r.spreadMm.toFixed(2)}</td>
-                          <td className="px-3 py-1">≤{r.limitMm.toFixed(1)} mm</td>
-                          <td className="px-3 py-1">{r.suspectStationId ?? '—'}</td>
-                          <td className="px-3 py-1 font-sans">
-                            <span className={r.passed ? 'text-emerald-700' : 'font-bold text-rose-600'}>
+                          <td className="whitespace-nowrap px-3 py-1">{r.stationCount} 站</td>
+                          <td className="whitespace-nowrap px-3 py-1">{r.meanChordM.toFixed(4)}</td>
+                          <td className="whitespace-nowrap px-3 py-1 font-semibold">{r.spreadMm.toFixed(2)}</td>
+                          <td className="whitespace-nowrap px-3 py-1">≤{r.limitMm.toFixed(1)} mm</td>
+                          <td className="whitespace-nowrap px-3 py-1">{r.suspectStationId ?? '—'}</td>
+                          <td className="whitespace-nowrap px-3 py-1 font-sans">
+                            <span
+                              className={
+                                r.passed
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : 'font-bold text-rose-600 dark:text-rose-300'
+                              }
+                            >
                               {r.passed ? '合格' : '超限'}
                             </span>
                           </td>
@@ -2450,13 +2456,13 @@ export function ControlNetworkGuidedWorkbench({
                   </button>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/50 text-[11px] text-ds-muted dark:bg-white/[0.01]">
+                  <table className="min-w-[660px] w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/80 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                       <tr>
-                        <th className="px-3.5 py-2 font-medium">控制点号</th>
-                        <th className="px-3.5 py-2 font-medium">X 北坐标 (m)</th>
-                        <th className="px-3.5 py-2 font-medium">Y 东坐标 (m)</th>
-                        <th className="px-3.5 py-2 font-medium">高程 H (m，可选联动高程网)</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">控制点号</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">X 北坐标 (m)</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">Y 东坐标 (m)</th>
+                        <th className="whitespace-nowrap px-3.5 py-2 font-medium">高程 H (m，可选联动高程网)</th>
                         <th className="w-12 px-3 py-2" />
                       </tr>
                     </thead>
@@ -2564,50 +2570,52 @@ export function ControlNetworkGuidedWorkbench({
                     <Plus className="h-3.5 w-3.5" /> 添加已知水准点
                   </button>
                 </div>
-                <table className="min-w-full text-left text-[12px]">
-                  <thead className="border-b border-ds-border-muted bg-slate-50/50 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
-                    <tr>
-                      <th className="px-3.5 py-2">水准点号 (BM)</th>
-                      <th className="px-3.5 py-2">已知高程 H (m)</th>
-                      <th className="w-12 px-3 py-2" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-ds-border-muted/70">
-                    {benchmarkRows.map((row, idx) => (
-                      <tr key={row.rowKey}>
-                        <td className="px-3 py-1.5">
-                          <input
-                            value={row.id}
-                            placeholder="如 BM01"
-                            onChange={(e) =>
-                              setBenchmarkRows((cur) => cur.map((r, i) => (i === idx ? { ...r, id: e.target.value } : r)))
-                            }
-                            className="h-8 w-44 rounded-md border border-ds-border-muted bg-ds-card px-2.5 font-mono text-[12px]"
-                          />
-                        </td>
-                        <td className="px-3 py-1.5">
-                          <input
-                            value={row.height}
-                            placeholder="如 12.54320"
-                            onChange={(e) =>
-                              setBenchmarkRows((cur) => cur.map((r, i) => (i === idx ? { ...r, height: e.target.value } : r)))
-                            }
-                            className="h-8 w-48 rounded-md border border-ds-border-muted bg-ds-card px-2.5 tabular-nums text-[12px]"
-                          />
-                        </td>
-                        <td className="px-3 py-1.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setBenchmarkRows((cur) => cur.filter((_, i) => i !== idx))}
-                            className="rounded p-1 text-ds-faint hover:text-rose-600"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="min-w-[480px] w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/80 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <tr>
+                        <th className="whitespace-nowrap px-3.5 py-2">水准点号 (BM)</th>
+                        <th className="whitespace-nowrap px-3.5 py-2">已知高程 H (m)</th>
+                        <th className="w-12 px-3 py-2" />
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/70">
+                      {benchmarkRows.map((row, idx) => (
+                        <tr key={row.rowKey}>
+                          <td className="px-3 py-1.5">
+                            <input
+                              value={row.id}
+                              placeholder="如 BM01"
+                              onChange={(e) =>
+                                setBenchmarkRows((cur) => cur.map((r, i) => (i === idx ? { ...r, id: e.target.value } : r)))
+                              }
+                              className="h-8 w-44 rounded-md border border-ds-border-muted bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-accent"
+                            />
+                          </td>
+                          <td className="px-3 py-1.5">
+                            <input
+                              value={row.height}
+                              placeholder="如 12.54320"
+                              onChange={(e) =>
+                                setBenchmarkRows((cur) => cur.map((r, i) => (i === idx ? { ...r, height: e.target.value } : r)))
+                              }
+                              className="h-8 w-48 rounded-md border border-ds-border-muted bg-ds-card px-2.5 tabular-nums text-[12px] text-ds-ink outline-none focus:border-accent"
+                            />
+                          </td>
+                          <td className="px-3 py-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setBenchmarkRows((cur) => cur.filter((_, i) => i !== idx))}
+                              className="rounded p-1 text-ds-faint hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </>
           )}

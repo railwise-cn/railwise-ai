@@ -156,20 +156,29 @@ describe('Workbench responsive panel contract', () => {
   it('suppresses sharp native focus box inside rounded composers and protects pill buttons on short viewports', async () => {
     const nodeFs = 'node:fs/promises'
     const { readFile } = await import(/* @vite-ignore */ nodeFs)
-    const [baseShell, composer, guided, workspace, aiCenter] = await Promise.all([
+    const [baseShell, surfacesWrite, composer, guided, workspace, aiCenter] = await Promise.all([
       readFile(new URL('../styles/base-shell.css', import.meta.url), 'utf8'),
+      readFile(new URL('../styles/surfaces-write.css', import.meta.url), 'utf8'),
       readFile(new URL('./chat/FloatingComposer.tsx', import.meta.url), 'utf8'),
       readFile(new URL('./engineering/ControlNetworkGuidedWorkbench.tsx', import.meta.url), 'utf8'),
       readFile(new URL('./engineering/EngineeringWorkspaceView.tsx', import.meta.url), 'utf8'),
       readFile(new URL('./engineering/EngineeringAiCommandCenter.tsx', import.meta.url), 'utf8')
     ])
 
-    // Inner textarea focus outline suppressed after global :focus-visible rule
+    // Inner textarea focus outline suppressed after global :focus-visible rule in base-shell.css
     const globalFocusIdx = baseShell.indexOf(":where(button, [role='button'], a, input, select, textarea):focus-visible")
     const composerSuppressIdx = baseShell.indexOf('.ds-chat-composer textarea:focus-visible')
     expect(globalFocusIdx).toBeGreaterThan(-1)
     expect(composerSuppressIdx).toBeGreaterThan(globalFocusIdx)
     expect(baseShell).toMatch(/\.ds-chat-composer textarea:focus-visible[\s\S]*outline:\s*none;/)
+
+    // Later-loaded surfaces-write.css must NOT re-apply :focus-visible blue outline to .engineering-workspace composer textarea
+    expect(surfacesWrite).not.toMatch(/\.engineering-workspace\s+:is\([^)]*textarea[^)]*\):focus-visible/)
+    const engFocusIdx = surfacesWrite.indexOf('.engineering-workspace :is(button, select, summary):focus-visible')
+    const engComposerSuppressIdx = surfacesWrite.indexOf('.engineering-workspace .ds-chat-composer textarea:focus-visible')
+    expect(engFocusIdx).toBeGreaterThan(-1)
+    expect(engComposerSuppressIdx).toBeGreaterThan(engFocusIdx)
+    expect(surfacesWrite).toMatch(/\.engineering-workspace \.ds-chat-composer textarea:focus-visible[\s\S]*outline:\s*none;/)
 
     // Short-height toolbar rule must exclude pill buttons (/技能, 需审批) so they never collapse to 32px
     expect(baseShell).toMatch(/@media \(max-height: 820px\)[\s\S]*:not\(\.ds-composer-pill-btn\)/)

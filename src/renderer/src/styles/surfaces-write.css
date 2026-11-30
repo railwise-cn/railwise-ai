@@ -639,9 +639,20 @@
 }
 .engineering-detail-drawer.is-wide { width: min(100vw, 1000px); }
 .engineering-detail-drawer::backdrop { background: rgb(15 23 42 / 24%); }
-.engineering-workspace :is(button, select, summary, input, textarea):focus-visible {
+.engineering-workspace :is(button, select, summary):focus-visible {
   outline: 2px solid var(--ds-accent);
   outline-offset: 2px;
+}
+/* Suppress native/global rectangular blue focus box inside rounded composer shells
+   and inline-bordered inputs that already render their own focus border/ring. */
+.engineering-workspace .ds-chat-composer textarea:focus,
+.engineering-workspace .ds-chat-composer textarea:focus-visible,
+.engineering-workspace .ds-inline-field:focus,
+.engineering-workspace .ds-inline-field:focus-visible,
+.engineering-workspace :is(input, textarea, select).outline-none:focus,
+.engineering-workspace :is(input, textarea, select).outline-none:focus-visible {
+  outline: none;
+  outline-offset: 0;
 }
 @container (max-width: 740px) {
   .engineering-primary-nav { order: 2; flex: 1 0 100%; }
