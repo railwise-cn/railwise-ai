@@ -21,6 +21,7 @@ import { surveyNetworkTypeLabel } from './engineering-task-types'
 import { engineeringProfessionalAnswerText, engineeringProfessionalStepText, engineeringProfessionalText, engineeringProfessionalUserText } from './engineering-professional-text'
 import { prepareEngineeringQuestion, useEngineeringConversationDrafts } from './engineering-conversation-drafts'
 import { evidenceCardNavigationTarget, planStepNavigationTarget, surveyNavigationTarget, type EngineeringEvidenceNavigationTarget, type EngineeringNavigationContext } from './engineering-evidence-navigation'
+import type { ControlPackageView } from './control-network-workbench-parts'
 
 type Project = { id: string; name: string; taskType?: string; monitoringType: string; unit: string; revision: number; reportPeriod: { start?: string; end?: string } }
 type Dataset = { sourceFileName: string; observationCount: number; status: string; findings: Array<{ severity: 'blocking' | 'warning' | 'info'; status: string }> }
@@ -35,6 +36,7 @@ type AiPlan = {
 }
 type Props = {
   workspaceRoot: string; runtimeReady: boolean; project: Project | null; dataset: Dataset | null; analysis: Analysis | null
+  controlPackage?: ControlPackageView | null
   latestRun?: { id: string; status: string } | null
   compact?: boolean
   onCreateProject: () => void; onImportData: () => void
@@ -58,6 +60,7 @@ function friendlyEngineeringToolLabel(rawSummary: string, isZh: boolean, locale:
   if (normalized.includes('survey_read_evidence')) return isZh ? '核查观测与结果证据记录' : 'Inspect survey evidence record'
   if (normalized.includes('survey_request_plan')) return isZh ? '编制确定性计算与交付步骤' : 'Prepare computation & delivery plan'
   if (normalized.includes('survey_propose_project_change')) return isZh ? '生成项目参数调整建议' : 'Propose project parameter update'
+  if (normalized.includes('survey_configure_control_package')) return isZh ? '执行控制网参数配准与严密平差解算' : 'Configure & solve control network'
   if (normalized.includes('ppt_master')) return isZh ? '构建汇报演示文稿' : 'Build presentation slides'
   if (normalized.includes('standard_query') || normalized.includes('norm_cite')) return isZh ? '检索工程技术规范条款' : 'Query engineering standard'
   if (normalized.includes('activate_skill') || normalized.includes('skill')) return isZh ? '加载内业专业技能' : 'Load specialist engineering skill'
@@ -107,7 +110,7 @@ export function projectAiPlanSteps(plan: AiPlan, taskStatus?: TaskRunStatus, t?:
   }))
 }
 
-export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, project, dataset, compact = false, onCreateProject, onImportData, onSurveyFiles, onOpenTab, onRefresh, onExecutionSettled, onCollapse, navigationContext, onNavigateEvidence }: Props): ReactElement {
+export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, project, dataset, controlPackage = null, compact = false, onCreateProject, onImportData, onSurveyFiles, onOpenTab, onRefresh, onExecutionSettled, onCollapse, navigationContext, onNavigateEvidence }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const isZh = i18n.language.startsWith('zh')
   const { activeThreadId, threads, blocks, liveAssistant, busy, runtimeConnection, error, lastSeq, refreshThreads, selectThread, probeRuntime, openSettings, composerModel } = useChatStore(useShallow((state) => ({
@@ -143,6 +146,24 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   const connectionMessage = runtimeReady ? t('engineeringConversationNotReady') : t('engineeringRuntimeNotConnected')
   const activeThread = threads.find((thread) => thread.id === activeThreadId)
   const engineeringThreadActive = Boolean(activeThread && project && activeThread.domain === 'engineering' && activeThread.projectId === project.id && activeThread.workspace === workspaceRoot)
+  const effectiveTaskType = controlPackage || (!dataset && (navigationContext?.networks?.length ?? 0) > 0) ? 'control-network' : project?.taskType
+  const refreshedPackageToolIdsRef = useRef(new Set<string>())
+  useEffect(() => {
+    if (!engineeringThreadActive) return
+    let triggered = false
+    for (const block of blocks) {
+      if (
+        block.kind === 'tool' &&
+        block.status !== 'running' &&
+        block.summary.toLowerCase().includes('survey_configure_control_package') &&
+        !refreshedPackageToolIdsRef.current.has(block.id)
+      ) {
+        refreshedPackageToolIdsRef.current.add(block.id)
+        triggered = true
+      }
+    }
+    if (triggered) onRefresh()
+  }, [blocks, engineeringThreadActive, onRefresh])
   // The engineering surface is a professional review surface. Keep user and
   // assistant messages, while suppressing the generic chat timeline's tools,
   // reasoning traces, model badges and internal UI blocks.
@@ -437,6 +458,72 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         {onCollapse ? <button type="button" className={iconButton} title={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} aria-label={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} onClick={onCollapse}><PanelRightClose className="h-3.5 w-3.5" /></button> : null}
       </div>
     </header>
+    {controlPackage && isZh ? (
+      <div
+        className="shrink-0 border-b border-indigo-200/70 bg-indigo-50/55 px-3.5 py-2 text-[11px] dark:border-indigo-500/20 dark:bg-indigo-500/10"
+        data-testid="survey-ai-control-package-bridge"
+      >
+        <div className="flex items-center justify-between gap-2 text-indigo-900 dark:text-indigo-200">
+          <span className="truncate font-semibold">
+            已实时联动控制网引擎 · {controlPackage.stationFiles.length} 个手簿
+            {controlPackage.planeSolution ? ` · σ₀=±${controlPackage.planeSolution.sigma0.toFixed(3)}` : ''}
+            {controlPackage.heightSolution ? ` · μ=±${controlPackage.heightSolution.unitWeightMuMm.toFixed(2)}` : ''}
+          </span>
+          <span className="shrink-0 text-[10px] text-indigo-700/80 dark:text-indigo-300/80">可自动配准重算</span>
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          <button
+            type="button"
+            onClick={() =>
+              setGoal(
+                controlPackage.stationChecks.some((s) => !s.passed)
+                  ? `请诊断当前工程外业测站超限项（${controlPackage.stationChecks
+                      .filter((s) => !s.passed)
+                      .map((s) => `${s.stationId} 指标差互差 ${s.maxIndexSpreadArcSec.toFixed(2)}″`)
+                      .join('、')}），判断其对平面控制网与三角高程平差的具体影响及处置建议。`
+                  : `请核查当前 ${controlPackage.stationFiles.length} 个原始手簿的外业多测回限差与路线闭合差质量。`
+              )
+            }
+            className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
+          >
+            外业超限诊断
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setGoal(
+                `我将直接粘贴联测已知点/水准点坐标（推荐网端点：${controlPackage.candidateControlPointIds.join('、') || '待指定'}），请解析后直接调用控制网工具执行固定约束严密平差并同步五级归档：\n`
+              )
+            }
+            className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
+          >
+            粘贴已知点配准
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setGoal(
+                `请结合当前平面与高程严密平差的验后单位权中误差、最弱点误差椭圆、最弱边相对精度及 Baarda |w_i| 指标，出具总工级精度复核与粗差处置意见。`
+              )
+            }
+            className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
+          >
+            粗差与精度复核
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setGoal(
+                `请读取当前工程确定性平差数据，编写正式的《控制网测量严密平差技术总结报告》并保存至工作区。`
+              )
+            }
+            className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
+          >
+            撰写平差报告
+          </button>
+        </div>
+      </div>
+    ) : null}
     {!connected || notice || error ? <div role="status" className="shrink-0 border-b border-amber-200/70 bg-amber-50/70 px-3.5 py-2 text-[12px] text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-200">
       <p className="flex items-start gap-2 break-words"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{notice || (error ? surveyRuntimeErrorText(error, i18n.language) : connectionMessage)}</p>
       <div className="mt-1 flex flex-wrap gap-3 font-medium"><button type="button" onClick={retryRuntime} className="hover:underline">{t('engineeringRuntimeRetry')}</button><button type="button" onClick={() => openSettings('agents')} className="hover:underline">{t('engineeringCheckConfig')}</button></div>
@@ -470,7 +557,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
               <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-zinc-900 px-3.5 text-[12px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button>
             ) : (
               <div className="mt-4 grid w-full grid-cols-1 gap-1.5 text-left" data-testid="engineering-ai-scenario-cards">
-                {scenarioCardsForTaskType(project.taskType).map((card) => (
+                {scenarioCardsForTaskType(effectiveTaskType).map((card) => (
                   <button
                     key={card.id}
                     type="button"
@@ -620,7 +707,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         data-testid="engineering-ai-scenario-quickbar"
         className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pr-7 pt-1 pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {scenarioCardsForTaskType(project.taskType).slice(0, 4).map((card) => (
+        {scenarioCardsForTaskType(effectiveTaskType).slice(0, 4).map((card) => (
           <button
             key={card.id}
             type="button"

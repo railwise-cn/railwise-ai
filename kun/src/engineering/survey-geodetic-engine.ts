@@ -1561,12 +1561,24 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
       return { id: firstId, x: pt.x, y: pt.y }
     })()
     effectiveKnownMap.set(anchor.id, anchor)
-    // Pick a second connected point to define reference azimuth without locking distance!
+    // Pick the farthest point (or second known point) to define reference azimuth without short-backsight lever-arm blowup!
     const peerId =
       params.knownPoints[1]?.id ??
-      reducedObs.find((o) => o.station === anchor.id)?.target ??
-      reducedObs.find((o) => o.target === anchor.id)?.station ??
-      [...approxMap.keys()].find((id) => id !== anchor.id)
+      (() => {
+        const aPt = approxMap.get(anchor.id)
+        if (!aPt) return [...approxMap.keys()].find((id) => id !== anchor.id)
+        let farthestId: string | undefined
+        let maxDist = -1
+        for (const [cid, cpt] of approxMap) {
+          if (cid === anchor.id) continue
+          const d = Math.hypot(cpt.x - aPt.x, cpt.y - aPt.y)
+          if (d > maxDist) {
+            maxDist = d
+            farthestId = cid
+          }
+        }
+        return farthestId
+      })()
     if (peerId && approxMap.has(anchor.id) && approxMap.has(peerId)) {
       minimalAzimuthPair = {
         from: anchor.id,

@@ -1,4 +1,4 @@
-import { useMemo, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 
 const RAD_TO_ARCSEC = (180 * 3_600) / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
@@ -454,13 +454,14 @@ export function PlaneNetworkDiagram({
   ellipsesById?: ReadonlyMap<string, { majorMm: number; minorMm: number; azimuthDeg: number }>
   showEllipses?: boolean
 }): ReactElement {
-  const layout = useMemo(() => {
-    if (!points.length) return null
-    const width = 880
-    const height = 270
-    const padX = 52
-    const padY = 40
+  const [viewModeChoice, setViewModeChoice] = useState<'auto' | 'unfolded' | 'true-plan'>('auto')
+  const [showSightRays, setShowSightRays] = useState(true)
+  const [selectedPointId, setSelectedPointId] = useState<string | null>(null)
+  const [hoveredPointId, setHoveredPointId] = useState<string | null>(null)
+  const [planZoom, setPlanZoom] = useState(1)
 
+  const geometry = useMemo(() => {
+    if (!points.length) return null
     const meanX = points.reduce((s, p) => s + p.x, 0) / points.length
     const meanY = points.reduce((s, p) => s + p.y, 0) / points.length
     let sxx = 0
@@ -490,39 +491,292 @@ export function PlaneNetworkDiagram({
     const spanU = Math.max(1e-3, maxU - minU)
     const spanV = Math.max(1e-3, maxV - minV)
     const aspectRatio = spanU / spanV
-    const transverseExaggerated = aspectRatio > 6
 
-    const scaleU = (width - padX * 2) / spanU
-    const scaleV = transverseExaggerated
-      ? Math.min(scaleU * Math.min(18, aspectRatio * 0.42), (height - padY * 2) / spanV)
-      : Math.min(scaleU, (height - padY * 2) / spanV)
+    const stationPts = rotated.filter((p) => p.role === 'station').sort((a, b) => a.u - b.u)
+    const isCorridor = aspectRatio > 4.5 || stationPts.length >= 2
 
-    const usedW = spanU * scaleU
-    const usedH = spanV * scaleV
-    const offsetX = (width - usedW) / 2
-    const offsetY = (height - usedH) / 2
-
-    const mapped = rotated.map((p) => ({
-      ...p,
-      sx: offsetX + (p.u - minU) * scaleU,
-      sy: height - (offsetY + (p.v - minV) * scaleV)
-    }))
-    const byId = new Map(mapped.map((m) => [m.id, m]))
-    return { width, height, mapped, byId, transverseExaggerated, principalAngleRad: angle }
-  }, [points])
-
-  const uniqueEdges = useMemo(() => {
-    const seen = new Set<string>()
-    const list: Array<{ key: string; from: string; to: string }> = []
-    for (const e of edges) {
-      const k = e.from < e.to ? `${e.from}::${e.to}` : `${e.to}::${e.from}`
-      if (!seen.has(k)) {
-        seen.add(k)
-        list.push({ key: k, from: e.from, to: e.to })
+    // Construct full-span smooth curvilinear centerline spine across [minU, maxU] so portals & curves unfold cleanly
+    let rawSpine: Array<{ x: number; y: number }> = []
+    const binCount = Math.min(16, Math.max(3, Math.round(spanU / 65)))
+    for (let b = 0; b < binCount; b += 1) {
+      const u0 = minU + (spanU * b) / binCount
+      const u1 = minU + (spanU * (b + 1)) / binCount
+      const inBin = rotated.filter((p) => p.u >= u0 - 1e-6 && p.u <= u1 + 1e-6)
+      if (inBin.length > 0) {
+        const minBinV = Math.min(...inBin.map((p) => p.v))
+        const maxBinV = Math.max(...inBin.map((p) => p.v))
+        const midU = 0.5 * (Math.min(...inBin.map((p) => p.u)) + Math.max(...inBin.map((p) => p.u)))
+        const midV = 0.5 * (minBinV + maxBinV)
+        rawSpine.push({
+          x: meanX + midU * Math.cos(angle) - midV * Math.sin(angle),
+          y: meanY + midU * Math.sin(angle) + midV * Math.cos(angle)
+        })
       }
     }
-    return list
-  }, [edges])
+    if (rawSpine.length >= 3) {
+      rawSpine = rawSpine.map((pt, idx, arr) => {
+        if (idx === 0 || idx === arr.length - 1) return pt
+        return {
+          x: 0.25 * arr[idx - 1]!.x + 0.5 * pt.x + 0.25 * arr[idx + 1]!.x,
+          y: 0.25 * arr[idx - 1]!.y + 0.5 * pt.y + 0.25 * arr[idx + 1]!.y
+        }
+      })
+    }
+    if (rawSpine.length < 2) {
+      rawSpine = [
+        { x: meanX + minU * Math.cos(angle), y: meanY + minU * Math.sin(angle) },
+        { x: meanX + maxU * Math.cos(angle), y: meanY + maxU * Math.sin(angle) }
+      ]
+    }
+
+    const spineCumS: number[] = [0]
+    for (let i = 1; i < rawSpine.length; i += 1) {
+      const segLen = Math.hypot(rawSpine[i]!.x - rawSpine[i - 1]!.x, rawSpine[i]!.y - rawSpine[i - 1]!.y)
+      spineCumS.push(spineCumS[i - 1]! + Math.max(1e-6, segLen))
+    }
+
+    const curvilinear = rotated.map((p) => {
+      let bestDistSq = Number.POSITIVE_INFINITY
+      let bestS = p.u - minU
+      let bestD = p.v
+      let bestTangentRad = angle
+      const segCount = rawSpine.length - 1
+      for (let k = 0; k < segCount; k += 1) {
+        const ax = rawSpine[k]!.x
+        const ay = rawSpine[k]!.y
+        const bx = rawSpine[k + 1]!.x
+        const by = rawSpine[k + 1]!.y
+        const vx = bx - ax
+        const vy = by - ay
+        const lenSq = vx * vx + vy * vy
+        const len = Math.sqrt(Math.max(1e-9, lenSq))
+        const rawT = ((p.x - ax) * vx + (p.y - ay) * vy) / Math.max(1e-9, lenSq)
+        const minT = k === 0 ? -10 : 0
+        const maxT = k === segCount - 1 ? 11 : 1
+        const t = Math.max(minT, Math.min(maxT, rawT))
+        const qx = ax + t * vx
+        const qy = ay + t * vy
+        const distSq = (p.x - qx) * (p.x - qx) + (p.y - qy) * (p.y - qy)
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq
+          bestS = spineCumS[k]! + t * len
+          bestD = (vx * (p.y - ay) - vy * (p.x - ax)) / len
+          bestTangentRad = Math.atan2(vy, vx)
+        }
+      }
+      return {
+        ...p,
+        s: bestS,
+        d: bestD,
+        tangentRad: bestTangentRad
+      }
+    })
+
+    // Ensure upper/lower rail convention puts 's*' (up-line) on top when present
+    const sRailMeanD = curvilinear
+      .filter((p) => /^s\d/i.test(p.id))
+      .reduce((acc, p, _, arr) => acc + p.d / Math.max(1, arr.length), 0)
+    const flipSign = sRailMeanD < -0.1 ? -1 : 1
+    const normalized = curvilinear.map((p) => ({ ...p, d: p.d * flipSign }))
+    const byId = new Map(normalized.map((p) => [p.id, p]))
+
+    // Build structured 3-layer network lines so line provenance is 100% transparent
+    const seenSight = new Set<string>()
+    const sightRays: Array<{ key: string; from: string; to: string; stationId?: string }> = []
+    const directBaselines: Array<{ key: string; from: string; to: string }> = []
+    const stationTargets = new Map<string, Set<string>>()
+
+    for (const e of edges) {
+      const a = byId.get(e.from)
+      const b = byId.get(e.to)
+      if (!a || !b || a.id === b.id) continue
+      const k = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`
+      if (seenSight.has(k)) continue
+      seenSight.add(k)
+
+      if (a.role === 'station' && b.role !== 'station') {
+        sightRays.push({ key: k, from: a.id, to: b.id, stationId: a.id })
+        if (!stationTargets.has(a.id)) stationTargets.set(a.id, new Set())
+        stationTargets.get(a.id)!.add(b.id)
+      } else if (b.role === 'station' && a.role !== 'station') {
+        sightRays.push({ key: k, from: b.id, to: a.id, stationId: b.id })
+        if (!stationTargets.has(b.id)) stationTargets.set(b.id, new Set())
+        stationTargets.get(b.id)!.add(a.id)
+      } else if (a.role === 'station' && b.role === 'station') {
+        sightRays.push({ key: k, from: a.id, to: b.id, stationId: a.id })
+      } else {
+        directBaselines.push({ key: k, from: a.id, to: b.id })
+      }
+    }
+
+    // Co-observation set: pairs of control points sighted from the same free station
+    const coObserved = new Set<string>()
+    for (const targets of stationTargets.values()) {
+      const arr = [...targets]
+      for (let i = 0; i < arr.length; i += 1) {
+        for (let j = i + 1; j < arr.length; j += 1) {
+          const pk = arr[i]! < arr[j]! ? `${arr[i]}::${arr[j]}` : `${arr[j]}::${arr[i]}`
+          coObserved.add(pk)
+        }
+      }
+    }
+
+    const railBaselines: Array<{ key: string; from: string; to: string }> = [...directBaselines]
+    const crossLinks: Array<{ key: string; from: string; to: string }> = []
+    const baselineSeen = new Set(directBaselines.map((b) => b.key))
+    const addBaseline = (id1: string, id2: string, targetArr: Array<{ key: string; from: string; to: string }>): void => {
+      if (id1 === id2) return
+      const k = id1 < id2 ? `${id1}::${id2}` : `${id2}::${id1}`
+      if (baselineSeen.has(k)) return
+      baselineSeen.add(k)
+      targetArr.push({ key: k, from: id1, to: id2 })
+    }
+
+    if (stationTargets.size > 0) {
+      const nonStations = normalized.filter((p) => p.role !== 'station').sort((a, b) => a.s - b.s)
+      const nonStSpanD =
+        nonStations.length > 0
+          ? Math.max(...nonStations.map((p) => Math.abs(p.d)))
+          : 0
+      const railThreshold = Math.max(0.45, nonStSpanD * 0.22)
+      const upperRail = nonStations.filter((p) => p.d > railThreshold && p.role !== 'known').sort((a, b) => a.s - b.s)
+      const lowerRail = nonStations.filter((p) => p.d < -railThreshold && p.role !== 'known').sort((a, b) => a.s - b.s)
+      const anchorControlPts = nonStations.filter((p) => Math.abs(p.d) <= railThreshold || p.role === 'known')
+
+      for (let i = 0; i + 1 < upperRail.length; i += 1) {
+        const a = upperRail[i]!
+        const b = upperRail[i + 1]!
+        const pk = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`
+        if (coObserved.has(pk) || Math.abs(b.s - a.s) <= 90) addBaseline(a.id, b.id, railBaselines)
+      }
+      for (let i = 0; i + 1 < lowerRail.length; i += 1) {
+        const a = lowerRail[i]!
+        const b = lowerRail[i + 1]!
+        const pk = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`
+        if (coObserved.has(pk) || Math.abs(b.s - a.s) <= 90) addBaseline(a.id, b.id, railBaselines)
+      }
+      for (const up of upperRail) {
+        let bestLow: (typeof lowerRail)[number] | null = null
+        let bestDs = 16
+        for (const low of lowerRail) {
+          const pk = up.id < low.id ? `${up.id}::${low.id}` : `${low.id}::${up.id}`
+          const ds = Math.abs(up.s - low.s)
+          if (coObserved.has(pk) && ds < bestDs) {
+            bestDs = ds
+            bestLow = low
+          }
+        }
+        if (bestLow) addBaseline(up.id, bestLow.id, crossLinks)
+      }
+      for (const anchor of anchorControlPts) {
+        const coPeers = nonStations
+          .filter((p) => {
+            if (p.id === anchor.id) return false
+            const pk = anchor.id < p.id ? `${anchor.id}::${p.id}` : `${p.id}::${anchor.id}`
+            return coObserved.has(pk)
+          })
+          .sort((a, b) => Math.abs(a.s - anchor.s) - Math.abs(b.s - anchor.s))
+          .slice(0, 2)
+        for (const peer of coPeers) addBaseline(anchor.id, peer.id, railBaselines)
+      }
+    }
+
+    const orderedStations = normalized.filter((p) => p.role === 'station').sort((a, b) => a.s - b.s)
+    const stationChainEdges: Array<{ key: string; from: string; to: string }> = []
+    for (let i = 0; i + 1 < orderedStations.length; i += 1) {
+      const a = orderedStations[i]!
+      const b = orderedStations[i + 1]!
+      if (Math.abs(b.s - a.s) <= 220) {
+        stationChainEdges.push({ key: `stchain::${a.id}::${b.id}`, from: a.id, to: b.id })
+      }
+    }
+
+    const curveSagittaM =
+      rawSpine.length >= 3
+        ? Math.max(
+            ...rawSpine.map((sp) => {
+              const ax = rawSpine[0]!.x
+              const ay = rawSpine[0]!.y
+              const bx = rawSpine[rawSpine.length - 1]!.x
+              const by = rawSpine[rawSpine.length - 1]!.y
+              const chord = Math.max(1e-3, Math.hypot(bx - ax, by - ay))
+              return Math.abs(((bx - ax) * (sp.y - ay) - (by - ay) * (sp.x - ax)) / chord)
+            })
+          )
+        : 0
+
+    return {
+      normalized,
+      byId,
+      isCorridor,
+      principalAngleRad: angle,
+      totalLengthM: Math.max(...normalized.map((p) => p.s)) - Math.min(...normalized.map((p) => p.s)),
+      curveSagittaM,
+      sightRays,
+      railBaselines,
+      crossLinks,
+      stationChainEdges,
+      stationTargets
+    }
+  }, [points, edges])
+
+  const effectiveMode: 'unfolded' | 'true-plan' =
+    viewModeChoice === 'auto' ? (geometry?.isCorridor ? 'unfolded' : 'true-plan') : viewModeChoice
+
+  const layout = useMemo(() => {
+    if (!geometry) return null
+    const baseWidth = 880
+    const height = 276
+    const padX = 50
+    const padY = 40
+
+    if (effectiveMode === 'unfolded') {
+      const minS = Math.min(...geometry.normalized.map((p) => p.s))
+      const maxS = Math.max(...geometry.normalized.map((p) => p.s))
+      const maxAbsD = Math.max(1.5, ...geometry.normalized.map((p) => Math.abs(p.d)))
+      const spanS = Math.max(1e-3, maxS - minS)
+      const scaleS = (baseWidth - padX * 2) / spanS
+      const scaleD = (height - padY * 2) / (2 * maxAbsD)
+      const mapped = geometry.normalized.map((p) => ({
+        ...p,
+        sx: padX + (p.s - minS) * scaleS,
+        sy: height / 2 - p.d * scaleD,
+        localRefAngleRad: p.tangentRad
+      }))
+      return {
+        width: baseWidth,
+        height,
+        mapped,
+        byId: new Map(mapped.map((m) => [m.id, m]))
+      }
+    }
+
+    // 1:1 True Isometric Coordinate View (preserves authentic horizontal curve without transverse distortion)
+    const width = Math.round(baseWidth * planZoom)
+    const minU = Math.min(...geometry.normalized.map((p) => p.u))
+    const maxU = Math.max(...geometry.normalized.map((p) => p.u))
+    const minV = Math.min(...geometry.normalized.map((p) => p.v))
+    const maxV = Math.max(...geometry.normalized.map((p) => p.v))
+    const spanU = Math.max(1e-3, maxU - minU)
+    const spanV = Math.max(1e-3, maxV - minV)
+    const isoScale = Math.min((width - padX * 2) / spanU, (height - padY * 2) / spanV)
+    const usedW = spanU * isoScale
+    const usedH = spanV * isoScale
+    const offsetX = (width - usedW) / 2
+    const offsetY = (height - usedH) / 2
+    const mapped = geometry.normalized.map((p) => ({
+      ...p,
+      sx: offsetX + (p.u - minU) * isoScale,
+      sy: height - (offsetY + (p.v - minV) * isoScale),
+      localRefAngleRad: geometry.principalAngleRad
+    }))
+    return {
+      width,
+      height,
+      mapped,
+      byId: new Map(mapped.map((m) => [m.id, m]))
+    }
+  }, [geometry, effectiveMode, planZoom])
 
   const maxMajMm = useMemo(() => {
     if (!ellipsesById || ellipsesById.size === 0) return 1
@@ -533,7 +787,7 @@ export function PlaneNetworkDiagram({
     return m
   }, [ellipsesById])
 
-  if (!layout) {
+  if (!geometry || !layout) {
     return (
       <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-ds-border-muted bg-slate-50/50 text-[12px] text-ds-muted dark:bg-white/[0.02]">
         导入或录入观测数据后自动绘制平面控制网点位与误差椭圆图
@@ -541,127 +795,331 @@ export function PlaneNetworkDiagram({
     )
   }
 
+  const activeFocusId = hoveredPointId ?? selectedPointId
+  const activeFocusPt = activeFocusId ? layout.byId.get(activeFocusId) : undefined
+  const activeStationTargets =
+    activeFocusId && geometry.stationTargets.has(activeFocusId)
+      ? [...(geometry.stationTargets.get(activeFocusId) ?? [])]
+      : []
+
   const pxPerMm = 22 / maxMajMm
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-[#f8fafc] p-3 dark:border-white/10 dark:bg-slate-950/60">
-      <svg
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        className="h-[250px] w-full select-none"
-        role="img"
-        aria-label="平面控制网拓扑与点位误差椭圆图"
-      >
-        {uniqueEdges.map((edge) => {
-          const a = layout.byId.get(edge.from)
-          const b = layout.byId.get(edge.to)
-          if (!a || !b) return null
-          return (
-            <line
-              key={edge.key}
-              x1={a.sx}
-              y1={a.sy}
-              x2={b.sx}
-              y2={b.sy}
-              stroke="currentColor"
-              className="text-slate-300 dark:text-slate-700"
-              strokeWidth={1.15}
-            />
-          )
-        })}
-
-        {showEllipses && ellipsesById
-          ? layout.mapped.map((pt) => {
-              if (pt.role === 'known') return null
-              const el = ellipsesById.get(pt.id)
-              if (!el || el.majorMm <= 0) return null
-              const rx = Math.max(3, Math.min(28, el.majorMm * pxPerMm))
-              const ry = Math.max(2, Math.min(24, el.minorMm * pxPerMm))
-              const rotDeg = el.azimuthDeg - layout.principalAngleRad * RAD_TO_DEG
-              return (
-                <ellipse
-                  key={`ellipse-${pt.id}`}
-                  cx={pt.sx}
-                  cy={pt.sy}
-                  rx={rx}
-                  ry={ry}
-                  transform={`rotate(${-rotDeg.toFixed(1)} ${pt.sx} ${pt.sy})`}
-                  className="fill-sky-500/15 stroke-sky-600 dark:fill-sky-400/15 dark:stroke-sky-400"
-                  strokeWidth={1.25}
-                />
-              )
-            })
-          : null}
-
-        {layout.mapped.map((pt) => {
-          const isCandidate = candidateIds.has(pt.id) && pt.role !== 'known'
-          if (pt.role === 'known') {
-            return (
-              <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`}>
-                <polygon points="0,-8 7.5,6 -7.5,6" className="fill-rose-600 stroke-white dark:stroke-slate-900" strokeWidth={1.4} />
-                <text y={-11} textAnchor="middle" className="fill-rose-700 text-[10.5px] font-bold dark:fill-rose-300">
-                  {pt.id}
-                </text>
-              </g>
-            )
-          }
-          if (pt.role === 'station') {
-            return (
-              <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`}>
-                <rect x={-4.5} y={-4.5} width={9} height={9} rx={2} className="fill-amber-500 stroke-white dark:stroke-slate-900" strokeWidth={1.2} />
-                <text y={15} textAnchor="middle" className="fill-amber-800 text-[9.5px] font-semibold dark:fill-amber-300">
-                  {pt.id}
-                </text>
-              </g>
-            )
-          }
-          return (
-            <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`}>
-              <circle
-                r={isCandidate ? 5.2 : 3.8}
-                className={
-                  isCandidate
-                    ? 'fill-emerald-600 stroke-white dark:fill-emerald-400 dark:stroke-slate-900'
-                    : 'fill-sky-600 stroke-white dark:fill-sky-400 dark:stroke-slate-900'
-                }
-                strokeWidth={1.2}
-              />
-              <text
-                y={pt.sy > layout.height / 2 ? 13 : -8}
-                textAnchor="middle"
-                className={
-                  isCandidate
-                    ? 'fill-emerald-800 text-[10px] font-bold dark:fill-emerald-300'
-                    : 'fill-slate-700 text-[9.5px] font-medium dark:fill-slate-300'
-                }
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2 text-[11px] dark:border-white/10">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {geometry.isCorridor ? (
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs dark:border-white/10 dark:bg-white/5">
+              <button
+                type="button"
+                onClick={() => setViewModeChoice('unfolded')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  effectiveMode === 'unfolded'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
               >
-                {pt.id}
-              </text>
-            </g>
-          )
-        })}
-      </svg>
-
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/75 pt-2 text-[11px] text-ds-muted dark:border-white/10">
-        <div className="flex flex-wrap items-center gap-3.5">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rotate-45 bg-rose-600" /> 已知起算控制点
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-600" /> 推荐联测候选点
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-xs bg-amber-500" /> 设站测站点
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-sky-600" /> 待定控制点
-          </span>
-          {showEllipses ? (
-            <span className="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-300">
-              <span className="inline-block h-2.5 w-4 rounded-full border border-sky-600 bg-sky-500/20" /> 点位误差椭圆（自适应比例放大）
+                沿线路中心线展布（标准轨排图）
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewModeChoice('true-plan')}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                  effectiveMode === 'true-plan'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
+              >
+                1:1 真实坐标曲线图
+              </button>
+            </div>
+          ) : (
+            <span className="rounded-md bg-blue-50 px-2 py-0.5 font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+              1:1 等比例工程平面控制网图
             </span>
+          )}
+
+          {geometry.sightRays.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setShowSightRays((v) => !v)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                showSightRays
+                  ? 'border-indigo-200 bg-indigo-50/80 text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-200'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-white/5 dark:text-slate-300'
+              }`}
+            >
+              {showSightRays ? `已叠加实测照准视线 (${geometry.sightRays.length})` : `显示测站照准视线 (${geometry.sightRays.length})`}
+            </button>
+          ) : null}
+
+          {effectiveMode === 'true-plan' ? (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] text-slate-600">
+              <span>横向缩放:</span>
+              {[1, 2, 3].map((z) => (
+                <button
+                  key={z}
+                  type="button"
+                  onClick={() => setPlanZoom(z)}
+                  className={`rounded px-1.5 py-0.5 font-mono ${planZoom === z ? 'bg-slate-800 text-white' : 'hover:bg-slate-100'}`}
+                >
+                  {z}x
+                </button>
+              ))}
+            </div>
           ) : null}
         </div>
-        {layout.transverseExaggerated ? <span className="text-[10.5px] text-ds-faint">注：狭长走廊控制网横向比例已自动展开以便清晰检视</span> : null}
+
+        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+          {activeFocusPt ? (
+            <span className="font-medium text-indigo-700 dark:text-indigo-300">
+              {activeFocusPt.role === 'station'
+                ? `测站 ${activeFocusPt.id}：共实测照准 ${activeStationTargets.length} 点（${activeStationTargets.join(', ')}）`
+                : `点号 ${activeFocusPt.id}：X=${activeFocusPt.x.toFixed(3)}m, Y=${activeFocusPt.y.toFixed(3)}m`}
+            </span>
+          ) : (
+            <span>
+              网长约 {geometry.totalLengthM.toFixed(0)} m
+              {geometry.curveSagittaM >= 1.5 ? ` · 线路平曲线矢距约 ${geometry.curveSagittaM.toFixed(1)} m` : ''}
+              {' · 悬停或点击测站可高亮照准视线'}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <svg
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          style={effectiveMode === 'true-plan' && planZoom > 1 ? { minWidth: `${layout.width}px` } : undefined}
+          className="h-[256px] w-full select-none"
+          role="img"
+          aria-label="平面控制网拓扑与点位误差椭圆图"
+        >
+          {/* Layer 1: Raw Total Station Sight Rays (.suc / .in2 direction + distance rays) */}
+          {showSightRays || activeFocusId
+            ? geometry.sightRays.map((ray) => {
+                const a = layout.byId.get(ray.from)
+                const b = layout.byId.get(ray.to)
+                if (!a || !b) return null
+                const isHighlighted =
+                  activeFocusId !== null && (ray.from === activeFocusId || ray.to === activeFocusId)
+                if (!showSightRays && !isHighlighted) return null
+                return (
+                  <line
+                    key={`ray-${ray.key}`}
+                    x1={a.sx}
+                    y1={a.sy}
+                    x2={b.sx}
+                    y2={b.sy}
+                    stroke={isHighlighted ? '#4f46e5' : '#94a3b8'}
+                    strokeOpacity={isHighlighted ? 0.92 : activeFocusId ? 0.12 : 0.28}
+                    strokeWidth={isHighlighted ? 1.85 : 0.85}
+                  />
+                )
+              })
+            : null}
+
+          {/* Layer 2: Cross-Track Section Links (CPIII paired left/right rail rungs) */}
+          {geometry.crossLinks.map((edge) => {
+            const a = layout.byId.get(edge.from)
+            const b = layout.byId.get(edge.to)
+            if (!a || !b) return null
+            return (
+              <line
+                key={`cross-${edge.key}`}
+                x1={a.sx}
+                y1={a.sy}
+                x2={b.sx}
+                y2={b.sy}
+                stroke="#0d9488"
+                strokeOpacity={activeFocusId ? 0.3 : 0.55}
+                strokeDasharray="3 3"
+                strokeWidth={1.05}
+              />
+            )
+          })}
+
+          {/* Layer 3: Control Network Baselines & Longitudinal CPIII Rail Pairs */}
+          {geometry.railBaselines.map((edge) => {
+            const a = layout.byId.get(edge.from)
+            const b = layout.byId.get(edge.to)
+            if (!a || !b) return null
+            return (
+              <line
+                key={`base-${edge.key}`}
+                x1={a.sx}
+                y1={a.sy}
+                x2={b.sx}
+                y2={b.sy}
+                stroke="#0284c7"
+                strokeOpacity={activeFocusId ? 0.45 : 0.88}
+                strokeWidth={1.55}
+              />
+            )
+          })}
+
+          {/* Layer 4: Free-Station Sequential Move Trajectory */}
+          {geometry.stationChainEdges.map((edge) => {
+            const a = layout.byId.get(edge.from)
+            const b = layout.byId.get(edge.to)
+            if (!a || !b) return null
+            return (
+              <line
+                key={edge.key}
+                x1={a.sx}
+                y1={a.sy}
+                x2={b.sx}
+                y2={b.sy}
+                stroke="#d97706"
+                strokeOpacity={0.78}
+                strokeDasharray="5 3"
+                strokeWidth={1.3}
+              />
+            )
+          })}
+
+          {/* Layer 5: Point Error Ellipses */}
+          {showEllipses && ellipsesById
+            ? layout.mapped.map((pt) => {
+                if (pt.role === 'known') return null
+                const el = ellipsesById.get(pt.id)
+                if (!el || el.majorMm <= 0) return null
+                const rx = Math.max(3, Math.min(28, el.majorMm * pxPerMm))
+                const ry = Math.max(2, Math.min(24, el.minorMm * pxPerMm))
+                const rotDeg = el.azimuthDeg - pt.localRefAngleRad * RAD_TO_DEG
+                return (
+                  <ellipse
+                    key={`ellipse-${pt.id}`}
+                    cx={pt.sx}
+                    cy={pt.sy}
+                    rx={rx}
+                    ry={ry}
+                    transform={`rotate(${-rotDeg.toFixed(1)} ${pt.sx} ${pt.sy})`}
+                    className="fill-sky-500/15 stroke-sky-600 dark:fill-sky-400/15 dark:stroke-sky-400"
+                    strokeWidth={1.25}
+                  />
+                )
+              })
+            : null}
+
+          {/* Layer 6: Interactive Control Points & Stations */}
+          {layout.mapped.map((pt) => {
+            const isCandidate = candidateIds.has(pt.id) && pt.role !== 'known'
+            const isFocused = activeFocusId === pt.id
+            const interactProps = {
+              onMouseEnter: () => setHoveredPointId(pt.id),
+              onMouseLeave: () => setHoveredPointId((prev) => (prev === pt.id ? null : prev)),
+              onClick: () => setSelectedPointId((prev) => (prev === pt.id ? null : pt.id)),
+              style: { cursor: 'pointer' as const }
+            }
+
+            if (pt.role === 'known') {
+              return (
+                <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`} {...interactProps}>
+                  <polygon
+                    points="0,-8 7.5,6 -7.5,6"
+                    className="fill-rose-600 stroke-white dark:stroke-slate-900"
+                    strokeWidth={isFocused ? 2.2 : 1.4}
+                  />
+                  <text y={-11} textAnchor="middle" className="fill-rose-700 text-[10.5px] font-bold dark:fill-rose-300">
+                    {pt.id}
+                  </text>
+                </g>
+              )
+            }
+            if (pt.role === 'station') {
+              return (
+                <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`} {...interactProps}>
+                  {isFocused ? <circle r={9} className="fill-indigo-500/20" /> : null}
+                  <rect
+                    x={-4.5}
+                    y={-4.5}
+                    width={9}
+                    height={9}
+                    rx={2}
+                    className={
+                      isFocused
+                        ? 'fill-indigo-600 stroke-white dark:stroke-slate-900'
+                        : 'fill-amber-500 stroke-white dark:stroke-slate-900'
+                    }
+                    strokeWidth={1.3}
+                  />
+                  <text y={15} textAnchor="middle" className="fill-amber-800 text-[9px] font-semibold dark:fill-amber-300">
+                    {pt.id}
+                  </text>
+                </g>
+              )
+            }
+            return (
+              <g key={pt.id} transform={`translate(${pt.sx}, ${pt.sy})`} {...interactProps}>
+                {isFocused ? <circle r={8.5} className="fill-indigo-500/20" /> : null}
+                <circle
+                  r={isCandidate ? 5.2 : 3.8}
+                  className={
+                    isCandidate
+                      ? 'fill-emerald-600 stroke-white dark:fill-emerald-400 dark:stroke-slate-900'
+                      : 'fill-sky-600 stroke-white dark:fill-sky-400 dark:stroke-slate-900'
+                  }
+                  strokeWidth={1.2}
+                />
+                <text
+                  y={pt.sy > layout.height / 2 ? 13 : -8}
+                  textAnchor="middle"
+                  className={
+                    isCandidate
+                      ? 'fill-emerald-800 text-[10px] font-bold dark:fill-emerald-300'
+                      : 'fill-slate-700 text-[9px] font-medium dark:fill-slate-300'
+                  }
+                >
+                  {pt.id}
+                </text>
+              </g>
+            )
+          })}
+        </svg>
+      </div>
+
+      <div className="mt-2 space-y-1.5 border-t border-slate-200/75 pt-2 text-[11px] text-ds-muted dark:border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3.5">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-2.5 rotate-45 bg-rose-600" /> 已知起算控制点
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-600" /> 推荐联测候选点
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-2.5 rounded-xs bg-amber-500" /> 自由设站测站
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-sky-600" /> 待定控制点
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block h-0.5 w-4 bg-sky-600" /> 控制网/轨排基线
+            </span>
+            {geometry.stationChainEdges.length > 0 ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-0 border-t-2 border-dashed border-amber-600 w-4" /> 搬站路线
+              </span>
+            ) : null}
+            {geometry.sightRays.length > 0 ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="inline-block h-0.5 w-4 bg-slate-400" /> 测站实测照准视线
+              </span>
+            ) : null}
+            {showEllipses ? (
+              <span className="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-300">
+                <span className="inline-block h-2.5 w-4 rounded-full border border-sky-600 bg-sky-500/20" /> 点位误差椭圆
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <div className="text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
+          网线来源说明：细灰/靛蓝射线由原始手簿（.suc / .in2）全站仪多测回方向与距离实测照准记录直接生成；蓝色实线连接同站共视相邻控制点（左右轨排基线与端头联测边），青色虚线为对侧横联断面，橙色虚线为自由设站顺次搬站轨迹。
+          {effectiveMode === 'unfolded' && geometry.curveSagittaM >= 1.5
+            ? ` 当前已沿隧道平滑中心线展开显示（真实线路含约 ${geometry.curveSagittaM.toFixed(1)} m 平曲线，可切换「1:1 真实坐标曲线图」查看原始走向）。`
+            : ''}
+        </div>
       </div>
     </div>
   )

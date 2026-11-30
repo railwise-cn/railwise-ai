@@ -1243,6 +1243,7 @@ export const SurveyControlPackageConfigureRequestV1 = z.object({
   projectId: z.string().min(1),
   expectedRevision: z.number().int().nonnegative(),
   idempotencyKey: z.string().min(8).max(200),
+  folderName: z.string().trim().min(1).max(200).optional(),
   tolerancePreset: z.enum(['cpiii-1sec', 'cpiii-05sec', 'metro-precision']).optional(),
   planeGradePreset: SurveyPlaneGradePresetSchema.optional(),
   heightGradePreset: SurveyHeightGradePresetSchema.optional(),

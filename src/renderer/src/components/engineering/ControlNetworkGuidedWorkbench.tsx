@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -221,6 +221,8 @@ export function ControlNetworkGuidedWorkbench({
   network,
   adjustment,
   preferredStep,
+  preferredStepNonce,
+  onStepChange,
   onChooseFolder,
   onChooseFiles,
   onRenameProject,
@@ -237,6 +239,8 @@ export function ControlNetworkGuidedWorkbench({
   network: NetworkView | null
   adjustment: AdjustmentView | null
   preferredStep?: GuidedStep
+  preferredStepNonce?: number
+  onStepChange?: (step: GuidedStep) => void
   onChooseFolder: () => void
   onChooseFiles: () => void
   onRenameProject: (nextName: string) => Promise<void>
@@ -266,12 +270,13 @@ export function ControlNetworkGuidedWorkbench({
   const defaultStep: GuidedStep = useMemo(() => {
     if (preferredStep) return preferredStep
     if (!pkg) return 1
-    if (anySolved && (pkg.datumMode !== 'pending' || !pkg.stationChecks.length)) return 4
-    if (pkg.stationChecks.length > 0 && pkg.stationChecks.every((s) => s.passed)) return 3
-    return 2
+    if (pkg.stationChecks.some((s) => !s.passed)) return 2
+    if (anySolved) return 4
+    return 3
   }, [anySolved, pkg, preferredStep])
 
   const [step, setStep] = useState<GuidedStep>(defaultStep)
+  const initializedProjectPkgRef = useRef<string | null>(pkg ? project.id : null)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error' | 'info'; message: string } | null>(null)
   const [editingName, setEditingName] = useState(false)
@@ -336,7 +341,20 @@ export function ControlNetworkGuidedWorkbench({
 
   useEffect(() => {
     if (preferredStep) setStep(preferredStep)
-  }, [preferredStep])
+  }, [preferredStep, preferredStepNonce])
+
+  useEffect(() => {
+    if (pkg && initializedProjectPkgRef.current !== project.id) {
+      initializedProjectPkgRef.current = project.id
+      if (!preferredStep) setStep(defaultStep)
+    } else if (!pkg && initializedProjectPkgRef.current === project.id) {
+      initializedProjectPkgRef.current = null
+    }
+  }, [defaultStep, pkg, preferredStep, project.id])
+
+  useEffect(() => {
+    onStepChange?.(step)
+  }, [onStepChange, step])
 
   useEffect(() => {
     if (!pkg) return
@@ -729,6 +747,17 @@ export function ControlNetworkGuidedWorkbench({
       relax ? `已将起算点「${pointId}」转为待定点进行松弛重算。` : `已恢复「${pointId}」作为固定起算基准点并重算。`,
       4
     )
+  }
+
+  const sendContextualAiPrompt = (promptText: string, section: string): void => {
+    prepareEngineeringQuestion(workspaceRoot, project.id, promptText, {
+      projectId: project.id,
+      section,
+      networkId: pkg?.activeNetworkId,
+      adjustmentId: pkg?.latestAdjustmentId
+    })
+    onOpenAi?.()
+    setFeedback({ tone: 'info', message: '已将当前步骤上下文填入右侧 Survey AI，可直接发送或补充说明。' })
   }
 
   const handleSendDiagnosticsToAi = (): void => {
@@ -1299,51 +1328,99 @@ export function ControlNetworkGuidedWorkbench({
 
           {pkg && pkg.stationFiles.length > 0 ? (
             <div className="space-y-3 pt-1">
+              {pkg.stationFiles.length > 1 && /^[a-z0-9_-]{1,6}$/i.test(project.name.trim()) ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/85 bg-indigo-50/75 px-4 py-2.5 text-[12px] text-indigo-950 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-100">
+                  <span>
+                    当前工程名称为 <strong className="font-mono">{project.name}</strong>（疑似单个测站文件名）。建议修改为正式工程区间名称，五级归档文件夹与成果计算书标题将自动同步更新。
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingName(true)
+                      setNameDraft(project.name)
+                    }}
+                    className="inline-flex h-7 items-center rounded-lg bg-indigo-600 px-3 text-[11.5px] font-semibold text-white hover:bg-indigo-700"
+                  >
+                    立即规范工程名称
+                  </button>
+                </div>
+              ) : null}
+
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ds-border-muted bg-slate-50/70 px-4 py-2.5 text-[12px] dark:bg-white/[0.03]">
                 <span>
                   归档根目录：
                   <strong className="ml-1 font-mono text-ds-ink">{pkg.archiveRootRelativePath || project.name}</strong>
-                  <span className="ml-2 text-ds-muted">（原始观测、DXF 网图、科傻输入输出、平差报告已分类存放）</span>
+                  <span className="ml-2 text-ds-muted">（已入库 {pkg.stationFiles.length} 个原始文件，双网严密平差与五级归档已自动生成）</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-zinc-900 px-3 text-[12px] font-semibold text-white dark:bg-white dark:text-zinc-950"
-                >
-                  <span>进入外业与闭合差检核</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendContextualAiPrompt(
+                        `请核查当前工程「${project.name}」已导入的 ${pkg.stationFiles.length} 个原始观测文件的测站衔接顺序、点号命名规则（上/下行轨排点与 CPII 端头点）及测量规范适用性。`,
+                        'step1-import-check'
+                      )
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 text-[11.5px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Survey AI 核查入库资料</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-zinc-900 px-3 text-[12px] font-semibold text-white dark:bg-white dark:text-zinc-950"
+                  >
+                    <span>进入外业与闭合差检核</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                <div className="max-h-64 overflow-y-auto">
+                <div className="overflow-x-auto">
                   <table className="min-w-full text-left text-[12px]">
-                    <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                       <tr>
                         <th className="px-3.5 py-2 font-medium">序号</th>
                         <th className="px-3.5 py-2 font-medium">原始文件名</th>
                         <th className="px-3.5 py-2 font-medium">解析详情</th>
                         <th className="px-3.5 py-2 font-medium">文件大小</th>
                         <th className="px-3.5 py-2 font-medium">SHA-256 校验摘要</th>
+                        <th className="px-3.5 py-2 text-right font-medium">操作</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-ds-border-muted/70">
                       {pkg.stationFiles.map((sf, idx) => {
                         const st = pkg.stationChecks.find((s) => s.sha256 === sf.sha256)
                         const lvl = (pkg.levelingFileChecks ?? []).find((l) => l.fileName === sf.fileName)
+                        const archiveEntry = pkg.archiveFiles.find(
+                          (af) => af.category === '01_原始观测数据' && af.fileName === sf.fileName
+                        )
                         return (
                           <tr key={sf.sha256} className="hover:bg-slate-50/60 dark:hover:bg-white/[0.02]">
                             <td className="px-3.5 py-2 tabular-nums text-ds-faint">{idx + 1}</td>
                             <td className="px-3.5 py-2 font-mono font-medium text-ds-ink">{sf.fileName}</td>
                             <td className="px-3.5 py-2 text-ds-muted">
                               {st
-                                ? `全站仪测站 ${st.stationId} · ${st.observedRounds}测回 / ${st.observedDirections}方向`
+                                ? `全站仪测站 ${st.stationId} · ${st.observedRounds}测回 / ${st.observedDirections}方向${st.passed ? '' : '（限差待复核）'}`
                                 : lvl
                                   ? `${lvl.instrumentType} · ${lvl.stationCount}站 · ${lvl.totalRouteLengthKm.toFixed(3)} km`
                                   : (pkg.detectedFormats ?? []).join(' / ') || '测量观测/控制点数据'}
                             </td>
                             <td className="px-3.5 py-2 tabular-nums text-ds-muted">{formatByteSize(sf.sizeBytes)}</td>
                             <td className="px-3.5 py-2 font-mono text-[11px] text-ds-faint">{sf.sha256.slice(0, 16)}…</td>
+                            <td className="px-3.5 py-2 text-right">
+                              {archiveEntry ? (
+                                <button
+                                  type="button"
+                                  onClick={() => previewWorkspaceFile({ workspaceRoot, path: archiveEntry.relativePath })}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-accent hover:bg-accent/5"
+                                >
+                                  <Eye className="h-3 w-3" /> 预览手簿
+                                </button>
+                              ) : null}
+                            </td>
                           </tr>
                         )
                       })}
@@ -1439,6 +1516,56 @@ export function ControlNetworkGuidedWorkbench({
           {/* 2A. Multi-round TPS Station Checks (.suc) */}
           {pkg && pkg.stationChecks.length > 0 ? (
             <div className="space-y-2.5">
+              {pkg.stationChecks.some((s) => !s.passed) ? (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-[12px] text-amber-950 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">
+                      外业测站限差提示：共检出 {pkg.stationChecks.filter((s) => !s.passed).length} 站指标超限（
+                      {pkg.stationChecks
+                        .filter((s) => !s.passed)
+                        .map((s) => `${s.stationId}：指标差互差 ${s.maxIndexSpreadArcSec.toFixed(2)}″ / 2C互差 ${s.maxTwoCSpreadArcSec.toFixed(2)}″`)
+                        .join('；')}
+                      ）
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] opacity-90">
+                      系统已同时在第四步完成整网严密最小二乘平差与 Baarda 粗差评估，您可展开核查该站各方向测回明细或交由 Survey AI 评估是否影响平差或需补测。
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstFailed = pkg.stationChecks.find((s) => !s.passed)
+                        if (firstFailed) setExpandedStationId(firstFailed.sha256)
+                      }}
+                      className="inline-flex h-8 items-center rounded-lg border border-amber-400/70 bg-white px-2.5 text-[11.5px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      展开超限测站明细
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const failedDesc = pkg.stationChecks
+                          .filter((s) => !s.passed)
+                          .map(
+                            (s) =>
+                              `测站 ${s.stationId}（2C互差=${s.maxTwoCSpreadArcSec.toFixed(2)}″，竖盘指标差互差=${s.maxIndexSpreadArcSec.toFixed(2)}″，方向较差=${s.maxDirectionSpreadArcSec.toFixed(2)}″，距离较差=${s.maxDistanceSpreadMm.toFixed(2)}mm）`
+                          )
+                          .join('；')
+                        sendContextualAiPrompt(
+                          `请针对当前工程外业测站超限项（${failedDesc}），结合整网严密平差残差与三角高程精度，诊断超限原因（如竖盘指标差漂移是否影响平面方向或仅影响三角高程）并给出处理意见。`,
+                          'step2-station-qc'
+                        )
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-[11.5px] font-semibold text-white hover:bg-indigo-700"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Survey AI 诊断超限测站</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div className="rounded-xl border border-ds-border-muted bg-slate-50/60 px-3.5 py-2.5 dark:bg-white/[0.02]">
                   <span className="text-[11px] text-ds-muted">多测回全站仪测站</span>
@@ -1998,16 +2125,31 @@ export function ControlNetworkGuidedWorkbench({
 
           {/* Action Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ds-border-muted pt-3.5">
-            <button
-              type="button"
-              disabled={!runtimeReady || busy}
-              onClick={() => void handleRunRigorousAdjustment('assumed-minimal')}
-              data-testid="cpiii-run-assumed-trial"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
-              <span>无外部已知点？一键运行最小约束内符合平差</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!runtimeReady || busy}
+                onClick={() => void handleRunRigorousAdjustment('assumed-minimal')}
+                data-testid="cpiii-run-assumed-trial"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
+                <span>无外部已知点？一键运行最小约束内符合平差</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  sendContextualAiPrompt(
+                    `我需要将起算控制点/水准基点配准到「${project.name}」（当前网端推荐联测点：${(pkg?.candidateControlPointIds ?? []).join('、') || '待识别'}）。如果我把已知点坐标文本直接发给你，请帮我解析并配置固定约束平差，同时检核起算点兼容性。`,
+                    'step3-datum-assistant'
+                  )
+                }
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/80 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>让 Survey AI 协助录入/核查起算基准</span>
+              </button>
+            </div>
 
             <button
               type="button"
@@ -2163,6 +2305,23 @@ export function ControlNetworkGuidedWorkbench({
           {/* ==================== 4A. PLANE DOMAIN RESULTS ==================== */}
           {domain === 'plane' && solvedPlane ? (
             <>
+              {solvedPlane.datumMode !== 'fixed' ? (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sky-200/85 bg-sky-50/80 px-4 py-2.5 text-[12px] text-sky-950 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100">
+                  <span>
+                    <strong>已自动完成内符合严密平差：</strong>当前尚未输入外部绝对坐标已知点，系统已按「
+                    {solvedPlane.datumMode === 'free' ? '重心基准秩亏自由网' : '最小约束内符合基准'}
+                    」自动完成整网最小二乘严密解算（可直接检核观测残差、点位误差椭圆与相邻相对精度）。如需输出施工绝对坐标，可在第三步填入联测 CPII 已知点一键升级。
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="inline-flex h-7 shrink-0 items-center rounded-lg border border-sky-300 bg-white px-2.5 text-[11.5px] font-semibold text-sky-800 hover:bg-sky-100"
+                  >
+                    去补充外部已知点 →
+                  </button>
+                </div>
+              ) : null}
+
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-[14.5px] font-semibold text-ds-ink">
@@ -2278,9 +2437,9 @@ export function ControlNetworkGuidedWorkbench({
 
               {planeResultTab === 'coords' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                  <div className="max-h-96 overflow-auto">
+                  <div className="overflow-x-auto">
                     <table className="min-w-full text-left text-[12px]">
-                      <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                         <tr>
                           <th className="px-3.5 py-2.5">点号</th>
                           <th className="px-3.5 py-2.5">属性</th>
@@ -2339,9 +2498,9 @@ export function ControlNetworkGuidedWorkbench({
 
               {planeResultTab === 'edges' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                  <div className="max-h-96 overflow-auto">
+                  <div className="overflow-x-auto">
                     <table className="min-w-full text-left text-[12px]">
-                      <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                         <tr>
                           <th className="px-3.5 py-2.5">起点</th>
                           <th className="px-3.5 py-2.5">终点</th>
@@ -2397,9 +2556,9 @@ export function ControlNetworkGuidedWorkbench({
 
               {planeResultTab === 'residuals' ? (
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                  <div className="max-h-96 overflow-auto">
+                  <div className="overflow-x-auto">
                     <table className="min-w-full text-left text-[12px]">
-                      <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
                         <tr>
                           <th className="px-3 py-2.5">测站</th>
                           <th className="px-3 py-2.5">目标</th>
@@ -2698,6 +2857,19 @@ export function ControlNetworkGuidedWorkbench({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  sendContextualAiPrompt(
+                    `请基于当前「${project.name}」五级归档成果包中的确定性平差指标，编写一份正式的《控制网测量内业严密平差技术总结报告》（包含工程概况、作业依据、外业多测回检核评价、严密平差数学模型与定权参数、点位与相对精度评定结论、签认栏占位，并标注“AI辅助审阅草稿，须经专业工程师复核签认”）。`,
+                    'step5-tech-report'
+                  )
+                }
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/85 px-3.5 text-[12px] font-semibold text-indigo-700 transition hover:bg-indigo-100"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>让 Survey AI 撰写技术总结报告</span>
+              </button>
               {pkg?.archiveRootRelativePath ? (
                 <button
                   type="button"

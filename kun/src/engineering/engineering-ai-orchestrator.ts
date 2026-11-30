@@ -361,6 +361,7 @@ export class EngineeringAiOrchestrator {
     const executionPaused = Boolean(plan && !executable)
     const execution = executable ? this.executionEvidence(plan) : null
     const verifiedReceipts = execution?.completedStepIds.map(stepId => ({ stepId, handles: this.deps.repository.stepEvidence(plan!.id, stepId)!.handles })) ?? []
+    const controlPackageDigest = await this.deps.context.controlPackagePromptDigest?.(projectId)
     return {
       executionPaused,
       instruction: [
@@ -389,14 +390,16 @@ export class EngineeringAiOrchestrator {
               'This is an interactive engineering consultation and document-authoring turn.',
               '1) For numerical adjustment, network validation, deformation rate calculation, or deterministic evidence-bundle export on project datasets/networks, always inspect context with survey_read_context and propose a deterministic plan via survey_request_plan; never compute adjustment/deformation numbers yourself.',
               '2) For authoring engineering schemes, daily/weekly/monthly/period monitoring reports, crossing fast reports (15min/2h/4h total-station or static-leveling), warning/alarm/clearance bulletins, expert review reply tables, project summaries, or presentation decks, use activated specialist skills (read_skill_resource for di-bao-monitoring, operational-monitoring, rail-any-station-control-network, tender-master, ppt-master) and workspace document/PPT tools to generate deliverables directly in the project workspace.',
-              '3) Every numerical figure cited in authored documents must come verbatim from deterministic project records or user-supplied source files; clearly mark AI-authored commentary and conclusions as "AI 辅助审阅草稿，须经专业工程师复核签认".'
+              '3) Every numerical figure cited in authored documents must come verbatim from deterministic project records or user-supplied source files; clearly mark AI-authored commentary and conclusions as "AI 辅助审阅草稿，须经专业工程师复核签认".',
+              '4) When an Active Control-Network Adjustment Package exists on this project, participate directly in surveying data processing: (a) diagnose multi-round station QC exceedances (distinguishing horizontal 2C/direction errors from vertical index errors that affect only trigonometric leveling), (b) when the user supplies known control point / benchmark coordinates, requests changing grade presets, datum mode (fixed / minimum-constraint / free), HVCE, IGG-III robust estimation, disabling/restoring gross-error observations, or relaxing unstable known points, call survey_configure_control_package to run deterministic rigorous adjustment and refresh the 5-folder workspace archive (never calculate coordinates by hand, and do NOT ask for deformation monitoring warning/alarm thresholds on a control-network task), and (c) author formal technical adjustment summary reports from the deterministic results.'
             ].join(' '),
+        ...(controlPackageDigest ? [controlPackageDigest] : [])
       ].join('\n'),
       allowedToolNames: executable
         ? ['survey_read_context', 'survey_read_evidence', ...plan.steps.map((step) => step.tool)]
         : executionPaused ? ['survey_read_context', 'survey_read_evidence']
           : [
-            'survey_read_context', 'survey_read_evidence', 'survey_request_plan', 'survey_propose_project_change',
+            'survey_read_context', 'survey_read_evidence', 'survey_request_plan', 'survey_propose_project_change', 'survey_configure_control_package',
             'standard_query', 'tool_norm_cite',
             'list_attachment_sections', 'search_attachment', 'read_attachment_section',
             'read_skill_resource',

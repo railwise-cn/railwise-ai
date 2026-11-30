@@ -228,12 +228,16 @@ export function WorkspaceFilePreviewPanel({
     : extensionBadge(result?.ok ? result.path : target?.path ?? '', language)
   const activeViewer = useMemo(() => {
     if (!richResult && !result?.ok) return null
-    return resolveBuiltinWorkspaceFileViewer({
+    const resolved = resolveBuiltinWorkspaceFileViewer({
       fileName: result?.ok ? result.path : target?.path ?? '',
       ...(result?.ok
         ? { bytes: new TextEncoder().encode(result.content.slice(0, 4096)) }
         : {})
     })
+    if (resolved?.id === 'rich' && !richResult && result?.ok) {
+      return builtinWorkspaceFileViewers.resolveFileViewer({ fileName: 'fallback.log' })
+    }
+    return resolved
   }, [result, richResult, target])
 
   const revealInFolder = (): void => {
