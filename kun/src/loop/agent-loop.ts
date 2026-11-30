@@ -487,7 +487,7 @@ export function allowedToolNamesWithGuiStateTools(
 }
 
 export type AgentLoopOptions = {
-  engineeringTurnPolicy?: (threadId: string, projectId: string, turnId: string) => Promise<{ instruction: string; allowedToolNames: string[]; executionPaused?: boolean }>
+  engineeringTurnPolicy?: (threadId: string, projectId: string, turnId: string) => Promise<{ instruction: string; allowedToolNames: string[]; executionPaused?: boolean; disallowedSkillIds?: readonly string[] }>
   workspaceTrust?: WorkspaceTrustReader
   executionScope?: (threadId: string, turnId: string) => Promise<ExecutionScope>
   validateTaskPermission?: (threadId: string, permissionId?: string) => Promise<unknown>
@@ -1182,24 +1182,30 @@ export class AgentLoop {
     if (stepIndex === 0) {
       await this.opts.skillRuntime?.refresh(thread?.workspace ?? '')
     }
+    const engineeringTurn = thread?.domain === 'engineering'
+    const engineeringPolicy = engineeringTurn && thread?.projectId
+      ? await this.opts.engineeringTurnPolicy?.(threadId, thread.projectId, turnId)
+      : undefined
+    const disallowedSkillSet = new Set(engineeringPolicy?.disallowedSkillIds ?? [])
     const continuationTurn = previousWorkflowTurn(
       thread?.turns ?? [],
       turnId,
       turn?.prompt ?? ''
     )
-    const preferredSkillIds = turn?.activeSkillIds.length
+    const rawPreferredSkillIds = turn?.activeSkillIds.length
       ? turn.activeSkillIds
       : continuationTurn?.activeSkillIds ?? thread?.agentProfile?.preferredSkillIds
+    const preferredSkillIds = rawPreferredSkillIds?.filter((id) => !disallowedSkillSet.has(id))
     const userMessage = turn?.items.find(item => item.kind === 'user_message')
     const requestedSkillId = requestedSlashSkill(userMessage?.displayText ?? turn?.prompt ?? '')
     const selectedSkillIds = capabilityReferences.filter(reference => reference.kind === 'skill').map(reference => reference.id)
     const selectedPluginIds = capabilityReferences.filter(reference => reference.kind === 'plugin').map(reference => reference.id)
-    const selectionKey = JSON.stringify([selectedSkillIds, selectedPluginIds])
+    const selectionKey = JSON.stringify([selectedSkillIds, selectedPluginIds, [...disallowedSkillSet]])
     if (executionSkills.selectionKey !== selectionKey) {
       executionSkills.selectionKey = selectionKey
       executionSkills.resolution = undefined
     }
-    const skillResolution = executionSkills.resolution ??= this.opts.skillRuntime?.resolveTurn({
+    const rawSkillResolution = executionSkills.resolution ??= this.opts.skillRuntime?.resolveTurn({
       prompt: turn?.prompt ?? '',
       workspace: thread?.workspace ?? '',
       requestedSkillId,
@@ -1207,13 +1213,40 @@ export class AgentLoop {
       selectionPrompt: userMessage?.displayText,
       selectedPluginIds,
       preferredSkillIds,
-      contextPrompt: continuationTurn?.prompt
+      contextPrompt: disallowedSkillSet.size > 0 ? undefined : continuationTurn?.prompt
     }) ?? {
       activeSkillIds: [],
       activations: [],
       instructions: [],
       injectedBytes: 0
     }
+    const explicitlyRequestedSkills = new Set(
+      [requestedSkillId, ...selectedSkillIds].filter((id): id is string => Boolean(id))
+    )
+    const skillResolution =
+      disallowedSkillSet.size > 0
+        ? (() => {
+            const keepIndices = rawSkillResolution.activeSkillIds
+              .map((id, idx) => (!disallowedSkillSet.has(id) || explicitlyRequestedSkills.has(id) ? idx : -1))
+              .filter((idx) => idx >= 0)
+            const keptIds = new Set(keepIndices.map((idx) => rawSkillResolution.activeSkillIds[idx]!))
+            return {
+              ...rawSkillResolution,
+              activeSkillIds: keepIndices.map((idx) => rawSkillResolution.activeSkillIds[idx]!),
+              activations: rawSkillResolution.activations.filter((act) => keptIds.has(act.skillId)),
+              instructions: keepIndices
+                .map((idx) => rawSkillResolution.instructions[idx])
+                .filter((instr): instr is string => typeof instr === 'string'),
+              ...(rawSkillResolution.activeSkillResources
+                ? {
+                    activeSkillResources: rawSkillResolution.activeSkillResources.filter((scope) =>
+                      keptIds.has(scope.skillId)
+                    )
+                  }
+                : {})
+            }
+          })()
+        : rawSkillResolution
     const workspaceInstructions = thread?.workspace
       ? await loadWorkspaceInstructions(thread.workspace).catch(() => [])
       : []
@@ -1222,10 +1255,6 @@ export class AgentLoop {
       workspace: thread?.workspace ?? '',
       project: thread?.projectId
     })
-    const engineeringTurn = thread?.domain === 'engineering'
-    const engineeringPolicy = engineeringTurn && thread?.projectId
-      ? await this.opts.engineeringTurnPolicy?.(threadId, thread.projectId, turnId)
-      : undefined
     const planTurnActive = !engineeringTurn && (effectiveMode === 'plan' || Boolean(activePlanContext))
     const turnPrompt = turn?.prompt || latestUserMessageText(healed.items, turnId)
     const workflowPrompt = continuationTurn?.prompt

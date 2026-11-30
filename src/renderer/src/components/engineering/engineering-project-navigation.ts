@@ -2,6 +2,70 @@ import { browserStorage, type BrowserStorageLike } from '../../lib/browser-stora
 
 const PENDING_ENGINEERING_PROJECT_KEY = 'workwise.engineering.pendingProject.v1'
 const ACTIVE_ENGINEERING_PROJECT_KEY = 'workwise.engineering.activeProject.v1'
+const PREFERRED_ENGINEERING_THREAD_PREFIX = 'workwise.engineering.activeThreadByProject.v1:'
+
+const LEGACY_PLACEHOLDER_PROJECT_NAMES = new Set(['新建内业任务', 'New Survey Job', '默认任务'])
+const LEGACY_PLACEHOLDER_THREAD_TITLES = new Set([
+  'Survey AI · 新建内业任务',
+  'Survey AI · New Survey Job',
+  'Survey AI 会话',
+  'Survey AI'
+])
+
+export function getPreferredEngineeringThreadId(
+  projectId: string,
+  storage: BrowserStorageLike | null = browserStorage()
+): string {
+  const normalized = projectId.trim()
+  if (!normalized || !storage) return ''
+  try {
+    return storage.getItem(`${PREFERRED_ENGINEERING_THREAD_PREFIX}${normalized}`)?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setPreferredEngineeringThreadId(
+  projectId: string,
+  threadId: string,
+  storage: BrowserStorageLike | null = browserStorage()
+): void {
+  const normalizedProject = projectId.trim()
+  const normalizedThread = threadId.trim()
+  if (!normalizedProject || !storage) return
+  try {
+    if (normalizedThread) {
+      storage.setItem(`${PREFERRED_ENGINEERING_THREAD_PREFIX}${normalizedProject}`, normalizedThread)
+    } else {
+      storage.removeItem?.(`${PREFERRED_ENGINEERING_THREAD_PREFIX}${normalizedProject}`)
+    }
+  } catch {
+    /* Preferred thread selection remains active for the current session. */
+  }
+}
+
+/**
+ * Detects an old placeholder conversation (e.g. a monitoring template chat created under
+ * "新建内业任务" BEFORE a control-network folder like "y7" was imported into the same project)
+ * so we can automatically open a fresh clean thread for the imported project while preserving
+ * the legacy conversation in the project's thread history dropdown.
+ */
+export function isLegacyMismatchedEngineeringThread(
+  thread: { title?: string; updatedAt?: string; messageCount?: number },
+  projectName?: string,
+  freshAfterIso?: string
+): boolean {
+  if (!freshAfterIso || !projectName) return false
+  const trimmedProject = projectName.trim()
+  if (!trimmedProject || LEGACY_PLACEHOLDER_PROJECT_NAMES.has(trimmedProject)) return false
+  const trimmedTitle = (thread.title ?? '').trim()
+  if (!LEGACY_PLACEHOLDER_THREAD_TITLES.has(trimmedTitle)) return false
+  if ((thread.messageCount ?? 0) <= 0) return false
+  const threadMs = Date.parse(thread.updatedAt ?? '')
+  const freshMs = Date.parse(freshAfterIso)
+  if (!Number.isFinite(threadMs) || !Number.isFinite(freshMs)) return false
+  return threadMs < freshMs
+}
 
 export function requestEngineeringProjectOpen(
   projectId: string,

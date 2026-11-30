@@ -97,6 +97,11 @@ import {
 } from './chat-store-runtime'
 import { terminalReasonForTurnSnapshot } from './terminal-notification-projection'
 import { hasImageAttachment, resolveAttachmentAwareModel } from '../lib/attachment-aware-model'
+import {
+  getPreferredEngineeringThreadId,
+  isLegacyMismatchedEngineeringThread,
+  setPreferredEngineeringThreadId
+} from '../components/engineering/engineering-project-navigation'
 
 type SseAbortRef = { current: AbortController | null }
 
@@ -146,7 +151,7 @@ function subscribeThreadEventsWithRecovery(
 
 export function createThreadActions(
   { set, get, sseAbortRef }: StoreActionContext
-): Pick<ChatState, 'createThread' | 'ensureEngineeringThread' | 'recoverActiveTurn' | 'selectThread' | 'drainQueuedMessages' | 'removeQueuedMessage' | 'sendMessage' | 'reviewActiveThread'> {
+): Pick<ChatState, 'createThread' | 'ensureEngineeringThread' | 'createEngineeringProjectThread' | 'recoverActiveTurn' | 'selectThread' | 'drainQueuedMessages' | 'removeQueuedMessage' | 'sendMessage' | 'reviewActiveThread'> {
   return {
   createThread: async (options = {}) => {
     if (get().runtimeConnection !== 'ready') {
@@ -212,7 +217,7 @@ export function createThreadActions(
     }
   },
 
-  ensureEngineeringThread: async (projectId, workspaceRoot, title) => {
+  createEngineeringProjectThread: async (projectId, workspaceRoot, title) => {
     const normalizedProjectId = projectId.trim()
     if (!normalizedProjectId) return null
     if (get().runtimeConnection !== 'ready') {
@@ -222,16 +227,79 @@ export function createThreadActions(
     try {
       const current = get()
       const targetWorkspace = normalizeWorkspaceRoot(workspaceRoot) || normalizeWorkspaceRoot(current.workspaceRoot)
-      const inMemory = pickEngineeringThreadCandidate(current.threads.filter((thread) =>
+      const provider = getProvider()
+      const created = await provider.createThread({
+        workspace: targetWorkspace || undefined,
+        title: title?.trim() || 'Survey AI 会话',
+        mode: 'agent',
+        domain: 'engineering',
+        projectId: normalizedProjectId,
+        forceNew: true
+      })
+      setPreferredEngineeringThreadId(normalizedProjectId, created.id)
+      set((state) => ({
+        route: 'engineering',
+        activeThreadId: created.id,
+        threads: state.threads.some((thread) => thread.id === created.id)
+          ? state.threads
+          : [created, ...state.threads]
+      }))
+      await get().selectThread(created.id)
+      await get().refreshThreads()
+      return created.id
+    } catch (error) {
+      set({ error: formatRuntimeError(error) })
+      return null
+    }
+  },
+
+  ensureEngineeringThread: async (projectId, workspaceRoot, title, options) => {
+    const normalizedProjectId = projectId.trim()
+    if (!normalizedProjectId) return null
+    if (get().runtimeConnection !== 'ready') {
+      set({ error: i18n.t('common:runtimeActionNeedsConnection') })
+      return null
+    }
+    try {
+      const current = get()
+      const targetWorkspace = normalizeWorkspaceRoot(workspaceRoot) || normalizeWorkspaceRoot(current.workspaceRoot)
+      const matchesProject = (thread: NormalizedThread): boolean =>
         thread.domain === 'engineering' &&
         thread.projectId === normalizedProjectId &&
         thread.archived !== true &&
         (!targetWorkspace || normalizeWorkspaceRoot(thread.workspace) === targetWorkspace)
-      ))
-      if (inMemory) {
-        set({ route: 'engineering' })
-        if (current.activeThreadId !== inMemory.id) await get().selectThread(inMemory.id)
-        return inMemory.id
+
+      const preferredId = options?.preferredThreadId?.trim() || getPreferredEngineeringThreadId(normalizedProjectId)
+      const inMemoryCandidates = current.threads.filter(matchesProject)
+
+      // Helper to decide if a candidate should be superseded by a fresh clean project thread
+      const shouldRotateLegacyThread = (candidate: NormalizedThread, allCandidates: NormalizedThread[]): boolean => {
+        if (!options?.freshAfterIso || !options?.projectName) return false
+        const freshMs = Date.parse(options.freshAfterIso)
+        if (!Number.isFinite(freshMs)) return false
+        const hasFreshThread = allCandidates.some((t) => {
+          const ms = Date.parse(t.updatedAt)
+          return Number.isFinite(ms) && ms >= freshMs
+        })
+        if (hasFreshThread) return false
+        return isLegacyMismatchedEngineeringThread(candidate, options.projectName, options.freshAfterIso)
+      }
+
+      if (inMemoryCandidates.length > 0) {
+        const preferred = preferredId ? inMemoryCandidates.find((t) => t.id === preferredId) : undefined
+        const currentActive = current.activeThreadId
+          ? inMemoryCandidates.find((t) => t.id === current.activeThreadId)
+          : undefined
+        const picked = preferred ?? currentActive ?? pickEngineeringThreadCandidate(inMemoryCandidates)
+        if (picked) {
+          if (!preferred && shouldRotateLegacyThread(picked, inMemoryCandidates)) {
+            return await get().createEngineeringProjectThread(normalizedProjectId, targetWorkspace, title)
+          }
+          setPreferredEngineeringThreadId(normalizedProjectId, picked.id)
+          set({ route: 'engineering' })
+          if (current.activeThreadId !== picked.id) await get().selectThread(picked.id)
+          return picked.id
+        }
       }
 
       const provider = getProvider()
@@ -240,22 +308,24 @@ export function createThreadActions(
         projectId: normalizedProjectId,
         includeArchived: true,
         limit: 50
-      })).filter((thread) =>
-        thread.domain === 'engineering' &&
-        thread.projectId === normalizedProjectId &&
-        thread.archived !== true &&
-        (!targetWorkspace || normalizeWorkspaceRoot(thread.workspace) === targetWorkspace)
-      )
-      const existing = pickEngineeringThreadCandidate(remote)
-      if (existing) {
-        set((state) => ({
-          route: 'engineering',
-          threads: state.threads.some((thread) => thread.id === existing.id)
-            ? state.threads
-            : [existing, ...state.threads]
-        }))
-        if (get().activeThreadId !== existing.id) await get().selectThread(existing.id)
-        return existing.id
+      })).filter(matchesProject)
+
+      if (remote.length > 0) {
+        set((state) => {
+          const existingIds = new Set(state.threads.map((thread) => thread.id))
+          const missing = remote.filter((thread) => !existingIds.has(thread.id))
+          return missing.length ? { route: 'engineering', threads: [...missing, ...state.threads] } : { route: 'engineering' }
+        })
+        const preferred = preferredId ? remote.find((t) => t.id === preferredId) : undefined
+        const picked = preferred ?? pickEngineeringThreadCandidate(remote)
+        if (picked) {
+          if (!preferred && shouldRotateLegacyThread(picked, remote)) {
+            return await get().createEngineeringProjectThread(normalizedProjectId, targetWorkspace, title)
+          }
+          setPreferredEngineeringThreadId(normalizedProjectId, picked.id)
+          if (get().activeThreadId !== picked.id) await get().selectThread(picked.id)
+          return picked.id
+        }
       }
 
       const created = await provider.createThread({
@@ -265,6 +335,7 @@ export function createThreadActions(
         domain: 'engineering',
         projectId: normalizedProjectId
       })
+      setPreferredEngineeringThreadId(normalizedProjectId, created.id)
       set((state) => ({
         route: 'engineering',
         activeThreadId: created.id,

@@ -2514,7 +2514,16 @@ export function Workbench(): ReactElement {
     },
     engineering: (module) => {
       const View = (module as typeof import('./engineering/EngineeringWorkspaceView')).EngineeringWorkspaceView
-      return <View leftSidebarCollapsed={leftSidebarCollapsed} onToggleLeftSidebar={toggleLeftSidebar} rightInspectorOpen={rightPanelVisible} workspaceRoot={workspaceRoot} runtimeReady={runtimeConnection === 'ready'} />
+      return (
+        <View
+          leftSidebarCollapsed={leftSidebarCollapsed}
+          onToggleLeftSidebar={toggleLeftSidebar}
+          rightInspectorOpen={rightPanelVisible}
+          activePreviewFilePath={rightPanelVisible && rightPanelMode === 'file' ? filePreviewTarget?.path ?? null : null}
+          workspaceRoot={workspaceRoot}
+          runtimeReady={runtimeConnection === 'ready'}
+        />
+      )
     }
   }
   const workbenchViewContext: BuiltinWorkbenchViewContext = { route, renderers: workbenchViewRenderers }

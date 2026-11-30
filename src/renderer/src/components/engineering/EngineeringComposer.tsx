@@ -225,9 +225,18 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
     if (!draft.input.trim() && !draft.attachments.length && !selectedCapabilities.length) return
     const text = draft.input.trim() || (selectedCapabilities.length ? `/${selectedCapabilities.map((item) => item.id).join(' /')}` : t('engineeringAttachmentOnlyPrompt'))
     const context = draft.evidenceContext ?? draft.viewContext
-    const prompt = context?.typedEvidence
+    const basePrompt = context?.typedEvidence
       ? `${text}\n\nSelected Survey evidence (reference only, not execution approval): ${JSON.stringify(context)}\nRead this exact typedEvidence using survey_read_evidence before answering. Do not substitute another record or execute a calculation. If unavailable or stale, report that limitation.`
       : context ? `${text}\n\nSelected Survey evidence (reference IDs only, not execution approval; resolve current records before answering): ${JSON.stringify(context)}\nRead these exact legacy selectors using survey_read_context before answering. This selection has no typedEvidence; do not invent a typed reference or pass it to survey_read_evidence. Preserve every supplied ID, revision, hash and row selector. Do not substitute another record or execute a calculation. If unavailable or stale, report that limitation.` : text
+    const live = draft.liveViewState
+    const livePreviewPath =
+      live?.activePreviewFilePath && live.includePreviewFileInContext !== false
+        ? live.activePreviewFilePath
+        : undefined
+    const liveEnvelope = live
+      ? `\n\n[Current Left-Pane Workspace View: project="${live.projectName}", taskType="${live.taskType}", stage="${live.activeStepLabel || live.stageLabel}", domain="${live.activeDomain}"${livePreviewPath ? `, activePreviewFile="${livePreviewPath}"` : ''}${live.summaryBadge ? `, status="${live.summaryBadge}"` : ''}]`
+      : ''
+    const prompt = `${basePrompt}${liveEnvelope}`
     const capabilityReferences = selectedCapabilities.map(({ kind, id }) => ({ kind, id }))
     const sent = await sendMessage(prompt, 'agent', {
       displayText: text,
@@ -255,7 +264,38 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
     ?? selected?.outputPath?.split(/[\\/]/).pop()
     ?? (selected?.metric === 'closure' ? t('surveyClosureReview') : selected?.metric === 'precision' ? t('surveyMaxPointError') : t('surveySelectedEvidenceCurrent'))
 
+  const livePreviewFileName =
+    draft.liveViewState?.activePreviewFilePath && draft.liveViewState.includePreviewFileInContext !== false
+      ? draft.liveViewState.activePreviewFilePath.split(/[\\/]/).pop() ?? draft.liveViewState.activePreviewFilePath
+      : null
+
   return <div className="min-w-0 w-full">
+    {livePreviewFileName ? (
+      <div
+        role="status"
+        data-testid="engineering-composer-preview-context"
+        className="mb-1 flex items-center gap-2 rounded-lg border border-indigo-200/80 bg-indigo-50/70 px-2.5 py-1 text-[11px] text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200"
+      >
+        <span className="min-w-0 flex-1 truncate" title={draft.liveViewState?.activePreviewFilePath ?? undefined}>
+          已关联当前预览文件：{livePreviewFileName}
+        </span>
+        <button
+          type="button"
+          aria-label="取消关联预览文件"
+          className="shrink-0 font-medium text-indigo-700 hover:underline dark:text-indigo-300"
+          onClick={() =>
+            update(scope, (value) => ({
+              ...value,
+              liveViewState: value.liveViewState
+                ? { ...value.liveViewState, includePreviewFileInContext: false }
+                : undefined
+            }))
+          }
+        >
+          移除
+        </button>
+      </div>
+    ) : null}
     {selected ? <div role="status" className="mb-1 flex items-center gap-2 px-2 text-[11px] text-ds-muted">
       <span className="min-w-0 flex-1 truncate" title={evidenceLabel}>{t('surveySelectedEvidence', { label: evidenceLabel ?? selected.section })}</span>
       <button type="button" aria-label={t('surveyClearEvidence')} className="shrink-0 text-accent" onClick={() => update(scope, value => ({ ...value, viewContext: value.viewContext === value.evidenceContext ? undefined : value.viewContext, evidenceContext: undefined }))}>{t('surveyClearEvidence')}</button>
@@ -278,7 +318,7 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
       onSelectCapability={selectCapability}
       onRemoveCapability={removeCapability}
       queuedMessages={threadId ? queuedMessages : []} onRemoveQueuedMessage={removeQueuedMessage}
-      attachments={draft.attachments} attachmentUploadEnabled={runtimeInfo?.capabilities.attachments.available === true}
+      attachments={draft.attachments} attachmentUploadEnabled={runtimeInfo?.capabilities?.attachments?.available === true}
       attachmentAccept={`${SURVEY_FILE_ACCEPT},.pdf,.docx,.pptx,.md,.markdown,image/png,image/jpeg,image/gif,image/webp`}
       isAdditionalAttachment={isSurveyImportFile}
       attachmentUploadBusy={draft.uploading} attachmentUploadError={draft.error}

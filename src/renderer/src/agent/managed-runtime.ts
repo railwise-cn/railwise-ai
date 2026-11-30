@@ -162,6 +162,7 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
     mode?: RuntimeThreadMode
     domain?: NormalizedThread['domain']
     projectId?: string
+    forceNew?: boolean
   }): Promise<NormalizedThread> {
     const settings = await rendererRuntimeClient.getSettings()
     const runtime = getManagedRuntimeSettings(settings)
@@ -175,6 +176,7 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
         mode: normalizeThreadMode(input.mode),
         domain: input.domain,
         projectId: input.projectId,
+        ...(input.forceNew ? { forceNew: true } : {}),
         approvalPolicy: runtime.approvalPolicy,
         sandboxMode: runtime.sandboxMode
       })

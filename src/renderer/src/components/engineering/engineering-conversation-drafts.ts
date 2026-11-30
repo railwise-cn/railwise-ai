@@ -31,6 +31,19 @@ export type EngineeringEvidenceReference = {
   outputPath?: string
 }
 
+export type LiveProjectViewState = {
+  projectId: string
+  projectName: string
+  taskType: string
+  stageLabel: string
+  activeStep?: 1 | 2 | 3 | 4 | 5
+  activeStepLabel?: string
+  activeDomain: 'plane' | 'height' | 'monitoring'
+  activePreviewFilePath?: string | null
+  includePreviewFileInContext?: boolean
+  summaryBadge?: string
+}
+
 export type EngineeringConversationDraft = {
   input: string
   attachments: AttachmentReference[]
@@ -40,6 +53,8 @@ export type EngineeringConversationDraft = {
   viewContext?: EngineeringEvidenceReference
   /** Explicitly selected evidence survives navigation until the question is sent. */
   evidenceContext?: EngineeringEvidenceReference
+  /** Real-time left-pane view/step/domain/preview-file context synced automatically. */
+  liveViewState?: LiveProjectViewState
 }
 export const EMPTY_ENGINEERING_DRAFT: EngineeringConversationDraft = { input: '', attachments: [], uploading: false, error: null }
 

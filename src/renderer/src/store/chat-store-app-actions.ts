@@ -1,6 +1,7 @@
 import type i18next from 'i18next'
 import type { AppSettingsV1 } from '@shared/app-settings'
 import { rendererRuntimeClient } from '../agent/runtime-client'
+import { activeEngineeringProjectId } from '../components/engineering/engineering-project-navigation'
 import { persistComposerSelection, readStoredComposerSelection } from './chat-store-helpers'
 import { normalizeComposerModelForProvider } from '@shared/default-composer-models'
 import type { ChatState, ChatStoreGet, ChatStoreSet, InitialSetupMode, SettingsRouteSection } from './chat-store-types'
@@ -145,6 +146,22 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
 
     openEngineering: () => {
       set({ route: 'engineering' })
+      const state = get()
+      const projectId = activeEngineeringProjectId()
+      if (!projectId || state.runtimeConnection !== 'ready') return
+      const activeThread = state.activeThreadId
+        ? state.threads.find((thread) => thread.id === state.activeThreadId)
+        : null
+      if (
+        activeThread?.domain === 'engineering' &&
+        activeThread.projectId === projectId &&
+        (!state.workspaceRoot || activeThread.workspace === state.workspaceRoot)
+      ) {
+        return
+      }
+      if (typeof state.ensureEngineeringThread === 'function') {
+        void state.ensureEngineeringThread(projectId, state.workspaceRoot)
+      }
     },
 
     openInitialSetup: (mode: InitialSetupMode = 'required') =>

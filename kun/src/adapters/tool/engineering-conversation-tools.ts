@@ -7,6 +7,14 @@ import type { CapabilityToolProvider } from './capability-registry.js'
 import { LocalToolHost } from './local-tool-host.js'
 import { engineeringPlanToolRisks } from '../../engineering/engineering-plan-tools.js'
 import { SurveyEvidenceReferenceV1 } from '../../contracts/survey-evidence-reference.js'
+import {
+  SurveyBridgeTrigTransferRequestV1,
+  SurveyDualProjectionZoneRequestV1,
+  SurveyHeightGradePresetSchema,
+  SurveyPlaneGradePresetSchema,
+  SurveyReportProfileRequestV1,
+  SurveyStationMeteoRequestV1
+} from '../../contracts/survey.js'
 import type { SurveyEvidenceReader } from '../../engineering/survey-evidence-reader.js'
 import type { SurveyService } from '../../engineering/survey-service.js'
 import { planToolParameterSchema } from '../../engineering/engineering-plan-execution.js'
@@ -37,24 +45,8 @@ function draftFingerprint(value: unknown): string {
 
 const configureControlPackageToolSchema = z.object({
   folderName: z.string().trim().min(1).max(200).optional(),
-  planeGradePreset: z.enum([
-    'cpiii-1sec',
-    'cpiii-05sec',
-    'metro-precision',
-    'grade-3-plane',
-    'grade-4-plane',
-    'order-1-traverse',
-    'order-2-traverse'
-  ]).optional(),
-  heightGradePreset: z.enum([
-    'leveling-grade-1',
-    'leveling-grade-2',
-    'metro-precision-leveling',
-    'monitoring-grade-2',
-    'leveling-grade-3',
-    'leveling-grade-4',
-    'trig-height-grade-4'
-  ]).optional(),
+  planeGradePreset: SurveyPlaneGradePresetSchema.optional(),
+  heightGradePreset: SurveyHeightGradePresetSchema.optional(),
   activeDomain: z.enum(['plane', 'height']).optional(),
   datumMode: z.enum(['known-points', 'assumed-minimal']).optional(),
   planeDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
@@ -80,25 +72,17 @@ const configureControlPackageToolSchema = z.object({
   ).max(2_000).optional(),
   disabledObservationIds: z.array(z.string().min(1).max(200)).max(10_000).optional(),
   relaxedKnownPointIds: z.array(z.string().min(1).max(200)).max(500).optional(),
-  reportProfile: z.object({
-    surveyStage: z.enum(['initial-build', 're-measurement']).default('initial-build'),
-    reportRole: z.enum(['survey-unit', 'assessment-unit']).default('survey-unit'),
-    projectTitle: z.string().trim().max(256).optional(),
-    sectionName: z.string().trim().max(256).optional(),
-    mileageRange: z.string().trim().max(256).optional(),
-    surveyUnitName: z.string().trim().max(256).optional(),
-    assessmentUnitName: z.string().trim().max(256).optional(),
-    clientUnitName: z.string().trim().max(256).optional(),
-    reportCode: z.string().trim().max(128).optional(),
-    surveyDateRange: z.string().trim().max(128).optional(),
-    planeInstrumentModel: z.string().trim().max(256).optional(),
-    heightInstrumentModel: z.string().trim().max(256).optional(),
-    prismHeightOffsetM: z.number().finite().min(-5).max(5).optional(),
-    previousEpochLabel: z.string().trim().max(256).optional(),
-    comparisonTolerancePreset: z.enum(['cpiii-tb10601', 'metro-gb50308']).optional()
-  }).strict().optional(),
+  reportProfile: SurveyReportProfileRequestV1.optional(),
   referenceComparisonText: z.string().max(400_000).optional(),
-  clearReferenceComparison: z.boolean().optional()
+  clearReferenceComparison: z.boolean().optional(),
+  stationMeteorology: z.array(SurveyStationMeteoRequestV1).max(500).optional(),
+  bridgeTrigTransfers: z.array(SurveyBridgeTrigTransferRequestV1).max(100).optional(),
+  previousSectionOverlapText: z.string().max(400_000).optional(),
+  clearSectionOverlap: z.boolean().optional(),
+  overlapTiePairCount: z.number().int().min(1).max(3).optional(),
+  applySectionOverlapTie: z.boolean().optional(),
+  dualProjectionZone: SurveyDualProjectionZoneRequestV1.optional(),
+  applyHomogeneousRemeasureUpdate: z.boolean().optional()
 }).strict()
 
 export function buildEngineeringConversationTools(

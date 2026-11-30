@@ -2,7 +2,7 @@ import { recordEngineeringJourneyFailure, recordEngineeringUsage } from './engin
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronDown, Circle, ClipboardList, Compass, Eye, FileCheck2, FileText, Loader2, LocateFixed, PanelRightClose, Play, Plus, RefreshCw, Sparkles, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, CheckCircle2, ChevronDown, Circle, ClipboardList, Compass, Eye, FileCheck2, FileText, Loader2, LocateFixed, MessageSquarePlus, PanelRightClose, Play, Plus, RefreshCw, Sparkles, Upload } from 'lucide-react'
 import { ENGINEERING_SCENARIO_CARDS, scenarioCardsForTaskType } from './EngineeringSkillsPanel'
 import type { TaskRunStatus, TaskRunV1 } from '@shared/agent-workbench'
 import appI18n from '../../i18n'
@@ -19,7 +19,8 @@ import { EngineeringProjectSuggestions } from './EngineeringProjectSuggestions'
 import { engineeringPlanTranscriptText } from './engineering-plan-transcript'
 import { surveyNetworkTypeLabel } from './engineering-task-types'
 import { engineeringProfessionalAnswerText, engineeringProfessionalStepText, engineeringProfessionalText, engineeringProfessionalUserText } from './engineering-professional-text'
-import { prepareEngineeringQuestion, useEngineeringConversationDrafts } from './engineering-conversation-drafts'
+import { prepareEngineeringQuestion, useEngineeringConversationDrafts, type LiveProjectViewState } from './engineering-conversation-drafts'
+import { setPreferredEngineeringThreadId } from './engineering-project-navigation'
 import { evidenceCardNavigationTarget, planStepNavigationTarget, surveyNavigationTarget, type EngineeringEvidenceNavigationTarget, type EngineeringNavigationContext } from './engineering-evidence-navigation'
 import type { ControlPackageView } from './control-network-workbench-parts'
 
@@ -37,6 +38,7 @@ type AiPlan = {
 type Props = {
   workspaceRoot: string; runtimeReady: boolean; project: Project | null; dataset: Dataset | null; analysis: Analysis | null
   controlPackage?: ControlPackageView | null
+  liveViewState?: LiveProjectViewState | null
   latestRun?: { id: string; status: string } | null
   compact?: boolean
   onCreateProject: () => void; onImportData: () => void
@@ -110,16 +112,19 @@ export function projectAiPlanSteps(plan: AiPlan, taskStatus?: TaskRunStatus, t?:
   }))
 }
 
-export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, project, dataset, controlPackage = null, compact = false, onCreateProject, onImportData, onSurveyFiles, onOpenTab, onRefresh, onExecutionSettled, onCollapse, navigationContext, onNavigateEvidence }: Props): ReactElement {
+export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, project, dataset, controlPackage = null, liveViewState = null, compact = false, onCreateProject, onImportData, onSurveyFiles, onOpenTab, onRefresh, onExecutionSettled, onCollapse, navigationContext, onNavigateEvidence }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const isZh = i18n.language.startsWith('zh')
-  const { activeThreadId, threads, blocks, liveAssistant, busy, runtimeConnection, error, lastSeq, refreshThreads, selectThread, probeRuntime, openSettings, composerModel } = useChatStore(useShallow((state) => ({
+  const { activeThreadId, threads, blocks, liveAssistant, busy, runtimeConnection, error, lastSeq, refreshThreads, selectThread, createEngineeringProjectThread, probeRuntime, openSettings, composerModel } = useChatStore(useShallow((state) => ({
     activeThreadId: state.activeThreadId, threads: state.threads, blocks: state.blocks,
     liveAssistant: state.liveAssistant, busy: state.busy,
     runtimeConnection: state.runtimeConnection, error: state.error, lastSeq: state.lastSeq,
-    refreshThreads: state.refreshThreads, selectThread: state.selectThread, probeRuntime: state.probeRuntime,
+    refreshThreads: state.refreshThreads, selectThread: state.selectThread,
+    createEngineeringProjectThread: state.createEngineeringProjectThread,
+    probeRuntime: state.probeRuntime,
     openSettings: state.openSettings, composerModel: state.composerModel
   })))
+  const [creatingNewThread, setCreatingNewThread] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [evidenceCards, setEvidenceCards] = useState<EvidenceCard[]>([])
   const [aiPlan, setAiPlan] = useState<AiPlan | null>(null)
@@ -146,7 +151,36 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   const connectionMessage = runtimeReady ? t('engineeringConversationNotReady') : t('engineeringRuntimeNotConnected')
   const activeThread = threads.find((thread) => thread.id === activeThreadId)
   const engineeringThreadActive = Boolean(activeThread && project && activeThread.domain === 'engineering' && activeThread.projectId === project.id && activeThread.workspace === workspaceRoot)
-  const effectiveTaskType = controlPackage || (!dataset && (navigationContext?.networks?.length ?? 0) > 0) ? 'control-network' : project?.taskType
+  const projectThreads = project
+    ? threads
+        .filter(
+          (thread) =>
+            thread.domain === 'engineering' &&
+            thread.projectId === project.id &&
+            thread.archived !== true &&
+            (!workspaceRoot || thread.workspace === workspaceRoot)
+        )
+        .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+    : []
+  const effectiveTaskType =
+    controlPackage || (!dataset && (navigationContext?.networks?.length ?? 0) > 0)
+      ? 'control-network'
+      : liveViewState?.taskType ?? project?.taskType
+  const handleStartFreshProjectThread = async (): Promise<void> => {
+    if (!connected || !project || busy || creatingNewThread || typeof createEngineeringProjectThread !== 'function') return
+    setCreatingNewThread(true)
+    setNotice(null)
+    try {
+      await createEngineeringProjectThread(project.id, workspaceRoot, `Survey AI · ${project.name}`)
+    } finally {
+      setCreatingNewThread(false)
+    }
+  }
+  const handleSwitchProjectThread = async (nextThreadId: string): Promise<void> => {
+    if (!project || !nextThreadId || nextThreadId === activeThreadId) return
+    setPreferredEngineeringThreadId(project.id, nextThreadId)
+    await selectThread(nextThreadId)
+  }
   const refreshedPackageToolIdsRef = useRef(new Set<string>())
   useEffect(() => {
     if (!engineeringThreadActive) return
@@ -438,6 +472,87 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       : sessionReadStatus === 'error' ? t('engineeringSessionReadError', { detail: sessionReadErrors.join('；') }) : ''
   const iconButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-slate-100 hover:text-ds-ink disabled:opacity-50 dark:hover:bg-white/[0.06]'
 
+  const liveContextActions: Array<{ id: string; label: string; prompt: string }> = (() => {
+    if (!project || !isZh) return []
+    if (controlPackage) {
+      const step = liveViewState?.activeStep
+      const exceededThirdSide = controlPackage.thirdSideCheck?.exceededPairCount ?? 0
+      const topBlunder = controlPackage.thirdSideCheck?.suspectBlunders?.[0]
+      const failedStations = controlPackage.stationChecks.filter((s) => !s.passed)
+
+      const thirdSideAction =
+        exceededThirdSide > 0
+          ? {
+              id: 'third-side',
+              label: `诊断第三边超限 (${exceededThirdSide}对)`,
+              prompt: `当前工程「${project.name}」平差前 CPIII 第三边余弦较差检核共发现 ${exceededThirdSide} 对超限（限差 ≤2.0 mm，最大极差 ${controlPackage.thirdSideCheck?.maxSpreadMm.toFixed(2)} mm${topBlunder ? `，首要疑似：${topBlunder.diagnosisZh}` : ''}）。请结合全站仪强制对中棱镜误差与测站定向角，分析粗差根因并给出处置建议。`
+            }
+          : null
+      const stationQcAction = {
+        id: 'station-qc',
+        label: failedStations.length > 0 ? `外业超限诊断 (${failedStations.length}站)` : '外业多测回核查',
+        prompt: failedStations.length > 0
+          ? `请诊断当前工程「${project.name}」外业测站超限项（${failedStations
+              .map((s) => `${s.stationId} 指标差互差 ${s.maxIndexSpreadArcSec.toFixed(2)}″`)
+              .join('、')}），判断其对平面控制网与三角高程平差的具体影响及处置建议。`
+          : `请核查当前「${project.name}」${controlPackage.stationFiles.length} 个原始手簿的外业多测回限差、第三边余弦较差与路线闭合差质量。`
+      }
+      const bindKnownAction = {
+        id: 'bind-known',
+        label: '粘贴已知点配准',
+        prompt: `我将直接粘贴「${project.name}」联测已知点/水准点坐标（推荐网端点：${controlPackage.candidateControlPointIds.join('、') || '待指定'}），请解析后直接调用控制网工具执行固定约束严密平差并同步五级归档：\n`
+      }
+      const precisionAction = {
+        id: 'precision-review',
+        label: 'TSDI 相对精度与粗差复核',
+        prompt: `请结合当前「${project.name}」平面与高程严密平差的验后单位权中误差、相邻点相对点位中误差 M_ΔP（TB 10601 限差 ≤1.0 mm）、分类残差及 Baarda |w_i| 指标，出具总工级精度复核与粗差处置意见。`
+      }
+      const overlapZoneAction = {
+        id: 'overlap-zone',
+        label: '搭接与换带投影核查',
+        prompt: `请核查当前工程「${project.name}」的投影面长度变形（≤10~25 mm/km）、相邻标段 ≥6 对公共点搭接限差（|ΔX|,|ΔY|≤3mm, |ΔH|≤2mm）及换带双投影带设置建议。`
+      }
+      const reportAction = {
+        id: 'draft-report',
+        label: '撰写平差 / 评估报告',
+        prompt: `请读取当前工程「${project.name}」确定性平差与 TB 10601 核查数据，按铁路设计院规范起草正式技术总结报告或第三方独立评估审查意见。`
+      }
+      const remeasureAction = {
+        id: 'remeasure-update',
+        label: '复测较差与同精度内插',
+        prompt: `请基于当前工程「${project.name}」复测对比结果（TB 10601 限差 3mm/2mm/3mm/2mm），评估超限测点分布并给出同精度内插更新方案。`
+      }
+
+      if (step === 2) return [thirdSideAction, stationQcAction, precisionAction].filter((x): x is NonNullable<typeof x> => Boolean(x))
+      if (step === 3) return [bindKnownAction, overlapZoneAction, stationQcAction]
+      if (step === 4) return [precisionAction, thirdSideAction ?? stationQcAction, bindKnownAction]
+      if (step === 5) return [reportAction, remeasureAction, precisionAction]
+      return [thirdSideAction ?? stationQcAction, bindKnownAction, precisionAction, reportAction]
+    }
+    return [
+      {
+        id: 'mon-settlement',
+        label: '沉降四模型与铺轨评估',
+        prompt: `请结合当前项目「${project.name}」的沉降观测数据，评估荷载-时间指数法/双曲线法/指数法/星野法拟合相关系数 R≥0.92、工后剩余沉降（≤15mm）及无砟轨道铺设条件。`
+      },
+      {
+        id: 'mon-saa',
+        label: '隧道 SAA 与收敛研判',
+        prompt: `请结合工管办函〔2014〕75号三级预警标准，分析当前项目「${project.name}」隧道 SAA 全断面变形与 DSMS 激光收敛稳定性，给出支护与监测频率建议。`
+      },
+      {
+        id: 'mon-report',
+        label: '起草本期监测报告',
+        prompt: `请读取当前项目「${project.name}」已导入监测台账与确定性统计极值，起草本期变形监测日报/周报初稿（含预警报警核查与巡视建议，标注待人工签认）。`
+      }
+    ]
+  })()
+
+  const activePreviewFileName =
+    liveViewState?.activePreviewFilePath
+      ? liveViewState.activePreviewFilePath.split(/[\\/]/).pop() ?? liveViewState.activePreviewFilePath
+      : null
+
   return <section className="engineering-conversation-surface flex h-full min-h-0 min-w-0 flex-col bg-white dark:bg-[#16181d]" aria-label={t('engineeringSession')}>
     <header className="flex min-h-[40px] shrink-0 items-center gap-2 border-b border-slate-200/75 px-3.5 py-2 dark:border-white/[0.07]">
       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
@@ -446,82 +561,111 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <h2 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-ds-ink">{t('engineeringSession')}</h2>
         {project ? (
-          <span className="max-w-[120px] truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-ds-faint dark:bg-white/[0.06]">
-            {project.name}
+          <span
+            data-testid="survey-ai-bound-project-badge"
+            title={project.name}
+            className="inline-flex max-w-[130px] items-center gap-1 truncate rounded-md bg-accent/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-accent"
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+            <span className="truncate">{project.name}</span>
           </span>
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
+        {project && typeof createEngineeringProjectThread === 'function' ? (
+          <button
+            type="button"
+            data-testid="engineering-new-project-thread"
+            disabled={!connected || busy || creatingNewThread}
+            onClick={() => void handleStartFreshProjectThread()}
+            title={isZh ? `为「${project.name}」开启新对话` : `New conversation for ${project.name}`}
+            aria-label={isZh ? '新建项目对话' : 'New project conversation'}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 text-[11px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05]"
+          >
+            {creatingNewThread ? <Loader2 className="h-3 w-3 animate-spin" /> : <MessageSquarePlus className="h-3 w-3" />}
+            <span>{isZh ? '新对话' : 'New'}</span>
+          </button>
+        ) : null}
         <button type="button" className={iconButton} title={t('engineeringUnifiedImport')} aria-label={t('engineeringUnifiedImport')} disabled={!connected} onClick={onImportData}><Upload className="h-3.5 w-3.5" /></button>
         <button type="button" className={iconButton} title={t(computationLabel)} aria-label={t(computationLabel)} onClick={() => onOpenTab(computationTab)}><Compass className="h-3.5 w-3.5" /></button>
         <button type="button" className={iconButton} title={t('engineeringRefreshContext')} aria-label={t('engineeringRefreshContext')} onClick={onRefresh}><RefreshCw className="h-3.5 w-3.5" /></button>
         {onCollapse ? <button type="button" className={iconButton} title={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} aria-label={isZh ? '收起内业 AI 面板' : 'Collapse AI panel'} onClick={onCollapse}><PanelRightClose className="h-3.5 w-3.5" /></button> : null}
       </div>
     </header>
-    {controlPackage && isZh ? (
+    {project && projectThreads.length > 1 ? (
+      <div
+        data-testid="engineering-project-thread-switcher"
+        className="flex shrink-0 items-center gap-2 border-b border-slate-200/75 bg-slate-50/75 px-3.5 py-1.5 text-[11px] dark:border-white/[0.07] dark:bg-white/[0.025]"
+      >
+        <span className="shrink-0 text-ds-faint">{isZh ? `项目会话 (${projectThreads.length})` : `Chats (${projectThreads.length})`}</span>
+        <select
+          aria-label={isZh ? '切换当前项目历史对话' : 'Switch project conversation'}
+          value={engineeringThreadActive && activeThreadId ? activeThreadId : ''}
+          disabled={!connected || busy}
+          onChange={(event) => void handleSwitchProjectThread(event.target.value)}
+          className="h-6 min-w-0 flex-1 truncate rounded-md border border-ds-border-muted bg-ds-card px-2 text-[11px] text-ds-ink outline-none focus:border-accent"
+        >
+          {projectThreads.map((thread, idx) => {
+            const count = thread.messageCount ?? 0
+            const dateTag = Number.isFinite(Date.parse(thread.updatedAt))
+              ? new Date(thread.updatedAt).toLocaleDateString(isZh ? 'zh-CN' : 'en-US', { month: 'numeric', day: 'numeric' })
+              : ''
+            return (
+              <option key={thread.id} value={thread.id}>
+                {idx === 0 && count === 0
+                  ? `${thread.title || `Survey AI · ${project.name}`}（当前新对话）`
+                  : `${thread.title || `Survey AI · ${project.name}`} · ${count}条 · ${dateTag}`}
+              </option>
+            )
+          })}
+        </select>
+      </div>
+    ) : null}
+    {project && (controlPackage || liveViewState) && isZh ? (
       <div
         className="shrink-0 border-b border-indigo-200/70 bg-indigo-50/55 px-3.5 py-2 text-[11px] dark:border-indigo-500/20 dark:bg-indigo-500/10"
-        data-testid="survey-ai-control-package-bridge"
+        data-testid={controlPackage ? 'survey-ai-control-package-bridge' : 'survey-ai-live-context-card'}
       >
-        <div className="flex items-center justify-between gap-2 text-indigo-900 dark:text-indigo-200">
-          <span className="truncate font-semibold">
-            已实时联动控制网引擎 · {controlPackage.stationFiles.length} 个手簿
-            {controlPackage.planeSolution ? ` · σ₀=±${controlPackage.planeSolution.sigma0.toFixed(3)}` : ''}
-            {controlPackage.heightSolution ? ` · μ=±${controlPackage.heightSolution.unitWeightMuMm.toFixed(2)}` : ''}
+        <div className="flex items-center justify-between gap-2 text-indigo-950 dark:text-indigo-100">
+          <span className="flex min-w-0 items-center gap-1.5 truncate font-semibold">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+            <span className="truncate">
+              已同步左侧项目「{project.name}」
+              {liveViewState?.activeStepLabel
+                ? ` · ${liveViewState.activeStepLabel}`
+                : liveViewState?.stageLabel
+                  ? ` · ${liveViewState.stageLabel}`
+                  : ''}
+            </span>
           </span>
-          <span className="shrink-0 text-[10px] text-indigo-700/80 dark:text-indigo-300/80">可自动配准重算</span>
+          <span className="shrink-0 text-[10px] text-indigo-700/85 dark:text-indigo-300/85">
+            {controlPackage
+              ? `${controlPackage.stationFiles.length}手簿${controlPackage.planeSolution ? ` · σ₀=±${controlPackage.planeSolution.sigma0.toFixed(3)}` : ''}`
+              : dataset
+                ? `${dataset.observationCount}条观测`
+                : '实时上下文'}
+          </span>
         </div>
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          <button
-            type="button"
-            onClick={() =>
-              setGoal(
-                controlPackage.stationChecks.some((s) => !s.passed)
-                  ? `请诊断当前工程外业测站超限项（${controlPackage.stationChecks
-                      .filter((s) => !s.passed)
-                      .map((s) => `${s.stationId} 指标差互差 ${s.maxIndexSpreadArcSec.toFixed(2)}″`)
-                      .join('、')}），判断其对平面控制网与三角高程平差的具体影响及处置建议。`
-                  : `请核查当前 ${controlPackage.stationFiles.length} 个原始手簿的外业多测回限差与路线闭合差质量。`
-              )
-            }
-            className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
-          >
-            外业超限诊断
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setGoal(
-                `我将直接粘贴联测已知点/水准点坐标（推荐网端点：${controlPackage.candidateControlPointIds.join('、') || '待指定'}），请解析后直接调用控制网工具执行固定约束严密平差并同步五级归档：\n`
-              )
-            }
-            className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
-          >
-            粘贴已知点配准
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setGoal(
-                `请结合当前平面与高程严密平差的验后单位权中误差、最弱点误差椭圆、最弱边相对精度及 Baarda |w_i| 指标，出具总工级精度复核与粗差处置意见。`
-              )
-            }
-            className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
-          >
-            粗差与精度复核
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setGoal(
-                `请读取当前工程确定性平差数据，编写正式的《控制网测量严密平差技术总结报告》并保存至工作区。`
-              )
-            }
-            className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
-          >
-            撰写平差报告
-          </button>
-        </div>
+        {activePreviewFileName ? (
+          <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-indigo-800/90 dark:text-indigo-200/90">
+            <FileText className="h-3 w-3 shrink-0" />
+            <span className="truncate">当前预览文件已纳入上下文：{activePreviewFileName}</span>
+          </div>
+        ) : null}
+        {liveContextActions.length > 0 ? (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {liveContextActions.map((act) => (
+              <button
+                key={act.id}
+                type="button"
+                onClick={() => setGoal(act.prompt)}
+                className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
+              >
+                {act.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     ) : null}
     {!connected || notice || error ? <div role="status" className="shrink-0 border-b border-amber-200/70 bg-amber-50/70 px-3.5 py-2 text-[12px] text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-200">
@@ -549,7 +693,11 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
               <div className="min-w-0">
                 <h2 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-ds-ink">{project ? t('engineeringAiTitle') : t('engineeringNoProject')}</h2>
                 <p className="mt-0.5 truncate text-[11.5px] text-ds-muted">
-                  {project ? (isZh ? '基于确定性测量证据编制成果与复核意见' : 'Deterministic survey & monitoring copilot') : t('engineeringSimpleOverview')}
+                  {project
+                    ? (isZh
+                        ? `当前已绑定「${project.name}」，直接提问即可联动左侧数据与成果`
+                        : `Bound to "${project.name}" — deterministic survey & monitoring copilot`)
+                    : t('engineeringSimpleOverview')}
                 </p>
               </div>
             </div>

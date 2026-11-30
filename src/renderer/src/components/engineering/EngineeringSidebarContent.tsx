@@ -31,7 +31,9 @@ import {
   dispatchEngineeringProjectCreate,
   dispatchEngineeringProjectOpen,
   ENGINEERING_PROJECT_TEMPLATES,
+  getPreferredEngineeringThreadId,
   setActiveEngineeringProject,
+  setPreferredEngineeringThreadId,
   type EngineeringProjectTemplatePreset
 } from './engineering-project-navigation'
 
@@ -529,8 +531,13 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                     <button
                       type="button"
                       onClick={() => {
-                        const primaryThread = engineeringThreads.find((thread) => thread.projectId === project.id)
-                        if (primaryThread) void selectThread(primaryThread.id)
+                        const projectThreads = engineeringThreads.filter((thread) => thread.projectId === project.id)
+                        const preferredId = getPreferredEngineeringThreadId(project.id)
+                        const preferredThread = preferredId
+                          ? projectThreads.find((thread) => thread.id === preferredId)
+                          : undefined
+                        const targetThread = preferredThread ?? projectThreads[0]
+                        if (targetThread) void selectThread(targetThread.id)
                         dispatchEngineeringProjectOpen(project.id)
                       }}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -629,6 +636,7 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
                           type="button"
                           onClick={() => {
                             setRoute('engineering')
+                            setPreferredEngineeringThreadId(project.id, thread.id)
                             void selectThread(thread.id)
                             dispatchEngineeringProjectOpen(project.id)
                             dispatchEngineeringAiOpen()

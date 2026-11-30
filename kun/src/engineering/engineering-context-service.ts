@@ -88,10 +88,17 @@ export class EngineeringContextService {
     const failedStations = (pkg.stationChecks ?? []).filter((s) => !s.passed)
     const ps = pkg.planeSolution
     const hs = pkg.heightSolution
+    const thirdSide = pkg.thirdSideCheck
+    const layoutAudit = pkg.hsrLayoutAudit
+    const levSpecial = pkg.cpiiiLevelingSpecialCheck
+    const overlap = pkg.sectionOverlapSummary
+    const dualZone = pkg.dualProjectionZoneSummary
+    const comp = pkg.comparisonSummary
+    const homog = pkg.homogeneousUpdateSummary
     const lines = [
       `[Active Control-Network Adjustment Package: "${pkg.projectFolderName}"]`,
       `- Archive root in workspace: ${pkg.archiveRootRelativePath || pkg.projectFolderName}/ (5 categorized folders: 01_原始观测数据, 02_已知点与网形配置, 03_外业测站检核, 04_严密平差报告, 05_控制点成果表; total ${pkg.archiveFiles.length} files).`,
-      `- Imported raw files: ${pkg.stationFiles.length} (${(pkg.detectedFormats ?? []).join(', ') || 'survey fieldbooks'}). Candidate end/link control points: ${(pkg.candidateControlPointIds ?? []).join(', ') || 'none'}.`,
+      `- Imported raw files: ${pkg.stationFiles.length} (${(pkg.detectedFormats ?? []).join(', ') || 'survey fieldbooks'}). Active domain: ${pkg.activeDomain ?? 'plane'} (hasPlane=${Boolean(pkg.hasPlaneNetwork)}, hasHeight=${Boolean(pkg.hasHeightNetwork)}). Candidate end/link control points: ${(pkg.candidateControlPointIds ?? []).join(', ') || 'none'}.`,
       pkg.stationChecks.length > 0
         ? `- Multi-round total-station QC: ${pkg.stationChecks.length - failedStations.length}/${pkg.stationChecks.length} stations passed.${
             failedStations.length > 0
@@ -104,14 +111,92 @@ export class EngineeringContextService {
               : ''
           }`
         : null,
+      thirdSide && thirdSide.evaluatedPairCount > 0
+        ? `- Pre-adjustment CPIII Third-Side Law-of-Cosines Discrepancy Check (limit <= ${thirdSide.limitMm.toFixed(1)}mm): ${thirdSide.evaluatedPairCount} co-visible pairs evaluated, ${thirdSide.exceededPairCount} exceeded, maxSpread=${thirdSide.maxSpreadMm.toFixed(2)}mm.${
+            thirdSide.suspectBlunders.length > 0
+              ? ` Top suspect blunders: ${thirdSide.suspectBlunders
+                  .slice(0, 5)
+                  .map((b) => `${b.stationId}${b.suspectTargetId ? `->${b.suspectTargetId}` : ''} (${b.failedPairCount} pairs, max ${b.maxDeviationMm.toFixed(2)}mm)`)
+                  .join('; ')}.`
+              : ''
+          }`
+        : null,
+      layoutAudit
+        ? `- TB 10601 Network Layout & Coding Audit: overallPassed=${layoutAudit.overallPassed}, pairs=${layoutAudit.pairCount}, maxPairMileageDiff=${layoutAudit.maxPairMileageDiffM.toFixed(2)}m, maxSight=${layoutAudit.maxCpiiiSightDistanceM.toFixed(1)}m, minInteriorStationRedundancy=${layoutAudit.minInteriorStationRedundancy}, planarKnownTies=${layoutAudit.planarKnownTieCount}, heightBenchmarks=${layoutAudit.heightBenchmarkCount}.`
+        : null,
       ps
-        ? `- Plane rigorous adjustment (${ps.datumMode}, grade=${pkg.planeGradePreset ?? pkg.tolerancePreset}, HVCE=${ps.hvceEnabled}, robust=${ps.robustIgg3Enabled}): n=${ps.observationCount}, dof=${ps.degreesOfFreedom}, posterior sigma0=${ps.sigma0.toFixed(4)}, weakestPoint=${ps.weakestPoint ? `${ps.weakestPoint.id} (±${ps.weakestPoint.mpMm.toFixed(2)}mm)` : 'n/a'}, weakestRelativeEdge=${ps.weakestRelativeEdge ? `${ps.weakestRelativeEdge.from}-${ps.weakestRelativeEdge.to} (1:${ps.weakestRelativeEdge.denom})` : 'n/a'}, Baarda outliers=${ps.outlierCount}.`
+        ? `- Plane rigorous adjustment (${ps.datumMode}, grade=${pkg.planeGradePreset ?? pkg.tolerancePreset}, HVCE=${ps.hvceEnabled}, robust=${ps.robustIgg3Enabled}): n=${ps.observationCount}, dof=${ps.degreesOfFreedom}, posterior sigma0=${ps.sigma0.toFixed(4)}, weakestPoint=${ps.weakestPoint ? `${ps.weakestPoint.id} (±${ps.weakestPoint.mpMm.toFixed(2)}mm)` : 'n/a'}, weakestAdjacentPair=${ps.weakestAdjacentPair ? `${ps.weakestAdjacentPair.from}-${ps.weakestAdjacentPair.to} (M_ΔP=${ps.weakestAdjacentPair.mdpMm.toFixed(2)}mm, limit=${ps.weakestAdjacentPair.limitMm.toFixed(2)}mm, passed=${ps.weakestAdjacentPair.passed})` : 'n/a'}, weakestRelativeEdge=${ps.weakestRelativeEdge ? `${ps.weakestRelativeEdge.from}-${ps.weakestRelativeEdge.to} (1:${ps.weakestRelativeEdge.denom})` : 'n/a'}, Baarda outliers=${ps.outlierCount}${ps.tb10601ResidualCheck ? `, TB10601ResidualCheck(passed=${ps.tb10601ResidualCheck.passed}, exceeded=${ps.tb10601ResidualCheck.exceededCount})` : ''}.`
         : null,
       hs
-        ? `- Height / leveling rigorous adjustment (${hs.datumMode}, grade=${pkg.heightGradePreset ?? 'leveling-grade-2'}, weighting=${hs.weightingMode}): n=${hs.observationCount}, dof=${hs.degreesOfFreedom}, routeLength=${hs.totalRouteLengthKm.toFixed(3)}km, unitWeightMu=±${hs.unitWeightMuMm.toFixed(3)} ${hs.unitWeightLabel}, weakestPoint=${hs.weakestPoint ? `${hs.weakestPoint.id} (±${hs.weakestPoint.mhMm.toFixed(2)}mm)` : 'n/a'}, Baarda outliers=${hs.outlierCount}.`
+        ? `- Height / leveling rigorous adjustment (${hs.datumMode}, grade=${pkg.heightGradePreset ?? 'leveling-grade-2'}, weighting=${hs.weightingMode}): n=${hs.observationCount}, dof=${hs.degreesOfFreedom}, routeLength=${hs.totalRouteLengthKm.toFixed(3)}km, unitWeightMu=±${hs.unitWeightMuMm.toFixed(3)} ${hs.unitWeightLabel}, weakestPoint=${hs.weakestPoint ? `${hs.weakestPoint.id} (±${hs.weakestPoint.mhMm.toFixed(2)}mm)` : 'n/a'}, Baarda outliers=${hs.outlierCount}${levSpecial && (levSpecial.roundTripCount > 0 || levSpecial.leftRightSegmentCount > 0) ? `, CPIIIRectangularLoops(roundTrips=${levSpecial.roundTripCount}, leftRight=${levSpecial.leftRightSegmentCount}, exceeded=${levSpecial.exceededCount})` : ''}.`
+        : null,
+      overlap ? `- Section Overlap Check (>=6 pairs): ${overlap.conclusionZh}` : null,
+      dualZone ? `- Dual Projection Zone Solver: ${dualZone.summaryZh}` : null,
+      comp
+        ? `- Re-measurement / Submitted Comparison (${comp.mode}): matchedPlanar=${comp.matchedPlanarCount}, matchedHeight=${comp.matchedHeightCount}, maxAbsDx=${comp.maxAbsDxMm.toFixed(2)}mm, maxAbsDy=${comp.maxAbsDyMm.toFixed(2)}mm, maxAdjacentPlanar=${comp.maxAdjacentPlanarMm.toFixed(2)}mm, maxAbsDh=${comp.maxAbsDhMm.toFixed(2)}mm, exceededPoints=${comp.exceededPointCount}, passed=${comp.passed}. ${comp.conclusionZh}`
+        : null,
+      homog ? `- Homogeneous Interpolation Update: ${homog.summaryZh}` : null,
+      pkg.reportProfile || pkg.reportVerdict
+        ? `- Standard Report Profile: stage=${pkg.reportProfile?.surveyStage ?? 'initial-build'}, role=${pkg.reportProfile?.reportRole ?? 'survey-unit'}${pkg.reportVerdict ? `, verdict=${pkg.reportVerdict.verdict} (${pkg.reportVerdict.reportTitle})` : ''}.`
         : null,
       pkg.smartDiagnostics ? `- Deterministic Chief-Engineer Diagnostics: ${pkg.smartDiagnostics.chiefEngineerSummaryZh}` : null
     ].filter((item): item is string => Boolean(item))
+    return lines.join('\n')
+  }
+
+  async buildLiveProjectPromptDigest(projectId: string): Promise<string | null> {
+    const overview = this.engineering.getProjectOverview(projectId)
+    const proj = overview.project
+    const thresholdEntries = Object.entries(proj.thresholds ?? {})
+    const lines: string[] = [
+      `[Active Engineering Project Context: "${proj.name}"]`,
+      `- Project identity: name="${proj.name}", taskType=${proj.taskType ?? proj.monitoringType}, monitoringType=${proj.monitoringType}, unit=${proj.unit}, signConvention=${proj.signConvention}${
+        proj.reportPeriod?.start || proj.reportPeriod?.end
+          ? `, reportPeriod=${proj.reportPeriod.start ?? '?'} ~ ${proj.reportPeriod.end ?? '?'}`
+          : ''
+      }${thresholdEntries.length ? `, configuredThresholds={${thresholdEntries.map(([k, v]) => `${k}:${v}${proj.unit}`).join(', ')}}` : ''}.`
+    ]
+
+    if (overview.datasets.length > 0) {
+      const ds = overview.datasets[0]!
+      const blocking = ds.findings.filter((f) => f.status === 'open' && f.severity === 'blocking').length
+      const warnings = ds.findings.filter((f) => f.status === 'open' && f.severity === 'warning').length
+      lines.push(
+        `- Imported monitoring datasets (${overview.datasets.length}): active="${ds.sourceFileName}" (${ds.observationCount} observations, ${ds.rowCount} rows, status=${ds.status}, timeRange=${ds.timeRange.start ?? '?'} ~ ${ds.timeRange.end ?? '?'}, openBlocking=${blocking}, openWarnings=${warnings}).`
+      )
+      const latestAnalysis = overview.analyses.find((a) => a.datasetId === ds.id) ?? overview.analyses[0]
+      if (latestAnalysis) {
+        const alertPts = latestAnalysis.results.filter((r) => ['warning', 'alarm', 'control'].includes(r.thresholdStatus))
+        lines.push(
+          `- Latest deterministic monitoring analysis: ${latestAnalysis.results.length} evaluated points, ${alertPts.length} warning/alarm/control points${
+            alertPts.length > 0
+              ? ` (${alertPts
+                  .slice(0, 8)
+                  .map(
+                    (r) =>
+                      `${r.monitoringItem}/${r.point}: current=${r.currentValue ?? 'n/a'}${r.unit ?? proj.unit}, cumulative=${r.cumulativeChange ?? 'n/a'}${r.unit ?? proj.unit}, rate=${r.changeRate ?? 'n/a'}/d, status=${r.thresholdStatus}`
+                  )
+                  .join('; ')})`
+              : ''
+          }.`
+        )
+      }
+    }
+
+    const controlDigest = await this.controlPackagePromptDigest(projectId)
+    if (controlDigest) {
+      lines.push(controlDigest)
+    } else {
+      const networks = this.survey?.listNetworks(projectId) ?? []
+      const adjustments = this.survey?.listAdjustments(projectId) ?? []
+      if (networks.length > 0) {
+        const net = networks[0]!
+        lines.push(
+          `- Imported survey networks (${networks.length}): active=${net.networkType}, points=${net.knownPoints.length + net.unknownPoints.length}, observations=${net.observations.length}, datum=${net.coordinateSystem ?? 'undeclared'} / ${net.verticalDatum ?? 'undeclared'}, qualityStatus=${net.qualityStatus}, adjustments=${adjustments.length}.`
+        )
+      }
+    }
+
     return lines.join('\n')
   }
 
@@ -309,7 +394,64 @@ export class EngineeringContextService {
                     freeComparison: pkg.heightSolution.freeComparison ?? null
                   }
                 : null,
-              smartDiagnostics: pkg.smartDiagnostics ?? null
+              smartDiagnostics: pkg.smartDiagnostics ?? null,
+              hsrLayoutAudit: pkg.hsrLayoutAudit
+                ? {
+                    overallPassed: pkg.hsrLayoutAudit.overallPassed,
+                    pairCount: pkg.hsrLayoutAudit.pairCount,
+                    maxPairMileageDiffM: pkg.hsrLayoutAudit.maxPairMileageDiffM,
+                    maxCpiiiSightDistanceM: pkg.hsrLayoutAudit.maxCpiiiSightDistanceM,
+                    minInteriorStationRedundancy: pkg.hsrLayoutAudit.minInteriorStationRedundancy,
+                    planarKnownTieCount: pkg.hsrLayoutAudit.planarKnownTieCount,
+                    heightBenchmarkCount: pkg.hsrLayoutAudit.heightBenchmarkCount
+                  }
+                : null,
+              thirdSideCheck: pkg.thirdSideCheck
+                ? {
+                    evaluatedPairCount: pkg.thirdSideCheck.evaluatedPairCount,
+                    exceededPairCount: pkg.thirdSideCheck.exceededPairCount,
+                    maxSpreadMm: pkg.thirdSideCheck.maxSpreadMm,
+                    limitMm: pkg.thirdSideCheck.limitMm,
+                    passed: pkg.thirdSideCheck.passed,
+                    suspectBlunders: pkg.thirdSideCheck.suspectBlunders.slice(0, 12)
+                  }
+                : null,
+              cpiiiLevelingSpecialCheck: pkg.cpiiiLevelingSpecialCheck
+                ? {
+                    roundTripCount: pkg.cpiiiLevelingSpecialCheck.roundTripCount,
+                    leftRightSegmentCount: pkg.cpiiiLevelingSpecialCheck.leftRightSegmentCount,
+                    exceededCount: pkg.cpiiiLevelingSpecialCheck.exceededCount,
+                    passed: pkg.cpiiiLevelingSpecialCheck.passed
+                  }
+                : null,
+              sectionOverlapSummary: pkg.sectionOverlapSummary
+                ? {
+                    overallPassed: pkg.sectionOverlapSummary.overallPassed,
+                    maxAbsDxMm: pkg.sectionOverlapSummary.maxAbsDxMm,
+                    maxAbsDyMm: pkg.sectionOverlapSummary.maxAbsDyMm,
+                    maxAbsDhMm: pkg.sectionOverlapSummary.maxAbsDhMm,
+                    conclusionZh: pkg.sectionOverlapSummary.conclusionZh
+                  }
+                : null,
+              dualProjectionZoneSummary: pkg.dualProjectionZoneSummary ?? null,
+              comparisonSummary: pkg.comparisonSummary
+                ? {
+                    mode: pkg.comparisonSummary.mode,
+                    matchedPlanarCount: pkg.comparisonSummary.matchedPlanarCount,
+                    matchedHeightCount: pkg.comparisonSummary.matchedHeightCount,
+                    maxAbsDxMm: pkg.comparisonSummary.maxAbsDxMm,
+                    maxAbsDyMm: pkg.comparisonSummary.maxAbsDyMm,
+                    maxAdjacentPlanarMm: pkg.comparisonSummary.maxAdjacentPlanarMm,
+                    maxAbsDhMm: pkg.comparisonSummary.maxAbsDhMm,
+                    exceededPointCount: pkg.comparisonSummary.exceededPointCount,
+                    exceededAdjacentCount: pkg.comparisonSummary.exceededAdjacentCount,
+                    passed: pkg.comparisonSummary.passed,
+                    conclusionZh: pkg.comparisonSummary.conclusionZh
+                  }
+                : null,
+              homogeneousUpdateSummary: pkg.homogeneousUpdateSummary ?? null,
+              reportProfile: pkg.reportProfile ?? null,
+              reportVerdict: pkg.reportVerdict ?? null
             }
           }
         : {}),

@@ -67,7 +67,12 @@ import { SurveyAdjustmentPanel } from './SurveyAdjustmentPanel'
 import { SurveySegmentComparisonV1 } from '@shared/survey-monitoring'
 import { selectSurveyClosureKey, surveyReadiness, surveyMeasurementNumber } from './survey-summary'
 import { engineeringTaskTypes, engineeringTaskLabel, surveyNetworkTypeLabel } from './engineering-task-types'
-import { prepareEngineeringQuestion, type EngineeringEvidenceReference } from './engineering-conversation-drafts'
+import {
+  prepareEngineeringQuestion,
+  useEngineeringConversationDrafts,
+  type EngineeringEvidenceReference,
+  type LiveProjectViewState
+} from './engineering-conversation-drafts'
 import { EngineeringEvidenceQuestion, EngineeringEvidenceQuestions } from './EngineeringEvidenceQuestion'
 import { EngineeringSkillsPanel } from './EngineeringSkillsPanel'
 import { professionalCitationDisplay, professionalCitationLocator, professionalCitationSource } from './engineering-citation-text'
@@ -410,7 +415,21 @@ function Metric({ label, value, detail, tone = 'neutral' }: { label: string; val
   </div>
 }
 
-export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSidebarCollapsed, onToggleLeftSidebar, rightInspectorOpen }: { workspaceRoot: string; runtimeReady: boolean; leftSidebarCollapsed?: boolean; onToggleLeftSidebar?: () => void; rightInspectorOpen?: boolean }): ReactElement {
+export function EngineeringWorkspaceView({
+  workspaceRoot,
+  runtimeReady,
+  leftSidebarCollapsed,
+  onToggleLeftSidebar,
+  rightInspectorOpen,
+  activePreviewFilePath = null
+}: {
+  workspaceRoot: string
+  runtimeReady: boolean
+  leftSidebarCollapsed?: boolean
+  onToggleLeftSidebar?: () => void
+  rightInspectorOpen?: boolean
+  activePreviewFilePath?: string | null
+}): ReactElement {
   const { t, i18n } = useTranslation('common')
   const locale = i18n.language.startsWith('zh') ? 'zh-CN' : 'en-US'
   const ensureEngineeringThread = useChatStore((state) => state.ensureEngineeringThread)
@@ -486,6 +505,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   const aiTriggerRef = useRef<HTMLButtonElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const folderImportInputRef = useRef<HTMLInputElement>(null)
+  const folderImportTargetsCurrentRef = useRef(false)
   const [controlPackageInfo, setControlPackageInfo] = useState<{
     package: ControlPackageView | null
     unmergedStationFileCount: number
@@ -704,8 +724,19 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     if (!runtimeReady || !selectedProjectId) return
     const selectedProject = projects.find((project) => project.id === selectedProjectId)
     if (!selectedProject) return
-    void ensureEngineeringThread(selectedProject.id, workspaceRoot, `Survey AI · ${selectedProject.name}`)
-  }, [ensureEngineeringThread, projects, runtimeReady, selectedProjectId, workspaceRoot])
+    const pkgCreatedAt =
+      controlPackageInfo?.package?.projectId === selectedProject.id
+        ? controlPackageInfo.package.createdAt
+        : undefined
+    if (pkgCreatedAt) {
+      void ensureEngineeringThread(selectedProject.id, workspaceRoot, `Survey AI · ${selectedProject.name}`, {
+        freshAfterIso: pkgCreatedAt,
+        projectName: selectedProject.name
+      })
+    } else {
+      void ensureEngineeringThread(selectedProject.id, workspaceRoot, `Survey AI · ${selectedProject.name}`)
+    }
+  }, [controlPackageInfo?.package?.createdAt, controlPackageInfo?.package?.projectId, ensureEngineeringThread, projects, runtimeReady, selectedProjectId, workspaceRoot])
   useEffect(() => {
     const openRequestedProject = (): void => {
       const projectId = consumeRequestedEngineeringProject()
@@ -1010,7 +1041,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
 
   const importFiles = async (
     files: File[],
-    importOptions?: { folderName?: string; isFolderImport?: boolean }
+    importOptions?: { folderName?: string; isFolderImport?: boolean; targetCurrentProject?: boolean }
   ): Promise<void> => {
     if (!overview || !runtimeReady || busy || importingRef.current) return
     importingRef.current = true
@@ -1021,6 +1052,41 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     let importedMonitoring = 0
     let activeProject = overview.project
     try {
+      const folderLooksLikeControlPackage = shouldImportAsControlNetworkPackage(files, importOptions?.isFolderImport)
+      const shouldSpawnDedicatedProjectForFolder =
+        Boolean(importOptions?.isFolderImport) &&
+        !importOptions?.targetCurrentProject &&
+        folderLooksLikeControlPackage &&
+        (overview.datasets.length > 0 ||
+          surveyNetworks.length > 0 ||
+          Boolean(controlPackageInfo?.package) ||
+          activeProject.taskType === 'deformation')
+      if (shouldSpawnDedicatedProjectForFolder) {
+        const inferredFolderName =
+          inferEngineeringProjectNameFromFiles(files, importOptions?.folderName) ||
+          importOptions?.folderName?.trim() ||
+          (locale.startsWith('zh') ? '轨道控制网工程' : 'Control Network Project')
+        const created = await runtimeRequest<{ project: Project }>('/v1/engineering/projects', 'POST', {
+          name: inferredFolderName,
+          taskType: 'control-network',
+          monitoringType: 'control-network',
+          unit: 'm',
+          signConvention: 'positive',
+          workspace: workspaceRoot,
+          expectedRevision: 0,
+          idempotencyKey: `engineering-folder-project-${Date.now()}`
+        })
+        if (operationScope !== requestScope.current) return
+        if (created.project.workspace === workspaceRoot) {
+          activeProject = created.project
+          projectsRequest.current++
+          setProjects((current) => [created.project, ...current.filter((p) => p.id !== created.project.id)])
+          selectProject(created.project.id)
+          setOverview({ project: created.project, datasets: [], analyses: [], runs: [], manifests: [] })
+          setProjectDraft(projectToDraft(created.project))
+          window.dispatchEvent(new CustomEvent('workwise:engineering-projects-changed'))
+        }
+      }
       for (const file of files) {
         if (/^(?:\.DS_Store|Thumbs\.db|desktop\.ini|~\$.*)$/i.test(file.name) || file.name.startsWith('._')) continue
         const kind = await engineeringImportKind(file, importKind, activeProject.taskType)
@@ -1503,6 +1569,79 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
   })
   const readinessLabel = t(`engineeringReadiness.${readiness}`, { defaultValue: readiness })
   const monitoringWorkflow = Boolean(activeDataset) || overview?.project.taskType === 'deformation'
+  const liveViewState = useMemo<LiveProjectViewState | null>(() => {
+    if (!overview) return null
+    const guidedStepLabels: Record<1 | 2 | 3 | 4 | 5, string> = locale.startsWith('zh')
+      ? {
+          1: '第 1 步：工程目录与导入',
+          2: '第 2 步：测站与平差前几何检核',
+          3: '第 3 步：起算基准、两化改化与区段搭接',
+          4: '第 4 步：严密平差与 TSDI 相对精度诊断',
+          5: '第 5 步：CAD 网图、铁路局四表与标准报告'
+        }
+      : {
+          1: 'Step 1: Folder & Fieldbook Import',
+          2: 'Step 2: Multi-Round & Pre-Adjustment QC',
+          3: 'Step 3: Datum, Reduction & Section Overlap',
+          4: 'Step 4: Rigorous Adjustment & Precision Diagnostics',
+          5: 'Step 5: CAD Network, Standard Reports & Archive'
+        }
+    const proj = overview.project
+    const pkg = controlPackageInfo?.package?.projectId === proj.id ? controlPackageInfo.package : null
+    const isGuided = Boolean(useGuidedControlWorkbench && pkg)
+    const activeDomain: LiveProjectViewState['activeDomain'] = pkg
+      ? (pkg.activeDomain ?? 'plane')
+      : monitoringWorkflow
+        ? 'monitoring'
+        : 'plane'
+    const stageLabel = t(currentStage.labelKey)
+    const summaryBadge = pkg
+      ? [
+          `${pkg.stationFiles.length}手簿`,
+          pkg.planeSolution ? `σ₀=±${pkg.planeSolution.sigma0.toFixed(3)}` : null,
+          pkg.thirdSideCheck && pkg.thirdSideCheck.exceededPairCount > 0
+            ? `第三边超限${pkg.thirdSideCheck.exceededPairCount}对`
+            : null,
+          pkg.heightSolution ? `μ=±${pkg.heightSolution.unitWeightMuMm.toFixed(2)}` : null
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : activeDataset
+        ? `${activeDataset.sourceFileName} · ${activeDataset.observationCount}条观测`
+        : undefined
+    return {
+      projectId: proj.id,
+      projectName: proj.name,
+      taskType: pkg ? 'control-network' : (proj.taskType ?? proj.monitoringType),
+      stageLabel,
+      ...(isGuided ? { activeStep: guidedActiveStep, activeStepLabel: guidedStepLabels[guidedActiveStep] } : {}),
+      activeDomain,
+      activePreviewFilePath: activePreviewFilePath ?? null,
+      summaryBadge
+    }
+  }, [activeDataset, activePreviewFilePath, controlPackageInfo?.package, currentStage.labelKey, guidedActiveStep, locale, monitoringWorkflow, overview, t, useGuidedControlWorkbench])
+
+  useEffect(() => {
+    if (!liveViewState || !workspaceRoot) return
+    const scope = JSON.stringify([workspaceRoot, liveViewState.projectId])
+    useEngineeringConversationDrafts.getState().update(scope, (draft) => {
+      const prevPath = draft.liveViewState?.activePreviewFilePath ?? null
+      const nextPath = liveViewState.activePreviewFilePath ?? null
+      const includePreviewFileInContext =
+        nextPath === null
+          ? false
+          : nextPath !== prevPath
+            ? true
+            : (draft.liveViewState?.includePreviewFileInContext ?? true)
+      const nextState: LiveProjectViewState = {
+        ...liveViewState,
+        includePreviewFileInContext
+      }
+      if (JSON.stringify(draft.liveViewState) === JSON.stringify(nextState)) return draft
+      return { ...draft, liveViewState: nextState }
+    })
+  }, [liveViewState, workspaceRoot])
+
   const surveyResultCurrent = Boolean(latestSurveyAdjustment && surveyAdjustmentIds.includes(latestSurveyAdjustment.run.id))
   const overviewSource = activeDataset?.sourceFileName ?? activeSurveyNetwork?.sourceFile?.name
   const renderDeliveryOutput = (output: Output): ReactElement => {
@@ -1653,6 +1792,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
           dataset={activeDataset}
           analysis={activeAnalysis}
           controlPackage={controlPackageInfo?.package ?? null}
+          liveViewState={liveViewState}
           latestRun={latestRun}
           compact
           onCreateProject={() => void createProject()}
@@ -1876,7 +2016,9 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
               onChange={(event) => {
                 const files = Array.from(event.target.files ?? [])
                 event.target.value = ''
-                if (files.length) void importFiles(files, { isFolderImport: true })
+                const targetCurrentProject = folderImportTargetsCurrentRef.current
+                folderImportTargetsCurrentRef.current = false
+                if (files.length) void importFiles(files, { isFolderImport: true, targetCurrentProject })
               }}
             />
 
@@ -2542,7 +2684,10 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                   }
                   preferredStepNonce={guidedStepRequest?.nonce}
                   onStepChange={setGuidedActiveStep}
-                  onChooseFolder={() => folderImportInputRef.current?.click()}
+                  onChooseFolder={() => {
+                    folderImportTargetsCurrentRef.current = true
+                    folderImportInputRef.current?.click()
+                  }}
                   onChooseFiles={() => importInputRef.current?.click()}
                   onRenameProject={async (nextName) => {
                     const updated = await runtimeRequest<{ project: Project }>(`/v1/engineering/projects/${overview.project.id}`, 'PATCH', {

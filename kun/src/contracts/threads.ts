@@ -197,6 +197,7 @@ export const CreateThreadRequest = z.object({
   costBudgetUsd: z.number().positive().optional()
   ,domain: ThreadDomainSchema.optional()
   ,projectId: z.string().min(1).max(160).optional()
+  ,forceNew: z.boolean().optional()
 })
 export type CreateThreadRequest = z.infer<typeof CreateThreadRequest>
 
