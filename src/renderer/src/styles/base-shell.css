@@ -2768,6 +2768,17 @@ pre {
   outline-offset: 2px;
 }
 
+/* Rounded composer shells and inline bordered inputs render their own outer
+   focus ring (.ds-chat-composer-focus / border-accent); suppress the inner
+   rectangular browser/global outline so no harsh blue square appears inside. */
+.ds-chat-composer textarea:focus,
+.ds-chat-composer textarea:focus-visible,
+.ds-inline-field:focus,
+.ds-inline-field:focus-visible {
+  outline: none;
+  outline-offset: 0;
+}
+
 /* Work-process entry detail cards inside the lighter OpenBridge-style sections. */
 .ds-work-timeline-detail {
   margin-top: 0.35rem;
@@ -2968,8 +2979,8 @@ pre {
     height: 2rem;
   }
 
-  .ds-chat-composer .ds-composer-toolbar > div:first-child > button,
-  .ds-chat-composer .ds-composer-toolbar > div:last-child > button {
+  .ds-chat-composer .ds-composer-toolbar > div:first-child > button:not(.ds-composer-pill-btn),
+  .ds-chat-composer .ds-composer-toolbar > div:last-child > button:not(.ds-composer-pill-btn) {
     height: 2rem;
     width: 2rem;
   }

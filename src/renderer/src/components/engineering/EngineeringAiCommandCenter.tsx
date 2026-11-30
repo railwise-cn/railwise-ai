@@ -527,10 +527,10 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       }
       const overlapZoneAction = {
         id: 'overlap-zone',
-        label: isHsr ? '搭接与换带投影核查' : '投影改化与基准核查',
+        label: isHsr ? '搭接与换带投影核查' : '投影改正与基准核查',
         prompt: isHsr
           ? `请核查当前工程「${project.name}」的投影面长度变形（≤10~25 mm/km）、相邻标段 ≥6 对公共点搭接限差（|ΔX|,|ΔY|≤3mm, |ΔH|≤2mm）及换带双投影带设置建议。`
-          : `请核查当前工程「${project.name}」的坐标系与投影面长度变形控制、两化改化参数及已知控制点起算兼容性。`
+          : `请核查当前工程「${project.name}」的坐标系与投影面长度变形控制、两化改正参数及已知控制点起算兼容性。`
       }
       const reportAction = {
         id: 'draft-report',
@@ -618,11 +618,24 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
             const dateTag = Number.isFinite(Date.parse(thread.updatedAt))
               ? new Date(thread.updatedAt).toLocaleDateString(isZh ? 'zh-CN' : 'en-US', { month: 'numeric', day: 'numeric' })
               : ''
+            const rawTitle = (thread.title ?? '').trim()
+            const escapedProj = project.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            const customTitle = rawTitle
+              .replace(new RegExp(`^Survey\\s+AI\\s*·\\s*${escapedProj}\\s*(?:[·—–-]\\s*)?`, 'i'), '')
+              .replace(/^Survey\s+AI\s*·\s*/i, '')
+              .trim()
+            const baseLabel =
+              customTitle && customTitle !== project.name
+                ? customTitle
+                : count === 0
+                  ? (isZh ? `新对话 #${idx + 1}` : `New chat #${idx + 1}`)
+                  : (isZh ? `会话 #${idx + 1}` : `Chat #${idx + 1}`)
+            const meta = [count > 0 ? (isZh ? `${count}条` : `${count}`) : null, dateTag || null]
+              .filter(Boolean)
+              .join(' · ')
             return (
               <option key={thread.id} value={thread.id}>
-                {idx === 0 && count === 0
-                  ? `${thread.title || `Survey AI · ${project.name}`}（当前新对话）`
-                  : `${thread.title || `Survey AI · ${project.name}`} · ${count}条 · ${dateTag}`}
+                {meta ? `${baseLabel} · ${meta}` : baseLabel}
               </option>
             )
           })}
@@ -870,14 +883,15 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     {project && timelineHasActivity && !busy ? (
       <div
         data-testid="engineering-ai-scenario-quickbar"
-        className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pr-7 pt-1 pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pr-8 pt-1 pb-0.5 [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {scenarioQuickCards.slice(0, 4).map((card) => (
           <button
             key={card.id}
             type="button"
+            title={isZh ? `${card.titleZh}：${card.descZh}` : `${card.titleEn}: ${card.descEn}`}
             onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50/70 px-2.5 text-[11px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent dark:border-white/[0.08] dark:bg-white/[0.03]"
+            className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-200/80 bg-slate-50/70 px-2 text-[10.5px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent dark:border-white/[0.08] dark:bg-white/[0.03]"
           >
             <Sparkles className="h-2.5 w-2.5 shrink-0 text-accent" />
             <span>{isZh ? card.titleZh : card.titleEn}</span>

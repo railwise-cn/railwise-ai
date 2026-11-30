@@ -2378,7 +2378,7 @@ export function FloatingComposer({
                         }}
                         aria-expanded={composerMenu === 'skills'}
                         title={t('composerMenuSkills')}
-                        className={`ds-no-drag inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-[11.5px] font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                        className={`ds-no-drag ds-composer-pill-btn inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-[11.5px] font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
                           composerMenu === 'skills'
                             ? 'border-accent/40 bg-accent/10 text-accent'
                             : 'border-ds-border-muted bg-ds-card/80 text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
@@ -2425,9 +2425,9 @@ export function FloatingComposer({
                   onClick={() => void toggleSessionAutoApprove()}
                   aria-pressed={sessionAutoApprove}
                   title={t(sessionAutoApprove ? 'approvalSessionAutoTitleOn' : 'approvalSessionAutoTitleOff')}
-                  className={`ds-no-drag inline-flex ${compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'} shrink-0 items-center gap-1 rounded-full border font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`ds-no-drag ds-composer-pill-btn inline-flex ${compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'} shrink-0 items-center gap-1 rounded-full border font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
                     sessionAutoApprove
-                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-400/35 dark:border-emerald-300'
+                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-400/35 dark:text-emerald-300'
                       : 'border-ds-border-muted bg-ds-card/80 text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
                   }`}
                 >

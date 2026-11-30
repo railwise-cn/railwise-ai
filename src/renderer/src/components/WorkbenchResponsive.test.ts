@@ -152,4 +152,33 @@ describe('Workbench responsive panel contract', () => {
     expect(css).toContain('width: min(100vw, 480px)')
     expect(css).not.toContain('.engineering-agent-grid')
   })
+
+  it('suppresses sharp native focus box inside rounded composers and protects pill buttons on short viewports', async () => {
+    const nodeFs = 'node:fs/promises'
+    const { readFile } = await import(/* @vite-ignore */ nodeFs)
+    const [baseShell, composer, guided, workspace, aiCenter] = await Promise.all([
+      readFile(new URL('../styles/base-shell.css', import.meta.url), 'utf8'),
+      readFile(new URL('./chat/FloatingComposer.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('./engineering/ControlNetworkGuidedWorkbench.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('./engineering/EngineeringWorkspaceView.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('./engineering/EngineeringAiCommandCenter.tsx', import.meta.url), 'utf8')
+    ])
+
+    // Inner textarea focus outline suppressed after global :focus-visible rule
+    const globalFocusIdx = baseShell.indexOf(":where(button, [role='button'], a, input, select, textarea):focus-visible")
+    const composerSuppressIdx = baseShell.indexOf('.ds-chat-composer textarea:focus-visible')
+    expect(globalFocusIdx).toBeGreaterThan(-1)
+    expect(composerSuppressIdx).toBeGreaterThan(globalFocusIdx)
+    expect(baseShell).toMatch(/\.ds-chat-composer textarea:focus-visible[\s\S]*outline:\s*none;/)
+
+    // Short-height toolbar rule must exclude pill buttons (/技能, 需审批) so they never collapse to 32px
+    expect(baseShell).toMatch(/@media \(max-height: 820px\)[\s\S]*:not\(\.ds-composer-pill-btn\)/)
+    expect(composer).toContain('ds-composer-pill-btn')
+    expect(composer).not.toContain('dark:border-emerald-300')
+
+    // Zero residual surveying terminology typos
+    expect(guided).not.toContain('两化改化')
+    expect(workspace).not.toContain('两化改化')
+    expect(aiCenter).not.toContain('两化改化')
+  })
 })

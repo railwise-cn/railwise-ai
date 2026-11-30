@@ -1572,14 +1572,34 @@ export function EngineeringWorkspaceView({
   const detectedFormat = activeSurveyNetwork?.sourceFile?.detection?.format
   const sourceFormatValue = detectedFormat ?? activeDataset?.sourceFileName.split('.').pop()
   const sourceFormat = sourceFormatValue ? surveySourceFormatLabel(t, sourceFormatValue, locale) : '—'
+  const activeControlPkg =
+    controlPackageInfo?.package && controlPackageInfo.package.projectId === overview?.project.id
+      ? controlPackageInfo.package
+      : null
+  const hasControlPkgSource = Boolean(
+    activeControlPkg &&
+      (activeControlPkg.stationFiles.length > 0 ||
+        (activeControlPkg.planeObservations?.length ?? 0) > 0 ||
+        (activeControlPkg.heightObservations?.length ?? 0) > 0)
+  )
+  const hasControlPkgResult = Boolean(
+    activeControlPkg?.planeSolution || activeControlPkg?.heightSolution
+  )
+  const hasControlPkgOutputs = Boolean((activeControlPkg?.archiveFiles?.length ?? 0) > 0)
   const readiness = warningFindings.length && !blockingFindings.length ? 'needs-confirmation' : surveyReadiness({
     blocked: surveyHasBlockingAdmission || blockingFindings.length > 0,
     disposition: surveySourceDisposition,
-    networkValidated: activeSurveyNetwork?.qualityStatus === 'validated' && activeSurveyNetworkReferencesReady,
+    networkValidated:
+      (activeSurveyNetwork?.qualityStatus === 'validated' && activeSurveyNetworkReferencesReady) ||
+      hasControlPkgResult,
     datasetValidated: activeDataset?.status === 'validated',
-    hasSource: Boolean(activeSurveyNetwork || activeDataset),
-    hasResult: Boolean(activeAnalysis || (latestSurveyAdjustment && surveyAdjustmentIds.includes(latestSurveyAdjustment.run.id))),
-    hasOutputs: professionalOutputs.length > 0,
+    hasSource: Boolean(activeSurveyNetwork || activeDataset || hasControlPkgSource),
+    hasResult: Boolean(
+      activeAnalysis ||
+        hasControlPkgResult ||
+        (latestSurveyAdjustment && surveyAdjustmentIds.includes(latestSurveyAdjustment.run.id))
+    ),
+    hasOutputs: professionalOutputs.length > 0 || hasControlPkgOutputs,
     reviewStatus: latestManifest?.reviewStatus,
     manifestValid: latestManifest?.validation.valid === true
   })
@@ -1603,7 +1623,7 @@ export function EngineeringWorkspaceView({
       ? {
           1: '第 1 步：工程目录与导入',
           2: '第 2 步：测站与平差前几何检核',
-          3: '第 3 步：起算基准、两化改化与搭接',
+          3: '第 3 步：起算基准、两化改正与搭接',
           4: scenario.enableHsrCpiiiTables ? '第 4 步：严密平差与 TSDI 相对精度诊断' : '第 4 步：严密平差与精度/粗差诊断',
           5: scenario.enableHsrCpiiiTables ? '第 5 步：CAD 网图、铁路局四表与标准报告' : '第 5 步：CAD 网图、成果表与标准报告'
         }
@@ -1842,7 +1862,7 @@ export function EngineeringWorkspaceView({
           <div className="flex min-h-[40px] items-center justify-between gap-3 px-5 py-1.5">
             <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden whitespace-nowrap">
               <span className="inline-flex shrink-0 items-center gap-1.5 font-medium" role="status">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${readiness === 'blocked' ? 'bg-rose-500' : readiness === 'adjustment-ready' ? 'bg-emerald-500' : readiness === 'needs-confirmation' ? 'bg-amber-500' : 'bg-slate-400'}`} />
+                <span className={`h-2 w-2 shrink-0 rounded-full ${readiness === 'blocked' ? 'bg-rose-500' : readiness === 'adjustment-ready' || readiness === 'reviewed' ? 'bg-emerald-500' : readiness === 'candidate' ? 'bg-blue-500' : readiness === 'needs-confirmation' ? 'bg-amber-500' : 'bg-slate-400'}`} />
                 <span className="sr-only">{t('engineeringCurrentStatus')}: </span>
                 <strong className={`font-semibold ${readiness === 'blocked' ? 'text-rose-700 dark:text-rose-300' : readiness === 'adjustment-ready' ? 'text-emerald-700 dark:text-emerald-300' : 'text-ds-ink'}`}>{readinessLabel}</strong>
               </span>
