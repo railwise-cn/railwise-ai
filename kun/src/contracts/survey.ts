@@ -1165,6 +1165,10 @@ export const SurveyPackageFileInputV1 = z.object({
 export type SurveyPackageFileInputV1 = z.infer<typeof SurveyPackageFileInputV1>
 
 export const SurveyPlaneGradePresetSchema = z.enum([
+  'hsr-cp0-gps',
+  'hsr-cpi-gps',
+  'hsr-cpii-traverse',
+  'hsr-cpii-tunnel-grade2',
   'cpiii-1sec',
   'cpiii-05sec',
   'metro-precision',
@@ -1177,6 +1181,7 @@ export const SurveyPlaneGradePresetSchema = z.enum([
 export const SurveyHeightGradePresetSchema = z.enum([
   'leveling-grade-1',
   'leveling-grade-2',
+  'hsr-cpiii-precision-leveling',
   'metro-precision-leveling',
   'monitoring-grade-2',
   'leveling-grade-3',
@@ -1254,9 +1259,58 @@ export const SurveyReportProfileRequestV1 = z.object({
   heightInstrumentModel: z.string().trim().max(256).optional(),
   prismHeightOffsetM: z.number().finite().min(-5).max(5).optional(),
   previousEpochLabel: z.string().trim().max(256).optional(),
-  comparisonTolerancePreset: z.enum(['cpiii-tb10601', 'metro-gb50308']).optional()
+  comparisonTolerancePreset: z
+    .enum([
+      'cpiii-tb10601',
+      'metro-gb50308',
+      'cp0-tb10601',
+      'cpi-tb10601',
+      'cpii-gps-tb10601',
+      'cpii-traverse-tb10601',
+      'cpii-tunnel2-tb10601'
+    ])
+    .optional()
 }).strict()
 export type SurveyReportProfileRequestV1 = z.infer<typeof SurveyReportProfileRequestV1>
+
+export const SurveyStationMeteoRequestV1 = z.object({
+  stationId: z.string().trim().min(1).max(200),
+  temperatureC: z.number().finite().min(-50).max(70),
+  pressureHpa: z.number().finite().min(450).max(1150),
+  humidityPct: z.number().finite().min(0).max(100).optional(),
+  standard: z.enum(['leica-12c-1013', 'trimble-20c-1013']).optional(),
+  prismConstantOffsetMm: z.number().finite().min(-100).max(100).optional()
+}).strict()
+
+export const SurveyBridgeTrigTransferRequestV1 = z.object({
+  fromId: z.string().trim().min(1).max(200),
+  toId: z.string().trim().min(1).max(200),
+  rounds: z
+    .array(
+      z.object({
+        roundNo: z.number().int().positive(),
+        backsightSlopeDistM: z.number().positive().max(3_000),
+        backsightZenithDeg: z.number().finite().min(1).max(179),
+        backsightPrismHeightM: z.number().finite().min(-10).max(20),
+        foresightSlopeDistM: z.number().positive().max(3_000),
+        foresightZenithDeg: z.number().finite().min(1).max(179),
+        foresightPrismHeightM: z.number().finite().min(-10).max(20)
+      }).strict()
+    )
+    .min(1)
+    .max(24),
+  reverseDeltaHeightM: z.number().finite().optional(),
+  refractionK: z.number().finite().min(0).max(0.5).optional()
+}).strict()
+
+export const SurveyDualProjectionZoneRequestV1 = z.object({
+  enabled: z.boolean(),
+  zone1Label: z.string().trim().min(1).max(120).default('第一投影带'),
+  zone2Label: z.string().trim().min(1).max(120).default('第二投影带'),
+  zone2KnownPointsText: z.string().max(1024 * 1024).optional(),
+  zone2KnownPoints: z.array(SurveyKnownPointInputV1).max(2_000).optional(),
+  zone2ProjectionSurfaceHeightM: z.number().finite().optional()
+}).strict()
 
 export const SurveyReferencePointInputV1 = z.object({
   id: z.string().trim().min(1).max(200),
@@ -1294,6 +1348,14 @@ export const SurveyControlPackageConfigureRequestV1 = z.object({
   referenceComparisonPoints: z.array(SurveyReferencePointInputV1).max(20_000).optional(),
   referenceComparisonText: z.string().max(4 * 1024 * 1024).optional(),
   clearReferenceComparison: z.boolean().optional(),
+  stationMeteorology: z.array(SurveyStationMeteoRequestV1).max(2_000).optional(),
+  bridgeTrigTransfers: z.array(SurveyBridgeTrigTransferRequestV1).max(200).optional(),
+  previousSectionOverlapText: z.string().max(2 * 1024 * 1024).optional(),
+  clearSectionOverlap: z.boolean().optional(),
+  overlapTiePairCount: z.number().int().min(1).max(3).optional(),
+  applySectionOverlapTie: z.boolean().optional(),
+  dualProjectionZone: SurveyDualProjectionZoneRequestV1.optional(),
+  applyHomogeneousRemeasureUpdate: z.boolean().optional(),
   autoAdjust: z.boolean().default(false)
 }).strict()
 export type SurveyControlPackageConfigureRequestV1 = z.infer<typeof SurveyControlPackageConfigureRequestV1>

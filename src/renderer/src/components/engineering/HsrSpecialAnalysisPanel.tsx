@@ -1,0 +1,810 @@
+import { useCallback, useMemo, useState, type ReactElement } from 'react'
+import { Activity, CheckCircle2, Loader2, Play, Sparkles, TrendingDown } from 'lucide-react'
+import { rendererRuntimeClient } from '../../agent/runtime-client'
+import { prepareEngineeringQuestion } from './engineering-conversation-drafts'
+
+type SettlementModelId = 'auto-best' | 'load-time-exponential' | 'hyperbolic' | 'exponential' | 'hoshino'
+type HsrStructureType = 'bridge-pier' | 'subgrade' | 'tunnel' | 'transition-zone'
+
+type SettlementPointEvalView = {
+  pointId: string
+  structureType: HsrStructureType
+  epochCount: number
+  totalSpanDays: number
+  constantLoadDays: number
+  latestSettlementMm: number
+  recentMonthlyRateMm: number
+  selectedModel: {
+    modelId: string
+    modelLabelZh: string
+    formulaText: string
+    finalSettlementMm: number
+    postConstructionResidualMm: number
+    correlationR: number
+    rmseMm: number
+    curveSamples: Array<{ day: number; fittedSettlementMm: number }>
+  }
+  allModels: Array<{
+    modelId: string
+    modelLabelZh: string
+    finalSettlementMm: number
+    postConstructionResidualMm: number
+    correlationR: number
+  }>
+  postSettlementLimitMm: number
+  correlationPassed: boolean
+  postSettlementPassed: boolean
+  passed: boolean
+  verdictZh: string
+}
+
+type SettlementReportView = {
+  structureType: HsrStructureType
+  pointEvaluations: SettlementPointEvalView[]
+  differentialRows: Array<{
+    fromPointId: string
+    toPointId: string
+    differentialPostSettlementMm: number
+    limitMm: number
+    passed: boolean
+  }>
+  qualifiedPointCount: number
+  exceededPointCount: number
+  overallTrackLayingReady: boolean
+  summaryMarkdown: string
+}
+
+type TunnelSaaResultView = {
+  sectionName: string
+  segmentLengthM: number
+  segmentCount: number
+  epochLabel: string
+  crownNodeIndex: number
+  crownSettlementMm: number
+  waistConvergenceMm: number
+  maxRadialInwardMm: number
+  alertLevel: 'normal' | 'warning-ii' | 'alarm-i'
+  summaryZh: string
+  nodes: Array<{
+    nodeIndex: number
+    designX: number
+    designZ: number
+    currentX: number
+    currentZ: number
+    dxMm: number
+    dzMm: number
+    radialInwardMm: number
+  }>
+}
+
+type DsmsResultView = {
+  chordName: string
+  cumulativeConvergenceMm: number
+  dailyRateMmPerDay: number
+  accelerationMmPerDay2: number
+  ultimateAllowanceMm: number
+  managementTier: 'III-正常' | 'II-加强支护' | 'I-停工加固'
+  adviceZh: string
+}
+
+type SlabTrackReportView = {
+  sleeperCount: number
+  totalLengthM: number
+  maxAbsGaugeDevMm: number
+  maxAbsCrossLevelDevMm: number
+  maxAbsTwist3mMm: number
+  maxChord10mProfileMm: number
+  maxChord10mAlignMm: number
+  maxChord30mProfileMm: number
+  maxChord30mAlignMm: number
+  maxChord300mProfileMm: number
+  maxChord300mAlignMm: number
+  exceededCount: number
+  passed: boolean
+  rows: Array<{
+    mileageM: number
+    gaugeDevMm: number
+    crossLevelDevMm: number
+    twist3mMm: number
+    chord10mProfileMm?: number
+    chord30mProfileMm?: number
+    chord300mProfileMm?: number
+    passed: boolean
+  }>
+}
+
+const DEMO_SETTLEMENT_SERIES = [
+  {
+    pointId: 'DK125-墩08',
+    samples: [
+      { day: 0, settlementMm: 0.0, loadRatio: 0.55 },
+      { day: 20, settlementMm: 2.85, loadRatio: 0.75 },
+      { day: 45, settlementMm: 5.42, loadRatio: 1.0 },
+      { day: 75, settlementMm: 7.35, loadRatio: 1.0 },
+      { day: 110, settlementMm: 8.68, loadRatio: 1.0 },
+      { day: 150, settlementMm: 9.52, loadRatio: 1.0 },
+      { day: 195, settlementMm: 10.04, loadRatio: 1.0 },
+      { day: 235, settlementMm: 10.31, loadRatio: 1.0 }
+    ]
+  },
+  {
+    pointId: 'DK125-墩09',
+    samples: [
+      { day: 0, settlementMm: 0.0, loadRatio: 0.55 },
+      { day: 20, settlementMm: 3.12, loadRatio: 0.75 },
+      { day: 45, settlementMm: 5.95, loadRatio: 1.0 },
+      { day: 75, settlementMm: 8.10, loadRatio: 1.0 },
+      { day: 110, settlementMm: 9.56, loadRatio: 1.0 },
+      { day: 150, settlementMm: 10.48, loadRatio: 1.0 },
+      { day: 195, settlementMm: 11.02, loadRatio: 1.0 },
+      { day: 235, settlementMm: 11.34, loadRatio: 1.0 }
+    ]
+  }
+]
+
+function buildDemoArchAngles(): { baseline: number[]; current: number[] } {
+  // 32 segments x 0.5m semicircular horseshoe arch from left foot (90° -> 0° -> -90°)
+  const m = 32
+  const baseline: number[] = []
+  const current: number[] = []
+  for (let i = 0; i < m; i += 1) {
+    const t = i / (m - 1)
+    const ang = 86 - t * 172
+    baseline.push(Number(ang.toFixed(3)))
+    // Simulate slight arch sag / inward convergence (~14 mm crown settlement)
+    const sagDeg = Math.sin(Math.PI * t) * (t < 0.5 ? -0.18 : 0.18)
+    current.push(Number((ang + sagDeg).toFixed(4)))
+  }
+  return { baseline, current }
+}
+
+function buildDemoSlabTrackRows() {
+  const rows = []
+  for (let i = 0; i <= 60; i += 1) {
+    const m = i * 6.0 // 360m span (supports 10m, 30m, and 300m mid-chord versine!)
+    rows.push({
+      mileageM: m,
+      gaugeDevMm: Number((0.35 * Math.sin(i * 0.4)).toFixed(2)),
+      crossLevelDevMm: Number((0.42 * Math.cos(i * 0.35)).toFixed(2)),
+      profileDevMm: Number((1.1 * Math.sin(i * 0.18) + 0.25 * Math.sin(i * 0.9)).toFixed(2)),
+      alignmentDevMm: Number((0.95 * Math.cos(i * 0.2) + 0.22 * Math.cos(i * 0.85)).toFixed(2))
+    })
+  }
+  return rows
+}
+
+async function postHsrSpecialJson<T>(path: string, body: unknown): Promise<T> {
+  const res = await rendererRuntimeClient.runtimeRequest(path, 'POST', JSON.stringify(body))
+  if (!res.ok) {
+    throw new Error(res.body || `HTTP ${res.status}`)
+  }
+  return JSON.parse(res.body) as T
+}
+
+export function HsrSpecialAnalysisPanel({
+  workspaceRoot,
+  projectId,
+  projectRevision,
+  projectName,
+  activeDatasetId,
+  hasDataset,
+  runtimeReady,
+  onOpenAi
+}: {
+  workspaceRoot: string
+  projectId: string
+  projectRevision: number
+  projectName: string
+  activeDatasetId?: string
+  hasDataset: boolean
+  runtimeReady: boolean
+  onOpenAi: () => void
+}): ReactElement {
+  const [subTab, setSubTab] = useState<'settlement' | 'tunnel-saa' | 'slab-track'>('settlement')
+  const [busy, setBusy] = useState(false)
+  const [structureType, setStructureType] = useState<HsrStructureType>('bridge-pier')
+  const [preferredModel, setPreferredModel] = useState<SettlementModelId>('auto-best')
+  const [settlementReport, setSettlementReport] = useState<SettlementReportView | null>(null)
+  const [selectedSettlementPtIdx, setSelectedSettlementPtIdx] = useState(0)
+
+  const [saaSectionName, setSaaSectionName] = useState('DK125+420 Ⅳ级围岩拱圈断面')
+  const [saaUltimateMm, setSaaUltimateMm] = useState('60')
+  const [saaResult, setSaaResult] = useState<TunnelSaaResultView | null>(null)
+  const [dsmsResult, setDsmsResult] = useState<DsmsResultView | null>(null)
+
+  const [slabTrackCsvDraft, setSlabTrackCsvDraft] = useState('')
+  const [slabReport, setSlabReport] = useState<SlabTrackReportView | null>(null)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const runSettlementEval = useCallback(
+    async (useDemoFallback = false) => {
+      if (!runtimeReady) return
+      setBusy(true)
+      setErrorMsg(null)
+      try {
+        const res = await postHsrSpecialJson<{ mode: string; report: SettlementReportView }>(
+          `/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`,
+          {
+            mode: 'settlement',
+            structureType,
+            preferredModel,
+            ...(hasDataset && !useDemoFallback && activeDatasetId
+              ? { datasetId: activeDatasetId }
+              : { pointSeries: DEMO_SETTLEMENT_SERIES })
+          }
+        )
+        setSettlementReport(res.report)
+        setSelectedSettlementPtIdx(0)
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [activeDatasetId, hasDataset, preferredModel, projectId, runtimeReady, structureType]
+  )
+
+  const runTunnelSaaEval = useCallback(async () => {
+    if (!runtimeReady) return
+    setBusy(true)
+    setErrorMsg(null)
+    try {
+      const demo = buildDemoArchAngles()
+      const res = await postHsrSpecialJson<{
+        mode: string
+        saaResult: TunnelSaaResultView
+        dsmsResult: DsmsResultView | null
+      }>(`/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`, {
+        mode: 'tunnel-saa',
+        sectionName: saaSectionName,
+        segmentLengthM: 0.5,
+        baselineAnglesDeg: demo.baseline,
+        currentAnglesDeg: demo.current,
+        epochLabel: '第 18 期自动化采集',
+        ultimateAllowanceMm: Number(saaUltimateMm) || 60,
+        dsmsSamples: [
+          { day: 0, chordLengthM: 12.6000 },
+          { day: 5, chordLengthM: 12.5935 },
+          { day: 12, chordLengthM: 12.5892 },
+          { day: 18, chordLengthM: 12.5874 }
+        ]
+      })
+      setSaaResult(res.saaResult)
+      setDsmsResult(res.dsmsResult)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }, [projectId, runtimeReady, saaSectionName, saaUltimateMm])
+
+  const runSlabTrackEval = useCallback(async () => {
+    if (!runtimeReady) return
+    setBusy(true)
+    setErrorMsg(null)
+    try {
+      let rows = buildDemoSlabTrackRows()
+      if (slabTrackCsvDraft.trim()) {
+        const parsed = slabTrackCsvDraft
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((l) => l && !/^(?:里程|mileage|#)/i.test(l))
+          .map((l) => {
+            const cols = l.split(/[,\t\s]+/).map(Number)
+            return {
+              mileageM: cols[0] ?? 0,
+              gaugeDevMm: cols[1] ?? 0,
+              crossLevelDevMm: cols[2] ?? 0,
+              profileDevMm: cols[3] ?? 0,
+              alignmentDevMm: cols[4] ?? 0
+            }
+          })
+          .filter((r) => Number.isFinite(r.mileageM))
+        if (parsed.length >= 3) rows = parsed
+      }
+      const res = await postHsrSpecialJson<{ mode: string; report: SlabTrackReportView }>(
+        `/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`,
+        { mode: 'slab-track', rows }
+      )
+      setSlabReport(res.report)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }, [projectId, runtimeReady, slabTrackCsvDraft])
+
+  const activeSettlementPt = settlementReport?.pointEvaluations[selectedSettlementPtIdx] ?? null
+
+  const sendToAi = (prompt: string): void => {
+    prepareEngineeringQuestion(workspaceRoot, projectId, prompt, {
+      projectId,
+      projectRevision,
+      section: 'hsr-special-analysis'
+    })
+    onOpenAi()
+  }
+
+  const settlementChartGeom = useMemo(() => {
+    if (!activeSettlementPt) return null
+    const curve = activeSettlementPt.selectedModel.curveSamples
+    if (!curve.length) return null
+    const width = 880
+    const height = 210
+    const padL = 52
+    const padR = 30
+    const padT = 22
+    const padB = 34
+    const plotW = width - padL - padR
+    const plotH = height - padT - padB
+    const maxX = Math.max(1, curve[curve.length - 1]!.day)
+    const maxY = Math.max(
+      activeSettlementPt.selectedModel.finalSettlementMm * 1.18,
+      activeSettlementPt.latestSettlementMm * 1.25,
+      5
+    )
+    const xOf = (d: number) => padL + (d / maxX) * plotW
+    const yOf = (s: number) => padT + (Math.max(0, Math.min(maxY, s)) / maxY) * plotH // downward settlement positive!
+    const poly = curve.map((c) => `${xOf(c.day).toFixed(1)},${yOf(c.fittedSettlementMm).toFixed(1)}`).join(' ')
+    const sInfY = yOf(activeSettlementPt.selectedModel.finalSettlementMm)
+    const obsCutoffX = xOf(activeSettlementPt.totalSpanDays)
+    return { width, height, padL, padR, padT, padB, plotW, plotH, maxX, maxY, xOf, yOf, poly, sInfY, obsCutoffX }
+  }, [activeSettlementPt])
+
+  return (
+    <div
+      className="engineering-studio-card mt-4 overflow-hidden"
+      data-testid="hsr-special-analysis-panel"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-gradient-to-r from-blue-50/60 via-white to-indigo-50/45 px-5 py-3.5 dark:border-white/10 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="rounded bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+              高铁精测与评估专题
+            </span>
+            <h3 className="text-[14px] font-semibold text-ds-ink">
+              线下工程沉降预测铺轨评估 · 隧道 SAA/DSMS 信息化量测 · 无砟轨道精调独立核算
+            </h3>
+          </div>
+          <p className="mt-0.5 text-[11.5px] text-ds-muted">
+            严格依据《铁建设〔2006〕158号》《TB 10601》《工管办函〔2014〕75号》构建确定性回归与空间重构模型
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-slate-200/85 bg-slate-100/90 p-0.5 text-[11.5px] dark:border-white/10 dark:bg-white/[0.06]">
+          {(
+            [
+              ['settlement', '线下沉降预测与铺轨评估'],
+              ['tunnel-saa', '隧道 SAA 全断面与 DSMS 收敛'],
+              ['slab-track', '无砟轨道长短弦精调核算']
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSubTab(id)}
+              className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                subTab === id
+                  ? 'bg-white text-slate-950 shadow-2xs dark:bg-white/15 dark:text-white'
+                  : 'text-ds-muted hover:text-ds-ink'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ==================== TAB 1: SUBGRADE / PIER SETTLEMENT PREDICTION ==================== */}
+      {errorMsg ? (
+        <div className="mx-5 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11.5px] text-rose-800">
+          {errorMsg}
+        </div>
+      ) : null}
+      {subTab === 'settlement' ? (
+        <div className="space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
+              <select
+                value={structureType}
+                onChange={(e) => setStructureType(e.target.value as HsrStructureType)}
+                className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+              >
+                <option value="bridge-pier">桥梁墩台（工后沉降 ≤15mm · 相邻差异 ≤5mm）</option>
+                <option value="subgrade">路基工程断面（工后沉降 ≤15mm）</option>
+                <option value="tunnel">隧道仰拱/底板（工后沉降 ≤10mm）</option>
+                <option value="transition-zone">路桥/路隧过渡段（工后沉降 ≤15mm）</option>
+              </select>
+              <select
+                value={preferredModel}
+                onChange={(e) => setPreferredModel(e.target.value as SettlementModelId)}
+                className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+              >
+                <option value="auto-best">自动优选 R 最高回归模型</option>
+                <option value="load-time-exponential">荷载-时间指数曲线法（铁三院课件公式）</option>
+                <option value="hyperbolic">双曲线法（铁建设158号标准法）</option>
+                <option value="exponential">指数曲线法（三点法广义回归）</option>
+                <option value="hoshino">星野法（√t 固结模型）</option>
+              </select>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runSettlementEval(!hasDataset)}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-accent px-3.5 font-semibold text-white hover:brightness-105 disabled:opacity-50"
+              >
+                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                <span>{hasDataset ? '拟合当前台账并评估铺轨条件' : '运行高铁桥墩沉降拟合示范'}</span>
+              </button>
+            </div>
+
+            {settlementReport ? (
+              <button
+                type="button"
+                onClick={() =>
+                  sendToAi(
+                    `请作为高铁线下工程沉降评估专家，审阅「${projectName}」的沉降曲线拟合预测与无砟轨道铺设条件评估结果：\n${settlementReport.summaryMarkdown}\n请重点核查相关系数 R≥0.92、恒载观测期、工后剩余沉降及相邻墩台差异沉降，出具正式评估咨询意见草稿。`
+                  )
+                }
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>让 Survey AI 出具沉降铺轨评估报告</span>
+              </button>
+            ) : null}
+          </div>
+
+          {settlementReport && settlementReport.pointEvaluations.length > 0 ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                {settlementReport.pointEvaluations.map((pe, idx) => (
+                  <button
+                    key={pe.pointId}
+                    type="button"
+                    onClick={() => setSelectedSettlementPtIdx(idx)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                      idx === selectedSettlementPtIdx
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover'
+                    }`}
+                  >
+                    {pe.pointId} · R={pe.selectedModel.correlationR.toFixed(3)} · ΔS={pe.selectedModel.postConstructionResidualMm.toFixed(2)}mm
+                  </button>
+                ))}
+              </div>
+
+              {activeSettlementPt && settlementChartGeom ? (
+                <div className="rounded-xl border border-slate-200/85 bg-[#f8fafc] p-3.5 dark:border-white/10 dark:bg-slate-950/60">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <div>
+                      <span className="font-semibold text-ds-ink">
+                        {activeSettlementPt.pointId} · {activeSettlementPt.selectedModel.modelLabelZh}
+                      </span>
+                      <span className="ml-2 font-mono text-[11px] text-blue-700 dark:text-blue-300">
+                        {activeSettlementPt.selectedModel.formulaText}
+                      </span>
+                    </div>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                        activeSettlementPt.passed
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-900'
+                      }`}
+                    >
+                      R = {activeSettlementPt.selectedModel.correlationR.toFixed(4)}（≥0.92） · 预测工后沉降{' '}
+                      {activeSettlementPt.selectedModel.postConstructionResidualMm.toFixed(2)} mm（≤
+                      {activeSettlementPt.postSettlementLimitMm} mm）
+                    </span>
+                  </div>
+
+                  <svg viewBox={`0 0 ${settlementChartGeom.width} ${settlementChartGeom.height}`} className="h-[195px] w-full">
+                    {[0, 0.33, 0.66, 1].map((f) => {
+                      const v = settlementChartGeom.maxY * f
+                      const py = settlementChartGeom.yOf(v)
+                      return (
+                        <g key={f}>
+                          <line
+                            x1={settlementChartGeom.padL}
+                            y1={py}
+                            x2={settlementChartGeom.padL + settlementChartGeom.plotW}
+                            y2={py}
+                            className="stroke-slate-200 dark:stroke-slate-800"
+                          />
+                          <text x={settlementChartGeom.padL - 6} y={py + 3} textAnchor="end" className="fill-slate-500 font-mono text-[9.5px]">
+                            -{v.toFixed(1)}
+                          </text>
+                        </g>
+                      )
+                    })}
+
+                    {/* Asymptotic final settlement S_inf */}
+                    <line
+                      x1={settlementChartGeom.padL}
+                      y1={settlementChartGeom.sInfY}
+                      x2={settlementChartGeom.padL + settlementChartGeom.plotW}
+                      y2={settlementChartGeom.sInfY}
+                      strokeDasharray="5 4"
+                      strokeWidth={1.4}
+                      className="stroke-rose-600"
+                    />
+                    <text
+                      x={settlementChartGeom.padL + settlementChartGeom.plotW - 6}
+                      y={settlementChartGeom.sInfY - 5}
+                      textAnchor="end"
+                      className="fill-rose-600 text-[9.5px] font-bold"
+                    >
+                      最终预测沉降 S∞ = -{activeSettlementPt.selectedModel.finalSettlementMm.toFixed(2)} mm
+                    </text>
+
+                    {/* Observation horizon divider */}
+                    <line
+                      x1={settlementChartGeom.obsCutoffX}
+                      y1={settlementChartGeom.padT}
+                      x2={settlementChartGeom.obsCutoffX}
+                      y2={settlementChartGeom.padT + settlementChartGeom.plotH}
+                      strokeDasharray="3 3"
+                      className="stroke-indigo-500/70"
+                    />
+                    <text x={settlementChartGeom.obsCutoffX + 5} y={settlementChartGeom.padT + 12} className="fill-indigo-600 text-[9.5px] font-semibold">
+                      当前观测节点 ({activeSettlementPt.totalSpanDays.toFixed(0)}d) → 工后预测外推区
+                    </text>
+
+                    {/* Fitted trajectory */}
+                    <polyline fill="none" points={settlementChartGeom.poly} strokeWidth={2.3} className="stroke-blue-600 dark:stroke-blue-400" />
+                  </svg>
+                  <p className="mt-1.5 text-[11.5px] text-ds-muted">{activeSettlementPt.verdictZh}</p>
+                </div>
+              ) : null}
+
+              {/* Four-Model Comparison Table */}
+              {activeSettlementPt ? (
+                <div className="overflow-x-auto rounded-xl border border-ds-border-muted">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                      <tr>
+                        <th className="px-3.5 py-2">预测回归模型</th>
+                        <th className="px-3.5 py-2">相关系数 R (规范 ≥0.92)</th>
+                        <th className="px-3.5 py-2">最终预测总沉降 S∞ (mm)</th>
+                        <th className="px-3.5 py-2">预测工后剩余沉降 ΔS (mm)</th>
+                        <th className="px-3.5 py-2">铺轨限差判定</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/60">
+                      {activeSettlementPt.allModels.map((m) => (
+                        <tr
+                          key={m.modelId}
+                          className={m.modelId === activeSettlementPt.selectedModel.modelId ? 'bg-blue-50/50 dark:bg-blue-500/10' : ''}
+                        >
+                          <td className="px-3.5 py-2 font-medium text-ds-ink">
+                            {m.modelLabelZh}
+                            {m.modelId === activeSettlementPt.selectedModel.modelId ? (
+                              <span className="ml-2 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                当前选用
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="px-3.5 py-2 font-mono">{m.correlationR.toFixed(4)}</td>
+                          <td className="px-3.5 py-2 font-mono">{m.finalSettlementMm.toFixed(2)}</td>
+                          <td className="px-3.5 py-2 font-mono font-semibold">{m.postConstructionResidualMm.toFixed(2)}</td>
+                          <td className="px-3.5 py-2">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                                m.correlationR >= 0.92 && m.postConstructionResidualMm <= activeSettlementPt.postSettlementLimitMm
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {m.correlationR >= 0.92 && m.postConstructionResidualMm <= activeSettlementPt.postSettlementLimitMm
+                                ? '满足铺轨条件'
+                                : '待继续观测'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* ==================== TAB 2: TUNNEL SAA FULL-SECTION & DSMS CONVERGENCE ==================== */}
+      {subTab === 'tunnel-saa' ? (
+        <div className="space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
+              <input
+                value={saaSectionName}
+                onChange={(e) => setSaaSectionName(e.target.value)}
+                className="h-8.5 w-60 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+              />
+              <label className="flex items-center gap-1.5 text-[11.5px] text-ds-muted">
+                <span>预留变形量 U₀(mm)</span>
+                <input
+                  value={saaUltimateMm}
+                  onChange={(e) => setSaaUltimateMm(e.target.value)}
+                  className="h-8.5 w-20 rounded-lg border border-ds-border bg-ds-card px-2 font-mono text-[12px] text-ds-ink"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runTunnelSaaEval()}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white"
+              >
+                <TrendingDown className="h-3.5 w-3.5" />
+                <span>重构 SAA 全断面轮廓与收敛场</span>
+              </button>
+            </div>
+            {saaResult ? (
+              <button
+                type="button"
+                onClick={() =>
+                  sendToAi(
+                    `请根据工管办函〔2014〕75号《软弱围岩及不良地质铁路隧道规定》，审查以下隧道信息化量测成果：\n1. SAA全断面重构：${saaResult.summaryZh}\n2. DSMS激光收敛：${dsmsResult?.adviceZh ?? '—'}\n给出围岩稳定性研判与支护施工建议。`
+                  )
+                }
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Survey AI 围岩稳定性研判</span>
+              </button>
+            ) : null}
+          </div>
+
+          {saaResult ? (
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+              {/* TunMos_SAA Style Cross-Section SVG */}
+              <div className="rounded-xl border border-slate-200/85 bg-[#f8fafc] p-3.5 dark:border-white/10 dark:bg-slate-950/60">
+                <div className="mb-2 flex items-center justify-between text-[12px]">
+                  <span className="font-semibold text-ds-ink">
+                    TunMos_SAA 阵列式位移计（0.5m × {saaResult.segmentCount}节）拱圈全断面重构图
+                  </span>
+                  <span className="text-[11px] text-ds-muted">变形矢量放大 40× 显示</span>
+                </div>
+                <svg viewBox="-9 -8.5 18 10" className="h-[230px] w-full">
+                  <line x1="-8" y1="0" x2="8" y2="0" strokeWidth="0.06" className="stroke-slate-300 dark:stroke-slate-700" />
+                  {/* Design Arch */}
+                  <polyline
+                    fill="none"
+                    strokeWidth="0.14"
+                    className="stroke-slate-700 dark:stroke-slate-300"
+                    points={saaResult.nodes.map((n) => `${n.designX.toFixed(3)},${(-n.designZ).toFixed(3)}`).join(' ')}
+                  />
+                  {/* Exaggerated Deformed Arch (40x) */}
+                  <polyline
+                    fill="none"
+                    strokeWidth="0.18"
+                    strokeDasharray="0.3 0.18"
+                    className="stroke-rose-600"
+                    points={saaResult.nodes
+                      .map((n) => `${(n.designX + (n.dxMm / 1_000) * 40).toFixed(3)},${(-(n.designZ + (n.dzMm / 1_000) * 40)).toFixed(3)}`)
+                      .join(' ')}
+                  />
+                  {/* Crown label */}
+                  {saaResult.nodes[saaResult.crownNodeIndex] ? (
+                    <text
+                      x={saaResult.nodes[saaResult.crownNodeIndex]!.designX}
+                      y={-saaResult.nodes[saaResult.crownNodeIndex]!.designZ - 0.55}
+                      textAnchor="middle"
+                      fontSize="0.52"
+                      className="fill-rose-700 font-bold dark:fill-rose-300"
+                    >
+                      拱顶下沉 {saaResult.crownSettlementMm.toFixed(2)} mm
+                    </text>
+                  ) : null}
+                </svg>
+              </div>
+
+              <div className="space-y-3">
+                <div className="rounded-xl border border-ds-border-muted bg-ds-card p-3.5 text-[12px]">
+                  <div className="font-semibold text-ds-ink">SAA 全断面三维/断面积分指标</div>
+                  <div className="mt-2 grid grid-cols-3 gap-2 font-mono">
+                    <div className="rounded-lg bg-slate-50 p-2 dark:bg-white/5">
+                      <div className="font-sans text-[10.5px] text-ds-muted">拱顶下沉 ΔZ</div>
+                      <div className="mt-0.5 text-[15px] font-bold text-ds-ink">{saaResult.crownSettlementMm.toFixed(2)} mm</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2 dark:bg-white/5">
+                      <div className="font-sans text-[10.5px] text-ds-muted">拱腰水平收敛</div>
+                      <div className="mt-0.5 text-[15px] font-bold text-ds-ink">{saaResult.waistConvergenceMm.toFixed(2)} mm</div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2 dark:bg-white/5">
+                      <div className="font-sans text-[10.5px] text-ds-muted">最大径向位移</div>
+                      <div className="mt-0.5 text-[15px] font-bold text-ds-ink">{saaResult.maxRadialInwardMm.toFixed(2)} mm</div>
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-[11.5px] leading-5 text-ds-muted">{saaResult.summaryZh}</p>
+                </div>
+
+                {dsmsResult ? (
+                  <div className="rounded-xl border border-ds-border-muted bg-ds-card p-3.5 text-[12px]">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-ds-ink">DSMS 自动化激光空间弦长收敛预警</span>
+                      <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                        {dsmsResult.managementTier}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11.5px] leading-5 text-ds-muted">{dsmsResult.adviceZh}</p>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* ==================== TAB 3: BALLASTLESS SLAB TRACK SMOOTHNESS QC ==================== */}
+      {subTab === 'slab-track' ? (
+        <div className="space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12px] font-semibold text-ds-ink">
+              无砟轨道长轨/轨排精调静态几何状态与 10m / 30m / 300m 弦测矢度独立核算（TB 10601）
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runSlabTrackEval()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white"
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>运行长短弦平顺性核算</span>
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            rows={2}
+            value={slabTrackCsvDraft}
+            onChange={(e) => setSlabTrackCsvDraft(e.target.value)}
+            placeholder="可选粘贴轨检小车精调实测 CSV（每行：里程m, 轨距偏差mm, 水平偏差mm, 高低偏差mm, 轨向偏差mm）；留空则展示 360m 标准示范段…"
+            className="w-full rounded-lg border border-ds-border-muted bg-slate-50/70 p-2 font-mono text-[11px] dark:bg-white/[0.03]"
+          />
+
+          {slabReport ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
+                <div className="text-[10.5px] text-ds-muted">轨距偏差 (≤1.0mm)</div>
+                <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">±{slabReport.maxAbsGaugeDevMm.toFixed(2)}</div>
+              </div>
+              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
+                <div className="text-[10.5px] text-ds-muted">水平/超高 (≤1.0mm)</div>
+                <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">±{slabReport.maxAbsCrossLevelDevMm.toFixed(2)}</div>
+              </div>
+              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
+                <div className="text-[10.5px] text-ds-muted">3m扭曲 (≤1.5mm)</div>
+                <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxAbsTwist3mMm.toFixed(2)}</div>
+              </div>
+              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
+                <div className="text-[10.5px] text-ds-muted">10m短弦矢度 (≤1.5mm)</div>
+                <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxChord10mProfileMm.toFixed(2)}</div>
+              </div>
+              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
+                <div className="text-[10.5px] text-ds-muted">30m中弦矢度 (≤2.0mm)</div>
+                <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxChord30mProfileMm.toFixed(2)}</div>
+              </div>
+              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
+                <div className="text-[10.5px] text-ds-muted">300m长弦矢度 (≤10mm)</div>
+                <div className="mt-1 font-mono text-[16px] font-bold text-emerald-700 dark:text-emerald-300">
+                  {slabReport.maxChord300mProfileMm.toFixed(2)}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {slabReport ? (
+            <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2 text-[12px] text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <CheckCircle2 className="h-4 w-4" />
+                核算全长 {slabReport.totalLengthM.toFixed(1)} m（{slabReport.sleeperCount} 处精调断面），超限断面{' '}
+                {slabReport.exceededCount} 处，{slabReport.passed ? '满足高铁无砟轨道静态精调验收标准。' : '存在超限断面需模拟复调。'}
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}

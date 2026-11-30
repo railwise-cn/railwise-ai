@@ -40,6 +40,7 @@ import {
   LevelingNetworkDiagram,
   PLANE_GRADE_OPTIONS,
   PlaneNetworkDiagram,
+  RelativePrecisionProfileChart,
   StandardReportCenterCard,
   type ControlPackageView,
   type CpiiiTolerancePresetId,
@@ -335,6 +336,27 @@ export function ControlNetworkGuidedWorkbench({
 
   const [planeResultTab, setPlaneResultTab] = useState<'coords' | 'edges' | 'stations' | 'residuals'>('coords')
   const [heightResultTab, setHeightResultTab] = useState<'elevations' | 'sections' | 'closures'>('elevations')
+  const [showThirdSideDetail, setShowThirdSideDetail] = useState(false)
+
+  // HSR Meteorology & Bridge Trig Elevation Transfer Drafts
+  const [meteoStationDraft, setMeteoStationDraft] = useState('')
+  const [meteoTempDraft, setMeteoTempDraft] = useState('22.5')
+  const [meteoPressDraft, setMeteoPressDraft] = useState('1008.5')
+  const [trigFromDraft, setTrigFromDraft] = useState('BM01')
+  const [trigToDraft, setTrigToDraft] = useState('CPII01')
+  const [trigBsDistDraft, setTrigBsDistDraft] = useState('65.4215')
+  const [trigBsZenDraft, setTrigBsZenDraft] = useState('92.1530')
+  const [trigBsPrismDraft, setTrigBsPrismDraft] = useState('1.350')
+  const [trigFsDistDraft, setTrigFsDistDraft] = useState('65.3890')
+  const [trigFsZenDraft, setTrigFsZenDraft] = useState('78.4210')
+  const [trigFsPrismDraft, setTrigFsPrismDraft] = useState('1.350')
+
+  // HSR Adjacent Section Overlap & Dual Projection Zone Drafts
+  const [overlapTextDraft, setOverlapTextDraft] = useState('')
+  const [overlapTiePairs, setOverlapTiePairs] = useState<number>(2)
+  const [dualZone1Label, setDualZone1Label] = useState('第一投影带')
+  const [dualZone2Label, setDualZone2Label] = useState('第二投影带')
+  const [dualZone2KnownText, setDualZone2KnownText] = useState('')
 
   useEffect(() => {
     setNameDraft(project.name)
@@ -1756,6 +1778,311 @@ export function ControlNetworkGuidedWorkbench({
               </div>
             )}
           </div>
+
+          {/* 2D. Four Railway Design Institutes Pre-Adjustment Geometric Checks & Layout Audit */}
+          {pkg && (pkg.thirdSideCheck || pkg.hsrLayoutAudit || pkg.reciprocalDistanceCheck || pkg.cpiiiLevelingSpecialCheck) ? (
+            <div
+              className="space-y-3 rounded-xl border border-blue-200/80 bg-blue-50/40 p-4 dark:border-blue-500/25 dark:bg-blue-500/[0.06]"
+              data-testid="hsr-precheck-audit-card"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+                    高铁精测专项检核
+                  </span>
+                  <h4 className="text-[13px] font-semibold text-ds-ink">
+                    铁道院标准平差前几何检核（CPIII 第三边余弦较差 · 对向边较差 · 布网与联测合规审查）
+                  </h4>
+                </div>
+                {pkg.thirdSideCheck && pkg.thirdSideCheck.evaluatedPairCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowThirdSideDetail((v) => !v)}
+                    className="text-[11.5px] font-semibold text-blue-700 hover:underline dark:text-blue-300"
+                  >
+                    {showThirdSideDetail
+                      ? '收起第三边余弦检核明细'
+                      : `展开 CPIII 第三边检核表 (${pkg.thirdSideCheck.evaluatedPairCount} 对)`}
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                {pkg.thirdSideCheck ? (
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-ds-ink">CPIII 第三边余弦较差检核</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                          pkg.thirdSideCheck.passed
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {pkg.thirdSideCheck.passed
+                          ? '全部合格'
+                          : `超限 ${pkg.thirdSideCheck.exceededPairCount} 对`}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-mono text-[11px] text-ds-muted">
+                      共检核 {pkg.thirdSideCheck.evaluatedPairCount} 对共视点 · 最大跨站极差{' '}
+                      {pkg.thirdSideCheck.maxSpreadMm.toFixed(2)} mm（限差 ≤{pkg.thirdSideCheck.limitMm.toFixed(1)} mm）
+                    </p>
+                  </div>
+                ) : null}
+
+                {pkg.reciprocalDistanceCheck ? (
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-ds-ink">对向观测边距离较差检核</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                          pkg.reciprocalDistanceCheck.passed
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {pkg.reciprocalDistanceCheck.pairCount === 0
+                          ? '单向自由设站'
+                          : pkg.reciprocalDistanceCheck.passed
+                            ? '合格'
+                            : `超限 ${pkg.reciprocalDistanceCheck.exceededCount}`}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-mono text-[11px] text-ds-muted">
+                      {pkg.reciprocalDistanceCheck.pairCount > 0
+                        ? `配对 ${pkg.reciprocalDistanceCheck.pairCount} 边 · 最大较差 ${pkg.reciprocalDistanceCheck.maxAbsDiffMm.toFixed(2)} mm`
+                        : '自由设站以多站共视第三边检核替代对向边'}
+                    </p>
+                  </div>
+                ) : null}
+
+                {pkg.hsrLayoutAudit ? (
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-ds-ink">TB 10601 布网与联测审查</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                          pkg.hsrLayoutAudit.overallPassed
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {pkg.hsrLayoutAudit.overallPassed ? '合规' : '含提示项'}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-mono text-[11px] text-ds-muted">
+                      点对 {pkg.hsrLayoutAudit.pairCount} 对 · 最远视线{' '}
+                      {pkg.hsrLayoutAudit.maxCpiiiSightDistanceM.toFixed(1)}m · 内部最少{' '}
+                      {pkg.hsrLayoutAudit.minInteriorStationRedundancy} 站
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+
+              {pkg.thirdSideCheck && pkg.thirdSideCheck.suspectBlunders.length > 0 ? (
+                <div className="space-y-1.5">
+                  {pkg.thirdSideCheck.suspectBlunders.map((b) => (
+                    <div
+                      key={b.stationId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50/90 px-3 py-2 text-[11.5px] text-rose-950 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-100"
+                    >
+                      <span className="min-w-0 flex-1">{b.diagnosisZh}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sendContextualAiPrompt(
+                            `平差前「CPIII 第三边余弦较差检核」发现：${b.diagnosisZh} 请结合该测站多测回记录与整网残差分析粗差成因（棱镜未插到位/常数错误/照准偏差）并给出剔除或重测建议。`,
+                            'step2-third-side-blunder'
+                          )
+                        }
+                        className="shrink-0 rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
+                      >
+                        Survey AI 诊断第三边异常
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {showThirdSideDetail && pkg.thirdSideCheck ? (
+                <div className="max-h-52 overflow-auto rounded-lg border border-ds-border-muted bg-ds-card">
+                  <table className="min-w-full text-left text-[11px]">
+                    <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-100 text-[10.5px] text-ds-muted dark:bg-slate-900">
+                      <tr>
+                        <th className="px-3 py-1.5">共视点对 (A—B)</th>
+                        <th className="px-3 py-1.5">共视测站数</th>
+                        <th className="px-3 py-1.5">隐含第三边均值 (m)</th>
+                        <th className="px-3 py-1.5">跨站极差 Δd (mm)</th>
+                        <th className="px-3 py-1.5">规范限差</th>
+                        <th className="px-3 py-1.5">定位测站</th>
+                        <th className="px-3 py-1.5">结论</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-ds-border-muted/50 font-mono">
+                      {pkg.thirdSideCheck.rows.slice(0, 60).map((r) => (
+                        <tr key={`${r.pointA}-${r.pointB}`}>
+                          <td className="px-3 py-1 font-semibold text-ds-ink">
+                            {r.pointA} — {r.pointB}
+                          </td>
+                          <td className="px-3 py-1">{r.stationCount} 站</td>
+                          <td className="px-3 py-1">{r.meanChordM.toFixed(4)}</td>
+                          <td className="px-3 py-1 font-semibold">{r.spreadMm.toFixed(2)}</td>
+                          <td className="px-3 py-1">≤{r.limitMm.toFixed(1)} mm</td>
+                          <td className="px-3 py-1">{r.suspectStationId ?? '—'}</td>
+                          <td className="px-3 py-1 font-sans">
+                            <span className={r.passed ? 'text-emerald-700' : 'font-bold text-rose-600'}>
+                              {r.passed ? '合格' : '超限'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {/* Collapsible Meteorology & Bridge Elevation Transfer Tool */}
+              <details className="rounded-lg border border-slate-200/85 bg-white px-3.5 py-2 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
+                <summary className="cursor-pointer font-semibold text-ds-ink">
+                  预处理扩展工具：全站仪温压气象 (T/P) PPM 距离改正 ＆ 二等水准上桥中间设站三角高程传递计算
+                </summary>
+                <div className="mt-2.5 grid gap-3 lg:grid-cols-2">
+                  <div className="space-y-2 rounded-lg border border-ds-border-muted p-2.5">
+                    <div className="font-semibold text-ds-ink">1. 测站大气温压 PPM 距离改正（手簿未自动改正时启用）</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        value={meteoStationDraft}
+                        onChange={(e) => setMeteoStationDraft(e.target.value)}
+                        placeholder={pkg.stationChecks[0]?.stationId ?? '测站号'}
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11.5px]"
+                      />
+                      <input
+                        value={meteoTempDraft}
+                        onChange={(e) => setMeteoTempDraft(e.target.value)}
+                        placeholder="温度 ℃"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11.5px]"
+                      />
+                      <input
+                        value={meteoPressDraft}
+                        onChange={(e) => setMeteoPressDraft(e.target.value)}
+                        placeholder="气压 hPa"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11.5px]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const stId = (meteoStationDraft.trim() || pkg.stationChecks[0]?.stationId || '').trim()
+                        const tC = Number(meteoTempDraft)
+                        const pHpa = Number(meteoPressDraft)
+                        if (!stId || !Number.isFinite(tC) || !Number.isFinite(pHpa)) return
+                        void runConfigureRequest(
+                          {
+                            stationMeteorology: [{ stationId: stId, temperatureC: tC, pressureHpa: pHpa }],
+                            autoAdjust: true
+                          },
+                          `已对测站 ${stId} 施加温度 ${tC}℃、气压 ${pHpa}hPa 大气折光 PPM 距离改正并更新平差！`,
+                          2
+                        )
+                      }}
+                      className="rounded-md bg-zinc-900 px-3 py-1 text-[11px] font-semibold text-white dark:bg-white dark:text-zinc-950"
+                    >
+                      施加气象 PPM 改正并重算
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 rounded-lg border border-ds-border-muted p-2.5">
+                    <div className="font-semibold text-ds-ink">2. 二等水准高程上桥 —— 中间设站三角高程传递并入水准网</div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      <input
+                        value={trigFromDraft}
+                        onChange={(e) => setTrigFromDraft(e.target.value)}
+                        placeholder="桥下点 BM01"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                      />
+                      <input
+                        value={trigToDraft}
+                        onChange={(e) => setTrigToDraft(e.target.value)}
+                        placeholder="桥上点 CPII01"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                      />
+                      <input
+                        value={trigBsDistDraft}
+                        onChange={(e) => setTrigBsDistDraft(e.target.value)}
+                        placeholder="后视斜距(m)"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                      />
+                      <input
+                        value={trigBsZenDraft}
+                        onChange={(e) => setTrigBsZenDraft(e.target.value)}
+                        placeholder="后视天顶距(°)"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                      />
+                      <input
+                        value={trigBsPrismDraft}
+                        onChange={(e) => setTrigBsPrismDraft(e.target.value)}
+                        placeholder="后视镜高(m)"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                      />
+                      <input
+                        value={trigFsDistDraft}
+                        onChange={(e) => setTrigFsDistDraft(e.target.value)}
+                        placeholder="前视斜距(m)"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                      />
+                      <input
+                        value={trigFsZenDraft}
+                        onChange={(e) => setTrigFsZenDraft(e.target.value)}
+                        placeholder="前视天顶距(°)"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                      />
+                      <input
+                        value={trigFsPrismDraft}
+                        onChange={(e) => setTrigFsPrismDraft(e.target.value)}
+                        placeholder="前视镜高(m)"
+                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        void runConfigureRequest(
+                          {
+                            bridgeTrigTransfers: [
+                              {
+                                fromId: trigFromDraft.trim() || 'BM01',
+                                toId: trigToDraft.trim() || 'CPII01',
+                                rounds: [
+                                  {
+                                    roundNo: 1,
+                                    backsightSlopeDistM: Number(trigBsDistDraft),
+                                    backsightZenithDeg: Number(trigBsZenDraft),
+                                    backsightPrismHeightM: Number(trigBsPrismDraft),
+                                    foresightSlopeDistM: Number(trigFsDistDraft),
+                                    foresightZenithDeg: Number(trigFsZenDraft),
+                                    foresightPrismHeightM: Number(trigFsPrismDraft)
+                                  }
+                                ]
+                              }
+                            ],
+                            autoAdjust: true
+                          },
+                          `已完成 ${trigFromDraft} → ${trigToDraft} 中间设站三角高程上桥高差传递并并入高程控制网联合平差！`,
+                          2
+                        )
+                      }}
+                      className="rounded-md bg-teal-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-teal-800"
+                    >
+                      计算上桥高差并并入高程网平差
+                    </button>
+                  </div>
+                </div>
+              </details>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1944,6 +2271,133 @@ export function ControlNetworkGuidedWorkbench({
                       className="mt-1 h-8 w-full rounded border border-ds-border bg-ds-card px-2 tabular-nums text-[12px] text-ds-ink"
                     />
                   </label>
+                </div>
+              </details>
+
+              {/* High-Speed Rail Adjacent Section Overlap Tie & Zone-Change Dual-Projection Coordinates */}
+              <details className="rounded-xl border border-indigo-200/75 bg-indigo-50/35 px-4 py-2.5 text-[12px] dark:border-indigo-500/25 dark:bg-indigo-500/[0.05]">
+                <summary className="cursor-pointer font-semibold text-ds-ink">
+                  高铁区段衔接与换带专项：相邻两测段重叠搭接检核（≥6对点 · 1~3对点约束平差）＆ 坐标换带重叠区（≥800m）双投影带两套坐标解算
+                </summary>
+                <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                  <div className="space-y-2 rounded-lg border border-ds-border-muted bg-white p-3 dark:bg-slate-900">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-ds-ink">1. 相邻前序测段重叠点检核与衔接约束平差</span>
+                      <select
+                        value={overlapTiePairs}
+                        onChange={(e) => setOverlapTiePairs(Number(e.target.value))}
+                        className="h-7 rounded border border-ds-border bg-ds-card px-2 text-[11px]"
+                      >
+                        <option value={1}>选取前段 1 对(2点) 衔接约束</option>
+                        <option value={2}>选取前段 2 对(4点) 衔接约束(推荐)</option>
+                        <option value={3}>选取前段 3 对(6点) 衔接约束</option>
+                      </select>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={overlapTextDraft}
+                      onChange={(e) => setOverlapTextDraft(e.target.value)}
+                      placeholder="粘贴前一相邻测段重叠 CPIII 平差坐标/高程成果（.cor / .our / 点号,X,Y,H），自动检核是否满足 ≥6对(12点) 且 |ΔX|,|ΔY|≤3mm、|ΔH|≤2mm…"
+                      className="w-full rounded border border-ds-border-muted bg-slate-50/70 p-2 font-mono text-[11px] dark:bg-white/[0.03]"
+                    />
+                    {pkg?.sectionOverlapSummary ? (
+                      <p className="rounded bg-slate-100/90 p-2 text-[11px] leading-5 text-ds-ink dark:bg-white/5">
+                        {pkg.sectionOverlapSummary.conclusionZh}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy || !overlapTextDraft.trim()}
+                        onClick={() =>
+                          void runConfigureRequest(
+                            {
+                              previousSectionOverlapText: overlapTextDraft,
+                              overlapTiePairCount: overlapTiePairs,
+                              applySectionOverlapTie: false,
+                              autoAdjust: true
+                            },
+                            '已完成相邻两测段重叠 CPIII 点独立平差差值检核！',
+                            3
+                          )
+                        }
+                        className="rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800"
+                      >
+                        先检核重叠点差值
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || (!overlapTextDraft.trim() && !pkg?.sectionOverlapSummary)}
+                        onClick={() =>
+                          void runConfigureRequest(
+                            {
+                              ...(overlapTextDraft.trim() ? { previousSectionOverlapText: overlapTextDraft } : {}),
+                              overlapTiePairCount: overlapTiePairs,
+                              applySectionOverlapTie: true,
+                              autoAdjust: true
+                            },
+                            `已启用前序测段 ${overlapTiePairs} 对重叠 CPIII 点联合本区段已知点完成衔接约束平差！`,
+                            4
+                          )
+                        }
+                        className="rounded-md bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                      >
+                        执行后一区段衔接约束平差 →
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 rounded-lg border border-ds-border-muted bg-white p-3 dark:bg-slate-900">
+                    <div className="font-semibold text-ds-ink">2. 投影换带重叠区（≥800m）双投影带两套坐标同步输出</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        value={dualZone1Label}
+                        onChange={(e) => setDualZone1Label(e.target.value)}
+                        placeholder="第一投影带名称"
+                        className="h-7.5 rounded border border-ds-border px-2 text-[11.5px]"
+                      />
+                      <input
+                        value={dualZone2Label}
+                        onChange={(e) => setDualZone2Label(e.target.value)}
+                        placeholder="第二投影带名称"
+                        className="h-7.5 rounded border border-ds-border px-2 text-[11.5px]"
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={dualZone2KnownText}
+                      onChange={(e) => setDualZone2KnownText(e.target.value)}
+                      placeholder="粘贴第二投影带下的联测已知点坐标（点号,X,Y），点击下方按钮同步解算并归档两套投影带 CPIII 坐标表…"
+                      className="w-full rounded border border-ds-border-muted bg-slate-50/70 p-2 font-mono text-[11px] dark:bg-white/[0.03]"
+                    />
+                    {pkg?.dualProjectionZoneSummary ? (
+                      <p className="rounded bg-emerald-50/90 p-2 text-[11px] text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100">
+                        {pkg.dualProjectionZoneSummary.summaryZh}
+                      </p>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={busy || !dualZone2KnownText.trim()}
+                      onClick={() =>
+                        void runConfigureRequest(
+                          {
+                            dualProjectionZone: {
+                              enabled: true,
+                              zone1Label: dualZone1Label.trim() || '第一投影带',
+                              zone2Label: dualZone2Label.trim() || '第二投影带',
+                              zone2KnownPointsText: dualZone2KnownText
+                            },
+                            autoAdjust: true
+                          },
+                          '已同步解算换带重叠区第一投影带与第二投影带两套 CPIII 坐标并写入 05_控制点成果表！',
+                          5
+                        )
+                      }
+                      className="rounded-md bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                    >
+                      同步解算双投影带两套坐标成果
+                    </button>
+                  </div>
                 </div>
               </details>
 
@@ -2413,6 +2867,14 @@ export function ControlNetworkGuidedWorkbench({
                 showEllipses
               />
 
+              <RelativePrecisionProfileChart
+                relativeEdges={solvedPlane.relativeEdges}
+                stationIds={
+                  new Set(solvedPlane.points.filter((p) => p.role === 'station').map((p) => p.id))
+                }
+                limitMm={solvedPlane.weakestAdjacentPair?.limitMm ?? 1.0}
+              />
+
               {/* Sub-tabs */}
               <div className="flex flex-wrap items-center gap-1.5 border-b border-ds-border-muted pb-2.5">
                 {(
@@ -2587,6 +3049,17 @@ export function ControlNetworkGuidedWorkbench({
                             </td>
                             <td className="px-3 py-2 tabular-nums font-medium">
                               {obs.residual.toFixed(2)} {obs.unit === 'mm' ? 'mm' : '″'}
+                              {obs.residualLimit !== undefined ? (
+                                <span
+                                  className={`ml-1.5 rounded px-1 py-0.5 text-[10px] ${
+                                    obs.residualPassed !== false
+                                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-rose-500/15 font-bold text-rose-700 dark:text-rose-300'
+                                  }`}
+                                >
+                                  ≤{obs.residualLimit}
+                                </span>
+                              ) : null}
                             </td>
                             <td className="px-3 py-2 tabular-nums">{obs.redundancy.toFixed(3)}</td>
                             <td className={`px-3 py-2 tabular-nums font-semibold ${obs.outlier ? 'text-rose-700' : ''}`}>
@@ -2905,6 +3378,7 @@ export function ControlNetworkGuidedWorkbench({
                 reportProfile,
                 referenceComparisonText,
                 clearReferenceComparison,
+                applyHomogeneousRemeasureUpdate,
                 openPreviewFormat
               }) => {
                 const roleLabel =
@@ -2916,6 +3390,7 @@ export function ControlNetworkGuidedWorkbench({
                     reportProfile,
                     ...(referenceComparisonText ? { referenceComparisonText } : {}),
                     ...(clearReferenceComparison ? { clearReferenceComparison: true } : {}),
+                    ...(applyHomogeneousRemeasureUpdate ? { applyHomogeneousRemeasureUpdate: true } : {}),
                     autoAdjust: true
                   },
                   `已按「${stageLabel} × ${roleLabel}」生成标准 Word / PDF / Markdown 报告并更新五级归档！`,

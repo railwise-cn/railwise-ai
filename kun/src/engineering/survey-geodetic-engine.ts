@@ -147,6 +147,10 @@ export type PlaneObservationAdjusted = Readonly<{
   mdb: number
   iggWeightFactor: number
   outlier: boolean
+  /** Normative TB 10601 post-adjustment residual limit (arcsec or mm) when defined by grade standard. */
+  residualLimit?: number
+  residualCategory?: 'free' | 'constrained-tie' | 'constrained-internal'
+  residualPassed?: boolean
 }>
 
 export type PlaneEdgeRelativePrecision = Readonly<{
@@ -194,7 +198,15 @@ export type PlaneAdjustmentSolution = Readonly<{
   weakestPoint: { id: string; mpMm: number; limitMm: number; passed: boolean } | null
   weakestAdjacentPair: { from: string; to: string; mdpMm: number; limitMm: number; passed: boolean } | null
   weakestRelativeEdge: { from: string; to: string; denom: number; limitDenom: number; passed: boolean } | null
-  outlierCount: number
+    outlierCount: number
+  tb10601ResidualCheck?: {
+    passed: boolean
+    exceededCount: number
+    maxTieDirArcSec: number
+    maxTieDistMm: number
+    maxInternalDirArcSec: number
+    maxInternalDistMm: number
+  }
   freeComparison?: {
     freeSigma0: number
     freeDof: number
@@ -2053,7 +2065,14 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     }
   })
 
-  // Assemble observation residuals + Baarda w + MDB
+  // Assemble observation residuals + Baarda w + MDB + TB 10601 Free/Constrained Residual Limits
+  let maxTieDirArcSec = 0
+  let maxTieDistMm = 0
+  let maxInternalDirArcSec = 0
+  let maxInternalDistMm = 0
+  let tb10601ResidualExceeded = 0
+  const hasTb10601ResidualSpec = std.freeDirResidualLimitArcSec !== undefined
+
   const observationsOut: PlaneObservationAdjusted[] = reducedObs.map((obs, i) => {
     const v = finalV[i] ?? 0
     const priorSig = (baseSigmas[i] ?? 1) * (isDistanceObs[i] ? distSigmaScale : 1)
@@ -2067,6 +2086,39 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     const unit: 'arcsec' | 'mm' = obs.type === 'distance' ? 'mm' : 'arcsec'
     const adjustedVal =
       obs.type === 'distance' ? obs.value + v / 1_000 : wrapPositiveRad(obs.value + v / RHO_ARCSEC)
+
+    let residualCategory: 'free' | 'constrained-tie' | 'constrained-internal' | undefined
+    let residualLimit: number | undefined
+    let residualPassed: boolean | undefined
+    if (hasTb10601ResidualSpec) {
+      if (effectiveDatumMode !== 'fixed') {
+        residualCategory = 'free'
+        residualLimit = unit === 'mm' ? std.freeDistResidualLimitMm : std.freeDirResidualLimitArcSec
+        if (unit === 'mm') maxInternalDistMm = Math.max(maxInternalDistMm, Math.abs(v))
+        else maxInternalDirArcSec = Math.max(maxInternalDirArcSec, Math.abs(v))
+      } else if (effectiveKnownMap.has(obs.target) || effectiveKnownMap.has(obs.station)) {
+        residualCategory = 'constrained-tie'
+        residualLimit =
+          unit === 'mm'
+            ? std.constrainedTieDistResidualLimitMm
+            : std.constrainedTieDirResidualLimitArcSec
+        if (unit === 'mm') maxTieDistMm = Math.max(maxTieDistMm, Math.abs(v))
+        else maxTieDirArcSec = Math.max(maxTieDirArcSec, Math.abs(v))
+      } else {
+        residualCategory = 'constrained-internal'
+        residualLimit =
+          unit === 'mm'
+            ? std.constrainedInternalDistResidualLimitMm
+            : std.constrainedInternalDirResidualLimitArcSec
+        if (unit === 'mm') maxInternalDistMm = Math.max(maxInternalDistMm, Math.abs(v))
+        else maxInternalDirArcSec = Math.max(maxInternalDirArcSec, Math.abs(v))
+      }
+      if (residualLimit !== undefined) {
+        residualPassed = Math.abs(v) <= residualLimit
+        if (!residualPassed) tb10601ResidualExceeded += 1
+      }
+    }
+
     return {
       id: obs.id,
       type: obs.type,
@@ -2083,7 +2135,10 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
       baardaW,
       mdb,
       iggWeightFactor: iggFactors[i] ?? 1,
-      outlier: baardaW > BAARDA_CRITICAL_001
+      outlier: baardaW > BAARDA_CRITICAL_001,
+      ...(residualLimit !== undefined ? { residualLimit } : {}),
+      ...(residualCategory !== undefined ? { residualCategory } : {}),
+      ...(residualPassed !== undefined ? { residualPassed } : {})
     }
   })
 
@@ -2254,6 +2309,18 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
         }
       : null,
     outlierCount: observationsOut.filter((o) => o.outlier).length,
+    ...(hasTb10601ResidualSpec
+      ? {
+          tb10601ResidualCheck: {
+            passed: tb10601ResidualExceeded === 0,
+            exceededCount: tb10601ResidualExceeded,
+            maxTieDirArcSec,
+            maxTieDistMm,
+            maxInternalDirArcSec,
+            maxInternalDistMm
+          }
+        }
+      : {}),
     ...(freeComparison ? { freeComparison } : {})
   }
 }
