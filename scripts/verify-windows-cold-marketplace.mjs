@@ -389,7 +389,7 @@ async function installMarketplacePackageViaUi(cdp, id, name, { useUserScope = fa
     await cdp.wait(`document.querySelector('[role="dialog"]')?.textContent.includes('安装包随应用提供，已通过验证')`,
       'the verified bundled archive in the installation review')
   }
-  if (useUserScope) await cdp.click('[role="dialog"] button', '个人')
+  await cdp.click('[role="dialog"] button', useUserScope ? '个人' : '工作区')
   await cdp.click('[role="dialog"] button', '安装')
   await cdp.wait(`!document.querySelector('[role="dialog"]')`, `the completed ${name} review`, 240_000)
   return cdp.wait(`window.workwise.listInstalledPlugins().then(all => all.find(row => row.packageId === ${literal(id)}))`,
