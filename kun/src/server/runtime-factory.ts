@@ -845,7 +845,7 @@ export async function createKunServeRuntime(
     engineering: engineeringService, survey: surveyService, advanced: surveyAdvancedTrialsWorkspaceService,
     scoring: surveyQualityScoringWorkspaceService, retention: surveyQualityWorkspaceService,
     sampling: surveySamplingWorkspaceService, assessment: surveyQualityAssessmentService
-  })))
+  }), surveyService))
   async function taskExecutionRestriction(threadId: string, permissionId?: string, sourceTaskId?: string) {
     const restriction = await taskPermissionService.executionRestriction(threadId, permissionId, sourceTaskId)
     let scheduledScope: ExecutionScope | undefined

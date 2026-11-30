@@ -368,4 +368,19 @@ describe('workspace-service boundary checks', () => {
       expect(result.message).toContain('within the selected workspace')
     }
   })
+
+  it('decodes GB18030 Chinese surveying fieldbooks (.suc / .in2) cleanly during preview', async () => {
+    // GBK bytes for "测站:0325\n点号,X,Y\n"
+    const gbkBytes = Buffer.from([
+      0xb2, 0xe2, 0xd5, 0xbe, 0x3a, 0x30, 0x33, 0x32, 0x35, 0x0a,
+      0xb5, 0xe3, 0xba, 0xc5, 0x2c, 0x58, 0x2c, 0x59, 0x0a
+    ])
+    await writeFile(join(workspaceRoot, '0325.suc'), gbkBytes)
+    const readResult = await readWorkspaceFile({ path: '0325.suc', workspaceRoot })
+    expect(readResult.ok).toBe(true)
+    if (readResult.ok) {
+      expect(readResult.content).toContain('测站:0325')
+      expect(readResult.content).toContain('点号,X,Y')
+    }
+  })
 })

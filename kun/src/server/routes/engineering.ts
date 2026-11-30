@@ -171,9 +171,10 @@ export async function redeclareSurveyNetwork(service: SurveyService | undefined,
   } catch (error) { return mapSurveyError(error) }
 }
 
-export function getSurveyControlPackage(service: SurveyService | undefined, projectId: string): JsonResponse {
+export async function getSurveyControlPackage(service: SurveyService | undefined, projectId: string): Promise<JsonResponse> {
   if (!service) return ERRORS.unavailable('survey adjustment service is unavailable')
   try {
+    await service.ensureControlPackageUpgraded(projectId)
     return jsonResponse(service.getControlPackageOverview(projectId))
   } catch (error) { return mapSurveyError(error) }
 }

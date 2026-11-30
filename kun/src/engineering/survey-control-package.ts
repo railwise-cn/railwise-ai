@@ -69,8 +69,11 @@ export type SurveyControlPackageStationFile = Readonly<{
   sizeBytes: number
 }>
 
+export const CURRENT_CONTROL_PACKAGE_ENGINE_VERSION = 2
+
 export type SurveyControlPackageState = {
   schemaVersion: 1
+  engineVersion?: number
   projectId: string
   projectFolderName: string
   activeNetworkId: string
@@ -798,14 +801,17 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
   writeEntry('02_已知点与网形配置', '已知控制点坐标表.csv', csvFromRows(knownCsvRows))
 
   const planeGradeSpec = PLANE_GRADE_STANDARDS[packageState.planeGradePreset ?? packageState.tolerancePreset ?? 'cpiii-1sec']
-  if (packageState.stationChecks.length >= 1 && activePlanarKnowns.length >= 1) {
+  let wroteCosaIn2 = false
+  if (packageState.stationChecks.length >= 1 && activePlanarKnowns.length >= 2) {
     try {
       const cosaIn2 = buildCpiiiCosaIn2Export(packageState.stationChecks, activePlanarKnowns, packageState.tolerancePreset)
       writeEntry('02_已知点与网形配置', `${folderName}_科傻平面网.in2`, Buffer.from(cosaIn2.utf8))
+      wroteCosaIn2 = true
     } catch {
       // Fallback to general COSA .in2 builder below
     }
-  } else if ((packageState.planeObservations ?? []).length > 0) {
+  }
+  if (!wroteCosaIn2 && (packageState.planeObservations ?? []).length > 0) {
     const in2Text = buildCosaIn2Text(packageState.planeKnownPoints ?? [], packageState.planeObservations ?? [], {
       directionSigmaArcSec: planeGradeSpec.directionSigmaArcSec,
       distanceFixedMm: planeGradeSpec.distanceFixedMm,

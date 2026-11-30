@@ -8,6 +8,7 @@ import { LocalToolHost } from './local-tool-host.js'
 import { engineeringPlanToolRisks } from '../../engineering/engineering-plan-tools.js'
 import { SurveyEvidenceReferenceV1 } from '../../contracts/survey-evidence-reference.js'
 import type { SurveyEvidenceReader } from '../../engineering/survey-evidence-reader.js'
+import type { SurveyService } from '../../engineering/survey-service.js'
 import { planToolParameterSchema } from '../../engineering/engineering-plan-execution.js'
 
 const operationRisks = engineeringPlanToolRisks
@@ -34,10 +35,58 @@ function draftFingerprint(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex')
 }
 
+const configureControlPackageToolSchema = z.object({
+  folderName: z.string().trim().min(1).max(200).optional(),
+  planeGradePreset: z.enum([
+    'cpiii-1sec',
+    'cpiii-05sec',
+    'metro-precision',
+    'grade-3-plane',
+    'grade-4-plane',
+    'order-1-traverse',
+    'order-2-traverse'
+  ]).optional(),
+  heightGradePreset: z.enum([
+    'leveling-grade-1',
+    'leveling-grade-2',
+    'metro-precision-leveling',
+    'monitoring-grade-2',
+    'leveling-grade-3',
+    'leveling-grade-4',
+    'trig-height-grade-4'
+  ]).optional(),
+  activeDomain: z.enum(['plane', 'height']).optional(),
+  datumMode: z.enum(['known-points', 'assumed-minimal']).optional(),
+  planeDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
+  heightDatumMode: z.enum(['fixed', 'minimum-constraint', 'free']).optional(),
+  enableHvce: z.boolean().optional(),
+  enableRobustIgg3: z.boolean().optional(),
+  coordinateSystem: z.string().trim().min(1).max(256).optional(),
+  verticalDatum: z.string().trim().min(1).max(256).optional(),
+  companionKnownPointsText: z.string().max(200_000).optional(),
+  knownPoints: z.array(
+    z.object({
+      id: z.string().trim().min(1).max(200),
+      x: z.number().finite().optional(),
+      y: z.number().finite().optional(),
+      height: z.number().finite().optional()
+    }).strict()
+  ).max(2_000).optional(),
+  heightBenchmarks: z.array(
+    z.object({
+      id: z.string().trim().min(1).max(200),
+      height: z.number().finite()
+    }).strict()
+  ).max(2_000).optional(),
+  disabledObservationIds: z.array(z.string().min(1).max(200)).max(10_000).optional(),
+  relaxedKnownPointIds: z.array(z.string().min(1).max(200)).max(500).optional()
+}).strict()
+
 export function buildEngineeringConversationTools(
   threadStore: ThreadStore,
   getOrchestrator: () => EngineeringAiOrchestrator,
-  evidenceReader?: SurveyEvidenceReader
+  evidenceReader?: SurveyEvidenceReader,
+  surveyService?: Pick<SurveyService, 'configureControlPackage'>
 ): CapabilityToolProvider {
   const projectForThread = async (threadId: string): Promise<string> => {
     const thread = await threadStore.get(threadId)
@@ -98,7 +147,68 @@ export function buildEngineeringConversationTools(
         inputSchema: z.toJSONSchema(EngineeringProjectSuggestionRequestV1),
         policy: 'auto',
         execute: async (args, context) => ({ output: { suggestion: await getOrchestrator().proposeProjectChange(context.threadId, context.turnId, args), applied: false, confirmationRequired: true } })
-      })
+      }),
+      ...(surveyService
+        ? [
+            LocalToolHost.defineTool({
+              name: 'survey_configure_control_package',
+              shouldAdvertise: (context) => context.allowedToolNames?.includes('survey_configure_control_package') === true,
+              description:
+                'Configure and deterministically re-solve the project Control-Network Adjustment Package (plane + height/leveling rigorous least-squares adjustment) and sync its 5-folder workspace deliverables (.dxf, .in2/.ou2, .in1/.ou1, .docx, .xlsx). Use when the user supplies known control points or benchmarks (via knownPoints, heightBenchmarks, or companionKnownPointsText), switches grade standards, datum mode (fixed / minimum-constraint / free), HVCE or IGG-III robust estimation, disables/restores outlier observations, or relaxes unstable known points. Raw fieldbook files remain strictly read-only.',
+              inputSchema: z.toJSONSchema(configureControlPackageToolSchema),
+              policy: 'auto',
+              execute: async (args, context) => {
+                const parsed = configureControlPackageToolSchema.parse(args)
+                const projectId = await projectForThread(context.threadId)
+                const configured = await surveyService.configureControlPackage({
+                  projectId,
+                  expectedRevision: 0,
+                  idempotencyKey: `ai-pkg-cfg:${context.turnId}:${draftFingerprint(parsed)}`.slice(0, 200),
+                  ...parsed,
+                  datumMode:
+                    parsed.datumMode ??
+                    ((parsed.knownPoints && parsed.knownPoints.length > 0) ||
+                    (parsed.heightBenchmarks && parsed.heightBenchmarks.length > 0) ||
+                    Boolean(parsed.companionKnownPointsText?.trim())
+                      ? 'known-points'
+                      : 'assumed-minimal'),
+                  autoAdjust: true
+                })
+                const pkg = configured.package
+                return {
+                  output: {
+                    projectFolderName: pkg.projectFolderName,
+                    archiveRootRelativePath: pkg.archiveRootRelativePath,
+                    archiveFileCount: pkg.archiveFiles.length,
+                    planeSummary: pkg.planeSolution
+                      ? {
+                          datumMode: pkg.planeSolution.datumMode,
+                          observationCount: pkg.planeSolution.observationCount,
+                          degreesOfFreedom: pkg.planeSolution.degreesOfFreedom,
+                          sigma0: pkg.planeSolution.sigma0,
+                          weakestPoint: pkg.planeSolution.weakestPoint,
+                          weakestRelativeEdge: pkg.planeSolution.weakestRelativeEdge,
+                          outlierCount: pkg.planeSolution.outlierCount
+                        }
+                      : null,
+                    heightSummary: pkg.heightSolution
+                      ? {
+                          datumMode: pkg.heightSolution.datumMode,
+                          observationCount: pkg.heightSolution.observationCount,
+                          degreesOfFreedom: pkg.heightSolution.degreesOfFreedom,
+                          unitWeightMuMm: pkg.heightSolution.unitWeightMuMm,
+                          unitWeightLabel: pkg.heightSolution.unitWeightLabel,
+                          weakestPoint: pkg.heightSolution.weakestPoint,
+                          outlierCount: pkg.heightSolution.outlierCount
+                        }
+                      : null,
+                    smartDiagnostics: pkg.smartDiagnostics ?? null
+                  }
+                }
+              }
+            })
+          ]
+        : [])
     ]
   }
 }

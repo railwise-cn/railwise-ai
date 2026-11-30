@@ -78,8 +78,42 @@ export class EngineeringContextService {
     private readonly engineering: EngineeringService,
     private readonly nowIso: () => string = () => new Date().toISOString(),
     private readonly survey?: Pick<SurveyService, 'listNetworks' | 'listAdjustments'> &
-      Partial<Pick<SurveyService, 'getProfessionalReview' | 'getControlPackageOverview'>>
+      Partial<Pick<SurveyService, 'getProfessionalReview' | 'getControlPackageOverview' | 'ensureControlPackageUpgraded'>>
   ) {}
+
+  async controlPackagePromptDigest(projectId: string): Promise<string | null> {
+    await this.survey?.ensureControlPackageUpgraded?.(projectId)
+    const pkg = this.survey?.getControlPackageOverview?.(projectId)?.package
+    if (!pkg) return null
+    const failedStations = (pkg.stationChecks ?? []).filter((s) => !s.passed)
+    const ps = pkg.planeSolution
+    const hs = pkg.heightSolution
+    const lines = [
+      `[Active Control-Network Adjustment Package: "${pkg.projectFolderName}"]`,
+      `- Archive root in workspace: ${pkg.archiveRootRelativePath || pkg.projectFolderName}/ (5 categorized folders: 01_原始观测数据, 02_已知点与网形配置, 03_外业测站检核, 04_严密平差报告, 05_控制点成果表; total ${pkg.archiveFiles.length} files).`,
+      `- Imported raw files: ${pkg.stationFiles.length} (${(pkg.detectedFormats ?? []).join(', ') || 'survey fieldbooks'}). Candidate end/link control points: ${(pkg.candidateControlPointIds ?? []).join(', ') || 'none'}.`,
+      pkg.stationChecks.length > 0
+        ? `- Multi-round total-station QC: ${pkg.stationChecks.length - failedStations.length}/${pkg.stationChecks.length} stations passed.${
+            failedStations.length > 0
+              ? ` Exceeded stations: ${failedStations
+                  .map(
+                    (s) =>
+                      `${s.stationId} (2C spread=${s.maxTwoCSpreadArcSec.toFixed(2)}", vertical index spread=${s.maxIndexSpreadArcSec.toFixed(2)}", dir spread=${s.maxDirectionSpreadArcSec.toFixed(2)}", dist spread=${s.maxDistanceSpreadMm.toFixed(2)}mm)`
+                  )
+                  .join('; ')}.`
+              : ''
+          }`
+        : null,
+      ps
+        ? `- Plane rigorous adjustment (${ps.datumMode}, grade=${pkg.planeGradePreset ?? pkg.tolerancePreset}, HVCE=${ps.hvceEnabled}, robust=${ps.robustIgg3Enabled}): n=${ps.observationCount}, dof=${ps.degreesOfFreedom}, posterior sigma0=${ps.sigma0.toFixed(4)}, weakestPoint=${ps.weakestPoint ? `${ps.weakestPoint.id} (±${ps.weakestPoint.mpMm.toFixed(2)}mm)` : 'n/a'}, weakestRelativeEdge=${ps.weakestRelativeEdge ? `${ps.weakestRelativeEdge.from}-${ps.weakestRelativeEdge.to} (1:${ps.weakestRelativeEdge.denom})` : 'n/a'}, Baarda outliers=${ps.outlierCount}.`
+        : null,
+      hs
+        ? `- Height / leveling rigorous adjustment (${hs.datumMode}, grade=${pkg.heightGradePreset ?? 'leveling-grade-2'}, weighting=${hs.weightingMode}): n=${hs.observationCount}, dof=${hs.degreesOfFreedom}, routeLength=${hs.totalRouteLengthKm.toFixed(3)}km, unitWeightMu=±${hs.unitWeightMuMm.toFixed(3)} ${hs.unitWeightLabel}, weakestPoint=${hs.weakestPoint ? `${hs.weakestPoint.id} (±${hs.weakestPoint.mhMm.toFixed(2)}mm)` : 'n/a'}, Baarda outliers=${hs.outlierCount}.`
+        : null,
+      pkg.smartDiagnostics ? `- Deterministic Chief-Engineer Diagnostics: ${pkg.smartDiagnostics.chiefEngineerSummaryZh}` : null
+    ].filter((item): item is string => Boolean(item))
+    return lines.join('\n')
+  }
 
   async addWatchDraft(input: { projectId: string; name: string; expression: string; enabled?: boolean; idempotencyKey?: string }): Promise<EngineeringWatchRule> {
     const project = this.engineering.getProject(input.projectId)

@@ -47,6 +47,7 @@ import {
   stitchCpiiiStationTopology
 } from './survey-cpiii-suc.js'
 import {
+  CURRENT_CONTROL_PACKAGE_ENGINE_VERSION,
   readControlPackageState,
   sanitizeEngineeringFolderName,
   syncControlPackageWorkspaceArchive,
@@ -4226,6 +4227,78 @@ export class SurveyService {
       .run(key, JSON.stringify(stored), this.nowIso())
   }
   private remember(key: string, value: unknown): void { this.db.prepare('INSERT OR IGNORE INTO survey_idempotency(key, result_json, created_at) VALUES (?, ?, ?)').run(key, JSON.stringify(value), this.nowIso()) }
+  private readonly upgradingPackages = new Map<string, Promise<void>>()
+
+  async ensureControlPackageUpgraded(projectId: string): Promise<void> {
+    const existingPkg = readControlPackageState(this.options.rootDir, projectId)
+    if (!existingPkg) return
+    const needsUpgrade =
+      !existingPkg.engineVersion ||
+      existingPkg.engineVersion < CURRENT_CONTROL_PACKAGE_ENGINE_VERSION ||
+      (!existingPkg.planeSolution && !existingPkg.heightSolution)
+    if (!needsUpgrade) return
+    const hasRawFiles =
+      (existingPkg.stationFiles?.length ?? 0) > 0 &&
+      existingPkg.stationFiles.some((sf) => existsSync(this.rawSourceOriginalPath(sf.sha256)))
+    if (!hasRawFiles) return
+
+    const inflight = this.upgradingPackages.get(projectId)
+    if (inflight) {
+      await inflight
+      return
+    }
+
+    const task = (async () => {
+      try {
+        const project = this.options.getProject?.(projectId)
+        const projectNetworks = this.listNetworks(projectId)
+        const folderTitle = sanitizeEngineeringFolderName(
+          project?.name?.trim() || existingPkg.projectFolderName || '控制网测量平差工程'
+        )
+        const tolerancePreset = existingPkg.tolerancePreset ?? 'cpiii-1sec'
+        const planeGrade: PlaneGradePresetId = existingPkg.planeGradePreset ?? tolerancePreset
+        const heightGrade: HeightGradePresetId = existingPkg.heightGradePreset ?? 'leveling-grade-2'
+        await this.materializeDualControlPackage({
+          projectId,
+          expectedRevision: 0,
+          idempotencyKey: `upgrade-v${CURRENT_CONTROL_PACKAGE_ENGINE_VERSION}:${projectId}:${Date.now()}`.slice(0, 200),
+          projectFolderName: folderTitle,
+          tolerancePreset,
+          planeGradePreset: planeGrade,
+          heightGradePreset: heightGrade,
+          requestedActiveDomain: existingPkg.activeDomain,
+          requestedDatumMode: existingPkg.datumMode,
+          requestedPlaneDatumMode: existingPkg.planeDatumMode,
+          requestedHeightDatumMode: existingPkg.heightDatumMode,
+          requestedHeightWeightingMode: existingPkg.heightWeightingMode,
+          enableHvce: existingPkg.enableHvce,
+          enableRobustIgg3: existingPkg.enableRobustIgg3,
+          projectionReduction: existingPkg.projectionReduction,
+          coordinateSystem: existingPkg.coordinateSystem || '工程独立坐标系 / CGCS2000',
+          verticalDatum: existingPkg.verticalDatum || '1985国家高程基准',
+          stationFiles: existingPkg.stationFiles,
+          explicitKnownPoints: existingPkg.knownPoints ?? [],
+          explicitHeightBenchmarks: existingPkg.heightBenchmarks ?? [],
+          disabledObservationIds: existingPkg.disabledObservationIds ?? [],
+          relaxedKnownPointIds: existingPkg.relaxedKnownPointIds ?? [],
+          autoAdjust: existingPkg.datumMode !== 'pending',
+          supersededIds: projectNetworks.map((n) => n.id),
+          existingCreatedAt: existingPkg.createdAt,
+          workspaceRoot: project?.workspace
+        })
+      } catch {
+        // Keep existing package readable if background upgrade encounters an unexpected file issue
+      }
+    })()
+
+    this.upgradingPackages.set(projectId, task)
+    try {
+      await task
+    } finally {
+      this.upgradingPackages.delete(projectId)
+    }
+  }
+
   getControlPackageOverview(projectId: string): {
     package: SurveyControlPackageState | null
     unmergedStationFileCount: number
@@ -4419,7 +4492,7 @@ export class SurveyService {
         : '工程独立坐标系 / CGCS2000')
     const verticalDatum = req.verticalDatum?.trim() || existingPkg?.verticalDatum || '1985国家高程基准'
     const folderTitle = sanitizeEngineeringFolderName(
-      project?.name?.trim() || existingPkg?.projectFolderName || '控制网测量平差工程'
+      req.folderName?.trim() || project?.name?.trim() || existingPkg?.projectFolderName || '控制网测量平差工程'
     )
 
     return await this.materializeDualControlPackage({
@@ -4432,8 +4505,20 @@ export class SurveyService {
       heightGradePreset: heightGrade,
       requestedActiveDomain: req.activeDomain ?? existingPkg?.activeDomain,
       requestedDatumMode: req.datumMode,
-      requestedPlaneDatumMode: req.planeDatumMode ?? existingPkg?.planeDatumMode,
-      requestedHeightDatumMode: req.heightDatumMode ?? existingPkg?.heightDatumMode,
+      requestedPlaneDatumMode:
+        req.planeDatumMode ??
+        (req.datumMode === 'assumed-minimal'
+          ? 'minimum-constraint'
+          : mergedKnowns.length >= 2
+            ? 'fixed'
+            : existingPkg?.planeDatumMode),
+      requestedHeightDatumMode:
+        req.heightDatumMode ??
+        (req.datumMode === 'assumed-minimal'
+          ? 'minimum-constraint'
+          : mergedBenchmarks.length >= 1
+            ? 'fixed'
+            : existingPkg?.heightDatumMode),
       requestedHeightWeightingMode: req.heightWeightingMode ?? existingPkg?.heightWeightingMode,
       enableHvce: req.enableHvce ?? existingPkg?.enableHvce,
       enableRobustIgg3: req.enableRobustIgg3 ?? existingPkg?.enableRobustIgg3,
@@ -4622,7 +4707,9 @@ export class SurveyService {
         ? 'minimum-constraint'
         : activePlaneKnownPoints.length >= 2
           ? 'fixed'
-          : 'minimum-constraint')
+          : activePlaneKnownPoints.length === 1
+            ? 'minimum-constraint'
+            : 'free')
 
     const planeSolution = hasPlaneNetwork
       ? solveRigorousPlaneNetwork({
@@ -4945,6 +5032,7 @@ export class SurveyService {
     const supersededSet = new Set(params.supersededIds.filter((id) => id !== checked.id))
     const draftPkg: SurveyControlPackageState = {
       schemaVersion: 1,
+      engineVersion: CURRENT_CONTROL_PACKAGE_ENGINE_VERSION,
       projectId: params.projectId,
       projectFolderName: params.projectFolderName,
       activeNetworkId: checked.id,
@@ -4979,10 +5067,7 @@ export class SurveyService {
       disabledObservationIds: params.disabledObservationIds,
       relaxedKnownPointIds: params.relaxedKnownPointIds,
       levelingFileChecks: bundle.levelingFileChecks,
-      planeSolution:
-        stationChecks.length > 0 && resolvedDatumMode === 'pending' && !params.autoAdjust && !params.requestedPlaneDatumMode
-          ? planeSolution
-          : planeSolution,
+      planeSolution,
       heightSolution,
       smartDiagnostics,
       archiveFiles: [],
@@ -4990,16 +5075,10 @@ export class SurveyService {
       updatedAt: now
     }
 
-    // Only write 04_严密平差报告 / 05_控制点成果表 when datum is ready or autoAdjust/non-.suc solve ran
-    const archivePkgForWrite: SurveyControlPackageState =
-      stationChecks.length > 0 && resolvedDatumMode === 'pending' && !params.autoAdjust && !params.requestedPlaneDatumMode
-        ? { ...draftPkg, planeSolution: null, heightSolution: null }
-        : draftPkg
-
     const archiveResult = await syncControlPackageWorkspaceArchive({
       workspaceRoot: params.workspaceRoot,
       projectName: params.projectFolderName,
-      packageState: archivePkgForWrite,
+      packageState: draftPkg,
       readRawSourceBytes: (sha) => (existsSync(this.rawSourceOriginalPath(sha)) ? readFileSync(this.rawSourceOriginalPath(sha)) : null),
       network: checked,
       adjustment: adjustmentDetail?.result ? { run: adjustmentDetail.run, result: adjustmentDetail.result } : null

@@ -28,12 +28,28 @@ builtinWorkspaceFileViewers.registerFileViewer({
 })
 
 builtinWorkspaceFileViewers.registerFileViewer({
+  id: 'dxf',
+  priority: 50,
+  extensions: ['dxf'],
+  sniff: () => false,
+  load: () => import('./WorkspaceDxfPreview'),
+  render: (module, context) => {
+    if (!context.textResult) throw new Error('DXF file preview data is unavailable.')
+    const { WorkspaceDxfPreview } = module as typeof import('./WorkspaceDxfPreview')
+    return <WorkspaceDxfPreview result={context.textResult} language={context.language} />
+  }
+})
+
+builtinWorkspaceFileViewers.registerFileViewer({
   id: 'code',
   priority: 10,
   extensions: [
     'txt', 'json', 'jsonl', 'yaml', 'yml', 'toml', 'xml', 'csv', 'log',
     'js', 'jsx', 'ts', 'tsx', 'css', 'scss', 'html', 'sh', 'zsh', 'py',
-    'go', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'sql'
+    'go', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'sql',
+    'suc', 'in1', 'in2', 'ou1', 'ou2', 'clo', 'gco', 'xyo', 'gsi', 'dat',
+    'm5', 'sdr', 'sdr20', 'sdr33', 'rw5', 'raw', 'jxl', 'hexml',
+    'ini', 'conf', 'cfg', 'env'
   ],
   sniff: () => false,
   load: () => import('./WorkspaceCodePreview'),
@@ -49,7 +65,7 @@ export function resolveBuiltinWorkspaceFileViewer(input: {
   bytes?: Uint8Array
 }) {
   return builtinWorkspaceFileViewers.resolveFileViewer(input)
-    ?? builtinWorkspaceFileViewers.resolveFileViewer({ fileName: 'fallback.txt' })
+    ?? builtinWorkspaceFileViewers.resolveFileViewer({ fileName: 'fallback.log' })
 }
 
 function isRichPreviewSignature(bytes: Uint8Array | undefined): boolean {

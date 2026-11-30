@@ -16,6 +16,11 @@ import {
 } from './survey-geodetic-engine.js'
 import { SurveyService } from './survey-service.js'
 import { ingestUniversalSurveyFiles } from './survey-universal-import.js'
+import { writeControlPackageState } from './survey-control-package.js'
+import { EngineeringService } from './engineering-service.js'
+import { EngineeringContextService } from './engineering-context-service.js'
+import { buildEngineeringConversationTools } from '../adapters/tool/engineering-conversation-tools.js'
+import { LocalToolHost } from '../adapters/tool/local-tool-host.js'
 
 function northEastAzimuth(from: { x: number; y: number }, to: { x: number; y: number }): number {
   const a = Math.atan2(to.y - from.y, to.x - from.x)
@@ -382,6 +387,143 @@ describe('Domestic-Standard Dual-Network Geodetic Engine, Universal Formats & AI
       expect(readFileSync(ou1Path, 'utf8')).toContain('每公里高差全中误差')
     } finally {
       service.close()
+    }
+  })
+
+  it('auto-upgrades legacy v1 control packages on read, auto-solves inner-constraint .suc imports, and executes Survey AI package configuration', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'workwise-v1-upgrade-'))
+    const workspace = await mkdtemp(join(tmpdir(), 'workwise-v1-upgrade-ws-'))
+    const eng = new EngineeringService({ rootDir: root })
+    const project = eng.createProject({
+      name: 'y7',
+      workspace,
+      expectedRevision: 0,
+      idempotencyKey: 'create-y7-proj'
+    })
+    const service = new SurveyService({
+      rootDir: root,
+      getProject: (id) => eng.getProject(id)
+    })
+
+    try {
+      // Build two authentic Leica TPS1200 .suc free-station fieldbooks with 3D observations
+      const makeSuc = (stId: string, targets: Array<{ id: string; hzDeg: number; vDeg: number; sd: number }>) => {
+        const lines = [
+          `${stId.padEnd(12)},3,${targets.length},   0.000,1018.10,16.00`,
+          'Start,2026-05-01 08:00:00Z,TPS1200'
+        ]
+        for (let r = 1; r <= 3; r += 1) {
+          lines.push(String(r))
+          const zero = targets[0]!
+          for (const t of [...targets, zero]) {
+            const hz1 = ((t.hzDeg % 360) * Math.PI) / 180
+            const v1 = (t.vDeg * Math.PI) / 180
+            lines.push(`${t.id.padEnd(12)},${radiansToCosaDms(hz1, 4).padStart(11)},${radiansToCosaDms(v1, 4).padStart(11)},${t.sd.toFixed(7).padStart(11)},   0.0000,      0.0`)
+          }
+          for (const t of [zero, ...[...targets.slice(1)].reverse(), zero]) {
+            const hz2 = (((t.hzDeg + 180) % 360) * Math.PI) / 180
+            const v2 = ((360 - t.vDeg) * Math.PI) / 180
+            lines.push(`${t.id.padEnd(12)},${radiansToCosaDms(hz2, 4).padStart(11)},${radiansToCosaDms(v2, 4).padStart(11)},${t.sd.toFixed(7).padStart(11)},   0.0000,      0.0`)
+          }
+        }
+        lines.push('End,2026-05-01 08:15:00Z,TPS1200')
+        return `${lines.join('\r\n')}\r\n`
+      }
+
+      const suc1 = makeSuc('0325', [
+        { id: 'xjc04', hzDeg: 180.0, vDeg: 89.8, sd: 30.0 },
+        { id: 's7g01', hzDeg: 12.0, vDeg: 90.1, sd: 25.0 },
+        { id: 'x7g01', hzDeg: 348.0, vDeg: 90.1, sd: 25.0 },
+        { id: 's7g02', hzDeg: 4.0, vDeg: 90.2, sd: 65.0 },
+        { id: 'x7g02', hzDeg: 356.0, vDeg: 90.2, sd: 65.0 }
+      ])
+      const suc2 = makeSuc('0325c02', [
+        { id: 's7g01', hzDeg: 172.0, vDeg: 89.9, sd: 35.0 },
+        { id: 'x7g01', hzDeg: 188.0, vDeg: 89.9, sd: 35.0 },
+        { id: 's7g02', hzDeg: 14.0, vDeg: 90.1, sd: 25.0 },
+        { id: 'x7g02', hzDeg: 346.0, vDeg: 90.1, sd: 25.0 },
+        { id: 'wc03', hzDeg: 0.0, vDeg: 90.2, sd: 55.0 }
+      ])
+
+      const imported = await service.importControlPackage({
+        projectId: project.id,
+        expectedRevision: project.revision,
+        idempotencyKey: 'suc-auto-solve-1',
+        files: [
+          { name: '0325.suc', dataBase64: Buffer.from(suc1).toString('base64') },
+          { name: '0325c02.suc', dataBase64: Buffer.from(suc2).toString('base64') }
+        ]
+      })
+
+      // 1. Even with 0 known points, both Plane & Trigonometric Height rigorous inner-constraint adjustments + 5-folder archive are immediately ready!
+      expect(imported.package!.engineVersion).toBe(2)
+      expect(imported.package!.planeSolution).not.toBeNull()
+      expect(imported.package!.heightSolution).not.toBeNull()
+      expect(existsSync(join(workspace, 'y7', '02_已知点与网形配置', 'y7_平面控制网与误差椭圆图.dxf'))).toBe(true)
+      expect(existsSync(join(workspace, 'y7', '04_严密平差报告', 'y7_平面平差结果.ou2'))).toBe(true)
+
+      // 2. Simulate a legacy v1 package.json on disk (missing engineVersion, planeSolution, heightSolution, heightObservations)
+      const degradedV1 = {
+        ...imported.package!,
+        engineVersion: undefined,
+        planeSolution: undefined,
+        heightSolution: undefined,
+        planeObservations: undefined,
+        heightObservations: undefined,
+        smartDiagnostics: undefined
+      }
+      writeControlPackageState(root, degradedV1)
+      expect(service.getControlPackageOverview(project.id).package?.planeSolution).toBeUndefined()
+
+      await service.ensureControlPackageUpgraded(project.id)
+      const upgraded = service.getControlPackageOverview(project.id).package!
+      expect(upgraded.engineVersion).toBe(2)
+      expect(upgraded.planeSolution?.observationCount).toBeGreaterThan(10)
+      expect(upgraded.heightSolution?.observationCount).toBeGreaterThan(5)
+
+      // 3. Verify Survey AI prompt digest & survey_configure_control_package tool execution
+      const ctxService = new EngineeringContextService(eng, undefined, service)
+      const digest = await ctxService.controlPackagePromptDigest(project.id)
+      expect(digest).toContain('Active Control-Network Adjustment Package: "y7"')
+      expect(digest).toContain('Plane rigorous adjustment')
+      expect(digest).toContain('Height / leveling rigorous adjustment')
+
+      const provider = buildEngineeringConversationTools(
+        { get: async () => ({ domain: 'engineering', projectId: project.id, workspace }) } as never,
+        () => {
+          throw new Error('unused')
+        },
+        undefined,
+        service
+      )
+      const host = new LocalToolHost({ tools: [...provider.tools] })
+      const execRes = await host.execute(
+        {
+          callId: 'cfg-1',
+          toolName: 'survey_configure_control_package',
+          arguments: {
+            companionKnownPointsText: 'xjc04,1030.000,1000.000,15.000\nwc03,885.000,1000.000,14.800'
+          }
+        },
+        {
+          threadId: 't-y7',
+          turnId: 'turn-1',
+          workspace,
+          allowedToolNames: ['survey_configure_control_package'],
+          approvalPolicy: 'on-request',
+          abortSignal: new AbortController().signal,
+          awaitApproval: async () => 'allow'
+        }
+      )
+      expect(execRes.item).toMatchObject({
+        output: {
+          planeSummary: { datumMode: 'fixed' },
+          heightSummary: { datumMode: 'fixed' }
+        }
+      })
+    } finally {
+      service.close()
+      eng.close()
     }
   })
 })

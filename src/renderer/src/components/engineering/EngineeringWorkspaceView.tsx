@@ -491,6 +491,8 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
     unmergedStationNames: string[]
   } | null>(null)
   const [forceLegacySingleSurvey, setForceLegacySingleSurvey] = useState(false)
+  const [guidedActiveStep, setGuidedActiveStep] = useState<1 | 2 | 3 | 4 | 5>(1)
+  const [guidedStepRequest, setGuidedStepRequest] = useState<{ step: 1 | 2 | 3 | 4 | 5; nonce: number } | null>(null)
   const importingRef = useRef(false)
   const [importKind, setImportKind] = useState<EngineeringImportKind>('auto')
   const creatingProject = useRef(false)
@@ -1577,8 +1579,37 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
         <nav aria-label={t('engineeringViewLabel')} className="engineering-primary-nav ds-no-drag flex shrink-0 items-center gap-0.5 rounded-xl border border-slate-200/85 bg-slate-100/85 p-0.5 dark:border-white/[0.08] dark:bg-white/[0.05]">
           {(['overview', 'process', 'results', 'delivery'] as PrimaryView[]).map((view, index) => {
             const labelKey = `engineeringPrimary${view[0].toUpperCase()}${view.slice(1)}`
-            const active = primaryView === view
-            return <button key={view} type="button" data-step-index={`0${index + 1}`} aria-current={active ? 'step' : undefined} onClick={() => { recordEngineeringUsage('primaryActions'); if (['overview', 'process', 'results', 'delivery'].indexOf(view) < ['overview', 'process', 'results', 'delivery'].indexOf(primaryView)) recordEngineeringUsage('returnNavigation'); setTab(tabForPrimaryView(view, monitoringWorkflow, manifestOutputs.length > 0)) }} className={`engineering-step-pill inline-flex h-7 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition sm:px-3 ${active ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-white/[0.13] dark:text-white' : 'text-ds-muted hover:text-ds-ink'}`}>{t(labelKey)}</button>
+            const pureGuidedPackage = Boolean(useGuidedControlWorkbench && controlPackageInfo?.package && overview.datasets.length === 0 && manifestOutputs.length === 0)
+            const active = pureGuidedPackage
+              ? (view === 'overview' && guidedActiveStep === 1) ||
+                (view === 'process' && (guidedActiveStep === 2 || guidedActiveStep === 3)) ||
+                (view === 'results' && guidedActiveStep === 4) ||
+                (view === 'delivery' && guidedActiveStep === 5)
+              : primaryView === view
+            return (
+              <button
+                key={view}
+                type="button"
+                data-step-index={`0${index + 1}`}
+                aria-current={active ? 'step' : undefined}
+                onClick={() => {
+                  recordEngineeringUsage('primaryActions')
+                  if (['overview', 'process', 'results', 'delivery'].indexOf(view) < ['overview', 'process', 'results', 'delivery'].indexOf(primaryView)) {
+                    recordEngineeringUsage('returnNavigation')
+                  }
+                  if (pureGuidedPackage) {
+                    const targetStep = view === 'overview' ? 1 : view === 'process' ? 2 : view === 'results' ? 4 : 5
+                    setGuidedStepRequest({ step: targetStep, nonce: Date.now() })
+                    setTab(view === 'results' ? 'precision' : view === 'delivery' ? 'deliverables' : 'source', 'survey')
+                    return
+                  }
+                  setTab(tabForPrimaryView(view, monitoringWorkflow, manifestOutputs.length > 0))
+                }}
+                className={`engineering-step-pill inline-flex h-7 items-center whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition sm:px-3 ${active ? 'bg-white text-slate-950 shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-white/[0.13] dark:text-white' : 'text-ds-muted hover:text-ds-ink'}`}
+              >
+                {t(labelKey)}
+              </button>
+            )
           })}
         </nav>
       ) : null}
@@ -1620,6 +1651,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
           project={overview?.project.id === selectedProjectId ? overview.project : null}
           dataset={activeDataset}
           analysis={activeAnalysis}
+          controlPackage={controlPackageInfo?.package ?? null}
           latestRun={latestRun}
           compact
           onCreateProject={() => void createProject()}
@@ -1656,7 +1688,24 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
               <span className="hidden shrink-0 text-ds-border-strong/50 md:inline" aria-hidden="true">·</span>
               <span className="hidden min-w-0 shrink-0 items-center gap-1.5 text-ds-muted md:inline-flex">
                 <span className="text-ds-faint">{t('engineeringLatestResult')}:</span>
-                <strong className="max-w-[180px] truncate font-medium text-ds-ink">{activeAnalysis ? t('engineeringSummaryResults', { count: activeAnalysis.results.length }) : manifestOutputs.length ? t('engineeringSummaryCandidate') : surveyResultCurrent ? t('engineeringReviewSurveyAnalysis') : surveyHistoricalResultAvailable ? t('engineeringSurveyHistoricalResult') : '—'}</strong>
+                <strong className="max-w-[240px] truncate font-medium text-ds-ink">
+                  {useGuidedControlWorkbench && (controlPackageInfo?.package?.planeSolution || controlPackageInfo?.package?.heightSolution)
+                    ? [
+                        controlPackageInfo.package.planeSolution ? `σ₀=±${controlPackageInfo.package.planeSolution.sigma0.toFixed(3)}` : null,
+                        controlPackageInfo.package.heightSolution ? `μ=±${controlPackageInfo.package.heightSolution.unitWeightMuMm.toFixed(2)}mm/√km` : null
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : activeAnalysis
+                      ? t('engineeringSummaryResults', { count: activeAnalysis.results.length })
+                      : manifestOutputs.length
+                        ? t('engineeringSummaryCandidate')
+                        : surveyResultCurrent
+                          ? t('engineeringReviewSurveyAnalysis')
+                          : surveyHistoricalResultAvailable
+                            ? t('engineeringSurveyHistoricalResult')
+                            : '—'}
+                </strong>
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -1830,7 +1879,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
               }}
             />
 
-            {displayTab === 'dashboard' ? <section className="mx-auto max-w-5xl space-y-4 p-5 sm:p-6">
+            {displayTab === 'dashboard' && !(useGuidedControlWorkbench && controlPackageInfo?.package && overview.datasets.length === 0 && manifestOutputs.length === 0) ? <section className="mx-auto max-w-5xl space-y-4 p-5 sm:p-6">
               {/* 1. 紧凑工程头部铭牌卡（默认收起参数表单，点击按需展开） */}
               <details
                 open={projectParamsOpen || isProjectDraftDirty ? true : undefined}
@@ -2335,7 +2384,8 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
               </div>
             </section> : null}
 
-            {['source', 'survey', 'data', 'quality'].includes(displayTab) ? <section className="border-b border-slate-200/75 bg-white/86 px-5 py-3 dark:border-white/[0.07] dark:bg-[#171a20]/90" aria-label={t('engineeringUnifiedImport')}>
+            {(['data', 'quality'].includes(displayTab) ||
+              ((displayTab === 'source' || displayTab === 'survey') && (!useGuidedControlWorkbench || overview.datasets.length > 0))) ? <section className="border-b border-slate-200/75 bg-white/86 px-5 py-3 dark:border-white/[0.07] dark:bg-[#171a20]/90" aria-label={t('engineeringUnifiedImport')}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button type="button" disabled={!runtimeReady || busy} onClick={() => folderImportInputRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"><FolderOpen className="h-3.5 w-3.5" />{locale.startsWith('zh') ? '导入工程文件夹' : 'Import Folder'}</button>
@@ -2455,7 +2505,7 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
               (useGuidedControlWorkbench &&
                 overview.datasets.length === 0 &&
                 manifestOutputs.length === 0 &&
-                (displayTab === 'deliverables' || displayTab === 'review'))) ? <section className="p-4 sm:p-5">
+                (displayTab === 'dashboard' || displayTab === 'deliverables' || displayTab === 'review'))) ? <section className="p-4 sm:p-5">
               {displayTab === 'precision' && overview.datasets.length > 0 ? (
                 <div className="mb-3 flex items-center justify-end">
                   <button type="button" onClick={() => setTab('analysis', 'monitoring')} className="text-[12px] font-medium text-accent hover:underline">
@@ -2474,12 +2524,16 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                   network={(activeSurveyNetwork as unknown as Parameters<typeof ControlNetworkGuidedWorkbench>[0]['network']) ?? null}
                   adjustment={(latestSurveyAdjustment as unknown as Parameters<typeof ControlNetworkGuidedWorkbench>[0]['adjustment']) ?? null}
                   preferredStep={
-                    displayTab === 'precision'
-                      ? 4
-                      : displayTab === 'deliverables' || displayTab === 'review'
-                        ? 5
-                        : undefined
+                    guidedStepRequest
+                      ? guidedStepRequest.step
+                      : displayTab === 'precision'
+                        ? 4
+                        : displayTab === 'deliverables' || displayTab === 'review'
+                          ? 5
+                          : undefined
                   }
+                  preferredStepNonce={guidedStepRequest?.nonce}
+                  onStepChange={setGuidedActiveStep}
                   onChooseFolder={() => folderImportInputRef.current?.click()}
                   onChooseFiles={() => importInputRef.current?.click()}
                   onRenameProject={async (nextName) => {
@@ -2488,6 +2542,12 @@ export function EngineeringWorkspaceView({ workspaceRoot, runtimeReady, leftSide
                       expectedRevision: overview.project.revision,
                       idempotencyKey: `rename-guided-${overview.project.id}-${overview.project.revision}-${Date.now()}`
                     })
+                    if (controlPackageInfo?.package) {
+                      await runtimeRequest(`/v1/engineering/survey/projects/${encodeURIComponent(overview.project.id)}/package/export-archive`, 'POST', {
+                        idempotencyKey: `rename-sync-archive-${overview.project.id}-${Date.now()}`
+                      }).catch(() => undefined)
+                    }
+                    await Promise.all([loadOverview(overview.project.id), loadSurveySummary(overview.project.id)])
                     setOverview((current) => (current?.project.id === updated.project.id ? { ...current, project: updated.project } : current))
                     setProjectDraft(projectToDraft(updated.project))
                     setProjects((current) => current.map((item) => (item.id === updated.project.id ? updated.project : item)))

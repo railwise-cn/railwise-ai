@@ -105,6 +105,33 @@ export async function listWorkspaceDirectory(
   }
 }
 
+function decodeWorkspaceTextBuffer(bytes: Uint8Array): string | null {
+  if (bytes.length >= 2) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return new TextDecoder('utf-16le').decode(bytes.subarray(2))
+    }
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return new TextDecoder('utf-16be').decode(bytes.subarray(2))
+    }
+  }
+  if (bytes.includes(0)) {
+    return null
+  }
+  const trimmed =
+    bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+      ? bytes.subarray(3)
+      : bytes
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(trimmed)
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(trimmed)
+    } catch {
+      return Buffer.from(trimmed).toString('utf8')
+    }
+  }
+}
+
 export async function readWorkspaceFile(payload: WorkspaceFileTarget): Promise<WorkspaceFileReadResult> {
   try {
     const targetPath = await resolveOpenTargetPath(payload.path, payload.workspaceRoot)
@@ -119,14 +146,15 @@ export async function readWorkspaceFile(payload: WorkspaceFileTarget): Promise<W
       const buffer = Buffer.alloc(maxBytes)
       const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0)
       const bytes = buffer.subarray(0, bytesRead)
-      if (bytes.includes(0)) {
+      const content = decodeWorkspaceTextBuffer(bytes)
+      if (content === null) {
         return { ok: false, message: 'This file appears to be binary and cannot be previewed.' }
       }
 
       return {
         ok: true,
         path: targetPath,
-        content: bytes.toString('utf8'),
+        content,
         size: fileInfo.size,
         truncated: fileInfo.size > MAX_FILE_PREVIEW_BYTES,
         ...(payload.line ? { line: payload.line } : {}),
