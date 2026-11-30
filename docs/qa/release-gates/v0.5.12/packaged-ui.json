@@ -1,0 +1,30 @@
+{
+  "status": "passed",
+  "sourceHead": "209d56dad1abacce23e1f3fa98faa5916504281f",
+  "version": "0.5.12",
+  "windows": {
+    "viewport": {
+      "width": 1024,
+      "height": 728,
+      "scale": 1
+    },
+    "locale": "zh",
+    "theme": "dark",
+    "receipt": "windows-install-smoke.json"
+  },
+  "mac": [
+    {
+      "arch": "arm64",
+      "receipt": "mac-startup-appearance-arm64.json"
+    },
+    {
+      "arch": "x64",
+      "receipt": "mac-startup-appearance-x64.json"
+    }
+  ],
+  "screenshots": [
+    "mac-startup-zh-dark-arm64.png",
+    "mac-startup-zh-dark-x64.png",
+    "windows-startup-appearance-zh-dark.png"
+  ]
+}
