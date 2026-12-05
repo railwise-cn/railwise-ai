@@ -153,6 +153,101 @@ export class TaskScheduleService {
     })
   }
 
+  async updateManagedPlan(
+    id: string,
+    patch: { title?: string; times?: string[]; timezone?: string; enabled?: boolean },
+    expectedRevision: number
+  ) {
+    const flow = this.deps.flows.get(id)
+    if (!flow || !flow.variables.taskSchedule || flow.variables.archived === true) {
+      throw new Error('Task schedule not found')
+    }
+    if (flow.revision !== expectedRevision) throw new FlowRevisionConflictError('Task schedule changed')
+    if (patch.times !== undefined) {
+      if (!Array.isArray(patch.times) || patch.times.length === 0 || patch.times.length > 12 ||
+        !patch.times.every((item) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item))) {
+        fail('计划时间格式无效（需为 HH:MM）。')
+      }
+    }
+    if (patch.timezone !== undefined && patch.timezone.trim()) {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: patch.timezone.trim() })
+      } catch {
+        fail(`无效时区：${patch.timezone}`)
+      }
+    }
+    const nextEnabled = patch.enabled ?? (flow.variables.enabled !== false)
+    if (nextEnabled) {
+      const authority = this.authority(flow)
+      await this.validateAuthority(authority, undefined, undefined, this.recoveryForAuthority(authority))
+    }
+    return this.deps.flows.repository.transaction(() => {
+      const current = this.deps.flows.get(id)
+      if (!current || current.revision !== expectedRevision) throw new FlowRevisionConflictError('Task schedule changed')
+      const nextName = patch.title?.trim() || current.name
+      const nextNodes = current.nodes.map((node) => {
+        if (node.id !== 'schedule' || node.type !== 'schedule_trigger') return node
+        const nextTimes = patch.times ? [...new Set(patch.times)].sort() : (Array.isArray(node.config.times) ? node.config.times : undefined)
+        return {
+          ...node,
+          config: {
+            ...node.config,
+            ...(nextTimes ? { times: nextTimes, timeOfDay: nextTimes[0] } : {}),
+            ...(patch.timezone?.trim() ? { timezone: patch.timezone.trim() } : {})
+          }
+        }
+      })
+      const updated = this.deps.flows.update(
+        {
+          ...current,
+          name: nextName,
+          nodes: nextNodes,
+          variables: { ...current.variables, enabled: nextEnabled }
+        },
+        expectedRevision
+      )
+      this.deps.flows.publish(id)
+      const trigger = this.deps.flows.repository.getTriggerState(id, 'schedule')
+      const scheduleNode = updated.nodes.find((item) => item.id === 'schedule')
+      if (trigger && scheduleNode) {
+        const { nextRunAt: _prev, ...rest } = trigger
+        const nextRunAt = nextEnabled ? nextScheduleOccurrence(scheduleNode.config, new Date(this.deps.nowIso())) : undefined
+        this.deps.flows.repository.saveTriggerState({
+          ...rest,
+          enabled: nextEnabled,
+          ...(nextRunAt ? { nextRunAt } : {})
+        })
+      }
+      return this.managedPlan(this.deps.flows.get(id) ?? updated)
+    })
+  }
+
+  archiveManagedPlan(id: string, expectedRevision?: number): { archived: boolean } {
+    const flow = this.deps.flows.get(id)
+    if (!flow || !flow.variables.taskSchedule || flow.variables.archived === true) {
+      throw new Error('Task schedule not found')
+    }
+    if (expectedRevision !== undefined && flow.revision !== expectedRevision) {
+      throw new FlowRevisionConflictError('Task schedule changed')
+    }
+    this.deps.flows.archive(id)
+    return { archived: true }
+  }
+
+  async runManagedPlanNow(id: string): Promise<{ dispatched: boolean; dueAt: string }> {
+    const flow = this.deps.flows.get(id)
+    if (!flow || !flow.variables.taskSchedule || flow.variables.archived === true || !flow.publishedVersionId) {
+      throw new Error('Task schedule not found')
+    }
+    const dueAt = this.deps.nowIso()
+    await this.dispatch({
+      scheduleId: flow.id,
+      versionId: flow.publishedVersionId,
+      dueAt
+    })
+    return { dispatched: true, dueAt }
+  }
+
   private managedPlan(flow: FlowDefinitionV1): ManagedTaskSchedule {
     const base = { id: flow.id, revision: flow.revision, title: flow.name }
     const trigger = this.deps.flows.repository.getTriggerState(flow.id, 'schedule')

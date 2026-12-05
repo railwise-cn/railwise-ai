@@ -35,6 +35,7 @@ export class ContextCompactor {
   private readonly estimator: ContextEstimator
   private readonly softThreshold: number
   private readonly hardThreshold: number
+  private readonly configuredDefaults?: Pick<ContextCompactionConfig, 'defaultSoftThreshold' | 'defaultHardThreshold'>
   private readonly modelProfiles: readonly ModelContextProfile[]
 
   constructor(options?: {
@@ -54,6 +55,19 @@ export class ContextCompactor {
       options?.hardThreshold ??
       contextCompaction?.defaultHardThreshold ??
       DEFAULT_CONTEXT_THRESHOLDS.hardThreshold
+    if (
+      contextCompaction?.defaultSoftThreshold !== undefined ||
+      contextCompaction?.defaultHardThreshold !== undefined
+    ) {
+      this.configuredDefaults = {
+        ...(contextCompaction.defaultSoftThreshold !== undefined
+          ? { defaultSoftThreshold: contextCompaction.defaultSoftThreshold }
+          : {}),
+        ...(contextCompaction.defaultHardThreshold !== undefined
+          ? { defaultHardThreshold: contextCompaction.defaultHardThreshold }
+          : {})
+      }
+    }
     this.modelProfiles = modelContextProfilesFromConfig({
       contextCompaction,
       models: options?.models
@@ -137,8 +151,40 @@ export class ContextCompactor {
         replacedTokens: 0
       }
     }
-    const head = keepRecent === 0 ? history : history.slice(0, history.length - keepRecent)
-    const tail = keepRecent === 0 ? [] : history.slice(-keepRecent)
+    let splitIndex = keepRecent === 0 ? history.length : history.length - keepRecent
+    if (splitIndex > 0 && splitIndex < history.length) {
+      splitIndex = alignCompactionSplitToToolPairs(history, splitIndex)
+    }
+    if (splitIndex <= 0) {
+      return {
+        next: [...frozen, ...history],
+        summaryItem: makeCompactionItem({
+          id: `compaction_${input.turnId}_noop`,
+          turnId: input.turnId,
+          threadId: input.threadId,
+          summary: 'no compaction needed',
+          replacedTokens: 0,
+          pinnedConstraints: input.prefix.pinnedConstraints
+        }),
+        replacedTokens: 0
+      }
+    }
+    const head = history.slice(0, splitIndex)
+    const tail = history.slice(splitIndex)
+    if (head.every((item) => item.kind === 'compaction')) {
+      return {
+        next: [...frozen, ...history],
+        summaryItem: makeCompactionItem({
+          id: `compaction_${input.turnId}_noop`,
+          turnId: input.turnId,
+          threadId: input.threadId,
+          summary: 'no compaction needed',
+          replacedTokens: 0,
+          pinnedConstraints: input.prefix.pinnedConstraints
+        }),
+        replacedTokens: 0
+      }
+    }
     const replacedTokens = this.estimator.estimateItems(head)
     const sourceDigest = computeShortHash(compactedItemsDigestSource(head))
     const digestMarker = createToolDigestMarker(sourceDigest)
@@ -161,7 +207,8 @@ export class ContextCompactor {
       pinnedConstraints: input.prefix.pinnedConstraints,
       sourceDigest,
       digestMarker,
-      sourceItemIds: head.map((item) => item.id)
+      sourceItemIds: head.map((item) => item.id),
+      ...(tail.length > 0 ? { preservedTailItemIds: tail.map((item) => item.id) } : {})
     })
     return { next: [...frozen, summaryItem, ...tail], summaryItem, replacedTokens }
   }
@@ -175,8 +222,70 @@ export class ContextCompactor {
     return contextThresholdsForModel(model, {
       softThreshold: this.softThreshold,
       hardThreshold: this.hardThreshold
-    }, this.modelProfiles)
+    }, this.modelProfiles, this.configuredDefaults)
   }
+}
+
+/**
+ * Reconstructs the effective model history starting from the latest
+ * non-empty compaction item while restoring any tail items that were
+ * kept alongside that compaction summary before it was appended.
+ */
+export function effectiveHistoryAfterLatestCompaction(items: TurnItem[]): TurnItem[] {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]
+    if (item.kind === 'compaction' && item.replacedTokens > 0) {
+      const after = items.slice(index + 1)
+      if (!item.preservedTailItemIds?.length) {
+        return [item, ...after]
+      }
+      const afterIds = new Set(after.map((entry) => entry.id))
+      const priorById = new Map<string, TurnItem>()
+      for (let i = 0; i < index; i += 1) {
+        const entry = items[i]
+        if (entry) priorById.set(entry.id, entry)
+      }
+      const preservedTail: TurnItem[] = []
+      for (const tailId of item.preservedTailItemIds) {
+        if (afterIds.has(tailId)) continue
+        const found = priorById.get(tailId)
+        if (found) preservedTail.push(found)
+      }
+      return [item, ...preservedTail, ...after]
+    }
+  }
+  return items
+}
+
+export function alignCompactionSplitToToolPairs(history: TurnItem[], splitIndex: number): number {
+  let idx = Math.max(0, Math.min(history.length, splitIndex))
+  const callIndexById = new Map<string, number>()
+  for (let i = 0; i < history.length; i += 1) {
+    const item = history[i]
+    if (item?.kind === 'tool_call') callIndexById.set(item.callId, i)
+  }
+  // Ensure no tool_result in tail is separated from its matching tool_call in head.
+  let changed = true
+  while (changed && idx > 0 && idx < history.length) {
+    changed = false
+    for (let i = idx; i < history.length; i += 1) {
+      const item = history[i]
+      if (item?.kind !== 'tool_result') continue
+      const callIdx = callIndexById.get(item.callId)
+      if (callIdx !== undefined && callIdx < idx) {
+        if (callIdx > 0) {
+          idx = callIdx
+          changed = true
+          break
+        }
+        // Moving back to 0 would make head empty; instead advance past the split tool_result.
+        idx = i + 1
+        changed = true
+        break
+      }
+    }
+  }
+  return idx
 }
 
 export function trimTrailingToolCalls(history: TurnItem[]): TurnItem[] {
@@ -244,11 +353,11 @@ function buildCompactionSummary(input: {
   }
   lines.push('')
   lines.push(
-    `Summarized ${input.history.length} item(s); ${input.tail.length} recent item(s) are also kept verbatim for the current request.`
+    `Summarized ${input.head.length} item(s); ${input.tail.length} recent item(s) are also kept verbatim for the current request.`
   )
   lines.push('Conversation and work summary:')
   const summaryLines = fitLinesToBudget(
-    selectSummaryLines(input.history.map(summarizeItem).filter((line) => line.length > 0)),
+    selectSummaryLines(input.head.map(summarizeItem).filter((line) => line.length > 0)),
     contentBudget
   )
   if (summaryLines.length === 0) {

@@ -1,29 +1,151 @@
 import { type ReactElement, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_MODEL_PROVIDER_ID,
   getActiveAgentApiKey,
+  getManagedRuntimeSettings,
+  getModelProviderPreset,
   getModelProviderSettings,
+  modelProviderPresetProfile,
   normalizeAppSettings,
   type AppSettingsPatch,
-  type AppSettingsV1
+  type AppSettingsV1,
+  type ModelEndpointFormat,
+  type ModelProviderProfileV1
 } from '@shared/app-settings'
 import { rendererRuntimeClient } from '../agent/runtime-client'
 import { applyTheme } from '../lib/apply-theme'
 import { describeRuntimeError, type RuntimeErrorView } from '../lib/format-runtime-error'
+import {
+  formatProviderConnectionMessage,
+  getProviderConnectionTester,
+  getProviderReferenceLinks,
+  isLocalProviderWithoutKey,
+  isProviderConfigured
+} from '../lib/provider-connection'
 import { TechnicalDetails } from './ui/TechnicalDetails'
 import { useChatStore } from '../store/chat-store'
-import { Eye, EyeOff, ExternalLink, Sparkles, Sun, Moon, Monitor, X } from 'lucide-react'
+import { Eye, EyeOff, ExternalLink, Loader2, Monitor, Moon, PlugZap, Sparkles, Sun, X } from 'lucide-react'
 import { initialSetupSettingsPatch } from './initial-setup-settings'
 
 type ThemePref = AppSettingsV1['theme']
 type SetupFormPatch = AppSettingsPatch
+
+type QuickProviderChoiceId = 'deepseek' | 'minimax' | 'openai' | 'anthropic' | 'ollama' | 'custom'
+
+type QuickProviderChoice = {
+  id: QuickProviderChoiceId
+  labelKey: string
+  fallbackLabel: string
+  defaultBaseUrl: string
+  endpointFormat: ModelEndpointFormat
+  defaultModels: string[]
+  apiKeyPlaceholder: string
+  apiKeyUrl?: string
+}
+
+const QUICK_PROVIDER_CHOICES: QuickProviderChoice[] = [
+  {
+    id: 'deepseek',
+    labelKey: 'firstRunProviderDeepSeek',
+    fallbackLabel: 'DeepSeek 默认',
+    defaultBaseUrl: DEFAULT_DEEPSEEK_BASE_URL,
+    endpointFormat: 'chat_completions',
+    defaultModels: ['deepseek-flash'],
+    apiKeyPlaceholder: 'sk-...',
+    apiKeyUrl: 'https://platform.deepseek.com/api_keys'
+  },
+  {
+    id: 'minimax',
+    labelKey: 'firstRunProviderMiniMax',
+    fallbackLabel: 'MiniMax',
+    defaultBaseUrl: 'https://api.minimaxi.com/anthropic',
+    endpointFormat: 'messages',
+    defaultModels: ['MiniMax-M2.5', 'MiniMax-M2.7'],
+    apiKeyPlaceholder: 'sk-...',
+    apiKeyUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key'
+  },
+  {
+    id: 'openai',
+    labelKey: 'firstRunProviderOpenAI',
+    fallbackLabel: 'OpenAI',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    endpointFormat: 'chat_completions',
+    defaultModels: ['gpt-4.1', 'gpt-4o'],
+    apiKeyPlaceholder: 'sk-...',
+    apiKeyUrl: 'https://platform.openai.com/api-keys'
+  },
+  {
+    id: 'anthropic',
+    labelKey: 'firstRunProviderAnthropic',
+    fallbackLabel: 'Anthropic',
+    defaultBaseUrl: 'https://api.anthropic.com',
+    endpointFormat: 'messages',
+    defaultModels: ['claude-sonnet-4-20250514', 'claude-opus-4-20250514'],
+    apiKeyPlaceholder: 'sk-ant-...',
+    apiKeyUrl: 'https://console.anthropic.com/settings/keys'
+  },
+  {
+    id: 'ollama',
+    labelKey: 'firstRunProviderOllama',
+    fallbackLabel: 'Ollama 本地',
+    defaultBaseUrl: 'http://127.0.0.1:11434/v1',
+    endpointFormat: 'chat_completions',
+    defaultModels: ['qwen2.5:14b', 'llama3.2'],
+    apiKeyPlaceholder: 'Optional (local)',
+    apiKeyUrl: 'https://ollama.com/download'
+  },
+  {
+    id: 'custom',
+    labelKey: 'firstRunProviderCustom',
+    fallbackLabel: '自定义',
+    defaultBaseUrl: 'https://api.example.com/v1',
+    endpointFormat: 'chat_completions',
+    defaultModels: [],
+    apiKeyPlaceholder: 'sk-...'
+  }
+]
 
 const themeOptions: { value: ThemePref; icon: typeof Sun; labelKey: string }[] = [
   { value: 'system', icon: Monitor, labelKey: 'themeSystem' },
   { value: 'light', icon: Sun, labelKey: 'themeLight' },
   { value: 'dark', icon: Moon, labelKey: 'themeDark' }
 ]
-const DEEPSEEK_USAGE_URL = 'https://platform.deepseek.com/usage'
+const DEEPSEEK_API_KEYS_URL = 'https://platform.deepseek.com/api_keys'
+
+function resolveQuickProviderChoiceId(providerId: string | undefined): QuickProviderChoiceId {
+  const normalized = (providerId ?? '').trim().toLowerCase()
+  if (!normalized || normalized === DEFAULT_MODEL_PROVIDER_ID) return 'deepseek'
+  if (normalized === 'minimax' || normalized === 'openai' || normalized === 'anthropic' || normalized === 'ollama') {
+    return normalized
+  }
+  return 'custom'
+}
+
+function buildQuickProviderProfile(
+  choice: QuickProviderChoice,
+  existing?: ModelProviderProfileV1
+): ModelProviderProfileV1 {
+  const sharedPreset = getModelProviderPreset(choice.id)
+  if (sharedPreset) {
+    const presetProfile = modelProviderPresetProfile(sharedPreset, existing?.apiKey ?? '')
+    return {
+      ...presetProfile,
+      name: existing?.name?.trim() || presetProfile.name,
+      baseUrl: existing?.baseUrl?.trim() || presetProfile.baseUrl,
+      models: existing?.models?.length ? existing.models : presetProfile.models
+    }
+  }
+  return {
+    id: choice.id,
+    name: existing?.name?.trim() || choice.fallbackLabel,
+    apiKey: existing?.apiKey ?? '',
+    baseUrl: existing?.baseUrl?.trim() || choice.defaultBaseUrl,
+    endpointFormat: existing?.endpointFormat ?? choice.endpointFormat,
+    models: existing?.models?.length ? existing.models : [...choice.defaultModels]
+  }
+}
 
 export function InitialSetupDialog(): ReactElement {
   const { t } = useTranslation('settings')
@@ -35,12 +157,36 @@ export function InitialSetupDialog(): ReactElement {
   const openWrite = useChatStore((s) => s.openWrite)
 
   const [form, setForm] = useState<AppSettingsV1 | null>(null)
+  const [selectedChoiceId, setSelectedChoiceId] = useState<QuickProviderChoiceId>('deepseek')
   const [showApiKey, setShowApiKey] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [testingConnection, setTestingConnection] = useState(false)
+  const [connectionStatus, setConnectionStatus] = useState<{ ok: boolean; message: string } | null>(null)
   const [error, setError] = useState<RuntimeErrorView | null>(null)
   const formRef = useRef<AppSettingsV1 | null>(null)
   const isPreview = initialSetupMode === 'preview'
   const provider = form ? getModelProviderSettings(form) : null
+  const kun = form ? getManagedRuntimeSettings(form) : null
+  const selectedChoice = QUICK_PROVIDER_CHOICES.find((item) => item.id === selectedChoiceId) ?? QUICK_PROVIDER_CHOICES[0]!
+  const activeProfileId = selectedChoiceId === 'custom'
+    ? (kun?.providerId && !['deepseek', 'minimax', 'openai', 'anthropic', 'ollama'].includes(kun.providerId)
+        ? kun.providerId
+        : 'custom-provider')
+    : selectedChoiceId
+  const activeProfile: ModelProviderProfileV1 | null = provider
+    ? (provider.providers.find((item) => item.id === activeProfileId) ??
+        (selectedChoiceId === 'deepseek'
+          ? provider.providers.find((item) => item.id === DEFAULT_MODEL_PROVIDER_ID) ?? null
+          : null))
+    : null
+  const activeApiKeyValue = selectedChoiceId === 'deepseek'
+    ? (provider?.apiKey ?? '')
+    : (activeProfile?.apiKey ?? '')
+  const activeBaseUrlValue = selectedChoiceId === 'deepseek'
+    ? (provider?.baseUrl ?? '')
+    : (activeProfile?.baseUrl ?? selectedChoice.defaultBaseUrl)
+  const activeLinks = getProviderReferenceLinks(selectedChoiceId)
+  const apiKeyUrl = activeLinks.apiKeyUrl || selectedChoice.apiKeyUrl || (selectedChoiceId === 'deepseek' ? DEEPSEEK_API_KEYS_URL : undefined)
 
   const setCurrentForm = (next: AppSettingsV1 | null): void => {
     formRef.current = next
@@ -52,7 +198,11 @@ export function InitialSetupDialog(): ReactElement {
     void rendererRuntimeClient
       .getSettings({ forceRefresh: true })
       .then((s) => {
-        if (!cancelled) setCurrentForm(s)
+        if (!cancelled) {
+          setCurrentForm(s)
+          const loadedKun = getManagedRuntimeSettings(s)
+          setSelectedChoiceId(resolveQuickProviderChoiceId(loadedKun.providerId))
+        }
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(describeRuntimeError(e, t('firstRunLoadSettingsFailed')))
@@ -69,13 +219,104 @@ export function InitialSetupDialog(): ReactElement {
       provider: {
         ...current.provider,
         ...(patch.provider ?? {})
+      },
+      agents: {
+        ...current.agents,
+        kun: {
+          ...current.agents.kun,
+          ...(patch.agents?.kun ?? {})
+        }
       }
     } as AppSettingsV1)
     setCurrentForm(next)
   }
 
-  const updateProvider = (patch: Partial<AppSettingsV1['provider']>): void => {
-    updateForm({ provider: patch })
+  const selectQuickProvider = (choiceId: QuickProviderChoiceId): void => {
+    const current = formRef.current
+    setSelectedChoiceId(choiceId)
+    setConnectionStatus(null)
+    setError(null)
+    if (!current) return
+    const currentProvider = getModelProviderSettings(current)
+    const choice = QUICK_PROVIDER_CHOICES.find((item) => item.id === choiceId) ?? QUICK_PROVIDER_CHOICES[0]!
+    if (choiceId === 'deepseek') {
+      updateForm({
+        agents: {
+          kun: {
+            providerId: DEFAULT_MODEL_PROVIDER_ID,
+            model: 'deepseek-flash'
+          }
+        }
+      })
+      return
+    }
+    const targetId = choiceId === 'custom' ? 'custom-provider' : choiceId
+    const existing = currentProvider.providers.find((item) => item.id === targetId)
+    const profile = existing ?? {
+      ...buildQuickProviderProfile(choice),
+      id: targetId
+    }
+    const nextProviders = existing
+      ? currentProvider.providers
+      : [...currentProvider.providers, profile]
+    updateForm({
+      provider: {
+        providers: nextProviders
+      },
+      agents: {
+        kun: {
+          providerId: targetId,
+          ...(profile.models[0] ? { model: profile.models[0] } : {})
+        }
+      }
+    })
+  }
+
+  const updateActiveProviderFields = (patch: { apiKey?: string; baseUrl?: string; models?: string[] }): void => {
+    const current = formRef.current
+    if (!current) return
+    setConnectionStatus(null)
+    const currentProvider = getModelProviderSettings(current)
+    if (selectedChoiceId === 'deepseek') {
+      const nextProviders = patch.models
+        ? currentProvider.providers.map((item) =>
+            item.id === DEFAULT_MODEL_PROVIDER_ID ? { ...item, models: patch.models! } : item
+          )
+        : currentProvider.providers
+      updateForm({
+        provider: {
+          ...(patch.apiKey !== undefined ? { apiKey: patch.apiKey } : {}),
+          ...(patch.baseUrl !== undefined ? { baseUrl: patch.baseUrl } : {}),
+          ...(patch.models ? { providers: nextProviders } : {})
+        }
+      })
+      return
+    }
+    const existing = currentProvider.providers.find((item) => item.id === activeProfileId)
+    const baseProfile = existing ?? {
+      ...buildQuickProviderProfile(selectedChoice),
+      id: activeProfileId
+    }
+    const updatedProfile: ModelProviderProfileV1 = {
+      ...baseProfile,
+      ...(patch.apiKey !== undefined ? { apiKey: patch.apiKey } : {}),
+      ...(patch.baseUrl !== undefined ? { baseUrl: patch.baseUrl } : {}),
+      ...(patch.models !== undefined ? { models: patch.models } : {})
+    }
+    const nextProviders = existing
+      ? currentProvider.providers.map((item) => item.id === activeProfileId ? updatedProfile : item)
+      : [...currentProvider.providers, updatedProfile]
+    updateForm({
+      provider: {
+        providers: nextProviders
+      },
+      agents: {
+        kun: {
+          providerId: activeProfileId,
+          ...(patch.models?.[0] ? { model: patch.models[0] } : {})
+        }
+      }
+    })
   }
 
   const handleThemeChange = (theme: ThemePref) => {
@@ -84,9 +325,34 @@ export function InitialSetupDialog(): ReactElement {
     applyTheme(theme)
   }
 
+  const handleCloseRef = useRef<() => Promise<void>>(async () => {})
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || saving) return
+      event.preventDefault()
+      if (!formRef.current) {
+        closeInitialSetup()
+        return
+      }
+      void handleCloseRef.current()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [closeInitialSetup, saving])
+
+  const isCurrentSelectionConfigured = (current: AppSettingsV1): boolean => {
+    const currentProvider = getModelProviderSettings(current)
+    const currentKun = getManagedRuntimeSettings(current)
+    const targetId = currentKun.providerId?.trim() || DEFAULT_MODEL_PROVIDER_ID
+    const targetProfile = currentProvider.providers.find((item) => item.id === targetId)
+    if (isProviderConfigured(targetProfile)) return true
+    return Boolean(getActiveAgentApiKey(current).trim())
+  }
+
   const handleClose = async () => {
     const current = formRef.current ?? form
-    const shouldOpenOfflineWrite = !isPreview && Boolean(current && !getActiveAgentApiKey(current).trim())
+    const shouldOpenOfflineWrite = !isPreview && Boolean(current && !isCurrentSelectionConfigured(current))
     setError(null)
     if (isPreview || !current) {
       closeInitialSetup()
@@ -110,15 +376,75 @@ export function InitialSetupDialog(): ReactElement {
     }
   }
 
+  handleCloseRef.current = handleClose
+
   const handleOpenOfficialApiPage = () => {
-    if (typeof window.workwise?.openExternal !== 'function') return
-    void window.workwise.openExternal(DEEPSEEK_USAGE_URL).catch(() => undefined)
+    if (!apiKeyUrl || typeof window.workwise?.openExternal !== 'function') return
+    void window.workwise.openExternal(apiKeyUrl).catch(() => undefined)
+  }
+
+  const handleTestConnection = async (): Promise<void> => {
+    const current = formRef.current
+    if (!current) return
+    const baseUrl = activeBaseUrlValue.trim()
+    const apiKey = activeApiKeyValue.trim()
+    const locale = current.locale
+    if (!baseUrl) {
+      setConnectionStatus({
+        ok: false,
+        message: locale === 'en' ? 'Please enter a Base URL first.' : '请先填写服务地址（Base URL）。'
+      })
+      return
+    }
+    if (!apiKey && !isLocalProviderWithoutKey({ id: activeProfileId, baseUrl })) {
+      setConnectionStatus({
+        ok: false,
+        message: locale === 'en' ? 'Please enter an API key first.' : '请先填写 API Key 再测试连接。'
+      })
+      return
+    }
+    const tester = getProviderConnectionTester()
+    if (!tester) {
+      setConnectionStatus({
+        ok: false,
+        message: locale === 'en'
+          ? 'Connection test is unavailable in this build.'
+          : '当前环境暂不支持连接检测。'
+      })
+      return
+    }
+    setTestingConnection(true)
+    setConnectionStatus(null)
+    setError(null)
+    try {
+      const result = await tester({
+        baseUrl,
+        apiKey: apiKey || undefined,
+        model: activeProfile?.models?.[0] || selectedChoice.defaultModels[0],
+        apiFormat: activeProfile?.endpointFormat ?? selectedChoice.endpointFormat,
+        timeoutMs: 12_000
+      })
+      if (result.ok && Array.isArray(result.models) && result.models.length > 0 && (!activeProfile?.models?.length)) {
+        updateActiveProviderFields({ models: result.models })
+      }
+      setConnectionStatus({
+        ok: result.ok,
+        message: formatProviderConnectionMessage(result, locale)
+      })
+    } catch (err) {
+      setConnectionStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setTestingConnection(false)
+    }
   }
 
   const handleSave = async () => {
     const current = formRef.current
     if (!current) return
-    if (!getActiveAgentApiKey(current).trim()) {
+    if (!isCurrentSelectionConfigured(current)) {
       setError({ summary: t('firstRunApiKeyValidation') })
       return
     }
@@ -159,6 +485,7 @@ export function InitialSetupDialog(): ReactElement {
   const fieldClass =
     'w-full rounded-xl border border-slate-300/75 bg-white/88 px-4 py-3 text-[15px] text-slate-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)] outline-none transition focus:border-[#1388ff]/70 focus:ring-2 focus:ring-[#1388ff]/15 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-100 dark:shadow-none dark:focus:border-[#3aa0ff]/70 dark:focus:ring-[#3aa0ff]/15 dark:placeholder:text-slate-500'
   const labelClass = 'text-sm font-semibold text-slate-700 dark:text-slate-200'
+  const localSelected = isLocalProviderWithoutKey({ id: activeProfileId, baseUrl: activeBaseUrlValue })
   return (
     <div className="ds-no-drag fixed inset-0 z-50 overflow-y-auto bg-[#eef2fb]/45 p-3 backdrop-blur-[18px] dark:bg-black/62 dark:backdrop-blur-[22px] sm:p-6">
       <div className="flex min-h-full items-center justify-center">
@@ -239,16 +566,59 @@ export function InitialSetupDialog(): ReactElement {
             </div>
           </div>
 
-          <div className="space-y-2.5 sm:space-y-3.5">
+          <div className="space-y-2.5 sm:space-y-3">
             <label className={labelClass}>
-              {t('apiKey')}
+              {t('firstRunProviderTitle', { defaultValue: '模型供应商' })}
             </label>
+            <div className="flex flex-wrap gap-2">
+              {QUICK_PROVIDER_CHOICES.map((choice) => {
+                const isActive = selectedChoiceId === choice.id
+                return (
+                  <button
+                    key={choice.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => selectQuickProvider(choice.id)}
+                    className={`inline-flex min-h-9 items-center rounded-xl border px-3 py-1.5 text-[13px] font-medium transition ${
+                      isActive
+                        ? 'border-[#1388ff] bg-[#1388ff]/[0.08] text-[#1377df] shadow-[0_0_0_1px_rgba(19,136,255,0.12)] dark:border-[#3aa0ff] dark:bg-[#3aa0ff]/[0.14] dark:text-[#88c8ff]'
+                        : 'border-slate-300/80 bg-white/72 text-slate-600 hover:border-slate-400/80 hover:bg-white dark:border-white/10 dark:bg-white/[0.035] dark:text-slate-300 dark:hover:border-white/16 dark:hover:bg-white/[0.055]'
+                    }`}
+                  >
+                    {t(choice.labelKey, { defaultValue: choice.fallbackLabel })}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2.5 sm:space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className={labelClass}>
+                {selectedChoiceId === 'deepseek' ? t('apiKey') : t('modelProviderApiKey', { defaultValue: 'API Key' })}
+                {localSelected ? (
+                  <span className="ml-2 text-xs font-normal text-slate-400 dark:text-slate-500">
+                    ({t('modelProviderLocalKeyOptional', { defaultValue: '本地服务可留空' })})
+                  </span>
+                ) : null}
+              </label>
+              {apiKeyUrl ? (
+                <button
+                  type="button"
+                  onClick={handleOpenOfficialApiPage}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12.5px] font-semibold text-[#1377df] transition hover:bg-[#1388ff]/[0.08] dark:text-[#88c8ff] dark:hover:bg-[#3aa0ff]/[0.14]"
+                >
+                  <span>{t('modelProviderGetApiKey', { defaultValue: '获取 API Key' })}</span>
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} />
+                </button>
+              ) : null}
+            </div>
             <div className="relative">
               <input
                 type={showApiKey ? 'text' : 'password'}
-                value={provider?.apiKey ?? ''}
-                onChange={(e) => updateProvider({ apiKey: e.target.value })}
-                placeholder="sk-..."
+                value={activeApiKeyValue}
+                onChange={(e) => updateActiveProviderFields({ apiKey: e.target.value })}
+                placeholder={selectedChoice.apiKeyPlaceholder}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"
@@ -258,24 +628,29 @@ export function InitialSetupDialog(): ReactElement {
               <button
                 type="button"
                 onClick={() => setShowApiKey((v) => !v)}
+                aria-label={t(showApiKey ? 'hideSecret' : 'showSecret')}
+                title={t(showApiKey ? 'hideSecret' : 'showSecret')}
+                aria-pressed={showApiKey}
                 className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-white/[0.06] dark:hover:text-slate-300"
               >
                 {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
-            <div className="grid gap-3 rounded-xl border border-slate-200/80 bg-slate-50/75 px-4 py-3 text-[13px] text-slate-500 dark:border-white/10 dark:bg-white/[0.035] dark:text-slate-400 min-[560px]:grid-cols-[1fr_auto] min-[560px]:items-center">
-              <p className="min-w-0 leading-6">
-                {t('firstRunBuyApiHint')}
-              </p>
-              <button
-                type="button"
-                onClick={handleOpenOfficialApiPage}
-                className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#1388ff]/24 bg-[#1388ff]/[0.06] px-3 py-1.5 text-[12.5px] font-semibold text-[#1377df] transition hover:bg-[#1388ff]/[0.1] dark:border-[#3aa0ff]/22 dark:bg-[#3aa0ff]/[0.12] dark:text-[#88c8ff] dark:hover:bg-[#3aa0ff]/[0.18]"
-              >
-                <span className="min-w-0 text-center leading-tight">{t('firstRunBuyApiAction')}</span>
-                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} />
-              </button>
-            </div>
+            {selectedChoiceId === 'deepseek' ? (
+              <div className="grid gap-3 rounded-xl border border-slate-200/80 bg-slate-50/75 px-4 py-3 text-[13px] text-slate-500 dark:border-white/10 dark:bg-white/[0.035] dark:text-slate-400 min-[560px]:grid-cols-[1fr_auto] min-[560px]:items-center">
+                <p className="min-w-0 leading-6">
+                  {t('firstRunBuyApiHint')}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleOpenOfficialApiPage}
+                  className="inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#1388ff]/24 bg-[#1388ff]/[0.06] px-3 py-1.5 text-[12.5px] font-semibold text-[#1377df] transition hover:bg-[#1388ff]/[0.1] dark:border-[#3aa0ff]/22 dark:bg-[#3aa0ff]/[0.12] dark:text-[#88c8ff] dark:hover:bg-[#3aa0ff]/[0.18]"
+                >
+                  <span className="min-w-0 text-center leading-tight">{t('firstRunBuyApiAction')}</span>
+                  <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} />
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="space-y-2.5 sm:space-y-3.5">
@@ -284,11 +659,40 @@ export function InitialSetupDialog(): ReactElement {
             </label>
             <input
               type="text"
-              value={provider?.baseUrl ?? ''}
-              onChange={(e) => updateProvider({ baseUrl: e.target.value })}
-              placeholder="https://api.deepseek.com"
+              value={activeBaseUrlValue}
+              onChange={(e) => updateActiveProviderFields({ baseUrl: e.target.value })}
+              placeholder={selectedChoice.defaultBaseUrl}
               className={fieldClass}
             />
+            <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+              <button
+                type="button"
+                disabled={testingConnection || saving}
+                onClick={() => void handleTestConnection()}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-slate-300/80 bg-white/80 px-3.5 py-1.5 text-[13px] font-medium text-slate-700 transition hover:border-slate-400 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/12 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:border-white/20 dark:hover:bg-white/[0.08]"
+              >
+                {testingConnection ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.9} />
+                ) : (
+                  <PlugZap className="h-3.5 w-3.5" strokeWidth={1.9} />
+                )}
+                {testingConnection
+                  ? t('modelProviderTesting', { defaultValue: '测试中…' })
+                  : t('modelProviderTestConnection', { defaultValue: '测试连接' })}
+              </button>
+              {connectionStatus ? (
+                <span
+                  role="status"
+                  className={`text-[12.5px] font-medium ${
+                    connectionStatus.ok
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-rose-600 dark:text-rose-300'
+                  }`}
+                >
+                  {connectionStatus.message}
+                </span>
+              ) : null}
+            </div>
           </div>
         </div>
 

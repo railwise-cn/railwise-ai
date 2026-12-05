@@ -98,12 +98,12 @@ export function SurveyStatisticalDiagnostics({ binding, contextRevision, network
       <h5 className="text-[12px] font-semibold text-ds-ink">{t('surveyStatsTitle')}</h5>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => void read()} disabled={!canRead || busy !== null}
-          className="inline-flex min-h-8 items-center gap-1.5 rounded border border-ds-border px-2.5 text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
           <Activity aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{t(busy === 'read' ? 'surveyStatsReading' : 'surveyStatsRead')}
         </button>
         {diagnostic?.status === 'available' ? <button type="button" onClick={() => void read(true)} disabled={!canRead || busy !== null}
           aria-label={t('surveyStatsDownload')} title={t('surveyStatsDownload')}
-          className="inline-flex min-h-8 items-center gap-1.5 rounded border border-ds-border px-2.5 text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
           <Download aria-hidden="true" className="h-3.5 w-3.5" />{t('surveyStatsDownload')}
         </button> : null}
       </div>
@@ -127,9 +127,9 @@ export function SurveyStatisticalDiagnostics({ binding, contextRevision, network
           <div><dt className="text-ds-faint">{t('surveyStatsDeletedDf')}</dt><dd className="mt-0.5 tabular-nums text-ds-ink">{diagnostic.degreesOfFreedom}</dd></div>
           <div><dt className="text-ds-faint">{t('surveyStatsWeights')}</dt><dd className="mt-0.5 text-ds-ink">{t(diagnostic.weightBasis === 'inverse-declared-sigma-squared' ? 'surveyStatsDeclaredSigma' : 'surveyStatsRouteWeight')}</dd></div>
         </dl>
-        <div role="region" tabIndex={0} aria-label={t('surveyStatsTable')} className="mt-3 max-h-72 overflow-auto border border-ds-border-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-          <table className="w-full min-w-[580px] text-left text-[10.5px]">
-            <thead className="sticky top-0 bg-ds-subtle text-ds-muted"><tr>
+        <div role="region" tabIndex={0} aria-label={t('surveyStatsTable')} className="mt-3 max-h-72 overflow-auto rounded-lg border border-ds-border-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+          <table className="w-full min-w-[580px] text-left text-[12px]">
+            <thead className="sticky top-0 bg-ds-subtle text-[11.5px] text-ds-muted"><tr>
               <th scope="col" className="px-3 py-2">{t('surveyStatObservations')}</th><th scope="col" className="px-3 py-2">{t('surveyStatsResidual')}</th>
               <th scope="col" className="px-3 py-2">{t('surveyStatsT')}</th><th scope="col" className="px-3 py-2">{t('surveyStatsRedundancy')}</th>
               <th scope="col" className="px-3 py-2">{t('surveyRawRecord')}</th>

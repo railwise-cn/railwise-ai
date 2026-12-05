@@ -343,8 +343,11 @@ export class HybridThreadStore implements ThreadStore {
       const Database = sqlite.default
       this.db = new Database(this.sqlitePath)
       this.db.pragma('journal_mode = WAL')
+      this.db.pragma('busy_timeout = 5000')
       this.db.pragma('foreign_keys = ON')
+      const currentVersion = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
       this.migrate()
+      if (currentVersion < 1) this.db.pragma('user_version = 1')
       this.startBackfill()
     } catch (error) {
       warnSqlite('initialize', error)
@@ -983,6 +986,7 @@ type RecoveredTurnMetadata = {
   mode?: Turn['mode']
   guiPlan?: Turn['guiPlan']
   guiDesign?: Turn['guiDesign']
+  guiPptx?: Turn['guiPptx']
 }
 
 function collectTurnMetadata(entries: ThreadMetadataLine[], threadId: string): Map<string, RecoveredTurnMetadata> {
@@ -1002,6 +1006,11 @@ function collectTurnMetadata(entries: ThreadMetadataLine[], threadId: string): M
           ? { guiDesign: turn.guiDesign }
           : current.guiDesign
             ? { guiDesign: current.guiDesign }
+            : {}),
+        ...(turn.guiPptx
+          ? { guiPptx: turn.guiPptx }
+          : current.guiPptx
+            ? { guiPptx: current.guiPptx }
             : {})
       })
     }
@@ -1030,7 +1039,8 @@ function applyRecoveredTurnMetadata(turn: Turn, recovered: RecoveredTurnMetadata
     ...(turn.model || !recovered.model ? {} : { model: recovered.model }),
     ...(turn.mode || !recovered.mode ? {} : { mode: recovered.mode }),
     ...(turn.guiPlan || !recovered.guiPlan ? {} : { guiPlan: recovered.guiPlan }),
-    ...(turn.guiDesign || !recovered.guiDesign ? {} : { guiDesign: recovered.guiDesign })
+    ...(turn.guiDesign || !recovered.guiDesign ? {} : { guiDesign: recovered.guiDesign }),
+    ...(turn.guiPptx || !recovered.guiPptx ? {} : { guiPptx: recovered.guiPptx })
   }
 }
 
@@ -1310,6 +1320,7 @@ function parseUsageSnapshot(raw: string): UsageSnapshot | null {
 function diffUsage(current: UsageSnapshot, previous: UsageSnapshot): UsageSnapshot {
   const promptTokens = diffNumber(current.promptTokens, previous.promptTokens)
   const completionTokens = diffNumber(current.completionTokens, previous.completionTokens)
+  const reasoningTokens = diffOptionalNumber(current.reasoningTokens, previous.reasoningTokens)
   const reportedTotal = diffNumber(current.totalTokens, previous.totalTokens)
   const totalTokens = reportedTotal || promptTokens + completionTokens
   const cachedTokens = diffOptionalNumber(current.cachedTokens, previous.cachedTokens)
@@ -1319,6 +1330,7 @@ function diffUsage(current: UsageSnapshot, previous: UsageSnapshot): UsageSnapsh
   return {
     promptTokens,
     completionTokens,
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     totalTokens,
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(cacheHitTokens !== undefined ? { cacheHitTokens } : {}),
@@ -1377,6 +1389,7 @@ function diffOptionalNumber(current?: number, previous?: number): number | undef
 function hasUsage(usage: UsageSnapshot): boolean {
   return usage.promptTokens > 0
     || usage.completionTokens > 0
+    || (usage.reasoningTokens ?? 0) > 0
     || usage.totalTokens > 0
     || (usage.cachedTokens ?? 0) > 0
     || (usage.cacheHitTokens ?? 0) > 0

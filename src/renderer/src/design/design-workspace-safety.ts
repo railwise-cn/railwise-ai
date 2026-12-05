@@ -16,6 +16,11 @@ export function trackDesignSave(operation: () => Promise<boolean>): Promise<bool
   return Promise.resolve().then(operation).finally(() => { pendingSaves -= 1 })
 }
 
+export function isDesignSessionBusyOrNativeDirty(): boolean {
+  const state = useDesignWorkspaceStore.getState()
+  return pendingSaves > 0 || state.nativeDirty || Boolean(session?.isNativeDirty()) || Boolean(session?.isBusy?.())
+}
+
 export function isDesignWorkspaceReadyForUpdate(): boolean {
   const state = useDesignWorkspaceStore.getState()
   return pendingSaves === 0 && !state.nativeDirty && !session?.isNativeDirty() && !session?.isBusy?.() &&

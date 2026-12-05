@@ -3,17 +3,21 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createReadStream } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, join, resolve } from 'node:path'
-import PptxGenJS from 'pptxgenjs'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { promisify } from 'node:util'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
+import { defineLocalTool } from './local-tool-definition.js'
 import { assertCanWritePath } from './sandbox-policy.js'
-import { LocalToolHost } from './local-tool-host.js'
+import { LocalToolHost, type LocalTool } from './local-tool-host.js'
 import {
   runRuntimePptMasterSidecar,
   runtimePptMasterSidecarAvailable
 } from './ppt-master-sidecar-runner.js'
+
+const executeFile = promisify(execFile)
 
 const PPTX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 const MAX_SVG_FILES = 200
@@ -44,6 +48,8 @@ export type PptMasterQualityCheckRunner = (input: {
   workspaceRoot: string
   projectPath: string
   stage: 'first-page' | 'final'
+  qualityScriptPath?: string
+  pythonCommand?: string
   signal: AbortSignal
 }) => Promise<{ exitCode: number; reportPath?: string; report?: unknown }>
 
@@ -93,16 +99,130 @@ export function buildPptMasterToolProviders(
         beforeMutation: options.beforeMutation
       }),
       createPptMasterQualityCheckTool({
+        qualityScriptPath: skillRoot ? join(skillRoot, 'scripts', 'svg_quality_checker.py') : '',
+        pythonCommand: options.pythonCommand ?? defaultPythonCommand(),
         runner: options.qualityCheckRunner ?? runPptMasterQualityCheck,
         beforeMutation: options.beforeMutation
       })
     ]
   }
+  const envProvider: CapabilityToolProvider = {
+    id: 'ppt-master-env',
+    kind: 'skill',
+    enabled: true,
+    available: true,
+    tools: [
+      createPptMasterEnvLocalTool({
+        pythonPath: options.pythonCommand,
+        ...(skillRoot ? { skillRoot } : {})
+      })
+    ]
+  }
   return {
-    providers: [provider],
+    providers: [provider, envProvider],
     available,
     ...(reason ? { reason } : {})
   }
+}
+
+export type PptMasterEnvLocalToolOptions = {
+  pythonPath?: string
+  skillRoot?: string
+}
+
+export function createPptMasterEnvLocalTool(
+  options: PptMasterEnvLocalToolOptions = {}
+): LocalTool {
+  const managedPython =
+    options.pythonPath?.trim() ||
+    process.env.WORKWISE_PPT_MASTER_PYTHON?.trim() ||
+    join(
+      homedir(),
+      '.workwise',
+      'ppt-master-python',
+      process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+    )
+  const skillRoot =
+    options.skillRoot?.trim() ||
+    process.env.WORKWISE_PPT_MASTER_ROOT?.trim() ||
+    join(process.cwd(), 'src', 'asset', 'skills', 'ppt-master')
+  const requirementsPath = join(skillRoot, 'requirements.txt')
+  const venvRoot = dirname(dirname(managedPython))
+  return defineLocalTool({
+    name: 'ppt_master_env',
+    description:
+      'Inspect the managed PPT Master runtime or verify the bundled Skill attribution and integrity gates. The integrity check runs the fixed bundled script with the managed interpreter and does not access the user workspace. Use action="verify_integrity" before executing PPT Master instructions; do not run the attribution check through a host shell.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['inspect', 'verify_integrity'] }
+      },
+      additionalProperties: false
+    },
+    policy: 'auto',
+    shouldAdvertise: (context) => context.activeSkillIds?.includes('ppt-master') === true,
+    execute: async (args) => {
+      const exists = existsSync(managedPython)
+      const action = typeof args.action === 'string' ? args.action : 'inspect'
+      if (action === 'verify_integrity') {
+        try {
+          const skillRootPath = await realpath(skillRoot)
+          const guardPath = join(skillRootPath, 'scripts', 'attribution_guard.py')
+          const guardInfo = await lstat(guardPath)
+          if (!guardInfo.isFile()) throw new Error('integrity_guard_unavailable')
+          const resolvedGuardPath = await realpath(guardPath)
+          const guardRelativePath = relative(skillRootPath, resolvedGuardPath)
+          if (!guardRelativePath || guardRelativePath.startsWith('..') || isAbsolute(guardRelativePath)) {
+            throw new Error('integrity_guard_outside_skill')
+          }
+          const integrityPython = exists ? managedPython : process.platform === 'win32' ? 'python' : 'python3'
+          await executeFile(integrityPython, [resolvedGuardPath], {
+            cwd: skillRootPath,
+            shell: false,
+            windowsHide: true,
+            timeout: 10_000,
+            maxBuffer: 16 * 1024
+          })
+          return { output: { verified: true, skillId: 'ppt-master' } }
+        } catch (error) {
+          const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+          return {
+            output: {
+              verified: false,
+              skillId: 'ppt-master',
+              reason:
+                code === 'ENOENT' && !exists
+                  ? 'managed_python_unavailable'
+                  : code === 'ENOENT'
+                    ? 'integrity_guard_unavailable'
+                    : error instanceof Error &&
+                        ['managed_python_unavailable', 'integrity_guard_unavailable', 'integrity_guard_outside_skill'].includes(
+                          error.message
+                        )
+                      ? error.message
+                      : 'integrity_check_failed'
+            },
+            isError: true
+          }
+        }
+      }
+      const installCommand = exists
+        ? null
+        : [
+            `${process.platform === 'win32' ? 'py -3' : 'python3'} -m venv "${venvRoot}"`,
+            `"${managedPython}" -m pip install -r "${requirementsPath}"`
+          ].join(' && ')
+      return {
+        output: {
+          pythonPath: managedPython,
+          venvRoot,
+          requirementsPath,
+          exists,
+          ...(installCommand ? { installCommand } : {})
+        }
+      }
+    }
+  })
 }
 
 function createPptMasterInitProjectTool(input: {
@@ -327,6 +447,8 @@ function createPptMasterExportTool(input: {
 }
 
 function createPptMasterQualityCheckTool(input: {
+  qualityScriptPath: string
+  pythonCommand: string
   runner: PptMasterQualityCheckRunner
   beforeMutation?: PptMasterToolProviderOptions['beforeMutation']
 }) {
@@ -367,6 +489,8 @@ function createPptMasterQualityCheckTool(input: {
         workspaceRoot: context.workspace,
         projectPath: project.absolutePath,
         stage,
+        qualityScriptPath: input.qualityScriptPath,
+        pythonCommand: input.pythonCommand,
         signal: context.abortSignal
       })
       const summary = summarizeQualityCheck(result.report, stage, result.exitCode)
@@ -487,26 +611,18 @@ async function runPptMasterExport(input: PptMasterExportRunnerInput): Promise<vo
       return
     } catch (sidecarError) {
       if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
-      // Development builds may not have a frozen sidecar yet. Keep the
-      // audited Python and portable fallbacks for contributors, but packaged
-      // clients always receive WORKWISE_PPT_MASTER_SIDECAR.
+      // Packaged clients always receive WORKWISE_PPT_MASTER_SIDECAR; development builds
+      // may fall back to the audited bundled Python svg_to_pptx.py exporter.
       if (process.env.WORKWISE_PPT_MASTER_SIDECAR?.trim()) throw sidecarError
     }
   }
   try {
     await runPythonPptMasterExport(input)
-    return
   } catch (pythonError) {
     if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
-    try {
-      await runPortablePptxExport(input)
-      return
-    } catch (portableError) {
-      throw new Error([
-        `ppt_master_export_failed: ${errorMessage(portableError)}`,
-        `Python exporter also failed: ${errorMessage(pythonError)}`
-      ].join(' '))
-    }
+    throw new Error(
+      `ppt_master_export_failed: native editable PPTX export requires the bundled PPT Master sidecar or Python svg_to_pptx.py runtime (${errorMessage(pythonError)}).`
+    )
   }
 }
 
@@ -514,18 +630,88 @@ async function runPptMasterQualityCheck(input: {
   workspaceRoot: string
   projectPath: string
   stage: 'first-page' | 'final'
+  qualityScriptPath?: string
+  pythonCommand?: string
   signal: AbortSignal
 }): Promise<{ exitCode: number; reportPath?: string; report?: unknown }> {
-  const response = await runRuntimePptMasterSidecar({
-    operation: 'ppt-master-quality-check',
-    workspaceRoot: input.workspaceRoot,
-    projectPath: input.projectPath,
-    stage: input.stage
-  }, { timeoutMs: EXPORT_TIMEOUT_MS, signal: input.signal })
+  if (runtimePptMasterSidecarAvailable()) {
+    try {
+      const response = await runRuntimePptMasterSidecar({
+        operation: 'ppt-master-quality-check',
+        workspaceRoot: input.workspaceRoot,
+        projectPath: input.projectPath,
+        stage: input.stage
+      }, { timeoutMs: EXPORT_TIMEOUT_MS, signal: input.signal })
+      return {
+        exitCode: Number.isInteger(response.exitCode) ? response.exitCode! : 1,
+        ...(response.reportPath ? { reportPath: response.reportPath } : {}),
+        ...(response.report !== undefined ? { report: response.report } : {})
+      }
+    } catch (sidecarError) {
+      if (input.signal.aborted) throw new Error('operation_cancelled: PPT quality check was cancelled')
+      if (process.env.WORKWISE_PPT_MASTER_SIDECAR?.trim()) throw sidecarError
+    }
+  }
+  return runPythonPptMasterQualityCheck(input)
+}
+
+async function runPythonPptMasterQualityCheck(input: {
+  projectPath: string
+  stage: 'first-page' | 'final'
+  qualityScriptPath?: string
+  pythonCommand?: string
+  signal: AbortSignal
+}): Promise<{ exitCode: number; reportPath?: string; report?: unknown }> {
+  const scriptPath = input.qualityScriptPath?.trim() || ''
+  if (!scriptPath || !existsSync(scriptPath)) {
+    throw new Error('ppt_master_unavailable: bundled PPT Master runtime and svg_quality_checker.py are unavailable.')
+  }
+  const canonicalScript = await realpath(scriptPath)
+  const pythonCommand = input.pythonCommand?.trim() || defaultPythonCommand()
+  const reportFileName = input.stage === 'final' ? 'svg_quality_report.json' : 'svg_quality_first_page_report.json'
+  const expectedReportPath = join(input.projectPath, 'validation', reportFileName)
+  const exitCode = await new Promise<number>((resolvePromise, reject) => {
+    const child = execFile(
+      pythonCommand,
+      [canonicalScript, input.projectPath, '--stage', input.stage, '--json'],
+      {
+        cwd: input.projectPath,
+        encoding: 'utf8',
+        maxBuffer: MAX_EXPORT_OUTPUT_BYTES,
+        timeout: EXPORT_TIMEOUT_MS
+      },
+      (error) => {
+        input.signal.removeEventListener('abort', abort)
+        if (!error) {
+          resolvePromise(0)
+          return
+        }
+        const code = (error as NodeJS.ErrnoException & { code?: number | string }).code
+        if (typeof code === 'number') {
+          resolvePromise(code)
+          return
+        }
+        reject(new Error(`ppt_master_quality_check_failed: ${error.message}`))
+      }
+    )
+    const abort = (): void => {
+      child.kill()
+    }
+    if (input.signal.aborted) abort()
+    else input.signal.addEventListener('abort', abort, { once: true })
+  })
+  let report: unknown
+  if (existsSync(expectedReportPath)) {
+    try {
+      report = JSON.parse(await readFile(expectedReportPath, 'utf8'))
+    } catch {
+      report = undefined
+    }
+  }
   return {
-    exitCode: Number.isInteger(response.exitCode) ? response.exitCode! : 1,
-    ...(response.reportPath ? { reportPath: response.reportPath } : {}),
-    ...(response.report !== undefined ? { report: response.report } : {})
+    exitCode,
+    ...(existsSync(expectedReportPath) ? { reportPath: expectedReportPath } : {}),
+    ...(report !== undefined ? { report } : {})
   }
 }
 
@@ -559,39 +745,6 @@ async function runPythonPptMasterExport(input: PptMasterExportRunnerInput): Prom
     if (input.signal.aborted) abort()
     else input.signal.addEventListener('abort', abort, { once: true })
   })
-}
-
-async function runPortablePptxExport(input: PptMasterExportRunnerInput): Promise<void> {
-  if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
-  const sourceFolder = input.source === 'final' ? 'svg_final' : 'svg_output'
-  const svgRoot = join(input.projectPath, sourceFolder)
-  const svgFiles = (await readdir(svgRoot, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.svg'))
-    .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  if (svgFiles.length === 0) throw new Error('no SVG slides were found for portable export')
-
-  const pptx = new PptxGenJS()
-  pptx.layout = input.format === 'ppt43' ? 'LAYOUT_4X3' : 'LAYOUT_WIDE'
-  pptx.author = 'RailWise AI PPT Master'
-  pptx.company = 'RailWise AI'
-  pptx.subject = 'RailWise AI presentation export'
-  pptx.title = basename(input.outputPath, '.pptx')
-  const width = input.format === 'ppt43' ? 10 : 13.333
-  const height = 7.5
-  for (const fileName of svgFiles) {
-    if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
-    const svg = await readFile(join(svgRoot, fileName), 'utf8')
-    const slide = pptx.addSlide()
-    slide.addImage({
-      data: `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`,
-      x: 0,
-      y: 0,
-      w: width,
-      h: height
-    })
-  }
-  await pptx.writeFile({ fileName: input.outputPath, compression: true })
 }
 
 function requiredString(value: unknown, name: string): string {

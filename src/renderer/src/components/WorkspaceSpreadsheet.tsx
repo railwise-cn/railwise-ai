@@ -9,11 +9,12 @@ import {
   type OpenSpreadsheetResult, type SheetFileTarget, type SpreadsheetPreview
 } from '@shared/workspace-sheet'
 import { exportSpreadsheetCsv, parseSpreadsheetCsv } from './spreadsheet-csv'
+import { confirmDialog } from '../lib/confirm-dialog'
 
 type LoadedSpreadsheet = Exclude<OpenSpreadsheetResult, { kind: 'error' }>
 type Workbook = ReturnType<ReturnType<typeof createUniver>['univerAPI']['createWorkbook']>
 type Props = { target: SheetFileTarget; displayName: string; onOpenSystem?: () => void }
-const buttonClass = 'rounded-md border border-ds-border px-2.5 py-1 hover:bg-ds-subtle disabled:opacity-50'
+const buttonClass = 'inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50'
 
 function previewData(name: string, preview: SpreadsheetPreview): Partial<IWorkbookData> {
   const entries = preview.sheets.map((sheet, index) => {
@@ -63,10 +64,13 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
   const [ready, setReady] = useState(false)
   const [saveAs, setSaveAs] = useState<string | null>(null)
   const [sheetEditMode, setSheetEditMode] = useState(false)
+  const [fallbackCopySheets, setFallbackCopySheets] = useState<SpreadsheetPreview['sheets'] | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const workbookRef = useRef<Workbook | null>(null)
   const saveLocation = useRef<{ path: string; sha256: string } | null>(null)
+  const latestPreviewRef = useRef<SpreadsheetPreview | null>(null)
+  const baselineSnapshotRef = useRef<string | null>(null)
   const workspaceRoot = 'workspaceRoot' in target ? target.workspaceRoot : undefined
   const path = 'path' in target ? target.path : undefined
   const taskId = 'taskId' in target ? target.taskId : undefined
@@ -80,6 +84,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
     setStatus('')
     setSaveAs(null)
     setSheetEditMode(false)
+    setFallbackCopySheets(null)
     saveLocation.current = null
     const request: SheetFileTarget | null = taskId && artifactId ? { taskId, artifactId }
       : workspaceRoot && path ? { workspaceRoot, path } : null
@@ -90,6 +95,8 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         if (path && 'sha256' in result && result.sha256) {
           saveLocation.current = { path, sha256: result.sha256 }
         }
+        latestPreviewRef.current = result.kind === 'xlsx' || result.kind === 'csv' ? result.preview : null
+        baselineSnapshotRef.current = null
         setLoaded(result)
       }).catch(error => { if (live) setLoadError(messageFrom(error)) })
     }
@@ -129,11 +136,12 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       dispose = () => univer.dispose()
       const data = loaded.kind === 'workbook'
         ? safeWorkbookSnapshot(JSON.parse(loaded.content).workbook)
-        : previewData(displayName, loaded.preview)
+        : previewData(displayName, latestPreviewRef.current ?? loaded.preview)
       const workbook = univerAPI.createWorkbook(data)
       if (readOnly) await workbook.getWorkbookPermission().setReadOnly()
       if (!live) return
       workbookRef.current = workbook
+      baselineSnapshotRef.current = JSON.stringify(safeWorkbookSnapshot(workbook.save()))
       setReady(true)
     })().catch(error => { if (live) setLoadError(messageFrom(error)) })
     return () => {
@@ -234,31 +242,46 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
           if (!Number.isInteger(row) || !rowData) continue
           for (const [cKey, rawCell] of Object.entries(rowData)) {
             const column = Number(cKey)
-            const cell = rawCell as { t?: number; v?: string | number | boolean | null } | null | undefined
-            if (!Number.isInteger(column) || !cell || cell.v === undefined || cell.v === null || cell.v === '') continue
-            const value = cell.t === CellValueType.BOOLEAN
-              ? Boolean(cell.v)
-              : cell.t === CellValueType.NUMBER && typeof cell.v === 'number'
-                ? cell.v
-                : typeof cell.v === 'boolean' || typeof cell.v === 'number'
+            const cell = rawCell as { t?: number; v?: string | number | boolean | null; f?: string | null } | null | undefined
+            if (!Number.isInteger(column) || !cell) continue
+            const formula = typeof cell.f === 'string' && cell.f.trim() ? cell.f.trim() : ''
+            if (!formula && (cell.v === undefined || cell.v === null || cell.v === '')) continue
+            const value = formula
+              ? (formula.startsWith('=') ? formula : `=${formula}`)
+              : cell.t === CellValueType.BOOLEAN
+                ? Boolean(cell.v)
+                : cell.t === CellValueType.NUMBER && typeof cell.v === 'number'
                   ? cell.v
-                  : String(cell.v)
+                  : typeof cell.v === 'boolean' || typeof cell.v === 'number'
+                    ? cell.v
+                    : String(cell.v)
             cells.push({ row, column, value })
           }
         }
         return [{ name: sheet.name || `Sheet${index + 1}`, cells }]
       })
+      const savedSheets = sheets.length ? sheets : [{ name: 'Sheet1', cells: [] }]
       const result = await window.workwise.saveSpreadsheetFile({
         workspaceRoot,
         path: previous.path,
-        sheets: sheets.length ? sheets : [{ name: 'Sheet1', cells: [] }],
+        sheets: savedSheets,
         expectedSha256: previous.sha256
       })
       if (!result.ok) {
         setStatus(result.message)
+        if (/\.xlsx$/i.test(previous.path)) {
+          setFallbackCopySheets(savedSheets)
+        }
         return
       }
+      setFallbackCopySheets(null)
       saveLocation.current = { path: result.path, sha256: result.sha256 }
+      // Update in-place refs WITHOUT calling setLoaded(), so Univer stays mounted
+      // and preserves active sheet, scroll position, and undo stack after saving.
+      if (latestPreviewRef.current) {
+        latestPreviewRef.current = { ...latestPreviewRef.current, sheets: savedSheets }
+      }
+      baselineSnapshotRef.current = JSON.stringify(snap)
       setStatus(`${label('已保存', 'Saved')} · ${previous.path.split(/[/\\]/).at(-1)}`)
     } catch (error) {
       setStatus(messageFrom(error))
@@ -267,9 +290,54 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
     }
   }
 
+  async function saveSpreadsheetAsCopy(): Promise<void> {
+    const previous = saveLocation.current
+    if (!workspaceRoot || !previous || !fallbackCopySheets || saving || typeof window.workwise?.saveSpreadsheetFile !== 'function') return
+    setSaving(true)
+    setStatus('')
+    try {
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
+      const copyPath = previous.path.replace(/(\.xlsx)$/i, `-copy-${stamp}$1`)
+      const result = await window.workwise.saveSpreadsheetFile({
+        workspaceRoot,
+        path: copyPath,
+        sheets: fallbackCopySheets,
+        expectedSha256: null
+      })
+      if (!result.ok) {
+        setStatus(result.message)
+        return
+      }
+      saveLocation.current = { path: result.path, sha256: result.sha256 }
+      setFallbackCopySheets(null)
+      if (latestPreviewRef.current) {
+        latestPreviewRef.current = { ...latestPreviewRef.current, sheets: fallbackCopySheets }
+      }
+      setStatus(`${label('已另存为副本', 'Saved copy')} · ${result.path.split(/[/\\]/).at(-1)}`)
+    } catch (error) {
+      setStatus(messageFrom(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function toggleSheetEditMode(): Promise<void> {
+    if (sheetEditMode && workbookRef.current && baselineSnapshotRef.current !== null) {
+      const currentSnapshot = JSON.stringify(safeWorkbookSnapshot(workbookRef.current.save()))
+      if (currentSnapshot !== baselineSnapshotRef.current) {
+        const ok = await confirmDialog(
+          label('放弃未保存的表格修改？', 'Discard unsaved spreadsheet changes?'),
+          label('返回只读预览将丢弃尚未保存的编辑内容。', 'Switching back to preview mode will discard unsaved edits.')
+        )
+        if (!ok) return
+      }
+    }
+    setSheetEditMode((v) => !v)
+  }
+
   const editable = loaded?.kind === 'workbook'
   return <section className="ds-no-drag flex min-h-[260px] min-w-0 flex-1 flex-col overflow-hidden">
-    <div className="flex flex-wrap items-center gap-2 border-b border-ds-border px-3 py-2 text-xs">
+    <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]">
       {editable ? <>
         <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => void save()}>{label('保存表格', 'Save workbook')}</button>
         <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => setSaveAs(saveAs === null ? '' : null)}>{label('另存为', 'Save as')}</button>
@@ -283,18 +351,21 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       </> : <>
         {canEditWorkspaceSheet ? (
           <>
-            <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => setSheetEditMode((v) => !v)}>
+            <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => void toggleSheetEditMode()}>
               {sheetEditMode ? label('返回预览', 'Preview mode') : label('编辑表格', 'Edit sheet')}
             </button>
             {sheetEditMode ? (
               <button
                 type="button"
-                className="rounded-md bg-accent px-2.5 py-1 font-medium text-white hover:brightness-110 disabled:opacity-50"
+                className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md bg-accent px-2.5 text-[12px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
                 disabled={!ready || saving}
                 onClick={() => void saveSpreadsheet()}
               >
                 {saving ? label('保存中…', 'Saving…') : label('保存修改', 'Save changes')}
               </button>
+            ) : null}
+            {sheetEditMode && loaded?.kind === 'xlsx' && loaded.preview.simplified ? (
+              <span className="text-ds-muted">{label('增量保存 · 保留原表样式与未修改公式', 'Lossless patch · preserves styles & untouched formulas')}</span>
             ) : null}
             <button type="button" className={buttonClass} disabled={!ready} onClick={exportCsv}>{label('导出 CSV', 'Export CSV')}</button>
           </>
@@ -304,12 +375,26 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         {onOpenSystem ? <button type="button" className={buttonClass} onClick={onOpenSystem}>{label('在系统应用打开', 'Open in system app')}</button> : null}
       </>}
     </div>
-    {saveAs !== null ? <form className="flex flex-wrap gap-2 px-3 py-2 text-xs" onSubmit={event => { event.preventDefault(); void save(saveAs) }}>
-      <input aria-label={label('新文件名', 'New file name')} value={saveAs} onChange={event => setSaveAs(event.target.value)} className="rounded-md border border-ds-border bg-ds-card px-2 py-1" />
+    {saveAs !== null ? <form className="flex min-h-9 flex-wrap items-center gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]" onSubmit={event => { event.preventDefault(); void save(saveAs) }}>
+      <input aria-label={label('新文件名', 'New file name')} value={saveAs} onChange={event => setSaveAs(event.target.value)} className="h-7 min-w-0 max-w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent" />
       <button type="submit" disabled={saving} className={buttonClass}>{label('保存副本', 'Save copy')}</button>
       <button type="button" onClick={() => setSaveAs(null)} className={buttonClass}>{label('取消', 'Cancel')}</button>
     </form> : null}
-    {status ? <p role="status" className="px-3 py-2 text-xs text-ds-muted">{status}</p> : null}
+    {status ? (
+      <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs text-ds-muted">
+        <span>{status}</span>
+        {fallbackCopySheets ? (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void saveSpreadsheetAsCopy()}
+            className="shrink-0 whitespace-nowrap rounded-md border border-accent/40 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent/20 disabled:opacity-50"
+          >
+            {label('另存为副本 (.xlsx)', 'Save as copy (.xlsx)')}
+          </button>
+        ) : null}
+      </div>
+    ) : null}
     {loadError ? <p role="alert" className="px-3 py-2 text-xs text-ds-muted">{loadError}</p> : null}
     {!ready && !loadError ? <p role="status" className="px-3 py-2 text-xs text-ds-muted">{label('正在加载表格…', 'Loading spreadsheet…')}</p> : null}
     <div ref={container} className={`min-h-0 flex-1 overflow-hidden ${ready ? '' : 'invisible'}`} />

@@ -253,7 +253,7 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
             ? live.activePreviewFilePath
             : undefined
         const liveEnvelope = live
-          ? `\n\n[Current Left-Pane Workspace View: project="${live.projectName}", taskType="${live.taskType}"${live.scenarioId ? `, scenario="${live.scenarioId}"` : ''}${live.standardCode ? `, standard="${live.standardCode}"` : ''}, stage="${live.activeStepLabel || live.stageLabel}", domain="${live.activeDomain}"${livePreviewPath ? `, activePreviewFile="${livePreviewPath}"` : ''}${live.summaryBadge ? `, status="${live.summaryBadge}"` : ''}]`
+          ? `\n\n[Current Left-Pane Workspace View: project="${live.projectName}", taskType="${live.taskType}"${live.scenarioId ? `, scenario="${live.scenarioId}"` : ''}${live.standardCode ? `, standard="${live.standardCode}"` : ''}, stage="${live.activeStepLabel || live.stageLabel}", domain="${live.activeDomain}"${live.activeDatasetId ? `, activeDatasetId="${live.activeDatasetId}"` : ''}${livePreviewPath ? `, activePreviewFile="${livePreviewPath}"` : ''}${live.summaryBadge ? `, status="${live.summaryBadge}"` : ''}]`
           : ''
         const sentPlan = await sendMessage(`${planRequest}${liveEnvelope}`, 'plan', {
           displayText: planRequest,
@@ -293,7 +293,7 @@ export function EngineeringComposer({ workspaceRoot, projectId, ready, threadId,
         ? live.activePreviewFilePath
         : undefined
     const liveEnvelope = live
-      ? `\n\n[Current Left-Pane Workspace View: project="${live.projectName}", taskType="${live.taskType}"${live.scenarioId ? `, scenario="${live.scenarioId}"` : ''}${live.standardCode ? `, standard="${live.standardCode}"` : ''}, stage="${live.activeStepLabel || live.stageLabel}", domain="${live.activeDomain}"${livePreviewPath ? `, activePreviewFile="${livePreviewPath}"` : ''}${live.summaryBadge ? `, status="${live.summaryBadge}"` : ''}]`
+      ? `\n\n[Current Left-Pane Workspace View: project="${live.projectName}", taskType="${live.taskType}"${live.scenarioId ? `, scenario="${live.scenarioId}"` : ''}${live.standardCode ? `, standard="${live.standardCode}"` : ''}, stage="${live.activeStepLabel || live.stageLabel}", domain="${live.activeDomain}"${live.activeDatasetId ? `, activeDatasetId="${live.activeDatasetId}"` : ''}${livePreviewPath ? `, activePreviewFile="${livePreviewPath}"` : ''}${live.summaryBadge ? `, status="${live.summaryBadge}"` : ''}]`
       : ''
     const prompt = `${basePrompt}${liveEnvelope}`
     const capabilityReferences = selectedCapabilities.map(({ kind, id }) => ({ kind, id }))

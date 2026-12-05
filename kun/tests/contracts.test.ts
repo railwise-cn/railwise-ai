@@ -524,8 +524,9 @@ describe('cli', () => {
   it('normalizes capability config to disabled defaults', () => {
     const config = KunCapabilitiesConfig.parse({})
     expect(config.mcp.enabled).toBe(false)
-    expect(config.mcp.search.enabled).toBe(false)
+    expect(config.mcp.search.enabled).toBe(true)
     expect(config.mcp.search.mode).toBe('auto')
+    expect(config.mcp.search.autoThresholdToolCount).toBe(12)
     expect(config.web.enabled).toBe(false)
     expect(config.skills.enabled).toBe(false)
     expect(config.subagents.maxParallel).toBe(0)
@@ -603,14 +604,14 @@ describe('cli', () => {
     expect(legacy?.hardThreshold).toBe(56_000)
   })
 
-  it('uses 980k as the built-in DeepSeek v4 soft compaction threshold', () => {
+  it('uses 820k/920k as the built-in DeepSeek v4 soft/hard compaction thresholds', () => {
     const profile = modelContextProfilesFromConfig()
       .find((candidate) => candidate.canonicalModel === 'deepseek-v4-pro')
 
     expect(profile?.contextWindowTokens).toBe(1_000_000)
     expect(profile?.maxOutputTokens).toBe(384_000)
-    expect(profile?.softThreshold).toBe(980_000)
-    expect(profile?.hardThreshold).toBe(990_000)
+    expect(profile?.softThreshold).toBe(820_000)
+    expect(profile?.hardThreshold).toBe(920_000)
   })
 
   it('keeps built-in DeepSeek v4 text models text-only', () => {
@@ -637,7 +638,7 @@ describe('cli', () => {
     expect(manifest.model.inputModalities).toContain('text')
     expect(manifest.mcp.available).toBe(false)
     expect(manifest.mcp.reason).toMatch(/disabled/)
-    expect(manifest.mcp.search.enabled).toBe(false)
+    expect(manifest.mcp.search.enabled).toBe(true)
     expect(manifest.mcp.search.active).toBe(false)
     expect(manifest.attachments.textFallbackMaxBase64Bytes).toBe(512 * 1024)
     expect(manifest.attachments.textFallbackMaxImageDimension).toBe(1280)

@@ -9,7 +9,7 @@ import type { DesignDocumentV1 } from '../../shared/design-document'
 import { atomicWriteFile } from './durable-file'
 import { resolvePptMasterScript } from './design-ppt-master-paths'
 import { isPptMasterSidecarAvailable, runPptMasterSidecar } from './ppt-master-sidecar'
-import { preserveProtectedPptxContent, validatePptxRoundTrip } from './pptx-integrity'
+import { preserveAndValidatePptxBytes } from './pptx-integrity'
 
 /**
  * Design 工作区导出服务（main 进程）。
@@ -251,13 +251,6 @@ async function validatePowerPointBytes(bytes: Buffer, expectedSlideCount: number
     throw new Error('PowerPoint presentation contains duplicate or missing slide relationships.')
   }
 
-  const actualSlideParts = names.filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
-  if (actualSlideParts.length !== expectedSlideCount) {
-    throw new Error(
-      `PowerPoint slide package count mismatch: expected ${expectedSlideCount}, found ${actualSlideParts.length}.`
-    )
-  }
-
   for (const slidePart of slideParts) {
     const slideXml = await zip.file(slidePart)!.async('string')
     const embeddedImageIds = (slideXml.match(/<(?:[A-Za-z_][\w.-]*:)?blip\b[^>]*>/gi) ?? [])
@@ -297,9 +290,14 @@ export async function validateAndCommitPowerPoint(
     throw new Error('Exported PowerPoint package is not a regular file.')
   }
   const candidateBytes = await readFile(candidatePath)
-  const bytes = sourceBytes ? await preserveProtectedPptxContent(sourceBytes, candidateBytes) : candidateBytes
-  await validatePowerPointBytes(bytes, expectedSlideCount)
-  if (sourceBytes) await validatePptxRoundTrip(sourceBytes, bytes)
+  let bytes: Buffer
+  if (sourceBytes) {
+    const result = await preserveAndValidatePptxBytes(sourceBytes, candidateBytes, { expectedSlideCount })
+    bytes = result.bytes
+  } else {
+    await validatePowerPointBytes(candidateBytes, expectedSlideCount)
+    bytes = candidateBytes
+  }
   await atomicWriteFile(outputPath, bytes)
 }
 
@@ -312,9 +310,15 @@ export async function validateAndCommitPowerPointBytes(
   if (candidateBytes.byteLength <= 0 || candidateBytes.byteLength > MAX_PPTX_BYTES) {
     throw new Error(`PowerPoint export exceeds the ${MAX_PPTX_BYTES} byte limit.`)
   }
-  const bytes = sourceBytes ? await preserveProtectedPptxContent(sourceBytes, candidateBytes) : Buffer.from(candidateBytes)
-  await validatePowerPointBytes(bytes, expectedSlideCount)
-  if (sourceBytes) await validatePptxRoundTrip(sourceBytes, bytes)
+  let bytes: Buffer
+  if (sourceBytes) {
+    const result = await preserveAndValidatePptxBytes(sourceBytes, candidateBytes, { expectedSlideCount })
+    bytes = result.bytes
+  } else {
+    const buffer = Buffer.from(candidateBytes)
+    await validatePowerPointBytes(buffer, expectedSlideCount)
+    bytes = buffer
+  }
   await atomicWriteFile(outputPath, bytes)
 }
 

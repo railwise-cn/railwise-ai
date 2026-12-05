@@ -270,7 +270,7 @@ describe('Design canvas tool provider', () => {
           {
             kind: 'add',
             element: {
-              type: 'image',
+              type: 'foreignObject',
               x: 0,
               y: 0,
               w: 100,
@@ -285,6 +285,34 @@ describe('Design canvas tool provider', () => {
       isError: true,
       output: {
         error: expect.stringContaining('add.element.type')
+      }
+    })
+  })
+
+  it('accepts preset and image element additions with required identifiers', async () => {
+    const provider = buildDesignToolProviders().providers[0]!
+    const tool = provider.tools.find((item) => item.name === 'design_apply_canvas_commands')!
+    const result = await tool.execute(
+      {
+        document_id: 'design_1',
+        page_id: 'page_1',
+        expected_revision: 7,
+        idempotency_key: 'turn-1-command-3',
+        operations: [
+          { kind: 'add', element: { type: 'preset', preset_name: 'rightArrow', x: 10, y: 20, w: 180, h: 90 } },
+          { kind: 'add', element: { type: 'image', image_asset_id: 'asset_hero', x: 200, y: 20, w: 320, h: 180 } }
+        ]
+      },
+      context()
+    )
+    expect(result.isError).toBeUndefined()
+    expect(result.output).toMatchObject({
+      ok: true,
+      designCanvasCommand: {
+        operations: [
+          { kind: 'add', element: expect.objectContaining({ type: 'preset', presetName: 'rightArrow' }) },
+          { kind: 'add', element: expect.objectContaining({ type: 'image', imageAssetId: 'asset_hero' }) }
+        ]
       }
     })
   })

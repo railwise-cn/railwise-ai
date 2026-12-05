@@ -1,0 +1,30 @@
+{
+  "id": "taste-skill",
+  "name": "design-taste-frontend",
+  "description": "Anti-slop frontend skill for landing pages, portfolios, and redesigns with real design systems, audit-first redesigns, and strict pre-flight checks.",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/taste-skill"
+    ],
+    "promptPatterns": [
+      "landing page",
+      "frontend redesign",
+      "anti-slop UI"
+    ],
+    "fileTypes": [
+      ".html",
+      ".tsx",
+      ".css"
+    ]
+  },
+  "allowedTools": [],
+  "assets": [
+    "references/design-engineering-directives.md",
+    "references/proactivity-and-guardrails.md",
+    "references/ai-tells-and-patterns.md",
+    "references/appendices-and-sources.md"
+  ],
+  "priority": 10
+}

@@ -1,17 +1,28 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Dirent } from 'node:fs'
-import { lstat, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import {
+  createDesignDocument,
+  createDesignPage,
   DESIGN_DOCUMENT_LIMITS,
+  generateDesignDocumentId,
   normalizeDesignDocument,
   type DesignAsset,
   type DesignDocumentV1
 } from '../../shared/design-document'
 import type {
   DesignAssetReadResult,
+  DesignDocumentCreatePptxPayload,
+  DesignDocumentCreatePptxResult,
+  DesignDocumentDeletePayload,
+  DesignDocumentDeleteResult,
+  DesignDocumentDuplicatePayload,
+  DesignDocumentDuplicateResult,
   DesignDocumentListResult,
   DesignDocumentLoadResult,
+  DesignDocumentRenamePayload,
+  DesignDocumentRenameResult,
   DesignDocumentSavePayload,
   DesignDocumentSaveResult,
   DesignPptxSourceStatus,
@@ -28,8 +39,9 @@ import {
   UnsafePathError
 } from './canonical-containment'
 import { atomicWriteFile, readRecoveredFile, recoverAtomicFile, runSerialized } from './durable-file'
-import { preflightPptxForDesignImport } from './design-import-service'
-import { validateAndCommitPowerPoint, validateAndCommitPowerPointBytes } from './design-export-service'
+import { createBlankPptxBytes } from './blank-pptx-builder'
+import { validateAndCommitPowerPointBytes } from './design-export-service'
+import { inspectPptxPackage, preserveAndValidatePptxBytes } from './pptx-integrity'
 
 const DESIGN_DIRECTORY = '.workwise/design'
 const DESIGN_INDEX_FILE = 'index.json'
@@ -37,7 +49,8 @@ const MAX_DOCUMENT_BYTES = DESIGN_DOCUMENT_LIMITS.fileBytes
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
 const MAX_SOURCE_PPTX_BYTES = 200 * 1024 * 1024
 const MAX_REVISION_POINTER_BYTES = 4 * 1024
-const MAX_SAVED_DESIGN_DOCUMENTS = 256
+const MAX_SAVED_DESIGN_DOCUMENTS = 2_000
+const MAX_PPTX_REVISION_BACKUPS = 10
 const SAFE_DOCUMENT_ID = /^doc_[A-Za-z0-9_-]{1,120}$/
 const SAFE_ASSET_ID = /^asset_[A-Za-z0-9_-]{1,120}$/
 const SAFE_ASSET_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/
@@ -299,15 +312,7 @@ export async function listDesignDocuments(
     }
     const candidates = entries
       .filter((entry) => entry.name.endsWith('.workwise-design.json'))
-      .slice(0, MAX_SAVED_DESIGN_DOCUMENTS + 1)
-    if (candidates.length > MAX_SAVED_DESIGN_DOCUMENTS) {
-      return {
-        ok: false,
-        documents: [],
-        code: 'read_failed',
-        message: `Design workspace contains more than ${MAX_SAVED_DESIGN_DOCUMENTS} documents.`
-      }
-    }
+      .slice(0, MAX_SAVED_DESIGN_DOCUMENTS)
 
     const documents: DesignDocumentListResult['documents'] = []
     const corruptDocumentIds: string[] = []
@@ -352,7 +357,9 @@ export async function listDesignDocuments(
           name: document.name,
           revision: document.revision,
           pageCount: nativeSummary?.slideCount ?? document.pages.length,
-          updatedAt: Math.max(document.updatedAt, nativeSummary?.updatedAt ?? 0)
+          updatedAt: Math.max(document.updatedAt, nativeSummary?.updatedAt ?? 0),
+          documentKind: document.documentKind === 'pptx' || document.pptx ? 'pptx' : 'free-canvas',
+          ...(document.pptx?.source?.path ? { workspaceRelativePath: document.pptx.source.path } : {})
         })
       } catch {
         corruptDocumentIds.push(documentId)
@@ -706,11 +713,20 @@ export async function storeDesignSourcePptx(input: {
 
 function revisionDirectoryRelativePath(documentId: string): string {
   assertDocumentId(documentId)
+  return `${DESIGN_DIRECTORY}/backups/${documentId}`
+}
+
+function legacyRevisionDirectoryRelativePath(documentId: string): string {
+  assertDocumentId(documentId)
   return `${DESIGN_DIRECTORY}/assets/${documentId}/revisions`
 }
 
 function revisionPointerRelativePath(documentId: string): string {
   return `${revisionDirectoryRelativePath(documentId)}/current-revision.json`
+}
+
+function legacyRevisionPointerRelativePath(documentId: string): string {
+  return `${legacyRevisionDirectoryRelativePath(documentId)}/current-revision.json`
 }
 
 function parseRevisionPointer(value: unknown): PptxRevisionPointerV1 | null {
@@ -786,7 +802,8 @@ async function readCurrentPptxRevision(
     throw new DesignPptxRevisionError('corrupt', 'The PPTX source metadata is incomplete or invalid.')
   }
 
-  const pointerPath = await resolveContainedPath({
+  let activeRevisionDir = revisionDirectoryRelativePath(document.id)
+  let pointerPath = await resolveContainedPath({
     root: workspaceRoot,
     target: revisionPointerRelativePath(document.id),
     mustExist: false,
@@ -805,6 +822,25 @@ async function readCurrentPptxRevision(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
+  if (!pointerInfo && !sourceOnly) {
+    const legacyPointerPath = await resolveContainedPath({
+      root: workspaceRoot,
+      target: legacyRevisionPointerRelativePath(document.id),
+      mustExist: false,
+      expect: 'file',
+      rejectFinalLink: true
+    })
+    try {
+      await recheckContainedParent(workspaceRoot, legacyPointerPath)
+      await recoverAtomicFile(legacyPointerPath)
+      const legacyInfo = await lstat(legacyPointerPath)
+      pointerPath = legacyPointerPath
+      pointerInfo = legacyInfo
+      activeRevisionDir = legacyRevisionDirectoryRelativePath(document.id)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
   if (pointerInfo && !sourceOnly) {
     if (pointerInfo.isSymbolicLink() || !pointerInfo.isFile() || pointerInfo.size > MAX_REVISION_POINTER_BYTES) {
       throw new DesignPptxRevisionError('corrupt', 'The active PPTX revision pointer is not a safe bounded file.')
@@ -821,7 +857,7 @@ async function readCurrentPptxRevision(
     const pointer = parseRevisionPointer(rawPointer)
     if (!pointer) throw new DesignPptxRevisionError('corrupt', 'The active PPTX revision pointer has invalid metadata.')
 
-    const relativeRevisionPath = `${revisionDirectoryRelativePath(document.id)}/${pointer.sha256}.pptx`
+    const relativeRevisionPath = `${activeRevisionDir}/${pointer.sha256}.pptx`
     const revisionPath = await resolveContainedPath({
       root: workspaceRoot,
       target: relativeRevisionPath,
@@ -912,74 +948,85 @@ export async function saveDesignPptxRevision(
       }
 
       const revisionsRelative = revisionDirectoryRelativePath(document.id)
-      const candidateRelative = `${revisionsRelative}/.candidate-${randomUUID()}.pptx`
-      const candidatePath = await resolveContainedPath({
+      let validatedBytes: Buffer
+      let slideCount: number
+      try {
+        // Single-pass OOXML ZIP+XML preservation and semantic validation (avoids redundant preflight parse).
+        const checked = await preserveAndValidatePptxBytes(current.bytes, bytes)
+        validatedBytes = checked.bytes
+        slideCount = checked.inspection.slideParts.length
+      } catch (error) {
+        throw new DesignPptxRevisionError('invalid_pptx', error instanceof Error ? error.message : String(error))
+      }
+
+      const sha256 = createHash('sha256').update(validatedBytes).digest('hex')
+      const revisionRelative = `${revisionsRelative}/${sha256}.pptx`
+      const revisionPath = await resolveContainedPath({
         root: workspaceRoot,
-        target: candidateRelative,
+        target: revisionRelative,
         mustExist: false,
         expect: 'file',
         rejectFinalLink: true
       })
       try {
-        await atomicWriteFile(candidatePath, bytes, {
-          beforeReplace: () => recheckContainedParent(workspaceRoot, candidatePath)
-        })
-        let preflight
-        try {
-          preflight = await preflightPptxForDesignImport(candidatePath)
-          await recheckContainedParent(workspaceRoot, candidatePath)
-          await validateAndCommitPowerPoint(candidatePath, candidatePath, preflight.slideCount, current.bytes)
-        } catch (error) {
-          throw new DesignPptxRevisionError('invalid_pptx', error instanceof Error ? error.message : String(error))
+        const existingInfo = await lstat(revisionPath)
+        if (existingInfo.isSymbolicLink() || !existingInfo.isFile() || existingInfo.size !== validatedBytes.byteLength) {
+          throw new DesignPptxRevisionError('corrupt', 'An existing content-addressed PPTX revision is invalid.')
         }
-
-        const validatedBytes = await readFile(candidatePath)
-        const sha256 = createHash('sha256').update(validatedBytes).digest('hex')
-        const revisionRelative = `${revisionsRelative}/${sha256}.pptx`
-        const revisionPath = await resolveContainedPath({
-          root: workspaceRoot,
-          target: revisionRelative,
-          mustExist: false,
-          expect: 'file',
-          rejectFinalLink: true
+        const existingBytes = await readFile(revisionPath)
+        if (createHash('sha256').update(existingBytes).digest('hex') !== sha256) {
+          throw new DesignPptxRevisionError('corrupt', 'An existing content-addressed PPTX revision failed its integrity check.')
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        await atomicWriteFile(revisionPath, validatedBytes, {
+          beforeReplace: () => recheckContainedParent(workspaceRoot, revisionPath)
         })
+      }
+
+      const pointerPath = await resolveContainedPath({
+        root: workspaceRoot,
+        target: revisionPointerRelativePath(document.id),
+        mustExist: false,
+        expect: 'file',
+        rejectFinalLink: true
+      })
+      const pointer: PptxRevisionPointerV1 = {
+        schema: 'workwise.design.pptx-revision',
+        version: 1,
+        sha256,
+        byteSize: validatedBytes.byteLength,
+        slideCount,
+        updatedAt: Date.now()
+      }
+      await atomicWriteFile(pointerPath, `${JSON.stringify(pointer, null, 2)}\n`, {
+        beforeReplace: () => recheckContainedParent(workspaceRoot, pointerPath)
+      })
+      // Rolling retention: keep at most MAX_PPTX_REVISION_BACKUPS revisions in .workwise/design/backups/<docId>/
+      await pruneOldPptxRevisions(workspaceRoot, document.id, sha256).catch(() => undefined)
+      // If this document is bound to a workspace .pptx file, atomically write back and report any warning.
+      let writeBackWarning: string | undefined
+      const boundRelativePath = document.pptx?.source?.path?.trim()
+      if (boundRelativePath && /\.pptx$/i.test(boundRelativePath)) {
         try {
-          const existingInfo = await lstat(revisionPath)
-          if (existingInfo.isSymbolicLink() || !existingInfo.isFile() || existingInfo.size !== validatedBytes.byteLength) {
-            throw new DesignPptxRevisionError('corrupt', 'An existing content-addressed PPTX revision is invalid.')
-          }
-          const existingBytes = await readFile(revisionPath)
-          if (createHash('sha256').update(existingBytes).digest('hex') !== sha256) {
-            throw new DesignPptxRevisionError('corrupt', 'An existing content-addressed PPTX revision failed its integrity check.')
-          }
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          await atomicWriteFile(revisionPath, validatedBytes, {
-            beforeReplace: () => recheckContainedParent(workspaceRoot, revisionPath)
+          const boundTargetPath = await resolveContainedPath({
+            root: workspaceRoot,
+            target: boundRelativePath,
+            mustExist: false,
+            expect: 'file',
+            rejectFinalLink: true
           })
+          await atomicWriteFile(boundTargetPath, validatedBytes, {
+            beforeReplace: () => recheckContainedParent(workspaceRoot, boundTargetPath)
+          })
+        } catch (writeBackError) {
+          writeBackWarning = `Saved backup revision, but failed to write back to ${boundRelativePath}: ${writeBackError instanceof Error ? writeBackError.message : String(writeBackError)}`
         }
-
-        const pointerPath = await resolveContainedPath({
-          root: workspaceRoot,
-          target: revisionPointerRelativePath(document.id),
-          mustExist: false,
-          expect: 'file',
-          rejectFinalLink: true
-        })
-        const pointer: PptxRevisionPointerV1 = {
-          schema: 'workwise.design.pptx-revision',
-          version: 1,
-          sha256,
-          byteSize: validatedBytes.byteLength,
-          slideCount: preflight.slideCount,
-          updatedAt: Date.now()
-        }
-        await atomicWriteFile(pointerPath, `${JSON.stringify(pointer, null, 2)}\n`, {
-          beforeReplace: () => recheckContainedParent(workspaceRoot, pointerPath)
-        })
-        return { ok: true, revision: { kind: 'edited', sha256, byteSize: validatedBytes.byteLength, slideCount: preflight.slideCount } }
-      } finally {
-        await rm(candidatePath, { force: true }).catch(() => undefined)
+      }
+      return {
+        ok: true,
+        revision: { kind: 'edited', sha256, byteSize: validatedBytes.byteLength, slideCount },
+        ...(writeBackWarning ? { writeBackWarning } : {})
       }
     })
   } catch (error) {
@@ -995,6 +1042,391 @@ export async function saveDesignPptxRevision(
       code: error instanceof UnsafePathError ? 'unsafe_path' : 'write_failed',
       message: error instanceof Error ? error.message : String(error)
     }
+  }
+}
+
+async function pruneOldPptxRevisions(
+  workspaceRoot: string,
+  documentId: string,
+  keepSha256: string
+): Promise<void> {
+  const revisionsDir = await resolveContainedPath({
+    root: workspaceRoot,
+    target: revisionDirectoryRelativePath(documentId),
+    mustExist: false,
+    expect: 'directory',
+    rejectFinalLink: true
+  })
+  let entries: Dirent[]
+  try {
+    entries = await readdir(revisionsDir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  const revisionFiles: Array<{ name: string; fullPath: string; mtimeMs: number }> = []
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.isSymbolicLink()) continue
+    if (!/^[a-f0-9]{64}\.pptx$/.test(entry.name)) continue
+    if (entry.name === `${keepSha256}.pptx`) continue
+    const fullPath = join(revisionsDir, entry.name)
+    try {
+      const info = await stat(fullPath)
+      revisionFiles.push({ name: entry.name, fullPath, mtimeMs: info.mtimeMs })
+    } catch {
+      // ignore raced files
+    }
+  }
+  if (revisionFiles.length <= MAX_PPTX_REVISION_BACKUPS - 1) return
+  revisionFiles.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  const stale = revisionFiles.slice(MAX_PPTX_REVISION_BACKUPS - 1)
+  await Promise.all(stale.map((item) => rm(item.fullPath, { force: true }).catch(() => undefined)))
+}
+
+/**
+ * Find an existing Design PPTX document bound to a workspace-relative .pptx path.
+ * When the workspace file changed externally since the last saved revision,
+ * refreshes the active revision pointer so edits continue seamlessly without cloning.
+ */
+export async function findOrSyncBoundWorkspacePptxDocument(
+  workspaceRootInput: string,
+  workspaceRelativePath: string,
+  diskBytes: Uint8Array
+): Promise<{ document: DesignDocumentV1; activePageId: string } | null> {
+  const normalizedRel = workspaceRelativePath.trim().replaceAll('\\', '/').replace(/^\.\//, '')
+  if (!normalizedRel) return null
+  const workspaceRoot = await canonicalizeContainmentRoot(workspaceRootInput)
+  const list = await listDesignDocuments(workspaceRoot)
+  if (!list.ok) return null
+  const matched = list.documents.find(
+    (doc) => doc.documentKind === 'pptx' && doc.workspaceRelativePath?.replaceAll('\\', '/').replace(/^\.\//, '') === normalizedRel
+  )
+  if (!matched) return null
+  const loaded = await loadDesignDocument(workspaceRoot, matched.id)
+  if (!loaded.ok || !loaded.document || loaded.sourceStatus?.state !== 'available') return null
+
+  const diskBuf = Buffer.from(diskBytes)
+  const diskSha = createHash('sha256').update(diskBuf).digest('hex')
+  const currentRev = await readCurrentPptxRevision(workspaceRoot, loaded.document).catch(() => null)
+  if (!currentRev || currentRev.metadata.sha256 !== diskSha) {
+    // External edit on the bound workspace .pptx: sync active revision to disk bytes
+    const inspection = await inspectPptxPackage(diskBuf).catch(() => null)
+    if (inspection && inspection.report.errors.length === 0) {
+      const revisionsRelative = revisionDirectoryRelativePath(loaded.document.id)
+      const revisionPath = await resolveContainedPath({
+        root: workspaceRoot,
+        target: `${revisionsRelative}/${diskSha}.pptx`,
+        mustExist: false,
+        expect: 'file',
+        rejectFinalLink: true
+      })
+      await atomicWriteFile(revisionPath, diskBuf, {
+        beforeReplace: () => recheckContainedParent(workspaceRoot, revisionPath)
+      })
+      const pointerPath = await resolveContainedPath({
+        root: workspaceRoot,
+        target: revisionPointerRelativePath(loaded.document.id),
+        mustExist: false,
+        expect: 'file',
+        rejectFinalLink: true
+      })
+      const pointer: PptxRevisionPointerV1 = {
+        schema: 'workwise.design.pptx-revision',
+        version: 1,
+        sha256: diskSha,
+        byteSize: diskBuf.byteLength,
+        slideCount: inspection.slideParts.length,
+        updatedAt: Date.now()
+      }
+      await atomicWriteFile(pointerPath, `${JSON.stringify(pointer, null, 2)}\n`, {
+        beforeReplace: () => recheckContainedParent(workspaceRoot, pointerPath)
+      })
+      await pruneOldPptxRevisions(workspaceRoot, loaded.document.id, diskSha).catch(() => undefined)
+    }
+  }
+  return {
+    document: loaded.document,
+    activePageId: loaded.activePageId ?? loaded.document.pages[0]?.id ?? ''
+  }
+}
+
+/**
+ * Create a real native .pptx Design document directly from a blank OOXML template.
+ */
+export async function createNativePptxDesignDocument(
+  payload: DesignDocumentCreatePptxPayload
+): Promise<DesignDocumentCreatePptxResult> {
+  try {
+    const workspaceRoot = await canonicalizeContainmentRoot(payload.workspaceRoot)
+    const name = payload.name.trim() || '新建演示文稿'
+    const format = payload.format === 'ppt43' ? 'ppt43' : 'ppt169'
+    const bytes = await createBlankPptxBytes({ format, title: name })
+    const inspection = await inspectPptxPackage(bytes)
+    if (inspection.report.errors.length > 0) {
+      return { ok: false, message: `Generated PPTX validation failed: ${inspection.report.errors.join(' ')}` }
+    }
+    const base = createDesignDocument({ name, format })
+    const stored = await storeDesignSourcePptx({
+      workspaceRoot,
+      documentId: base.id,
+      bytes
+    })
+    const pageWidth = format === 'ppt43' ? 1024 : 1280
+    const pageHeight = format === 'ppt43' ? 768 : 720
+    const firstPage = {
+      ...createDesignPage({ format, name: 'Slide 1' }),
+      width: pageWidth,
+      height: pageHeight
+    }
+    // Write a real bound .pptx file inside the workspace root so the presentation
+    // exists on disk immediately and receives atomic write-backs on every save.
+    const safeStem = [...name.replace(/\.pptx$/i, '')]
+      .filter((ch) => ch.charCodeAt(0) >= 0x20)
+      .join('')
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .replace(/^\.+|\.+$/g, '')
+      .trim() || 'presentation'
+    let boundRelativePath = `${safeStem}.pptx`
+    let suffix = 1
+    while (suffix <= 200) {
+      const candidatePath = await resolveContainedPath({
+        root: workspaceRoot,
+        target: boundRelativePath,
+        mustExist: false,
+        expect: 'file',
+        rejectFinalLink: true
+      })
+      const existing = await lstat(candidatePath).catch(() => null)
+      if (!existing) {
+        await atomicWriteFile(candidatePath, bytes, {
+          beforeReplace: () => recheckContainedParent(workspaceRoot, candidatePath)
+        })
+        break
+      }
+      suffix += 1
+      boundRelativePath = `${safeStem}-${suffix}.pptx`
+    }
+
+    const document: DesignDocumentV1 = {
+      ...base,
+      schemaVersion: 'v2',
+      documentKind: 'pptx',
+      pages: [firstPage],
+      pptx: {
+        editorBackend: 'pptx-vanilla-viewer',
+        editorVersion: '3.80.0',
+        source: {
+          path: boundRelativePath,
+          sha256: stored.sha256,
+          bytes: stored.byteSize,
+          cachedFilename: stored.filename
+        },
+        importReport: inspection.report
+      }
+    }
+    const saved = await saveDesignDocument({
+      workspaceRoot,
+      document,
+      activePageId: firstPage.id,
+      expectedRevision: null
+    })
+    if (!saved.ok || !saved.document) {
+      return { ok: false, message: saved.message ?? 'Could not save new PPTX document.' }
+    }
+    return {
+      ok: true,
+      document: saved.document,
+      activePageId: firstPage.id
+    }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+export async function renameDesignDocument(
+  payload: DesignDocumentRenamePayload
+): Promise<DesignDocumentRenameResult> {
+  try {
+    const workspaceRoot = await canonicalizeContainmentRoot(payload.workspaceRoot)
+    assertDocumentId(payload.documentId)
+    const nextName = payload.name.trim()
+    if (!nextName || nextName.length > DESIGN_DOCUMENT_LIMITS.nameChars) {
+      return { ok: false, message: 'Document name must be between 1 and 512 characters.' }
+    }
+    const loaded = await loadDesignDocument(workspaceRoot, payload.documentId)
+    if (!loaded.ok || !loaded.document) {
+      return { ok: false, message: loaded.message ?? 'Design document not found.' }
+    }
+    const updated: DesignDocumentV1 = {
+      ...loaded.document,
+      name: nextName,
+      updatedAt: Date.now()
+    }
+    const saved = await saveDesignDocument({
+      workspaceRoot,
+      document: updated,
+      activePageId: loaded.activePageId ?? updated.pages[0].id,
+      expectedRevision: loaded.revision ?? loaded.document.revision
+    })
+    if (!saved.ok || !saved.document) {
+      return { ok: false, message: saved.message ?? 'Failed to rename document.' }
+    }
+    return { ok: true, document: saved.document }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+export async function duplicateDesignDocument(
+  payload: DesignDocumentDuplicatePayload
+): Promise<DesignDocumentDuplicateResult> {
+  try {
+    const workspaceRoot = await canonicalizeContainmentRoot(payload.workspaceRoot)
+    assertDocumentId(payload.documentId)
+    const loaded = await loadDesignDocument(workspaceRoot, payload.documentId)
+    if (!loaded.ok || !loaded.document) {
+      return { ok: false, message: loaded.message ?? 'Design document not found.' }
+    }
+    const original = loaded.document
+    const newId = generateDesignDocumentId()
+    const now = Date.now()
+    const duplicateName = `${original.name} (副本)`.slice(0, DESIGN_DOCUMENT_LIMITS.nameChars)
+
+    // Copy asset directory if present (image assets, immutable PPTX source, etc.)
+    const srcAssetsDir = await resolveContainedPath({
+      root: workspaceRoot,
+      target: `${DESIGN_DIRECTORY}/assets/${original.id}`,
+      mustExist: false,
+      expect: 'directory',
+      rejectFinalLink: true
+    })
+    const dstAssetsDir = await resolveContainedPath({
+      root: workspaceRoot,
+      target: `${DESIGN_DIRECTORY}/assets/${newId}`,
+      mustExist: false,
+      expect: 'directory',
+      rejectFinalLink: true
+    })
+    let pptxOverride = original.pptx
+    if (original.documentKind === 'pptx' || original.pptx) {
+      // For PPTX docs, materialize the latest active bytes as the duplicate's clean source
+      // and detach any workspaceRelativePath binding so edits don't collide with the original.
+      const currentRev = await readCurrentPptxRevision(workspaceRoot, original)
+      const stored = await storeDesignSourcePptx({
+        workspaceRoot,
+        documentId: newId,
+        bytes: currentRev.bytes
+      })
+      pptxOverride = {
+        ...(original.pptx ?? { editorBackend: 'pptx-vanilla-viewer', editorVersion: '3.80.0' }),
+        source: {
+          sha256: stored.sha256,
+          bytes: stored.byteSize,
+          cachedFilename: stored.filename
+        }
+      }
+    } else {
+      try {
+        const assetEntries = await readdir(srcAssetsDir, { withFileTypes: true })
+        if (assetEntries.length > 0) {
+          await mkdir(dstAssetsDir, { recursive: true })
+          for (const entry of assetEntries) {
+            if (!entry.isFile() || entry.isSymbolicLink() || !SAFE_ASSET_FILENAME.test(entry.name)) continue
+            await copyFile(join(srcAssetsDir, entry.name), join(dstAssetsDir, entry.name))
+          }
+        }
+      } catch {
+        // No assets directory to copy
+      }
+    }
+
+    const cloned: DesignDocumentV1 = {
+      ...original,
+      id: newId,
+      name: duplicateName,
+      revision: 0,
+      appliedCommands: [],
+      createdAt: now,
+      updatedAt: now,
+      ...(pptxOverride ? { pptx: pptxOverride } : {})
+    }
+    const activePageId = cloned.pages[0]?.id ?? ''
+    const saved = await saveDesignDocument({
+      workspaceRoot,
+      document: cloned,
+      activePageId,
+      expectedRevision: null
+    })
+    if (!saved.ok || !saved.document) {
+      return { ok: false, message: saved.message ?? 'Failed to duplicate document.' }
+    }
+    return { ok: true, document: saved.document, activePageId }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+export async function deleteDesignDocument(
+  payload: DesignDocumentDeletePayload
+): Promise<DesignDocumentDeleteResult> {
+  try {
+    const workspaceRoot = await canonicalizeContainmentRoot(payload.workspaceRoot)
+    assertDocumentId(payload.documentId)
+    return await runSerialized(`design-workspace:${workspaceRoot}`, async () => {
+      const docPath = await resolveContainedPath({
+        root: workspaceRoot,
+        target: documentRelativePath(payload.documentId),
+        mustExist: false,
+        expect: 'file',
+        rejectFinalLink: true
+      })
+      await rm(docPath, { force: true })
+      const assetsDir = await resolveContainedPath({
+        root: workspaceRoot,
+        target: `${DESIGN_DIRECTORY}/assets/${payload.documentId}`,
+        mustExist: false,
+        expect: 'directory',
+        rejectFinalLink: true
+      })
+      await rm(assetsDir, { recursive: true, force: true }).catch(() => undefined)
+
+      const remaining = await listDesignDocuments(workspaceRoot)
+      const nextActiveDocumentId = remaining.ok
+        ? remaining.documents.find((d) => d.id !== payload.documentId)?.id
+        : undefined
+      const index = await readIndex(workspaceRoot).catch(() => null)
+      if (index) {
+        const nextActivePages = { ...index.activePageByDocument }
+        delete nextActivePages[payload.documentId]
+        const indexPath = await resolveContainedPath({
+          root: workspaceRoot,
+          target: indexRelativePath(),
+          mustExist: false,
+          expect: 'file',
+          rejectFinalLink: true
+        })
+        if (nextActiveDocumentId) {
+          const nextIndex: DesignIndexV1 = {
+            schema: 'workwise.design.index',
+            version: 1,
+            activeDocumentId: index.activeDocumentId === payload.documentId ? nextActiveDocumentId : index.activeDocumentId,
+            activePageByDocument: nextActivePages,
+            updatedAt: Date.now()
+          }
+          await atomicWriteFile(indexPath, `${JSON.stringify(nextIndex, null, 2)}\n`, {
+            beforeReplace: () => recheckContainedParent(workspaceRoot, indexPath)
+          })
+        } else {
+          await rm(indexPath, { force: true }).catch(() => undefined)
+        }
+      }
+      return {
+        ok: true,
+        deletedDocumentId: payload.documentId,
+        ...(nextActiveDocumentId ? { nextActiveDocumentId } : {})
+      }
+    })
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
 }
 

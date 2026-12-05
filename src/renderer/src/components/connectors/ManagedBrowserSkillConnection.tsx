@@ -48,8 +48,8 @@ export function ManagedBrowserSkillConnection({ onChanged }: { onChanged?: () =>
   }
 
   return <section className="mt-4 space-y-4 text-[12px]" aria-label={t('browserSkillConfiguration')}>
-    <p role="status" className="rounded-md border border-ds-border bg-ds-subtle px-3 py-2 leading-5">{t(`browserSkillState_${status?.state ?? 'checking'}`)}</p>
-    <div className="flex flex-wrap gap-2 [&_button]:rounded-md [&_button]:border [&_button]:border-ds-border [&_button]:px-3 [&_button]:py-2 [&_button]:hover:bg-ds-hover [&_button:disabled]:opacity-50">
+    <p role="status" className="rounded-lg border border-ds-border bg-ds-subtle px-3 py-2 leading-5">{t(`browserSkillState_${status?.state ?? 'checking'}`)}</p>
+    <div className="flex flex-wrap gap-2 [&_button]:rounded-lg [&_button]:border [&_button]:border-ds-border [&_button]:px-3 [&_button]:py-1.5 [&_button]:hover:bg-ds-hover [&_button:disabled]:opacity-50">
       <button type="button" disabled={busy} onClick={() => void run(() => window.workwise.installBrowserSkill())}>{t('browserSkillInstall')}</button>
       <button type="button" disabled={busy || !status?.executablePath} onClick={() => void run(() => window.workwise.connectBrowserSkill())}>{t('browserSkillConnect')}</button>
       <button type="button" disabled={busy} onClick={() => void run(() => window.workwise.diagnoseBrowserSkill())}>{t('browserSkillCheck')}</button>
@@ -60,18 +60,18 @@ export function ManagedBrowserSkillConnection({ onChanged }: { onChanged?: () =>
       <button type="button" className="text-accent hover:underline" onClick={() => void window.workwise.openBrowserSkillExtension('chrome')}>{t('browserSkillChromeExtension')}</button>
     </div>
     <label className="block space-y-1"><span>{t('browserSkillBrowser')}</span>
-      <select className="w-full rounded-md border border-ds-border bg-ds-main px-3 py-2" value={browser} disabled={busy} onChange={event => setBrowser(event.target.value)}>
+      <select className="h-9 w-full rounded-lg border border-ds-border bg-ds-main px-3" value={browser} disabled={busy} onChange={event => setBrowser(event.target.value)}>
         <option value="">{t('browserSkillChooseBrowser')}</option>
         {status?.browsers.map(item => <option key={item.id} value={item.id} disabled={!item.connected}>{item.name}{item.label ? ` · ${item.label}` : ''} · {item.extensionVersion}</option>)}
       </select>
     </label>
     <label className="block space-y-1"><span>{t('browserSkillOrigins')}</span>
-      <textarea className="min-h-20 w-full rounded-md border border-ds-border bg-ds-main px-3 py-2" value={origins} disabled={busy} placeholder="https://example.com" onChange={event => setOrigins(event.target.value)} />
+      <textarea className="min-h-20 w-full rounded-lg border border-ds-border bg-ds-main px-3 py-2" value={origins} disabled={busy} placeholder="https://example.com" onChange={event => setOrigins(event.target.value)} />
       <span className="block text-ds-muted">{t('browserSkillOriginsHelp')}</span>
     </label>
     <label className="flex items-start gap-2"><input type="checkbox" checked={interaction} disabled={busy} onChange={event => setInteraction(event.target.checked)} /><span>{t('browserSkillAllowInteraction')}</span></label>
     <label className="flex items-center gap-2"><input type="checkbox" checked={enabled} disabled={busy} onChange={event => setEnabled(event.target.checked)} /><span>{t('browserSkillEnable')}</span></label>
-    <button type="button" disabled={busy || !status} className="rounded-md bg-accent px-3 py-2 text-white disabled:opacity-50" onClick={() => void run(save)}>{t('browserSkillSave')}</button>
+    <button type="button" disabled={busy || !status} className="h-8 rounded-lg bg-accent px-3.5 font-semibold text-white transition hover:brightness-105 disabled:opacity-50" onClick={() => void run(save)}>{t('browserSkillSave')}</button>
     <p className="text-ds-muted">{t('browserSkillResumeHint')}</p>
     {message ? <p role="alert" className="whitespace-pre-wrap break-words text-ds-muted">{message}</p> : null}
     <TechnicalDetails detail={detail} />

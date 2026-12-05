@@ -55,6 +55,7 @@ import {
 } from './live-usage-projection'
 
 const BUSY_WATCHDOG_MS = 180_000
+const MAX_ACTIVE_TURN_TICK_GAP_MS = 30_000
 const MAX_BUSY_RECOVERY_ATTEMPTS = 3
 const MAX_RUNTIME_EVENT_TIMER_AGE_MS = 30 * 60_000
 const CLOCK_SKEW_TOLERANCE_MS = 5_000
@@ -74,6 +75,19 @@ export type PendingClawFeishuMirror = {
 }
 
 const pendingClawFeishuMirrors = new Map<string, PendingClawFeishuMirror>()
+const turnActiveClocks = new Map<string, { lastHeartbeatAt: number; elapsedMs: number }>()
+
+function touchActiveTurnClock(userId: string | null | undefined, now = Date.now()): void {
+  if (!userId) return
+  const existing = turnActiveClocks.get(userId)
+  if (!existing) {
+    turnActiveClocks.set(userId, { lastHeartbeatAt: now, elapsedMs: 0 })
+    return
+  }
+  const delta = Math.max(0, now - existing.lastHeartbeatAt)
+  existing.elapsedMs += Math.min(delta, MAX_ACTIVE_TURN_TICK_GAP_MS)
+  existing.lastHeartbeatAt = now
+}
 
 function projectAttachmentEvidence(
   block: ChatBlock,
@@ -362,6 +376,50 @@ function notifyTerminal(
 }
 
 /**
+ * Subtract human approval / user_input pause intervals from wall-clock turn
+ * duration so leaving a turn parked at "Waiting for approval" for hours never
+ * inflates the reported AI execution time (e.g. "3h11m · 1 step").
+ */
+export function computeHumanPauseMsForTurn(
+  blocks: readonly ChatBlock[],
+  userId: string,
+  endMs: number
+): number {
+  const userIndex = blocks.findIndex((block) => block.kind === 'user' && block.id === userId)
+  if (userIndex < 0) return 0
+  let pausedMs = 0
+  for (let i = userIndex + 1; i < blocks.length; i += 1) {
+    const block = blocks[i]!
+    if (block.kind === 'user') break
+    if (block.kind !== 'approval' && block.kind !== 'user_input') continue
+    const pauseStart = block.createdAt ? Date.parse(block.createdAt) : Number.NaN
+    if (!Number.isFinite(pauseStart)) continue
+    let pauseEnd = endMs
+    const isResolved =
+      (block.kind === 'approval' && block.status !== 'pending') ||
+      (block.kind === 'user_input' && block.status !== 'pending')
+    if (isResolved) {
+      let nextTimestamp = Number.NaN
+      for (let j = i + 1; j < blocks.length; j += 1) {
+        const next = blocks[j]!
+        if (next.kind === 'user') break
+        const candidate = next.createdAt ? Date.parse(next.createdAt) : Number.NaN
+        if (Number.isFinite(candidate) && candidate >= pauseStart) {
+          nextTimestamp = candidate
+          break
+        }
+      }
+      if (Number.isFinite(nextTimestamp)) pauseEnd = nextTimestamp
+      else continue
+    }
+    if (pauseEnd > pauseStart) {
+      pausedMs += pauseEnd - pauseStart
+    }
+  }
+  return pausedMs
+}
+
+/**
  * Compute the patch that finalizes timing for the current in-progress turn.
  * No-op if there is no current turn or its start time was not recorded.
  */
@@ -369,14 +427,29 @@ export function finalizeTurnTiming(state: ChatState): Partial<ChatState> {
   const userId = state.currentTurnUserId
   if (!userId) return {}
   const startedAt = state.turnStartedAtByUserId[userId]
+  const clock = turnActiveClocks.get(userId)
+  turnActiveClocks.delete(userId)
   if (typeof startedAt !== 'number') {
     return { currentTurnUserId: null }
+  }
+  const now = Date.now()
+  const rawElapsed = Math.max(0, now - startedAt)
+  const pausedMs = computeHumanPauseMsForTurn(state.blocks, userId, now)
+  const wallActiveMs = Math.max(0, rawElapsed - pausedMs)
+  let finalizedMs = wallActiveMs
+  if (clock) {
+    const tailDelta = Math.min(Math.max(0, now - clock.lastHeartbeatAt), MAX_ACTIVE_TURN_TICK_GAP_MS)
+    const sleepCappedMs = Math.max(0, clock.elapsedMs + tailDelta - pausedMs)
+    // Use the sleep-capped clock when wall clock jumped far past observed heartbeats (OS sleep).
+    if (wallActiveMs - sleepCappedMs > MAX_ACTIVE_TURN_TICK_GAP_MS) {
+      finalizedMs = sleepCappedMs
+    }
   }
   return {
     currentTurnUserId: null,
     turnDurationByUserId: {
       ...state.turnDurationByUserId,
-      [userId]: Math.max(0, Date.now() - startedAt)
+      [userId]: finalizedMs
     }
   }
 }
@@ -432,7 +505,12 @@ function goalTimelineText(goal: NonNullable<ChatState['activeThreadGoal']> | nul
 }
 
 export function shouldOpenSettingsForError(error: unknown): boolean {
-  return describeRuntimeError(error).settingsAction === 'agents'
+  const action = describeRuntimeError(error).settingsAction
+  return action === 'agents' || action === 'providers'
+}
+
+export function settingsSectionForError(error: unknown): 'agents' | 'providers' {
+  return describeRuntimeError(error).settingsAction ?? 'agents'
 }
 
 export function looksLikeActiveTurnError(error: unknown): boolean {
@@ -497,11 +575,13 @@ function notifyWriteWorkspaceFileRefresh(
 
   void useWriteWorkspaceStore.getState().refreshWorkspace(workspaceRoot)
 
-  if (hasCandidate && candidatePath !== activeFilePath) return
+  // Only sync the open editor buffer on a confirmed file_change tool event for the active file,
+  // and NEVER with force:true — unsaved user edits or active conflict reviews must be preserved.
+  if (!event || !hasCandidate || candidatePath !== activeFilePath) return
   void useWriteWorkspaceStore.getState().syncActiveFileFromDisk(workspaceRoot, {
     path: activeFilePath,
     animate: true,
-    force: true
+    force: false
   })
 }
 
@@ -545,6 +625,22 @@ function upsertRuntimeErrorBlock(blocks: ChatBlock[], block: Extract<ChatBlock, 
   return next
 }
 
+let lastWatchdogHeartbeatAt = 0
+const WATCHDOG_HEARTBEAT_MIN_INTERVAL_MS = 5_000
+
+function touchBusyWatchdog(
+  set: (partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)) => void,
+  get: () => ChatState
+): void {
+  const state = get()
+  if (!state.busy || hasPendingHumanControl(state.blocks)) return
+  const now = Date.now()
+  touchActiveTurnClock(state.currentTurnUserId, now)
+  if (now - lastWatchdogHeartbeatAt < WATCHDOG_HEARTBEAT_MIN_INTERVAL_MS) return
+  lastWatchdogHeartbeatAt = now
+  armBusyWatchdog(set, get)
+}
+
 export function armBusyWatchdog(
   set: (partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)) => void,
   get: () => ChatState
@@ -556,6 +652,7 @@ export function armBusyWatchdog(
     clearBusyWatchdog()
     return
   }
+  lastWatchdogHeartbeatAt = Date.now()
   armBusyWatchdogImpl(set, get, {
     timeoutMs: BUSY_WATCHDOG_MS,
     maxAttempts: MAX_BUSY_RECOVERY_ATTEMPTS,
@@ -686,6 +783,7 @@ export function buildThreadEventSink(
     onSeq: (seq) => {
       if (!isCurrentStream()) return
       resetBusyRecoveryAttempts()
+      touchBusyWatchdog(set, get)
       // Monotonic: heartbeats and replays must never rewind the cursor —
       // a rewound lastSeq becomes the next subscription's since_seq and
       // replays history.
@@ -767,6 +865,8 @@ export function buildThreadEventSink(
         if (!s.busy) {
           base.busy = true
           armBusyWatchdog(set, get)
+        } else {
+          touchBusyWatchdog(set, get)
         }
         let liveReasoning = s.liveReasoning
         let liveAssistant = s.liveAssistant
@@ -825,6 +925,8 @@ export function buildThreadEventSink(
         if (!s.busy) {
           base.busy = true
           armBusyWatchdog(set, get)
+        } else {
+          touchBusyWatchdog(set, get)
         }
         const idx = s.blocks.findIndex((b) => b.kind === 'tool' && b.id === ev.itemId)
         if (idx >= 0) {
@@ -1060,9 +1162,6 @@ export function buildThreadEventSink(
     onUserInputStatus: (ev) => {
       if (!isCurrentStream()) return
       resetBusyRecoveryAttempts()
-      if (ev.status === 'submitted' && get().busy) {
-        armBusyWatchdog(set, get)
-      }
       set((s) => ({
         error: clearRuntimeStreamRecoveringError(s.error),
         blocks: s.blocks.map((b) =>
@@ -1078,6 +1177,10 @@ export function buildThreadEventSink(
             : b
         )
       }))
+      const current = get()
+      if (ev.status === 'submitted' && current.busy && !hasPendingHumanControl(current.blocks)) {
+        armBusyWatchdog(set, get)
+      }
     },
     onRuntimeStatus: (ev) => {
       if (!isCurrentStream()) return
@@ -1087,6 +1190,8 @@ export function buildThreadEventSink(
         if (!s.busy) {
           base.busy = true
           armBusyWatchdog(set, get)
+        } else {
+          touchBusyWatchdog(set, get)
         }
         const flushed = flushLiveBlocks(s)
         const baseBlocks = flushed.blocks ?? s.blocks
@@ -1271,7 +1376,6 @@ export function buildThreadEventSink(
         null,
         completedKey
       )
-      notifyWriteWorkspaceFileRefresh(get)
       syncTurnCompletionPoll(set, get)
       void get().refreshThreads()
       void get().drainQueuedMessages()
@@ -1300,7 +1404,7 @@ export function buildThreadEventSink(
         const wasBusy = s.busy
         const shouldSettleTurn = terminal || !wasBusy || interrupted
         const out = flushLiveBlocks(s, {
-          ...finalizeTurnTiming(s),
+          ...(shouldSettleTurn ? finalizeTurnTiming(s) : {}),
           error: interrupted ? null : message,
           runtimeErrorDetail: interrupted ? null : detail || null
         })

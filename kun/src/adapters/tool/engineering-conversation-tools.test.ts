@@ -47,7 +47,7 @@ describe('Survey continuous conversation capabilities', () => {
   afterEach(() => { repository.close(); survey.close(); engineering.close() })
 
   it('answers from bounded project context without starting a plan or calculation', async () => {
-    expect((await host.listTools(context)).map((tool) => tool.name)).toEqual(['survey_read_context', 'survey_request_plan', 'survey_propose_project_change'])
+    expect((await host.listTools(context)).map((tool) => tool.name)).toEqual(['survey_read_context', 'survey_request_plan', 'survey_propose_project_change', 'survey_coord_transform'])
     expect((await host.execute({ callId: 'read', toolName: 'survey_read_context', arguments: {} }, context)).item).toMatchObject({ output: { context: { projectId } } })
     expect(repository.latestPlan('survey-thread', projectId)).toBeNull()
     expect(turns.startTurn).not.toHaveBeenCalled()

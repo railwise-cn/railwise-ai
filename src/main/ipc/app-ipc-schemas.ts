@@ -75,7 +75,7 @@ import {
   RUNTIME_USER_INPUT_TEMPLATE,
   RUNTIME_USAGE_TEMPLATE,
   RUNTIME_FLOWS_TEMPLATE, RUNTIME_FLOW_TEMPLATE, RUNTIME_FLOW_VALIDATE_TEMPLATE,
-  RUNTIME_TASK_SCHEDULES_TEMPLATE, RUNTIME_TASK_SCHEDULE_TEMPLATE,
+  RUNTIME_TASK_SCHEDULES_TEMPLATE, RUNTIME_TASK_SCHEDULE_TEMPLATE, RUNTIME_TASK_SCHEDULE_RUN_TEMPLATE,
   RUNTIME_FLOW_PUBLISH_TEMPLATE, RUNTIME_FLOW_RUN_TEMPLATE, RUNTIME_FLOW_TEST_NODE_TEMPLATE,
   RUNTIME_FLOW_HISTORY_TEMPLATE, RUNTIME_FLOW_EXPORT_TEMPLATE, RUNTIME_FLOW_RUN_DETAILS_TEMPLATE,
   RUNTIME_FLOW_RUN_CANCEL_TEMPLATE, RUNTIME_FLOW_RUN_RESUME_TEMPLATE, RUNTIME_FLOW_RUN_RETRY_TEMPLATE,
@@ -349,8 +349,9 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_ATTACHMENT_CONTENT_TEMPLATE, ['GET']),
   compileEndpoint(RUNTIME_FLOWS_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(RUNTIME_TASK_SCHEDULES_TEMPLATE, ['GET']),
-  compileEndpoint(RUNTIME_TASK_SCHEDULE_TEMPLATE, ['PATCH']),
-  compileEndpoint(RUNTIME_FLOW_TEMPLATE, ['GET', 'PUT']),
+  compileEndpoint(RUNTIME_TASK_SCHEDULE_TEMPLATE, ['PATCH', 'DELETE'], ['expectedRevision']),
+  compileEndpoint(RUNTIME_TASK_SCHEDULE_RUN_TEMPLATE, ['POST']),
+  compileEndpoint(RUNTIME_FLOW_TEMPLATE, ['GET', 'PUT', 'DELETE']),
   compileEndpoint(RUNTIME_FLOW_VALIDATE_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_FLOW_PUBLISH_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_FLOW_RUN_TEMPLATE, ['POST']),
@@ -364,9 +365,13 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_FLOW_RUN_DECISION_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_ENGINEERING_PROJECTS_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(RUNTIME_ENGINEERING_PROJECT_OVERVIEW_TEMPLATE, ['GET']),
-  compileEndpoint(RUNTIME_ENGINEERING_PROJECT_TEMPLATE, ['GET', 'PATCH']),
+  compileEndpoint(RUNTIME_ENGINEERING_PROJECT_TEMPLATE, ['GET', 'PATCH', 'DELETE']),
   compileEndpoint(RUNTIME_ENGINEERING_DATASETS_IMPORT_TEMPLATE, ['POST']),
+  compileEndpoint('/v1/engineering/datasets/merge', ['POST']),
+  compileEndpoint('/v1/engineering/datasets/{id}/series', ['GET']),
   compileEndpoint(RUNTIME_ENGINEERING_DATASET_VALIDATE_TEMPLATE, ['POST']),
+  compileEndpoint('/v1/engineering/datasets/{id}/remap', ['POST']),
+  compileEndpoint('/v1/engineering/projects/{id}/hsr-special-analysis', ['POST']),
   compileEndpoint(RUNTIME_ENGINEERING_FINDING_ACCEPT_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_ENGINEERING_ANALYSES_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_ENGINEERING_CHARTS_TEMPLATE, ['POST']),
@@ -433,6 +438,12 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_WORKSPACE_REFERENCE_SEARCH_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_THREAD_STEER_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_THREAD_INTERRUPT_TEMPLATE, ['POST']),
+  compileEndpoint('/v1/threads/{id}/session-approvals', ['GET', 'POST']),
+  compileEndpoint('/v1/connectors/dingtalk/configure', ['POST']),
+  compileEndpoint('/v1/connectors/dingtalk/oauth/start', ['POST']),
+  compileEndpoint('/v1/connectors/dingtalk/oauth/complete', ['POST']),
+  compileEndpoint('/v1/connectors/dingtalk/workflow/authorize', ['POST']),
+  compileEndpoint('/v1/connectors/dingtalk/refresh', ['POST']),
   compileEndpoint(RUNTIME_APPROVAL_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_USER_INPUT_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_SESSION_RESUME_TEMPLATE, ['POST']),
@@ -1374,7 +1385,8 @@ export const workspaceFileWritePayloadSchema = z
   .object({
     path: trimmedString(MAX_PATH_LENGTH),
     workspaceRoot: optionalTrimmedString(MAX_PATH_LENGTH),
-    content: z.string().max(MAX_BODY_BYTES)
+    content: z.string().max(MAX_BODY_BYTES),
+    expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).optional()
   })
   .strict()
 
@@ -1524,7 +1536,8 @@ export const writeExportPayloadSchema = z
   .strict()
 
 export const writeMermaidPreviewPayloadSchema = z.object({
-  source: z.string().min(1).max(WRITE_MERMAID_MAX_LENGTH)
+  source: z.string().min(1).max(WRITE_MERMAID_MAX_LENGTH),
+  theme: z.enum(['light', 'dark']).optional()
 }).strict()
 
 export const writeRichClipboardPayloadSchema = z
@@ -1561,10 +1574,69 @@ export const designPptxBytesExportPayloadSchema = z
     documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/),
     name: z.string().max(256).optional(),
     expectedSlideCount: z.number().int().min(1).max(500),
+    outputPath: trimmedString(MAX_PATH_LENGTH).optional(),
     bytes: z.instanceof(Uint8Array).refine(
       (bytes) => bytes.byteLength > 0 && bytes.byteLength <= 200 * 1024 * 1024,
       'PPTX bytes must be between 1 byte and 200 MiB.'
     )
+  })
+  .strict()
+
+export const designDocumentCreatePptxPayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    name: z.string().trim().min(1).max(256),
+    format: z.enum(['ppt169', 'ppt43'])
+  })
+  .strict()
+
+export const designDocumentRenamePayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/),
+    name: z.string().trim().min(1).max(256)
+  })
+  .strict()
+
+export const designDocumentDuplicatePayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/)
+  })
+  .strict()
+
+export const designDocumentDeletePayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/)
+  })
+  .strict()
+
+export const designExportPathPickPayloadSchema = z
+  .object({
+    name: z.string().max(256).optional(),
+    format: z.enum(['pptx', 'pdf'])
+  })
+  .strict()
+
+export const designPdfBytesExportPayloadSchema = z
+  .object({
+    name: z.string().max(256).optional(),
+    outputPath: trimmedString(MAX_PATH_LENGTH).optional(),
+    bytes: z.instanceof(Uint8Array).refine(
+      (bytes) => bytes.byteLength > 0 && bytes.byteLength <= 200 * 1024 * 1024,
+      'PDF bytes must be between 1 byte and 200 MiB.'
+    )
+  })
+  .strict()
+
+export const designImageGeneratePayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/).optional(),
+    prompt: z.string().trim().min(1).max(8_000),
+    size: z.string().max(32).optional(),
+    model: z.string().max(128).optional()
   })
   .strict()
 
@@ -2110,4 +2182,19 @@ export const workspacePreviewPayloadSchema = z.object({
   parsingMode: z.enum(['auto', 'fast', 'accurate']).optional(),
   retryReasons: z.array(z.enum(DOCUMENT_QUALITY_REASONS_V1)).max(32).optional(),
   idempotencyKey: trimmedString(MAX_ID_LENGTH)
+}).strict()
+
+export const providerConnectionTestPayloadSchema = z.object({
+  baseUrl: z.string().max(MAX_URL_LENGTH),
+  apiKey: z.string().max(MAX_BODY_BYTES).optional(),
+  model: z.string().trim().max(128).optional(),
+  apiFormat: z.enum([
+    'chat_completions',
+    'responses',
+    'messages',
+    'auto',
+    'openai-images',
+    'minimax-image'
+  ]).optional(),
+  timeoutMs: z.number().int().min(500).max(30_000).optional()
 }).strict()

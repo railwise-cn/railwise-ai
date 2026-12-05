@@ -32,20 +32,29 @@ export function applySimilarity2d(x: number, y: number, parameters: Similarity2d
   }
 }
 
-/** Linearised position-vector Helmert model with rotations in radians. */
+/** Linearised position-vector Helmert model with centroid shifting to prevent large-coordinate ill-conditioning. */
 export function fitHelmert7(controls: Helmert7Control[]): FittedTransform<Helmert7Parameters> | null {
+  if (controls.length === 0) return null
+  const cx = controls.reduce((sum, c) => sum + c.sourceX, 0) / controls.length
+  const cy = controls.reduce((sum, c) => sum + c.sourceY, 0) / controls.length
+  const cz = controls.reduce((sum, c) => sum + c.sourceZ, 0) / controls.length
   const rows: WeightedEquation[] = []
   for (const control of controls) {
     const weight = 1 / (control.sigma * control.sigma)
-    const { sourceX: x, sourceY: y, sourceZ: z } = control
-    rows.push({ coefficients: [1, 0, 0, x, 0, z, -y], misclosure: control.targetX - x, weight })
-    rows.push({ coefficients: [0, 1, 0, y, -z, 0, x], misclosure: control.targetY - y, weight })
-    rows.push({ coefficients: [0, 0, 1, z, y, -x, 0], misclosure: control.targetZ - z, weight })
+    const dx = control.sourceX - cx
+    const dy = control.sourceY - cy
+    const dz = control.sourceZ - cz
+    rows.push({ coefficients: [1, 0, 0, dx, 0, dz, -dy], misclosure: control.targetX - control.sourceX, weight })
+    rows.push({ coefficients: [0, 1, 0, dy, -dz, 0, dx], misclosure: control.targetY - control.sourceY, weight })
+    rows.push({ coefficients: [0, 0, 1, dz, dy, -dx, 0], misclosure: control.targetZ - control.sourceZ, weight })
   }
   const adjustment = weightedLeastSquares(rows)
   if (!adjustment) return null
-  const [tx, ty, tz, scaleDelta, rx, ry, rz] = adjustment.corrections
-  return { parameters: { tx: tx!, ty: ty!, tz: tz!, scale: 1 + scaleDelta!, rx: rx!, ry: ry!, rz: rz! }, adjustment }
+  const [txLocal, tyLocal, tzLocal, scaleDelta, rx, ry, rz] = adjustment.corrections
+  const tx = txLocal! - scaleDelta! * cx + rz! * cy - ry! * cz
+  const ty = tyLocal! - rz! * cx - scaleDelta! * cy + rx! * cz
+  const tz = tzLocal! + ry! * cx - rx! * cy - scaleDelta! * cz
+  return { parameters: { tx, ty, tz, scale: 1 + scaleDelta!, rx: rx!, ry: ry!, rz: rz! }, adjustment }
 }
 
 export function applyHelmert7(x: number, y: number, z: number, parameters: Helmert7Parameters): { x: number; y: number; z: number } {

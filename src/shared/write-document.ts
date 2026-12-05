@@ -8,6 +8,7 @@ export type DocumentSnapshot = {
   path: string
   content: string
   revision: DocumentRevision
+  encoding?: 'utf-8' | 'utf-8-bom' | 'utf-16le' | 'utf-16be' | 'gb18030'
 }
 
 export type DocumentConflict = {

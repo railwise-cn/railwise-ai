@@ -72,6 +72,7 @@ export type DatasetImportStatusV1 = z.infer<typeof DatasetImportStatusV1>
 export const FieldMappingV1 = z.object({
   project: z.string().optional(), period: z.string().optional(), monitoringItem: z.string().optional(),
   point: z.string().optional(), timestamp: z.string().optional(), value: z.string().optional(),
+  periodDelta: z.string().optional(), initialValue: z.string().optional(),
   unit: z.string().optional(), cumulative: z.string().optional(), rate: z.string().optional(),
   warningThreshold: z.string().optional(), alarmThreshold: z.string().optional(), controlThreshold: z.string().optional(),
   valid: z.string().optional(), note: z.string().optional()
@@ -92,7 +93,9 @@ export type MonitoringDatasetV1 = z.infer<typeof MonitoringDatasetV1>
 export const MonitoringObservationV1 = z.object({
   schemaVersion: z.literal(ENGINEERING_SCHEMA_VERSION), id: z.string().min(1), projectId: z.string().min(1),
   datasetId: z.string().min(1), monitoringItem: z.string().min(1), point: z.string().min(1),
-  timestamp: z.string().min(1), value: z.number().finite(), unit: z.string().optional(), cumulative: z.number().finite().optional(),
+  timestamp: z.string().min(1), value: z.number().finite(), unit: z.string().optional(),
+  periodDelta: z.number().finite().optional(), initialValue: z.number().finite().optional(),
+  cumulative: z.number().finite().optional(),
   rate: z.number().finite().optional(), sourceRow: z.number().int().positive(), sourceFields: z.record(z.string(), z.unknown()).default({})
 }).strict()
 export type MonitoringObservationV1 = z.infer<typeof MonitoringObservationV1>
@@ -217,6 +220,18 @@ export const EngineeringProjectUpdateRequest = RevisionMutationV1.extend({
 }).strict()
 export const EngineeringProjectDeleteRequest = RevisionMutationV1
 export const DatasetImportRequest = RevisionMutationV1.extend({ projectId: z.string().min(1), attachmentId: z.string().optional(), name: z.string().min(1).optional(), dataBase64: z.string().min(1).optional(), fieldMapping: FieldMappingV1.optional() }).strict().refine((v) => Boolean(v.attachmentId || (v.name && v.dataBase64)), { message: 'attachmentId or name/dataBase64 is required' })
+export const DatasetMergeRequest = RevisionMutationV1.extend({
+  projectId: z.string().min(1),
+  name: z.string().min(1).max(200).optional(),
+  datasetIds: z.array(z.string().min(1)).max(50).optional(),
+  files: z.array(z.object({
+    name: z.string().min(1),
+    dataBase64: z.string().min(1),
+    fieldMapping: FieldMappingV1.optional()
+  }).strict()).max(50).optional()
+}).strict().refine((v) => ((v.datasetIds?.length ?? 0) + (v.files?.length ?? 0)) >= 2, {
+  message: 'at least two datasets or epoch files are required to merge'
+})
 export const DatasetRemapRequest = RevisionMutationV1.extend({
   datasetId: z.string().min(1),
   fieldMapping: FieldMappingV1,
@@ -225,7 +240,15 @@ export const DatasetRemapRequest = RevisionMutationV1.extend({
 export const DatasetValidateRequest = RevisionMutationV1.extend({ datasetId: z.string().min(1) }).strict()
 export const AcceptQualityFindingRequest = RevisionMutationV1.extend({ datasetId: z.string().min(1), findingId: z.string().min(1) }).strict()
 export const AnalysisRequest = RevisionMutationV1.extend({ projectId: z.string().min(1), datasetId: z.string().min(1) }).strict()
-export const ChartRequest = RevisionMutationV1.extend({ analysisId: z.string().min(1), chartType: z.string().default('trend') }).strict()
+export const ChartRequest = RevisionMutationV1.extend({
+  analysisId: z.string().min(1),
+  chartType: z.string().default('trend'),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().min(1).max(24).optional(),
+  selectedPoints: z.array(z.string().min(1)).max(24).optional(),
+  metric: z.enum(['raw', 'single', 'cumulative', 'rate']).optional(),
+  theme: z.enum(['light', 'dark']).optional()
+}).strict()
 const DeliveryInputs = {
   projectId: z.string().min(1),
   // With no monitoring dataset, expectedRevision refers to the project.

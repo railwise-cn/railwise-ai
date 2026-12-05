@@ -49,8 +49,12 @@ export const RUNTIME_FLOW_RUN_RETRY_TEMPLATE = '/v1/flow-runs/{id}/retry'
 export const RUNTIME_FLOW_RUN_DECISION_TEMPLATE = '/v1/flow-runs/decision'
 export const RUNTIME_TASK_SCHEDULES_TEMPLATE = '/v1/task-schedules'
 export const RUNTIME_TASK_SCHEDULE_TEMPLATE = '/v1/task-schedules/{id}'
+export const RUNTIME_TASK_SCHEDULE_RUN_TEMPLATE = '/v1/task-schedules/{id}/run'
 export function runtimeTaskSchedulePath(id: string): string {
   return `${RUNTIME_TASK_SCHEDULES_TEMPLATE}/${encodeURIComponent(id)}`
+}
+export function runtimeTaskScheduleRunPath(id: string): string {
+  return `${RUNTIME_TASK_SCHEDULES_TEMPLATE}/${encodeURIComponent(id)}/run`
 }
 
 // Engineering delivery endpoints. Keep these in the shared endpoint table so

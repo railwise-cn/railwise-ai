@@ -52,6 +52,8 @@ export type DesignDocumentSummaryV1 = {
   revision: number
   pageCount: number
   updatedAt: number
+  documentKind?: 'free-canvas' | 'pptx'
+  workspaceRelativePath?: string
 }
 
 export type DesignDocumentListPayload = {
@@ -120,6 +122,8 @@ export type DesignPptxImportResult = {
   canceled?: boolean
   document?: DesignDocumentV1
   activePageId?: string
+  /** Disk revision when reusing an already-persisted bound workspace document; null for fresh imports. */
+  persistedRevision?: number | null
   warnings?: DesignFidelityWarning[]
   /** Also returned on quality-check failure; no partial document is committed. */
   importReport?: DesignImportReportV1
@@ -162,6 +166,7 @@ export type DesignPptxRevisionSaveResult = {
   revision?: DesignPptxRevisionMetadata
   code?: 'stale_request' | 'invalid_document' | 'invalid_pptx' | 'unsafe_path' | 'write_failed'
   currentSha256?: string
+  writeBackWarning?: string
   message?: string
 }
 
@@ -171,12 +176,106 @@ export type DesignPptxBytesExportPayload = {
   name?: string
   expectedSlideCount: number
   bytes: Uint8Array
+  /** Optional pre-selected output path from `pickDesignExportPath`. */
+  outputPath?: string
 }
 
 export type DesignPptxBytesExportResult = {
   ok: boolean
   canceled?: boolean
   path?: string
+  message?: string
+}
+
+export type DesignDocumentCreatePptxPayload = {
+  workspaceRoot: string
+  name: string
+  format: 'ppt169' | 'ppt43'
+}
+
+export type DesignDocumentCreatePptxResult = {
+  ok: boolean
+  document?: DesignDocumentV1
+  activePageId?: string
+  message?: string
+}
+
+export type DesignDocumentRenamePayload = {
+  workspaceRoot: string
+  documentId: string
+  name: string
+}
+
+export type DesignDocumentRenameResult = {
+  ok: boolean
+  document?: DesignDocumentV1
+  message?: string
+}
+
+export type DesignDocumentDuplicatePayload = {
+  workspaceRoot: string
+  documentId: string
+}
+
+export type DesignDocumentDuplicateResult = {
+  ok: boolean
+  document?: DesignDocumentV1
+  activePageId?: string
+  message?: string
+}
+
+export type DesignDocumentDeletePayload = {
+  workspaceRoot: string
+  documentId: string
+}
+
+export type DesignDocumentDeleteResult = {
+  ok: boolean
+  deletedDocumentId?: string
+  nextActiveDocumentId?: string
+  message?: string
+}
+
+export type DesignExportPathPickPayload = {
+  name?: string
+  format: 'pptx' | 'pdf'
+}
+
+export type DesignExportPathPickResult = {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  message?: string
+}
+
+export type DesignPdfBytesExportPayload = {
+  name?: string
+  bytes: Uint8Array
+  outputPath?: string
+}
+
+export type DesignPdfBytesExportResult = {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  message?: string
+}
+
+export type DesignImageGeneratePayload = {
+  workspaceRoot: string
+  documentId?: string
+  prompt: string
+  size?: string
+  model?: string
+}
+
+export type DesignImageGenerateResult = {
+  ok: boolean
+  asset?: DesignAsset
+  dataUrl?: string
+  mimeType?: string
+  width?: number
+  height?: number
   message?: string
 }
 

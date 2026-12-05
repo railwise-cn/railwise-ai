@@ -4,6 +4,7 @@ import type { WriteKnowledgeSearchResult } from '@shared/workwise-api'
 export const WRITE_QUOTE_ORIGINAL_START = '[引用原文]'
 export const WRITE_QUOTE_ORIGINAL_END = '[/引用原文]'
 export const WRITE_CONTEXT_HEADING = '[写作上下文]'
+export const WRITE_KNOWLEDGE_HEADING = '[RailWise 知识库检索结果]'
 export const WRITE_QUOTE_HEADING = '[引用片段]'
 export const WRITE_USER_REQUEST_HEADING = '[用户请求]'
 
@@ -256,6 +257,19 @@ export function parseWritePromptForDisplay(text: string): WritePromptDisplay | n
     const contextSection = splitFirstSection(rest)
     context = parseContextBlock(contextSection.head)
     rest = contextSection.rest
+  }
+
+  // Skip an optional RailWise knowledge-base retrieval section placed between
+  // [写作上下文] and [引用片段] / [用户请求] so quote cards parse cleanly.
+  if (rest.startsWith(WRITE_KNOWLEDGE_HEADING)) {
+    const nextQuoteIdx = rest.indexOf(WRITE_QUOTE_HEADING)
+    const nextRequestIdx = rest.indexOf(WRITE_USER_REQUEST_HEADING)
+    const candidates = [nextQuoteIdx, nextRequestIdx].filter((idx) => idx >= 0)
+    if (candidates.length > 0) {
+      rest = rest.slice(Math.min(...candidates)).trimStart()
+    } else {
+      rest = ''
+    }
   }
 
   while (rest.startsWith(WRITE_QUOTE_HEADING)) {

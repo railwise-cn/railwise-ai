@@ -225,6 +225,8 @@ export type DesignElement = {
   textAlign?: 'left' | 'center' | 'right'
   /** 字间距（像素），对应 SVG letter-spacing */
   letterSpacing?: number
+  /** 行高倍数（默认 1.35） */
+  lineHeight?: number
 
   // type=image 特有
   /** 图片资源 id（指向 document.assets），不是直接路径 */
@@ -894,6 +896,10 @@ export function normalizeDesignElement(input: Partial<DesignElement> | null | un
     ...(typeof input.fontFamily === 'string' ? { fontFamily: input.fontFamily } : {}),
     ...(typeof input.fontWeight === 'string' ? { fontWeight: input.fontWeight } : {}),
     ...(input.textAlign !== undefined ? { textAlign: input.textAlign } : {}),
+    ...(typeof input.letterSpacing === 'number' && Number.isFinite(input.letterSpacing) ? { letterSpacing: input.letterSpacing } : {}),
+    ...(typeof input.lineHeight === 'number' && Number.isFinite(input.lineHeight) && input.lineHeight > 0.5 && input.lineHeight <= 4
+      ? { lineHeight: input.lineHeight }
+      : {}),
     ...(typeof input.imageAssetId === 'string' ? { imageAssetId: input.imageAssetId } : {}),
     ...(typeof input.presetName === 'string' ? { presetName: input.presetName } : {}),
     ...(typeof input.pathData === 'string' ? { pathData: input.pathData } : {}),

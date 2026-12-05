@@ -6,7 +6,7 @@ import type { WorkspaceSearchResponse } from '@shared/write-document'
 
 type Props = {
   workspaceRoot: string
-  onOpenFile: (path: string) => void
+  onOpenFile: (path: string, line?: number) => void
 }
 
 export function WriteDocumentSearchPanel({ workspaceRoot, onOpenFile }: Props): ReactElement {
@@ -111,15 +111,15 @@ export function WriteDocumentSearchPanel({ workspaceRoot, onOpenFile }: Props): 
       <button
         ref={triggerRef}
         type="button"
-        className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ds-muted transition hover:bg-ds-hover/70 hover:text-ds-ink"
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
         title={t('writeSearchDocuments', { defaultValue: '搜索文档' })}
         aria-label={t('writeSearchDocuments', { defaultValue: '搜索文档' })}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((current) => !current)}
       >
-        <Search className="h-3.5 w-3.5" strokeWidth={1.9} />
-        <span>{t('writeSearchDocuments', { defaultValue: '搜索文档' })}</span>
+        <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+        <span className="write-toolbar-label-wide">{t('writeSearchDocuments', { defaultValue: '搜索文档' })}</span>
       </button>
       {open ? createPortal(
         <div
@@ -159,7 +159,7 @@ export function WriteDocumentSearchPanel({ workspaceRoot, onOpenFile }: Props): 
                     type="button"
                     className="block w-full rounded-xl px-3 py-2 text-left transition hover:bg-ds-hover"
                     onClick={() => {
-                      onOpenFile(result.path)
+                      onOpenFile(result.path, result.line)
                       setOpen(false)
                     }}
                   >

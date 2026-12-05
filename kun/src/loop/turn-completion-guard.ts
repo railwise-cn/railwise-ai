@@ -9,7 +9,7 @@ const DELIVERABLE_EXTENSIONS = new Set([
 ])
 
 const DELIVERY_ACTION_PATTERN =
-  /(?:形成|生成|创建|制作|做(?:出|个|一份|一个|份)?|弄(?:个|一份|一个)?|编写|撰写|整理|设计|汇总|导出|保存|交付|转换).{0,40}(?:文档|文件|报告|方案|表格|台账|手册|简历|演示|幻灯片|PPTX?|PDF|Word|DOCX?|Excel|XLSX?|CSV|Markdown)|(?:文档|文件|报告|方案|表格|台账|手册|演示|幻灯片|PPTX?|PDF|Word|DOCX?|Excel|XLSX?|CSV|Markdown).{0,40}(?:形成|生成|创建|制作|编写|撰写|导出|保存|交付|转换)|(?:create|make|write|draft|generate|build|produce|export|save|deliver|convert).{0,60}(?:document|report|spreadsheet|presentation|slide\s*deck|markdown|pdf|docx|xlsx|pptx|csv)/i
+  /(?:形成|生成|创建|制作|做(?:出|个|一份|一个|份)?|弄(?:个|一份|一个)?|编写|编制|撰写|起草|拟定|出具|整理|设计|汇总|导出|保存|交付|转换).{0,40}(?:文档|文件|报告|方案|表格|台账|手册|简历|演示|幻灯片|PPTX?|PDF|Word|DOCX?|Excel|XLSX?|CSV|Markdown)|(?:文档|文件|报告|方案|表格|台账|手册|演示|幻灯片|PPTX?|PDF|Word|DOCX?|Excel|XLSX?|CSV|Markdown).{0,40}(?:形成|生成|创建|制作|编写|编制|撰写|起草|拟定|出具|导出|保存|交付|转换)|(?:create|make|write|draft|generate|build|produce|export|save|deliver|convert).{0,60}(?:document|report|spreadsheet|presentation|slide\s*deck|markdown|pdf|docx|xlsx|pptx|csv)/i
 
 const VIDEO_DELIVERY_PATTERN =
   /(?:制作|生成|渲染|剪辑|导出|交付|做(?:出)?)[^，,。！？；;\n]{0,36}?(?:视频|短片|成片|宣传片)(?![\s的]*(?:脚本|文案|策划|大纲|教程|方案|分镜|镜头表))|\b(?:create|make|produce|generate|render|export|deliver)\b[^,.;!?\n]{0,60}?\b(?:video|film|mp4|m4v|mov)\b(?![\s-]+(?:script|outline|tutorial|storyboard|plan|guide))/i
@@ -24,13 +24,13 @@ const CODE_ONLY_PATTERN = /(?:只|仅).{0,8}(?:要|给|提供|输出|展示).{0,
 const WRITE_USER_REQUEST_HEADING = '[用户请求]'
 
 const EXPLICIT_FILE_ACTION_PATTERN =
-  /(?:形成|生成|创建|制作|编写|撰写|导出|保存|输出|交付|转换|create|write|draft|generate|export|save|deliver|convert).{0,80}(?:^|[\s"'`/\\])[^\s"'`/\\]+\.(?:md|markdown|txt|docx?|odt|rtf|pdf|xlsx?|csv|pptx?|html?|mp4|m4v|mov)(?:$|[\s"'`,，。；;:：)）])|(?:^|[\s"'`/\\])[^\s"'`/\\]+\.(?:md|markdown|txt|docx?|odt|rtf|pdf|xlsx?|csv|pptx?|html?|mp4|m4v|mov)(?:$|[\s"'`,，。；;:：)）]).{0,80}(?:形成|生成|创建|制作|编写|撰写|导出|保存|输出|交付|转换|create|write|draft|generate|export|save|deliver|convert)/i
+  /(?:形成|生成|创建|制作|编写|编制|撰写|起草|拟定|出具|导出|保存|输出|交付|转换|create|write|draft|generate|export|save|deliver|convert).{0,80}(?:^|[\s"'`/\\])[^\s"'`/\\]+\.(?:md|markdown|txt|docx?|odt|rtf|pdf|xlsx?|csv|pptx?|html?|mp4|m4v|mov)(?:$|[\s"'`,，。；;:：)）])|(?:^|[\s"'`/\\])[^\s"'`/\\]+\.(?:md|markdown|txt|docx?|odt|rtf|pdf|xlsx?|csv|pptx?|html?|mp4|m4v|mov)(?:$|[\s"'`,，。；;:：)）]).{0,80}(?:形成|生成|创建|制作|编写|编制|撰写|起草|拟定|出具|导出|保存|输出|交付|转换|create|write|draft|generate|export|save|deliver|convert)/i
 
 const NEGATED_FILE_DELIVERY_PATTERN =
-  /(?:不要|无需|不用|请勿|禁止|不需要|不必)[^，,；;。！？\n]{0,12}(?:形成|生成|创建|制作|编写|撰写|导出|保存|输出|交付|转换)[^，,；;。！？\n]{0,48}(?:文档|文件|报告|方案|表格|演示|幻灯片|PPT|PDF|Word|Excel|Markdown|CSV|DOCX?|XLSX?|PPTX?)|(?:do\s+not|don't|without|no\s+need\s+to)[^,;.!?\n]{0,12}(?:create|write|draft|generate|export|save|deliver|convert)[^,;.!?\n]{0,48}(?:document|file|report|spreadsheet|presentation|markdown|pdf|docx|xlsx|pptx|csv)/gi
+  /(?:不要|无需|不用|请勿|禁止|不需要|不必)[^，,；;。！？\n]{0,12}(?:形成|生成|创建|制作|编写|编制|撰写|起草|拟定|出具|导出|保存|输出|交付|转换)[^，,；;。！？\n]{0,48}(?:文档|文件|报告|方案|表格|演示|幻灯片|PPT|PDF|Word|Excel|Markdown|CSV|DOCX?|XLSX?|PPTX?)|(?:do\s+not|don't|without|no\s+need\s+to)[^,;.!?\n]{0,12}(?:create|write|draft|generate|export|save|deliver|convert)[^,;.!?\n]{0,48}(?:document|file|report|spreadsheet|presentation|markdown|pdf|docx|xlsx|pptx|csv)/gi
 
 const PROGRESS_ONLY_PATTERN =
-  /(?:我(?:先|会|将|来|再|现在|马上|继续|帮你)|让我|接下来|现在开始|继续)(?:.{0,80})(?:抓取|收集|查找|查询|查一下|检索|搜索|搜一下|查看|整理|梳理|汇报|撰写|生成|创建|处理|检查|执行|继续|补充|验证)|(?:i(?:'ll| will)|let me|next[, ]|i am going to|continuing to)(?:.{0,120})(?:fetch|collect|search|look up|review|write|draft|generate|create|process|check|continue|verify)/is
+  /(?:我(?:先|会|将|来|再|现在|马上|继续|帮你)|让我|接下来|现在(?:开始|(?!已|完成))|随即|下面(?:开始|就)?|继续)(?:.{0,80})(?:抓取|收集|查找|查询|查一下|检索|搜索|搜一下|查看|整理|梳理|汇报|撰写|编写|编制|起草|拟定|出具|写入|落盘|保存|生成|创建|处理|检查|执行|继续|补充|验证)|(?:i(?:'ll| will)|let me|next[, ]|i am going to|continuing to|now (?:writing|drafting|generating|creating|saving))(?:.{0,120})(?:fetch|collect|search|look up|review|write|draft|generate|create|save|process|check|continue|verify)/is
 
 const DELIVERED_RESULT_PATTERN =
   /(?:文档|文件|报告|方案|表格|PPT|PDF|Word|Excel|Markdown|视频|短片|成片).{0,24}(?:已完成|已生成|已创建|已保存|已写入|已导出)|(?:已完成|已生成|已创建|已保存|已写入|已导出).{0,24}(?:文档|文件|报告|方案|表格|PPT|PDF|Word|Excel|Markdown|视频|短片|成片)|(?:document|file|report|spreadsheet|presentation|video|film).{0,40}(?:completed|created|generated|saved|written|exported)/i

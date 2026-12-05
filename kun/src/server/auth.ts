@@ -1,3 +1,5 @@
+import { timingSafeEqual } from 'node:crypto'
+
 export function bearerToken(headers: Headers): string | null {
   const header = headers.get('authorization')
   if (!header) return null
@@ -5,7 +7,16 @@ export function bearerToken(headers: Headers): string | null {
   return match?.[1] ?? null
 }
 
+function constantTimeTokenMatch(actual: string, expected: string): boolean {
+  const actualBuf = Buffer.from(actual, 'utf8')
+  const expectedBuf = Buffer.from(expected, 'utf8')
+  if (actualBuf.length !== expectedBuf.length) return false
+  return timingSafeEqual(actualBuf, expectedBuf)
+}
+
 export function isAuthorized(headers: Headers, expectedToken: string, insecure = false): boolean {
   if (insecure) return true
-  return expectedToken.length > 0 && bearerToken(headers) === expectedToken
+  if (expectedToken.length === 0) return false
+  const token = bearerToken(headers)
+  return token !== null && constantTimeTokenMatch(token, expectedToken)
 }

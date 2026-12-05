@@ -7,6 +7,7 @@ import {
   Settings
 } from 'lucide-react'
 import type { ClawImChannelV1 } from '@shared/app-settings'
+import type { ImChannelHealthV1 } from '@shared/im-communication'
 import {
   SidebarIconButton,
   SidebarSectionHeader,
@@ -37,6 +38,7 @@ export function ClawSidebarContent({
   t
 }: ClawSidebarContentProps): ReactElement {
   const [expiredWeixinAccountIds, setExpiredWeixinAccountIds] = useState<Set<string>>(new Set())
+  const [imHealthByChannelId, setImHealthByChannelId] = useState<Record<string, ImChannelHealthV1>>({})
   const sortedChannels = useMemo(
     () => [...channels].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
     [channels]
@@ -45,22 +47,42 @@ export function ClawSidebarContent({
   useEffect(() => {
     let disposed = false
     const load = async (): Promise<void> => {
-      if (typeof window.workwise?.getWeixinBridgeStatus !== 'function') return
-      try {
-        const statuses = await window.workwise.getWeixinBridgeStatus()
-        if (!disposed) {
-          setExpiredWeixinAccountIds(new Set(
-            statuses.filter((status) => status.status === 'expired').map((status) => status.accountId)
-          ))
+      if (typeof window.workwise?.getWeixinBridgeStatus === 'function') {
+        try {
+          const statuses = await window.workwise.getWeixinBridgeStatus()
+          if (!disposed) {
+            setExpiredWeixinAccountIds(new Set(
+              statuses.filter((status) => status.status === 'expired').map((status) => status.accountId)
+            ))
+          }
+        } catch {
+          /* Keep the neutral state when status diagnostics are unavailable. */
         }
-      } catch {
-        /* Keep the neutral state when status diagnostics are unavailable. */
+      }
+      if (typeof window.workwise?.getImHealth === 'function') {
+        try {
+          const items = await window.workwise.getImHealth()
+          if (!disposed) {
+            const next: Record<string, ImChannelHealthV1> = {}
+            for (const item of items) next[item.channelId] = item
+            setImHealthByChannelId(next)
+          }
+        } catch {
+          /* Keep neutral state when health diagnostics are unavailable. */
+        }
       }
     }
     void load()
+    const unsubscribe = typeof window.workwise?.onImHealthChanged === 'function'
+      ? window.workwise.onImHealthChanged((health) => {
+          if (disposed) return
+          setImHealthByChannelId((prev) => ({ ...prev, [health.channelId]: health }))
+        })
+      : undefined
     const timer = window.setInterval(() => void load(), 5_000)
     return () => {
       disposed = true
+      unsubscribe?.()
       window.clearInterval(timer)
     }
   }, [])
@@ -121,11 +143,25 @@ export function ClawSidebarContent({
               const weixinAccountId = channel.platformCredential?.kind === 'weixin'
                 ? channel.platformCredential.accountId
                 : ''
+              const health = imHealthByChannelId[channel.id]
               const connectionExpired = Boolean(weixinAccountId && expiredWeixinAccountIds.has(weixinAccountId))
+                || health?.status === 'expired'
+              const needsReconnect = !disabled && !connectionExpired && (
+                health?.status === 'error'
+                || health?.status === 'retrying'
+                || health?.status === 'stale'
+                || health?.reasonCode === 'credential_unavailable'
+                || health?.reasonCode === 'credential_missing'
+              )
               const providerLabel = clawProviderDisplayLabel(channel.provider)
               const secondaryLabel = latestConversation?.senderName.trim()
                 || latestConversation?.chatId.trim()
                 || `${providerLabel} · ${channel.model}`
+              const statusSummary = connectionExpired
+                ? t('connectPhoneWeixinExpired')
+                : needsReconnect
+                  ? (health?.message || t('connectPhoneReconnect'))
+                  : secondaryLabel
 
               return (
                 <div key={channel.id} className="mb-1">
@@ -137,7 +173,9 @@ export function ClawSidebarContent({
                       ? t('clawImDisabledSidebar')
                       : connectionExpired
                         ? t('connectPhoneWeixinExpired')
-                        : channel.label}
+                        : needsReconnect
+                          ? (health?.message || t('connectPhoneReconnect'))
+                          : channel.label}
                     disabled={!runtimeReady || disabled || connectionExpired}
                     onClick={() => onSelectChannel(channel.id)}
                     trailing={
@@ -147,30 +185,49 @@ export function ClawSidebarContent({
                           ? 'bg-ds-faint'
                           : connectionExpired
                             ? 'bg-rose-500'
-                          : running || channel.threadId.trim()
+                          : needsReconnect
+                            ? 'bg-amber-500'
+                          : health?.status === 'connected' || running || channel.threadId.trim()
                             ? 'bg-emerald-400'
                             : 'bg-amber-400'
                       }`}
                       />
                     }
                     actions={
-                      <SidebarIconButton
-                        onClick={() => onResetChannel(channel.id)}
-                        disabled={!runtimeReady || disabled || connectionExpired}
-                        title={t('clawClearSession')}
-                        ariaLabel={t('clawClearSession')}
-                        stopPropagation
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.9} />
-                      </SidebarIconButton>
+                      needsReconnect ? (
+                        <SidebarIconButton
+                          onClick={() => {
+                            if (typeof window.workwise?.reconnectIm === 'function') {
+                              void window.workwise.reconnectIm(channel.id)
+                            } else {
+                              onOpenSettings()
+                            }
+                          }}
+                          title={t('connectPhoneReconnect')}
+                          ariaLabel={t('connectPhoneReconnect')}
+                          stopPropagation
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 text-amber-500" strokeWidth={1.9} />
+                        </SidebarIconButton>
+                      ) : (
+                        <SidebarIconButton
+                          onClick={() => onResetChannel(channel.id)}
+                          disabled={!runtimeReady || disabled || connectionExpired}
+                          title={t('clawClearSession')}
+                          ariaLabel={t('clawClearSession')}
+                          stopPropagation
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.9} />
+                        </SidebarIconButton>
+                      )
                     }
                   >
                     <MessageSquare className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.8} />
                     <ClawProviderPill provider={channel.provider} active={active} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{channel.label}</span>
-                      <span className="mt-0.5 block truncate text-[11.5px] text-ds-faint">
-                        {connectionExpired ? t('connectPhoneWeixinExpired') : secondaryLabel}
+                      <span className={`mt-0.5 block truncate text-[11.5px] ${needsReconnect ? 'text-amber-600 dark:text-amber-300' : 'text-ds-faint'}`}>
+                        {statusSummary}
                       </span>
                     </span>
                   </SidebarTreeRow>

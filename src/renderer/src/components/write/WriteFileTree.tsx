@@ -123,9 +123,12 @@ export function WriteFileTree({
           <SidebarTreeRow
             active={selected}
             onClick={() => (isDirectory ? onToggleDir(entry.path) : onSelectFile(entry.path))}
-            className="min-h-[34px]"
+            className="min-h-[32px]"
+            buttonClassName="items-center gap-2 py-1.5 pr-2.5"
             buttonStyle={{ paddingLeft: 10 + depth * 14 }}
             title={relativeDisplayPath(rootDirectory, entry.path)}
+            actionsVisibility="hidden"
+            actionsLayout="overlay"
             actions={
               <>
                 {isDirectory ? (

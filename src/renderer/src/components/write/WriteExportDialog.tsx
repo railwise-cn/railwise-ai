@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { ChevronDown, Download, FileText, Loader2, Save, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -60,9 +60,13 @@ export function WriteExportDialog({
   const [saving, setSaving] = useState(false)
   const [operationError, setOperationError] = useState('')
 
-  // 对话框打开时重置状态
+  const prevOpenRef = useRef(false)
+
+  // 仅在对话框从关闭变为打开时重置状态，避免「设为默认模板」更新 defaultTemplateId 时冲掉正在编辑的 styleOverride
   useEffect(() => {
-    if (open) {
+    const wasOpen = prevOpenRef.current
+    prevOpenRef.current = open
+    if (open && !wasOpen) {
       setSelectedTemplateId(defaultTemplateId)
       setStyleOverride({})
       setShowAdvanced(false)
@@ -84,6 +88,15 @@ export function WriteExportDialog({
     const override = styleOverride[activeElement]
     return override ? { ...base, ...override } : base
   }, [selectedTemplate, activeElement, styleOverride])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !exporting) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, exporting, onClose])
 
   if (!open || !selectedTemplate) return null
 
@@ -175,7 +188,12 @@ export function WriteExportDialog({
   const hasOverride = Object.keys(styleOverride).length > 0
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/38 px-4 py-6 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/38 px-4 py-6 backdrop-blur-sm"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !exporting) onClose()
+      }}
+    >
       <div className="flex max-h-[88vh] w-full max-w-4xl min-w-0 flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_28px_80px_rgba(15,23,42,0.28)]">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-4">

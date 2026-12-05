@@ -88,6 +88,7 @@ import {
   rememberPendingClawFeishuMirror,
   runtimeErrorDetail,
   runtimeStreamRecoveringMessage,
+  settingsSectionForError,
   shouldOpenSettingsForError,
   syncTurnCompletionPoll,
   watchTurnCompletionNotification
@@ -157,7 +158,7 @@ export function createNavigationActions(
           error: msg,
           runtimeErrorDetail: detail,
           ...(needsSettings
-            ? { route: 'settings' as const, settingsSection: 'agents' as const }
+            ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
             : {})
         })
       } else if (prev === 'ready') {
@@ -168,7 +169,7 @@ export function createNavigationActions(
           error: msg,
           runtimeErrorDetail: detail,
           ...(needsSettings
-            ? { route: 'settings' as const, settingsSection: 'agents' as const }
+            ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
             : {})
         })
       }
@@ -293,13 +294,13 @@ export function createNavigationActions(
       writeThreadBelongsToWorkspace(activeThread, targetWorkspace, registry) &&
       writeThreadMatchesFileContext(activeThread.id, targetWorkspace, filePath, registry)
     ) {
-      set({ route: 'write', error: null })
+      set({ error: null })
       return activeThread.id
     }
 
     const existing = activeWriteThreadForWorkspace(targetWorkspace, state.threads, registry, filePath)
     if (existing) {
-      set({ route: 'write' })
+      if (get().route !== 'write') return existing.id
       await get().selectThread(existing.id)
       return existing.id
     }
@@ -326,18 +327,19 @@ export function createNavigationActions(
       })
       saveWriteThreadRegistry(markWriteThread(targetWorkspace, thread.id, readWriteThreadRegistry(), filePath))
       set((s) => ({
-        route: 'write',
         threads: s.threads.some((item) => item.id === thread.id) ? s.threads : [thread, ...s.threads],
         error: null
       }))
       await get().refreshThreads()
-      await get().selectThread(thread.id)
+      if (get().route === 'write') {
+        await get().selectThread(thread.id)
+      }
       return thread.id
     } catch (e) {
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return null
@@ -440,7 +442,7 @@ export function createNavigationActions(
           initialSetupOpen: false,
           initialSetupMode: 'required',
           ...(shouldOpenSettingsForError(e)
-            ? { route: 'settings' as const, settingsSection: 'agents' as const }
+            ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
             : {})
         })
       }
@@ -622,7 +624,7 @@ export function createNavigationActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       await get().refreshThreads()
@@ -761,7 +763,7 @@ export function createNavigationActions(
         runtimeConnection: 'offline',
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }

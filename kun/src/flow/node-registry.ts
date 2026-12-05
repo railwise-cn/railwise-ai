@@ -11,8 +11,8 @@ const CATALOGUE: Array<Omit<FlowNodeRegistryEntryV1, 'available' | 'disabledReas
   { type: 'manual_trigger', category: 'trigger', label: 'Manual', inputs: [], outputs: jsonOut, requiredCapabilities: [] },
   { type: 'schedule_trigger', category: 'trigger', label: 'Schedule', inputs: [], outputs: jsonOut, requiredCapabilities: ['schedule'] },
   { type: 'webhook_trigger', category: 'trigger', label: 'Webhook', inputs: [], outputs: jsonOut, requiredCapabilities: ['webhook'] },
-  { type: 'feishu_trigger', category: 'integration', label: 'Feishu', inputs: [], outputs: [port('message', 'Message', 'agent_message')], requiredCapabilities: ['feishu'] },
-  { type: 'wechat_trigger', category: 'integration', label: 'WeChat', inputs: [], outputs: [port('message', 'Message', 'agent_message')], requiredCapabilities: ['wechat'] },
+  { type: 'feishu_trigger', category: 'trigger', label: 'Feishu', inputs: [], outputs: [port('message', 'Message', 'agent_message')], requiredCapabilities: ['feishu'] },
+  { type: 'wechat_trigger', category: 'trigger', label: 'WeChat', inputs: [], outputs: [port('message', 'Message', 'agent_message')], requiredCapabilities: ['wechat'] },
   { type: 'agent', category: 'intelligence', label: 'Agent', inputs: jsonIn, outputs: [port('message', 'Message', 'agent_message')], requiredCapabilities: ['model'] },
   { type: 'subagent', category: 'intelligence', label: 'Subagent', inputs: jsonIn, outputs: [port('message', 'Message', 'agent_message')], requiredCapabilities: ['subagents'] },
   { type: 'knowledge_retrieval', category: 'intelligence', label: 'Knowledge retrieval', inputs: [port('query', 'Query', 'string', true), port('document', 'Document', 'document')], outputs: jsonOut, requiredCapabilities: ['attachments'] },
@@ -21,7 +21,7 @@ const CATALOGUE: Array<Omit<FlowNodeRegistryEntryV1, 'available' | 'disabledReas
   { type: 'http', category: 'tool', label: 'HTTP', inputs: jsonIn, outputs: jsonOut, requiredCapabilities: ['network'] },
   { type: 'restricted_code', category: 'tool', label: 'Restricted code', inputs: jsonIn, outputs: jsonOut, requiredCapabilities: ['restricted_code'] },
   { type: 'condition', category: 'control', label: 'Condition', inputs: jsonIn, outputs: [port('true', 'True', 'json'), port('false', 'False', 'json')], requiredCapabilities: [] },
-  { type: 'switch', category: 'control', label: 'Switch', inputs: jsonIn, outputs: jsonOut, requiredCapabilities: [] },
+  { type: 'switch', category: 'control', label: 'Switch', inputs: jsonIn, outputs: [port('output', 'Output', 'json'), port('case_1', 'Case 1', 'json'), port('case_2', 'Case 2', 'json'), port('default', 'Default', 'json')], requiredCapabilities: [] },
   { type: 'merge', category: 'control', label: 'Merge', inputs: [{ ...port('inputs', 'Inputs', 'json'), multiple: true }], outputs: jsonOut, requiredCapabilities: [] },
   { type: 'loop', category: 'control', label: 'Loop', inputs: jsonIn, outputs: [port('body', 'Body', 'json'), port('done', 'Done', 'json')], requiredCapabilities: [] },
   { type: 'parallel', category: 'control', label: 'Parallel', inputs: jsonIn, outputs: [{ ...port('branches', 'Branches', 'json'), multiple: true }], requiredCapabilities: [] },
@@ -60,17 +60,33 @@ export const FLOW_PORT_CONVERSIONS_V1 = Object.freeze<Record<string, { from: Flo
   'agent-message-to-string': { from: 'agent_message', to: 'string' }
 })
 
-export function buildFlowNodeRegistry(capabilities: CapabilityState = {}): FlowNodeRegistryEntryV1[] {
+export function buildFlowNodeRegistry(
+  capabilities: CapabilityState = {},
+  registeredAdapterTypes?: ReadonlySet<string>
+): FlowNodeRegistryEntryV1[] {
   return CATALOGUE.map((entry) => {
     const blocked = unavailableFlowNode(entry.type)
     if (blocked) return {...entry,available:false,disabledReason:blocked.reason,configurationRoute:blocked.configurationRoute}
     const missing = entry.requiredCapabilities.find((id) => capabilities[id]?.available === false)
     const capability = missing ? capabilities[missing] : undefined
+    if (missing) {
+      return {
+        ...entry,
+        available: false,
+        disabledReason: capability?.reason ?? `Missing capability: ${missing}`,
+        ...(capability?.configurationRoute ? { configurationRoute: capability.configurationRoute } : {})
+      }
+    }
+    if (registeredAdapterTypes && !registeredAdapterTypes.has(entry.type)) {
+      return {
+        ...entry,
+        available: false,
+        disabledReason: '此节点尚未接入运行时适配器，当前不可执行。'
+      }
+    }
     return {
       ...entry,
-      available: !missing,
-      ...(missing ? { disabledReason: capability?.reason ?? `Missing capability: ${missing}` } : {}),
-      ...(capability?.configurationRoute ? { configurationRoute: capability.configurationRoute } : {})
+      available: true
     }
   })
 }

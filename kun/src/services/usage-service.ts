@@ -101,6 +101,10 @@ type DailyUsageAccumulator = DailyUsageBucket & {
 
 type ThreadUsageAccumulator = ThreadUsageBucket & {
   hasCacheTelemetry: boolean
+  lastPromptTokens: number
+  lastPromptAt: string
+  hasKnownCost: boolean
+  hasUnknownTokenCost: boolean
 }
 
 type ModelUsageAccumulator = ModelUsageBucket & {
@@ -297,7 +301,7 @@ function addUsageCounters(
   const miss = typeof usage.cacheMissTokens === 'number' ? usage.cacheMissTokens : 0
   target.input_tokens += usage.promptTokens
   target.output_tokens += usage.completionTokens
-  target.reasoning_tokens += 0
+  target.reasoning_tokens += usage.reasoningTokens ?? 0
   target.cached_tokens += cached
   target.cache_miss_tokens += miss
   target.total_tokens += usage.totalTokens
@@ -350,7 +354,11 @@ function emptyThreadBucket(threadId: string): ThreadUsageAccumulator {
     token_economy_savings_cny: 0,
     turns: 0,
     cache_hit_rate: null,
-    hasCacheTelemetry: false
+    hasCacheTelemetry: false,
+    lastPromptTokens: 0,
+    lastPromptAt: '',
+    hasKnownCost: false,
+    hasUnknownTokenCost: false
   }
 }
 
@@ -404,7 +412,9 @@ function finalizeThreadBucket(bucket: ThreadUsageAccumulator): ThreadUsageBucket
     token_economy_savings_usd: finalized.token_economy_savings_usd,
     token_economy_savings_cny: finalized.token_economy_savings_cny,
     turns: finalized.turns,
-    cache_hit_rate: finalized.cache_hit_rate
+    cache_hit_rate: finalized.cache_hit_rate,
+    last_prompt_tokens: bucket.lastPromptTokens,
+    cost_known: bucket.hasKnownCost && !bucket.hasUnknownTokenCost
   }
 }
 
@@ -437,6 +447,16 @@ export function buildThreadUsageResponse(records: readonly ThreadUsageRecord[]):
     const bucket = buckets.get(record.threadId) ?? emptyThreadBucket(record.threadId)
     const added = addUsageCounters(bucket, record.usage)
     bucket.hasCacheTelemetry = bucket.hasCacheTelemetry || added.hasCacheTelemetry
+    if (record.usage.promptTokens > 0 && (!bucket.lastPromptAt || record.completedAt >= bucket.lastPromptAt)) {
+      bucket.lastPromptTokens = record.usage.promptTokens
+      bucket.lastPromptAt = record.completedAt
+    }
+    const recordHasCost = record.usage.costUsd !== undefined || record.usage.costCny !== undefined
+    if (recordHasCost) {
+      bucket.hasKnownCost = true
+    } else if (record.usage.promptTokens > 0 || record.usage.completionTokens > 0 || record.usage.totalTokens > 0) {
+      bucket.hasUnknownTokenCost = true
+    }
     buckets.set(record.threadId, bucket)
   }
   const finalized = [...buckets.values()]

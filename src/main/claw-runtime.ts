@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { URL } from 'node:url'
@@ -87,7 +87,32 @@ import {
 
 const MAX_IM_FILE_UPLOAD_BYTES = 50 * 1024 * 1024
 const CLAW_IM_APPROVAL_POLICY = 'auto'
-const CLAW_IM_SANDBOX_MODE = 'danger-full-access'
+const CLAW_IM_SANDBOX_MODE = 'workspace-write'
+
+function resolveImSandboxMode(settings: AppSettingsV1): 'read-only' | 'workspace-write' {
+  return settings.agents.kun.sandboxMode === 'read-only' ? 'read-only' : CLAW_IM_SANDBOX_MODE
+}
+
+function isLoopbackHostHeader(hostHeader: string | string[] | undefined): boolean {
+  const raw = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader
+  if (!raw || !raw.trim()) return true
+  const normalized = raw.trim().toLowerCase()
+  return (
+    normalized === '127.0.0.1' ||
+    normalized.startsWith('127.0.0.1:') ||
+    normalized === 'localhost' ||
+    normalized.startsWith('localhost:') ||
+    normalized === '[::1]' ||
+    normalized.startsWith('[::1]:')
+  )
+}
+
+function secretsEqual(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, 'utf8')
+  const b = Buffer.from(expected, 'utf8')
+  if (a.length !== b.length) return false
+  return timingSafeEqual(a, b)
+}
 const LEGACY_IM_RESPONSE_TIMEOUT_MS = 120_000
 const LONG_IM_RESPONSE_TIMEOUT_MS = 600_000
 const IM_DELIVERY_RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 300_000] as const
@@ -507,6 +532,7 @@ export function imWelcomeText(settings: AppSettingsV1, channel?: ClawImChannelV1
 
 export class ClawRuntime {
   private readonly deps: ClawRuntimeDeps
+  private readonly sessionWebhookSecret = randomBytes(32).toString('hex')
   private server: Server | null = null
   private serverOwned = false
   private serverRequestHandler: ((req: IncomingMessage, res: ServerResponse) => void) | null = null
@@ -542,9 +568,10 @@ export class ClawRuntime {
   private async resumeWeixinLedgerRecord(record: ImLedgerMessageV1): Promise<ImLedgerMessageV1 | undefined> {
     const settings = await this.deps.store.load()
     const headers: Record<string, string> = {}
-    if (settings.claw.im.secret) {
-      headers.authorization = `Bearer ${settings.claw.im.secret}`
-      headers['x-workwise-secret'] = settings.claw.im.secret
+    const effectiveSecret = settings.claw.im.secret.trim() || this.sessionWebhookSecret
+    if (effectiveSecret) {
+      headers.authorization = `Bearer ${effectiveSecret}`
+      headers['x-workwise-secret'] = effectiveSecret
     }
     const request = {
       method: 'POST',
@@ -1125,7 +1152,7 @@ export class ClawRuntime {
       const body: Record<string, unknown> = { workspace, model, mode: options.mode }
       if (options.source === 'im') {
         body.approvalPolicy = CLAW_IM_APPROVAL_POLICY
-        body.sandboxMode = CLAW_IM_SANDBOX_MODE
+        body.sandboxMode = resolveImSandboxMode(settings)
       }
       const create = await this.deps.runtimeRequest(settings, '/v1/threads', {
         method: 'POST',
@@ -1160,7 +1187,7 @@ export class ClawRuntime {
     if (options.source === 'im') {
       turnBody.disableUserInput = true
       turnBody.approvalPolicy = CLAW_IM_APPROVAL_POLICY
-      turnBody.sandboxMode = CLAW_IM_SANDBOX_MODE
+      turnBody.sandboxMode = resolveImSandboxMode(settings)
     }
     let turn = await this.startRuntimeTurn(settings, thread.id, turnBody)
     if (!turn.ok && existingThreadId && isMissingThreadResult(turn)) {
@@ -2994,11 +3021,20 @@ export class ClawRuntime {
         writeJson(res, 503, { ok: false, message: 'Claw IM webhook is disabled.' })
         return
       }
-      if (im.secret) {
-        const auth = req.headers.authorization ?? ''
+      if (!isLoopbackHostHeader(req.headers.host)) {
+        writeJson(res, 403, { ok: false, message: 'Forbidden host.' })
+        return
+      }
+      const requiredSecret = im.secret.trim() || (
+        (this.deps.requireSecretWhenEmpty ?? !process.env.VITEST)
+          ? this.sessionWebhookSecret
+          : ''
+      )
+      if (requiredSecret) {
+        const auth = typeof req.headers.authorization === 'string' ? req.headers.authorization : ''
         const rawHeaderSecret = req.headers['x-workwise-secret'] ?? readLegacyWebhookSecret(req.headers)
-        const headerSecret = Array.isArray(rawHeaderSecret) ? rawHeaderSecret[0] : rawHeaderSecret
-        if (auth !== `Bearer ${im.secret}` && headerSecret !== im.secret) {
+        const headerSecret = Array.isArray(rawHeaderSecret) ? (rawHeaderSecret[0] ?? '') : (rawHeaderSecret ?? '')
+        if (!secretsEqual(auth, `Bearer ${requiredSecret}`) && !secretsEqual(headerSecret, requiredSecret)) {
           writeJson(res, 401, { ok: false, message: 'Unauthorized.' })
           return
         }

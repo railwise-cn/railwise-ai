@@ -1,7 +1,7 @@
 /** All dimensions are layout CSS pixels, after the application's UI zoom. */
 export const WORKBENCH_NAV_DRAWER_BELOW = 1024
 export const WORKBENCH_INSPECTOR_DRAWER_BELOW = 1280
-export const WORKBENCH_MAIN_MIN = 480
+export const WORKBENCH_MAIN_MIN = 560
 export const WORKBENCH_NAV_MIN = 224
 export const WORKBENCH_NAV_MAX = 360
 export const WORKBENCH_INSPECTOR_MIN = 320

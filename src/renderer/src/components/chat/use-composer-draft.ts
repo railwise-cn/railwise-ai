@@ -45,20 +45,47 @@ export function useComposerDraft({
 } {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const composingRef = useRef(false)
+  const previousInputRef = useRef(input)
   const [focused, setFocused] = useState(false)
 
-  const resizeTextarea = useCallback(() => {
+  const resizeTextarea = useCallback((resetScrollToTop = false) => {
     const el = textareaRef.current
     if (!el) return
 
+    const previousScrollTop = el.scrollTop
     el.style.height = '0px'
     const layout = resolveComposerTextareaLayout(el.scrollHeight, minHeight, maxHeight)
     el.style.height = `${layout.height}px`
     el.style.overflowY = layout.overflowY
+    if (resetScrollToTop || layout.overflowY === 'hidden') {
+      el.scrollTop = 0
+    } else {
+      el.scrollTop = previousScrollTop
+    }
   }, [maxHeight, minHeight])
 
   useLayoutEffect(() => {
-    resizeTextarea()
+    const el = textareaRef.current
+    const prev = previousInputRef.current
+    previousInputRef.current = input
+    // When a multi-line or evidence prompt is injected programmatically (e.g.
+    // "Send to Survey AI") while the textarea is unfocused or replacing empty
+    // text, keep the top of the draft visible so the first line is never clipped.
+    const isProgrammaticLongDraft =
+      Boolean(el) &&
+      typeof document !== 'undefined' &&
+      document.activeElement !== el &&
+      input.length > 0 &&
+      (prev.trim().length === 0 || (input !== prev && input.includes('\n')))
+    resizeTextarea(isProgrammaticLongDraft)
+    if (isProgrammaticLongDraft && el) {
+      try {
+        el.setSelectionRange(0, 0)
+      } catch {
+        // Ignore selection errors on disabled/detached inputs.
+      }
+      el.scrollTop = 0
+    }
   }, [canCompose, input, resizeTextarea])
 
   useEffect(() => {
@@ -72,7 +99,7 @@ export function useComposerDraft({
       if (Math.abs(nextWidth - previousWidth) < 0.5) return
       previousWidth = nextWidth
       window.cancelAnimationFrame(frame)
-      frame = window.requestAnimationFrame(resizeTextarea)
+      frame = window.requestAnimationFrame(() => resizeTextarea(false))
     })
 
     observer.observe(el)

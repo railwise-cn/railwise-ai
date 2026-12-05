@@ -164,25 +164,39 @@ function stripKnownEndpointPath(baseUrl: string): string {
   return baseUrl
 }
 
-function buildDetectionPrompt(now: Date): string {
+function formatLocalIsoWithOffset(date: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  const offsetMinutes = -date.getTimezoneOffset()
+  const sign = offsetMinutes >= 0 ? '+' : '-'
+  const absOffset = Math.abs(offsetMinutes)
+  const offsetHours = pad(Math.floor(absOffset / 60))
+  const offsetMins = pad(absOffset % 60)
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${sign}${offsetHours}:${offsetMins}`
+}
+
+export function buildDetectionPrompt(now: Date): string {
+  const localIso = formatLocalIsoWithOffset(now)
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'local'
   return [
     'You are a structured extractor for one-shot reminder requests.',
-    `Current local datetime: ${now.toISOString()}.`,
+    `Current local datetime: ${localIso} (timezone: ${timezone}).`,
     'Return JSON only. No markdown. No prose.',
     'Decide whether the user is explicitly asking to create a one-time scheduled reminder or delayed task.',
     'If yes, return: {"shouldCreateTask":true,"scheduleAt":"ISO8601 with explicit timezone offset","reminderBody":"short reminder content","taskName":"short task name"}',
     'If no, return: {"shouldCreateTask":false}',
     'Rules:',
     '- Only return true when the user explicitly wants a future one-shot reminder/task.',
-    '- `scheduleAt` must be a future absolute timestamp with timezone offset.',
+    '- `scheduleAt` must be a future absolute timestamp with explicit local timezone offset.',
     '- `reminderBody` should be concise and describe what should happen at that time.',
     '- If the time is ambiguous, missing, or recurring, return false.'
   ].join('\n\n')
 }
 
-function detectionModel(model: string): string {
+export function detectionModel(model: string, runtimeModel?: string): string {
   const trimmed = model.trim()
-  return trimmed && trimmed !== DEFAULT_SCHEDULE_MODEL ? trimmed : 'deepseek-flash'
+  if (trimmed && trimmed !== DEFAULT_SCHEDULE_MODEL) return trimmed
+  const fallback = runtimeModel?.trim() ?? ''
+  return fallback && fallback !== DEFAULT_SCHEDULE_MODEL ? fallback : 'deepseek-flash'
 }
 
 function buildDetectionRequest(input: {
@@ -293,7 +307,7 @@ export async function detectClawScheduledTaskRequest(
     baseUrl: runtime.baseUrl,
     apiKey,
     endpointFormat: runtime.endpointFormat,
-    model: detectionModel(normalizeScheduleModelForProvider(modelHint, runtime.providerId)),
+    model: detectionModel(normalizeScheduleModelForProvider(modelHint, runtime.providerId), runtime.model),
     systemPrompt: buildDetectionPrompt(now),
     sourceText
   })

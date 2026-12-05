@@ -7,7 +7,7 @@ import { useWorkbenchLayout } from './workbench-layout'
 
 let host: HTMLDivElement, root: Root, width: number, notifyResize: () => void
 function Harness(props: {
-  route?: 'chat' | 'plugins' | 'engineering'
+  route?: 'chat' | 'plugins' | 'engineering' | 'write'
   threadId?: string
   latestAutoOpenFileDeliverable?: { key: string; target: { path: string; workspaceRoot?: string } } | null
   defaultFilePreviewTarget?: { path: string; workspaceRoot?: string } | null
@@ -32,10 +32,13 @@ function Harness(props: {
     createElement('output', null, JSON.stringify({ left: layout.leftSidebarWidth, right: layout.rightSidebarWidth,
       collapsed: layout.leftSidebarCollapsed, overlay: layout.activeOverlay, rightVisible: layout.rightPanelVisible,
       rightPanelMode: layout.rightPanelMode, filePath: layout.filePreviewTarget?.path ?? null,
-      openTabs: layout.filePreviewTabs.map((item) => item.path) })),
+      openTabs: layout.filePreviewTabs.map((item) => item.path),
+      pendingNotice: layout.pendingDeliverableNotice?.key ?? null })),
     createElement('button', { id: 'navigation', onClick: layout.toggleLeftSidebar }, 'navigation'),
     createElement('button', { id: 'preview', onClick: layout.openDevPreview }, 'preview'),
     createElement('button', { id: 'file-panel', onClick: () => layout.toggleRightPanelMode('file') }, 'file'),
+    createElement('button', { id: 'sdd-ai-panel', onClick: () => layout.setRightPanelMode('sdd-ai') }, 'sdd-ai'),
+    createElement('button', { id: 'open-pending-notice', onClick: layout.openPendingDeliverableNotice }, 'open-pending-notice'),
     createElement('button', {
       id: 'close-active-tab',
       onClick: () => {
@@ -251,6 +254,43 @@ describe('measured workbench resize and navigation preferences', () => {
       rightPanelMode: 'file',
       filePath: null,
       openTabs: []
+    })
+  })
+
+  it('surfaces a non-blocking deliverable notice instead of modal takeover on narrow viewports (< 1280px)', async () => {
+    width = 1024
+    await act(async () => root.render(createElement(Harness, { threadId: 'thread-narrow' })))
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          threadId: 'thread-narrow',
+          latestAutoOpenFileDeliverable: {
+            key: 'report-v1',
+            target: { path: 'output/report.docx', workspaceRoot: '/workspace' }
+          }
+        })
+      )
+    )
+    expect(read()).toMatchObject({
+      rightVisible: false,
+      overlay: null,
+      pendingNotice: 'report-v1',
+      filePath: 'output/report.docx'
+    })
+    await click('open-pending-notice')
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      rightPanelMode: 'file',
+      pendingNotice: null
+    })
+  })
+
+  it('preserves sdd-ai right panel on the write route without immediately closing it', async () => {
+    await act(async () => root.render(createElement(Harness, { route: 'write' })))
+    await click('sdd-ai-panel')
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      rightPanelMode: 'sdd-ai'
     })
   })
 })

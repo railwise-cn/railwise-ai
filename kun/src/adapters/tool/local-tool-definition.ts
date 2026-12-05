@@ -26,6 +26,8 @@ export function defineLocalTool(
     ...(tool.contextBlock ? { contextBlock: tool.contextBlock } : {}),
     ...(tool.approvalSummary ? { approvalSummary: tool.approvalSummary } : {}),
     ...(tool.approvalNetworkReadOrigin ? { approvalNetworkReadOrigin: tool.approvalNetworkReadOrigin } : {}),
-    ...(tool.shouldAdvertise ? { shouldAdvertise: tool.shouldAdvertise } : {})
+    ...(tool.shouldAdvertise ? { shouldAdvertise: tool.shouldAdvertise } : {}),
+    ...(tool.shouldAdvertiseInCatalog ? { shouldAdvertiseInCatalog: tool.shouldAdvertiseInCatalog } : {}),
+    ...(tool.aliasOf ? { aliasOf: tool.aliasOf } : {})
   }
 }

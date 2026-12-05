@@ -1,0 +1,30 @@
+{
+  "id": "writing-agent",
+  "name": "writing-agent",
+  "description": "中文长文、观点文和公众号文章的多阶段写作工作流 Skill：选题、澄清、风格确认、提纲、起草、审稿、去 AI 味和发布前检查。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/writing-agent"
+    ],
+    "promptPatterns": [
+      "写文章",
+      "公众号",
+      "长文",
+      "观点文",
+      "写作工作流"
+    ],
+    "fileTypes": [
+      ".md"
+    ]
+  },
+  "allowedTools": [
+    "read",
+    "write",
+    "edit",
+    "user_input"
+  ],
+  "assets": [],
+  "priority": 20
+}

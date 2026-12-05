@@ -345,10 +345,11 @@ export function SidebarProjectsSection({
   ): void => {
     event.preventDefault()
     event.stopPropagation()
+    const zoom = (typeof document !== 'undefined' ? Number.parseFloat(getComputedStyle(document.body).zoom) : 1) || 1
     setThreadContextMenu({
       thread,
-      x: Math.min(event.clientX, window.innerWidth - 180),
-      y: Math.min(event.clientY, window.innerHeight - 150)
+      x: Math.min(event.clientX / zoom, window.innerWidth / zoom - 180),
+      y: Math.min(event.clientY / zoom, window.innerHeight / zoom - 150)
     })
   }
 
@@ -504,7 +505,7 @@ export function SidebarProjectsSection({
                         <button
                           type="button"
                           onClick={() => onCreateThreadInWorkspace(workspacePath)}
-                          className="shrink-0 rounded-md px-2 py-1 text-[12px] font-medium text-ds-faint transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink"
+                          className="shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-[12px] font-medium text-ds-faint transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink"
                         >
                           {t('sidebarWorkspaceNewThread')}
                         </button>
@@ -710,8 +711,8 @@ function ThreadRow({
           {thread.title}
         </span>
         {forked ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-accent/15 bg-accent/8 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-accent">
-            <GitFork className="h-2.5 w-2.5" strokeWidth={1.8} />
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-accent/15 bg-accent/8 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-accent">
+            <GitFork className="h-2.5 w-2.5 shrink-0" strokeWidth={1.8} />
             {t('sidebarThreadForkBadge')}
           </span>
         ) : null}
@@ -720,7 +721,7 @@ function ThreadRow({
             deleting ? 'opacity-0' : 'group-hover:opacity-0 group-focus-within:opacity-0'
           }`}
         >
-          <span className="shrink-0 text-right text-[12px] leading-4 text-ds-faint tabular-nums">
+          <span className="shrink-0 whitespace-nowrap text-right text-[12px] leading-4 text-ds-faint tabular-nums">
             {updatedLabel}
           </span>
           <ThreadActivityDot

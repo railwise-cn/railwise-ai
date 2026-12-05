@@ -90,6 +90,19 @@ export type LocalTool = {
    * `create_plan`.
    */
   shouldAdvertise?: (context: ToolHostContext) => boolean
+  /**
+   * Optional catalog-only advertisement predicate. Returning `false` omits
+   * the tool schema from `listTools` while leaving the handler registered and
+   * callable through `resolveTool` (used for backwards-compatible aliases and
+   * context-gated catalog decluttering).
+   */
+  shouldAdvertiseInCatalog?: (context?: ToolHostContext) => boolean
+  /**
+   * Canonical tool name when this entry is a backwards-compatible alias.
+   * Permits execution whenever the canonical tool is allowed by policy/grant
+   * and this alias is not explicitly disallowed.
+   */
+  aliasOf?: string
   /** Pure argument checks run before asking the user to approve a request. */
   validateArguments?: (args: Record<string, unknown>, context: ToolHostContext) => void
   execute: (

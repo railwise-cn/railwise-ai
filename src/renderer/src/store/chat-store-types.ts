@@ -303,7 +303,8 @@ export type ChatState = {
   resolveApproval: (
     blockId: string,
     decision: 'allow' | 'deny',
-    scope?: 'once' | 'similar' | 'session'
+    scope?: 'once' | 'similar' | 'session',
+    reason?: string
   ) => Promise<void>
   resolveUserInput: (
     blockId: string,

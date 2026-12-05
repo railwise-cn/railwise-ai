@@ -33,28 +33,19 @@ Preset providers remain opt-in because this project does not have a separate
 enabled/disabled provider flag. Adding every known provider by default would
 make all of their models appear in the composer before credentials are set.
 
-## Initial Presets
+## Built-In Presets
 
-Xiaomi:
+Opt-in presets available in **Settings → Providers** (`src/shared/model-provider-presets.ts`):
 
-- id: `xiaomi`
-- base URL: `https://api.xiaomimimo.com/v1`
-- endpoint format: OpenAI Chat Completions
-- initial models: `mimo-v2-omni`, `mimo-v2.5-pro-ultraspeed`,
-  `mimo-v2-pro`, `mimo-v2.5`, `mimo-v2-flash`, `mimo-v2.5-pro`
+- **OpenAI** (`openai`): `https://api.openai.com/v1` (`chat_completions`), `gpt-5.4`, `gpt-5.4-mini`, `gpt-4.1`, image: `gpt-image-1` (`openai-images`)
+- **Anthropic Claude** (`anthropic`): `https://api.anthropic.com` (`messages`), `claude-sonnet-4-6`, `claude-opus-4-6`, `claude-haiku-4-5`
+- **OpenRouter** (`openrouter`): `https://openrouter.ai/api/v1` (`chat_completions`), `deepseek/deepseek-chat`, `anthropic/claude-sonnet-4-6`, `openai/gpt-5.4`
+- **Ollama 本地模型** (`ollama`): `http://127.0.0.1:11434/v1` (`chat_completions`), `qwen3:14b`, `deepseek-r1:14b`, `llama3.3`
+- **Moonshot / Kimi** (`moonshot`): `https://api.moonshot.cn/v1` (`chat_completions`), `kimi-k2-0905-preview`, `moonshot-v1-auto`
+- **智谱 GLM** (`zhipu`): `https://open.bigmodel.cn/api/paas/v4` (`chat_completions`), `glm-4.7`, `glm-4.5-air`
+- **通义千问 Qwen** (`dashscope`): `https://dashscope.aliyuncs.com/compatible-mode/v1` (`chat_completions`), `qwen3-max`, `qwen-plus`, `qwen-turbo`
+- **硅基流动 SiliconFlow** (`siliconflow`): `https://api.siliconflow.cn/v1` (`chat_completions`), `deepseek-ai/DeepSeek-V3`, `Qwen/Qwen3-32B`, image: `Kwai-Kolors/Kolors` (`openai-images`)
+- **Xiaomi** (`xiaomi`): `https://api.xiaomimimo.com/v1` (`chat_completions`), `mimo-v2-omni`, `mimo-v2.5-pro-ultraspeed`, `mimo-v2-pro`, `mimo-v2.5`, `mimo-v2-flash`, `mimo-v2.5-pro`
+- **MiniMax** (`minimax`): `https://api.minimaxi.com/anthropic` (`messages`), `MiniMax-M2.5`, `MiniMax-M3`, `MiniMax-M2.5-highspeed`, `MiniMax-M2.7`, `MiniMax-M2`, `MiniMax-M2.7-highspeed`, `MiniMax-M2.1`, image: `image-01` (`minimax-image` at `https://api.minimaxi.com`)
 
-MiniMax:
-
-- id: `minimax`
-- base URL: `https://api.minimaxi.com/anthropic`
-- endpoint format: Anthropic Messages
-- initial models: `MiniMax-M2.5`, `MiniMax-M3`,
-  `MiniMax-M2.5-highspeed`, `MiniMax-M2.7`, `MiniMax-M2`,
-  `MiniMax-M2.7-highspeed`, `MiniMax-M2.1`
-- image protocol: MiniMax `/v1/image_generation`
-- image base URL: `https://api.minimaxi.com`
-- image models: `image-01`
-
-The defaults mirror DeepChat's current provider definitions and local model DB,
-plus MiniMax's documented image generation API. They are not locked. Users can
-edit base URLs, protocols, and model IDs if provider endpoints change.
+Presets are not locked. Users can edit base URLs, protocols, and model IDs if provider endpoints change.

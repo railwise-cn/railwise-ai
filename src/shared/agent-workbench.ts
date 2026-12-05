@@ -585,6 +585,7 @@ export type WorkspacePreviewResultV1 =
       searchable: boolean
       pageTexts: Array<{ page: number; text: string }>
       dataUrl?: string
+      passwordProtected?: boolean
       truncated: boolean
       warnings: string[]
       retryReasons?: DocumentQualityReasonV1[]

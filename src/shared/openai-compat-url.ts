@@ -63,3 +63,14 @@ export function upstreamDeepSeekFimCompletionsUrl(baseUrl: string): string {
       : `${base}/beta`
   return `${betaBase.replace(/\/+$/, '')}/${path}`
 }
+
+export function isLocalBaseUrl(baseUrl: string): boolean {
+  try {
+    const parsed = new URL(baseUrl.trim())
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost')
+  } catch {
+    return false
+  }
+}

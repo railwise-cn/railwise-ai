@@ -259,7 +259,9 @@ export function WriteSidebar({
       const picked = await window.workwise.pickWorkspaceDirectory(workspaceRoot || defaultWorkspaceRoot || undefined)
       if (!picked.canceled && picked.path) {
         await addWriteWorkspace(picked.path)
-        if (runtimeConnection === 'ready') void ensureWriteThreadForWorkspace(picked.path)
+        if (useWriteWorkspaceStore.getState().assistantOpen && runtimeConnection === 'ready') {
+          void ensureWriteThreadForWorkspace(picked.path)
+        }
       }
     } catch (error) {
       setFileError(formatWorkspacePickerError(error))
@@ -268,7 +270,9 @@ export function WriteSidebar({
 
   const selectWorkspaceAndThread = async (workspacePath: string): Promise<void> => {
     await selectWriteWorkspace(workspacePath)
-    if (runtimeConnection === 'ready') void ensureWriteThreadForWorkspace(workspacePath)
+    if (useWriteWorkspaceStore.getState().assistantOpen && runtimeConnection === 'ready') {
+      void ensureWriteThreadForWorkspace(workspacePath)
+    }
   }
 
   const toggleWorkspaceGroup = async (workspacePath: string): Promise<void> => {
@@ -408,14 +412,18 @@ export function WriteSidebar({
             const active = workspacePath === workspaceRoot
             const collapsed = active ? collapsedWorkspaces[workspacePath] === true : true
             const removable = workspaceRoots.length > 1 && workspacePath !== defaultWorkspaceRoot
+            const isDefaultSpace = workspacePath === defaultWorkspaceRoot
+            const displayName = isDefaultSpace ? t('writeDefaultSpace') : writeBasenameFromPath(workspacePath)
             return (
               <div key={workspacePath} className="mb-1">
                 <SidebarTreeRow
                   active={active}
                   title={workspacePath}
                   onClick={() => void toggleWorkspaceGroup(workspacePath)}
-                  className="min-h-[36px]"
-                  buttonClassName="items-center gap-2 px-2.5 py-2"
+                  className="min-h-[34px]"
+                  buttonClassName="items-center gap-2 px-2.5 py-1.5"
+                  actionsVisibility="hidden"
+                  actionsLayout="overlay"
                   actions={
                     active || removable ? (
                       <>
@@ -474,16 +482,11 @@ export function WriteSidebar({
                   ) : (
                     <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ds-muted" strokeWidth={1.75} />
                   )}
-                  <span className="min-w-0 flex-1 truncate">{writeBasenameFromPath(workspacePath)}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{displayName}</span>
                 </SidebarTreeRow>
 
                 {active && !collapsed ? (
-                  <div className="mt-1 pl-3">
-                    <div className="px-2.5 pb-1 text-[11.5px] text-ds-faint">
-                      <span className="block truncate" title={workspacePath}>
-                        {workspacePath === defaultWorkspaceRoot ? t('writeDefaultSpace') : workspacePath}
-                      </span>
-                    </div>
+                  <div className="mt-0.5 pl-2.5">
                     <WriteFileTree
                       rootDirectory={root}
                       entriesByDir={entriesByDir}
@@ -571,6 +574,13 @@ function WriteEntryDialog({
   t: Translate
 }): ReactElement {
   const deleting = dialog.kind === 'delete'
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
   return (
     <div
       className="ds-no-drag fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/18 px-4 backdrop-blur-[2px] dark:bg-black/35"

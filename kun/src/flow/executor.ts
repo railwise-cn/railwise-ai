@@ -168,13 +168,29 @@ export class FlowExecutor {
             }
             if (result.kind === 'error') { outputs.set(node.id, result.output); failed.add(node.id); completed.add(node.id); continue }
             const cycle = cycleByNode.get(node.id)
-            outputs.set(node.id, cycle?.loopNodeId === node.id ? { branch: 'body', value: result.output } : result.output); completed.add(node.id)
+            if (cycle?.loopNodeId === node.id) {
+              outputs.set(node.id, { branch: 'body', value: result.output })
+            } else if (node.type === 'loop') {
+              // Standalone loop node without back-edge exits cleanly through 'done'
+              outputs.set(node.id, { branch: 'done', value: edgeValue(result.output) })
+            } else {
+              outputs.set(node.id, result.output)
+            }
+            completed.add(node.id)
           }
           for (const cycle of cycles) {
             if (finalizedLoops.has(cycle.loopNodeId) || !cycle.nodeIds.every((id) => completed.has(id))) continue
             const iteration = (loopIterations.get(cycle.loopNodeId) ?? 0) + 1; loopIterations.set(cycle.loopNodeId, iteration)
-            if (iteration >= cycle.maxIterations) { const current = outputs.get(cycle.loopNodeId); outputs.set(cycle.loopNodeId, { branch: 'done', value: edgeValue(current) }); finalizedLoops.add(cycle.loopNodeId); continue }
-            const feedbackEdges = definition.edges.filter((edge) => edge.targetNodeId === cycle.loopNodeId && cycle.nodeIds.includes(edge.sourceNodeId)); const feedbackValues = feedbackEdges.map((edge) => edgeValue(outputs.get(edge.sourceNodeId))); loopFeedback.set(cycle.loopNodeId, feedbackValues.length === 1 ? feedbackValues[0] : Object.fromEntries(feedbackEdges.map((edge, index) => [edge.targetPortId || String(index), feedbackValues[index]])))
+            const feedbackEdges = definition.edges.filter((edge) => edge.targetNodeId === cycle.loopNodeId && cycle.nodeIds.includes(edge.sourceNodeId))
+            const feedbackValues = feedbackEdges.map((edge) => edgeValue(outputs.get(edge.sourceNodeId)))
+            const bodySignaledDone = feedbackValues.some((val) => val && typeof val === 'object' && (val as { done?: unknown }).done === true)
+            if (iteration >= cycle.maxIterations || bodySignaledDone) {
+              const current = outputs.get(cycle.loopNodeId)
+              outputs.set(cycle.loopNodeId, { branch: 'done', value: feedbackValues.length === 1 ? feedbackValues[0] : edgeValue(current) })
+              finalizedLoops.add(cycle.loopNodeId)
+              continue
+            }
+            loopFeedback.set(cycle.loopNodeId, feedbackValues.length === 1 ? feedbackValues[0] : Object.fromEntries(feedbackEdges.map((edge, index) => [edge.targetPortId || String(index), feedbackValues[index]])))
             for (const id of cycle.nodeIds) { completed.delete(id); failed.delete(id); skipped.delete(id); outputs.delete(id) }
           }
         }
@@ -230,11 +246,93 @@ function edgeActive(edge: FlowDefinitionV1['edges'][number], outputs: Map<string
   const output = outputs.get(edge.sourceNodeId)
   if (output && typeof output === 'object' && 'branch' in output) {
     const branch = String((output as { branch: unknown }).branch)
-    if (['true', 'false', 'body', 'done'].includes(edge.sourcePortId)) return edge.sourcePortId === branch
+    // Legacy single-output port always passes through
+    if (edge.sourcePortId === 'output') return true
+    if (edge.sourcePortId === 'confirmed' && branch === 'approved') return true
+    return edge.sourcePortId === branch
   }
   return true
 }
-function resolveInput(root: unknown, definition: FlowDefinitionV1, node: FlowNodeV1, outputs: Map<string, unknown>, failed: Set<string>): unknown { const edges = allIncoming(definition, node.id).filter((edge) => edgeActive(edge, outputs, failed)); const bound = Object.fromEntries(Object.entries(node.bindings).map(([key, binding]) => { if (binding.kind === 'literal') return [key, binding.value]; if (binding.kind === 'port') return [key, edgeValue(outputs.get(binding.nodeId))]; return [key, property({ input: root, variables: definition.variables, ...definition.variables }, binding.variable)] })); if (!edges.length && !Object.keys(bound).length) return root; return { ...(root && typeof root === 'object' && !Array.isArray(root) ? root as Record<string, unknown> : { input: root }), ...Object.fromEntries(edges.map((edge) => [edge.targetPortId, edgeValue(outputs.get(edge.sourceNodeId))])), ...bound } }
+function applyPortConversion(value: unknown, conversionId?: string): unknown {
+  if (!conversionId) return value
+  switch (conversionId) {
+    case 'string-to-number': {
+      const n = Number(value)
+      return Number.isFinite(n) ? n : value
+    }
+    case 'string-to-boolean':
+      if (typeof value === 'boolean') return value
+      if (typeof value === 'string') {
+        const lower = value.trim().toLowerCase()
+        if (lower === 'true' || lower === '1' || lower === 'yes') return true
+        if (lower === 'false' || lower === '0' || lower === 'no' || lower === '') return false
+      }
+      return Boolean(value)
+    case 'string-to-json':
+      if (typeof value === 'string') {
+        try { return JSON.parse(value) } catch { return value }
+      }
+      return value
+    case 'table-to-json':
+      return value
+    case 'file-to-document':
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        return { ...(value as Record<string, unknown>), kind: 'document' }
+      }
+      return value
+    case 'image-to-file':
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        return { ...(value as Record<string, unknown>), kind: 'file' }
+      }
+      return value
+    case 'agent-message-to-string':
+      if (typeof value === 'string') return value
+      if (value && typeof value === 'object' && 'text' in value && typeof (value as { text?: unknown }).text === 'string') {
+        return (value as { text: string }).text
+      }
+      return value === undefined || value === null ? '' : String(value)
+    default:
+      return value
+  }
+}
+function resolvePortValue(output: unknown, portId?: string): unknown {
+  const unwrapped = edgeValue(output)
+  if (portId && unwrapped && typeof unwrapped === 'object' && !Array.isArray(unwrapped) && portId in (unwrapped as Record<string, unknown>)) {
+    return (unwrapped as Record<string, unknown>)[portId]
+  }
+  return unwrapped
+}
+function resolveInput(root: unknown, definition: FlowDefinitionV1, node: FlowNodeV1, outputs: Map<string, unknown>, failed: Set<string>): unknown {
+  const edges = allIncoming(definition, node.id).filter((edge) => edgeActive(edge, outputs, failed))
+  const bound = Object.fromEntries(Object.entries(node.bindings).map(([key, binding]) => {
+    if (binding.kind === 'literal') return [key, binding.value]
+    if (binding.kind === 'port') return [key, resolvePortValue(outputs.get(binding.nodeId), binding.portId)]
+    return [key, property({ input: root, variables: definition.variables, ...definition.variables }, binding.variable)]
+  }))
+  if (!edges.length && !Object.keys(bound).length) return root
+  const groupedEdges = new Map<string, unknown[]>()
+  const byNode: Record<string, unknown> = {}
+  for (const edge of edges) {
+    const converted = applyPortConversion(edgeValue(outputs.get(edge.sourceNodeId)), edge.conversionId)
+    const list = groupedEdges.get(edge.targetPortId) ?? []
+    list.push(converted)
+    groupedEdges.set(edge.targetPortId, list)
+    byNode[edge.sourceNodeId] = converted
+  }
+  const edgeEntries: Record<string, unknown> = {}
+  for (const [portId, values] of groupedEdges.entries()) {
+    edgeEntries[portId] = values.length === 1 && node.type !== 'merge' ? values[0] : (values.length === 1 ? values[0] : values)
+  }
+  if (node.type === 'merge' && edges.length > 1) {
+    edgeEntries.inputs = edges.map((edge) => applyPortConversion(edgeValue(outputs.get(edge.sourceNodeId)), edge.conversionId))
+    edgeEntries.byNode = byNode
+  }
+  return {
+    ...(root && typeof root === 'object' && !Array.isArray(root) ? root as Record<string, unknown> : { input: root }),
+    ...edgeEntries,
+    ...bound
+  }
+}
 function edgeValue(output: unknown): unknown { return output && typeof output === 'object' && 'branch' in output && 'value' in output ? (output as { value: unknown }).value : output }
 function property(value: unknown, path: string): unknown { return path.split('.').filter(Boolean).reduce<unknown>((current, key) => current && typeof current === 'object' ? (current as Record<string, unknown>)[key] : undefined, value) }
 function stronglyConnected(definition: FlowDefinitionV1): string[][] { let cursor = 0; const index = new Map<string, number>(); const low = new Map<string, number>(); const stack: string[] = []; const active = new Set<string>(); const result: string[][] = []; const visit = (id: string) => { index.set(id, cursor); low.set(id, cursor++); stack.push(id); active.add(id); for (const target of definition.edges.filter((edge) => edge.sourceNodeId === id).map((edge) => edge.targetNodeId)) { if (!index.has(target)) { visit(target); low.set(id, Math.min(low.get(id)!, low.get(target)!)) } else if (active.has(target)) low.set(id, Math.min(low.get(id)!, index.get(target)!)) } if (low.get(id) === index.get(id)) { const component: string[] = []; let current: string; do { current = stack.pop()!; active.delete(current); component.push(current) } while (current !== id); const self = component.length === 1 && definition.edges.some((edge) => edge.sourceNodeId === id && edge.targetNodeId === id); if (component.length > 1 || self) result.push(component) } }; for (const node of definition.nodes) if (!index.has(node.id)) visit(node.id); return result }

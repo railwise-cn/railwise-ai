@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { DesignElement } from '@shared/design-document'
 import type { DesignCanvasCommandV1 } from '@shared/design-workspace'
-import { selectActiveCanvasCommandForLatestRequest } from './design-command-consumer'
+import {
+  resolveChainedExpectedRevision,
+  selectActiveCanvasCommandForLatestRequest,
+  selectActiveCanvasCommandsForLatestRequest
+} from './design-command-consumer'
 
 function command(
   idempotencyKey: string,
@@ -62,5 +66,19 @@ describe('Design canvas command consumer', () => {
     ], target)
     expect(result.command).toBeNull()
     expect(result.ignoredCommandIds).toEqual(['other'])
+  })
+
+  it('selects all matching commands in order and chains expectedRevision across same-turn batches', () => {
+    const result = selectActiveCanvasCommandsForLatestRequest([
+      command('first', 'document-active'),
+      command('other', 'document-other'),
+      command('second', 'document-active')
+    ], target)
+    expect(result.commands.map((c) => c.idempotencyKey)).toEqual(['first', 'second'])
+    expect(result.ignoredCommandIds).toEqual(['other'])
+    // Batch 1 bumped revision 0 -> 1; batch 2 stamped with turn base 0 chains to 1
+    expect(resolveChainedExpectedRevision(0, 0, 1)).toBe(1)
+    // A genuinely stale batch from an earlier turn (base 2, cmd 0) does not chain
+    expect(resolveChainedExpectedRevision(0, 2, 3)).toBe(0)
   })
 })

@@ -16,13 +16,16 @@ export function ConversationChecklist({ threadId, conversationActive, onOpenPlan
   const clearChecklist = useChatStore(state => state.clearActiveThreadTodos)
   if (checklist) {
     const hasInProgress = checklist.items.some(item => item.status === 'in_progress')
+    const hasOpenPlanItems = checklist.items.some(
+      item => item.source?.kind === 'plan' && item.status !== 'completed'
+    )
     const itemTimestamps = checklist.items
       .map(item => Date.parse(item.updatedAt))
       .filter(Number.isFinite)
     const latestItemMs = itemTimestamps.length > 0
       ? Math.max(...itemTimestamps)
       : Date.parse(checklist.updatedAt)
-    if (!hasInProgress) {
+    if (!hasInProgress && !hasOpenPlanItems) {
       if (conversationActive && Number.isFinite(latestItemMs) && Date.now() - latestItemMs > 5_000) {
         return null
       }
@@ -66,13 +69,16 @@ export function ConversationChecklistDetails({ checklist, standalone = false, ac
   const completed = checklist.items.filter(item => item.status === 'completed').length
   return (
     <details className={standalone
-      ? 'my-1 min-w-0 rounded-xl border border-slate-200/85 bg-slate-50/70 px-3.5 py-2 text-xs text-ds-muted dark:border-white/[0.08] dark:bg-white/[0.025]'
+      ? 'my-1 min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2 text-xs text-ds-muted'
       : 'min-w-0 border-ds-border-muted py-1.5 text-xs text-ds-muted [&:not(:first-child)]:border-t'
     }>
       <summary className="cursor-pointer focus-visible:outline-offset-2">
         {t('conversationChecklistProgress', { completed, total: checklist.items.length })}
       </summary>
-      <ul className="mt-1 max-h-[min(22dvh,9rem)] space-y-0.5 overflow-y-auto pl-3">
+      <ul
+        style={{ maxHeight: 'min(calc(22dvh / var(--ds-ui-scale, 1)), 9rem)' }}
+        className="mt-1 space-y-0.5 overflow-y-auto pl-3"
+      >
         {checklist.items.map(item => (
           <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1">
             <span className="min-w-0 flex-1 basis-32 break-words text-ds-ink">{item.content}</span>

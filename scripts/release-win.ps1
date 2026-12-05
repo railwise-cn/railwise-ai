@@ -1,4 +1,4 @@
-# Windows release: build NSIS installer and upload to an existing GitHub release tag.
+﻿# Windows release: build NSIS installer and upload to an existing GitHub release tag.
 # Use the same tag created by release-mac.sh on macOS.
 #
 # Usage (PowerShell):
@@ -177,13 +177,20 @@ if ($LASTEXITCODE -ne 0) {
 
 $DistDir = Join-Path $Root 'dist'
 $AssetSpecs = @(
-  @{ Label = 'Windows exe'; Filter = 'RailWise-AI-*-win-x64.exe' }
+  @{ Label = 'Windows exe'; Filter = 'RailWise-AI-*-win-x64.exe'; Optional = $false },
+  @{ Label = 'Windows blockmap'; Filter = 'RailWise-AI-*-win-x64.exe.blockmap'; Optional = $false },
+  @{ Label = 'Windows latest manifest'; Filter = 'latest.yml'; Optional = $false },
+  @{ Label = 'Windows sha256 sums'; Filter = 'SHA256SUMS-win.txt'; Optional = $true }
 )
 
 $Assets = @()
 foreach ($spec in $AssetSpecs) {
   $files = @(Get-ChildItem -Path $DistDir -Filter $spec.Filter -File -ErrorAction SilentlyContinue)
   if ($files.Count -eq 0) {
+    if ($spec.Optional) {
+      Write-Info "  • $($spec.Label): none"
+      continue
+    }
     Write-Err "Missing asset: $($spec.Label) ($($spec.Filter))"
     exit 1
   }

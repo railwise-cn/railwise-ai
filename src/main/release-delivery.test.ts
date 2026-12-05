@@ -293,7 +293,12 @@ describe('R2 release delivery gates', () => {
       versions: Record<string, Record<string, { name: string; sha256: string; size: number }>>
     }
     expect(baselines.schemaVersion).toBe(1)
-    expect(Object.keys(baselines.versions).sort()).toEqual(['0.3.5', '0.4.0', '0.4.1', '0.5.1', '0.5.10', '0.5.11', '0.5.4', '0.5.6', '0.5.9'])
+    expect(Object.keys(baselines.versions).sort()).toEqual(['0.3.5', '0.4.0', '0.4.1', '0.5.1', '0.5.10', '0.5.11', '0.5.12', '0.5.4', '0.5.6', '0.5.9'])
+    expect(baselines.versions['0.5.12']).toEqual({
+      'darwin-arm64': { name: 'RailWise-AI-0.5.12-mac-Apple-Silicon.dmg', sha256: '139454f3629865902d5b709449aeb08e2dcd91ba43137bf176c208aa200dfc98', size: 403657052 },
+      'darwin-x64': { name: 'RailWise-AI-0.5.12-mac-Intel.dmg', sha256: '21b700bc30e4f5c988c92df5ae7cfca682e91897c28fbab0153aaa50cb0c9b89', size: 410644426 },
+      'win32-x64': { name: 'RailWise-AI-0.5.12-win-x64.exe', sha256: 'ee1889a6836cbf6c6c98fd09599089b6b7c3d8f19e0d7d47a5c6fa6b6bbc9d7e', size: 327665850 }
+    })
     expect(baselines.versions['0.5.11']).toEqual({
       'darwin-arm64': { name: 'RailWise-AI-0.5.11-mac-Apple-Silicon.dmg', sha256: '976e39d36aff9f0c0b5916268549e1a98f3666657f0478363cd6414ce2d74cfa', size: 396477169 },
       'darwin-x64': { name: 'RailWise-AI-0.5.11-mac-Intel.dmg', sha256: 'b5d6171856c5cc103811283ffa6332695751f63fc98ad1bf998a1586555ec5b4', size: 403477620 },

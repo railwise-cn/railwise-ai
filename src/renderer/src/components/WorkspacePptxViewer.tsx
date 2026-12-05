@@ -14,19 +14,11 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
-  createPptxViewer,
-  exportSlideToSvg,
-  loadPresentation,
-  renderToCanvas,
-  revokeBlobUrls,
-  vermilionDarkTheme,
-  vermilionLightTheme,
-  type PptxViewerInstance,
-  type PptxViewerOptions,
-  type ViewerTheme
-} from 'pptx-vanilla-viewer'
-import 'pptx-vanilla-viewer/styles.css'
-import { translationsZhCN } from 'pptx-vanilla-viewer/i18n/zh-CN'
+  PptxDeckHost,
+  encodeUtf8ToBase64,
+  type PptxDeckHostHandle,
+  type PptxDeckPersistInput
+} from './design/PptxDeckHost'
 
 type Props = {
   workspaceRoot: string
@@ -36,22 +28,6 @@ type Props = {
   onOpenInDesign?: () => void | Promise<void>
 }
 
-const LIMITS = {
-  maxInputBytes: 200 * 1024 * 1024,
-  maxUncompressedBytes: 500 * 1024 * 1024,
-  maxEntries: 20_000,
-  maxSlides: 500,
-  maxShapes: 30_000
-}
-
-type ViewerThemeMode = 'light' | 'dark'
-function currentViewerThemeMode(): ViewerThemeMode {
-  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
-}
-function viewerThemeFor(mode: ViewerThemeMode): ViewerTheme {
-  return mode === 'dark' ? vermilionDarkTheme : vermilionLightTheme
-}
-
 export function WorkspacePptxViewer({
   workspaceRoot,
   path,
@@ -59,21 +35,22 @@ export function WorkspacePptxViewer({
   onOpenSystem,
   onOpenInDesign
 }: Props): ReactElement {
-  const { i18n } = useTranslation('common')
-  const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language || 'zh')
-  const label = useCallback((cn: string, en: string) => (zh ? cn : en), [zh])
+  const { t, i18n } = useTranslation('common')
+  const locale: 'zh-CN' | 'en' = /^zh/i.test(i18n.resolvedLanguage || i18n.language || 'zh')
+    ? 'zh-CN'
+    : 'en'
 
-  const hostRef = useRef<HTMLDivElement>(null)
-  const viewerRef = useRef<PptxViewerInstance | null>(null)
-  const bytesRef = useRef<Uint8Array | null>(null)
+  const deckHostRef = useRef<PptxDeckHostHandle>(null)
   const sha256Ref = useRef<string | null>(null)
   const activeSlideRef = useRef(0)
-  const canvasSizeRef = useRef({ width: 1280, height: 720 })
+  const exportMenuRef = useRef<HTMLDivElement>(null)
 
+  const [sourceBytes, setSourceBytes] = useState<Uint8Array | null>(null)
+  const [sourceVersion, setSourceVersion] = useState(0)
   const [mode, setMode] = useState<'preview' | 'edit'>('preview')
+  const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [slidesPaneOpen, setSlidesPaneOpen] = useState(true)
   const [inspectorOpen, setInspectorOpen] = useState(false)
-  const [viewerThemeMode, setViewerThemeMode] = useState<ViewerThemeMode>(currentViewerThemeMode)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -82,26 +59,24 @@ export function WorkspacePptxViewer({
   const [openingDesign, setOpeningDesign] = useState(false)
   const [slideIndex, setSlideIndex] = useState(0)
   const [slideCount, setSlideCount] = useState(0)
-  const [bytesVersion, setBytesVersion] = useState(0)
 
   useEffect(() => {
-    const syncTheme = (): void => setViewerThemeMode(currentViewerThemeMode())
-    syncTheme()
-    const observer = new MutationObserver(syncTheme)
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-    return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => {
-    viewerRef.current?.setTheme(viewerThemeFor(viewerThemeMode))
-  }, [viewerThemeMode])
-
-  useEffect(() => {
-    const viewer = viewerRef.current
-    if (!viewer || loading) return
-    viewer.setPanelVisible?.('slidesPane', slidesPaneOpen)
-    viewer.setPanelVisible?.('inspector', mode === 'edit' && inspectorOpen)
-  }, [inspectorOpen, loading, mode, slidesPaneOpen])
+    if (!exportMenuOpen) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (exportMenuRef.current && event.target instanceof Node && !exportMenuRef.current.contains(event.target)) {
+        setExportMenuOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setExportMenuOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exportMenuOpen])
 
   useEffect(() => {
     let alive = true
@@ -112,214 +87,141 @@ export function WorkspacePptxViewer({
     setSlideIndex(0)
     setSlideCount(0)
     activeSlideRef.current = 0
-    bytesRef.current = null
+    setSourceBytes(null)
     sha256Ref.current = null
     const readPptx = window.workwise?.readWorkspacePptx
     if (!workspaceRoot || typeof readPptx !== 'function') {
       setLoading(false)
-      setError(label('PPTX 内置读取服务暂不可用。', 'Built-in PPTX reader is unavailable.'))
+      setError(t('workspacePptxReaderUnavailable'))
       return
     }
-    void readPptx({ workspaceRoot, path }).then((result) => {
-      if (!alive) return
-      if (!result.ok) {
-        setError(result.message)
-        setLoading(false)
-        return
-      }
-      bytesRef.current = new Uint8Array(result.bytes)
-      sha256Ref.current = result.sha256
-      setBytesVersion((v) => v + 1)
-    }).catch((err) => {
-      if (!alive) return
-      setError(err instanceof Error ? err.message : String(err))
-      setLoading(false)
-    })
-    return () => { alive = false }
-  }, [label, workspaceRoot, path])
-
-  const persistEditedBytes = useCallback(async (nextBytes: Uint8Array): Promise<boolean> => {
-    const expectedSha256 = sha256Ref.current
-    if (!expectedSha256 || typeof window.workwise?.saveWorkspacePptx !== 'function') {
-      setStatus(label('PPTX 保存服务暂不可用。', 'PPTX save bridge is unavailable.'))
-      return false
-    }
-    setSaving(true)
-    setStatus('')
-    try {
-      const check = await loadPresentation(new Uint8Array(nextBytes).buffer, { limits: LIMITS, allowExternalImages: false })
-      try {
-        if (!check.slides.length) throw new Error(label('保存校验失败：幻灯片为空。', 'Validation failed: empty deck.'))
-      } finally {
-        revokeBlobUrls(check.blobUrls)
-        check.handler.dispose()
-      }
-      const saved = await window.workwise.saveWorkspacePptx({
-        workspaceRoot,
-        path,
-        bytes: nextBytes,
-        expectedSha256
+    void readPptx({ workspaceRoot, path })
+      .then((result) => {
+        if (!alive) return
+        if (!result.ok) {
+          setError(result.message)
+          setLoading(false)
+          return
+        }
+        sha256Ref.current = result.sha256
+        setSourceBytes(new Uint8Array(result.bytes))
+        setSourceVersion((v) => v + 1)
       })
-      if (!saved.ok) {
-        setStatus(saved.message)
+      .catch((err) => {
+        if (!alive) return
+        setError(err instanceof Error ? err.message : String(err))
+        setLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [path, t, workspaceRoot])
+
+  // Main process performs full OOXML ZIP validation; skip redundant renderer loadPresentation() parse
+  const handlePersistBytes = useCallback(
+    async ({ bytes, viewer }: PptxDeckPersistInput): Promise<boolean> => {
+      const expectedSha256 = sha256Ref.current
+      if (!expectedSha256 || typeof window.workwise?.saveWorkspacePptx !== 'function') {
+        setStatus(t('workspacePptxSaveBridgeUnavailable'))
         return false
       }
-      sha256Ref.current = saved.sha256
-      bytesRef.current = new Uint8Array(nextBytes)
-      setDirty(false)
-      setStatus(label('已保存幻灯片修改', 'Saved slide changes'))
-      return true
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : String(err))
-      return false
-    } finally {
-      setSaving(false)
-    }
-  }, [label, path, workspaceRoot])
-
-  useEffect(() => {
-    const host = hostRef.current
-    const bytes = bytesRef.current
-    if (!host || !bytes || bytesVersion === 0) return
-    let mounted = true
-    setLoading(true)
-    setError('')
-    const isEdit = mode === 'edit'
-    const viewer = createPptxViewer(host, {
-      source: new Uint8Array(bytes),
-      fileName: displayName,
-      theme: viewerThemeFor(currentViewerThemeMode()),
-      locale: zh ? 'zh-CN' : 'en',
-      defaultLocale: zh ? 'zh-CN' : 'en',
-      messages: { 'zh-CN': translationsZhCN },
-      editable: isEdit,
-      readOnly: !isEdit,
-      showToolbar: isEdit,
-      showThumbnails: true,
-      showInspector: isEdit,
-      inspectorInitiallyOpen: false,
-      showCompatibilityToasts: false,
-      allowExternalContent: false,
-      googleFonts: false,
-      autosave: false,
-      limits: LIMITS,
-      hiddenActions: ['file', 'export', 'share', 'broadcast', 'record'],
-      customization: {
-        hiddenPanels: ['titleBar', 'quickAccessToolbar'],
-        disabledFeatures: ['ai', 'collaboration'],
-        ribbon: { hiddenTabs: ['design', 'animations'], hiddenGroups: ['view.masterViews'] }
-      },
-      onHyperlinkClick: () => false,
-      onLoad: (info) => {
-        if (!mounted) return
-        if (info.canvasSize) canvasSizeRef.current = info.canvasSize
-        const total = info.slideCount ?? viewer.getSlideCount?.() ?? 0
-        setSlideCount(total)
-        const targetIndex = Math.min(activeSlideRef.current, Math.max(0, total - 1))
-        if (targetIndex > 0) viewer.goToSlide(targetIndex)
-        setSlideIndex(targetIndex)
-        setLoading(false)
-      },
-      onSlideChange: (index) => {
-        if (!mounted) return
-        activeSlideRef.current = index
-        setSlideIndex(index)
-      },
-      onDirtyChange: (isDirty) => {
-        if (mounted) setDirty(isDirty)
-      },
-      onError: (msg) => {
-        if (mounted) {
-          setError(msg)
-          setLoading(false)
+      setSaving(true)
+      setStatus('')
+      try {
+        if ((viewer.getSlideCount?.() ?? 0) <= 0) {
+          throw new Error(t('workspacePptxEmptyDeck'))
         }
-      },
-      ...(isEdit ? {
-        storage: {
-          save: async (outBytes: Uint8Array) => {
-            const ok = await persistEditedBytes(outBytes)
-            if (!ok) throw new Error('Save failed')
-          }
+        const saved = await window.workwise.saveWorkspacePptx({
+          workspaceRoot,
+          path,
+          bytes,
+          expectedSha256
+        })
+        if (!saved.ok) {
+          setStatus(saved.message)
+          return false
         }
-      } : {})
-    } satisfies PptxViewerOptions)
-    viewerRef.current = viewer
-    return () => {
-      mounted = false
-      viewerRef.current = null
-      viewer.destroy()
-    }
-  }, [bytesVersion, displayName, mode, persistEditedBytes, zh])
+        sha256Ref.current = saved.sha256
+        setSourceBytes(new Uint8Array(bytes))
+        setStatus(t('workspacePptxSaved'))
+        return true
+      } catch (err) {
+        setStatus(err instanceof Error ? err.message : String(err))
+        return false
+      } finally {
+        setSaving(false)
+      }
+    },
+    [path, t, workspaceRoot]
+  )
 
-  const goToSlide = useCallback((index: number): void => {
-    if (slideCount <= 0) return
-    const clamped = Math.max(0, Math.min(slideCount - 1, index))
-    viewerRef.current?.goToSlide(clamped)
-  }, [slideCount])
+  const handleHostLoad = useCallback((info: { slideCount: number }) => {
+    const total = info.slideCount
+    setSlideCount(total)
+    const targetIndex = Math.min(activeSlideRef.current, Math.max(0, total - 1))
+    if (targetIndex > 0) deckHostRef.current?.getViewer()?.goToSlide(targetIndex)
+    setSlideIndex(targetIndex)
+    setLoading(false)
+  }, [])
+
+  const handleHostSlideChange = useCallback((index: number) => {
+    activeSlideRef.current = index
+    setSlideIndex(index)
+  }, [])
+
+  const handleHostError = useCallback((msg: string) => {
+    setError(msg)
+    setLoading(false)
+  }, [])
+
+  const goToSlide = useCallback(
+    (index: number): void => {
+      if (slideCount <= 0) return
+      const clamped = Math.max(0, Math.min(slideCount - 1, index))
+      deckHostRef.current?.getViewer()?.goToSlide(clamped)
+    },
+    [slideCount]
+  )
 
   const handleSave = async (): Promise<void> => {
-    const viewer = viewerRef.current
-    if (!viewer || saving) return
-    const nextBytes = await viewer.save()
-    await persistEditedBytes(nextBytes)
+    if (saving) return
+    await deckHostRef.current?.save()
   }
 
   const toggleMode = async (): Promise<void> => {
-    if (mode === 'edit' && dirty && viewerRef.current) {
-      const ok = await persistEditedBytes(await viewerRef.current.save())
+    if (mode === 'edit' && dirty && deckHostRef.current) {
+      const ok = await deckHostRef.current.save()
       if (!ok) return
     }
+    setLoading(true)
     setMode((prev) => (prev === 'preview' ? 'edit' : 'preview'))
   }
 
-  const exportCurrentSlide = async (format: 'png' | 'svg'): Promise<void> => {
-    const viewer = viewerRef.current
-    const slide = viewer?.getActiveSlide?.()
-    if (!viewer || !slide || typeof window.workwise?.saveWorkspaceFileAs !== 'function') return
+  const exportPdf = async (): Promise<void> => {
+    setExportMenuOpen(false)
+    if (!deckHostRef.current) return
     try {
       setStatus('')
-      const { width, height } = canvasSizeRef.current
-      let dataBase64 = ''
-      if (format === 'svg') {
-        const svg = exportSlideToSvg(slide, width, height)
-        const bytes = new TextEncoder().encode(svg)
-        let binary = ''
-        for (const byte of bytes) binary += String.fromCharCode(byte)
-        dataBase64 = btoa(binary)
-      } else {
-        const stage = hostRef.current?.querySelector<HTMLElement>('.pptxv-stage[aria-roledescription="slide"]')
-        if (!stage) throw new Error(label('当前页面尚未渲染完成。', 'Current slide is not rendered yet.'))
-        const captureHost = document.createElement('div')
-        Object.assign(captureHost.style, {
-          position: 'fixed',
-          left: '-100000px',
-          top: '0',
-          width: `${width}px`,
-          height: `${height}px`,
-          pointerEvents: 'none'
-        })
-        const clone = stage.cloneNode(true) as HTMLElement
-        const computed = getComputedStyle(stage)
-        for (const key of Array.from(computed)) {
-          if (key.startsWith('--')) clone.style.setProperty(key, computed.getPropertyValue(key))
-        }
-        Object.assign(clone.style, { transform: 'none', width: `${width}px`, height: `${height}px`, margin: '0' })
-        captureHost.append(clone)
-        document.body.append(captureHost)
-        try {
-          const canvas = await renderToCanvas(clone, {
-            width,
-            height,
-            scale: 1,
-            backgroundColor: null,
-            useCORS: false,
-            allowTaint: false
-          })
-          dataBase64 = canvas.toDataURL('image/png').split(',')[1] ?? ''
-        } finally {
-          captureHost.remove()
-        }
+      const result = await deckHostRef.current.exportPdf(displayName)
+      if (!result.ok && !result.canceled && result.message) {
+        setStatus(result.message)
+      } else if (result.ok) {
+        setStatus(t('workspacePptxExported', { format: 'PDF' }))
       }
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const exportCurrentSlide = async (format: 'png' | 'svg'): Promise<void> => {
+    if (!deckHostRef.current || typeof window.workwise?.saveWorkspaceFileAs !== 'function') return
+    try {
+      setStatus('')
+      const url = await deckHostRef.current.captureImage(format)
+      const dataBase64 =
+        format === 'png'
+          ? url.split(',')[1] ?? ''
+          : encodeUtf8ToBase64(decodeURIComponent(url.split(',')[1] ?? ''))
       const result = await window.workwise.saveWorkspaceFileAs({
         suggestedName: `${displayName.replace(/\.pptx$/i, '')}-slide-${slideIndex + 1}.${format}`,
         dataBase64,
@@ -328,7 +230,7 @@ export function WorkspacePptxViewer({
       if (!result.ok && !result.canceled) {
         setStatus(result.message)
       } else if (result.ok) {
-        setStatus(label(`已导出当前页为 ${format.toUpperCase()}`, `Exported slide as ${format.toUpperCase()}`))
+        setStatus(t('workspacePptxExported', { format: format.toUpperCase() }))
       }
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err))
@@ -348,7 +250,8 @@ export function WorkspacePptxViewer({
     }
   }
 
-  const btnClass = 'inline-flex items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2 py-1 text-xs font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45'
+  const btnClass =
+    'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45'
 
   return (
     <section
@@ -365,7 +268,7 @@ export function WorkspacePptxViewer({
         }
       }}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-2 text-xs">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -373,8 +276,8 @@ export function WorkspacePptxViewer({
             disabled={loading || Boolean(error)}
             aria-pressed={slidesPaneOpen}
             onClick={() => setSlidesPaneOpen((open) => !open)}
-            title={slidesPaneOpen ? label('收起缩略图栏', 'Hide thumbnails') : label('展开缩略图栏', 'Show thumbnails')}
-            aria-label={slidesPaneOpen ? label('收起缩略图栏', 'Hide thumbnails') : label('展开缩略图栏', 'Show thumbnails')}
+            title={slidesPaneOpen ? t('workspacePptxHideThumbnails') : t('workspacePptxShowThumbnails')}
+            aria-label={slidesPaneOpen ? t('workspacePptxHideThumbnails') : t('workspacePptxShowThumbnails')}
           >
             <PanelLeft className="h-3.5 w-3.5" />
           </button>
@@ -383,12 +286,12 @@ export function WorkspacePptxViewer({
             className="ds-code-sidebar-icon-button"
             disabled={loading || slideIndex <= 0}
             onClick={() => goToSlide(slideIndex - 1)}
-            title={label('上一页', 'Previous slide')}
-            aria-label={label('上一页', 'Previous slide')}
+            title={t('workspacePptxPrevSlide')}
+            aria-label={t('workspacePptxPrevSlide')}
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-          <span className="min-w-[44px] text-center font-mono text-[11px] text-ds-muted">
+          <span className="min-w-[44px] shrink-0 whitespace-nowrap text-center font-mono text-[11px] text-ds-muted">
             {slideCount > 0 ? `${slideIndex + 1} / ${slideCount}` : '—'}
           </span>
           <button
@@ -396,8 +299,8 @@ export function WorkspacePptxViewer({
             className="ds-code-sidebar-icon-button"
             disabled={loading || slideIndex >= slideCount - 1}
             onClick={() => goToSlide(slideIndex + 1)}
-            title={label('下一页', 'Next slide')}
-            aria-label={label('下一页', 'Next slide')}
+            title={t('workspacePptxNextSlide')}
+            aria-label={t('workspacePptxNextSlide')}
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
@@ -411,53 +314,91 @@ export function WorkspacePptxViewer({
               disabled={loading || Boolean(error)}
               aria-pressed={inspectorOpen}
               onClick={() => setInspectorOpen((open) => !open)}
-              title={inspectorOpen ? label('收起属性面板', 'Hide inspector') : label('展开属性面板', 'Show inspector')}
-              aria-label={inspectorOpen ? label('收起属性面板', 'Hide inspector') : label('展开属性面板', 'Show inspector')}
+              title={inspectorOpen ? t('workspacePptxHideInspector') : t('workspacePptxShowInspector')}
+              aria-label={inspectorOpen ? t('workspacePptxHideInspector') : t('workspacePptxShowInspector')}
             >
               <PanelRight className="h-3.5 w-3.5" />
             </button>
           ) : null}
-          <button type="button" className={btnClass} disabled={loading || Boolean(error)} onClick={() => void toggleMode()}>
+          <button
+            type="button"
+            className={btnClass}
+            disabled={loading || Boolean(error)}
+            onClick={() => void toggleMode()}
+          >
             {mode === 'preview' ? (
-              <><Edit3 className="h-3.5 w-3.5" />{label('编辑幻灯片', 'Edit slides')}</>
+              <>
+                <Edit3 className="h-3.5 w-3.5" />
+                {t('workspacePptxEditSlides')}
+              </>
             ) : (
-              <><Eye className="h-3.5 w-3.5" />{label('完成编辑', 'Preview mode')}</>
+              <>
+                <Eye className="h-3.5 w-3.5" />
+                {t('workspacePptxDoneEditing')}
+              </>
             )}
           </button>
           {mode === 'edit' ? (
             <button
               type="button"
-              className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white transition hover:brightness-110 disabled:opacity-45"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-accent px-2.5 text-[12px] font-medium text-white transition hover:brightness-105 disabled:opacity-45"
               disabled={saving || !dirty}
               onClick={() => void handleSave()}
             >
               <Save className="h-3.5 w-3.5" />
-              {saving ? label('保存中…', 'Saving…') : label('保存', 'Save')}
+              {saving ? t('designPptxNativeSaving') : t('designPptxNativeSave')}
             </button>
           ) : null}
           {!loading && !error ? (
-            <details className="relative">
-              <summary className={`${btnClass} cursor-pointer list-none`}>
+            <div className="relative" ref={exportMenuRef}>
+              <button
+                type="button"
+                className={btnClass}
+                onClick={() => setExportMenuOpen((open) => !open)}
+                aria-expanded={exportMenuOpen}
+                aria-haspopup="menu"
+              >
                 <Download className="h-3.5 w-3.5" />
-                {label('导出单页', 'Export slide')}
-              </summary>
-              <div className="absolute right-0 z-30 mt-1 w-28 rounded-md border border-ds-border bg-ds-card p-1 shadow-lg">
-                <button
-                  type="button"
-                  className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
-                  onClick={() => void exportCurrentSlide('png')}
+                {t('designExport')}
+              </button>
+              {exportMenuOpen ? (
+                <div
+                  role="menu"
+                  className="absolute right-0 z-30 mt-1 w-32 rounded-md border border-ds-border bg-ds-card p-1 shadow-lg"
                 >
-                  PNG
-                </button>
-                <button
-                  type="button"
-                  className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
-                  onClick={() => void exportCurrentSlide('svg')}
-                >
-                  SVG
-                </button>
-              </div>
-            </details>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
+                    onClick={() => void exportPdf()}
+                  >
+                    PDF
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
+                    onClick={() => {
+                      setExportMenuOpen(false)
+                      void exportCurrentSlide('png')
+                    }}
+                  >
+                    PNG
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
+                    onClick={() => {
+                      setExportMenuOpen(false)
+                      void exportCurrentSlide('svg')
+                    }}
+                  >
+                    SVG
+                  </button>
+                </div>
+              ) : null}
+            </div>
           ) : null}
           {onOpenInDesign ? (
             <button
@@ -465,33 +406,43 @@ export function WorkspacePptxViewer({
               className={btnClass}
               disabled={loading || Boolean(error) || openingDesign}
               onClick={() => void handleOpenInDesign()}
-              title={label('在设计工作台全屏精修此 PPT', 'Open this PPTX in full Design workspace')}
+              title={t('workspacePptxOpenInDesignTitle')}
             >
-              {openingDesign ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers3 className="h-3.5 w-3.5" />}
-              {label('在设计中打开', 'Open in Design')}
+              {openingDesign ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Layers3 className="h-3.5 w-3.5" />
+              )}
+              {t('workspacePptxOpenInDesign')}
             </button>
           ) : null}
           {onOpenSystem ? (
             <button type="button" className={btnClass} onClick={onOpenSystem}>
               <ExternalLink className="h-3.5 w-3.5" />
-              {label('系统打开', 'System app')}
+              {t('workspacePptxOpenSystem')}
             </button>
           ) : null}
         </div>
       </div>
 
       {status ? (
-        <div role="status" className="shrink-0 border-b border-ds-border-muted bg-ds-subtle px-3 py-1.5 text-[11.5px] text-ds-muted">
+        <div
+          role="status"
+          className="shrink-0 border-b border-ds-border-muted bg-ds-subtle px-3 py-1.5 text-[11.5px] text-ds-muted"
+        >
           {status}
         </div>
       ) : null}
       {error ? (
-        <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs text-ds-muted">
+        <div
+          role="alert"
+          className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs text-ds-muted"
+        >
           <p className="text-red-700 dark:text-red-300">{error}</p>
           {onOpenSystem ? (
             <button type="button" className={btnClass} onClick={onOpenSystem}>
               <ExternalLink className="h-3.5 w-3.5" />
-              {label('使用系统 PowerPoint / Keynote 打开', 'Open in system app')}
+              {t('workspacePptxOpenSystemFull')}
             </button>
           ) : null}
         </div>
@@ -500,10 +451,30 @@ export function WorkspacePptxViewer({
           {loading ? (
             <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-ds-main/85 text-xs text-ds-muted">
               <Loader2 className="h-4 w-4 animate-spin" />
-              {label('正在渲染幻灯片…', 'Rendering slides…')}
+              {t('workspacePptxRendering')}
             </div>
           ) : null}
-          <div ref={hostRef} className="h-full w-full" />
+          <PptxDeckHost
+            ref={deckHostRef}
+            sourceBytes={sourceBytes}
+            sourceVersion={sourceVersion}
+            fileName={displayName}
+            locale={locale}
+            editable={mode === 'edit'}
+            showToolbar={mode === 'edit'}
+            showThumbnails
+            showInspector={mode === 'edit'}
+            showCompatibilityToasts={false}
+            slidesPaneOpen={slidesPaneOpen}
+            inspectorOpen={inspectorOpen}
+            enableCmdSave={mode === 'edit'}
+            onLoad={handleHostLoad}
+            onSlideChange={handleHostSlideChange}
+            onDirtyChange={setDirty}
+            onError={handleHostError}
+            onPersistBytes={mode === 'edit' ? handlePersistBytes : undefined}
+            className="h-full w-full bg-ds-canvas"
+          />
         </div>
       )}
     </section>

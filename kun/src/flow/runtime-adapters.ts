@@ -14,6 +14,7 @@ const MAX_HTTP_BYTES = 1024 * 1024
 export type RuntimeFlowAdapterDependencies = {
   model: ModelClient
   defaultModel: string
+  defaultWorkspace?: string
   attachments?: AttachmentStore
   runSubagent?: (input: { parentThreadId: string; parentTurnId: string; label: string; prompt: string; workspace?: string; model?: string; signal: AbortSignal; maxDurationMs: number }) => Promise<unknown>
   fetch?: typeof globalThis.fetch
@@ -37,7 +38,7 @@ export function buildRuntimeFlowAdapters(deps: RuntimeFlowAdapterDependencies): 
     return { kind: 'output', output: { untrusted: true, attachmentId, query, results } }
   })
   adapters.set('http', httpAdapter(deps.fetch ?? globalThis.fetch))
-  for (const format of ['docx', 'xlsx', 'pdf', 'pptx'] as const) adapters.set(`${format}_output`, outputAdapter(format))
+  for (const format of ['docx', 'xlsx', 'pdf', 'pptx'] as const) adapters.set(`${format}_output`, outputAdapter(format, deps.defaultWorkspace))
   return adapters
 }
 
@@ -69,7 +70,7 @@ function flowRequestTexts(value: unknown, depth = 0): string[] {
 async function collectModelText(model: ModelClient, input: { threadId: string; turnId: string; model: string; prompt: string; signal: AbortSignal; json: boolean }): Promise<string> {
   let text = ''
   const createdAt = new Date().toISOString()
-  for await (const chunk of model.stream({ threadId: input.threadId, turnId: input.turnId, model: input.model, prefix: [], history: [{ id: `flow_input_${input.turnId}`, turnId: input.turnId, threadId: input.threadId, role: 'user', status: 'completed', kind: 'user_message', text: input.prompt, createdAt, finishedAt: createdAt }], tools: [], responseFormat: input.json ? 'json_object' : undefined, temperature: input.json ? 0 : undefined, abortSignal: input.signal })) {
+  for await (const chunk of model.stream({ threadId: input.threadId, turnId: input.turnId, model: input.model, prefix: [], history: [{ id: `flow_input_${input.turnId}`, turnId: input.turnId, threadId: input.threadId, role: 'user', status: 'completed', kind: 'user_message', text: input.prompt, createdAt, finishedAt: createdAt }], tools: [], responseFormat: input.json ? 'json_object' : undefined, temperature: input.json ? 0 : undefined, ...(input.json ? { reasoningEffort: 'off' } : {}), abortSignal: input.signal })) {
     if (chunk.kind === 'assistant_text_delta') { text += chunk.text; if (text.length > MAX_MODEL_TEXT) throw new Error('Flow model output exceeds limit') }
     if (chunk.kind === 'error') throw new Error(chunk.message)
   }
@@ -97,23 +98,117 @@ function httpAdapter(fetchImpl: typeof globalThis.fetch): FlowNodeAdapter {
   }
 }
 
-function outputAdapter(format: 'docx' | 'xlsx' | 'pdf' | 'pptx'): FlowNodeAdapter {
+function outputAdapter(format: 'docx' | 'xlsx' | 'pdf' | 'pptx', defaultWorkspace?: string): FlowNodeAdapter {
   return async ({ node, input, definition }) => {
-    if (!definition.workspace) throw new Error(`${format.toUpperCase()} output requires a Flow workspace`)
-    const outputPath = await containedOutput(definition.workspace, stringValue(node.config.outputPath) ?? `flow-output/${node.id}.${format}`, format)
+    const workspace = definition.workspace?.trim() || defaultWorkspace?.trim() || ''
+    if (!workspace) throw new Error(`${format.toUpperCase()} output requires a Flow workspace`)
+    const outputPath = await containedOutput(workspace, stringValue(node.config.outputPath) ?? `flow-output/${node.id}.${format}`, format)
     const text = outputText(input); await mkdir(dirname(outputPath), { recursive: true })
     if (format === 'docx') await writeFile(outputPath, await docxBytes(text))
     else if (format === 'xlsx') await writeFile(outputPath, await xlsxBytes(input))
     else if (format === 'pdf') await writeFile(outputPath, pdfBytes(text))
     else await pptxFile(outputPath, text)
-    return { kind: 'output', output: { kind: 'file', format, path: outputPath, relativePath: relative(resolve(definition.workspace), outputPath) } }
+    return { kind: 'output', output: { kind: 'file', format, path: outputPath, relativePath: relative(resolve(workspace), outputPath) } }
   }
 }
 
 async function containedOutput(workspace: string, configured: string, format: string): Promise<string> { const root = resolve(workspace); const target = resolve(root, configured); const rel = relative(root, target); if (!rel || rel.startsWith('..') || resolve(target) === root) throw new Error('Flow output path escapes or replaces the workspace root'); if (!target.toLowerCase().endsWith(`.${format}`)) throw new Error(`Flow output path must end in .${format}`); return target }
 async function docxBytes(text: string): Promise<Buffer> { const zip = new JSZip(); zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'); zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'); zip.file('word/document.xml', `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${text.split(/\n/).map((line) => `<w:p><w:r><w:t xml:space="preserve">${xml(line)}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`); return zip.generateAsync({ type: 'nodebuffer' }) }
 async function xlsxBytes(input: unknown): Promise<Buffer> { const rows = Array.isArray(input) ? input : [input]; const values = rows.map((row) => Array.isArray(row) ? row : Object.values(objectValue(row))); const zip = new JSZip(); zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'); zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'); zip.file('xl/workbook.xml', '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Flow Output" sheetId="1" r:id="rId1"/></sheets></workbook>'); zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'); zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${values.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => `<c r="${column(c)}${r + 1}" t="inlineStr"><is><t>${xml(String(value ?? ''))}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`); return zip.generateAsync({ type: 'nodebuffer' }) }
-function pdfBytes(text: string): Buffer { const lines = text.split(/\n/).slice(0, 50).map((line) => line.replace(/[()\\]/g, '\\$&').replace(/[^\x20-\x7e]/g, '?')); const stream = `BT /F1 11 Tf 50 790 Td ${lines.map((line, index) => `${index ? '0 -15 Td ' : ''}(${line}) Tj`).join(' ')} ET`; const objects = ['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`]; let output = '%PDF-1.4\n'; const offsets = [0]; objects.forEach((object, index) => { offsets.push(Buffer.byteLength(output)); output += `${index + 1} 0 obj\n${object}\nendobj\n` }); const xref = Buffer.byteLength(output); output += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map((offset) => `${String(offset).padStart(10, '0')} 00000 n `).join('\n')}\ntrailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`; return Buffer.from(output) }
+function encodePdfUtf16BeHex(line: string): string {
+  const chunks: string[] = []
+  for (let i = 0; i < line.length; i += 1) {
+    chunks.push(line.charCodeAt(i).toString(16).padStart(4, '0').toUpperCase())
+  }
+  return `<${chunks.join('')}>`
+}
+
+function wrapPdfLines(text: string, maxCharsPerLine: number): string[] {
+  const result: string[] = []
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (!rawLine) {
+      result.push('')
+      continue
+    }
+    let current = ''
+    let units = 0
+    for (const ch of rawLine) {
+      const charUnits = ch.charCodeAt(0) > 0x7f ? 2 : 1
+      if (units + charUnits > maxCharsPerLine && current) {
+        result.push(current)
+        current = ch
+        units = charUnits
+      } else {
+        current += ch
+        units += charUnits
+      }
+    }
+    if (current) result.push(current)
+  }
+  return result
+}
+
+function pdfBytes(text: string): Buffer {
+  const hasNonAscii = /[^\x20-\x7e\r\n\t]/.test(text)
+  const wrapped = wrapPdfLines(text, hasNonAscii ? 76 : 88)
+  const linesPerPage = 48
+  const pages: string[][] = []
+  for (let i = 0; i < Math.max(1, wrapped.length); i += linesPerPage) {
+    pages.push(wrapped.slice(i, i + linesPerPage))
+  }
+
+  const objects: string[] = []
+  const pushObj = (body: string): number => {
+    objects.push(body)
+    return objects.length
+  }
+
+  // Reserve 1 = Catalog, 2 = Pages
+  pushObj('')
+  pushObj('')
+
+  let fontObjId: number
+  if (hasNonAscii) {
+    // Type0 CIDFont using Adobe-GB1 / STSong-Light + UniGB-UTF16-H renders CJK & Unicode cleanly across Preview, Chrome, Acrobat, pdf.js
+    const descendantId = pushObj(
+      '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /DW 1000 >>'
+    )
+    fontObjId = pushObj(
+      `<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light-UniGB-UTF16-H /Encoding /UniGB-UTF16-H /DescendantFonts [${descendantId} 0 R] >>`
+    )
+  } else {
+    fontObjId = pushObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+  }
+
+  const pageIds: number[] = []
+  for (const pageLines of pages) {
+    const ops = pageLines.map((line, index) => {
+      const move = index ? '0 -15 Td ' : ''
+      if (hasNonAscii) return `${move}${encodePdfUtf16BeHex(line)} Tj`
+      const escaped = line.replace(/[()\\]/g, '\\$&')
+      return `${move}(${escaped}) Tj`
+    })
+    const stream = `BT /F1 11 Tf 48 792 Td ${ops.join(' ')} ET`
+    const contentId = pushObj(`<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}\nendstream`)
+    const pageId = pushObj(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontObjId} 0 R >> >> /Contents ${contentId} 0 R >>`
+    )
+    pageIds.push(pageId)
+  }
+
+  objects[0] = '<< /Type /Catalog /Pages 2 0 R >>'
+  objects[1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`
+
+  let output = '%PDF-1.4\n'
+  const offsets = [0]
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(output, 'utf8'))
+    output += `${index + 1} 0 obj\n${object}\nendobj\n`
+  })
+  const xref = Buffer.byteLength(output, 'utf8')
+  output += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map((offset) => `${String(offset).padStart(10, '0')} 00000 n `).join('\n')}\ntrailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`
+  return Buffer.from(output, 'utf8')
+}
 async function pptxFile(path: string, text: string): Promise<void> { const pptx = new PptxGenJS(); pptx.layout = 'LAYOUT_WIDE'; const slide = pptx.addSlide(); slide.addText(text.slice(0, 5000), { x: 0.6, y: 0.6, w: 12, h: 6, fontSize: 18, breakLine: false }); await pptx.writeFile({ fileName: path, compression: true }) }
 function promptFor(config: Record<string, unknown>, input: unknown): string { return `${stringValue(config.prompt) ?? ''}\n${JSON.stringify(input)}`.trim().slice(0, 256_000) }
 function outputText(value: unknown): string { if (typeof value === 'string') return value; const record = objectValue(value); if (typeof record.text === 'string') return record.text; return JSON.stringify(value, null, 2) }

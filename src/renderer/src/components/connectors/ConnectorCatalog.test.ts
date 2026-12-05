@@ -139,5 +139,35 @@ describe('ConnectorCatalog', () => {
     expect(container.textContent).toContain('DingTalk')
     expect(container.textContent).not.toContain('Research Service')
     expect(container.textContent).not.toContain('Feishu / Lark')
+    expect(container.textContent).not.toContain('BrowserSkill')
+
+    props.query = '浏览器'
+    await render()
+    expect(container.textContent).toContain('BrowserSkill')
+    expect(container.textContent).not.toContain('DingTalk')
+  })
+
+  it('shows green connected badge with checkmark for connected DingTalk and BrowserSkill connectors', async () => {
+    mocks.runtimeRequest.mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: JSON.stringify({
+        capabilities: {
+          dingtalk: { enabled: true, available: true, credentialState: 'valid', identityVerified: true }
+        }
+      })
+    })
+    Object.defineProperty(window, 'workwise', {
+      configurable: true,
+      value: {
+        diagnoseManagedTool: diagnose,
+        diagnoseBrowserSkill: vi.fn().mockResolvedValue({ status: { enabled: true, state: 'ready' } })
+      }
+    })
+    await render()
+    const dingCard = button('View DingTalk connection').closest('article')!
+    const browserCard = button('View BrowserSkill browser connection').closest('article')!
+    expect(dingCard.innerHTML).toContain('text-emerald-700')
+    expect(browserCard.innerHTML).toContain('text-emerald-700')
   })
 })

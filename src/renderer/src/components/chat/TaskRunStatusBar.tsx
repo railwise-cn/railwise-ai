@@ -44,7 +44,7 @@ type RevisionRequest = { expectedRevision: number; idempotencyKey: string }
 const ACTIVE_STATUSES = new Set<TaskRunStatus>(['queued', 'running', 'retrying'])
 const TERMINAL_STATUSES = new Set<TaskRunStatus>(['completed', 'failed', 'cancelled'])
 const EMPTY_CONTROLS: readonly ChatBlock[] = []
-const taskButtonClass = 'max-w-full rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-ds-ink shadow-2xs transition hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]'
+const taskButtonClass = 'max-w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-left text-xs font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50'
 
 type AnsweredTaskQuestion = { requestId: string; question: string; answer: string }
 type PausedTaskQuestion = { turnId: string; requestId: string; questions: string[] }
@@ -180,7 +180,7 @@ export function TaskRunStatusBar(props: Props): ReactElement | null {
     : groups.flatMap(group => currentTaskBranch(group.all, group.root).members
         .filter(task => TERMINAL_STATUSES.has(task.status) && !visibleTaskIds.has(task.id)))
   if (current.length === 0 && historicalTasks.length === 0) return null
-  return <div className="my-1.5 min-w-0 rounded-xl border border-slate-200/85 bg-slate-50/80 px-3.5 py-2 shadow-2xs empty:hidden dark:border-white/[0.08] dark:bg-white/[0.03]">
+  return <div className="my-1.5 min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2 empty:hidden">
     {current.map(group => <ConversationTask key={group.root.id} {...props} {...presented} group={group} live={live}
       composerReplies={props.composerReplies && current.length === 1}
       showTitle={current.length > 1} isPrimary={group === primary} />)}
@@ -453,7 +453,7 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
           type="button"
           disabled={disabled}
           onClick={() => void run('extend_and_continue')}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
         >
           <Play className="h-3 w-3 fill-current" />
           {t('taskBudgetExtendAndContinue')}

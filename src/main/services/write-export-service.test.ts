@@ -32,8 +32,7 @@ import {
   buildWriteExportFileName,
   buildWriteExportHtmlDocument,
   copyWriteDocumentAsRichText,
-  exportWriteDocument,
-  resolveBundledMarkdownConverter
+  exportWriteDocument
 } from './write-export-service'
 import { buildDocxFromMarkdown, decodeHtmlEntities } from './write-docx-service'
 import { resolveExportTemplate } from './write-docx-styles'
@@ -337,35 +336,6 @@ describe('write-export-service helpers', () => {
     const html = await buildWriteExportHtmlDocument({ sourcePath, workspaceRoot, content: '![active](./active.svg)' })
     expect(html).not.toContain('data:image/svg+xml')
     expect(html).not.toContain('file:')
-  })
-
-  it('discovers bundled platform converters from WORKWISE_CONVERTER_ROOT', async () => {
-    const previous = process.env.WORKWISE_CONVERTER_ROOT
-    const converterRoot = join(workspaceRoot, 'converters')
-    const platformDir = process.platform === 'win32'
-      ? 'win32-x64'
-      : process.platform === 'darwin' && process.arch === 'arm64'
-        ? 'darwin-arm64'
-        : `${process.platform}-${process.arch}`
-    const pandocName = process.platform === 'win32' ? 'pandoc.exe' : 'pandoc'
-    const md2docxName = process.platform === 'win32' ? 'md2docx.exe' : 'md2docx.bin'
-    await mkdir(join(converterRoot, platformDir), { recursive: true })
-    await writeFile(join(converterRoot, platformDir, pandocName), '')
-    await writeFile(join(converterRoot, platformDir, md2docxName), '')
-    process.env.WORKWISE_CONVERTER_ROOT = converterRoot
-
-    try {
-      expect(resolveBundledMarkdownConverter()).toEqual({
-        pandocPath: join(converterRoot, platformDir, pandocName),
-        md2docxPath: join(converterRoot, platformDir, md2docxName)
-      })
-    } finally {
-      if (previous === undefined) {
-        delete process.env.WORKWISE_CONVERTER_ROOT
-      } else {
-        process.env.WORKWISE_CONVERTER_ROOT = previous
-      }
-    }
   })
 })
 

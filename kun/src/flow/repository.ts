@@ -17,7 +17,7 @@ export class FlowRepository {
     const existing = existsSync(path)
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     this.db = new Database(path)
-    this.db.pragma('journal_mode = WAL'); this.db.pragma('foreign_keys = ON')
+    this.db.pragma('journal_mode = WAL'); this.db.pragma('busy_timeout = 5000'); this.db.pragma('foreign_keys = ON')
     if (existing && (this.db.pragma('user_version', { simple: true }) as number) < 1) {
       const backup = `${path}.before-delivery-v1.sqlite`
       if (!existsSync(backup)) this.db.exec(`VACUUM INTO '${backup.replaceAll("'", "''")}'`)

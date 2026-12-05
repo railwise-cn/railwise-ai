@@ -74,18 +74,33 @@ export function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced
 }
 
-export function inlineAgentPosition(selection: {
-  anchorRect?: { left: number; top: number; bottom: number; width: number } | null
-}): WriteInlineAgentPosition | null {
+function currentDocumentCssZoom(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) return 1
+  const raw = window.getComputedStyle(document.body).getPropertyValue('zoom')
+  const parsed = Number.parseFloat(raw)
+  return Number.isFinite(parsed) && parsed > 0.25 && parsed < 4 ? parsed : 1
+}
+
+export function inlineAgentPosition(
+  selection: {
+    anchorRect?: { left: number; top: number; bottom: number; width: number } | null
+  },
+  options?: { expanded?: boolean; estimatedHeight?: number }
+): WriteInlineAgentPosition | null {
   const rect = selection.anchorRect
   if (!rect) return null
-  const width = clamp(Math.round(window.innerWidth * 0.24), INLINE_AGENT_MIN_WIDTH, INLINE_AGENT_MAX_WIDTH)
-  const height = INLINE_AGENT_FALLBACK_HEIGHT
-  const viewportWidth = window.innerWidth
-  const viewportHeight = window.innerHeight
-  const left = clamp(rect.left + rect.width / 2 - width / 2, 16, viewportWidth - width - 16)
-  const bottomTop = rect.bottom + 8
-  const topTop = rect.top - height - 8
+  const zoom = currentDocumentCssZoom()
+  const leftCoord = rect.left / zoom
+  const topCoord = rect.top / zoom
+  const bottomCoord = rect.bottom / zoom
+  const widthCoord = rect.width / zoom
+  const viewportWidth = window.innerWidth / zoom
+  const viewportHeight = window.innerHeight / zoom
+  const width = clamp(Math.round(viewportWidth * 0.24), INLINE_AGENT_MIN_WIDTH, INLINE_AGENT_MAX_WIDTH)
+  const height = options?.estimatedHeight ?? (options?.expanded ? 196 : INLINE_AGENT_FALLBACK_HEIGHT)
+  const left = clamp(leftCoord + widthCoord / 2 - width / 2, 16, viewportWidth - width - 16)
+  const bottomTop = bottomCoord + 8
+  const topTop = topCoord - height - 8
   const useTop = bottomTop + height > viewportHeight - 16 && topTop >= 16
   const top = clamp(useTop ? topTop : bottomTop, 16, viewportHeight - height - 16)
   return {
@@ -97,26 +112,26 @@ export function inlineAgentPosition(selection: {
 }
 
 export function modeButtonClass(active: boolean): string {
-  return `inline-flex h-8 items-center justify-center rounded-lg px-2.5 text-[13px] transition ${
+  return `inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-[6px] px-2.5 text-[12px] font-medium transition ${
     active
-      ? 'bg-white text-ds-ink shadow-sm ring-1 ring-ds-border-muted dark:bg-white/10 dark:ring-white/10'
-      : 'text-ds-faint hover:bg-white/70 hover:text-ds-ink dark:hover:bg-white/8'
+      ? 'bg-ds-card text-ds-ink shadow-2xs ring-1 ring-ds-border-muted/80 dark:bg-white/12 dark:ring-white/10'
+      : 'text-ds-muted hover:text-ds-ink'
   }`
 }
 
 export function toolbarIconButtonClass(active = false): string {
-  return `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-faint transition ${
+  return `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition ${
     active
-      ? 'bg-accent/10 text-accent'
-      : 'hover:bg-white/70 hover:text-ds-ink dark:hover:bg-white/8'
+      ? 'bg-accent/12 text-accent'
+      : 'hover:bg-ds-hover hover:text-ds-ink'
   }`
 }
 
 export function toolbarMenuButtonClass(active = false): string {
-  return `inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[12.5px] font-medium text-ds-faint transition ${
+  return `inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium text-ds-muted transition ${
     active
-      ? 'bg-accent/10 text-accent'
-      : 'hover:bg-white/70 hover:text-ds-ink dark:hover:bg-white/8'
+      ? 'bg-accent/12 text-accent'
+      : 'hover:bg-ds-hover hover:text-ds-ink'
   }`
 }
 

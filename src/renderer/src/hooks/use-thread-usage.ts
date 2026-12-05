@@ -11,11 +11,14 @@ export type ThreadUsageSummary = {
   totalTokens: number
   costUsd: number
   costCny: number | null
+  costKnown: boolean
   cacheSavingsUsd: number
   cacheSavingsCny: number | null
   tokenEconomySavingsTokens: number
   tokenEconomySavingsUsd: number
   tokenEconomySavingsCny: number | null
+  lastPromptTokens: number | null
+  contextWindowTokens: number | null
   turns: number
 }
 
@@ -57,7 +60,13 @@ function formatMoneyValue(value: number): string {
   return safeValue.toFixed(safeValue >= 1 ? 2 : 4)
 }
 
-export function formatCost(costUsd: number, locale = fallbackLocale(), costCny?: number | null): string {
+export function formatCost(
+  costUsd: number,
+  locale = fallbackLocale(),
+  costCny?: number | null,
+  costKnown = true
+): string {
+  if (!costKnown) return '—'
   if (isChineseLocale(locale)) {
     const safeUsd = Number.isFinite(costUsd) ? costUsd : 0
     const value = typeof costCny === 'number' && Number.isFinite(costCny) ? costCny : safeUsd * 7.2
@@ -91,7 +100,7 @@ export async function loadThreadUsage(threadId: string): Promise<ThreadUsageSumm
   if (!bucket) return null
   const inputTokens = usageNumber(bucket.input_tokens)
   const outputTokens = usageNumber(bucket.output_tokens)
-  const reasoningTokens = usageNumber(bucket.reasoning_tokens)
+  const reasoningTokens = usageNumber(bucket.reasoning_tokens ?? bucket.reasoningTokens)
   const bucketCacheHitRate = usageRate(bucket.cache_hit_rate)
   const hasBucketCacheTelemetry = bucketCacheHitRate !== null
   const cachedTokens = hasBucketCacheTelemetry
@@ -104,13 +113,25 @@ export async function loadThreadUsage(threadId: string): Promise<ThreadUsageSumm
   const totalTokens = inputTokens + outputTokens
   const costUsd = usageNumber(bucket.cost_usd)
   const costCny = hasFiniteNumber(bucket, 'cost_cny') ? usageNumber(bucket.cost_cny) : null
-  const cacheSavingsUsd = usageNumber(bucket.cache_savings_usd)
-  const cacheSavingsCny = hasFiniteNumber(bucket, 'cache_savings_cny') ? usageNumber(bucket.cache_savings_cny) : null
+  const rawCostKnown = bucket.cost_known ?? bucket.costKnown
+  const costKnown = typeof rawCostKnown === 'boolean'
+    ? rawCostKnown
+    : (costUsd > 0 || (costCny ?? 0) > 0 || hasFiniteNumber(bucket, 'cost_usd') || hasFiniteNumber(bucket, 'cost_cny'))
+  const cacheSavingsUsd = usageNumber(bucket.cache_savings_usd ?? bucket.cacheSavingsUsd)
+  const cacheSavingsCny = hasFiniteNumber(bucket, 'cache_savings_cny')
+    ? usageNumber(bucket.cache_savings_cny)
+    : hasFiniteNumber(bucket, 'cacheSavingsCny')
+      ? usageNumber(bucket.cacheSavingsCny)
+      : null
   const tokenEconomySavingsTokens = usageNumber(bucket.token_economy_savings_tokens)
   const tokenEconomySavingsUsd = usageNumber(bucket.token_economy_savings_usd)
   const tokenEconomySavingsCny = hasFiniteNumber(bucket, 'token_economy_savings_cny')
     ? usageNumber(bucket.token_economy_savings_cny)
     : null
+  const rawLastPromptTokens = usageNumber(bucket.last_prompt_tokens ?? bucket.lastPromptTokens)
+  const lastPromptTokens = rawLastPromptTokens > 0 ? rawLastPromptTokens : null
+  const rawContextWindowTokens = usageNumber(bucket.context_window_tokens ?? bucket.contextWindowTokens)
+  const contextWindowTokens = rawContextWindowTokens > 0 ? rawContextWindowTokens : null
   const turns = usageNumber(bucket.turns)
   if (
     totalTokens <= 0 &&
@@ -134,11 +155,14 @@ export async function loadThreadUsage(threadId: string): Promise<ThreadUsageSumm
     totalTokens,
     costUsd,
     costCny,
+    costKnown,
     cacheSavingsUsd,
     cacheSavingsCny,
     tokenEconomySavingsTokens,
     tokenEconomySavingsUsd,
     tokenEconomySavingsCny,
+    lastPromptTokens,
+    contextWindowTokens,
     turns
   }
 }

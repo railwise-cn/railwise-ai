@@ -192,6 +192,7 @@ export type DocumentEngineServiceOptions = {
   arch?: string
   runner?: DocumentEngineRunner
   unlimitedOcr?: UnlimitedOcrService
+  mineruInstaller?: MineruInstallerService
   parseTimeoutMs?: number
 }
 
@@ -207,8 +208,9 @@ export class DocumentEngineError extends Error {
 
 export class DocumentEngineService {
   private readonly active = new Map<string, AbortController>()
-  private readonly options: Required<Omit<DocumentEngineServiceOptions, 'runner' | 'unlimitedOcr'>> & {
+  private readonly options: Required<Omit<DocumentEngineServiceOptions, 'runner' | 'unlimitedOcr' | 'mineruInstaller'>> & {
     runner?: DocumentEngineRunner
+    mineruInstaller?: MineruInstallerService
   }
   private readonly mineruInstaller: MineruInstallerService
   private readonly unlimitedOcr: UnlimitedOcrService
@@ -221,10 +223,11 @@ export class DocumentEngineService {
       platform: options.platform ?? process.platform,
       arch: options.arch ?? process.arch,
       parseTimeoutMs: normalizeParseTimeout(options.parseTimeoutMs),
-      runner: options.runner
+      runner: options.runner,
+      mineruInstaller: options.mineruInstaller
     }
     this.unlimitedOcr = options.unlimitedOcr ?? new UnlimitedOcrService()
-    this.mineruInstaller = new MineruInstallerService({
+    this.mineruInstaller = options.mineruInstaller ?? new MineruInstallerService({
       toolsRoot: this.options.toolsRoot,
       platform: this.options.platform
     })
@@ -357,7 +360,11 @@ export class DocumentEngineService {
       throwIfDocumentParseAborted(controller.signal)
       const sourceSha256 = await sha256File(inputPath, controller.signal)
       throwIfDocumentParseAborted(controller.signal)
-      const mineruAvailable = this.options.runner ? true : await this.mineruInstaller.isInstalled()
+      const mineruAvailable = this.options.mineruInstaller
+        ? await this.mineruInstaller.isInstalled()
+        : this.options.runner
+          ? true
+          : await this.mineruInstaller.isInstalled()
       throwIfDocumentParseAborted(controller.signal)
       let unlimitedOcrServerUrl = ''
       const unlimitedOcrRequired = request.preferredEngine === 'unlimited-ocr-local'
@@ -541,10 +548,49 @@ export class DocumentEngineService {
           pageTextCharacters: pdfAnalysis?.pages.reduce((sum, page) => sum + page.text.length, 0)
         })
         if (quality.needsAccurateEngine) {
-          response.warnings = [
-            ...(response.warnings ?? []),
-            `This document may need high-accuracy parsing (${quality.reasons.join(', ')}); choose high-accuracy parsing to use configured Unlimited-OCR or MinerU.`
-          ]
+          const autoAccurateEngine: DocumentEngineId | null = unlimitedOcrServerUrl
+            ? 'unlimited-ocr-local'
+            : mineruAvailable
+              ? 'mineru-local'
+              : null
+          if (autoAccurateEngine) {
+            try {
+              const accurateResponse = await this.runEngine({
+                parseId,
+                engine: autoAccurateEngine,
+                workspaceRoot,
+                inputPath,
+                outputDirectory: attemptDirectory,
+                signal: controller.signal,
+                unlimitedOcrServerUrl,
+                ...(autoAccurateEngine === 'unlimited-ocr-local' && unlimitedOcrEngineVersion
+                  ? { unlimitedOcrEngineVersion }
+                  : {})
+              })
+              if (accurateResponse.ok && accurateResponse.markdownPath) {
+                response = {
+                  ...accurateResponse,
+                  engine: accurateResponse.engine ?? autoAccurateEngine,
+                  warnings: [
+                    ...(accurateResponse.warnings ?? []),
+                    `Auto mode switched to ${autoAccurateEngine} after detecting low-text/scanned PDF signals (${quality.reasons.join(', ')}).`
+                  ]
+                }
+                routeFallbackFrom = 'markitdown'
+              }
+            } catch (accurateError) {
+              if (controller.signal.aborted) throw documentParseAbortError(controller.signal)
+              response.warnings = [
+                ...(response.warnings ?? []),
+                `Auto high-accuracy OCR fallback (${autoAccurateEngine}) failed; kept MarkItDown output: ${safeErrorMessage(accurateError)}`
+              ]
+            }
+          } else {
+            response.warnings = [
+              ...(response.warnings ?? []),
+              `This document may need high-accuracy parsing (${quality.reasons.join(', ')}); choose high-accuracy parsing to use configured Unlimited-OCR or MinerU.`
+            ]
+          }
         }
       }
       if (!response.ok || !response.markdownPath) {

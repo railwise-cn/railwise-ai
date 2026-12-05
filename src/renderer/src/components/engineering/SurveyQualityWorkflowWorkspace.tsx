@@ -20,8 +20,8 @@ type View = {
 type Operation = (stillCurrent: () => boolean) => Promise<View>
 type EditableWorkflowKind = 'check' | 'issue-opened' | 'correction-recorded' | 'issue-rechecked' | 'stage-started' | 'stage-completed' | 'rule-applicability' | 'rule-revoked'
 const editableKinds: EditableWorkflowKind[] = ['check', 'issue-opened', 'correction-recorded', 'issue-rechecked', 'stage-started', 'stage-completed', 'rule-applicability', 'rule-revoked']
-const buttonClass = 'min-h-9 max-w-full rounded border border-ds-border px-3 py-2 text-left text-[11px] hover:bg-ds-hover disabled:opacity-50'
-const inputClass = 'mt-1 block min-h-9 w-full rounded border border-ds-border bg-ds-main p-2 text-[11px] text-ds-ink disabled:opacity-50'
+const buttonClass = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50'
+const inputClass = 'mt-1 block min-h-8 w-full rounded-lg border border-ds-border bg-ds-main px-2.5 py-1 text-[12px] text-ds-ink disabled:opacity-50'
 
 function rememberQualityPlanMaterials(materialNames: Map<string, string>, source: { plan: QualityPlan }): void {
   for (const member of source.plan.artifact.members) {

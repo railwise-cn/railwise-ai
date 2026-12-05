@@ -157,6 +157,30 @@ function canonicalTermCandidates(content: string, paragraph: { from: number; to:
     .slice(0, 1)
 }
 
+function buildNormalizedIndexMap(raw: string): {
+  normalized: string
+  rawStarts: number[]
+  rawEnds: number[]
+} {
+  let normalized = ''
+  const rawStarts: number[] = []
+  const rawEnds: number[] = []
+  let i = 0
+  while (i < raw.length) {
+    const codePoint = raw.codePointAt(i)!
+    const rawLen = codePoint > 0xffff ? 2 : 1
+    const chunk = raw.slice(i, i + rawLen)
+    const normChunk = normalizeCase(chunk)
+    for (let k = 0; k < normChunk.length; k += 1) {
+      rawStarts.push(i)
+      rawEnds.push(i + rawLen)
+    }
+    normalized += normChunk
+    i += rawLen
+  }
+  return { normalized, rawStarts, rawEnds }
+}
+
 function changesForTerm(
   content: string,
   paragraph: { from: number; to: number },
@@ -166,18 +190,24 @@ function changesForTerm(
 ): WriteTermPropagationChange[] {
   const changes: WriteTermPropagationChange[] = []
   const paragraphText = content.slice(paragraph.from, paragraph.to)
-  const paragraphLower = normalizeCase(paragraphText)
+  const { normalized: paragraphLower, rawStarts, rawEnds } = buildNormalizedIndexMap(paragraphText)
   const normalizedSearch = normalizeCase(searchText)
+  if (!normalizedSearch) return changes
   let searchFrom = 0
 
   while (changes.length < MAX_PROPAGATION_CHANGES) {
     const index = paragraphLower.indexOf(normalizedSearch, searchFrom)
     if (index < 0) break
 
-    const from = paragraph.from + index
-    const to = from + searchText.length
+    const normEnd = index + normalizedSearch.length - 1
+    const rawStart = rawStarts[index]
+    const rawEnd = rawEnds[normEnd]
+    searchFrom = index + Math.max(1, normalizedSearch.length)
+    if (rawStart === undefined || rawEnd === undefined || rawEnd <= rawStart) continue
+
+    const from = paragraph.from + rawStart
+    const to = paragraph.from + rawEnd
     const existing = content.slice(from, to)
-    searchFrom = index + Math.max(1, searchText.length)
 
     if (skip && from < skip.to && to > skip.from) continue
     if (existing === replacement) continue

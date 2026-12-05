@@ -130,13 +130,36 @@ export const defaultReadLocalToolOperations: ReadLocalToolOperations = {
   resizeImage: resizeImageWithSips
 }
 
+const SENSITIVE_SUBPROCESS_ENV_KEYS = new Set([
+  'WORKWISE_RUNTIME_TOKEN',
+  'DEEPSEEK_API_KEY',
+  'WORKWISE_FLOW_SECRET_STORE_KEY',
+  'RAILWISE_DOCUMENT_EXPORT_TOKEN',
+  'WORKWISE_MODEL_PROVIDERS_SECRET',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'GEMINI_API_KEY'
+])
+
+const SENSITIVE_SUBPROCESS_ENV_PATTERN = /^(?:WORKWISE_MCP_|WORKWISE_SECRET_|RAILWISE_.*(?:TOKEN|SECRET|KEY)$)/i
+
+export function sanitizeToolSubprocessEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue
+    if (SENSITIVE_SUBPROCESS_ENV_KEYS.has(key) || SENSITIVE_SUBPROCESS_ENV_PATTERN.test(key)) continue
+    sanitized[key] = value
+  }
+  return sanitized
+}
+
 export function createLocalBashOperations(): BashLocalToolOperations {
   return {
     exec: async (command, cwd, options) => {
       const { shell, args, name } = shellRuntimeInfo()
       const child = spawn(shell, shellCommandArgs({ shell, args }, command), {
         cwd,
-        env: process.env,
+        env: sanitizeToolSubprocessEnv(process.env),
         detached: process.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true

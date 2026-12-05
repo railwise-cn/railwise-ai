@@ -65,6 +65,20 @@ export const GuiDesignContextSchema = z.object({
 })
 export type GuiDesignContextJson = z.infer<typeof GuiDesignContextSchema>
 
+/**
+ * Native PPTX editor context attached by the renderer for a slide-editing turn.
+ * Exposes structured `pptx_propose_operations` and `pptx_insert_image` tools
+ * strictly scoped to the active document & slide.
+ */
+export const GuiPptxContextSchema = z.object({
+  workspaceRoot: z.string().min(1),
+  documentId: z.string().min(1).max(160),
+  slideId: z.string().min(1).max(160),
+  slideIndex: z.number().int().nonnegative(),
+  revision: z.number().int().nonnegative()
+})
+export type GuiPptxContextJson = z.infer<typeof GuiPptxContextSchema>
+
 export const TurnStatus = z.enum([
   'queued',
   'running',
@@ -108,6 +122,7 @@ export const TurnSchema = z.object({
   toolCatalogDrift: z.boolean().optional(),
   guiPlan: GuiPlanContextSchema.optional(),
   guiDesign: GuiDesignContextSchema.optional(),
+  guiPptx: GuiPptxContextSchema.optional(),
   /**
    * Optional per-turn mode override. When set, it takes precedence over
    * the thread mode for this turn (e.g. a Plan-mode turn inside an
@@ -150,6 +165,7 @@ export const StartTurnRequest = z.object({
    */
   guiPlan: GuiPlanContextSchema.optional(),
   guiDesign: GuiDesignContextSchema.optional(),
+  guiPptx: GuiPptxContextSchema.optional(),
   /**
    * True when the caller cannot relay structured input prompts to a
    * user (IM bridges such as WeChat/Feishu, headless runs). The turn

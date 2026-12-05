@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import {
   CUSTOM_IMAGE_GENERATION_PROVIDER_ID,
   DEFAULT_IMAGE_GENERATION_PROTOCOL,
@@ -6,6 +6,10 @@ import {
   resolveKunImageGenerationSettings
 } from '@shared/app-settings'
 import { SecretInput, SettingsCard, SettingRow, Toggle } from './settings-controls'
+import {
+  formatProviderConnectionMessage,
+  getProviderConnectionTester
+} from '../lib/provider-connection'
 
 const DEFAULT_IMAGE_GENERATION = {
   enabled: false,
@@ -16,6 +20,20 @@ const DEFAULT_IMAGE_GENERATION = {
   model: '',
   defaultSize: '',
   timeoutMs: 180000
+}
+
+function normalizeSizeDraft(raw: string): string {
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed || trimmed === 'auto') return trimmed
+  const match = trimmed.match(/^(\d+)\s*[x×*]\s*(\d+)$/)
+  if (!match) return ''
+  return `${match[1]}x${match[2]}`
+}
+
+function clampTimeoutDraft(raw: string, fallback: number): number {
+  const parsed = Number(raw.trim())
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback
+  return Math.min(600000, Math.max(10000, Math.round(parsed)))
 }
 
 export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, any> }): ReactElement {
@@ -45,6 +63,26 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     ? []
     : selectedProviderImage?.models ?? []
   const [showImageGenApiKey, setShowImageGenApiKey] = useState(false)
+  const [modelDraft, setModelDraft] = useState(imageGeneration.model || effectiveImageGeneration.model || '')
+  const [defaultSizeDraft, setDefaultSizeDraft] = useState(imageGeneration.defaultSize || '')
+  const [defaultSizeError, setDefaultSizeError] = useState('')
+  const [timeoutDraft, setTimeoutDraft] = useState(String(imageGeneration.timeoutMs ?? 180000))
+  const [testingConnection, setTestingConnection] = useState(false)
+  const [connectionStatus, setConnectionStatus] = useState<{ ok: boolean; message: string } | null>(null)
+
+  useEffect(() => {
+    setModelDraft(imageGeneration.model || effectiveImageGeneration.model || '')
+  }, [imageGeneration.model, effectiveImageGeneration.model])
+
+  useEffect(() => {
+    setDefaultSizeDraft(imageGeneration.defaultSize || '')
+    setDefaultSizeError('')
+  }, [imageGeneration.defaultSize])
+
+  useEffect(() => {
+    setTimeoutDraft(String(imageGeneration.timeoutMs ?? 180000))
+  }, [imageGeneration.timeoutMs])
+
   const updateImageGeneration = (patch: Record<string, unknown>): void => {
     updateKun({
       imageGeneration: {
@@ -52,6 +90,111 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
         ...patch
       }
     })
+  }
+
+  const commitModelDraft = (): void => {
+    const trimmed = modelDraft.trim()
+    if (trimmed !== imageGeneration.model) {
+      updateImageGeneration({ model: trimmed })
+    }
+  }
+
+  const commitDefaultSizeDraft = (): void => {
+    const trimmed = defaultSizeDraft.trim()
+    if (!trimmed) {
+      setDefaultSizeError('')
+      if (imageGeneration.defaultSize) updateImageGeneration({ defaultSize: '' })
+      return
+    }
+    const normalized = normalizeSizeDraft(trimmed)
+    if (!normalized) {
+      setDefaultSizeError('请输入 auto 或 宽x高 格式（如 1024x1024）')
+      return
+    }
+    setDefaultSizeError('')
+    setDefaultSizeDraft(normalized)
+    if (normalized !== imageGeneration.defaultSize) {
+      updateImageGeneration({ defaultSize: normalized })
+    }
+  }
+
+  const commitTimeoutDraft = (): void => {
+    const clamped = clampTimeoutDraft(timeoutDraft, imageGeneration.timeoutMs ?? 180000)
+    setTimeoutDraft(String(clamped))
+    if (clamped !== imageGeneration.timeoutMs) {
+      updateImageGeneration({ timeoutMs: clamped })
+    }
+  }
+
+  const handleTestConnection = async (): Promise<void> => {
+    setTestingConnection(true)
+    setConnectionStatus(null)
+    try {
+      const resolved = form ? resolveKunImageGenerationSettings(form) : effectiveImageGeneration
+      const baseUrl = (resolved.baseUrl || '').trim().replace(/\/+$/, '')
+      const apiKey = (resolved.apiKey || '').trim()
+      const model = (modelDraft.trim() || resolved.model || '').trim()
+      const locale = typeof form?.locale === 'string' ? form.locale : 'zh'
+      if (!baseUrl || !apiKey || !model) {
+        const missing = [
+          !baseUrl ? 'Base URL' : '',
+          !apiKey ? 'API Key' : '',
+          !model ? 'Model' : ''
+        ].filter(Boolean)
+        setConnectionStatus({
+          ok: false,
+          message: locale === 'en'
+            ? `Incomplete settings, missing: ${missing.join(', ')}`
+            : `配置不完整，缺少：${missing.join('、')}`
+        })
+        return
+      }
+      const tester = getProviderConnectionTester()
+      if (!tester) {
+        setConnectionStatus({
+          ok: false,
+          message: locale === 'en'
+            ? 'Connection test is unavailable in this build.'
+            : '当前环境暂不支持主进程连接检测。'
+        })
+        return
+      }
+      const probeBaseUrl = resolved.protocol === 'minimax-image'
+        ? baseUrl
+        : baseUrl.replace(/\/images\/(?:generations|edits)$/i, '')
+      const result = await tester({
+        baseUrl: probeBaseUrl,
+        apiKey,
+        model,
+        apiFormat: resolved.protocol === 'minimax-image' ? 'minimax-image' : 'chat_completions',
+        timeoutMs: 12_000
+      })
+      if (result.ok) {
+        setConnectionStatus({
+          ok: true,
+          message: `${formatProviderConnectionMessage(result, locale)} · ${model}`
+        })
+      } else if (result.status === 405) {
+        setConnectionStatus({
+          ok: true,
+          message: locale === 'en'
+            ? `Endpoint reachable (HTTP 405, ${result.latencyMs}ms; GET probe unsupported, credentials ready)`
+            : `端点可达（HTTP 405，${result.latencyMs}ms；接口不支持 GET 探测，凭据配置已就绪）`
+        })
+      } else {
+        setConnectionStatus({
+          ok: false,
+          message: formatProviderConnectionMessage(result, locale)
+        })
+      }
+    } catch (error) {
+      setConnectionStatus({
+        ok: false,
+        message: `连接失败：${error instanceof Error ? error.message : String(error)}`
+      })
+    } finally {
+      setTestingConnection(false)
+    }
   }
 
   return (
@@ -129,7 +272,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                 description={t('imageGenBaseUrlDesc')}
                 control={
                   <input
-                    className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
+                    className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                     value={imageGeneration.baseUrl}
                     placeholder={t('imageGenBaseUrlPlaceholder')}
                     onChange={(e) => updateImageGeneration({ baseUrl: e.target.value })}
@@ -161,10 +304,14 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
               <div className="w-full min-w-0 md:max-w-md">
                 <input
                   list="image-generation-model-options"
-                  className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
-                  value={imageGeneration.model || effectiveImageGeneration.model}
+                  className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                  value={modelDraft}
                   placeholder={t('imageGenModelPlaceholder')}
-                  onChange={(e) => updateImageGeneration({ model: e.target.value })}
+                  onChange={(e) => setModelDraft(e.target.value)}
+                  onBlur={commitModelDraft}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitModelDraft()
+                  }}
                 />
                 <datalist id="image-generation-model-options">
                   {imageModelOptions.map((model: string) => (
@@ -178,12 +325,24 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             title={t('imageGenDefaultSize')}
             description={t('imageGenDefaultSizeDesc')}
             control={
-              <input
-                className="w-40 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
-                value={imageGeneration.defaultSize}
-                placeholder="1024x1024"
-                onChange={(e) => updateImageGeneration({ defaultSize: e.target.value })}
-              />
+              <div className="grid gap-1">
+                <input
+                  className="w-40 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                  value={defaultSizeDraft}
+                  placeholder="1024x1024"
+                  onChange={(e) => {
+                    setDefaultSizeDraft(e.target.value)
+                    if (defaultSizeError) setDefaultSizeError('')
+                  }}
+                  onBlur={commitDefaultSizeDraft}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitDefaultSizeDraft()
+                  }}
+                />
+                {defaultSizeError ? (
+                  <span className="text-[12px] text-rose-600 dark:text-rose-300">{defaultSizeError}</span>
+                ) : null}
+              </div>
             }
           />
           <SettingRow
@@ -195,10 +354,35 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                 min={10000}
                 max={600000}
                 step={10000}
-                className="w-32 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
-                value={imageGeneration.timeoutMs}
-                onChange={(e) => updateImageGeneration({ timeoutMs: Number(e.target.value) })}
+                className="w-32 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                value={timeoutDraft}
+                onChange={(e) => setTimeoutDraft(e.target.value)}
+                onBlur={commitTimeoutDraft}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitTimeoutDraft()
+                }}
               />
+            }
+          />
+          <SettingRow
+            title={t('testConnection', { defaultValue: '测试连接' })}
+            description={t('imageGenTestConnectionDesc', { defaultValue: '校验当前图像生成服务地址、密钥与模型配置是否可达。' })}
+            control={
+              <div className="grid gap-1.5">
+                <button
+                  type="button"
+                  disabled={testingConnection}
+                  onClick={() => void handleTestConnection()}
+                  className="inline-flex h-9 w-fit items-center gap-2 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  {testingConnection ? t('testing', { defaultValue: '测试中…' }) : t('testConnection', { defaultValue: '测试连接' })}
+                </button>
+                {connectionStatus ? (
+                  <p className={`text-[12px] ${connectionStatus.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
+                    {connectionStatus.message}
+                  </p>
+                ) : null}
+              </div>
             }
           />
         </>

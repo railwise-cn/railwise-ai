@@ -51,6 +51,7 @@ type WorkbenchPlanControllerOptions = {
   busy: boolean
   mode: 'plan' | 'agent'
   route: ChatState['route']
+  rightPanelMode?: RightPanelMode
   sendMessage: ChatState['sendMessage']
   setError: ChatState['setError']
   setMode: Dispatch<SetStateAction<'plan' | 'agent'>>
@@ -135,6 +136,7 @@ export function useWorkbenchPlanController({
   busy,
   mode,
   route,
+  rightPanelMode = null,
   sendMessage,
   setError,
   setMode,
@@ -219,11 +221,13 @@ export function useWorkbenchPlanController({
     }
     planTurnInFlightRef.current = true
     const { workspaceRoot: _workspaceRoot, ...messageOverrides } = overrides ?? {}
-    // Default to draft: an explicit guiPlan override (e.g. from SDD upgrade)
-    // takes priority; otherwise we always start a fresh plan. Previously the
-    // active plan was auto-detected as operation: 'refine', which caused new
-    // composer requests to be treated as refinements of an old plan.
-    const guiPlan = messageOverrides.guiPlan ?? buildDraftGuiPlanTurnOverrides({
+    // When the Plan panel is actively open on this thread and workspace, typing
+    // follow-up feedback refines the open plan in-place instead of creating a
+    // duplicate plan file. When closed, start a fresh draft plan.
+    const refineOverrides = rightPanelMode === 'plan'
+      ? buildGuiPlanTurnOverrides(currentPlan, targetWorkspaceRoot, currentChatState.activeThreadId)
+      : undefined
+    const guiPlan = messageOverrides.guiPlan ?? refineOverrides?.guiPlan ?? buildDraftGuiPlanTurnOverrides({
       request: text,
       workspaceRoot: targetWorkspaceRoot,
       activeThreadId: currentChatState.activeThreadId,

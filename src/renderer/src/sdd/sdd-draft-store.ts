@@ -46,6 +46,7 @@ export type SddDraftState = {
   setContent: (content: string) => void
   setSaveStatus: (status: SddDraftSaveStatus, error?: string | null) => void
   markSaved: (content: string) => void
+  syncFromDisk: (content: string) => void
   setOperationStatus: (status: SddDraftOperationStatus, error?: string | null) => void
   clearActiveDraft: () => void
 }
@@ -211,6 +212,7 @@ export function readRememberedSddDraft(workspaceRoot: string): SddDraft | null {
 export function readRememberedSddDraftContent(
   draft: Pick<SddDraft, 'id'>
 ): SddDraftContentSnapshot | null {
+  flushRememberSddDraftContent()
   const draftId = normalizeText(draft.id)
   if (!draftId) return null
   const registry = readRegistry()
@@ -220,6 +222,13 @@ export function readRememberedSddDraftContent(
 export function forgetRememberedSddDraft(draft: Pick<SddDraft, 'id' | 'workspaceRoot'>): void {
   const normalizedId = normalizeText(draft.id)
   if (!normalizedId) return
+  if (pendingSddDraftPersist?.draft.id === normalizedId) {
+    pendingSddDraftPersist = null
+    if (sddDraftContentPersistTimer) {
+      clearTimeout(sddDraftContentPersistTimer)
+      sddDraftContentPersistTimer = null
+    }
+  }
   const registry = readRegistry()
   delete registry.drafts[normalizedId]
   delete registry.contentByDraft[normalizedId]
@@ -229,6 +238,30 @@ export function forgetRememberedSddDraft(draft: Pick<SddDraft, 'id' | 'workspace
     }
   }
   writeRegistry(registry)
+}
+
+let sddDraftContentPersistTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSddDraftPersist: { draft: SddDraft; content: string; lastSavedContent: string } | null = null
+
+function scheduleRememberSddDraftContent(draft: SddDraft, content: string, lastSavedContent: string): void {
+  pendingSddDraftPersist = { draft, content, lastSavedContent }
+  if (sddDraftContentPersistTimer) clearTimeout(sddDraftContentPersistTimer)
+  sddDraftContentPersistTimer = setTimeout(() => {
+    sddDraftContentPersistTimer = null
+    const pending = pendingSddDraftPersist
+    pendingSddDraftPersist = null
+    if (pending) rememberSddDraftContent(pending.draft, pending.content, pending.lastSavedContent)
+  }, 300)
+}
+
+function flushRememberSddDraftContent(): void {
+  if (sddDraftContentPersistTimer) {
+    clearTimeout(sddDraftContentPersistTimer)
+    sddDraftContentPersistTimer = null
+  }
+  const pending = pendingSddDraftPersist
+  pendingSddDraftPersist = null
+  if (pending) rememberSddDraftContent(pending.draft, pending.content, pending.lastSavedContent)
 }
 
 export const useSddDraftStore = create<SddDraftState>((set) => ({
@@ -257,7 +290,7 @@ export const useSddDraftStore = create<SddDraftState>((set) => ({
   setContent: (content) =>
     set((state) => {
       if (state.activeDraft) {
-        rememberSddDraftContent(state.activeDraft, content, state.lastSavedContent)
+        scheduleRememberSddDraftContent(state.activeDraft, content, state.lastSavedContent)
       }
       return {
         content,
@@ -268,17 +301,37 @@ export const useSddDraftStore = create<SddDraftState>((set) => ({
 
   setSaveStatus: (status, error = null) => set({ saveStatus: status, error }),
 
-  markSaved: (content) =>
+  markSaved: (savedContent) =>
+    set((state) => {
+      flushRememberSddDraftContent()
+      const activeDraft = state.activeDraft
+        ? { ...state.activeDraft, updatedAt: new Date().toISOString() }
+        : state.activeDraft
+      // Preserve any concurrent user typing that arrived while the disk save was in flight.
+      const stillMatches = state.content === savedContent
+      const nextContent = stillMatches ? savedContent : state.content
+      if (activeDraft) rememberSddDraft(activeDraft)
+      if (activeDraft) rememberSddDraftContent(activeDraft, nextContent, savedContent)
+      return {
+        activeDraft,
+        content: nextContent,
+        lastSavedContent: savedContent,
+        saveStatus: stillMatches ? 'saved' : 'dirty',
+        error: state.operationStatus === 'error' ? state.error : null
+      }
+    }),
+
+  syncFromDisk: (diskContent) =>
     set((state) => {
       const activeDraft = state.activeDraft
         ? { ...state.activeDraft, updatedAt: new Date().toISOString() }
         : state.activeDraft
       if (activeDraft) rememberSddDraft(activeDraft)
-      if (activeDraft) rememberSddDraftContent(activeDraft, content, content)
+      if (activeDraft) rememberSddDraftContent(activeDraft, diskContent, diskContent)
       return {
         activeDraft,
-        content,
-        lastSavedContent: content,
+        content: diskContent,
+        lastSavedContent: diskContent,
         saveStatus: 'saved',
         error: state.operationStatus === 'error' ? state.error : null
       }

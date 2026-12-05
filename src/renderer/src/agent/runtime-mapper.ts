@@ -546,6 +546,22 @@ function extractDesignCanvasCommand(item: CoreTurnItemJson): DesignCanvasCommand
   return command as unknown as DesignCanvasCommandV1
 }
 
+function extractPptxProposal(item: CoreTurnItemJson): Record<string, unknown> | undefined {
+  if (item.kind !== 'tool_result' || item.isError) return undefined
+  const candidate = payloadFor(item).pptxProposal
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return undefined
+  const proposal = candidate as Record<string, unknown>
+  if (
+    proposal.schema !== 'workwise.pptx.proposal' ||
+    proposal.version !== 1 ||
+    typeof proposal.summary !== 'string' ||
+    !proposal.summary.trim()
+  ) {
+    return undefined
+  }
+  return proposal
+}
+
 function applyCommandResultMeta(meta: Record<string, unknown>, item: CoreTurnItemJson): void {
   const payload = payloadFor(item)
   for (const key of COMMAND_RESULT_META_KEYS) {
@@ -683,6 +699,8 @@ function toolBlockFromItem(item: CoreTurnItemJson, child?: CoreChildRuntimeMetad
   if (generatedFiles) meta.generatedFiles = generatedFiles
   const designCanvasCommand = extractDesignCanvasCommand(item)
   if (designCanvasCommand) meta.designCanvasCommand = designCanvasCommand
+  const pptxProposal = extractPptxProposal(item)
+  if (pptxProposal) meta.pptxProposal = pptxProposal
   const presentation = inferToolPresentation(item)
   if (presentation.command) meta.command = presentation.command
   if (presentation.url) meta.url = presentation.url

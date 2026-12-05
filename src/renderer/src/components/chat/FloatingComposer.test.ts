@@ -169,9 +169,31 @@ describe('FloatingComposer file references', () => {
 })
 
 describe('FloatingComposer model controls', () => {
-  it('maps the low reasoning chip to disabled thinking for faster turns', () => {
-    expect(composerReasoningEffortRequestValue('low')).toBe('off')
+  it('maps each reasoning effort directly without collapsing low to off', () => {
+    expect(composerReasoningEffortRequestValue('off')).toBe('off')
+    expect(composerReasoningEffortRequestValue('low')).toBe('low')
+    expect(composerReasoningEffortRequestValue('medium')).toBe('medium')
+    expect(composerReasoningEffortRequestValue('high')).toBe('high')
     expect(composerReasoningEffortRequestValue('max')).toBe('max')
+  })
+
+  it('hides reasoning controls for non-reasoning plain models such as gpt-4.1 and qwen-turbo', () => {
+    for (const model of ['gpt-4.1', 'qwen-turbo']) {
+      const html = renderToStaticMarkup(
+        createElement(FloatingComposerModelPicker, {
+          compact: false,
+          mode: 'select',
+          composerModel: model,
+          composerPickList: [model],
+          composerReasoningEffort: 'high',
+          canChangeModel: true,
+          onComposerModelChange: () => undefined,
+          onComposerReasoningEffortChange: () => undefined
+        })
+      )
+      expect(html).toContain(model)
+      expect(html).not.toContain('>High<')
+    }
   })
 
   it('keeps the reasoning strength visible in the model control', () => {
@@ -225,9 +247,9 @@ describe('FloatingComposer model controls', () => {
     )
 
     expect(html).toContain('aria-label="Switch agent"')
-    expect(html).toContain('title="Current agent: 招投标编制专家"')
+    expect(html).toContain('title="Current agent: Tender Specialist"')
     expect(html).not.toContain('<select')
-    expect(html).toContain('招投标编制专家')
+    expect(html).toContain('Tender Specialist')
   })
 
   it('disables both Agent switching and sending while an Agent change is being applied', () => {
@@ -351,7 +373,7 @@ describe('FloatingComposer attachment transfer helpers', () => {
     expect(onPasteClipboardImage).not.toHaveBeenCalled()
   })
 
-  it('does not intercept ordinary text paste', () => {
+  it('does not intercept ordinary text paste or attach companion OS clipboard bitmaps', () => {
     const preventDefault = vi.fn()
     const onPasteClipboardImage = vi.fn()
     const handled = handleComposerAttachmentPaste({
@@ -365,7 +387,54 @@ describe('FloatingComposer attachment transfer helpers', () => {
 
     expect(handled).toBe(false)
     expect(preventDefault).not.toHaveBeenCalled()
-    expect(onPasteClipboardImage).toHaveBeenCalledWith({ silentNoImage: true })
+    expect(onPasteClipboardImage).not.toHaveBeenCalled()
+  })
+
+  it('preserves plain text when pasting rich spreadsheet/word cells with a companion bitmap', () => {
+    const preventDefault = vi.fn()
+    const onPickAttachments = vi.fn()
+    const onPasteClipboardImage = vi.fn()
+    const companionPng = new File(['png'], 'image.png', { type: 'image/png' })
+    const handled = handleComposerAttachmentPaste({
+      canPickAttachment: true,
+      clipboardData: {
+        getData: (format) => format === 'text/plain' ? 'CPIII01\t100.123\t200.456' : '<table><tr><td>CPIII01</td></tr></table>',
+        items: {
+          length: 1,
+          0: { kind: 'file', type: 'image/png', getAsFile: () => companionPng }
+        }
+      },
+      preventDefault,
+      onPickAttachments,
+      onPasteClipboardImage
+    })
+
+    expect(handled).toBe(false)
+    expect(preventDefault).not.toHaveBeenCalled()
+    expect(onPickAttachments).not.toHaveBeenCalled()
+    expect(onPasteClipboardImage).not.toHaveBeenCalled()
+  })
+
+  it('still attaches an image file copied from Finder when plain text equals the filename', () => {
+    const preventDefault = vi.fn()
+    const onPickAttachments = vi.fn()
+    const photo = new File(['png'], 'survey-photo.png', { type: 'image/png' })
+    const handled = handleComposerAttachmentPaste({
+      canPickAttachment: true,
+      clipboardData: {
+        getData: (format) => format === 'text/plain' ? 'survey-photo.png' : '',
+        items: {
+          length: 1,
+          0: { kind: 'file', type: 'image/png', getAsFile: () => photo }
+        }
+      },
+      preventDefault,
+      onPickAttachments
+    })
+
+    expect(handled).toBe(true)
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(onPickAttachments).toHaveBeenCalledWith([photo])
   })
 
   it('falls back to the Electron clipboard image bridge when files are unavailable', () => {

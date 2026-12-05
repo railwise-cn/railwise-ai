@@ -1,9 +1,11 @@
 import { refreshTaskState, registerNotificationFocusProvider, requestTaskDetail, takeRequestedTask, updateTaskNavigation, usePausedTaskQuestionRequestIds, useTaskState } from '../store/task-live-store'
+import { requestFlowDetail } from '../store/flow-navigation'
 import { extractSessionDeliverables } from '../lib/session-deliverables'
 import { findTaskOriginConversation } from '../lib/task-conversation-navigation'
 import { listenToForegroundTask, useTaskArtifactPreview } from '../lib/use-task-artifact-preview'
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { ApprovalPolicy, ConversationViewMode, SandboxMode } from '@shared/app-settings'
@@ -37,7 +39,7 @@ import { Sidebar } from './chat/Sidebar'
 import { ReleaseHighlights } from './ReleaseHighlights'
 import { WorkbenchTopBar, type RightPanelMode } from './chat/WorkbenchTopBar'
 import { MessageTimeline } from './chat/MessageTimeline'
-import { activeConversationControls, composerReplyQuestion, stripHallucinatedRuntimeRecords } from './chat/conversation-visibility'
+import { activeConversationControls, composerReplyQuestion } from './chat/conversation-visibility'
 import { TaskRunStatusBar } from './chat/TaskRunStatusBar'
 import type { TaskComposerQuestion } from './tasks/TaskAttentionCard'
 import { ConversationChecklist } from './chat/ConversationChecklist'
@@ -56,6 +58,7 @@ import { SideConversationPanel } from './chat/SideConversationPanel'
 import { SessionHeader } from './SessionHeader'
 import { WriteWorkspaceView } from './write/WriteWorkspaceView'
 import { WriteSidebar } from './write/WriteSidebar'
+import { PptMasterDeliveryVerification } from './write/PptMasterDeliveryVerification'
 import { SddDraftEditorView } from './sdd/SddDraftEditorView'
 import { SidebarTitlebarToggleButton } from './sidebar/SidebarPrimitives'
 import { SidebarUpdateControl } from './sidebar/SidebarUpdateControl'
@@ -90,7 +93,7 @@ import { useWorkbenchPlanController } from './workbench-plan-controller'
 import { prepareImageAttachmentUpload } from '../lib/image-attachment-upload'
 import { isChatAttachmentUploadEnabled } from '../lib/attachment-upload-availability'
 import { normalizeWorkspaceRoot } from '../lib/workspace-path'
-import { formatRuntimeError } from '../lib/format-runtime-error'
+import { formatRuntimeError, resolveRuntimeBannerSettingsSection } from '../lib/format-runtime-error'
 import { useKeyboardShortcutSettings } from '../lib/keyboard-shortcut-settings'
 import { collectComposerChangeSummary } from '../lib/composer-change-summary'
 import { attachmentImportErrorKey, isChatDocumentAttachment, selectFilesForAvailableAttachmentSlots } from '../lib/attachment-selection'
@@ -283,8 +286,21 @@ function base64ToFile(dataBase64: string, name: string, mimeType: string): File 
   return new File([bytes], name || 'image', { type: mimeType })
 }
 
+function LiveStreamPanelBridge<P extends { liveReasoning: string; liveAssistant: string }>({
+  Component,
+  panelProps
+}: {
+  Component: (props: P) => ReactElement
+  panelProps: Omit<P, 'liveReasoning' | 'liveAssistant'>
+}): ReactElement {
+  const liveReasoning = useChatStore((s) => s.liveReasoning)
+  const liveAssistant = useChatStore((s) => s.liveAssistant)
+  return <Component {...({ ...panelProps, liveReasoning, liveAssistant } as P)} />
+}
+
 export function Workbench(): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const locale = (i18n.resolvedLanguage || i18n.language || 'zh').toLowerCase()
   const {
     threads,
     threadSearch,
@@ -293,8 +309,8 @@ export function Workbench(): ReactElement {
     selectThread,
     createThread,
     blocks,
-    liveReasoning,
-    liveAssistant,
+    hasLiveStream,
+    liveDevPreviewUrl,
     error,
     runtimeErrorDetail,
     busy,
@@ -355,8 +371,10 @@ export function Workbench(): ReactElement {
       selectThread: s.selectThread,
       createThread: s.createThread,
       blocks: s.blocks,
-      liveReasoning: s.liveReasoning,
-      liveAssistant: s.liveAssistant,
+      hasLiveStream: Boolean(s.liveAssistant.trim() || s.liveReasoning.trim()),
+      liveDevPreviewUrl: s.liveAssistant
+        ? (extractLatestTurnDevPreviewUrls([{ kind: 'assistant', id: '__live-assistant-dev-preview', text: s.liveAssistant }]).at(-1) ?? null)
+        : null,
       error: s.error,
       runtimeErrorDetail: s.runtimeErrorDetail,
       busy: s.busy,
@@ -433,8 +451,21 @@ export function Workbench(): ReactElement {
   const [agentSelectionApplying, setAgentSelectionApplying] = useState(false)
   const [composerAttachments, setComposerAttachments] = useState<AttachmentReference[]>([])
   const [writeAttachments, setWriteAttachments] = useState<AttachmentReference[]>([])
-  const [composerFileReferences, setComposerFileReferences] = useState<ComposerWorkspaceReference[]>([])
-  const [composerLegacyInlineFallbackKeys, setComposerLegacyInlineFallbackKeys] = useState<string[]>([])
+  const [composerFileReferencesByThread, setComposerFileReferencesByThread] = useState<
+    Record<string, ComposerWorkspaceReference[]>
+  >({})
+  const [composerLegacyInlineFallbackKeysByThread, setComposerLegacyInlineFallbackKeysByThread] = useState<
+    Record<string, string[]>
+  >({})
+  const composerFileRefKey = activeThreadId ?? '__draft__'
+  const composerFileReferences = useMemo(
+    () => composerFileReferencesByThread[composerFileRefKey] ?? [],
+    [composerFileReferencesByThread, composerFileRefKey]
+  )
+  const composerLegacyInlineFallbackKeys = useMemo(
+    () => composerLegacyInlineFallbackKeysByThread[composerFileRefKey] ?? [],
+    [composerLegacyInlineFallbackKeysByThread, composerFileRefKey]
+  )
   const [composerExecutionSettings, setComposerExecutionSettings] =
     useState<ComposerExecutionSettings | null>(null)
   const [composerExecutionApplying, setComposerExecutionApplying] = useState(false)
@@ -445,6 +476,7 @@ export function Workbench(): ReactElement {
   const [writeAttachmentUploadBusy, setWriteAttachmentUploadBusy] = useState(false)
   const [writeAttachmentUploadError, setWriteAttachmentUploadError] = useState<string | null>(null)
   const pendingAttachmentScopes = useRef(new Set<AttachmentScope>())
+  const startNewChatRef = useRef<() => void>(() => undefined)
   const [connectPhoneSidebarOpen, setConnectPhoneSidebarOpen] = useState(false)
   const [focusModeEnabled, setFocusModeEnabled] = useState(readFocusModePreference)
   const [runtimeLogPath, setRuntimeLogPath] = useState('')
@@ -485,6 +517,7 @@ export function Workbench(): ReactElement {
   const sddUpgradeInFlightRef = useRef(false)
   const sddUpgradeTargetRef = useRef<PendingSddPlanTarget | null>(null)
   const writeContextGenerationRef = useRef(0)
+  const writeSendInFlightRef = useRef(false)
   const pendingNotificationThreadRef = useRef<string | null>(null)
   const [requestedTaskLink, setRequestedTaskLink] = useState<{ id: string } | null>(null)
   const [linkedTask, setLinkedTask] = useState<{ id: string; threadId: string } | null>(null)
@@ -497,26 +530,24 @@ export function Workbench(): ReactElement {
   }), [])
 
   useEffect(() => {
-    if (route !== 'write' || runtimeConnection !== 'ready' || busy) return
+    if (route !== 'write' || !writeAssistantOpen || runtimeConnection !== 'ready' || busy) return
     const targetWorkspace = activeWriteWorkspaceRoot || workspaceRoot
     if (!targetWorkspace) return
     const generation = ++writeContextGenerationRef.current
-    void ensureWriteThreadForWorkspace(targetWorkspace, activeWriteFilePath).then(() => {
+    void ensureWriteThreadForWorkspace(targetWorkspace).then(() => {
       if (writeContextGenerationRef.current === generation) return
       const latest = useWriteWorkspaceStore.getState()
-      void ensureWriteThreadForWorkspace(
-        latest.workspaceRoot || workspaceRoot,
-        latest.activeFilePath
-      )
+      if (!latest.assistantOpen || useChatStore.getState().route !== 'write') return
+      void ensureWriteThreadForWorkspace(latest.workspaceRoot || workspaceRoot)
     })
   }, [
-    activeWriteFilePath,
     activeWriteWorkspaceRoot,
     busy,
     ensureWriteThreadForWorkspace,
     route,
     runtimeConnection,
-    workspaceRoot
+    workspaceRoot,
+    writeAssistantOpen
   ])
   const timelineBlocks = blocks
   const chatOwnsTaskControls = route === 'chat' || route === 'claw'
@@ -529,23 +560,17 @@ export function Workbench(): ReactElement {
   const composerActionsRef = useRef<ComposerActions>(null)
   const submittingQuestion = useRef<string | null>(null)
   const timelineMessageIds = useMemo(() => new Set(timelineBlocks.map(block => block.id)), [timelineBlocks])
-  const timelineLiveReasoning = liveReasoning
-  const timelineLiveAssistant = useMemo(
-    () => stripHallucinatedRuntimeRecords(liveAssistant),
-    [liveAssistant]
-  )
   const devPreviewBlocks = useMemo<ChatBlock[]>(() => {
-    const liveText = timelineLiveAssistant.trim()
-    if (!liveText) return timelineBlocks
+    if (!liveDevPreviewUrl) return timelineBlocks
     return [
       ...timelineBlocks,
       {
         kind: 'assistant',
         id: '__live-assistant-dev-preview',
-        text: timelineLiveAssistant
+        text: liveDevPreviewUrl
       }
     ]
-  }, [timelineBlocks, timelineLiveAssistant])
+  }, [timelineBlocks, liveDevPreviewUrl])
   const detectedDevPreviewUrls = useMemo(
     () => extractLatestTurnDevPreviewUrls(devPreviewBlocks),
     [devPreviewBlocks]
@@ -681,6 +706,10 @@ export function Workbench(): ReactElement {
     beginRightResize,
     closeDevPreview,
     closeCompactNavigation,
+    dismissFileDeliverable,
+    dismissPendingDeliverableNotice,
+    openPendingDeliverableNotice,
+    pendingDeliverableNotice,
     activeOverlay,
     leftSidebarOverlay,
     rightSidebarOverlay,
@@ -725,6 +754,7 @@ export function Workbench(): ReactElement {
     busy,
     mode,
     route,
+    rightPanelMode,
     sendMessage,
     setError,
     setMode,
@@ -764,7 +794,7 @@ export function Workbench(): ReactElement {
         return
       }
       if (commandId === 'new-chat') {
-        void createThread()
+        startNewChatRef.current()
         return
       }
       if (commandId === 'choose-workspace') {
@@ -784,7 +814,6 @@ export function Workbench(): ReactElement {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [
     chooseWorkspace,
-    createThread,
     handleGuiPlanCommand,
     keyboardShortcutBindings,
     mode,
@@ -796,7 +825,7 @@ export function Workbench(): ReactElement {
     if (typeof window.workwise?.onApplicationMenuAction !== 'function') return
     return window.workwise.onApplicationMenuAction((action) => {
       if (action === 'new-chat') {
-        void createThread()
+        startNewChatRef.current()
         return
       }
       if (action === 'choose-workspace') {
@@ -818,7 +847,7 @@ export function Workbench(): ReactElement {
         }
       }
     })
-  }, [chooseWorkspace, createThread, openSettings])
+  }, [chooseWorkspace, openSettings])
 
   const showDevPreviewCard =
     route === 'chat' &&
@@ -1113,35 +1142,51 @@ export function Workbench(): ReactElement {
   }
 
   const clearComposerFileReferences = (): void => {
-    setComposerFileReferences([])
-    setComposerLegacyInlineFallbackKeys([])
+    setComposerFileReferencesByThread((current) => {
+      if (!(composerFileRefKey in current)) return current
+      const next = { ...current }
+      delete next[composerFileRefKey]
+      return next
+    })
+    setComposerLegacyInlineFallbackKeysByThread((current) => {
+      if (!(composerFileRefKey in current)) return current
+      const next = { ...current }
+      delete next[composerFileRefKey]
+      return next
+    })
   }
 
   const addComposerFileReference = (reference: ComposerFileReference): void => {
     const selected = selectComposerWorkspaceReference(reference)
-    setComposerFileReferences((current) => mergeComposerFileReferences(current, selected))
-    setComposerLegacyInlineFallbackKeys((current) => updateLegacyInlineFallbackKeys(current, {
-      type: 'add',
-      reference
+    setComposerFileReferencesByThread((current) => ({
+      ...current,
+      [composerFileRefKey]: mergeComposerFileReferences(current[composerFileRefKey] ?? [], selected)
+    }))
+    setComposerLegacyInlineFallbackKeysByThread((current) => ({
+      ...current,
+      [composerFileRefKey]: updateLegacyInlineFallbackKeys(current[composerFileRefKey] ?? [], {
+        type: 'add',
+        reference
+      })
     }))
   }
 
   const removeComposerFileReference = (relativePath: string): void => {
     const key = relativePath.trim().replaceAll('\\', '/').replace(/\/+/g, '/').toLowerCase()
-    setComposerFileReferences((current) =>
-      current.filter((reference) =>
+    setComposerFileReferencesByThread((current) => ({
+      ...current,
+      [composerFileRefKey]: (current[composerFileRefKey] ?? []).filter((reference) =>
         reference.relativePath.trim().replaceAll('\\', '/').replace(/\/+/g, '/').toLowerCase() !== key
       )
-    )
-    setComposerLegacyInlineFallbackKeys((current) => updateLegacyInlineFallbackKeys(current, {
-      type: 'remove',
-      relativePath
+    }))
+    setComposerLegacyInlineFallbackKeysByThread((current) => ({
+      ...current,
+      [composerFileRefKey]: updateLegacyInlineFallbackKeys(current[composerFileRefKey] ?? [], {
+        type: 'remove',
+        relativePath
+      })
     }))
   }
-
-  useEffect(() => {
-    if (route !== 'chat') clearComposerFileReferences()
-  }, [route])
 
   const handlePickAttachments = async (
     files: File[],
@@ -1258,6 +1303,7 @@ export function Workbench(): ReactElement {
   }
 
   const sendWritePrompt = async (value: string): Promise<void> => {
+    if (writeSendInFlightRef.current) return
     const v = value.trim()
     const attachments = writeAttachments
     if (attachments.some((attachment) => attachment.state && !['ready', 'degraded'].includes(attachment.state))) {
@@ -1265,6 +1311,7 @@ export function Workbench(): ReactElement {
       return
     }
     if (!v && attachments.length === 0) return
+    writeSendInFlightRef.current = true
     const requestText = v || '请分析已添加的业务文档，先列出文件结构、关键要求和需要我确认的问题。'
     const initialWriteState = useWriteWorkspaceStore.getState()
     const writeWorkspaceRoot = initialWriteState.workspaceRoot || workspaceRoot
@@ -1272,61 +1319,65 @@ export function Workbench(): ReactElement {
     const quoteSnapshot = initialWriteState.quotedSelections.map((quote) => ({ ...quote }))
     const activeFileSnapshot = initialWriteState.activeFilePath
 
-    let savedCurrentRevision = false
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const saved = await useWriteWorkspaceStore.getState().flushSave(writeWorkspaceRoot)
-      const latest = useWriteWorkspaceStore.getState()
-      if (!saved) return
-      if (
-        latest.activeFilePath === activeFileSnapshot &&
-        (latest.activeFileKind !== 'text' || latest.saveStatus === 'saved')
-      ) {
-        savedCurrentRevision = true
-        break
+    try {
+      let savedCurrentRevision = false
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const saved = await useWriteWorkspaceStore.getState().flushSave(writeWorkspaceRoot)
+        const latest = useWriteWorkspaceStore.getState()
+        if (!saved) return
+        if (
+          latest.activeFilePath === activeFileSnapshot &&
+          (latest.activeFileKind !== 'text' || latest.saveStatus === 'saved')
+        ) {
+          savedCurrentRevision = true
+          break
+        }
       }
-    }
-    if (!savedCurrentRevision) {
-      useWriteWorkspaceStore.getState().setFileError(t('writeSaveBeforeSendFailed'))
-      return
-    }
+      if (!savedCurrentRevision) {
+        useWriteWorkspaceStore.getState().setFileError(t('writeSaveBeforeSendFailed'))
+        return
+      }
 
-    const savedState = useWriteWorkspaceStore.getState()
-    let knowledge: WriteKnowledgeSearchResult | undefined
-    if (savedState.knowledgeBase.enabled && typeof window.workwise?.searchWriteKnowledge === 'function') {
-      knowledge = await Promise.race([
-        window.workwise.searchWriteKnowledge(requestText).catch(() => undefined),
-        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 4_000))
-      ])
-    }
-    const prompt = composeWritePrompt(requestText, quoteSnapshot, {
-      workspaceRoot: writeWorkspaceRoot,
-      activeFilePath: savedState.activeFilePath,
-      contentHash: writeContentHash(savedState.fileContent),
-      saveRevision: savedState.saveRevision
-    }, knowledge)
-    const threadId = await ensureWriteThreadForWorkspace(writeWorkspaceRoot, savedState.activeFilePath)
-    if (!threadId) return
+      const savedState = useWriteWorkspaceStore.getState()
+      let knowledge: WriteKnowledgeSearchResult | undefined
+      if (savedState.knowledgeBase.enabled && typeof window.workwise?.searchWriteKnowledge === 'function') {
+        knowledge = await Promise.race([
+          window.workwise.searchWriteKnowledge(requestText).catch(() => undefined),
+          new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 1_800))
+        ])
+      }
+      const prompt = composeWritePrompt(requestText, quoteSnapshot, {
+        workspaceRoot: writeWorkspaceRoot,
+        activeFilePath: savedState.activeFilePath,
+        contentHash: writeContentHash(savedState.fileContent),
+        saveRevision: savedState.saveRevision
+      }, knowledge)
+      const threadId = await ensureWriteThreadForWorkspace(writeWorkspaceRoot, savedState.activeFilePath)
+      if (!threadId) return
 
-    inputRef.current = ''
-    setInput('')
-    const model = savedState.assistantModel.trim()
-    const reasoningEffort = composerReasoningEffortRequestValue(composerReasoningEffort)
-    const attachmentIds = attachments.map((attachment) => attachment.id)
-    const sent = await sendMessage(prompt, mode === 'plan' ? 'plan' : 'agent', {
-      ...(model ? { model } : {}),
-      providerId: savedState.assistantProviderId,
-      ...(reasoningEffort ? { reasoningEffort } : {}),
-      ...(attachmentIds.length ? { attachmentIds, attachments } : {})
-    })
-    if (!sent) {
-      if (!inputRef.current.trim()) setInput(inputSnapshot)
-      return
-    }
-    setWriteAttachments([])
-    setWriteAttachmentUploadError(null)
-    const currentQuoteIds = new Set(useWriteWorkspaceStore.getState().quotedSelections.map((quote) => quote.id))
-    for (const quote of quoteSnapshot) {
-      if (currentQuoteIds.has(quote.id)) useWriteWorkspaceStore.getState().removeQuotedSelection(quote.id)
+      inputRef.current = ''
+      setInput('')
+      const model = savedState.assistantModel.trim()
+      const reasoningEffort = composerReasoningEffortRequestValue(composerReasoningEffort)
+      const attachmentIds = attachments.map((attachment) => attachment.id)
+      const sent = await sendMessage(prompt, mode === 'plan' ? 'plan' : 'agent', {
+        ...(model ? { model } : {}),
+        providerId: savedState.assistantProviderId,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        ...(attachmentIds.length ? { attachmentIds, attachments } : {})
+      })
+      if (!sent) {
+        if (!inputRef.current.trim()) setInput(inputSnapshot)
+        return
+      }
+      setWriteAttachments([])
+      setWriteAttachmentUploadError(null)
+      const currentQuoteIds = new Set(useWriteWorkspaceStore.getState().quotedSelections.map((quote) => quote.id))
+      for (const quote of quoteSnapshot) {
+        if (currentQuoteIds.has(quote.id)) useWriteWorkspaceStore.getState().removeQuotedSelection(quote.id)
+      }
+    } finally {
+      writeSendInFlightRef.current = false
     }
   }
 
@@ -1417,8 +1468,9 @@ export function Workbench(): ReactElement {
     const draft = useSddDraftStore.getState().activeDraft
     if (draft) {
       dismissedSddDraftWorkspacesRef.current.add(normalizeWorkspaceRoot(draft.workspaceRoot))
-      void saveActiveSddDraftToDisk()
-      useSddDraftStore.getState().clearActiveDraft()
+      void saveActiveSddDraftToDisk().then((saved) => {
+        if (saved) useSddDraftStore.getState().clearActiveDraft()
+      })
     }
     if (options.closeAssistant && rightPanelMode === 'sdd-ai') setRightPanelMode(null)
   }
@@ -1446,16 +1498,9 @@ export function Workbench(): ReactElement {
       setError(t('workspaceRequiredToCreateThread'))
       return
     }
-    const restored = await restoreRememberedSddDraft({
-      workspaceRoot: targetWorkspace,
-      readWorkspaceFile: window.workwise.readWorkspaceFile
-    })
-    if (restored.kind === 'restored') {
-      await openSddRequirementDraft(restored.draft, restored.content, {
-        lastSavedContent: restored.lastSavedContent,
-        saveStatus: restored.saveStatus
-      })
-      return
+    if (useSddDraftStore.getState().activeDraft) {
+      const saved = await saveActiveSddDraftToDisk()
+      if (!saved) return
     }
 
     const draftUuid = globalThis.crypto?.randomUUID?.() ?? `draft-${Date.now()}`
@@ -1910,6 +1955,55 @@ export function Workbench(): ReactElement {
         void mirrorClawCommand(v, replyText)
         return
       }
+      if (command?.kind === 'status') {
+        if (!activeClawChannelId || !activeClawChannel) {
+          setError(t('clawNoActiveIm'))
+          return
+        }
+        setInput('')
+        void (async () => {
+          const lines: string[] = []
+          const isZh = i18n.language.toLowerCase().startsWith('zh')
+          try {
+            if (activeClawChannel.provider === 'weixin') {
+              const accountId = activeClawChannel.platformCredential?.kind === 'weixin'
+                ? activeClawChannel.platformCredential.accountId
+                : ''
+              const statuses = accountId && typeof window.workwise?.getWeixinBridgeStatus === 'function'
+                ? await window.workwise.getWeixinBridgeStatus(accountId)
+                : []
+              const status = statuses.find((item) => item.accountId === accountId) ?? statuses[0]
+              if (status) {
+                lines.push(isZh
+                  ? `微信连接（${activeClawChannel.label}）：${status.status === 'connected' ? '已连接' : status.message || status.status}`
+                  : `WeChat (${activeClawChannel.label}): ${status.status === 'connected' ? 'connected' : status.message || status.status}`)
+                lines.push(isZh ? `状态：${status.status}` : `Status: ${status.status}`)
+              } else {
+                lines.push(isZh ? '尚未找到当前微信账号的连接状态。' : 'No WeChat bridge status found for this channel.')
+              }
+            } else if (typeof window.workwise?.getImHealth === 'function') {
+              const items = await window.workwise.getImHealth(activeClawChannelId)
+              const health = items.find((item) => item.channelId === activeClawChannelId) ?? items[0]
+              if (health) {
+                lines.push(isZh
+                  ? `飞书连接（${activeClawChannel.label}）：${health.message || health.status}`
+                  : `Feishu (${activeClawChannel.label}): ${health.message || health.status}`)
+                lines.push(isZh
+                  ? `状态：${health.status}（待处理 ${health.pendingMessages} / 处理中 ${health.processingMessages} / 待投递 ${health.deliveryMessages}）`
+                  : `Status: ${health.status} (pending ${health.pendingMessages} / processing ${health.processingMessages} / delivery ${health.deliveryMessages})`)
+              } else {
+                lines.push(isZh ? '当前连接尚无健康状态记录。' : 'No health record is available for this connection yet.')
+              }
+            }
+          } catch (error) {
+            lines.push(error instanceof Error ? error.message : String(error))
+          }
+          const replyText = lines.join('\n') || (isZh ? '无法获取当前连接状态。' : 'Unable to fetch current connection status.')
+          appendLocalClawTurn(v, replyText)
+          await mirrorClawCommand(v, replyText)
+        })()
+        return
+      }
       if (command?.kind === 'model') {
         if (!activeClawChannelId) {
           setError(t('clawNoActiveIm'))
@@ -2108,6 +2202,7 @@ export function Workbench(): ReactElement {
     setRoute('chat')
     void createThread()
   }
+  startNewChatRef.current = startNewChat
 
   const startNewChatInWorkspace = (workspaceRoot: string): void => {
     if (activeSddDraft) dismissActiveSddDraft({ closeAssistant: true })
@@ -2186,6 +2281,11 @@ export function Workbench(): ReactElement {
       closeDevPreview()
       return
     }
+    if (rightPanelMode === 'file') {
+      dismissFileDeliverable()
+      setRightPanelMode(null)
+      return
+    }
     if (route === 'write' && rightPanelMode === 'sdd-ai') {
       setRightPanelMode(null)
       return
@@ -2248,24 +2348,27 @@ export function Workbench(): ReactElement {
     void createWriteThread(writeWorkspaceRoot, writeState.activeFilePath)
   }
 
-  const renderRuntimeBanner = (message: string, detail?: string | null, inConversation = false): ReactElement => (
-    <RuntimeBanner
-      message={message}
-      detail={detail}
-      logPath={runtimeLogPath || null}
-      runtimeReady={runtimeConnection === 'ready'}
-      stageInsetClass={inConversation ? 'px-3.5' : stageInsetClass}
-      inConversation={inConversation}
-      t={t}
-      onOpenLogDir={
-        typeof window !== 'undefined' && typeof window.workwise?.openLogDir === 'function'
-          ? () => window.workwise.openLogDir()
-          : undefined
-      }
-      onOpenSettings={() => openSettings('agents')}
-      onRetryConnection={() => void probeRuntime('user')}
-    />
-  )
+  const renderRuntimeBanner = (message: string, detail?: string | null, inConversation = false): ReactElement => {
+    const targetSettingsSection = resolveRuntimeBannerSettingsSection(message, detail)
+    return (
+      <RuntimeBanner
+        message={message}
+        detail={detail}
+        logPath={runtimeLogPath || null}
+        runtimeReady={runtimeConnection === 'ready'}
+        stageInsetClass={inConversation ? 'px-3.5' : stageInsetClass}
+        inConversation={inConversation}
+        t={t}
+        onOpenLogDir={
+          typeof window !== 'undefined' && typeof window.workwise?.openLogDir === 'function'
+            ? () => window.workwise.openLogDir()
+            : undefined
+        }
+        onOpenSettings={() => openSettings(targetSettingsSection)}
+        onRetryConnection={() => void probeRuntime('user')}
+      />
+    )
+  }
   const showConversationError = chatOwnsTaskControls && Boolean(activeThreadId) &&
     runtimeConnection === 'ready' && !activeSddDraft
 
@@ -2305,78 +2408,80 @@ export function Workbench(): ReactElement {
     'sdd-ai': (module) => {
       const Panel = (module as typeof import('./sdd/SddAssistantPanel')).SddAssistantPanel
       return activeSddDraft ? (
-        <Panel
-          draft={activeSddDraft}
-          input={input}
-          setInput={setInput}
-          mode={mode}
-          setMode={setMode}
-          busy={busy}
-          runtimeConnection={runtimeConnection}
-          activeThreadId={activeThreadId}
-          blocks={blocks}
-          liveReasoning={liveReasoning}
-          liveAssistant={liveAssistant}
-          composerModel={writeAssistantModel}
-          composerProviderId={writeAssistantProviderId}
-          composerPickList={writeAssistantPickList}
-          composerModelGroups={composerModelGroups}
-          composerReasoningEffort={composerReasoningEffort}
-          setComposerModel={setWriteAssistantModel}
-          setComposerReasoningEffort={setComposerReasoningEffort}
-          queuedMessages={queuedMessages}
-          removeQueuedMessage={removeQueuedMessage}
-          onSend={handleSend}
-          onInterrupt={(options) => void interrupt(options)}
-          onRetryConnection={() => void probeRuntime('user')}
-          onOpenSettings={() => openSettings('agents')}
-          onNewConversation={() => {
-            setInput('')
-            void createSddAssistantThreadForDraft(activeSddDraft)
+        <LiveStreamPanelBridge
+          Component={Panel}
+          panelProps={{
+            draft: activeSddDraft,
+            input,
+            setInput,
+            mode,
+            setMode,
+            busy,
+            runtimeConnection,
+            activeThreadId,
+            blocks,
+            composerModel: writeAssistantModel,
+            composerProviderId: writeAssistantProviderId,
+            composerPickList: writeAssistantPickList,
+            composerModelGroups,
+            composerReasoningEffort,
+            setComposerModel: setWriteAssistantModel,
+            setComposerReasoningEffort,
+            queuedMessages,
+            removeQueuedMessage,
+            onSend: handleSend,
+            onInterrupt: (options) => void interrupt(options),
+            onRetryConnection: () => void probeRuntime('user'),
+            onOpenSettings: () => openSettings('agents'),
+            onNewConversation: () => {
+              setInput('')
+              void createSddAssistantThreadForDraft(activeSddDraft)
+            },
+            onCollapse: closeRightPanel,
+            className: 'h-full max-h-full w-full'
           }}
-          onCollapse={closeRightPanel}
-          className="h-full max-h-full w-full"
         />
       ) : null
     },
     'write-assistant': (module) => {
       const Panel = (module as typeof import('./write/WriteAssistantPanel')).WriteAssistantPanel
       return (
-        <Panel
-          input={input}
-          setInput={setInput}
-          mode={mode}
-          setMode={setMode}
-          busy={busy}
-          runtimeConnection={runtimeConnection}
-          activeThreadId={activeThreadId}
-          blocks={blocks}
-          liveReasoning={liveReasoning}
-          liveAssistant={liveAssistant}
-          composerModel={writeAssistantModel}
-          composerProviderId={writeAssistantProviderId}
-          composerPickList={writeAssistantPickList}
-          composerModelGroups={composerModelGroups}
-          composerReasoningEffort={composerReasoningEffort}
-          setComposerModel={setWriteAssistantModel}
-          setComposerReasoningEffort={setComposerReasoningEffort}
-          queuedMessages={queuedMessages}
-          removeQueuedMessage={removeQueuedMessage}
-          attachments={writeAttachments}
-          attachmentUploadEnabled={attachmentUploadEnabled}
-          attachmentUploadBusy={writeAttachmentUploadBusy}
-          attachmentUploadError={writeAttachmentUploadError}
-          onPickAttachments={(files) => void handlePickAttachments(files, 'write')}
-          onPasteClipboardImage={(options) => void handlePasteClipboardImage(options)}
-          onRemoveAttachment={(id) => removeComposerAttachment(id, 'write')}
-          onRetryAttachment={(id) => void retryComposerAttachment(id, 'write')}
-          onSend={handleSend}
-          onInterrupt={(options) => void interrupt(options)}
-          onRetryConnection={() => void probeRuntime('user')}
-          onOpenSettings={() => openSettings('agents')}
-          onNewConversation={startNewWriteAssistantConversation}
-          onCollapse={closeRightPanel}
-          className="h-full max-h-full w-full"
+        <LiveStreamPanelBridge
+          Component={Panel}
+          panelProps={{
+            input,
+            setInput,
+            mode,
+            setMode,
+            busy,
+            runtimeConnection,
+            activeThreadId,
+            blocks,
+            composerModel: writeAssistantModel,
+            composerProviderId: writeAssistantProviderId,
+            composerPickList: writeAssistantPickList,
+            composerModelGroups,
+            composerReasoningEffort,
+            setComposerModel: setWriteAssistantModel,
+            setComposerReasoningEffort,
+            queuedMessages,
+            removeQueuedMessage,
+            attachments: writeAttachments,
+            attachmentUploadEnabled,
+            attachmentUploadBusy: writeAttachmentUploadBusy,
+            attachmentUploadError: writeAttachmentUploadError,
+            onPickAttachments: (files) => void handlePickAttachments(files, 'write'),
+            onPasteClipboardImage: (options) => void handlePasteClipboardImage(options),
+            onRemoveAttachment: (id) => removeComposerAttachment(id, 'write'),
+            onRetryAttachment: (id) => void retryComposerAttachment(id, 'write'),
+            onSend: handleSend,
+            onInterrupt: (options) => void interrupt(options),
+            onRetryConnection: () => void probeRuntime('user'),
+            onOpenSettings: () => openSettings('agents'),
+            onNewConversation: startNewWriteAssistantConversation,
+            onCollapse: closeRightPanel,
+            className: 'h-full max-h-full w-full'
+          }}
         />
       )
     },
@@ -2415,7 +2520,7 @@ export function Workbench(): ReactElement {
             useDesignWorkspaceStore.setState({ workspaceRoot: targetWorkspace })
             useDesignWorkspaceStore.getState().loadDocument(result.document, {
               activePageId: result.activePageId,
-              persistedRevision: null
+              persistedRevision: result.persistedRevision ?? null
             })
             if (typeof window.workwise.readDesignAsset === 'function') {
               await Promise.all(
@@ -2487,18 +2592,7 @@ export function Workbench(): ReactElement {
   const workbenchViewRenderers: Record<string, (module: unknown) => ReactElement | null> = {
     plugins: (module) => {
       const View = (module as typeof import('./PluginMarketplaceView')).PluginMarketplaceView
-      return (
-        <>
-          <div className="ds-no-drag shrink-0 px-4 pt-4">
-            <SidebarTitlebarToggleButton
-              onClick={toggleLeftSidebar}
-              title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-              ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-            />
-          </div>
-          <View />
-        </>
-      )
+      return <View leftSidebarCollapsed={leftSidebarCollapsed} onToggleLeftSidebar={toggleLeftSidebar} />
     },
     flow: (module) => {
       const View = (module as typeof import('./flow/FlowWorkspaceView')).FlowWorkspaceView
@@ -2670,7 +2764,7 @@ export function Workbench(): ReactElement {
         {error && !showConversationError && !(runtimeConnection !== 'ready' && !activeThreadId) ? renderRuntimeBanner(error, runtimeErrorDetail) : null}
 
         <div className="flex min-h-0 flex-1">
-          <div className={`flex min-h-0 min-w-0 flex-1 ${activeSddDraft ? '' : stageInsetClass}`}>
+          <div className="flex min-h-0 min-w-0 flex-1">
           {activeSddDraft ? (
             <SddDraftEditorView
               leftSidebarCollapsed={leftSidebarCollapsed}
@@ -2683,10 +2777,10 @@ export function Workbench(): ReactElement {
             />
           ) : (
             <section className="ds-chat-stage ds-drag flex min-h-0 min-w-0 flex-1 flex-col">
-            <header className="chat-topbar ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full shrink-0 items-stretch overflow-visible rounded-[24px]">
-              <div className="chat-topbar-grid grid w-full min-w-0 items-start gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
+            <header className="chat-topbar relative z-10 flex min-h-12 w-full shrink-0 items-center overflow-visible border-b border-ds-border-muted bg-ds-card px-3.5">
+              <div className="chat-topbar-grid grid w-full min-w-0 !items-center gap-2.5 !py-0">
                 <div
-                  className={`chat-topbar-session flex min-w-0 items-center gap-2.5 ${
+                  className={`chat-topbar-session flex min-w-0 !self-center items-center gap-2.5 ${
                     leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
                   }`}
                 >
@@ -2699,9 +2793,9 @@ export function Workbench(): ReactElement {
                   ) : null}
                   <SessionHeader compact className="min-w-0 flex-1" />
                 </div>
-                <div className="chat-topbar-actions flex min-w-0 flex-wrap items-center justify-end gap-2 self-start">
+                <div className="chat-topbar-actions flex min-w-0 !self-center flex-nowrap items-center justify-end gap-1.5">
                   {busy ? (
-                    <span className="inline-flex shrink-0 rounded-full bg-amber-500/16 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 dark:text-amber-100">
+                    <span className="inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded-md bg-amber-500/15 px-2 text-[11.5px] font-semibold text-amber-950 dark:text-amber-100">
                       {t('running')}
                     </span>
                   ) : null}
@@ -2714,7 +2808,7 @@ export function Workbench(): ReactElement {
                     sideChatRunningCount={currentSideRunningCount}
                     sideChatOpen={sidePanel.open}
                     sideChatEnabled={runtimeConnection === 'ready' && Boolean(activeThreadId)}
-                    onOpenSideChat={openSideChat}
+                    onOpenSideChat={route === 'chat' ? openSideChat : undefined}
                     onNewWorkbook={workspaceRoot ? () => void createLocalWorkbook() : undefined}
                     onOpenWorkbook={workspaceRoot ? () => void openLocalWorkbook() : undefined}
                   />
@@ -2731,7 +2825,7 @@ export function Workbench(): ReactElement {
                 <TaskRunStatusBar
                   threadId={activeThreadId}
                   runtimeReady={runtimeConnection === 'ready'}
-                  conversationActive={busy || Boolean(timelineLiveAssistant.trim()) || Boolean(timelineLiveReasoning.trim()) || timelineBlocks.some(hasPendingRuntimeWork)}
+                  conversationActive={busy || hasLiveStream || timelineBlocks.some(hasPendingRuntimeWork)}
                   conversationControls={conversationControls}
                   composerReplies={route === 'chat' && mode === 'agent'}
                   onComposerQuestionChange={setTaskComposerQuestion}
@@ -2744,12 +2838,11 @@ export function Workbench(): ReactElement {
                 <ConversationChecklist
                   key={activeThreadId}
                   threadId={activeThreadId}
-                  conversationActive={busy || Boolean(timelineLiveAssistant.trim()) || Boolean(timelineLiveReasoning.trim()) || timelineBlocks.some(hasPendingRuntimeWork)}
+                  conversationActive={busy || hasLiveStream || timelineBlocks.some(hasPendingRuntimeWork)}
                   onOpenPlan={openGuiPlanPanel}
                 />
+                {workspaceRoot ? <PptMasterDeliveryVerification workspaceRoot={workspaceRoot} /> : null}
               </> : undefined}
-              liveReasoning={timelineLiveReasoning}
-              live={timelineLiveAssistant}
               activeThreadId={activeThreadId}
               runtimeConnection={runtimeConnection}
               runtimeError={showConversationError ? null : error}
@@ -2775,6 +2868,34 @@ export function Workbench(): ReactElement {
                 ) : null
               }
             />
+            {pendingDeliverableNotice ? (
+              <div role="status" className="ds-no-drag mx-auto mt-1 flex w-full max-w-4xl items-center justify-center px-3 sm:px-6">
+                <div className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-accent/25 bg-ds-card px-3 py-2 text-[12px] shadow-sm">
+                  <span className="truncate font-medium text-ds-ink">
+                    {pendingDeliverableNotice.kind === 'file'
+                      ? (locale.startsWith('zh')
+                        ? `已生成新成果：${pendingDeliverableNotice.target.path.split(/[/\\]/).at(-1)}`
+                        : `Deliverable ready: ${pendingDeliverableNotice.target.path.split(/[/\\]/).at(-1)}`)
+                      : (locale.startsWith('zh') ? '网页预览已就绪' : 'Web preview ready')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={openPendingDeliverableNotice}
+                    className="ml-auto shrink-0 whitespace-nowrap rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-white hover:brightness-110"
+                  >
+                    {locale.startsWith('zh') ? '查看成果' : 'Preview'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissPendingDeliverableNotice}
+                    aria-label={t('close')}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <div className="ds-chat-composer-dock ds-no-drag flex shrink-0 justify-center px-2 pb-3 pt-3 sm:px-4 md:px-6 lg:px-8"
               data-task-question-request-id={activeTaskComposerQuestion?.requestId}>
               <FloatingComposer
@@ -2876,4 +2997,3 @@ export function Workbench(): ReactElement {
     </div>
   )
 }
-import { requestFlowDetail } from '../store/flow-navigation'

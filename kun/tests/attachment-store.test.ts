@@ -607,7 +607,7 @@ describe('Attachment store and multimodal input', () => {
     expect(serialized).not.toContain('attachmentTextFallbacks')
     expect(serialized).toContain('A weather dashboard')
     expect(serialized).toContain('Ningbo 31 C')
-    const evidenceInstruction = request?.contextInstructions
+    const evidenceInstruction = request?.stableContextInstructions
       ?.find((instruction) => instruction.includes('structured visual evidence'))
     expect(evidenceInstruction).toBeDefined()
     expect(JSON.parse(evidenceInstruction?.split('\n').at(-1) ?? '{}')).toMatchObject({

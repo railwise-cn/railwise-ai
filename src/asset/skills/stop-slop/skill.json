@@ -1,0 +1,21 @@
+{
+  "id": "stop-slop",
+  "name": "stop-slop",
+  "description": "Remove AI writing patterns from prose. Use when drafting, editing, or reviewing text to eliminate predictable AI tells.",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/stop-slop"
+    ],
+    "promptPatterns": [
+      "stop slop",
+      "remove AI tells",
+      "clean prose"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 10
+}

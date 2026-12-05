@@ -33,7 +33,7 @@ export function DevPreviewLaunchCard({
         </div>
       </div>
       {opened ? (
-        <div className="inline-flex h-9 min-w-0 max-w-[12rem] items-center gap-1.5 rounded-full border border-ds-border-muted bg-ds-surface-subtle px-3 text-[12.5px] font-semibold text-ds-ink dark:bg-white/[0.08]">
+        <div className="inline-flex h-9 min-w-0 max-w-[12rem] items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-surface-subtle px-3 text-[12.5px] font-semibold text-ds-ink dark:bg-white/[0.08]">
           <Check className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-300" strokeWidth={2} />
           <span className="min-w-0 truncate">{t('devPreviewCardOpened')}</span>
         </div>
@@ -41,7 +41,7 @@ export function DevPreviewLaunchCard({
         <button
           type="button"
           onClick={onOpen}
-          className="inline-flex h-9 shrink-0 items-center justify-center rounded-full bg-accent px-4 text-[13px] font-semibold text-white shadow-[0_10px_24px_rgba(0,136,255,0.22)] transition hover:brightness-110"
+          className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-accent px-4 text-[13px] font-semibold text-white transition hover:brightness-105"
           title={t('devPreviewCardOpen')}
         >
           {t('devPreviewCardOpen')}

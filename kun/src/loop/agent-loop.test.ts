@@ -893,7 +893,7 @@ describe('AgentLoop completion guard', () => {
       model: 'fallback-model',
       async *stream(request) {
         requestModel = request.model
-        requestInstructions = request.contextInstructions ?? []
+        requestInstructions = request.stableContextInstructions ?? []
         requestTools = request.tools.map((tool) => tool.name)
         yield { kind: 'assistant_text_delta', text: '审查完成：未发现阻断项。' }
         yield { kind: 'completed', stopReason: 'stop' }

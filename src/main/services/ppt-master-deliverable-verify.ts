@@ -39,6 +39,7 @@ export async function verifyPptMasterDeliverable(
 
   let speakerNotesEnabled = true
   const resultPath = join(projectDir, 'confirm_ui', 'result.json')
+  const recommendationsPath = join(projectDir, 'confirm_ui', 'recommendations.json')
   if (existsSync(resultPath)) {
     try {
       const confirmed = JSON.parse(await readFile(resultPath, 'utf8')) as Record<string, unknown>
@@ -46,7 +47,7 @@ export async function verifyPptMasterDeliverable(
     } catch {
       issues.push('confirm_ui/result.json 无法解析')
     }
-  } else {
+  } else if (existsSync(recommendationsPath)) {
     issues.push('缺少 confirm_ui/result.json（方案未确认）')
   }
 

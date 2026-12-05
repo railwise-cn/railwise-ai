@@ -82,6 +82,10 @@ function persistRightPanelMode(mode: RightPanelMode): void {
   }
 }
 
+export type PendingNarrowDeliverableNotice =
+  | { kind: 'file'; key: string; target: WorkspaceFileTarget }
+  | { kind: 'browser'; key: string; url: string }
+
 export function useWorkbenchLayout({
   activeThreadId,
   latestAutoOpenDevPreviewKey,
@@ -168,6 +172,7 @@ export function useWorkbenchLayout({
   const shellRef = useRef<HTMLDivElement | null>(null)
   const [containerWidth, setContainerWidth] = useState(() => window.innerWidth / (Number.parseFloat(getComputedStyle(document.body).zoom) || 1))
   const [compactNavigationOpen, setCompactNavigationOpen] = useState(false)
+  const [pendingDeliverableNotice, setPendingDeliverableNotice] = useState<PendingNarrowDeliverableNotice | null>(null)
   const previewThreadId = useRef<string | null>(activeThreadId)
   const autoOpenedPreviewKeyRef = useRef<string | null>(null)
   const autoOpenedFileKeyRef = useRef<string | null>(null)
@@ -242,6 +247,7 @@ export function useWorkbenchLayout({
     setFilePreviewTargetState(null)
     filePreviewTabsRef.current = []
     setFilePreviewTabs([])
+    setPendingDeliverableNotice(null)
     if (rightPanelMode === 'file') setRightPanelMode(null)
   }, [activeThreadId, rightPanelMode, latestAutoOpenFileDeliverable?.key])
 
@@ -251,26 +257,38 @@ export function useWorkbenchLayout({
     if (dismissedFileDeliverables.current.get(activeThreadId) === key) return
     if (autoOpenedFileKeyRef.current === key) return
     autoOpenedFileKeyRef.current = key
-    setFilePreviewTarget({
+    const normalizedTarget = {
       ...target,
       workspaceRoot: target.workspaceRoot ?? workspaceRoot
-    })
+    }
+    setFilePreviewTarget(normalizedTarget)
+    // On narrow windows (< 1280px) where the right panel renders as a blocking
+    // modal dialog over <main inert>, surface a non-blocking banner instead of
+    // hijacking focus and covering the active conversation.
+    if (rightSidebarOverlay) {
+      setPendingDeliverableNotice({ kind: 'file', key, target: normalizedTarget })
+      return
+    }
     const targetWidth = route === 'engineering' ? ENGINEERING_FILE_PANEL_PREFERRED : CODE_PANEL_PREFERRED
     setRightSidebarWidth((width) => Math.max(width, targetWidth))
     setRightPanelMode('file')
-  }, [activeThreadId, latestAutoOpenFileDeliverable, route, setFilePreviewTarget, workspaceRoot])
+  }, [activeThreadId, latestAutoOpenFileDeliverable, rightSidebarOverlay, route, setFilePreviewTarget, workspaceRoot])
 
   useEffect(() => {
     if (!latestAutoOpenDevPreviewUrl || !currentPreviewKey || route !== 'chat') return
     if (dismissedPreviews.current.get(activeThreadId) === currentPreviewKey) return
     if (autoOpenedPreviewKeyRef.current === currentPreviewKey) return
     autoOpenedPreviewKeyRef.current = currentPreviewKey
+    if (rightSidebarOverlay) {
+      setPendingDeliverableNotice({ kind: 'browser', key: currentPreviewKey, url: latestAutoOpenDevPreviewUrl })
+      return
+    }
     setRightPanelMode('browser')
-  }, [activeThreadId, currentPreviewKey, latestAutoOpenDevPreviewUrl, route])
+  }, [activeThreadId, currentPreviewKey, latestAutoOpenDevPreviewUrl, rightSidebarOverlay, route])
 
   useEffect(() => {
     if (route !== 'write') return
-    if (rightPanelMode !== null) setRightPanelMode(null)
+    if (rightPanelMode !== null && rightPanelMode !== 'sdd-ai') setRightPanelMode(null)
   }, [route, rightPanelMode])
 
   useLayoutEffect(() => {
@@ -319,7 +337,40 @@ export function useWorkbenchLayout({
 
   const closeDevPreview = (): void => {
     if (currentPreviewKey) dismissedPreviews.current.set(activeThreadId, currentPreviewKey)
+    setPendingDeliverableNotice((current) => current?.kind === 'browser' ? null : current)
     setRightPanelMode(null)
+  }
+
+  const dismissFileDeliverable = (): void => {
+    if (latestAutoOpenFileDeliverable) {
+      dismissedFileDeliverables.current.set(activeThreadId, latestAutoOpenFileDeliverable.key)
+    }
+    setPendingDeliverableNotice((current) => current?.kind === 'file' ? null : current)
+  }
+
+  const openPendingDeliverableNotice = (): void => {
+    if (!pendingDeliverableNotice) return
+    const notice = pendingDeliverableNotice
+    setPendingDeliverableNotice(null)
+    if (notice.kind === 'file') {
+      dismissedFileDeliverables.current.delete(activeThreadId)
+      setFilePreviewTarget(notice.target)
+      const targetWidth = route === 'engineering' ? ENGINEERING_FILE_PANEL_PREFERRED : CODE_PANEL_PREFERRED
+      setRightSidebarWidth((width) => Math.max(width, targetWidth))
+      setRightPanelMode('file')
+    } else {
+      openDevPreview()
+    }
+  }
+
+  const dismissPendingDeliverableNotice = (): void => {
+    if (!pendingDeliverableNotice) return
+    if (pendingDeliverableNotice.kind === 'file') {
+      dismissedFileDeliverables.current.set(activeThreadId, pendingDeliverableNotice.key)
+    } else {
+      dismissedPreviews.current.set(activeThreadId, pendingDeliverableNotice.key)
+    }
+    setPendingDeliverableNotice(null)
   }
 
   const dragCleanup = useRef<(() => void) | null>(null)
@@ -384,6 +435,10 @@ export function useWorkbenchLayout({
     beginRightResize,
     closeDevPreview,
     closeCompactNavigation,
+    dismissFileDeliverable,
+    dismissPendingDeliverableNotice,
+    openPendingDeliverableNotice,
+    pendingDeliverableNotice,
     activeOverlay,
     leftSidebarOverlay,
     rightSidebarOverlay,

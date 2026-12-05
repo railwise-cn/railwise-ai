@@ -1,10 +1,10 @@
 import { TechnicalDetails } from '../ui/TechnicalDetails'
 import type { ReactElement } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, ChevronRight, Copy, Download, File, FileEdit, FolderSearch, ImageIcon, Loader2, MessageSquareQuote, PencilLine, Terminal, Video, Wrench } from 'lucide-react'
+import { AlertCircle, Check, ChevronDown, ChevronRight, Copy, Download, File, FileEdit, FolderSearch, ImageIcon, Loader2, MessageSquareQuote, PencilLine, Terminal, Video, Wrench } from 'lucide-react'
 import type { AttachmentReference, ChatBlock, GeneratedFileReference, RuntimeDisclosureMetadata, ToolBlock, UserInputAnswer, UserInputQuestion } from '../../agent/types'
 import { extractUnifiedDiffText } from '../../lib/diff-stats'
 import { useChatStore } from '../../store/chat-store'
@@ -1233,9 +1233,7 @@ function UserInputBubble({
     ) : tone === 'success' ? (
       <Check className="h-3.5 w-3.5" strokeWidth={2} />
     ) : tone === 'error' ? (
-      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none">
-        !
-      </span>
+      <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
     ) : (
       <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
     )
@@ -1444,7 +1442,7 @@ function UserInputBubble({
           <button
             type="button"
             disabled={!canSubmit}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-[9px] bg-ds-ink px-3 py-1.5 text-[13px] font-semibold text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 dark:text-black"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-[13px] font-semibold text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45"
             onClick={submit}
           >
             <Check className="h-3.5 w-3.5" strokeWidth={2} />
@@ -1452,7 +1450,7 @@ function UserInputBubble({
           </button>
           <button
             type="button"
-            className="min-h-8 rounded-[9px] border border-ds-border-muted bg-ds-card/80 px-3 py-1.5 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            className="min-h-8 rounded-lg border border-ds-border-muted bg-ds-card px-3 py-1.5 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
             onClick={cancel}
           >
             {t('userInputCancel')}
@@ -1487,7 +1485,7 @@ function formatMessageDateTime(input: string, locale: string): string {
   }).format(date)
 }
 
-export function MessageBubble({ block, nested = false, workspaceRoot, professionalSurface = false, language, replyInComposer = false, taskPausedQuestion = false, sources }: { block: ChatBlock; nested?: boolean; workspaceRoot?: string; professionalSurface?: boolean; language?: string; replyInComposer?: boolean; taskPausedQuestion?: boolean; sources?: ConversationSource[] }): ReactElement {
+export const MessageBubble = memo(function MessageBubble({ block, nested = false, workspaceRoot, professionalSurface = false, language, replyInComposer = false, taskPausedQuestion = false, sources }: { block: ChatBlock; nested?: boolean; workspaceRoot?: string; professionalSurface?: boolean; language?: string; replyInComposer?: boolean; taskPausedQuestion?: boolean; sources?: ConversationSource[] }): ReactElement {
   const { t, i18n } = useTranslation('common')
   const activeThreadId = useChatStore((s) => s.activeThreadId)
   const storeWorkspaceRoot = useChatStore((s) => s.workspaceRoot)
@@ -1608,7 +1606,7 @@ export function MessageBubble({ block, nested = false, workspaceRoot, profession
     )
   }
   return <></>
-}
+})
 
 const approvalLabels = {
   pending: 'approvalPending', allowed: 'approvalAllowed', denied: 'approvalDenied',
@@ -1647,22 +1645,29 @@ function extractApprovalCommandHint(summary: string, toolName?: string): string 
 }
 
 function ApprovalBubble({ block }: { block: Extract<ChatBlock, { kind: 'approval' }> }): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const zh = i18n.language.toLowerCase().startsWith('zh')
   const resolveApproval = useChatStore(state => state.resolveApproval)
   const runtimeConnection = useChatStore(state => state.runtimeConnection)
   const inFlight = useRef(false)
   const [submitting, setSubmitting] = useState(false)
+  const [denyReasonOpen, setDenyReasonOpen] = useState(false)
+  const [denyReason, setDenyReason] = useState('')
   const supportsBroadScope = !block.toolName || !SESSION_APPROVAL_EXCLUDED_TOOL.test(block.toolName)
   const commandHint = supportsBroadScope ? extractApprovalCommandHint(block.summary, block.toolName) : undefined
   const submit = async (
     decision: 'allow' | 'deny',
-    scope: 'once' | 'similar' | 'session' = 'once'
+    scope: 'once' | 'similar' | 'session' = 'once',
+    reason?: string
   ): Promise<void> => {
     if (inFlight.current || runtimeConnection !== 'ready' || block.status !== 'pending') return
     inFlight.current = true
     setSubmitting(true)
     try {
-      if (scope !== 'once') {
+      const trimmedReason = reason?.trim()
+      if (trimmedReason) {
+        await resolveApproval(block.id, decision, scope, trimmedReason)
+      } else if (scope !== 'once') {
         await resolveApproval(block.id, decision, scope)
       } else {
         await resolveApproval(block.id, decision)
@@ -1682,28 +1687,60 @@ function ApprovalBubble({ block }: { block: Extract<ChatBlock, { kind: 'approval
       <ApprovalOperationDetails summary={block.summary} toolName={block.toolName} />
       {block.errorMessage ? <p role="status" className="mt-2 text-xs text-ds-muted">{block.errorMessage}</p> : null}
       {block.status === 'pending' ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
-            className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-            onClick={() => void submit('allow', 'once')}>{t('approvalAllow')}</button>
-          {supportsBroadScope ? (
-            <>
-              <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
-                className="rounded-lg border border-accent/35 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/15 disabled:opacity-50"
-                onClick={() => void submit('allow', 'similar')}>
-                {commandHint ? t('approvalAllowSimilarCommand', { command: commandHint }) : t('approvalAllowSimilar')}
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
+              className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+              onClick={() => void submit('allow', 'once')}>{t('approvalAllow')}</button>
+            {supportsBroadScope ? (
+              <>
+                <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
+                  className="rounded-lg border border-accent/35 bg-accent/8 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/15 disabled:opacity-50"
+                  onClick={() => void submit('allow', 'similar')}>
+                  {commandHint ? t('approvalAllowSimilarCommand', { command: commandHint }) : t('approvalAllowSimilar')}
+                </button>
+                <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
+                  className="rounded-lg border border-ds-border px-3 py-1.5 text-xs font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"
+                  onClick={() => void submit('allow', 'session')}>
+                  {t('approvalAllowSession')}
+                </button>
+              </>
+            ) : null}
+            <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
+              className="rounded-lg border border-ds-border px-3 py-1.5 text-xs font-medium text-ds-muted hover:bg-ds-hover disabled:opacity-50"
+              onClick={() => void submit('deny', 'once')}>{t('approvalDeny')}</button>
+            <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
+              className="rounded-lg border border-ds-border px-2.5 py-1.5 text-xs font-medium text-ds-faint hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
+              onClick={() => setDenyReasonOpen((v) => !v)}>
+              {zh ? '拒绝并说明原因' : 'Deny with reason'}
+            </button>
+            {submitting ? <span role="status" className="text-xs text-ds-muted">{t('approvalSubmitting')}</span> : null}
+          </div>
+          {denyReasonOpen ? (
+            <form
+              className="flex flex-wrap items-center gap-2 pt-0.5"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void submit('deny', 'once', denyReason)
+              }}
+            >
+              <input
+                type="text"
+                value={denyReason}
+                onChange={(event) => setDenyReason(event.target.value)}
+                placeholder={zh ? '告诉 AI 为什么拒绝或希望如何修改…' : 'Tell the AI why you denied or what to change…'}
+                className="min-w-[200px] flex-1 rounded-lg border border-ds-border bg-ds-main px-2.5 py-1.5 text-xs text-ds-ink outline-none focus:border-accent"
+                disabled={submitting || runtimeConnection !== 'ready'}
+              />
+              <button
+                type="submit"
+                disabled={submitting || runtimeConnection !== 'ready'}
+                className="rounded-lg border border-rose-300/70 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200"
+              >
+                {zh ? '提交拒绝' : 'Submit denial'}
               </button>
-              <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
-                className="rounded-lg border border-ds-border px-3 py-1.5 text-xs font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"
-                onClick={() => void submit('allow', 'session')}>
-                {t('approvalAllowSession')}
-              </button>
-            </>
+            </form>
           ) : null}
-          <button type="button" disabled={submitting || runtimeConnection !== 'ready'}
-            className="rounded-lg border border-ds-border px-3 py-1.5 text-xs font-medium text-ds-muted hover:bg-ds-hover disabled:opacity-50"
-            onClick={() => void submit('deny', 'once')}>{t('approvalDeny')}</button>
-          {submitting ? <span role="status" className="text-xs text-ds-muted">{t('approvalSubmitting')}</span> : null}
         </div>
       ) : <p className="mt-2 text-xs text-ds-muted">{t(approvalLabels[block.status])}</p>}
     </div>

@@ -376,8 +376,12 @@ export class EngineeringAiOrchestrator {
     const unifiedHarnessMode = !executable && !executionPaused
     const execution = executable && plan ? this.executionEvidence(plan) : null
     const verifiedReceipts = execution?.completedStepIds.map(stepId => ({ stepId, handles: this.deps.repository.stepEvidence(plan!.id, stepId)!.handles })) ?? []
+    const threadRecord = await this.deps.threadStore.get(threadId).catch(() => null)
+    const activeTurn = threadRecord?.turns.find((candidate) => candidate.id === turnId) ?? threadRecord?.turns.at(-1)
+    const activeDatasetMatch = activeTurn?.prompt ? /activeDatasetId="([^"]+)"/.exec(activeTurn.prompt) : null
+    const activeDatasetId = activeDatasetMatch?.[1] || undefined
     const liveProjectDigest =
-      (await this.deps.context.buildLiveProjectPromptDigest?.(projectId)) ??
+      (await this.deps.context.buildLiveProjectPromptDigest?.(projectId, activeDatasetId)) ??
       (await this.deps.context.controlPackagePromptDigest?.(projectId))
     const scenario =
       typeof this.deps.context.resolveProjectScenario === 'function'
@@ -428,7 +432,8 @@ export class EngineeringAiOrchestrator {
         ? ['survey_read_context', 'survey_read_evidence', ...plan.steps.map((step) => step.tool)]
         : executionPaused ? ['survey_read_context', 'survey_read_evidence']
           : [
-            'survey_read_context', 'survey_read_evidence', 'survey_request_plan', 'survey_propose_project_change', 'survey_configure_control_package',
+            'survey_read_context', 'survey_read_evidence', 'survey_request_plan', 'survey_propose_project_change', 'survey_configure_control_package', 'survey_coord_transform',
+            'engineering_run_special_analysis', 'monitoring_remap_and_analyze', 'monitoring_remap_and_configure', 'engineering_finalize_deliverable',
             'standard_query', 'tool_norm_cite',
             'list_attachment_sections', 'search_attachment', 'read_attachment_section',
             'read_skill_resource',
@@ -438,7 +443,7 @@ export class EngineeringAiOrchestrator {
             'delegate_task', 'memory_create', 'memory_update',
             'propose_document', 'read_delivery_sources', 'export_document', 'analyze_delivery_monitoring', 'read_task_context',
             'publish_artifact', 'read_artifact',
-            'ppt_master', 'ppt_master_env', 'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check',
+            'ppt_master_env', 'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check',
             'generate_image', 'schedule_task', 'list_schedules',
             'web_fetch', 'web_search'
           ]

@@ -39,16 +39,20 @@ export function isManagedDefaultWorkspaceRoot(canonicalRoot: string, env: NodeJS
   if (env.WORKWISE_CANDIDATE === '1' || !canonicalRoot) return false
   const home = homedir()
   const managedParents = ['.workwise', '.kun', '.workgpt', '.deepseekgui']
+  const managedFolders = ['default_workspace', 'write_workspace', 'design_workspace', 'claw_workspace']
   const normalizedTarget = normalizedRoot(canonicalRoot)
   if (!normalizedTarget) return false
   for (const parent of managedParents) {
-    const candidate = normalizedRoot(join(home, parent, 'default_workspace'))
-    if (candidate && normalizedTarget === candidate) return true
-    try {
-      const realCandidate = normalizedRoot(realpathSync(join(home, parent, 'default_workspace')))
-      if (realCandidate && normalizedTarget === realCandidate) return true
-    } catch {
-      /* directory may not exist yet */
+    for (const folder of managedFolders) {
+      const candidatePath = join(home, parent, folder)
+      const candidate = normalizedRoot(candidatePath)
+      if (candidate && normalizedTarget === candidate) return true
+      try {
+        const realCandidate = normalizedRoot(realpathSync(candidatePath))
+        if (realCandidate && normalizedTarget === realCandidate) return true
+      } catch {
+        /* directory may not exist yet */
+      }
     }
   }
   return false

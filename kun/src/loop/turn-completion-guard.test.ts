@@ -366,4 +366,12 @@ describe('turn completion guard', () => {
       '请把这份技术总结报告生成 Word 文件保存下来。\n\n[Current Left-Pane Workspace View: project="y7", taskType="control-network", stage="第 5 步：标准报告"]'
     expect(promptRequiresFileDeliverable(actualReportRequest)).toBe(true)
   })
+
+  it('catches Chinese engineering drafting requests and transitional progress-only promises without disk writes', () => {
+    const prompt =
+      '请结合当前控制网工程的外业测站检核统计、起算控制点配置，编制一份结构规范的《轨道控制网测量与严密平差技术报告》初稿。'
+    expect(promptRequiresFileDeliverable(prompt)).toBe(true)
+    expect(looksLikeProgressOnlyReply('资料核读完成。现在编制报告初稿并写入工程工作区。')).toBe(true)
+    expect(looksLikeProgressOnlyReply('报告初稿已完成并保存至 y7/04_严密平差报告/技术报告初稿.md。')).toBe(false)
+  })
 })

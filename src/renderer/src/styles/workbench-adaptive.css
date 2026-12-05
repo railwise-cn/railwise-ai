@@ -11,13 +11,16 @@
 
 :root:not([data-theme='dark']) .ds-workbench-shell {
   --ds-bg-sidebar: #f5f6f8;
+  --ds-workbench-divider-solid: #e5e7eb;
 }
 
 [data-theme='dark'] .ds-workbench-shell {
-  --ds-bg-sidebar: #17191c;
-  --ds-stage-gradient: #1d1f23;
-  --ds-topbar-bg: #1d1f23;
-  --ds-shadow-composer: 0 4px 20px rgba(0, 0, 0, 0.16);
+  --ds-bg-sidebar: #16181c;
+  --ds-bg-canvas: #1a1d22;
+  --ds-stage-gradient: #1a1d22;
+  --ds-topbar-bg: #1a1d22;
+  --ds-workbench-divider-solid: #262a33;
+  --ds-shadow-composer: 0 4px 20px rgba(0, 0, 0, 0.22);
 }
 
 .ds-workbench-left-panel,
@@ -28,17 +31,19 @@
 }
 
 .ds-workbench-right-panel {
-  border-left: 1px solid var(--ds-border-muted);
+  border-left: 0;
   background: var(--ds-bg-canvas);
 }
 
 .ds-workbench-left-panel {
-  border-right: 1px solid var(--ds-sidebar-divider);
+  border-right: 0;
 }
 
 .ds-workbench-shell .ds-workbench-divider {
+  background: var(--ds-workbench-divider-solid, #e5e7eb);
   opacity: 1;
   outline-offset: -1px;
+  transition: background-color 140ms ease;
 }
 
 .ds-workbench-divider:focus-visible {
@@ -106,6 +111,7 @@ body[data-workbench-resizing='true'] .ds-workbench-shell iframe {
   inset-block: 0;
   left: 0;
   z-index: 60;
+  border-right: 1px solid var(--ds-sidebar-divider);
   box-shadow: 12px 0 32px rgba(15, 23, 42, 0.14);
 }
 
@@ -114,6 +120,7 @@ body[data-workbench-resizing='true'] .ds-workbench-shell iframe {
   inset-block: 0;
   right: 0;
   z-index: 55;
+  border-left: 1px solid var(--ds-border-muted);
   box-shadow: -12px 0 32px rgba(15, 23, 42, 0.14);
 }
 
@@ -148,5 +155,285 @@ body[data-workbench-resizing='true'] .ds-workbench-shell iframe {
 @media (prefers-reduced-motion: reduce) {
   .ds-workbench-shell *, .ds-workbench-shell *::before, .ds-workbench-shell *::after {
     scroll-behavior: auto;
+  }
+}
+
+/* Native container queries for responsive sub-workspace panes. */
+.sdd-draft-shell {
+  container-type: inline-size;
+  container-name: sdd-draft;
+}
+
+.sdd-draft-path {
+  display: none;
+}
+
+@container sdd-draft (min-width: 860px) {
+  .sdd-draft-path {
+    display: inline;
+  }
+}
+
+@container sdd-draft (max-width: 520px) {
+  .sdd-status-label {
+    display: none;
+  }
+}
+
+.design-workspace-shell {
+  container-type: inline-size;
+  container-name: design-workspace;
+}
+
+@container design-workspace (max-width: 900px) {
+  .design-toolbar-label {
+    display: none;
+  }
+}
+
+@container design-workspace (max-width: 820px) {
+  .design-canvas-inspector {
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    z-index: 25;
+    max-width: min(18rem, calc(100% - 2rem));
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
+  }
+}
+
+@container design-workspace (max-width: 680px) {
+  .design-header-brand-label,
+  .design-header-close-label,
+  .design-header-native-dirty {
+    display: none;
+  }
+
+  .design-header-close-btn {
+    padding-inline: 0.5rem;
+  }
+}
+
+@container design-workspace (max-width: 560px) {
+  .design-header-mode-badge {
+    display: none;
+  }
+
+  .design-pagebar-search {
+    width: 5.5rem;
+  }
+}
+
+.pptx-editor-adapter {
+  container-type: inline-size;
+  container-name: pptx-adapter;
+}
+
+.pptx-compare-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pptx-compare-reference {
+  display: none;
+}
+
+.pptx-compare-narrow-hint {
+  display: block;
+}
+
+@container pptx-adapter (min-width: 860px) {
+  .pptx-compare-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pptx-compare-reference {
+    display: block;
+  }
+
+  .pptx-compare-narrow-hint {
+    display: none;
+  }
+}
+
+@container pptx-adapter (min-width: 1120px) {
+  .pptx-assistant-drawer {
+    position: static;
+    box-shadow: none;
+  }
+}
+
+@container pptx-adapter (max-width: 840px) {
+  .pptx-toolbar-label-secondary {
+    display: none;
+  }
+}
+
+@container pptx-adapter (max-width: 660px) {
+  .pptx-toolbar-label-primary {
+    display: none;
+  }
+}
+
+.flow-workspace-shell {
+  container-type: inline-size;
+  container-name: flow-workspace;
+}
+
+.flow-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(320px, 1fr) auto;
+}
+
+.flow-studio-catalogue {
+  max-height: 11rem;
+  border-bottom: 1px solid var(--ds-border);
+}
+
+.flow-studio-inspector {
+  border-top: 1px solid var(--ds-border);
+}
+
+@container flow-workspace (min-width: 720px) {
+  .flow-studio-grid {
+    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-rows: minmax(320px, 1fr) auto;
+  }
+
+  .flow-studio-catalogue {
+    max-height: none;
+    border-bottom: 0;
+    border-right: 1px solid var(--ds-border);
+    grid-row: 1 / -1;
+  }
+
+  .flow-studio-inspector {
+    grid-column: 2;
+    max-height: 18rem;
+  }
+}
+
+@container flow-workspace (min-width: 980px) {
+  .flow-studio-grid {
+    grid-template-columns: 220px minmax(340px, 1fr) 300px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .flow-studio-catalogue {
+    grid-row: auto;
+  }
+
+  .flow-studio-inspector {
+    grid-column: auto;
+    border-top: 0;
+    border-left: 1px solid var(--ds-border);
+    max-height: none;
+  }
+}
+
+@container flow-workspace (max-width: 680px) {
+  .flow-header-secondary-label {
+    display: none;
+  }
+
+  .flow-header-action-btn {
+    padding-inline: 0.5rem;
+  }
+}
+
+.plugin-marketplace-shell {
+  container-type: inline-size;
+  container-name: plugin-hub;
+}
+
+.plugin-hub-grid-2,
+.plugin-hub-grid-3,
+.plugin-hub-filter-bar,
+.connector-catalog-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container plugin-hub (min-width: 640px) {
+  .connector-catalog-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container plugin-hub (min-width: 680px) {
+  .plugin-hub-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container plugin-hub (min-width: 720px) {
+  .plugin-hub-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1.5rem;
+  }
+}
+
+@container plugin-hub (min-width: 760px) {
+  .plugin-hub-filter-bar {
+    grid-template-columns: minmax(240px, 1fr) auto;
+  }
+}
+
+@container plugin-hub (min-width: 960px) {
+  .plugin-hub-grid-2 {
+    column-gap: 2.25rem;
+  }
+
+  .connector-catalog-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container plugin-hub (min-width: 980px) {
+  .plugin-hub-grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container plugin-hub (max-width: 680px) {
+  .plugin-hub-title-text,
+  .plugin-hub-catalog-count {
+    display: none;
+  }
+}
+
+@container plugin-hub (max-width: 540px) {
+  .plugin-hub-cta-label {
+    display: none;
+  }
+
+  .plugin-hub-cta-btn {
+    padding-inline: 0.5rem;
+  }
+}
+
+.schedule-tasks-shell {
+  container-type: inline-size;
+  container-name: schedule-view;
+}
+
+@container schedule-view (max-width: 620px) {
+  .schedule-flow-btn-label {
+    display: none;
+  }
+
+  .schedule-flow-btn {
+    padding-inline: 0.5rem;
+  }
+}
+
+@container schedule-view (max-width: 520px) {
+  .schedule-new-btn-label {
+    display: none;
+  }
+
+  .schedule-new-btn {
+    padding-inline: 0.5rem;
   }
 }

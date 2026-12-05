@@ -77,7 +77,12 @@ type WriteInlineProviderResponseFormat = ModelEndpointFormat | 'fim_completions'
 
 function shouldDisableThinkingForInlineCompletion(model: string): boolean {
   const normalized = model.trim().toLowerCase()
-  return normalized.startsWith('deepseek-v4') || normalized === 'deepseek-reasoner'
+  return (
+    normalized === 'deepseek-flash' ||
+    normalized === 'deepseek-pro' ||
+    normalized.startsWith('deepseek-v4') ||
+    normalized === 'deepseek-reasoner'
+  )
 }
 
 const inlineCompletionDebugEntries: WriteInlineCompletionDebugEntry[] = []
@@ -394,13 +399,10 @@ export function buildWriteInlineCompletionChatMessages(
   knowledge: WriteKnowledgeContext | null = null
 ): ChatCompletionMessage[] {
   const mode = resolveMode(request)
+  // Order stable instructions and document PREFIX first, and place volatile
+  // per-keystroke state (cursor, recent edits, edit scope, SUFFIX) at the end
+  // so repeated requests in the same document maximize KV prefix-cache hits.
   const userLines = [
-    `Trigger hint: ${mode}. The model must decide whether the returned type is short, long, or edit.`,
-    `Cursor: line ${request.cursor.line}, column ${request.cursor.column}.`,
-    `Language: ${sanitizePromptLine(request.context.language)}.`,
-    `Policy: ${sanitizePromptLine(request.policy.name)}.`,
-    sanitizePromptLine(request.policy.instruction),
-    '',
     ...buildResponseProtocolPromptBlock(),
     '',
     'Choose SHORT for normal next-keystroke writing, sentence continuation, or list continuation.',
@@ -408,6 +410,16 @@ export function buildWriteInlineCompletionChatMessages(
     'Choose EDIT when the user instruction or recent local edits imply an existing nearby scope should be rewritten.',
     'If neither action is useful, return an empty <<<SHORT ... >>> block.',
     'Do not echo <<<PREFIX ... >>>, <<<SUFFIX ... >>>, or <<<EDIT_SCOPE ... >>> in the response.',
+    `Language: ${sanitizePromptLine(request.context.language)}.`,
+    '',
+    buildChatPromptSection('PREFIX', request.prefix),
+    ...(retrieval?.snippets.length ? buildRetrievalPromptBlock(retrieval, mode) : []),
+    ...(knowledge?.snippets.length ? buildKnowledgePromptBlock(knowledge) : []),
+    '',
+    `Trigger hint: ${mode}. The model must decide whether the returned type is short, long, or edit.`,
+    `Policy: ${sanitizePromptLine(request.policy.name)}.`,
+    sanitizePromptLine(request.policy.instruction),
+    `Cursor: line ${request.cursor.line}, column ${request.cursor.column}.`,
     '',
     'Cursor context:',
     `Current line prefix: ${sanitizePromptLine(request.context.currentLinePrefix)}`,
@@ -418,10 +430,7 @@ export function buildWriteInlineCompletionChatMessages(
     ...buildEditActionGuidanceBlock(request),
     ...buildRecentEditsPromptBlock(request.recentEdits),
     ...buildEditCandidatePromptBlock(request),
-    ...(retrieval?.snippets.length ? buildRetrievalPromptBlock(retrieval, mode) : []),
-    ...(knowledge?.snippets.length ? buildKnowledgePromptBlock(knowledge) : []),
     '',
-    buildChatPromptSection('PREFIX', request.prefix),
     buildChatPromptSection('SUFFIX', request.suffix)
   ]
 

@@ -61,6 +61,15 @@ export type GuiDesignContext = {
   turnId?: string
 }
 
+export type GuiPptxContext = {
+  workspaceRoot: string
+  documentId: string
+  slideId: string
+  slideIndex: number
+  revision: number
+  turnId?: string
+}
+
 /** Minted from the current server-owned Host operation, never model arguments. */
 export type CurrentToolOperation = {
   operationId: string
@@ -99,6 +108,8 @@ export type ToolHostContext = {
   guiPlan?: GuiPlanContext
   /** Exact active Design canvas that granted this turn canvas mutation access. */
   guiDesign?: GuiDesignContext
+  /** Exact active native PPTX slide that granted this turn structured proposal tools. */
+  guiPptx?: GuiPptxContext
   /** Active model capability metadata used by capability-aware providers. */
   model?: ModelCapabilityMetadata
   /** Runtime-owned stack for guarded Flow-to-Flow invocation. */
@@ -129,6 +140,19 @@ export type ToolHostContext = {
   disallowedToolNames?: readonly string[]
   /** Enables engineering project conversation tools on unified-harness engineering threads. */
   engineeringConversationEnabled?: boolean
+  /**
+   * Controls whether engineering (`railwise`) tools are advertised in the model
+   * tool catalog. When explicitly `false`, railwise tools are hidden from
+   * catalog schemas to avoid token bloat on non-engineering turns while keeping
+   * registered handlers executable if allowlisted.
+   */
+  engineeringToolsActive?: boolean
+  /**
+   * Indicates whether the current thread/turn has any attachments. When
+   * explicitly `false`, attachment-retrieval tools are omitted from catalog
+   * advertisement while remaining registered on the host.
+   */
+  hasAttachments?: boolean
   approvalPolicy: ApprovalPolicy
   /** Filesystem/command sandbox selected for this turn. Defaults at execution time for old callers. */
   sandboxMode?: SandboxMode

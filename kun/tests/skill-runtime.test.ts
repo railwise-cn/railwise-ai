@@ -352,7 +352,7 @@ describe('SkillRuntime', () => {
 
     await h.loop.runTurn(h.threadId, h.turnId)
 
-    expect(seenRequest?.contextInstructions?.[0]).toContain('Always inspect the diff first.')
+    expect(seenRequest?.stableContextInstructions?.[0]).toContain('Always inspect the diff first.')
     expect(seenRequest?.tools.map((tool) => tool.name)).toEqual(['read'])
     const turn = await h.turns.getTurn(h.threadId, h.turnId)
     expect(turn?.activeSkillIds).toEqual(['review'])
@@ -383,7 +383,7 @@ describe('SkillRuntime', () => {
     expect(await getUserItem()).toMatchObject({ text: request.prompt, skillSelections: [{ id, name: 'Video Shotcraft' }] })
     expect(await getUserItem()).not.toHaveProperty('activeSkillIds')
     await h.loop.runTurn(h.threadId, h.turnId)
-    expect(requests[0]?.contextInstructions?.join('\n')).toContain('Follow the video production workflow.')
+    expect(requests[0]?.stableContextInstructions?.join('\n')).toContain('Follow the video production workflow.')
     expect(await getUserItem()).toMatchObject({ text: request.prompt, activeSkillIds: [id] })
     expect(await h.sessionStore.loadEventsSince(h.threadId, 0)).toContainEqual(expect.objectContaining({
       kind: 'item_updated', item: expect.objectContaining({ kind: 'user_message', activeSkillIds: [id] })
@@ -430,7 +430,7 @@ describe('SkillRuntime', () => {
     await h.loop.runTurn(h.threadId, h.turnId)
 
     expect(requests).toHaveLength(2)
-    expect(requests[1]?.contextInstructions?.join('\n')).toContain('Active Skill: ppt-master (ppt-master)')
+    expect(requests[1]?.stableContextInstructions?.join('\n')).toContain('Active Skill: ppt-master (ppt-master)')
     const secondTurn = await h.turns.getTurn(h.threadId, h.turnId)
     expect(secondTurn?.activeSkillIds).toContain('ppt-master')
   })

@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises'
@@ -27,6 +27,33 @@ const requireFromHere = createRequire(import.meta.url)
 const WEIXIN_BRIDGE_PORT = 18790
 const WEIXIN_BRIDGE_MAX_PORT_ATTEMPTS = 20
 const WEIXIN_BRIDGE_HEALTH_TIMEOUT_MS = 3_000
+const MAX_BRIDGE_RPC_BODY_BYTES = 1024 * 1024
+const bridgeAdminSecret = randomBytes(32).toString('hex')
+
+export function getWeixinBridgeAdminSecret(): string {
+  return bridgeAdminSecret
+}
+
+function isLoopbackHostHeader(hostHeader: string | string[] | undefined): boolean {
+  const raw = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader
+  if (!raw || !raw.trim()) return true
+  const normalized = raw.trim().toLowerCase()
+  return (
+    normalized === '127.0.0.1' ||
+    normalized.startsWith('127.0.0.1:') ||
+    normalized === 'localhost' ||
+    normalized.startsWith('localhost:') ||
+    normalized === '[::1]' ||
+    normalized.startsWith('[::1]:')
+  )
+}
+
+function secretsEqual(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, 'utf8')
+  const b = Buffer.from(expected, 'utf8')
+  if (a.length !== b.length) return false
+  return timingSafeEqual(a, b)
+}
 const WEIXIN_BRIDGE_STATE_DIR_NAME = 'weixin-bridge'
 const WEIXIN_PLUGIN_ID = 'openclaw-weixin'
 const WEIXIN_API_BASE_URL = 'https://ilinkai.weixin.qq.com'
@@ -910,12 +937,16 @@ async function fetchQRCode(
   )
 }
 
-async function pollQRStatus(baseUrl: string, qrcode: string): Promise<JsonRecord> {
+async function pollQRStatus(
+  baseUrl: string,
+  qrcode: string,
+  timeoutMs = QR_LONG_POLL_TIMEOUT_MS
+): Promise<JsonRecord> {
   try {
     return await apiGet(
       baseUrl,
       `ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`,
-      QR_LONG_POLL_TIMEOUT_MS,
+      timeoutMs,
       'pollQRStatus'
     )
   } catch (error) {
@@ -981,15 +1012,32 @@ async function waitForWeixinLogin(params: JsonRecord): Promise<JsonRecord> {
     return { connected: false, message: '二维码已过期，请重新生成。' }
   }
 
-  const timeoutMs = Math.max(Number(params.timeoutMs) || 480_000, 1_000)
+  const chunked = params.chunked === true
+  const requestedTimeout = Number(params.timeoutMs)
+  const timeoutMs = chunked
+    ? Math.min(Math.max(Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : 8_000, 1_000), 12_000)
+    : Math.max(Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : 480_000, 1_000)
   const deadline = Date.now() + timeoutMs
+  let lastStatus = 'wait'
   while (Date.now() < deadline) {
-    const status = await pollQRStatus(login.currentApiBaseUrl ?? WEIXIN_API_BASE_URL, login.qrcode)
-    switch (recordString(status, 'status')) {
+    if (!isLoginFresh(login)) {
+      activeLogins.delete(sessionKey)
+      return { connected: false, message: '二维码已过期，请重新生成。' }
+    }
+    const remainingMs = Math.max(1_000, deadline - Date.now())
+    const status = await pollQRStatus(
+      login.currentApiBaseUrl ?? WEIXIN_API_BASE_URL,
+      login.qrcode,
+      Math.min(QR_LONG_POLL_TIMEOUT_MS, remainingMs)
+    )
+    const statusValue = recordString(status, 'status')
+    if (statusValue) lastStatus = statusValue
+    switch (statusValue) {
       case 'wait':
       case 'scaned':
         break
       case 'need_verifycode':
+        activeLogins.delete(sessionKey)
         return {
           connected: false,
           message: '微信要求输入手机端验证码。当前 GUI 登录流程暂不支持验证码，请重新生成二维码后再试。'
@@ -1042,7 +1090,11 @@ async function waitForWeixinLogin(params: JsonRecord): Promise<JsonRecord> {
         }
       }
     }
+    if (Date.now() + 1_000 >= deadline) break
     await sleep(1_000)
+  }
+  if (chunked && isLoginFresh(login)) {
+    return { connected: false, pending: true, status: lastStatus }
   }
   activeLogins.delete(sessionKey)
   return { connected: false, message: '登录超时，请重试。' }
@@ -2298,9 +2350,24 @@ async function dispatchRpc(method: string, params: JsonRecord): Promise<JsonReco
   }
 }
 
+class BridgeRequestBodyTooLargeError extends Error {
+  constructor() {
+    super('Request body too large.')
+    this.name = 'BridgeRequestBodyTooLargeError'
+  }
+}
+
 async function readRequestBody(request: IncomingMessage): Promise<string> {
+  let size = 0
   const chunks: Buffer[] = []
-  for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buffer.length
+    if (size > MAX_BRIDGE_RPC_BODY_BYTES) {
+      throw new BridgeRequestBodyTooLargeError()
+    }
+    chunks.push(buffer)
+  }
   return Buffer.concat(chunks).toString('utf8')
 }
 
@@ -2309,7 +2376,11 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
   response.end(`${JSON.stringify(body)}\n`)
 }
 
-async function handleBridgeRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
+export async function handleBridgeRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  if (!isLoopbackHostHeader(request.headers.host)) {
+    writeJson(response, 403, { ok: false, message: 'Forbidden host.' })
+    return
+  }
   try {
     const url = new URL(request.url || '/', `http://127.0.0.1:${activeBridgePort}`)
     if (request.method === 'GET' && url.pathname === '/health') {
@@ -2320,6 +2391,16 @@ async function handleBridgeRequest(request: IncomingMessage, response: ServerRes
       writeJson(response, 404, { ok: false, message: 'Not found' })
       return
     }
+    const authHeader = typeof request.headers.authorization === 'string' ? request.headers.authorization : ''
+    const rawHeaderSecret = request.headers['x-workwise-bridge-secret']
+    const headerSecret = Array.isArray(rawHeaderSecret) ? (rawHeaderSecret[0] ?? '') : (rawHeaderSecret ?? '')
+    const authorized =
+      secretsEqual(authHeader, `Bearer ${bridgeAdminSecret}`) ||
+      secretsEqual(headerSecret, bridgeAdminSecret)
+    if (!authorized) {
+      writeJson(response, 401, { ok: false, message: 'Unauthorized' })
+      return
+    }
     const body = asRecord(JSON.parse(await readRequestBody(request)) as unknown)
     const id = body.id ?? null
     const method = recordString(body, 'method')
@@ -2328,6 +2409,10 @@ async function handleBridgeRequest(request: IncomingMessage, response: ServerRes
     const result = await dispatchRpc(method, params)
     writeJson(response, 200, { jsonrpc: '2.0', id, ok: true, result })
   } catch (error) {
+    if (error instanceof BridgeRequestBodyTooLargeError) {
+      writeJson(response, 413, { ok: false, message: error.message })
+      return
+    }
     const message = error instanceof Error ? error.message : String(error)
     writeJson(response, 200, {
       jsonrpc: '2.0',

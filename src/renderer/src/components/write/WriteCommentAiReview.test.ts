@@ -3,7 +3,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DocumentComment } from '@shared/write-document'
-import type { WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
+import type { WriteRichEditorHandle } from './WriteMarkdownEditor'
 import i18n from '../../i18n'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { WriteWorkspaceView } from './WriteWorkspaceView'
@@ -162,7 +162,7 @@ describe('comment to document AI review', () => {
     await act(async () => reject(new Error('Original document request failed.')))
     expect(container.textContent).not.toContain('Original document request failed')
     expect(container.textContent).not.toContain('审阅 AI 修改')
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(container.querySelector('[role="complementary"]')).not.toBeNull()
     expect(useWriteWorkspaceStore.getState().fileError).toBeNull()
     expect(useWriteWorkspaceStore.getState().fileContent).toBe('Other synthetic content.')
   })

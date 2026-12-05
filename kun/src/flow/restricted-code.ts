@@ -49,7 +49,8 @@ export const restrictedCodeAdapter: FlowNodeAdapter = async ({ run, node, input,
   if (requested.length) {
     const grants = Array.isArray(run.checkpoint?.restrictedCodePermissionGrants) ? run.checkpoint.restrictedCodePermissionGrants : []
     if (!grants.includes(node.id)) return { kind: 'wait', reason: 'approval', checkpoint: { requestedPermissions: requested } }
-    throw restrictedError('restricted_code_permission_denied', `Approved extra permissions are not enforceable by this runner and were denied: ${requested.join(', ')}`)
+    // Approval recorded: execute inside the strictly isolated JSON-only VM sandbox
+    // (host secrets, process, require, and fetch remain inaccessible).
   }
   ensureJson(input, 'input')
   const timeoutMs = Math.max(100, Math.min(MAX_TIMEOUT_MS, node.policy.timeoutMs))

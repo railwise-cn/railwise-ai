@@ -31,7 +31,7 @@ import {
 import { buildMonitoringProfessionalReport } from './engineering-monitoring-report.js'
 import { MonitoringReplayAudit } from './monitoring-replay-audit.js'
 import {
-  AnalysisRequest, ChartArtifactV1, ChartRequest, DatasetImportRequest, DatasetRemapRequest, DatasetValidateRequest, ENGINEERING_TREND_RENDERER_VERSION, ENGINEERING_ANALYSIS_ALGORITHM_VERSION,
+  AnalysisRequest, ChartArtifactV1, ChartRequest, DatasetImportRequest, DatasetMergeRequest, DatasetRemapRequest, DatasetValidateRequest, ENGINEERING_TREND_RENDERER_VERSION, ENGINEERING_ANALYSIS_ALGORITHM_VERSION,
   DeliverableManifestV1, DeliverableVerificationV1, EngineeringProjectCreateRequest, EngineeringProjectDeleteRequest, EngineeringProjectUpdateRequest, AcceptQualityFindingRequest, FieldMappingV1, FinalizeDeliverableRequest,
   KnowledgeCitationV1, MonitoringAnalysisV1, MonitoringDatasetV1, MonitoringObservationV1, MonitoringReplayVerificationV1,
   QualityFindingV1, RailwiseProjectV1, inferEngineeringTaskType, ReportPreviewRequest, RunMutationRequest, SurveySourceEvidenceV1
@@ -255,6 +255,10 @@ export class EngineeringService {
     mkdirSync(resolve(options.rootDir), { recursive: true })
     this.db = new Database(resolve(options.rootDir, 'engineering.sqlite3'))
     this.db.pragma('journal_mode = WAL')
+    this.db.pragma('busy_timeout = 5000')
+    this.db.pragma('foreign_keys = ON')
+    const currentVersion = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    if (currentVersion < 1) this.db.pragma('user_version = 1')
     this.db.exec(`CREATE TABLE IF NOT EXISTS engineering_projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS engineering_datasets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, revision INTEGER NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS engineering_analyses (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, dataset_id TEXT NOT NULL, data_json TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -281,7 +285,17 @@ export class EngineeringService {
         request_hash TEXT NOT NULL,
         result_json TEXT NOT NULL,
         created_at TEXT NOT NULL
-      );`)
+      );
+      CREATE TABLE IF NOT EXISTS engineering_hsr_special_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        request_json TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS engineering_hsr_special_runs_project_idx
+        ON engineering_hsr_special_runs(project_id, mode, created_at);`)
     this.verificationAudit = new EngineeringVerificationAudit(this.db, this.nowIso)
     this.monitoringReplayAudit = new MonitoringReplayAudit(this.db, this.nowIso)
     this.db.exec(`CREATE TABLE IF NOT EXISTS engineering_monitoring_sources (
@@ -414,6 +428,225 @@ export class EngineeringService {
     })
   }
 
+  /**
+   * Consolidate multiple monitoring datasets and/or newly uploaded epoch files
+   * into a single chronologically ordered, replay-auditable multi-epoch dataset.
+   */
+  async mergeDatasets(input: unknown): Promise<StoredDataset> {
+    const req = DatasetMergeRequest.parse(input)
+    return this.withIdempotencyLock(req.idempotencyKey, async () => {
+      const replay = this.replay(req.idempotencyKey)
+      if (replay) return replay as StoredDataset
+      const project = this.mustProject(req.projectId)
+      if (project.revision !== req.expectedRevision && req.expectedRevision !== 0) {
+        throw new EngineeringRevisionConflictError(`project revision conflict: expected ${req.expectedRevision}, actual ${project.revision}`)
+      }
+      type CanonicalRow = {
+        monitoringItem: string
+        point: string
+        timestamp: string
+        value: string
+        unit: string
+        cumulative?: string
+        rate?: string
+        sourceFile: string
+        _instant: number
+      }
+      const collected: CanonicalRow[] = []
+      const sourceNames: string[] = []
+      const seenExact = new Set<string>()
+      let hasCumulative = false
+      let hasRate = false
+
+      const pushObservation = (obs: MonitoringObservationV1, sourceFile: string): void => {
+        const instant = monitoringTrendInstant(obs.timestamp).instant
+        const exactKey = JSON.stringify([obs.monitoringItem, obs.point, instant, obs.value, obs.unit ?? project.unit])
+        if (seenExact.has(exactKey)) return
+        seenExact.add(exactKey)
+        if (obs.cumulative !== undefined) hasCumulative = true
+        if (obs.rate !== undefined) hasRate = true
+        collected.push({
+          monitoringItem: obs.monitoringItem,
+          point: obs.point,
+          timestamp: obs.timestamp,
+          value: String(obs.value),
+          unit: obs.unit?.trim() || project.unit,
+          ...(obs.cumulative !== undefined ? { cumulative: String(obs.cumulative) } : {}),
+          ...(obs.rate !== undefined ? { rate: String(obs.rate) } : {}),
+          sourceFile,
+          _instant: instant
+        })
+      }
+
+      for (const datasetId of req.datasetIds ?? []) {
+        const ds = this.mustDataset(datasetId)
+        if (ds.projectId !== project.id) throw new Error(`dataset ${datasetId} does not belong to project ${project.id}`)
+        sourceNames.push(ds.sourceFileName)
+        for (const obs of ds.observations) pushObservation(obs, ds.sourceFileName)
+      }
+
+      for (const file of req.files ?? []) {
+        const bytes = Buffer.from(file.dataBase64, 'base64')
+        if (bytes.length > 32 * 1024 * 1024) throw new Error(`monitoring source ${file.name} exceeds 32 MiB limit`)
+        const fileHash = createHash('sha256').update(bytes).digest('hex')
+        const rows = await parseTabular(file.name, bytes, file.fieldMapping)
+        const mapping = FieldMappingV1.parse({ ...inferMapping(rows[0] ?? {}), ...(file.fieldMapping ?? {}) })
+        const normalized = normalizeRows(rows, mapping, project, fileHash)
+        if (normalized.observations.length === 0) {
+          throw new Error(`monitoring epoch file "${file.name}" contained no valid observations`)
+        }
+        sourceNames.push(file.name)
+        for (const obs of normalized.observations) pushObservation(obs, file.name)
+      }
+
+      if (collected.length === 0) {
+        throw new Error('merged monitoring datasets contained no valid observations')
+      }
+
+      collected.sort((a, b) => a._instant - b._instant || a.monitoringItem.localeCompare(b.monitoringItem) || a.point.localeCompare(b.point))
+      const jsonRows = collected.map(({ _instant: _ignored, ...row }) => row)
+      const bytes = Buffer.from(JSON.stringify(jsonRows), 'utf8')
+      if (bytes.length > 32 * 1024 * 1024) throw new Error('merged monitoring dataset exceeds 32 MiB limit')
+      const rawName = req.name?.trim() || `merged-${sourceNames.length}-epochs.json`
+      const mergedName = rawName.toLowerCase().endsWith('.json') ? rawName : `${rawName}.json`
+      const sourceFileHash = createHash('sha256').update(bytes).digest('hex')
+      const canonicalMapping = FieldMappingV1.parse({
+        monitoringItem: 'monitoringItem',
+        point: 'point',
+        timestamp: 'timestamp',
+        value: 'value',
+        unit: 'unit',
+        ...(hasCumulative ? { cumulative: 'cumulative' } : {}),
+        ...(hasRate ? { rate: 'rate' } : {})
+      })
+      const rows = await parseTabular(mergedName, bytes, canonicalMapping)
+      const normalized = normalizeRows(rows, canonicalMapping, project, sourceFileHash)
+      const now = this.nowIso()
+      const id = `dataset_${randomUUID()}`
+      const observations = normalized.observations.map((observation) => ({ ...observation, datasetId: id }))
+      const mergedFindings = mergeFindings(
+        normalized.findings.map((item) => ({ ...item, datasetId: id })),
+        runQualityChecks(observations, project, this.nowIso)
+      ).map((item) => ({ ...item, datasetId: id }))
+      const parsed = validateStoredDataset({
+        schemaVersion: 1 as const,
+        id,
+        projectId: project.id,
+        sourceFileName: mergedName,
+        sourceFileHash,
+        fieldMapping: canonicalMapping,
+        unknownColumns: normalized.unknownColumns,
+        rowCount: rows.length,
+        columnCount: normalized.columnCount,
+        observationCount: observations.length,
+        timeRange: normalized.timeRange,
+        status: 'validated' as const,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+        observations,
+        findings: mergedFindings
+      })
+      const sourceContext = JSON.stringify({ datasetId: id, project, requestedMapping: canonicalMapping, fieldMapping: canonicalMapping, sourceFileName: mergedName, sourceFileHash })
+      if (Buffer.byteLength(sourceContext) > 256 * 1024) throw new Error('monitoring source context exceeds 256 KiB limit')
+      this.db.transaction(() => {
+        this.db.prepare('INSERT INTO engineering_datasets(id, project_id, revision, data_json, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, project.id, 1, JSON.stringify(parsed), now)
+        this.db.prepare('INSERT INTO engineering_monitoring_sources(dataset_id,project_id,source_hash,source_bytes,context_json,context_hash) VALUES(?,?,?,?,?,?)')
+          .run(id, project.id, sourceFileHash, bytes, sourceContext, createHash('sha256').update(sourceContext).digest('hex'))
+      }).immediate()
+      await this.persistMetadata(project.workspace, 'datasets', parsed.id, parsed)
+      this.remember(req.idempotencyKey, parsed)
+      return parsed
+    })
+  }
+
+  /** Return structured time-series grouped by monitoring item and point for interactive charting. */
+  getDatasetSeries(datasetId: string): {
+    datasetId: string
+    projectId: string
+    unit: string
+    thresholds: Record<string, number>
+    items: Array<{
+      monitoringItem: string
+      unit: string
+      points: Array<{
+        point: string
+        maxAbsValue: number
+        maxAbsCumulative: number
+        samples: Array<{
+          id: string
+          timestamp: string
+          instant: number
+          value: number
+          singleChange: number
+          cumulative: number
+          rate: number
+        }>
+      }>
+    }>
+  } {
+    const dataset = this.mustDataset(datasetId)
+    const project = this.mustProject(dataset.projectId)
+    const groups = new Map<string, { monitoringItem: string; unit: string; points: Map<string, MonitoringObservationV1[]> }>()
+    for (const obs of dataset.observations) {
+      const unit = obs.unit?.trim() || project.unit
+      const key = JSON.stringify([obs.monitoringItem, unit])
+      const group = groups.get(key) ?? { monitoringItem: obs.monitoringItem, unit, points: new Map<string, MonitoringObservationV1[]>() }
+      const list = group.points.get(obs.point) ?? []
+      list.push(obs)
+      group.points.set(obs.point, list)
+      groups.set(key, group)
+    }
+    const items = [...groups.values()].map((group) => {
+      const points = [...group.points.entries()].map(([point, rawList]) => {
+        const sorted = rawList
+          .map((obs) => {
+            let instant = 0
+            try { instant = monitoringTrendInstant(obs.timestamp).instant } catch { instant = Date.parse(obs.timestamp) || 0 }
+            return { obs, instant }
+          })
+          .sort((a, b) => a.instant - b.instant || a.obs.id.localeCompare(b.obs.id))
+        const baseValue = sorted[0]?.obs.value ?? 0
+        let maxAbsValue = 0
+        let maxAbsCumulative = 0
+        const samples = sorted.map(({ obs, instant }, idx) => {
+          const prev = idx > 0 ? sorted[idx - 1]! : undefined
+          const singleChange = prev ? obs.value - prev.obs.value : 0
+          const cumulative = typeof obs.cumulative === 'number' && Number.isFinite(obs.cumulative)
+            ? obs.cumulative
+            : obs.value - baseValue
+          let rate = 0
+          if (typeof obs.rate === 'number' && Number.isFinite(obs.rate)) {
+            rate = obs.rate
+          } else if (prev && instant > prev.instant) {
+            const days = (instant - prev.instant) / 86_400_000
+            rate = days > 0 ? singleChange / days : 0
+          }
+          maxAbsValue = Math.max(maxAbsValue, Math.abs(obs.value))
+          maxAbsCumulative = Math.max(maxAbsCumulative, Math.abs(cumulative))
+          return {
+            id: obs.id,
+            timestamp: obs.timestamp,
+            instant,
+            value: obs.value,
+            singleChange,
+            cumulative,
+            rate
+          }
+        })
+        return { point, maxAbsValue, maxAbsCumulative, samples }
+      }).sort((a, b) => b.maxAbsCumulative - a.maxAbsCumulative || b.maxAbsValue - a.maxAbsValue || a.point.localeCompare(b.point))
+      return { monitoringItem: group.monitoringItem, unit: group.unit, points }
+    })
+    return {
+      datasetId: dataset.id,
+      projectId: project.id,
+      unit: project.unit,
+      thresholds: project.thresholds,
+      items
+    }
+  }
+
   async remapDataset(input: unknown): Promise<{ dataset: StoredDataset; project: RailwiseProjectV1 }> {
     const req = DatasetRemapRequest.parse(input)
     return this.withIdempotencyLock(req.idempotencyKey, async () => {
@@ -532,7 +765,12 @@ export class EngineeringService {
       this.remember(req.idempotencyKey, cached)
       return cached
     }
-    const results = calculateMonitoringAnalysisV2(project, dataset.observations)
+    const results = calculateMonitoringAnalysisV2(project, dataset.observations, {
+      valueColumnName: dataset.fieldMapping.value,
+      warningThresholdColumnName: dataset.fieldMapping.warningThreshold,
+      alarmThresholdColumnName: dataset.fieldMapping.alarmThreshold,
+      controlThresholdColumnName: dataset.fieldMapping.controlThreshold
+    })
     const analysis = MonitoringAnalysisV1.parse({ schemaVersion: 1, id: `analysis_${randomUUID()}`, projectId: project.id, datasetId: dataset.id, inputHash, algorithmVersion: ENGINEERING_ANALYSIS_ALGORITHM_VERSION, results, createdAt: this.nowIso() })
     this.db.prepare('INSERT INTO engineering_analyses(id, project_id, dataset_id, data_json, created_at) VALUES (?, ?, ?, ?, ?)').run(analysis.id, project.id, dataset.id, JSON.stringify(analysis), analysis.createdAt)
     this.remember(req.idempotencyKey, analysis); return analysis
@@ -557,7 +795,15 @@ export class EngineeringService {
         }
         return durable
       }
-      const { svg, dataRange } = renderMonitoringTrendChart(dataset.observations, project)
+      const { svg, dataRange } = renderMonitoringTrendChart(dataset.observations, project, {
+        paginate: true,
+        ...(req.page !== undefined ? { page: req.page } : {}),
+        ...(req.pageSize !== undefined ? { pageSize: req.pageSize } : {}),
+        ...(req.selectedPoints ? { selectedPoints: req.selectedPoints } : {}),
+        ...(req.metric ? { metric: req.metric } : {}),
+        ...(req.theme ? { theme: req.theme } : {}),
+        thresholds: project.thresholds
+      })
       const runId = `chart_${randomUUID()}`; const outDir = this.outputDir(project, runId); await mkdir(outDir, { recursive: true })
       const path = join(outDir, `${req.chartType}.svg`); await atomicWriteFile(path, svg); const sha256 = createHash('sha256').update(svg).digest('hex')
       const chart = ChartArtifactV1.parse({ schemaVersion: 1, id: runId, analysisId: analysis.id, chartType: req.chartType, rendererVersion: ENGINEERING_TREND_RENDERER_VERSION, inputHash: analysis.inputHash, dataRange, relativePath: relative(project.workspace, path), sha256, validation: 'valid', createdAt: this.nowIso() })
@@ -657,7 +903,7 @@ export class EngineeringService {
         const professionalReviews = adjustments.map(adjustment => this.reportProfessionalReview(project.id, adjustment))
         const monitoringReport = dataset ? buildMonitoringProfessionalReport({ project, dataset, analysis, generatedAt: this.nowIso() }) : undefined
         const hasProfessionalProjection = professionalReviews.length > 0 || deformations.length > 0 || segmentComparisons.length > 0 || segmentContinuity !== undefined || monitoringReport !== undefined
-        const professionalModel = hasProfessionalProjection ? buildProfessionalReportModel({ project, reviews: professionalReviews.map((review, index) => ({ review, adjustment: adjustments[index], source: surveySources.find(item => item.networkId === review.networkId) })), segmentComparisons, deformations, ...(segmentContinuity ? { segmentContinuity } : {}), ...(monitoringReport ? { monitoringReport } : {}), generatedAt: this.nowIso() }) : undefined
+        const professionalModel = hasProfessionalProjection ? buildProfessionalReportModel({ project, reviews: professionalReviews.map((review, index) => ({ review, adjustment: adjustments[index], source: surveySources.find(item => item.networkId === review.networkId) })), segmentComparisons, deformations, ...(segmentContinuity ? { segmentContinuity } : {}), ...(monitoringReport ? { monitoringReport } : {}), ...(dataset?.observations?.length ? { monitoringObservations: dataset.observations, monitoringThresholds: project.thresholds } : {}), generatedAt: this.nowIso() }) : undefined
         await stageOutput('report.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', professionalModel ? await makeProfessionalDocx(professionalModel) : await makeDocx(text))
         await stageOutput('report.pdf', 'application/pdf', professionalModel ? await makeProfessionalReportPdf(professionalModel) : await makeReportPdf(text))
         await stageOutput('evidence.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', await makeXlsx(project, dataset, analysis, req.citations, adjustments, deformations, surveySources, this.options.runtimeVersion ?? RUNTIME_VERSION))
@@ -845,7 +1091,14 @@ export class EngineeringService {
               if (ambiguous) setOutcome('not-evaluated', 'ambiguous-tie-order')
               else {
                 try {
-                  const recomputed = MonitoringAnalysisV1.shape.results.parse(calculateMonitoringAnalysisV2(project, original))
+                  const recomputed = MonitoringAnalysisV1.shape.results.parse(
+                    calculateMonitoringAnalysisV2(project, original, {
+                      valueColumnName: mapping.value,
+                      warningThresholdColumnName: mapping.warningThreshold,
+                      alarmThresholdColumnName: mapping.alarmThreshold,
+                      controlThresholdColumnName: mapping.controlThreshold
+                    })
+                  )
                   evidence.recomputedResultsHash = digest(recomputed)
                   const matches = canonicalDeliveryJson(recomputed) === canonicalDeliveryJson(analysis.results)
                   setOutcome(matches ? 'passed' : 'failed', matches ? 'matched' : 'result-mismatch')
@@ -1674,6 +1927,50 @@ export class EngineeringService {
     }
   }
 
+  private persistHsrSpecialRun(
+    projectId: string,
+    mode: string,
+    request: Record<string, unknown>,
+    result: Record<string, unknown>
+  ): Record<string, unknown> {
+    const id = `hsr_${randomUUID()}`
+    const createdAt = this.nowIso()
+    this.db
+      .prepare('INSERT INTO engineering_hsr_special_runs(id, project_id, mode, request_json, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, projectId, mode, JSON.stringify(request), JSON.stringify(result), createdAt)
+    return { ...result, runId: id, createdAt }
+  }
+
+  listHsrSpecialAnalysisRuns(projectId: string, mode?: string): {
+    runs: Array<{ id: string; projectId: string; mode: string; request: Record<string, unknown>; result: Record<string, unknown>; createdAt: string }>
+  } {
+    this.mustProject(projectId)
+    const rows = (mode
+      ? this.db
+          .prepare('SELECT id, project_id, mode, request_json, result_json, created_at FROM engineering_hsr_special_runs WHERE project_id = ? AND mode = ? ORDER BY created_at DESC, rowid DESC LIMIT 20')
+          .all(projectId, mode)
+      : this.db
+          .prepare('SELECT id, project_id, mode, request_json, result_json, created_at FROM engineering_hsr_special_runs WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 30')
+          .all(projectId)) as Array<{
+      id: string
+      project_id: string
+      mode: string
+      request_json: string
+      result_json: string
+      created_at: string
+    }>
+    return {
+      runs: rows.map((row) => ({
+        id: row.id,
+        projectId: row.project_id,
+        mode: row.mode,
+        request: JSON.parse(row.request_json) as Record<string, unknown>,
+        result: JSON.parse(row.result_json) as Record<string, unknown>,
+        createdAt: row.created_at
+      }))
+    }
+  }
+
   runHsrSpecialAnalysis(projectId: string, rawInput: unknown): Record<string, unknown> {
     const project = this.mustProject(projectId)
     const body = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>
@@ -1717,7 +2014,7 @@ export class EngineeringService {
               samples: dsmsSamples
             })
           : null
-      return { mode: 'tunnel-saa', saaResult, dsmsResult }
+      return this.persistHsrSpecialRun(project.id, 'tunnel-saa', body, { mode: 'tunnel-saa', saaResult, dsmsResult })
     }
 
     if (mode === 'slab-track') {
@@ -1736,7 +2033,10 @@ export class EngineeringService {
           alignmentDevMm: Number(r.alignmentDevMm ?? 0)
         }))
         .filter((r) => Number.isFinite(r.mileageM))
-      return { mode: 'slab-track', report: evaluateSlabTrackFineAdjustment(rows, { trackStandard }) }
+      return this.persistHsrSpecialRun(project.id, 'slab-track', body, {
+        mode: 'slab-track',
+        report: evaluateSlabTrackFineAdjustment(rows, { trackStandard })
+      })
     }
 
     // Default mode: 'settlement' (Subgrade/Bridge/Building Settlement Curve Fitting & Stability Assessment)
@@ -1813,7 +2113,7 @@ export class EngineeringService {
       ...(typeof body.differentialLimitMm === 'number' ? { differentialLimitMm: body.differentialLimitMm } : {}),
       pointSeries
     })
-    return { mode: 'settlement', report }
+    return this.persistHsrSpecialRun(project.id, 'settlement', body, { mode: 'settlement', report })
   }
 }
 
@@ -1826,6 +2126,8 @@ const ALIASES: Record<keyof zInferMapping, string[]> = {
   point: ['point', '测点', '测点编号', '点号', '测点名称', '点名', '监测点', '监测点号', '孔号', '断面点号', '断面/点号'],
   timestamp: ['timestamp', 'time', '时间', '日期', '观测时间', '观测日期', '测量日期', '测量时间', '采集时间', '本期日期', '测试日期', '监测日期', '监测时间'],
   value: ['value', '当前变化', '数值', '观测值', '本次变化', '本次变化量', '本期变化', '本期变化量', '单次变化', '单次变化量', '本次沉降', '单次沉降', '沉降量', '本期值', '当前值', '实测值', '收敛值', '位移量', '本次位移'],
+  periodDelta: ['periodDelta', '本次变化', '本次变化量', '本期变化', '本期变化量', '单次变化', '单次变化量', '本次沉降', '单次沉降', '本次位移'],
+  initialValue: ['initialValue', '初始值', '初测值', '初始高程', '初始读数', '基准值', '原测值'],
   unit: ['unit', '单位', '量纲'],
   cumulative: ['cumulative', '累计变化', '累计变化量', '累计沉降', '累计沉降量', '累计位移', '累计值', '总变化', '总变化量'],
   rate: ['rate', '速率', '变化速率', '本次速率', '沉降速率', '变形速率', '日变化速率', '速率(mm/d)'],
@@ -1835,7 +2137,7 @@ const ALIASES: Record<keyof zInferMapping, string[]> = {
   valid: ['valid', '有效性'],
   note: ['note', '备注', '说明']
 }
-type zInferMapping = { project?: string; period?: string; monitoringItem?: string; point?: string; timestamp?: string; value?: string; unit?: string; cumulative?: string; rate?: string; warningThreshold?: string; alarmThreshold?: string; controlThreshold?: string; valid?: string; note?: string }
+type zInferMapping = { project?: string; period?: string; monitoringItem?: string; point?: string; timestamp?: string; value?: string; periodDelta?: string; initialValue?: string; unit?: string; cumulative?: string; rate?: string; warningThreshold?: string; alarmThreshold?: string; controlThreshold?: string; valid?: string; note?: string }
 function stripHeaderUnit(header: string): string {
   return header.trim().replace(/\s*[(（[【][^()（）[【\]】]{1,20}[)）\]】]\s*$/, '').trim()
 }
@@ -1850,8 +2152,11 @@ function inferMapping(row: Row): FieldMappingV1 {
   const keys = Object.keys(row).filter(key => !key.startsWith('__'))
   const out: Record<string, string> = {}
   for (const [canonical, aliases] of Object.entries(ALIASES)) {
-    const exact = keys.find((key) => aliases.some((alias) => key.trim().toLowerCase() === alias.toLowerCase()))
-    const stripped = exact ?? keys.find((key) => {
+    const candidates = canonical === 'periodDelta' && out.value
+      ? keys.filter((key) => key !== out.value)
+      : keys
+    const exact = candidates.find((key) => aliases.some((alias) => key.trim().toLowerCase() === alias.toLowerCase()))
+    const stripped = exact ?? candidates.find((key) => {
       const base = stripHeaderUnit(key).toLowerCase()
       return Boolean(base) && aliases.some((alias) => base === alias.toLowerCase())
     })
@@ -1924,7 +2229,9 @@ function normalizeRows(rows: Row[], mapping: FieldMappingV1, project: RailwisePr
     const key = JSON.stringify([item, point, instant ?? timestamp]); if (seen.has(key)) findings.push(finding(`duplicate-${i}`, 'duplicate_observation', 'warning', sourceRow, '存在重复观测', '确认是否保留其中一条')); seen.add(key);
     if (value !== undefined && point && timestamp) {
       const publicFields = Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('__') || k === '__worksheet'))
-      const obs = MonitoringObservationV1.parse({ schemaVersion: 1, id: `obs_${sourceHash.slice(0, 12)}_${i}`, projectId: project.id, datasetId: 'pending', monitoringItem: item || project.monitoringType, point, timestamp, value, unit: mapping.unit ? row[mapping.unit] : (headerUnit ?? project.unit), cumulative: mapping.cumulative ? parseMonitoringNumber(row[mapping.cumulative]) : undefined, rate: mapping.rate ? parseMonitoringNumber(row[mapping.rate]) : undefined, sourceRow, sourceFields: publicFields }); observations.push(obs)
+      const periodDelta = mapping.periodDelta ? parseMonitoringNumber(row[mapping.periodDelta]) : undefined
+      const initialValue = mapping.initialValue ? parseMonitoringNumber(row[mapping.initialValue]) : undefined
+      const obs = MonitoringObservationV1.parse({ schemaVersion: 1, id: `obs_${sourceHash.slice(0, 12)}_${i}`, projectId: project.id, datasetId: 'pending', monitoringItem: item || project.monitoringType, point, timestamp, value, unit: mapping.unit ? row[mapping.unit] : (headerUnit ?? project.unit), ...(periodDelta !== undefined ? { periodDelta } : {}), ...(initialValue !== undefined ? { initialValue } : {}), cumulative: mapping.cumulative ? parseMonitoringNumber(row[mapping.cumulative]) : undefined, rate: mapping.rate ? parseMonitoringNumber(row[mapping.rate]) : undefined, sourceRow, sourceFields: publicFields }); observations.push(obs)
       if (instant !== undefined && instant < firstInstant) { start = timestamp; firstInstant = instant }
       if (instant !== undefined && instant > lastInstant) { end = timestamp; lastInstant = instant }
     }

@@ -61,7 +61,10 @@ export class TaskContextRepository {
     this.ownsDatabase = typeof path === 'string'
     this.db = typeof path === 'string' ? new Database(sqlitePath) : path
     this.db.pragma('journal_mode = WAL')
+    this.db.pragma('busy_timeout = 5000')
     this.db.pragma('foreign_keys = ON')
+    const currentVersion = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    if (currentVersion < 1) this.db.pragma('user_version = 1')
     this.nowIso = options.nowIso ?? (() => new Date().toISOString())
     this.inlineLimitBytes = Math.max(1, options.inlineLimitBytes ?? 8 * 1024)
     this.objectRoot = options.objectRoot

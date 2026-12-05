@@ -32,6 +32,10 @@ export class UsageCounter {
     const current = this.perThread.get(threadId) ?? emptyUsageSnapshot()
     const promptTokens = current.promptTokens + snapshot.promptTokens
     const completionTokens = current.completionTokens + snapshot.completionTokens
+    const reasoningTokens =
+      current.reasoningTokens === undefined && snapshot.reasoningTokens === undefined
+        ? undefined
+        : (current.reasoningTokens ?? 0) + (snapshot.reasoningTokens ?? 0)
     const totalTokens = promptTokens + completionTokens
     const cachedTokens =
       (current.cachedTokens ?? 0) + (snapshot.cachedTokens ?? 0)
@@ -74,6 +78,7 @@ export class UsageCounter {
     const next: UsageSnapshot = {
       promptTokens,
       completionTokens,
+      ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
       totalTokens,
       cachedTokens,
       cacheHitTokens,
@@ -133,6 +138,9 @@ export class UsageCounter {
 function normalizeUsageSnapshot(snapshot: UsageSnapshot): UsageSnapshot {
   const promptTokens = Math.max(0, Math.floor(snapshot.promptTokens))
   const completionTokens = Math.max(0, Math.floor(snapshot.completionTokens))
+  const reasoningTokens = snapshot.reasoningTokens !== undefined
+    ? Math.max(0, Math.floor(snapshot.reasoningTokens))
+    : undefined
   const totalTokens = Math.max(0, Math.floor(snapshot.totalTokens || promptTokens + completionTokens))
   const cachedTokens = snapshot.cachedTokens !== undefined
     ? Math.max(0, Math.floor(snapshot.cachedTokens))
@@ -147,6 +155,7 @@ function normalizeUsageSnapshot(snapshot: UsageSnapshot): UsageSnapshot {
   return {
     promptTokens,
     completionTokens,
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     totalTokens,
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(cacheHitTokens !== undefined ? { cacheHitTokens } : {}),
@@ -173,6 +182,10 @@ function normalizeUsageSnapshot(snapshot: UsageSnapshot): UsageSnapshot {
 function mergeUsage(into: UsageSnapshot, delta: UsageSnapshot): UsageSnapshot {
   const promptTokens = into.promptTokens + delta.promptTokens
   const completionTokens = into.completionTokens + delta.completionTokens
+  const reasoningTokens =
+    into.reasoningTokens === undefined && delta.reasoningTokens === undefined
+      ? undefined
+      : (into.reasoningTokens ?? 0) + (delta.reasoningTokens ?? 0)
   const totalTokens = promptTokens + completionTokens
   const cachedTokens = (into.cachedTokens ?? 0) + (delta.cachedTokens ?? 0)
   const cacheHitTokens =
@@ -212,6 +225,7 @@ function mergeUsage(into: UsageSnapshot, delta: UsageSnapshot): UsageSnapshot {
   return {
     promptTokens,
     completionTokens,
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     totalTokens,
     cachedTokens,
     cacheHitTokens,

@@ -77,7 +77,8 @@ const WORKSPACE_IMAGE_MIME_BY_EXT = new Map([
   ['.webp', 'image/webp'],
   ['.bmp', 'image/bmp'],
   ['.avif', 'image/avif'],
-  ['.ico', 'image/x-icon']
+  ['.ico', 'image/x-icon'],
+  ['.svg', 'image/svg+xml']
 ])
 
 export async function listWorkspaceDirectory(
@@ -105,7 +106,7 @@ export async function listWorkspaceDirectory(
   }
 }
 
-function decodeWorkspaceTextBuffer(bytes: Uint8Array): string | null {
+export function decodeWorkspaceTextBuffer(bytes: Uint8Array): string | null {
   if (bytes.length >= 2) {
     if (bytes[0] === 0xff && bytes[1] === 0xfe) {
       return new TextDecoder('utf-16le').decode(bytes.subarray(2))
@@ -151,12 +152,15 @@ export async function readWorkspaceFile(payload: WorkspaceFileTarget): Promise<W
         return { ok: false, message: 'This file appears to be binary and cannot be previewed.' }
       }
 
+      const truncated = fileInfo.size > MAX_FILE_PREVIEW_BYTES
+      const sha256 = truncated ? undefined : createHash('sha256').update(bytes).digest('hex')
       return {
         ok: true,
         path: targetPath,
         content,
         size: fileInfo.size,
-        truncated: fileInfo.size > MAX_FILE_PREVIEW_BYTES,
+        truncated,
+        ...(sha256 ? { sha256 } : {}),
         ...(payload.line ? { line: payload.line } : {}),
         ...(payload.column ? { column: payload.column } : {})
       }
@@ -264,9 +268,15 @@ export async function readWorkspaceImage(
   try {
     if (payload.workspaceRoot?.trim()) {
       // This IPC receives a filesystem path, while the shared image reader takes
-      // a Markdown URL. Encode the path first so literal %, # and ? stay literal.
-      const src = pathToFileURL(resolve(payload.workspaceRoot, payload.path)).href
-      const resource = await readWriteImageResource({ src, sourcePath: join(payload.workspaceRoot, '.railwise-image-source.md'), workspaceRoot: payload.workspaceRoot })
+      // a Markdown URL. Expand ~ first and encode the path so literal %, # and ? stay literal.
+      const expandedRoot = resolve(expandHomePath(payload.workspaceRoot))
+      const expandedTarget = resolve(expandedRoot, expandHomePath(payload.path))
+      const src = pathToFileURL(expandedTarget).href
+      const resource = await readWriteImageResource({
+        src,
+        sourcePath: join(expandedRoot, '.railwise-image-source.md'),
+        workspaceRoot: expandedRoot
+      })
       if (!resource) return { ok: false, message: 'This image cannot be previewed. Use a local workspace image without active SVG content or symbolic links.' }
       return { ok: true, path: resource.path, dataUrl: `data:${resource.mimeType};base64,${resource.data.toString('base64')}`, mimeType: resource.mimeType, size: resource.data.length }
     }
@@ -309,18 +319,42 @@ export async function writeWorkspaceFile(
     const targetPath = await resolveTargetPathWithinWorkspace(payload.path, payload.workspaceRoot)
     await mkdir(dirname(targetPath), { recursive: true })
     await recheckContainedParent(workspaceRoot, targetPath)
+    const checkExpectedDigest = async (): Promise<void> => {
+      if (!payload.expectedSha256) return
+      let diskBytes: Buffer
+      try {
+        diskBytes = await readFile(targetPath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw Object.assign(new Error('File was deleted or moved externally before saving.'), { code: 'ECONFLICT' })
+        }
+        throw error
+      }
+      const actualSha = createHash('sha256').update(diskBytes).digest('hex')
+      if (actualSha !== payload.expectedSha256) {
+        throw Object.assign(new Error('文件已被外部或 Agent 修改，请刷新后再保存以免覆盖他人改动。'), { code: 'ECONFLICT' })
+      }
+    }
+    await checkExpectedDigest()
     await atomicWriteFile(targetPath, payload.content, {
-      beforeReplace: () => recheckContainedParent(workspaceRoot, targetPath)
+      beforeReplace: async () => {
+        await recheckContainedParent(workspaceRoot, targetPath)
+        await checkExpectedDigest()
+      }
     })
     invalidateWriteDocumentIndex(workspaceRoot)
+    const nextSha256 = createHash('sha256').update(payload.content, 'utf8').digest('hex')
     return {
       ok: true,
       path: targetPath,
-      savedAt: new Date().toISOString()
+      savedAt: new Date().toISOString(),
+      sha256: nextSha256
     }
   } catch (error) {
+    const conflict = typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ECONFLICT'
     return {
       ok: false,
+      ...(conflict ? { conflict: true } : {}),
       message: error instanceof Error ? error.message : String(error)
     }
   }

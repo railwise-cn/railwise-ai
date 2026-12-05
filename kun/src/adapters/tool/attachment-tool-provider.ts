@@ -8,6 +8,9 @@ export function buildAttachmentToolProviders(store: AttachmentStore | undefined)
     threadId: context.threadId,
     workspace: context.workspace
   })
+  const advertiseWhenAttached = (toolName: string) =>
+    (context?: { hasAttachments?: boolean; allowedToolNames?: readonly string[] }): boolean =>
+      context?.hasAttachments !== false || context?.allowedToolNames?.includes(toolName) === true
   return [{
     id: 'attachment-retrieval', kind: 'attachment', enabled: true, available: true,
     tools: [
@@ -20,6 +23,7 @@ export function buildAttachmentToolProviders(store: AttachmentStore | undefined)
           }, required: ['attachment_id'], additionalProperties: false
         },
         policy: 'auto',
+        shouldAdvertiseInCatalog: advertiseWhenAttached('list_attachment_sections'),
         execute: async (args, context) => {
           if (typeof args.attachment_id !== 'string') return { output: { error: 'attachment_id is required' }, isError: true }
           return { output: { untrusted: true, sections: await store.listSections(
@@ -36,6 +40,7 @@ export function buildAttachmentToolProviders(store: AttachmentStore | undefined)
           }, required: ['attachment_id', 'query'], additionalProperties: false
         },
         policy: 'auto',
+        shouldAdvertiseInCatalog: advertiseWhenAttached('search_attachment'),
         execute: async (args, context) => {
           if (typeof args.attachment_id !== 'string' || typeof args.query !== 'string') {
             return { output: { error: 'attachment_id and query are required' }, isError: true }
@@ -53,6 +58,7 @@ export function buildAttachmentToolProviders(store: AttachmentStore | undefined)
           required: ['attachment_id', 'section_id'], additionalProperties: false
         },
         policy: 'auto',
+        shouldAdvertiseInCatalog: advertiseWhenAttached('read_attachment_section'),
         execute: async (args, context) => {
           if (typeof args.attachment_id !== 'string' || typeof args.section_id !== 'string') {
             return { output: { error: 'attachment_id and section_id are required' }, isError: true }

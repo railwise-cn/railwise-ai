@@ -1,10 +1,11 @@
 import JSZip from 'jszip'
 import { DeformationComparisonV1, type AdjustmentResultV1, type DeformationComparisonV1 as DeformationComparison } from '../contracts/survey.js'
-import type { RailwiseProjectV1, SurveySourceEvidenceV1 } from '../contracts/engineering.js'
+import type { MonitoringObservationV1, RailwiseProjectV1, SurveySourceEvidenceV1 } from '../contracts/engineering.js'
 import type { SurveyProfessionalReviewV1 } from '../contracts/survey-professional.js'
 import type { SurveySegmentComparisonV1, SurveySegmentContinuityV1 } from '../contracts/survey-monitoring.js'
 import type { MonitoringProfessionalReportV1 } from '../contracts/engineering-monitoring-report.js'
 import { surveyWeightingReportLine } from './survey-weighting-semantics.js'
+import { renderMonitoringTrendChartPng, type MonitoringTrendChartPanelInput } from './survey-network-png.js'
 
 /** A stable, human-facing table projection. Numerical values are never
  * recomputed by the renderer; they are copied from the frozen review. */
@@ -32,6 +33,7 @@ export type ProfessionalReportModel = {
   }>
   segmentContinuity?: SurveySegmentContinuityV1
   monitoringReport?: MonitoringProfessionalReportV1
+  monitoringTrendSeries?: MonitoringTrendChartPanelInput[]
   tables: ProfessionalReportTable[]
   notes: string[]
   signoff: Array<{ role: string; name: string; date: string; signature: string }>
@@ -96,6 +98,8 @@ export function buildProfessionalReportModel(input: {
   segmentComparisons?: readonly SurveySegmentComparisonV1[]
   segmentContinuity?: SurveySegmentContinuityV1
   monitoringReport?: MonitoringProfessionalReportV1
+  monitoringObservations?: readonly MonitoringObservationV1[]
+  monitoringThresholds?: Readonly<Record<string, number>>
   deformations?: readonly DeformationComparison[]
   generatedAt?: string
   title?: string
@@ -400,10 +404,62 @@ export function buildProfessionalReportModel(input: {
     ...(input.monitoringReport ? [`符号约定：${input.project.signConvention === 'positive' ? '正值为正向变形' : input.project.signConvention === 'negative' ? '负值为正向变形' : input.project.signConvention === 'custom' ? '自定义（以项目约定为准）' : input.project.signConvention ?? '未声明，请复核资料的正负方向'}。变化速率单位为各行所列单位/天。`] : []),
     ...(deformations.length ? ['变形成果表中的线性变形量和速率分别以 mm、mm/day 显示；距离和基线保留 m。'] : [])
   ]
+  const monitoringTrendSeries: MonitoringTrendChartPanelInput[] = (() => {
+    const observations = input.monitoringObservations
+    if (!observations?.length) return []
+    const byItem = new Map<string, MonitoringObservationV1[]>()
+    for (const obs of observations) {
+      const list = byItem.get(obs.monitoringItem) ?? []
+      list.push(obs)
+      byItem.set(obs.monitoringItem, list)
+    }
+    const thresholds = input.monitoringThresholds ?? {}
+    const panels: MonitoringTrendChartPanelInput[] = []
+    for (const [item, rows] of byItem) {
+      const units = new Set(rows.map((r) => r.unit).filter((u): u is string => Boolean(u)))
+      if (units.size > 1) continue // never mix conflicting units on one chart
+      const unit = [...units][0] ?? 'mm'
+      const useCumulative = rows.every((r) => typeof r.cumulative === 'number' && Number.isFinite(r.cumulative))
+      const byPoint = new Map<string, Array<{ label: string; instant: number; value: number }>>()
+      rows.forEach((obs, idx) => {
+        const parsedMs = Date.parse(obs.timestamp)
+        const instant = Number.isFinite(parsedMs) ? parsedMs : idx
+        const value = useCumulative ? obs.cumulative! : obs.value
+        const list = byPoint.get(obs.point) ?? []
+        list.push({ label: obs.timestamp, instant, value })
+        byPoint.set(obs.point, list)
+      })
+      const series = [...byPoint.entries()]
+        .map(([point, samples]) => {
+          const sorted = [...samples].sort((a, b) => a.instant - b.instant)
+          const peak = sorted.reduce((m, s) => Math.max(m, Math.abs(s.value)), 0)
+          return { point, samples: sorted, peak }
+        })
+        .filter((s) => s.samples.length > 0)
+        .sort((a, b) => b.peak - a.peak)
+        .slice(0, 10)
+        .map(({ point, samples }) => ({ point, samples }))
+      if (!series.length) continue
+      const thresholdCandidate =
+        thresholds[item] ??
+        thresholds.alarm ??
+        thresholds.control ??
+        thresholds.warning
+      panels.push({
+        item,
+        unit,
+        ...(typeof thresholdCandidate === 'number' && Number.isFinite(thresholdCandidate) && thresholdCandidate > 0
+          ? { threshold: thresholdCandidate }
+          : {}),
+        series
+      })
+    }
+    return panels
+  })()
   const defaultReportTitle = input.monitoringReport && !input.reviews.length
     ? `${input.project.name} 变形监测专业成果报告`
     : `${input.project.name} 测量平差专业成果册`
-  return { title: input.title ?? defaultReportTitle, projectName: input.project.name, taskType, generatedAt, reviewStatus: 'unsigned', reportStatus: 'draft', sourceBinding, ...(comparisonBinding.length ? { comparisonBinding } : {}), ...(input.segmentContinuity ? { segmentContinuity: input.segmentContinuity } : {}), ...(input.monitoringReport ? { monitoringReport: input.monitoringReport } : {}), tables, notes, signoff: [{ role: '编制', name: '', date: '', signature: '' }, { role: '复核', name: '', date: '', signature: '' }, { role: '批准', name: '', date: '', signature: '' }], ...(input.appendix ? { appendix: input.appendix } : {}) }
+  return { title: input.title ?? defaultReportTitle, projectName: input.project.name, taskType, generatedAt, reviewStatus: 'unsigned', reportStatus: 'draft', sourceBinding, ...(comparisonBinding.length ? { comparisonBinding } : {}), ...(input.segmentContinuity ? { segmentContinuity: input.segmentContinuity } : {}), ...(input.monitoringReport ? { monitoringReport: input.monitoringReport } : {}), ...(monitoringTrendSeries.length ? { monitoringTrendSeries } : {}), tables, notes, signoff: [{ role: '编制', name: '', date: '', signature: '' }, { role: '复核', name: '', date: '', signature: '' }, { role: '批准', name: '', date: '', signature: '' }], ...(input.appendix ? { appendix: input.appendix } : {}) }
 }
 
 function xml(value: string): string { return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;') }
@@ -542,20 +598,53 @@ function wordTable(table: ProfessionalReportTable): string {
   return `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>${borders}<w:tblLayout w:type="autofit"/></w:tblPr>${header}${rows}</w:tbl>${table.note ? wordParagraph(`说明：${table.note}`) : ''}`
 }
 
+function wordImageParagraph(relId: string, docPrId: number, name: string, widthEmu: number, heightEmu: number): string {
+  return `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${widthEmu}" cy="${heightEmu}"/><wp:docPr id="${docPrId}" name="${xml(name)}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="${xml(name)}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${xml(relId)}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${widthEmu}" cy="${heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+}
+
 /** OOXML is intentionally emitted locally to avoid adding a second document runtime. */
 export async function makeProfessionalDocx(model: ProfessionalReportModel): Promise<Buffer> {
   model = professionalReportPresentation(model)
+  const embeddedCharts: Array<{ relId: string; fileName: string; pngBytes: Buffer; caption: string }> = []
+  if (model.monitoringTrendSeries?.length) {
+    model.monitoringTrendSeries.forEach((panel, idx) => {
+      const rendered = renderMonitoringTrendChartPng(panel)
+      if (rendered.sampleCount === 0) return
+      const n = embeddedCharts.length + 1
+      embeddedCharts.push({
+        relId: `rIdTrend${n}`,
+        fileName: `monitoring_trend_${n}.png`,
+        pngBytes: rendered.pngBytes,
+        caption: `图 ${idx + 1} ${panel.item}（${panel.unit}）时程趋势图（展示 ${rendered.seriesCount} 个代表测点，共 ${rendered.sampleCount} 条观测）`
+      })
+    })
+  }
+  const chartBlocks = embeddedCharts.length
+    ? [
+        wordParagraph('监测变形时程趋势图', 'Heading1'),
+        ...embeddedCharts.flatMap((chart, idx) => [
+          wordImageParagraph(chart.relId, 100 + idx, chart.fileName, 8_229_600, 2_880_360),
+          wordParagraph(chart.caption)
+        ])
+      ]
+    : []
   const body = [
     wordParagraph(model.title, 'Title'), wordParagraph(`项目：${model.projectName}`), wordParagraph(`作业类型：${model.taskType}`), wordParagraph(`生成时间：${model.generatedAt}`), wordParagraph('状态：待审查草稿；签认状态：未签认'),
     ...model.notes.map(note => wordParagraph(`说明：${note}`)),
     ...model.tables.flatMap(table => [wordParagraph(table.title, 'Heading1'), wordTable(table)]),
+    ...chartBlocks,
     wordParagraph('签认栏', 'Heading1'), wordTable({ id: 'signoff', title: '', columns: [{ key: 'role', label: '角色' }, { key: 'name', label: '姓名' }, { key: 'date', label: '日期' }, { key: 'signature', label: '签名' }], rows: model.signoff }),
     ...(model.appendix?.length ? [wordParagraph('计算与来源明细附件', 'Heading1'), ...model.appendix.map(line => line ? wordParagraph(line) : '<w:p/>')] : [])
   ].join('')
   const zip = new JSZip()
-  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>')
+  const pngDefault = embeddedCharts.length ? '<Default Extension="png" ContentType="image/png"/>' : ''
+  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${pngDefault}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`)
   zip.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
-  zip.file('word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>')
+  const chartRels = embeddedCharts.map(chart => `<Relationship Id="${chart.relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${chart.fileName}"/>`).join('')
+  zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>${chartRels}</Relationships>`)
+  for (const chart of embeddedCharts) {
+    zip.file(`word/media/${chart.fileName}`, chart.pngBytes)
+  }
   zip.file('word/styles.xml', '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Noto Sans SC"/><w:sz w:val="21"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="34"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="Heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style></w:styles>')
   zip.file('word/footer1.xml', '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>RailWise Survey · 待审查 · </w:t></w:r><w:fldSimple w:instr="PAGE"/><w:r><w:t> / </w:t></w:r><w:fldSimple w:instr="NUMPAGES"/></w:p></w:ftr>')
   zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="900" w:right="900" w:bottom="900" w:left="900"/></w:sectPr></w:body></w:document>`)

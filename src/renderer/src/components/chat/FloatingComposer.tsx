@@ -516,23 +516,40 @@ export function handleComposerAttachmentPaste({
   isAdditionalAttachment?: (file: File) => boolean
 }): boolean {
   if (!canPickAttachment || (!onPickAttachments && !onPasteClipboardImage)) return false
+  const plainText = clipboardData.getData?.('text/plain') ?? ''
+  const hasPlainText = plainText.length > 0
+  const hasRichHtml = Boolean(clipboardData.getData?.('text/html'))
   const files = filesFromComposerTransfer(clipboardData)
   const attachments = files.filter((file) => fileCanAttach(file, isAdditionalAttachment))
+
   if (attachments.length > 0 && onPickAttachments) {
-    preventDefault()
-    onPickAttachments(attachments)
-    return true
+    // Rich content copied from Excel/Word/WPS/IDE often carries both text/plain
+    // and a companion bitmap image. Keep plain text instead of swallowing it,
+    // while still attaching non-image files and Finder-copied image files whose
+    // plain text is only the image filename(s).
+    const allImages = attachments.every((file) => isImageMimeType(file.type))
+    const plainMatchesImageFilenames = (() => {
+      if (!hasPlainText || hasRichHtml) return false
+      const lines = plainText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      const names = new Set(attachments.map((file) => file.name.trim()).filter(Boolean))
+      return lines.length > 0 && names.size > 0 && lines.every((line) => names.has(line))
+    })()
+    if (!allImages || !hasPlainText || plainMatchesImageFilenames) {
+      preventDefault()
+      onPickAttachments(attachments)
+      return true
+    }
+    return false
   }
   if (!onPasteClipboardImage || (files.length > 0 && !files.some((file) => isImageMimeType(file.type)))) return false
 
-  const hasPlainText = Boolean(clipboardData.getData?.('text/plain'))
-  const hasImageTransfer = arrayLikeValues(clipboardData.items).some((item) =>
-    (!item.kind || item.kind === 'file') && isImageMimeType(item.type)
-  )
-  const shouldPreventDefault = !hasPlainText || hasImageTransfer
-  if (shouldPreventDefault) preventDefault()
-  void onPasteClipboardImage({ silentNoImage: !shouldPreventDefault })
-  return shouldPreventDefault
+  // When plain text is present (ordinary text paste or rich spreadsheet/doc copy),
+  // never hijack the paste or attach a surprise companion OS clipboard bitmap.
+  if (hasPlainText) return false
+
+  preventDefault()
+  void onPasteClipboardImage({ silentNoImage: false })
+  return true
 }
 
 export function formatGoalElapsedSeconds(seconds: number): string {
@@ -753,13 +770,14 @@ export function FloatingComposer({
   const showComposerMenuButton = showIntentToolbar || attachmentUploadEnabled || (route === 'engineering' && Boolean(onSelectCapability))
   const canTogglePlanMode = canCompose && Boolean(onPlanCommand)
   const canOpenGoalPanel = !compact && canCompose && route !== 'claw'
+  const canCompactThread = !compact && Boolean(activeThreadId) && runtimeReady && !busy
   const canOpenSkillPicker = (showIntentToolbar || (route === 'engineering' && Boolean(onSelectCapability))) && canCompose && !agentSelectionApplying
   const isUnavailableSkill = (reference: CallableCapabilityReference): boolean =>
     reference.kind === 'skill' && !skillsLoading && !callableCapabilitiesError &&
     !skillCommands.some(skill => skill.id === reference.id)
   const showPluginPicker = showIntentToolbar && Boolean(onSelectCapability || onManagePlugins)
   const canOpenComposerMenu = showComposerMenuButton && (
-    (canPickAttachment && Boolean(onPickAttachments)) || canTogglePlanMode || canOpenGoalPanel || canOpenSkillPicker || showPluginPicker
+    (canPickAttachment && Boolean(onPickAttachments)) || canTogglePlanMode || canOpenGoalPanel || canCompactThread || canOpenSkillPicker || showPluginPicker
   )
   const showToolbarStartControls = showComposerMenuButton
   const showChangeSummary = !compact && route === 'chat' && changedFiles.length > 0
@@ -781,6 +799,7 @@ export function FloatingComposer({
     maxHeight: composerMaxHeight
   })
   const [composerMenu, setComposerMenu] = useState<ComposerMenu | null>(null)
+  const [compactingThread, setCompactingThread] = useState(false)
   const [sessionAutoApprove, setSessionAutoApprove] = useState(false)
   const [sessionAutoApproveBusy, setSessionAutoApproveBusy] = useState(false)
   useEffect(() => {
@@ -1434,6 +1453,18 @@ export function FloatingComposer({
     draft.focusComposer()
   }
 
+  const handleCompactContext = async (): Promise<void> => {
+    if (!canCompactThread || compactingThread) return
+    setComposerMenu(null)
+    setCompactingThread(true)
+    try {
+      await compactActiveThread()
+    } finally {
+      setCompactingThread(false)
+    }
+    draft.focusComposer()
+  }
+
   const openToolbarPicker = (picker: 'skills' | 'plugins'): void => {
     setMenuSearch('')
     setSelectedCommandIndex(0)
@@ -1896,6 +1927,15 @@ export function FloatingComposer({
                 onClick={() => openToolbarPicker('plugins')}
               />
             ) : null}
+            {!compact ? (
+              <ComposerActionItem
+                label={t('composerMenuCompactContext')}
+                icon={compactingThread ? Loader2 : Minimize2}
+                spinning={compactingThread}
+                disabled={!canCompactThread || compactingThread}
+                onClick={() => void handleCompactContext()}
+              />
+            ) : null}
           </div>
         ) : null}
 
@@ -2196,11 +2236,11 @@ export function FloatingComposer({
         >
           {showChangeSummary ? (
             <div className="ds-no-drag mb-1 rounded-2xl border border-ds-border-muted bg-ds-card/78 px-3 py-2 shadow-sm">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-ds-hover text-ds-muted">
                   <FileEdit className="h-4 w-4" strokeWidth={1.8} />
                 </span>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-44">
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-semibold text-ds-ink">
                     <span className="truncate">{t('composerChangedFilesTitle', { count: changedFiles.length })}</span>
                     <span className="font-mono text-[12px] text-ds-diff-added">
@@ -2223,12 +2263,12 @@ export function FloatingComposer({
                     ) : null}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   {onOpenChanges ? (
                     <button
                       type="button"
                       onClick={onOpenChanges}
-                      className="rounded-full border border-ds-border bg-ds-card px-3 py-1.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover"
+                      className="shrink-0 whitespace-nowrap rounded-full border border-ds-border bg-ds-card px-3 py-1.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover"
                     >
                       {t('composerOpenChanges')}
                     </button>
@@ -2238,9 +2278,9 @@ export function FloatingComposer({
                       type="button"
                       disabled={reviewChangesDisabled}
                       onClick={onReviewChanges}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-ds-border bg-ds-card px-3 py-1.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ds-border bg-ds-card px-3 py-1.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
                     >
-                      <SearchCode className="h-3.5 w-3.5" strokeWidth={1.8} />
+                      <SearchCode className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
                       {t('composerReviewChanges')}
                     </button>
                   ) : null}
@@ -2338,12 +2378,12 @@ export function FloatingComposer({
             />
           ) : null}
           <div
-            className={`ds-composer-toolbar flex min-h-9 items-center gap-1.5 ${
+            className={`ds-composer-toolbar flex ${compact ? 'min-h-7' : 'min-h-8'} items-center gap-1.5 ${
               showToolbarStartControls ? 'justify-between' : 'justify-end'
             }`}
           >
             {showToolbarStartControls ? (
-              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="ds-composer-toolbar-start flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {showComposerMenuButton ? (
                   <>
                     <button
@@ -2351,7 +2391,7 @@ export function FloatingComposer({
                       type="button"
                       disabled={!canOpenComposerMenu}
                       onClick={handleComposerMenuButtonClick}
-                      className={`ds-no-drag flex ${compact ? 'h-7 w-7' : 'h-9 w-9'} shrink-0 items-center justify-center rounded-full text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-45 ${
+                      className={`ds-no-drag flex ${compact ? 'h-7 w-7' : 'h-8 w-8'} shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-45 ${
                         composerMenuOpen ? 'bg-ds-hover text-ds-ink' : ''
                       }`}
                       aria-label={t('composerMenuTitle')}
@@ -2360,7 +2400,7 @@ export function FloatingComposer({
                       aria-controls={composerMenuOpen ? toolbarPicker ? composerPickerId : composerActionsId : undefined}
                       title={t('composerMenuTitle')}
                     >
-                      <Plus className={compact ? 'h-4 w-4' : 'h-5 w-5'} strokeWidth={1.8} />
+                      <Plus className="h-4 w-4" strokeWidth={1.8} />
                     </button>
                     {route === 'engineering' && Boolean(onSelectCapability) ? (
                       <button
@@ -2378,33 +2418,35 @@ export function FloatingComposer({
                         }}
                         aria-expanded={composerMenu === 'skills'}
                         title={t('composerMenuSkills')}
-                        className={`ds-no-drag ds-composer-pill-btn inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-[11.5px] font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                        className={`ds-no-drag ds-composer-pill-btn inline-flex ${compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'} shrink-0 items-center gap-1 rounded-lg border font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
                           composerMenu === 'skills'
                             ? 'border-accent/40 bg-accent/10 text-accent'
-                            : 'border-ds-border-muted bg-ds-card/80 text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                            : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
                         }`}
                       >
-                        <Sparkles className="h-3 w-3 shrink-0 text-accent" strokeWidth={1.85} />
-                        <span>/{t('composerMenuSkills')}</span>
+                        <Sparkles className={compact ? 'h-3 w-3 shrink-0 text-accent' : 'h-3.5 w-3.5 shrink-0 text-accent'} strokeWidth={1.85} />
+                        <span className="ds-composer-skills-label">/{t('composerMenuSkills')}</span>
                       </button>
                     ) : null}
                     {mode === 'plan' ? (
                       <span
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full bg-ds-hover font-medium text-ds-muted ${
-                          compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[13px]'
+                        className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-ds-hover font-medium text-ds-muted ${
+                          compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'
                         }`}
                         title={t('slashCommandPlanTitle')}
                       >
-                        <ListTodo className="h-3.5 w-3.5" strokeWidth={1.9} />
+                        <ListTodo className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
                         <span>{t('slashCommandPlanTitle')}</span>
                       </span>
                     ) : null}
                     {activeThreadGoal?.status === 'active' ? (
                       <span
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-ds-hover px-2.5 text-[13px] font-medium text-ds-muted"
+                        className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-ds-hover font-medium text-ds-muted ${
+                          compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'
+                        }`}
                         title={t('slashCommandGoalTitle')}
                       >
-                        <Target className="h-3.5 w-3.5" strokeWidth={1.9} />
+                        <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
                         <span>{t('slashCommandGoalTitle')}</span>
                       </span>
                     ) : null}
@@ -2413,79 +2455,84 @@ export function FloatingComposer({
               </div>
             ) : null}
             <div
-              className={`ds-composer-selectors flex min-w-0 max-w-full ${compact ? 'flex-nowrap' : 'flex-wrap'} items-center justify-end gap-1 ${
+              className={`ds-composer-selectors flex min-w-0 max-w-full flex-nowrap items-center justify-end gap-1.5 ${
                 stretchModelPicker ? 'flex-1' : 'flex-[0_1_auto]'
               }`}
             >
-              {(route === 'chat' ? !compact && Boolean(activeThreadId) : route === 'engineering') ? (
-                <button
-                  type="button"
-                  data-testid="composer-session-auto-approve"
-                  disabled={!runtimeReady || !activeThreadId || sessionAutoApproveBusy}
-                  onClick={() => void toggleSessionAutoApprove()}
-                  aria-pressed={sessionAutoApprove}
-                  title={t(sessionAutoApprove ? 'approvalSessionAutoTitleOn' : 'approvalSessionAutoTitleOff')}
-                  className={`ds-no-drag ds-composer-pill-btn inline-flex ${compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'} shrink-0 items-center gap-1 rounded-full border font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                    sessionAutoApprove
-                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-400/35 dark:text-emerald-300'
-                      : 'border-ds-border-muted bg-ds-card/80 text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
-                  }`}
-                >
-                  <ShieldCheck className={compact ? 'h-3 w-3 shrink-0' : 'h-3.5 w-3.5 shrink-0'} strokeWidth={1.9} />
-                  <span>{t(sessionAutoApprove ? 'approvalSessionAutoOn' : 'approvalSessionAutoOff')}</span>
-                </button>
-              ) : null}
-              {onAgentChange && agentProfiles.length > 0 ? (
-                <FloatingComposerAgentPicker
-                  profiles={agentProfiles}
-                  value={activeAgentId ?? ''}
-                  applying={agentSelectionApplying}
-                  disabled={busy || !runtimeReady}
-                  onChange={onAgentChange}
-                />
-              ) : null}
-              {hideModelPicker ? null : (
-                <FloatingComposerModelPicker
-                  compact={compact}
-                  mode={modelPickerMode}
-                  composerModel={composerModel}
-                  composerProviderId={composerProviderId}
-                  composerPickList={composerPickList}
-                  composerModelGroups={composerModelGroups}
-                  composerReasoningEffort={composerReasoningEffort}
-                  canChangeModel={canChangeModel}
-                  stretch={stretchModelPicker}
-                  onComposerModelChange={onComposerModelChange}
-                  onComposerReasoningEffortChange={onComposerReasoningEffortChange}
-                />
-              )}
-              {busy ? (
-                <button
-                  type="button"
-                  onClick={() => onInterrupt()}
-                  className={`ds-no-drag flex ${compact ? 'h-8 w-8' : 'h-10 w-10'} shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)] transition hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200`}
-                  aria-label={t('interrupt')}
-                  title={t('interrupt')}
-                >
-                  <Square className={compact ? 'h-3 w-3 fill-current' : 'h-3.5 w-3.5 fill-current'} strokeWidth={2.4} />
-                </button>
-              ) : null}
-              {!busy || canSend ? (
-                <button
-                  type="button"
-                  disabled={primaryActionDisabled}
-                  onClick={handlePrimaryAction}
-                  className={`ds-no-drag flex ${compact ? 'h-8 w-8' : 'h-10 w-10'} shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)] transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-ds-card disabled:text-ds-faint disabled:shadow-none dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 dark:disabled:bg-ds-card dark:disabled:text-ds-faint`}
-                  aria-label={primaryActionLabel}
-                  title={primaryActionLabel}
-                >
-                  {primaryActionLoading ? (
-                    <Loader2 className={compact ? 'h-3.5 w-3.5 animate-spin' : 'h-4 w-4 animate-spin'} strokeWidth={2.2} />
-                  ) : (
-                    <Send className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} strokeWidth={2.2} />
-                  )}
-                </button>
-              ) : null}
+              <div className="ds-composer-selector-group flex min-w-0 flex-1 items-center justify-end gap-1">
+                {(route === 'chat' ? !compact && Boolean(activeThreadId) : route === 'engineering') ? (
+                  <button
+                    type="button"
+                    data-testid="composer-session-auto-approve"
+                    disabled={!runtimeReady || !activeThreadId || sessionAutoApproveBusy}
+                    onClick={() => void toggleSessionAutoApprove()}
+                    aria-pressed={sessionAutoApprove}
+                    title={t(sessionAutoApprove ? 'approvalSessionAutoTitleOn' : 'approvalSessionAutoTitleOff')}
+                    className={`ds-no-drag ds-composer-pill-btn inline-flex ${compact ? 'h-7 px-2 text-[11.5px]' : 'h-8 px-2.5 text-[12px]'} shrink-0 items-center gap-1 rounded-lg border font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                      sessionAutoApprove
+                        ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-400/35 dark:text-emerald-300'
+                        : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                    }`}
+                  >
+                    <ShieldCheck className={compact ? 'h-3 w-3 shrink-0' : 'h-3.5 w-3.5 shrink-0'} strokeWidth={1.9} />
+                    <span>{t(sessionAutoApprove ? 'approvalSessionAutoOn' : 'approvalSessionAutoOff')}</span>
+                  </button>
+                ) : null}
+                {onAgentChange && agentProfiles.length > 0 ? (
+                  <FloatingComposerAgentPicker
+                    compact={compact}
+                    profiles={agentProfiles}
+                    value={activeAgentId ?? ''}
+                    applying={agentSelectionApplying}
+                    disabled={busy || !runtimeReady}
+                    onChange={onAgentChange}
+                  />
+                ) : null}
+                {hideModelPicker ? null : (
+                  <FloatingComposerModelPicker
+                    compact={compact}
+                    mode={modelPickerMode}
+                    composerModel={composerModel}
+                    composerProviderId={composerProviderId}
+                    composerPickList={composerPickList}
+                    composerModelGroups={composerModelGroups}
+                    composerReasoningEffort={composerReasoningEffort}
+                    canChangeModel={canChangeModel}
+                    stretch={stretchModelPicker}
+                    onComposerModelChange={onComposerModelChange}
+                    onComposerReasoningEffortChange={onComposerReasoningEffortChange}
+                  />
+                )}
+              </div>
+              <div className="ds-composer-send-group flex shrink-0 items-center gap-1">
+                {busy ? (
+                  <button
+                    type="button"
+                    onClick={() => onInterrupt()}
+                    className={`ds-no-drag flex ${compact ? 'h-8 w-8' : 'h-9 w-9'} shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)] transition hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200`}
+                    aria-label={t('interrupt')}
+                    title={t('interrupt')}
+                  >
+                    <Square className={compact ? 'h-3 w-3 fill-current' : 'h-3.5 w-3.5 fill-current'} strokeWidth={2.4} />
+                  </button>
+                ) : null}
+                {!busy || canSend ? (
+                  <button
+                    type="button"
+                    disabled={primaryActionDisabled}
+                    onClick={handlePrimaryAction}
+                    className={`ds-no-drag flex ${compact ? 'h-8 w-8' : 'h-9 w-9'} shrink-0 items-center justify-center rounded-full bg-zinc-950 text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)] transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-ds-card disabled:text-ds-faint disabled:shadow-none dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200 dark:disabled:bg-ds-card dark:disabled:text-ds-faint`}
+                    aria-label={primaryActionLabel}
+                    title={primaryActionLabel}
+                  >
+                    {primaryActionLoading ? (
+                      <Loader2 className={compact ? 'h-3.5 w-3.5 animate-spin' : 'h-4 w-4 animate-spin'} strokeWidth={2.2} />
+                    ) : (
+                      <Send className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} strokeWidth={2.2} />
+                    )}
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
         </div>
@@ -2497,18 +2544,41 @@ export function FloatingComposer({
               workspaceRoot={effectiveWorkspaceRoot}
               onRepositoryRootChange={setReviewRepositoryRoot}
             />
-            {showThreadUsageFooter ? (
+            {showThreadUsageFooter ? (() => {
+              const hasCacheSavings = Boolean(
+                threadUsage &&
+                ((threadUsage.cacheSavingsCny ?? 0) > 0 || threadUsage.cacheSavingsUsd > 0)
+              )
+              const contextOccupancyPercent =
+                threadUsage?.lastPromptTokens != null &&
+                threadUsage?.contextWindowTokens != null &&
+                threadUsage.contextWindowTokens > 0
+                  ? Math.min(100, Math.round((threadUsage.lastPromptTokens / threadUsage.contextWindowTokens) * 100))
+                  : null
+              const totalUsageTokens = threadUsage?.totalTokens ?? usageTokenDisplay?.tokens ?? 0
+              const showQuickCompactButton = Boolean(activeThreadId) && !busy && totalUsageTokens > 0
+              const effectiveSavedUsd = threadUsage
+                ? threadUsage.cacheSavingsUsd + threadUsage.tokenEconomySavingsUsd
+                : 0
+              const effectiveSavedCny = threadUsage
+                ? (threadUsage.cacheSavingsCny != null || threadUsage.tokenEconomySavingsCny != null
+                    ? (threadUsage.cacheSavingsCny ?? 0) + (threadUsage.tokenEconomySavingsCny ?? 0)
+                    : null)
+                : null
+              return (
+              <div className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-1.5">
               <div
-                className="ds-composer-usage ds-no-drag inline-flex min-h-7 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-visible rounded-lg border border-ds-border-muted bg-ds-card/72 px-2.5 py-0.5 text-[12.5px] font-medium leading-5 text-ds-muted shadow-sm"
+                className="ds-composer-usage ds-no-drag inline-flex min-h-7 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-visible rounded-md border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[12px] font-medium leading-5 text-ds-muted"
                 title={
                   threadUsage
                     ? t('sessionUsageDetailsTitle', {
                         tokens: formatCompactNumber(usageTokenDisplay?.tokens ?? threadUsage.totalTokens),
-                        cost: formatCost(threadUsage.costUsd, i18n.language, threadUsage.costCny),
+                        cost: formatCost(threadUsage.costUsd, i18n.language, threadUsage.costCny, threadUsage.costKnown),
                         saved: formatCost(
-                          threadUsage.tokenEconomySavingsUsd,
+                          effectiveSavedUsd,
                           i18n.language,
-                          threadUsage.tokenEconomySavingsCny
+                          effectiveSavedCny,
+                          hasCacheSavings || threadUsage.tokenEconomySavingsTokens > 0 || threadUsage.costKnown
                         ),
                         cache: formatPercent(threadUsage.cacheHitRate),
                         cached: formatCompactNumber(threadUsage.cachedTokens),
@@ -2526,7 +2596,7 @@ export function FloatingComposer({
                 <BarChart3 className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.9} />
                 {threadUsage || liveUsage ? (
                   <>
-                    <span className="ds-composer-usage-tokens shrink-0 truncate tabular-nums">
+                    <span className="ds-composer-usage-tokens shrink-0 truncate whitespace-nowrap tabular-nums">
                       {t(
                         usageTokenDisplay?.estimated ? 'sessionUsageEstimated' : 'sessionUsageTokens',
                         { tokens: formatCompactNumber(usageTokenDisplay?.tokens ?? 0) }
@@ -2535,23 +2605,43 @@ export function FloatingComposer({
                     {liveUsage?.tokensPerSecond != null ? (
                       <>
                         <span className="ds-composer-usage-tps-separator text-ds-faint">·</span>
-                        <span className="ds-composer-usage-tps shrink-0 truncate tabular-nums">
+                        <span className="ds-composer-usage-tps shrink-0 truncate whitespace-nowrap tabular-nums">
                           {t('sessionUsageTps', { tps: liveUsage.tokensPerSecond.toFixed(1) })}
                         </span>
                       </>
                     ) : null}
                     {threadUsage ? <>
                     <span className="ds-composer-usage-cost-separator text-ds-faint">·</span>
-                    <span className="ds-composer-usage-cost shrink-0 truncate tabular-nums">
+                    <span className="ds-composer-usage-cost shrink-0 truncate whitespace-nowrap tabular-nums">
                       {t('sessionUsageCost', {
-                        cost: formatCost(threadUsage.costUsd, i18n.language, threadUsage.costCny)
+                        cost: formatCost(threadUsage.costUsd, i18n.language, threadUsage.costCny, threadUsage.costKnown)
                       })}
                     </span>
+                    {hasCacheSavings ? (
+                      <>
+                        <span className="ds-composer-usage-cache-savings-separator text-ds-faint">·</span>
+                        <span
+                          className="ds-composer-usage-cache-savings shrink-0 whitespace-nowrap tabular-nums text-emerald-700 dark:text-emerald-300"
+                          title={t('sessionUsageCacheTitle', {
+                            cached: formatCompactNumber(threadUsage.cachedTokens),
+                            miss: formatCompactNumber(threadUsage.cacheMissTokens)
+                          })}
+                        >
+                          {t('sessionUsageCacheSavings', {
+                            cost: formatCost(
+                              threadUsage.cacheSavingsUsd,
+                              i18n.language,
+                              threadUsage.cacheSavingsCny
+                            )
+                          })}
+                        </span>
+                      </>
+                    ) : null}
                     {threadUsage.tokenEconomySavingsTokens > 0 ? (
                       <>
                         <span className="ds-composer-usage-context-savings-separator text-ds-faint">·</span>
                         <span
-                          className="ds-composer-usage-context-savings shrink-0 tabular-nums text-emerald-700 dark:text-emerald-300"
+                          className="ds-composer-usage-context-savings shrink-0 whitespace-nowrap tabular-nums text-emerald-700 dark:text-emerald-300"
                           title={t('sessionUsageContextSavingsTitle', {
                             tokens: formatCompactNumber(threadUsage.tokenEconomySavingsTokens)
                           })}
@@ -2567,29 +2657,70 @@ export function FloatingComposer({
                       </>
                     ) : null}
                     <span className="ds-composer-usage-cache-separator text-ds-faint">·</span>
-                    <span className="ds-composer-usage-cache shrink-0 truncate tabular-nums">
+                    <span className="ds-composer-usage-cache shrink-0 truncate whitespace-nowrap tabular-nums">
                       {t('sessionUsageCache', {
                         cache: formatPercent(threadUsage.cacheHitRate)
                       })}
                     </span>
+                    {contextOccupancyPercent != null ? (
+                      <>
+                        <span className="ds-composer-usage-context-separator text-ds-faint">·</span>
+                        <span
+                          className={`ds-composer-usage-context shrink-0 whitespace-nowrap tabular-nums ${
+                            contextOccupancyPercent >= 70
+                              ? 'font-semibold text-amber-700 dark:text-amber-300'
+                              : 'text-ds-muted'
+                          }`}
+                          title={t('sessionUsageContextTitle', {
+                            used: formatCompactNumber(threadUsage.lastPromptTokens!),
+                            window: formatCompactNumber(threadUsage.contextWindowTokens!)
+                          })}
+                        >
+                          {t('sessionUsageContextOccupancy', { percent: contextOccupancyPercent })}
+                        </span>
+                      </>
+                    ) : null}
                     <span className="ds-composer-usage-turns-separator text-ds-faint">·</span>
-                    <span className="ds-composer-usage-turns shrink-0 truncate tabular-nums">
+                    <span className="ds-composer-usage-turns shrink-0 truncate whitespace-nowrap tabular-nums">
                       {t('sessionUsageTurns', { turns: threadUsage.turns })}
                     </span>
                     </> : null}
                   </>
                 ) : (
-                  <span className="shrink-0 text-ds-faint">
+                  <span className="shrink-0 whitespace-nowrap text-ds-faint">
                     {threadUsageState.loading
                       ? t('sessionUsageLoading')
                       : t('sessionUsageUnavailable')}
                   </span>
                 )}
               </div>
-            ) : null}
+              {showQuickCompactButton ? (
+                <button
+                  type="button"
+                  disabled={compactingThread}
+                  onClick={() => void handleCompactContext()}
+                  aria-label={t('composerMenuCompactContext')}
+                  title={t('composerMenuCompactContextHint')}
+                  className={`ds-composer-compact-btn ds-no-drag inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[11.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    contextOccupancyPercent != null && contextOccupancyPercent >= 70
+                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 hover:bg-amber-500/18 dark:text-amber-200'
+                      : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                  }`}
+                >
+                  {compactingThread ? (
+                    <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
+                  ) : (
+                    <Minimize2 className="h-3 w-3" strokeWidth={2} />
+                  )}
+                  <span>{t('composerCompactShort')}</span>
+                </button>
+              ) : null}
+              </div>
+              )
+            })() : null}
           </div>
           {footerHint ? (
-            <div className="ds-composer-footer-hint min-w-0 flex-1 text-right text-[12.5px] font-medium text-ds-faint">
+            <div className="ds-composer-footer-hint min-w-0 flex-1 text-right text-[12px] font-medium text-ds-faint">
               <span className="block truncate">{footerHint}</span>
             </div>
           ) : null}

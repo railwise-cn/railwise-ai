@@ -22,7 +22,6 @@ import { GuiUpdateControl } from './settings-gui-update'
 import { DocumentEngineSettingsCard } from './document-engine-settings-card'
 import { WorkspaceMigrationCard } from './workspace-migration-card'
 import { WorkspaceTrustControl } from './workspace-trust-control'
-import { DingTalkConnectorSettingsCard } from './dingtalk-connector-settings-card'
 import {
   InlineNoticeView,
   SectionJumpButton,
@@ -161,7 +160,7 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                     <button
                       type="button"
                       onClick={openOnboardingPreview}
-                      className="w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                      className="h-9 w-full whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                     >
                       {t('onboardingPreviewOpen')}
                     </button>
@@ -220,9 +219,10 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                       <fieldset className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px] text-ds-muted">
                         <legend className="mb-1 text-[12px] text-ds-muted">{t('turnTerminalKinds')}</legend>
                         {TERMINAL_NOTIFICATION_OPTIONS.map((option) => (
-                          <label key={option.value} className="flex items-center gap-2">
+                          <label key={option.value} className="flex cursor-pointer items-center gap-2">
                             <input
                               type="checkbox"
+                              className="h-3.5 w-3.5 rounded accent-accent"
                               checked={terminalNotifications.kinds.includes(option.value)}
                               onChange={(event) => updateTerminalNotifications({
                                 kinds: event.target.checked
@@ -240,11 +240,11 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                       </div>
                       <label className="block text-[12px] text-ds-muted">
                         <span className="mb-1 block">{t('turnTerminalInclude')}</span>
-                        <input className="w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] text-ds-ink shadow-sm" value={terminalNotifications.include.join(', ')} onChange={(event) => updateTerminalNotifications({ include: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder={t('turnTerminalPatternPlaceholder')} />
+                        <input className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30" value={terminalNotifications.include.join(', ')} onChange={(event) => updateTerminalNotifications({ include: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder={t('turnTerminalPatternPlaceholder')} />
                       </label>
                       <label className="block text-[12px] text-ds-muted">
                         <span className="mb-1 block">{t('turnTerminalExclude')}</span>
-                        <input className="w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] text-ds-ink shadow-sm" value={terminalNotifications.exclude.join(', ')} onChange={(event) => updateTerminalNotifications({ exclude: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder={t('turnTerminalPatternPlaceholder')} />
+                        <input className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30" value={terminalNotifications.exclude.join(', ')} onChange={(event) => updateTerminalNotifications({ exclude: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder={t('turnTerminalPatternPlaceholder')} />
                       </label>
                     </div>
                   }
@@ -253,10 +253,10 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   title={t('workspaceRoot')}
                   description={t('workspaceRootDesc')}
                   control={
-                    <div className="w-full min-w-[200px] md:max-w-xl">
-                      <div className="flex items-center gap-2">
+                    <div className="w-full min-w-0 md:max-w-xl">
+                      <div className="flex flex-wrap items-center gap-2">
                         <input
-                          className="w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                          className="h-9 min-w-[180px] flex-1 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                           value={form.workspaceRoot}
                           onChange={(e) => update({ workspaceRoot: e.target.value })}
                           placeholder={t('workspaceRootPlaceholder')}
@@ -264,14 +264,14 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                         <button
                           type="button"
                           onClick={resetWorkspaceToDefault}
-                          className="shrink-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                          className="h-9 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                         >
                           {t('restoreWorkspaceDefault')}
                         </button>
                         <button
                           type="button"
                           onClick={() => void pickWorkspace()}
-                          className="shrink-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                          className="h-9 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                         >
                           {t('browse')}
                         </button>
@@ -288,7 +288,6 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
               </SettingsCard>
 
               <WorkspaceMigrationCard t={t} />
-              <DingTalkConnectorSettingsCard />
 
               <SettingsCard title={t('desktopBehavior')} className="mt-6">
                 <SettingRow
@@ -426,7 +425,7 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   control={
                     <div className="flex w-full min-w-0 flex-col items-start gap-2">
                       {logPath ? (
-                        <code className="block w-full max-w-full break-all rounded-xl bg-ds-main/70 px-3 py-2 font-mono text-[12px] text-ds-muted shadow-sm">
+                        <code className="block w-full max-w-full break-all rounded-lg bg-ds-subtle px-3 py-2 font-mono text-[12px] text-ds-muted">
                           {logPath}
                         </code>
                       ) : (
@@ -434,7 +433,7 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                       )}
                       <button
                         type="button"
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:opacity-50"
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:opacity-50"
                         disabled={typeof window.workwise?.openLogDir !== 'function'}
                         onClick={async () => {
                           if (typeof window.workwise?.openLogDir !== 'function') return

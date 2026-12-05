@@ -127,14 +127,18 @@ describe('kun defaults', () => {
     })
   })
 
-  it('defaults MCP search discovery to off', () => {
+  it('aligns default MCP search discovery with runtime defaults and honors explicit disable', () => {
     expect(defaultManagedRuntimeSettings().mcpSearch).toMatchObject({
-      enabled: false,
+      enabled: true,
       mode: 'auto',
-      autoThresholdToolCount: 24,
+      autoThresholdToolCount: 12,
       topKDefault: 5,
       topKMax: 10
     })
+    const disabled = mergeManagedRuntimeSettings(defaultManagedRuntimeSettings(), {
+      mcpSearch: { enabled: false }
+    })
+    expect(disabled.mcpSearch.enabled).toBe(false)
   })
 
   it('defaults image generation to off with empty provider fields', () => {

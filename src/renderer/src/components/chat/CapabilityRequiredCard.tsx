@@ -272,8 +272,15 @@ export function CapabilityRequiredCard({ card, workspaceRoot }: { card: External
       {execution?.availableTools ? <details className="mt-2 text-xs text-ds-muted"><summary className="cursor-pointer">{t('capabilityAvailableTools', { count: execution.availableTools.length })}</summary><p className="mt-1 break-all">{execution.availableTools.join(', ') || t('capabilityNoTools')}</p></details> : null}
   </>)
   return (
-    <section aria-label={t(titleKey)} className={`mt-3 rounded-xl border p-4 text-sm text-ds-ink dark:bg-zinc-900 ${interactive ? 'border-amber-300 bg-amber-50 dark:border-amber-800' : 'border-ds-border bg-ds-surface'}`}>
-      <div className="font-semibold">{t(titleKey)}</div>
+    <section
+      aria-label={t(titleKey)}
+      className={`mt-3 rounded-xl border p-4 text-sm text-ds-ink shadow-sm ${
+        interactive
+          ? 'border-ds-border bg-ds-card'
+          : 'border-ds-border-muted bg-ds-subtle'
+      }`}
+    >
+      <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-ds-ink">{t(titleKey)}</div>
       {interactive ? snapshot : <>
         {!settled ? <p role="status" className="mt-1 text-xs text-ds-muted">{t(live.error || stateKnown ? 'capabilityRecordUnverified' : 'capabilityRecordLoading')}</p> : null}
         <details className="mt-2 text-xs">
@@ -287,16 +294,16 @@ export function CapabilityRequiredCard({ card, workspaceRoot }: { card: External
       {showBrowserBinding && interactive && !egoSiteSignInRequired ? <BrowserTaskBindingPanel key={browserBindingGeneration} taskId={card.taskId} onConfirmed={setMessage} /> : null}
       {showPermissions && interactive && !egoSiteSignInRequired ? <TaskPermissionPanel key={continuationKey} taskId={card.taskId} autoLoad workspaceWriteRequired={capability.provider === 'workspace' && capability.errorCode === 'workspace_path_blocked'} onContinue={canGrantAndContinue ? continueGrantedTask : undefined} onConfirmed={value => { setMessage(value); void useChatStore.getState().refreshThreads() }} /> : null}
       {showQueryRecovery && interactive && !egoSiteSignInRequired && ownerTask ? <TaskPublicQueryRecoveryCard task={ownerTask} runtimeReady={stateKnown} onChanged={refreshTaskState} onNotice={setMessage} /> : null}
-      {failure ? <div className="mt-3 text-xs"><p role="alert">{failure.summary}</p><TechnicalDetails detail={failure.detail} /></div> : null}
-      {message && (!interactive || message !== capabilitySummary) ? <p role="status" className="mt-3 whitespace-pre-wrap text-xs">{message}</p> : null}
-      {interactive ? <div className="mt-3 flex flex-wrap gap-2 [&_button]:rounded-md [&_button]:border [&_button]:border-ds-border [&_button]:px-3 [&_button]:py-1.5 [&_button:disabled]:opacity-50">
-        {!egoSiteSignInRequired ? <button type="button" disabled={pending} onClick={configure}>{egoTaskReview ? t('capabilityViewTaskRecoveryOptions') : isLark && action?.kind === 'install' ? t('capabilityOpenMarketplace') : action?.label || t(isDingTalk ? 'capabilityConfigureDingTalk' : 'capabilityOpenMarketplace')}</button> : null}
-        {egoSiteSignInRequired ? <button type="button" disabled={pending || !canResumeSiteSignIn} onClick={() => void run(() => recheck(ownerTask?.revision, reviewedAttention?.revision))}>{t('capabilityEgoSiteSignInResume')}</button>
-          : <button type="button" disabled={pending} onClick={() => void run(recheck)}>{t('capabilityRecheckResume')}</button>}
-        <button type="button" disabled={pending} onClick={() => void run(decline)}>{t('capabilityDecline')}</button>
-      </div> : <div className="mt-3 flex flex-wrap gap-2 [&_button]:rounded-md [&_button]:border [&_button]:border-ds-border [&_button]:px-3 [&_button]:py-1.5 [&_button:disabled]:opacity-50">
-        {!egoSiteSignInRequired ? <button type="button" onClick={openConfiguration}>{t('capabilityViewConfiguration')}</button> : null}
-        {!stateKnown ? <button type="button" disabled={pending} onClick={() => void run(refreshTaskState)}>{t('capabilityRefreshTaskState')}</button> : null}
+      {failure ? <div className="mt-3 text-xs text-red-700 dark:text-red-300"><p role="alert">{failure.summary}</p><TechnicalDetails detail={failure.detail} /></div> : null}
+      {message && (!interactive || message !== capabilitySummary) ? <p role="status" className="mt-3 whitespace-pre-wrap text-xs text-ds-muted">{message}</p> : null}
+      {interactive ? <div className="mt-3 flex flex-wrap gap-2">
+        {!egoSiteSignInRequired ? <button type="button" disabled={pending} onClick={configure} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:brightness-105 disabled:opacity-50">{egoTaskReview ? t('capabilityViewTaskRecoveryOptions') : isLark && action?.kind === 'install' ? t('capabilityOpenMarketplace') : action?.label || t(isDingTalk ? 'capabilityConfigureDingTalk' : 'capabilityOpenMarketplace')}</button> : null}
+        {egoSiteSignInRequired ? <button type="button" disabled={pending || !canResumeSiteSignIn} onClick={() => void run(() => recheck(ownerTask?.revision, reviewedAttention?.revision))} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:brightness-105 disabled:opacity-50">{t('capabilityEgoSiteSignInResume')}</button>
+          : <button type="button" disabled={pending} onClick={() => void run(recheck)} className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-xs font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50">{t('capabilityRecheckResume')}</button>}
+        <button type="button" disabled={pending} onClick={() => void run(decline)} className="rounded-lg border border-ds-border-muted px-3 py-1.5 text-xs font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50">{t('capabilityDecline')}</button>
+      </div> : <div className="mt-3 flex flex-wrap gap-2">
+        {!egoSiteSignInRequired ? <button type="button" onClick={openConfiguration} className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-xs font-medium text-ds-ink transition hover:bg-ds-hover">{t('capabilityViewConfiguration')}</button> : null}
+        {!stateKnown ? <button type="button" disabled={pending} onClick={() => void run(refreshTaskState)} className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-xs font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50">{t('capabilityRefreshTaskState')}</button> : null}
       </div>}
     </section>
   )

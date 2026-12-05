@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import type { ToolCallLike, ToolHostContext } from '../../ports/tool-host.js'
 import { terminateSpawnTree } from './builtin-tool-utils.js'
+import { sanitizeToolSubprocessEnv } from './builtin-tool-operations.js'
 
 export type ToolHookPhase = 'PreToolUse' | 'PostToolUse'
 
@@ -109,6 +110,7 @@ async function runCommandHook(
   const payload = JSON.stringify(invocation)
   const child = spawn(hook.command, {
     cwd: hook.cwd || invocation.context.workspace || undefined,
+    env: sanitizeToolSubprocessEnv(process.env),
     shell: true,
     stdio: ['pipe', 'pipe', 'pipe']
   })

@@ -365,4 +365,72 @@ describe('composer plus actions', () => {
     expect(picker.style.maxHeight).toBe(menu.style.maxHeight)
     expect(picker.querySelector('[role="listbox"]')?.className).toContain('overflow-y-auto')
   })
+
+  it('surfaces KV cache savings, context occupancy, unknown cost dash, and 1-click context compaction', async () => {
+    const compactActiveThread = vi.fn(async () => undefined)
+    Object.defineProperty(window, 'workwise', {
+      configurable: true,
+      value: {
+        runtimeRequest: vi.fn(async (path: string) => {
+          if (path.startsWith('/v1/usage')) {
+            return {
+              ok: true,
+              status: 200,
+              body: JSON.stringify({
+                buckets: [{
+                  thread_id: 'thr_telemetry',
+                  input_tokens: 150000,
+                  output_tokens: 4000,
+                  cached_tokens: 120000,
+                  cache_miss_tokens: 30000,
+                  cache_hit_rate: 0.8,
+                  cost_usd: 0,
+                  cost_cny: null,
+                  cost_known: false,
+                  cache_savings_usd: 0.042,
+                  cache_savings_cny: 0.30,
+                  last_prompt_tokens: 760000,
+                  context_window_tokens: 1000000,
+                  turns: 5
+                }]
+              })
+            }
+          }
+          return { ok: true, status: 200, body: '{}' }
+        })
+      }
+    })
+    useChatStore.setState({
+      route: 'chat',
+      workspaceRoot: '/workspace',
+      activeThreadId: 'thr_telemetry',
+      threads: [{ id: 'thr_telemetry', title: 'Telemetry', workspace: '/workspace', updatedAt: '2026-12-05T00:00:00.000Z' } as any],
+      compactActiveThread
+    })
+
+    await act(async () => {
+      root.render(createElement(Harness, { menu: 'toolbar', seed: '' }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const usagePill = host.querySelector('.ds-composer-usage')!
+    expect(usagePill).not.toBeNull()
+    expect(usagePill.textContent).toContain('—')
+    expect(usagePill.textContent).toContain('cache saved $0.0420')
+    const contextBadge = host.querySelector('.ds-composer-usage-context')!
+    expect(contextBadge.textContent).toContain('context 76%')
+    expect(contextBadge.className).toContain('text-amber-700')
+
+    const compactBtn = host.querySelector<HTMLButtonElement>('.ds-composer-compact-btn')!
+    expect(compactBtn).not.toBeNull()
+    await click(compactBtn)
+    expect(compactActiveThread).toHaveBeenCalledTimes(1)
+
+    await click(buttonByLabel('More actions'))
+    const menu = host.querySelector('[role="menu"]')!
+    await click(buttonByLabel('Compact context to save tokens', menu))
+    expect(compactActiveThread).toHaveBeenCalledTimes(2)
+    Reflect.deleteProperty(window, 'workwise')
+  })
 })

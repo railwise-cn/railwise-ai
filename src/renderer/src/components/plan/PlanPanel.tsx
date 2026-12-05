@@ -13,7 +13,6 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { WriteMarkdownEditor } from '../write/WriteMarkdownEditor'
-import { WriteRichEditor } from '../../write/tiptap/WriteRichEditor'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { useChatStore } from '../../store/chat-store'
 import {
@@ -258,7 +257,7 @@ export function PlanPanel({
           <div className="min-w-0 flex-1 truncate rounded-full border border-ds-border-muted bg-ds-surface-subtle px-3 py-1.5 text-[11.5px] font-medium text-ds-muted dark:bg-white/6">
             {activePlan?.relativePath ?? t('planNoActiveFile')}
           </div>
-          <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-ds-border-muted bg-ds-card px-2.5 py-1.5 text-[11.5px] font-medium text-ds-muted">
+          <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ds-border-muted bg-ds-card px-2.5 py-1.5 text-[11.5px] font-medium text-ds-muted">
             {saveStatus === 'saving' || operationStatus === 'drafting' || operationStatus === 'refining' || operationStatus === 'building' ? (
               <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
             ) : (
@@ -269,7 +268,7 @@ export function PlanPanel({
         </div>
         {trace && trace.blocks.length > 0 ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 pb-3">
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-1 text-[11.5px] font-semibold text-accent">
+            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-accent/10 px-2.5 py-1 text-[11.5px] font-semibold text-accent">
               {t('planCoverageLabel', { covered: traceCovered, total: trace.blocks.length })}
             </span>
             {trace.uncoveredIds.length > 0 ? (
@@ -285,7 +284,7 @@ export function PlanPanel({
                 type="button"
                 onClick={onVerifyPlan}
                 disabled={!canUseAgent}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-ds-border-muted bg-ds-card px-2.5 py-1 text-[11.5px] font-semibold text-ds-ink transition hover:border-accent/30 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ds-border-muted bg-ds-card px-2.5 py-1 text-[11.5px] font-semibold text-ds-ink transition hover:border-accent/30 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <ShieldCheck className="h-3 w-3" strokeWidth={2} />
                 {busy ? t('planVerifyRunning') : t('planVerify')}
@@ -302,7 +301,7 @@ export function PlanPanel({
                     type="button"
                     onClick={() => onReplanChanged(traceDriftIds)}
                     disabled={busy || readOnly}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <RefreshCw className="h-3 w-3" strokeWidth={2} />
                     {t('sddReplanButton')}
@@ -332,10 +331,12 @@ export function PlanPanel({
         ) : (
           <div className="flex h-full min-h-0 min-w-0">
             <div className="min-h-0 min-w-0 flex-1 bg-white dark:bg-ds-canvas">
-              <WriteRichEditor
+              <WriteMarkdownEditor
                 value={content}
                 workspaceRoot={activePlan!.workspaceRoot}
                 filePath={activePlan!.absolutePath ?? activePlan!.relativePath}
+                appearance="live"
+                livePreviewEnabled
                 readOnly={readOnly}
                 completionModel={inlineCompletion.model}
                 completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
@@ -357,38 +358,7 @@ export function PlanPanel({
                 onImagePasteSaved={() => {
                   setOperationStatus('idle')
                 }}
-                onImagePasteError={(message: string) => setOperationStatus('error', message)}
-                fallback={
-                  <WriteMarkdownEditor
-                    value={content}
-                    workspaceRoot={activePlan!.workspaceRoot}
-                    filePath={activePlan!.absolutePath ?? activePlan!.relativePath}
-                    appearance="live"
-                    livePreviewEnabled
-                    readOnly={readOnly}
-                    completionModel={inlineCompletion.model}
-                    completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
-                    completionDebounceMs={inlineCompletion.debounceMs}
-                    completionMinAcceptScore={inlineCompletion.minAcceptScore}
-                    completionLongEnabled={inlineCompletion.longCompletionEnabled}
-                    completionLongDebounceMs={inlineCompletion.longDebounceMs}
-                    completionLongMinAcceptScore={inlineCompletion.longMinAcceptScore}
-                    recentEdits={recentEdits}
-                    onChange={setContent}
-                    onDocumentEdit={recordRecentEdits}
-                    onSelectionChange={setSelection}
-                    onSaveShortcut={() => {
-                      const snapshot = useGuiPlanStore.getState()
-                      if (snapshot.activePlan?.id === activePlan!.id && snapshot.saveStatus === 'dirty') {
-                        setSaveStatus('dirty')
-                      }
-                    }}
-                    onImagePasteSaved={() => {
-                      setOperationStatus('idle')
-                    }}
-                    onImagePasteError={(message) => setOperationStatus('error', message)}
-                  />
-                }
+                onImagePasteError={(message) => setOperationStatus('error', message)}
               />
             </div>
           </div>

@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { URL } from 'node:url'
 import type {
   AppSettingsV1,
@@ -52,7 +52,8 @@ export { computeScheduleNextRunAt } from './schedule-runtime-helpers'
 export function scheduledThreadTitle(title: string): string {
   const trimmed = title.trim()
   const prefix = '[Scheduled task]'
-  const suffix = Array.from(trimmed).slice(0, 4).join('')
+  const chars = Array.from(trimmed)
+  const suffix = chars.length > 40 ? `${chars.slice(0, 40).join('')}…` : trimmed
   return suffix ? `${prefix} ${suffix}` : prefix
 }
 
@@ -69,6 +70,7 @@ export class ScheduleRuntime {
   private legacyScheduleModelMigrationQueue: Promise<void> = Promise.resolve()
   private reconcilingWaitingTasks = false
   private waitingTaskCursor = 0
+  private readonly sessionInternalSecret = randomBytes(32).toString('hex')
 
   constructor(deps: ScheduleRuntimeDeps) {
     this.deps = deps
@@ -219,7 +221,9 @@ export class ScheduleRuntime {
       mode: input.mode ?? settings.schedule.mode,
       schedule: {
         kind: input.schedule.kind,
-        everyMinutes: typeof input.schedule.everyMinutes === 'number' ? input.schedule.everyMinutes : 60,
+        everyMinutes: Number.isFinite(input.schedule.everyMinutes) && (input.schedule.everyMinutes ?? 0) >= 1
+          ? Math.min(10_080, Math.round(input.schedule.everyMinutes!))
+          : 60,
         timeOfDay: input.schedule.timeOfDay?.trim() || '09:00',
         atTime: input.schedule.atTime?.trim() || '',
         ...(input.schedule.times ? { times: input.schedule.times } : {}),
@@ -548,8 +552,9 @@ export class ScheduleRuntime {
       try {
         if (admitted) await this.updateTask(taskId, (current) => ({
           ...current,
+          ...(current.schedule.kind === 'at' ? { enabled: false } : {}),
           lastRunAt: finishedAt.toISOString(),
-          nextRunAt: computeScheduleNextRunAt(current, finishedAt),
+          nextRunAt: current.schedule.kind === 'at' ? '' : computeScheduleNextRunAt(current, finishedAt),
           lastStatus: 'error',
           lastMessage: message,
           updatedAt: finishedAt.toISOString()
@@ -680,6 +685,7 @@ export class ScheduleRuntime {
     void workspaceRoot
     const deadline = Date.now() + timeoutMs
     let lastText = ''
+    let completedPollsWithoutText = 0
     while (Date.now() < deadline) {
       await sleep(1_500)
       const detailRes = await this.deps.runtimeRequest(
@@ -701,7 +707,13 @@ export class ScheduleRuntime {
         const error = targetTurn.error?.trim()
         throw new Error(error || `Agent turn ${targetTurn.status}.`)
       }
-      if (targetTurn.status === 'completed' && lastText) return lastText
+      if (targetTurn.status === 'completed') {
+        if (lastText) return lastText
+        completedPollsWithoutText += 1
+        // Tool-only turns legitimately complete with no assistant prose; allow one
+        // grace poll for late delta flush instead of stalling for 30 minutes.
+        if (completedPollsWithoutText >= 2) return 'Completed'
+      }
     }
     if (lastText) return lastText
     throw new Error('Timed out waiting for agent response.')
@@ -775,20 +787,32 @@ export class ScheduleRuntime {
         writeJson(res, 404, { ok: false, message: 'Not found.' })
         return
       }
+      // Reject DNS-rebinding requests whose Host header is not loopback
+      const rawHost = (req.headers.host ?? '').trim().toLowerCase()
+      const hostName = rawHost.replace(/:\d+$/, '')
+      if (rawHost && !['127.0.0.1', 'localhost', '[::1]'].includes(hostName)) {
+        writeJson(res, 403, { ok: false, message: 'Forbidden host.' })
+        return
+      }
       if (req.method !== 'POST') {
         writeJson(res, 405, { ok: false, message: 'Method not allowed.' })
         return
       }
       const settings = await this.deps.store.load()
-      const secret = settings.schedule.internal.secret.trim()
-      if (secret) {
-        const auth = req.headers.authorization ?? ''
-        const rawHeaderSecret = req.headers['x-workwise-secret'] ?? readLegacyWebhookSecret(req.headers)
-        const headerSecret = Array.isArray(rawHeaderSecret) ? rawHeaderSecret[0] : rawHeaderSecret
-        if (auth !== `Bearer ${secret}` && headerSecret !== secret) {
-          writeJson(res, 401, { ok: false, message: 'Unauthorized.' })
-          return
-        }
+      const secret = settings.schedule.internal.secret.trim() || this.sessionInternalSecret
+      const auth = req.headers.authorization ?? ''
+      const rawHeaderSecret = req.headers['x-workwise-secret'] ?? readLegacyWebhookSecret(req.headers)
+      const headerSecret = Array.isArray(rawHeaderSecret) ? rawHeaderSecret[0] : rawHeaderSecret
+      const bearerCandidate = auth.startsWith('Bearer ') ? auth.slice(7) : ''
+      const matchesSecret = (candidate: string | undefined): boolean => {
+        if (!candidate) return false
+        const a = Buffer.from(candidate, 'utf8')
+        const b = Buffer.from(secret, 'utf8')
+        return a.length === b.length && timingSafeEqual(a, b)
+      }
+      if (!matchesSecret(bearerCandidate) && !matchesSecret(headerSecret)) {
+        writeJson(res, 401, { ok: false, message: 'Unauthorized.' })
+        return
       }
 
       if (url.pathname === '/schedule/internal/list') {
@@ -818,6 +842,11 @@ export class ScheduleRuntime {
           writeJson(res, 400, { ok: false, message: 'Missing prompt or schedule.kind.' })
           return
         }
+        const rawEveryMinutes = schedule.everyMinutes === undefined ? undefined : Number(schedule.everyMinutes)
+        if (kind === 'interval' && (!Number.isFinite(rawEveryMinutes) || (rawEveryMinutes as number) < 1 || (rawEveryMinutes as number) > 10_080)) {
+          writeJson(res, 400, { ok: false, message: 'schedule.everyMinutes must be a finite number between 1 and 10080.' })
+          return
+        }
         const saved = await this.createTaskFromInput({
           title,
           prompt,
@@ -828,7 +857,9 @@ export class ScheduleRuntime {
           enabled: input.enabled === false ? false : true,
           schedule: {
             kind,
-            everyMinutes: Number(schedule.everyMinutes),
+            everyMinutes: Number.isFinite(rawEveryMinutes) && (rawEveryMinutes as number) >= 1
+              ? Math.round(rawEveryMinutes as number)
+              : 60,
             timeOfDay: asString(schedule.timeOfDay),
             atTime: asString(schedule.atTime),
             ...(Array.isArray(schedule.times) ? { times: schedule.times.map(asString) } : {}),

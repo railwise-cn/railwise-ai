@@ -13,6 +13,7 @@ import {
 } from '../../shared/app-settings'
 import type { WriteInlineCompletionRequest } from '../../shared/write-inline-completion'
 import {
+  buildWriteInlineCompletionChatMessages,
   buildWriteInlineCompletionPrompt,
   clearWriteInlineCompletionDebugEntries,
   listWriteInlineCompletionDebugEntries,
@@ -713,6 +714,106 @@ describe('requestWriteInlineCompletion', () => {
     expect(prompt).not.toContain('<<<SHORT')
     expect(prompt).not.toContain('Reference snippets from the same writing workspace')
     expect(prompt.endsWith(request.prefix)).toBe(true)
+  })
+
+  it.each(['deepseek-flash', 'deepseek-pro'])('disables hidden thinking tokens for %s in chat-completions edit mode', async (model) => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({
+        choices: [{ finish_reason: 'stop', message: { content: '<<<EDIT\nUpdated text.\n>>>' } }]
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const request: WriteInlineCompletionRequest = {
+      ...createRequest(),
+      model,
+      mode: 'edit',
+      editCandidate: {
+        kind: 'paragraph',
+        from: 9,
+        to: 25,
+        startLine: 3,
+        startColumn: 1,
+        endLine: 3,
+        endColumn: 17,
+        original: 'Original paragraph'
+      }
+    }
+
+    const result = await requestWriteInlineCompletion(createSettings({ retrievalEnabled: false }), request)
+
+    expect(result).toMatchObject({ ok: true, model, mode: 'edit' })
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const body = JSON.parse(String(init.body)) as { thinking?: { type: string } }
+    expect(body.thinking).toEqual({ type: 'disabled' })
+  })
+
+  it('orders stable PREFIX before volatile cursor, recent edits, and SUFFIX for KV prefix-cache hits', () => {
+    const sharedPrefix = '# 监测方案\n\n第一段稳定正文内容，用于验证前缀缓存复用。'
+    const first = buildWriteInlineCompletionChatMessages({
+      ...createRequest(),
+      prefix: sharedPrefix,
+      suffix: '旧的后缀',
+      cursor: { line: 3, column: 10 },
+      recentEdits: [{
+        source: 'user',
+        ageMs: 500,
+        from: 0,
+        to: 4,
+        deletedText: '旧词',
+        insertedText: '新词',
+        beforeContext: '',
+        afterContext: '正文'
+      }],
+      editCandidate: {
+        kind: 'selection',
+        from: 8,
+        to: 20,
+        startLine: 3,
+        startColumn: 1,
+        endLine: 3,
+        endColumn: 13,
+        original: '第一段稳定正文'
+      }
+    })
+    const second = buildWriteInlineCompletionChatMessages({
+      ...createRequest(),
+      prefix: sharedPrefix,
+      suffix: '更新后的后缀',
+      cursor: { line: 4, column: 22 },
+      policy: {
+        ...createRequest().policy,
+        instruction: '不同的改写指令'
+      },
+      recentEdits: [{
+        source: 'user',
+        ageMs: 2_500,
+        from: 4,
+        to: 8,
+        deletedText: '另一段',
+        insertedText: '新改写',
+        beforeContext: '',
+        afterContext: '正文'
+      }]
+    })
+
+    const userFirst = first[1]!.content
+    const userSecond = second[1]!.content
+    const prefixIdx = userFirst.indexOf('<<<PREFIX\n')
+    const cursorIdx = userFirst.indexOf('Cursor:')
+    const recentIdx = userFirst.indexOf('Recent local edits')
+    const editScopeIdx = userFirst.indexOf('<<<EDIT_SCOPE\n')
+    const suffixIdx = userFirst.indexOf('<<<SUFFIX\n')
+
+    expect(prefixIdx).toBeGreaterThan(-1)
+    expect(prefixIdx).toBeLessThan(cursorIdx)
+    expect(cursorIdx).toBeLessThan(recentIdx)
+    expect(recentIdx).toBeLessThan(editScopeIdx)
+    expect(editScopeIdx).toBeLessThan(suffixIdx)
+
+    const prefixEndMarker = `${sharedPrefix}\n>>>`
+    const stableSliceEnd = userFirst.indexOf(prefixEndMarker) + prefixEndMarker.length
+    expect(userFirst.slice(0, stableSliceEnd)).toBe(userSecond.slice(0, stableSliceEnd))
   })
 })
 

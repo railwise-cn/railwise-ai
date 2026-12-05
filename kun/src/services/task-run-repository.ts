@@ -94,6 +94,7 @@ export class TaskRunRepository {
     mkdirSync(dirname(sqlitePath), { recursive: true })
     this.db = new Database(sqlitePath)
     this.db.pragma('journal_mode = WAL')
+    this.db.pragma('busy_timeout = 5000')
     this.db.pragma('foreign_keys = ON')
     const existingTasks = Boolean(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='task_runs'").get())
     this.migrate()

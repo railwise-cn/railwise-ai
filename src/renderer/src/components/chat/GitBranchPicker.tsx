@@ -143,12 +143,12 @@ export function GitBranchPicker({ workspaceRoot, onRepositoryRootChange }: Props
     <div ref={wrapRef} className="ds-git-branch-picker ds-no-drag relative min-w-0">
       <button
         type="button"
-        className="flex h-8 max-w-[320px] min-w-0 items-center gap-2 rounded-lg px-2 text-[14px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+        className="flex h-7 max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
         onClick={() => setOpen((v) => !v)}
         title={t('gitBranch')}
       >
-        <GitBranch className="h-4 w-4 shrink-0" strokeWidth={1.8} />
-        <span className="min-w-0 truncate">{label}</span>
+        <GitBranch className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+        <span className="min-w-0 max-w-[260px] truncate">{label}</span>
         {loading ? (
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-ds-faint" strokeWidth={2} />
         ) : (
@@ -157,8 +157,11 @@ export function GitBranchPicker({ workspaceRoot, onRepositoryRootChange }: Props
       </button>
 
       {open ? (
-        <div className="absolute bottom-[calc(100%+8px)] left-0 z-50 w-[min(420px,calc(100vw-48px))] overflow-hidden rounded-xl border border-ds-border bg-ds-elevated shadow-[0_24px_70px_rgba(44,55,78,0.18)] backdrop-blur-xl dark:shadow-[0_30px_80px_rgba(0,0,0,0.42)]">
-          <div className="flex items-center gap-2 border-b border-ds-border-muted px-4 py-3">
+        <div
+          style={{ width: 'min(420px, calc(100vw / var(--ds-ui-scale, 1) - 48px))' }}
+          className="absolute bottom-[calc(100%+8px)] left-0 z-50 overflow-hidden rounded-xl border border-ds-border bg-ds-elevated shadow-panel"
+        >
+          <div className="flex items-center gap-2 border-b border-ds-border-muted px-3.5 py-2.5">
             <Search className="h-4 w-4 shrink-0 text-ds-faint" strokeWidth={1.8} />
             <input
               ref={inputRef}
@@ -175,38 +178,38 @@ export function GitBranchPicker({ workspaceRoot, onRepositoryRootChange }: Props
                 }
               }}
               placeholder={t('gitSearchBranches')}
-              className="min-w-0 flex-1 bg-transparent text-[15px] text-ds-ink outline-none placeholder:text-ds-faint"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-ds-ink outline-none placeholder:text-ds-faint"
             />
           </div>
 
-          <div className="max-h-[320px] overflow-y-auto px-3 py-3">
+          <div className="max-h-[320px] overflow-y-auto px-2.5 py-2.5">
             {repositories.length > 1 ? (
-              <div className="mb-3 border-b border-ds-border-muted pb-3">
-                <div className="mb-2 px-1 text-[13px] font-medium text-ds-faint">
+              <div className="mb-2.5 border-b border-ds-border-muted pb-2.5">
+                <div className="mb-1.5 px-1.5 text-[12px] font-medium text-ds-faint">
                   {t('gitRepositories')}
                 </div>
                 {repositories.map((repository) => (
                   <button
                     key={repository.root}
                     type="button"
-                    className="flex w-full items-center gap-3 rounded-lg px-1 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover"
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover"
                     onClick={() => void load(repository.root)}
                     disabled={loading || actingBranch != null}
                   >
                     <span className="min-w-0 flex-1 truncate">{repository.relativePath}</span>
                     {repository.root === repositoryRoot ? (
-                      <Check className="h-4 w-4 shrink-0 text-ds-muted" strokeWidth={2} />
+                      <Check className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
                     ) : null}
                   </button>
                 ))}
               </div>
             ) : null}
-            <div className="mb-2 px-1 text-[13px] font-medium text-ds-faint">
+            <div className="mb-1.5 px-1.5 text-[12px] font-medium text-ds-faint">
               {t('gitBranches')}
             </div>
 
             {loading && !result ? (
-              <div className="flex items-center gap-2 px-1 py-3 text-[13px] text-ds-muted">
+              <div className="flex items-center gap-2 px-1.5 py-2.5 text-[13px] text-ds-muted">
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
                 {t('gitBranchLoading')}
               </div>
@@ -223,37 +226,37 @@ export function GitBranchPicker({ workspaceRoot, onRepositoryRootChange }: Props
               <button
                 key={branch.name}
                 type="button"
-                className="flex w-full items-start gap-3 rounded-lg px-1 py-2.5 text-left text-ds-ink transition hover:bg-ds-hover"
+                className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left text-ds-ink transition hover:bg-ds-hover"
                 onClick={() => void switchBranch(branch.name)}
                 disabled={actingBranch != null}
               >
                 <GitBranch className="mt-0.5 h-4 w-4 shrink-0 text-ds-faint" strokeWidth={1.8} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-medium">{branch.name}</span>
+                  <span className="block truncate text-[13px] font-medium">{branch.name}</span>
                   {branch.current && result?.ok && result.dirtyCount > 0 ? (
-                    <span className="mt-0.5 block text-[12px] text-ds-faint">
+                    <span className="mt-0.5 block text-[11.5px] text-ds-faint">
                       {t('gitDirtyFiles', { count: result.dirtyCount })}
                     </span>
                   ) : null}
                 </span>
                 {actingBranch === branch.name ? (
-                  <Loader2 className="mt-1 h-4 w-4 shrink-0 animate-spin text-ds-muted" strokeWidth={2} />
+                  <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-ds-muted" strokeWidth={2} />
                 ) : branch.current ? (
-                  <Check className="mt-0.5 h-5 w-5 shrink-0 text-ds-muted" strokeWidth={2} />
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
                 ) : null}
               </button>
             ))}
 
             {!loading && result?.ok && filteredBranches.length === 0 ? (
-              <div className="px-1 py-3 text-[13px] text-ds-faint">{t('gitNoBranches')}</div>
+              <div className="px-1.5 py-2.5 text-[13px] text-ds-faint">{t('gitNoBranches')}</div>
             ) : null}
           </div>
 
-          <div className="border-t border-ds-border-muted px-3 py-3">
+          <div className="border-t border-ds-border-muted px-2.5 py-2">
             <button
               type="button"
               disabled={!canCreate || actingBranch != null}
-              className="flex w-full items-center gap-3 rounded-lg px-1 py-2 text-left text-[14px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
               onClick={() => void createBranch()}
             >
               {actingBranch === query.trim() ? (

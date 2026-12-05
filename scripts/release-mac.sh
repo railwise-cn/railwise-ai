@@ -83,6 +83,7 @@ build_mac_arch() {
   mkdir -p "${output_dir}" "$(dirname "${log_file}")"
   cyan "  ${arch}: building dmg + zip -> ${output_dir}"
   WORKWISE_DIST_DIR="${output_dir}" \
+    WORKWISE_SIDECAR_ARCH="${arch}" \
     npx --yes electron-builder@26.8.1 --config electron-builder.cjs --publish never --mac dmg "--${arch}" \
     >"${log_file}" 2>&1
   WORKWISE_DIST_DIR="${output_dir}" \
@@ -157,12 +158,16 @@ build_macos() {
   if $SIGNING && [[ "${MAC_RELEASE_PARALLEL}" != "force" ]]; then
     cyan "Building macOS serially because Developer ID signing is enabled."
     npm run dist:mac || die "macOS build failed"
+    node "${ROOT}/scripts/generate-mac-latest.cjs" "${ROOT}/dist" \
+      || die "Failed to generate merged latest-mac.yml"
     return
   fi
 
   if [[ "${MAC_RELEASE_PARALLEL}" == "0" ]]; then
     cyan "Building macOS serially (MAC_RELEASE_PARALLEL=0)..."
     npm run dist:mac || die "macOS build failed"
+    node "${ROOT}/scripts/generate-mac-latest.cjs" "${ROOT}/dist" \
+      || die "Failed to generate merged latest-mac.yml"
     return
   fi
 
@@ -256,6 +261,8 @@ collect "macOS arm64 dmg" "dist/RailWise-AI-*-mac-arm64.dmg"
 collect "macOS x64 dmg" "dist/RailWise-AI-*-mac-x64.dmg"
 collect "macOS arm64 zip" "dist/RailWise-AI-*-mac-arm64.zip"
 collect "macOS x64 zip" "dist/RailWise-AI-*-mac-x64.zip"
+collect_optional "macOS latest manifest" "dist/latest-mac.yml"
+collect_optional "macOS sha256 sums" "dist/SHA256SUMS-mac.txt"
 collect_optional "macOS blockmap" "dist/RailWise-AI-*-mac-*.zip.blockmap"
 
 upload_github_assets() {

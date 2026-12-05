@@ -65,6 +65,23 @@ export async function decideApproval(input: {
     status: expired ? 'expired' : response.status,
     summary: approval.summary
   })
-  if (accepted) await continueDetached()
+  if (accepted) {
+    const autoResolved = input.gate.takeAutoResolvedApprovals?.(input.approvalId) ?? []
+    for (const sibling of autoResolved) {
+      if (sibling.id === input.approvalId) continue
+      await input.events.record({
+        kind: 'approval_resolved' as const,
+        threadId: sibling.threadId,
+        turnId: sibling.turnId,
+        itemId: undefined,
+        approvalId: sibling.id,
+        requestHash: sibling.requestHash,
+        toolName: sibling.toolName,
+        status: 'allowed',
+        summary: sibling.summary
+      })
+    }
+    await continueDetached()
+  }
   return expired ? ERRORS.conflict('本次授权已失效，请在原对话重新检查后继续。') : jsonResponse(response)
 }

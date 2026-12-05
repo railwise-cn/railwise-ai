@@ -42,6 +42,7 @@ export type LiveProjectViewState = {
   activeStep?: 1 | 2 | 3 | 4 | 5
   activeStepLabel?: string
   activeDomain: 'plane' | 'height' | 'monitoring'
+  activeDatasetId?: string | null
   activePreviewFilePath?: string | null
   includePreviewFileInContext?: boolean
   summaryBadge?: string

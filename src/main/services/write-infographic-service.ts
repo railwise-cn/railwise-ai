@@ -73,7 +73,7 @@ export async function requestWriteInfographic(
   // accepts fixed sizes (e.g. gpt-image's 1024x1536). Otherwise use a
   // portrait size that suits infographics.
   const size = imageGeneration.defaultSize.trim() ||
-    mapImageSize(INFOGRAPHIC_ASPECT_RATIO, INFOGRAPHIC_SIZE_TIER, undefined)
+    mapImageSize(INFOGRAPHIC_ASPECT_RATIO, INFOGRAPHIC_SIZE_TIER, undefined, imageGeneration.model.trim())
 
   let image: { data: Buffer; mimeType: string }
   try {

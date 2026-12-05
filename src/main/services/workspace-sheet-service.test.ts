@@ -144,4 +144,56 @@ describe('built-in spreadsheets', () => {
     expect(savedCsv.ok).toBe(true)
     expect(await readFile(join(root, csvTarget.path), 'utf8')).toBe('名称,数值\n"B,2",99\n')
   })
+
+  it('preserves styles, merged cells, hidden sheets, and untouched formulas when patching an existing .xlsx', async () => {
+    const zip = new JSZip()
+    zip.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>')
+    zip.file('xl/workbook.xml', '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="监测点" sheetId="1" r:id="s1"/><sheet name="参数隐藏表" sheetId="2" state="hidden" r:id="s2"/></sheets></workbook>')
+    zip.file('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="s2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="s3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+    zip.file('xl/styles.xml', '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><b/><name val="SimSun"/></font></fonts></styleSheet>')
+    zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="4" ht="24" customHeight="1"><c r="B4" s="7" t="s"><v>0</v></c><c r="D4" s="9"><f>3*4</f><v>12</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells></worksheet>')
+    zip.file('xl/worksheets/sheet2.xml', '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>内部系数</t></is></c></row></sheetData></worksheet>')
+    zip.file('xl/sharedStrings.xml', '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>点位001</t></si></sst>')
+
+    const xlsxPath = join(root, '原表保留.xlsx')
+    await writeFile(xlsxPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+    const opened = await openSpreadsheet({ workspaceRoot: root, path: '原表保留.xlsx' }, vi.fn())
+    expect(opened.kind).toBe('xlsx')
+    if (opened.kind !== 'xlsx' || !opened.sha256) throw new Error('Expected xlsx')
+
+    // Edit B4 while leaving D4 (formula 3*4 -> 12) untouched, and add E4 with a new formula.
+    const saved = await saveSpreadsheetFile({
+      workspaceRoot: root,
+      path: '原表保留.xlsx',
+      expectedSha256: opened.sha256,
+      sheets: [{
+        name: '监测点',
+        cells: [
+          { row: 3, column: 1, value: '点位002' },
+          { row: 3, column: 3, value: 12 },
+          { row: 3, column: 4, value: '=D4*2' }
+        ]
+      }]
+    })
+    expect(saved.ok).toBe(true)
+
+    const patchedZip = await JSZip.loadAsync(await readFile(xlsxPath))
+    const stylesXml = await patchedZip.file('xl/styles.xml')?.async('text')
+    const workbookXml = await patchedZip.file('xl/workbook.xml')?.async('text')
+    const sheet1Xml = await patchedZip.file('xl/worksheets/sheet1.xml')?.async('text')
+    const hiddenSheetXml = await patchedZip.file('xl/worksheets/sheet2.xml')?.async('text')
+
+    expect(stylesXml).toContain('SimSun')
+    expect(workbookXml).toContain('参数隐藏表')
+    expect(hiddenSheetXml).toContain('内部系数')
+    expect(sheet1Xml).toContain('mergeCell ref="A1:C1"')
+    expect(sheet1Xml).toContain('ht="24"')
+    // Edited cell B4 keeps style s="7" and gets new value
+    expect(sheet1Xml).toMatch(/<c r="B4" s="7" t="inlineStr"><is><t[^>]*>点位002<\/t><\/is><\/c>/)
+    // Untouched formula cell D4 keeps both s="9" and <f>3*4</f> verbatim!
+    expect(sheet1Xml).toContain('<c r="D4" s="9"><f>3*4</f><v>12</v></c>')
+    // Newly written formula E4 is stored as <f>D4*2</f>
+    expect(sheet1Xml).toContain('<c r="E4"><f>D4*2</f></c>')
+  })
 })

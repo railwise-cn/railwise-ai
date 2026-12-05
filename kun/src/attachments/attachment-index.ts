@@ -11,7 +11,10 @@ export class AttachmentIndex {
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
     this.db.pragma('journal_mode = WAL')
+    this.db.pragma('busy_timeout = 5000')
     this.db.pragma('foreign_keys = ON')
+    const currentVersion = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    if (currentVersion < 1) this.db.pragma('user_version = 1')
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS attachment_sections (
         id TEXT PRIMARY KEY,

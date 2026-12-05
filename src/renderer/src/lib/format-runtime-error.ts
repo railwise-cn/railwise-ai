@@ -9,11 +9,13 @@ type RuntimeErrorPayload = {
   severity?: 'info' | 'warning' | 'error'
 }
 
+export type RuntimeErrorSettingsAction = 'agents' | 'providers'
+
 export type RuntimeErrorView = {
   summary: string
   detail?: string
   code?: string
-  settingsAction?: 'agents'
+  settingsAction?: RuntimeErrorSettingsAction
 }
 
 function readJsonPayload(raw: string): RuntimeErrorPayload | null {
@@ -44,7 +46,19 @@ function runtimeErrorCode(payload: RuntimeErrorPayload | null, raw: string): str
   if ((!fromCode || fromCode === 'conflict') && message === 'engineering context changed after approval; refresh context and replan') return 'engineering_plan_stale'
   if ((!fromCode || fromCode === 'conflict') && /^engineering_plan_typed_resume_required(?::|$)/.test(message)) return 'engineering_plan_typed_resume_required'
   if (fromCode) return fromCode.toLowerCase()
-  if (payload?.error && typeof payload.error === 'object' && typeof payload.error.code === 'string') return payload.error.code.trim().toLowerCase()
+  if (payload?.error && typeof payload.error === 'object') {
+    if (typeof payload.error.code === 'string' && payload.error.code.trim()) {
+      return payload.error.code.trim().toLowerCase()
+    }
+    if (typeof payload.error.status === 'number') {
+      if (payload.error.status === 401) return 'http_401'
+      if (payload.error.status === 402) return 'http_402'
+      if (payload.error.status === 403) return 'http_403'
+      if (payload.error.status === 404) return 'http_404'
+      if (payload.error.status === 429) return 'http_429'
+      if (payload.error.status >= 500 && payload.error.status < 600) return 'deepseek_http_5xx'
+    }
+  }
   const fromError = typeof payload?.error === 'string' ? payload.error.trim() : ''
   if (fromError) return fromError.toLowerCase()
   const lowered = stripIpcPrefix(payloadMessage(payload) || raw).toLowerCase()
@@ -57,6 +71,29 @@ function runtimeErrorCode(payload: RuntimeErrorPayload | null, raw: string): str
   if (lowered.startsWith('[skill_unavailable]')) return 'skill_unavailable'
   if (/\bspawn\s+(?:einval|enoent|eacces)\b/i.test(message)) return 'local_tool_start_failed'
   if (lowered.includes('model_provider_unavailable')) return 'model_provider_unavailable'
+  if (lowered.includes('model_modality_unsupported')) return 'model_modality_unsupported'
+  if (lowered.includes('stream_idle_timeout')) return 'stream_idle_timeout'
+  if (lowered.includes('deepseek_unreachable')) return 'deepseek_unreachable'
+  if (lowered.includes('deepseek_http_5xx')) return 'deepseek_http_5xx'
+  if (
+    lowered.includes('context_length_exceeded') ||
+    lowered.includes('maximum context length') ||
+    lowered.includes('context window exceeded')
+  ) {
+    return 'context_length_exceeded'
+  }
+  if (
+    lowered.includes('rate_limited') ||
+    lowered.includes('rate limit exceeded') ||
+    lowered.includes('too many requests') ||
+    /\bhttp[_\s-]?429\b/.test(lowered)
+  ) {
+    return 'rate_limited'
+  }
+  if (/\bhttp[_\s-]?401\b/.test(lowered)) return 'http_401'
+  if (/\bhttp[_\s-]?402\b/.test(lowered)) return 'http_402'
+  if (/\bhttp[_\s-]?403\b/.test(lowered)) return 'http_403'
+  if (/\bhttp[_\s-]?404\b/.test(lowered)) return 'http_404'
   if (lowered.includes('fetch failed')) return 'fetch_failed'
   if (lowered.includes('runtime unhealthy')) return 'runtime_unhealthy'
   if (lowered.includes('active turn')) return 'turn_in_progress'
@@ -159,6 +196,53 @@ function localizedRuntimeSummary(code: string | null, text: string): string | nu
     return i18n.t('common:runtimeModelProviderUnavailable')
   }
 
+  if (code === 'http_401' || code === 'unauthorized' || code === 'invalid_api_key') {
+    return i18n.t('common:runtimeHttp401')
+  }
+
+  if (code === 'http_402' || code === 'insufficient_balance' || code === 'payment_required') {
+    return i18n.t('common:runtimeHttp402')
+  }
+
+  if (code === 'http_403' || code === 'forbidden') {
+    return i18n.t('common:runtimeHttp403')
+  }
+
+  if (code === 'http_404') {
+    return i18n.t('common:runtimeHttp404')
+  }
+
+  if (code === 'rate_limited' || code === 'http_429') {
+    return i18n.t('common:runtimeRateLimited')
+  }
+
+  if (code === 'context_length_exceeded') {
+    return i18n.t('common:runtimeContextLengthExceeded')
+  }
+
+  if (
+    code === 'deepseek_http_5xx' ||
+    code === 'upstream_http_5xx' ||
+    code === 'http_500' ||
+    code === 'http_502' ||
+    code === 'http_503' ||
+    code === 'http_504'
+  ) {
+    return i18n.t('common:runtimeUpstream5xx')
+  }
+
+  if (code === 'deepseek_unreachable' || code === 'provider_unreachable') {
+    return i18n.t('common:runtimeProviderUnreachable')
+  }
+
+  if (code === 'stream_idle_timeout') {
+    return i18n.t('common:runtimeStreamIdleTimeout')
+  }
+
+  if (code === 'model_modality_unsupported') {
+    return i18n.t('common:runtimeModelModalityUnsupported')
+  }
+
   if (code === 'fetch_failed' || lowered.includes('fetch failed')) {
     return i18n.t('common:runtimeFetchFailed')
   }
@@ -206,11 +290,60 @@ function localizedRuntimeSummary(code: string | null, text: string): string | nu
   return null
 }
 
-function shouldOpenAgentsSettings(code: string | null): boolean {
-  return code === 'model_provider_unavailable' || code === 'missing_api_key' ||
-    code === 'runtime_offline' ||
-    code === 'runtime_auth_required' ||
-    code === 'runtime_port_conflict'
+export function settingsSectionForRuntimeErrorCode(
+  code: string | null | undefined
+): RuntimeErrorSettingsAction | undefined {
+  const normalized = code?.trim().toLowerCase() ?? ''
+  if (!normalized) return undefined
+  if (
+    normalized === 'missing_api_key' ||
+    normalized === 'http_401' ||
+    normalized === 'unauthorized' ||
+    normalized === 'invalid_api_key' ||
+    normalized === 'http_402' ||
+    normalized === 'insufficient_balance' ||
+    normalized === 'payment_required' ||
+    normalized === 'http_403' ||
+    normalized === 'forbidden' ||
+    normalized === 'http_404' ||
+    normalized === 'model_provider_unavailable' ||
+    normalized === 'provider_unavailable'
+  ) {
+    return 'providers'
+  }
+  if (
+    normalized === 'runtime_offline' ||
+    normalized === 'runtime_auth_required' ||
+    normalized === 'runtime_port_conflict'
+  ) {
+    return 'agents'
+  }
+  return undefined
+}
+
+export function resolveRuntimeBannerSettingsSection(
+  message: string | null | undefined,
+  detail?: string | null
+): RuntimeErrorSettingsAction {
+  const codeMatch = detail?.match(/^\s*Code:\s*([a-z0-9_-]+)/im)
+  const fromDetailCode = settingsSectionForRuntimeErrorCode(codeMatch?.[1])
+  if (fromDetailCode) return fromDetailCode
+  const combined = `${message ?? ''}\n${detail ?? ''}`.toLowerCase()
+  if (
+    combined.includes('api key') ||
+    combined.includes('密钥') ||
+    combined.includes('供应商') ||
+    combined.includes('provider') ||
+    combined.includes('余额不足') ||
+    combined.includes('insufficient balance') ||
+    combined.includes('missing_api_key') ||
+    combined.includes('http_401') ||
+    combined.includes('http_402') ||
+    combined.includes('http_404')
+  ) {
+    return 'providers'
+  }
+  return 'agents'
 }
 
 export function describeRuntimeError(error: unknown, fallback?: string): RuntimeErrorView {
@@ -234,11 +367,12 @@ export function describeRuntimeError(error: unknown, fallback?: string): Runtime
   if (!payload && raw && raw !== redactedText) {
     details.push(`Raw:\n${redactHomePaths(redactSecretText(raw))}`)
   }
+  const settingsAction = settingsSectionForRuntimeErrorCode(errorCode)
   return {
     summary,
     ...(details.length > 0 ? { detail: details.join('\n\n') } : {}),
     ...(errorCode ? { code: errorCode } : {}),
-    ...(shouldOpenAgentsSettings(errorCode) ? { settingsAction: 'agents' as const } : {})
+    ...(settingsAction ? { settingsAction } : {})
   }
 }
 

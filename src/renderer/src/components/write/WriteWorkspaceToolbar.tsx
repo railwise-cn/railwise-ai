@@ -1,4 +1,4 @@
-import type { ReactElement, RefObject } from 'react'
+import type { ReactElement, ReactNode, RefObject } from 'react'
 import { BookOpenCheck, ChevronDown, Copy, Download, FileCode2, FilePenLine, FolderOpen, ImagePlus, Loader2, MoreHorizontal, Presentation, Save, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WriteExportFormat } from '@shared/write-export'
@@ -47,6 +47,7 @@ type Props = {
   setMoreMenuOpen: (open: boolean | ((open: boolean) => boolean)) => void
   setModeMenuOpen: (open: boolean | ((open: boolean) => boolean)) => void
   setPreviewMode: (mode: WritePreviewMode) => void
+  searchSlot?: ReactNode
 }
 
 export function WriteWorkspaceToolbar({
@@ -82,223 +83,188 @@ export function WriteWorkspaceToolbar({
   setExportMenuOpen,
   setMoreMenuOpen,
   setModeMenuOpen,
-  setPreviewMode
+  setPreviewMode,
+  searchSlot
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
+  const zh = i18n.language.startsWith('zh')
   const generatePptLabel = t('writeGeneratePpt', {
-    defaultValue: i18n.language.startsWith('zh') ? '生成 PPT' : 'Generate PPT'
+    defaultValue: zh ? '生成 PPT' : 'Generate PPT'
   })
+  const showParentSublabel = Boolean(activeFileLabel && activeFileLabel !== activeFileName && activeFileLabel.includes('/'))
+  const saveDotClass = readOnly
+    ? 'bg-slate-400'
+    : saveStatus === 'error'
+      ? 'bg-red-500'
+      : saveStatus === 'dirty'
+        ? 'bg-amber-500'
+        : saveStatus === 'saving'
+          ? 'bg-sky-500 animate-pulse'
+          : 'bg-emerald-500'
   return (
-    <div className="ds-stage-inset -mx-3 shrink-0 sm:-mx-4 md:-mx-6 lg:-mx-8">
-      <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[56px] w-full items-stretch overflow-visible rounded-[18px]">
-        <div className="write-workspace-toolbar-grid grid w-full min-w-0 items-center gap-2 px-3 py-2 sm:px-4 md:pl-5 md:pr-2 lg:gap-4">
-          <div
-            className={`flex min-w-0 items-center gap-2.5 ${
-              leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
-            }`}
-          >
-            {leftSidebarCollapsed ? (
-              <SidebarTitlebarToggleButton
-                onClick={onToggleLeftSidebar}
-                title={t('sidebarExpand')}
-                ariaLabel={t('sidebarExpand')}
-              />
-            ) : null}
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-              <FilePenLine className="h-4 w-4" strokeWidth={1.9} />
-            </span>
-            <div className="min-w-0 flex-1 leading-none">
-              <div className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ds-ink">
+    <header className="relative z-10 flex h-12 shrink-0 items-center border-b border-ds-border-muted bg-ds-card px-3.5">
+      <div className="write-workspace-toolbar-grid grid w-full min-w-0 items-center gap-2">
+        <div
+          className={`write-workspace-toolbar-title flex min-w-0 items-center gap-2 ${
+            leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
+          }`}
+        >
+          {leftSidebarCollapsed ? (
+            <SidebarTitlebarToggleButton
+              onClick={onToggleLeftSidebar}
+              title={t('sidebarExpand')}
+              ariaLabel={t('sidebarExpand')}
+            />
+          ) : null}
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+            <FilePenLine className="h-3.5 w-3.5" strokeWidth={1.9} />
+          </span>
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate text-[13.5px] font-semibold tracking-[-0.01em] text-ds-ink" title={activeFileLabel || activeFileName}>
                 {activeFileName}
-              </div>
-              <div className="mt-1.5 truncate text-[12px] text-ds-faint">
+              </span>
+              {activeFilePath ? (
+                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11.5px] font-medium text-ds-faint" title={saveLabel}>
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${saveDotClass}`} aria-hidden="true" />
+                  <span className="write-toolbar-save-label">{saveLabel}</span>
+                </span>
+              ) : null}
+            </div>
+            {showParentSublabel ? (
+              <div className="write-toolbar-sublabel truncate text-[11px] leading-tight text-ds-faint">
                 {activeFileLabel}
               </div>
-            </div>
+            ) : null}
           </div>
+        </div>
 
-          <div
-            ref={modeMenuRef}
-            className="write-workspace-toolbar-modes relative flex min-w-0 items-center justify-start gap-1 rounded-xl border border-ds-border-muted bg-white/68 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)] dark:bg-white/[0.06] dark:shadow-none"
-          >
+        <div
+          ref={modeMenuRef}
+          className="write-workspace-toolbar-modes relative flex h-8 min-w-0 items-center justify-start gap-0.5 rounded-lg border border-ds-border-muted/80 bg-ds-hover/65 p-0.5 dark:bg-white/[0.06]"
+        >
+          {modeMenuItems.map((item) => (
             <button
+              key={item.mode}
               type="button"
-              onClick={() => setPreviewMode('live')}
+              onClick={() => {
+                setPreviewMode(item.mode)
+                setModeMenuOpen(false)
+              }}
               disabled={!activeFileIsText}
-              className={`${modeButtonClass(liveModeActive)} gap-1.5 ${!activeFileIsText ? 'cursor-not-allowed opacity-45' : ''}`}
-              title={t('writeModeLive')}
-              aria-label={t('writeModeLive')}
+              aria-pressed={item.active}
+              className={`${modeButtonClass(item.active)} gap-1.5 ${!activeFileIsText ? 'cursor-not-allowed opacity-45' : ''}`}
+              title={item.label}
+              aria-label={item.label}
             >
-              <FileCode2 className="h-4 w-4" strokeWidth={1.85} />
-              <span className="hidden text-[12.5px] font-semibold sm:inline">{t('writeModeLiveShort')}</span>
+              {item.icon}
+              <span className="write-toolbar-mode-label text-[12px] font-medium">{item.shortLabel}</span>
             </button>
+          ))}
+        </div>
+
+        <div className="write-workspace-toolbar-actions flex min-w-0 items-center justify-end gap-1">
+          {searchSlot ? <div className="flex items-center">{searchSlot}</div> : null}
+          <div ref={exportMenuRef} className="relative">
             <button
               type="button"
-              onClick={() => setModeMenuOpen((open) => !open)}
-              disabled={!activeFileIsText}
-              className={`${modeButtonClass(modeMenuOpen || !liveModeActive)} px-2 ${!activeFileIsText ? 'cursor-not-allowed opacity-45' : ''}`}
-              title={t('writeModePreview')}
-              aria-label={t('writeModePreview')}
+              onClick={() => setExportMenuOpen((open) => !open)}
+              disabled={!activeFilePath || !activeFileIsText || exportInFlight}
+              className={`${toolbarMenuButtonClass(exportMenuOpen)} disabled:cursor-not-allowed disabled:opacity-40`}
+              title={exportInFlight ? t('writeExporting') : t('writeExport')}
+              aria-label={exportInFlight ? t('writeExporting') : t('writeExport')}
               aria-haspopup="menu"
-              aria-expanded={modeMenuOpen}
+              aria-expanded={exportMenuOpen}
             >
-              <ChevronDown
-                className={`h-4 w-4 transition ${modeMenuOpen ? 'rotate-180' : ''}`}
-                strokeWidth={1.9}
-              />
+              {exportInFlight ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.85} />
+              ) : (
+                <Download className="h-3.5 w-3.5" strokeWidth={1.85} />
+              )}
+              <span className="write-toolbar-label-med">{t('writeExport')}</span>
+              <ChevronDown className="h-3 w-3 opacity-65" strokeWidth={1.9} />
             </button>
-            {modeMenuOpen ? (
+            {exportMenuOpen ? (
               <div
                 role="menu"
-                className="absolute left-0 top-full z-30 mt-2 min-w-[188px] overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.12)] dark:border-white/10 dark:bg-[#131722]"
+                className="absolute right-0 top-full z-30 mt-1.5 w-52 overflow-hidden rounded-xl border border-ds-border bg-ds-card/98 p-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.14)] backdrop-blur-xl"
               >
-                {modeMenuItems.map((item) => (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={onCopyRichText}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"
+                >
+                  <span>{t('writeCopyRichText')}</span>
+                  <Copy className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.9} />
+                </button>
+                <div className="my-1 h-px bg-ds-border-muted" />
+                {WRITE_EXPORT_FORMATS.map((format) => (
                   <button
-                    key={item.mode}
+                    key={format}
                     type="button"
                     role="menuitem"
-                    disabled={!activeFileIsText}
-                    onClick={() => {
-                      setPreviewMode(item.mode)
-                      setModeMenuOpen(false)
-                    }}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[13px] transition ${
-                      item.active
-                        ? 'bg-accent/12 text-accent'
-                        : 'text-ds-ink hover:bg-slate-100'
-                    } ${!activeFileIsText ? 'cursor-not-allowed opacity-40' : ''}`}
+                    onClick={() => onExportFile(format)}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"
                   >
-                    <span className="flex items-center gap-2">
-                      {item.icon}
-                      <span>{item.shortLabel}</span>
+                    <span>{exportFormatLabel(format, t)}</span>
+                    <span className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-ds-faint">
+                      {format}
                     </span>
-                    {item.active ? (
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.08em]">
-                        ON
-                      </span>
-                    ) : null}
                   </button>
                 ))}
               </div>
             ) : null}
           </div>
-
-          <div className="write-workspace-toolbar-actions flex min-w-0 items-center justify-start gap-1.5">
+          <button
+            type="button"
+            onClick={onSave}
+            disabled={!activeFilePath || !activeFileIsText || readOnly}
+            className={`${toolbarIconButtonClass()} disabled:cursor-not-allowed disabled:opacity-40`}
+            title={activeFileIsImage ? t('writeImageSaveDisabled') : readOnly ? t('writeReadOnlySaveDisabled') : t('writeSaveFile')}
+            aria-label={activeFileIsImage ? t('writeImageSaveDisabled') : readOnly ? t('writeReadOnlySaveDisabled') : t('writeSaveFile')}
+          >
+            <Save className="h-3.5 w-3.5" strokeWidth={1.85} />
+          </button>
+          <div ref={moreMenuRef} className="relative">
             <button
               type="button"
-              onClick={() => setAssistantOpen(!assistantOpen)}
-              className={toolbarIconButtonClass(assistantOpen)}
-              title={t('writeToggleAssistant')}
-              aria-label={t('writeToggleAssistant')}
+              onClick={() => setMoreMenuOpen((open) => !open)}
+              className={toolbarIconButtonClass(moreMenuOpen)}
+              title={t('writeMoreActions')}
+              aria-label={t('writeMoreActions')}
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
             >
-              <Sparkles className="h-4 w-4" strokeWidth={1.85} />
+              <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
             </button>
-            <button
-              type="button"
-              onClick={onGeneratePresentation}
-              className={toolbarIconButtonClass()}
-              title={generatePptLabel}
-              aria-label={generatePptLabel}
-            >
-              <Presentation className="h-4 w-4" strokeWidth={1.85} />
-            </button>
-            <div ref={moreMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setMoreMenuOpen((open) => !open)}
-                className={toolbarIconButtonClass(moreMenuOpen)}
-                title={t('writeMoreActions')}
-                aria-label={t('writeMoreActions')}
-                aria-haspopup="menu"
-                aria-expanded={moreMenuOpen}
-              >
-                <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
-              </button>
-              {moreMenuOpen ? (
-                <div role="menu" className="absolute right-0 top-full z-30 mt-2 w-56 overflow-hidden rounded-2xl border border-ds-border bg-ds-card/95 p-1.5 shadow-[0_22px_48px_rgba(15,23,42,0.16)] backdrop-blur-xl">
-                  <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onPickWorkspace() }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"><FolderOpen className="h-3.5 w-3.5 text-ds-faint" />{t('changeWorkspace')}</button>
-                  <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onGenerateImage() }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"><ImagePlus className="h-3.5 w-3.5 text-ds-faint" />{t('writeAgnesImageGenerate')}</button>
-                  <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onAskKnowledgeBase() }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"><BookOpenCheck className="h-3.5 w-3.5 text-emerald-600" />{t('writeKnowledgeBaseAskPrompt')}</button>
-                </div>
-              ) : null}
-            </div>
-            <div ref={exportMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setExportMenuOpen((open) => !open)}
-                disabled={!activeFilePath || !activeFileIsText || exportInFlight}
-                className={`${toolbarMenuButtonClass(exportMenuOpen)} disabled:cursor-not-allowed disabled:opacity-40`}
-                title={exportInFlight ? t('writeExporting') : t('writeExport')}
-                aria-label={exportInFlight ? t('writeExporting') : t('writeExport')}
-                aria-haspopup="menu"
-                aria-expanded={exportMenuOpen}
-              >
-                {exportInFlight ? (
-                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.85} />
-                ) : (
-                  <Download className="h-4 w-4" strokeWidth={1.85} />
-                )}
-                <span className="hidden lg:inline">{t('writeExport')}</span>
-                <ChevronDown className="h-3.5 w-3.5 opacity-70" strokeWidth={1.9} />
-              </button>
-              {exportMenuOpen ? (
-                <div
-                  role="menu"
-                  className="absolute right-0 top-full z-30 mt-2 w-52 overflow-hidden rounded-2xl border border-ds-border bg-ds-card/95 p-1.5 shadow-[0_22px_48px_rgba(15,23,42,0.16)] backdrop-blur-xl"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={onCopyRichText}
-                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"
-                  >
-                    <span>{t('writeCopyRichText')}</span>
-                    <Copy className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.9} />
-                  </button>
-                  <div className="my-1 h-px bg-ds-border-muted" />
-                  {WRITE_EXPORT_FORMATS.map((format) => (
-                    <button
-                      key={format}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => onExportFile(format)}
-                      className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[13px] text-ds-ink transition hover:bg-ds-hover/80"
-                    >
-                      <span>{exportFormatLabel(format, t)}</span>
-                      <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-ds-faint">
-                        {format}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              onClick={onSave}
-              disabled={!activeFilePath || !activeFileIsText || readOnly}
-              className={`${toolbarIconButtonClass()} disabled:cursor-not-allowed disabled:opacity-40`}
-              title={activeFileIsImage ? t('writeImageSaveDisabled') : readOnly ? t('writeReadOnlySaveDisabled') : t('writeSaveFile')}
-              aria-label={activeFileIsImage ? t('writeImageSaveDisabled') : readOnly ? t('writeReadOnlySaveDisabled') : t('writeSaveFile')}
-            >
-              <Save className="h-4 w-4" strokeWidth={1.85} />
-            </button>
-            <span className={`ml-1 inline-flex min-w-[64px] justify-center rounded-lg px-2.5 py-1 text-[11.5px] font-semibold ${
-              readOnly
-                ? 'bg-slate-500/12 text-slate-700 dark:text-slate-300'
-                : saveStatus === 'error'
-                ? 'bg-red-500/12 text-red-600 dark:text-red-300'
-                : saveStatus === 'dirty'
-                  ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                  : saveStatus === 'saving'
-                    ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
-                    : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-            }`}>
-              {saveLabel}
-            </span>
+            {moreMenuOpen ? (
+              <div role="menu" className="absolute right-0 top-full z-30 mt-1.5 w-56 overflow-hidden rounded-xl border border-ds-border bg-ds-card/98 p-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.14)] backdrop-blur-xl">
+                <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onGeneratePresentation() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><Presentation className="h-3.5 w-3.5 text-ds-faint" />{generatePptLabel}</button>
+                <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onGenerateImage() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><ImagePlus className="h-3.5 w-3.5 text-ds-faint" />{t('writeAgnesImageGenerate')}</button>
+                <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onAskKnowledgeBase() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><BookOpenCheck className="h-3.5 w-3.5 text-emerald-600" />{t('writeKnowledgeBaseAskPrompt')}</button>
+                <div className="my-1 h-px bg-ds-border-muted" />
+                <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onPickWorkspace() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><FolderOpen className="h-3.5 w-3.5 text-ds-faint" />{t('changeWorkspace')}</button>
+              </div>
+            ) : null}
           </div>
+          <div className="mx-0.5 h-4 w-px bg-ds-border-muted/80" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setAssistantOpen(!assistantOpen)}
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[12px] font-medium transition ${
+              assistantOpen
+                ? 'bg-accent/12 text-accent'
+                : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+            }`}
+            title={t('writeToggleAssistant')}
+            aria-label={t('writeToggleAssistant')}
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+            <span className="write-toolbar-label-wide">{t('writeAssistant')}</span>
+          </button>
         </div>
-      </header>
-    </div>
+      </div>
+    </header>
   )
 }

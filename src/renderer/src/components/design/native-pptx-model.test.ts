@@ -31,7 +31,7 @@ describe('native PPTX AI boundary', () => {
     expect(state.slide.elements[0].children[1].text).toBe('b')
   })
   it('rejects out of scope, protected, locked and unsafe identity changes', () => {
-    const state = snapshot([text('a'), { ...text('b'), locks: { noTextEdit: true } }, { ...text('c'), type: 'smartArt' }])
+    const state = snapshot([text('a'), { ...text('b'), locks: { noTextEdit: true } }, { ...text('c'), type: 'ole' }])
     state.selectedIds = ['a']
     expect(() => parseNativePptxProposal(proposal('b', { text: 'wrong scope' }), state)).toThrow(/scope/)
     state.selectedIds = []
@@ -40,6 +40,34 @@ describe('native PPTX AI boundary', () => {
     expect(() => parseNativePptxProposal(proposal('a', { id: 'new' }), state)).toThrow(/unsupported/)
     expect(() => parseNativePptxProposal(proposal('a', { x: '100' }), state)).toThrow(/Invalid x/)
     expect(() => parseNativePptxProposal(proposal('a', { shapeStyle: { fill: 'url(https://evil.test/x)' } }), state)).toThrow(/unsafe/)
+  })
+  it('permits smartArt, field text runs, and safe base64 image additions', () => {
+    const state = snapshot([
+      { ...text('s1', 'Node A'), type: 'smartArt' },
+      { ...text('f1', 'Slide 1'), textSegments: [{ text: 'Slide 1', fieldType: 'slidenum', style: {} }] }
+    ])
+    const smartRes = parseNativePptxProposal(proposal('s1', { x: 25 }), state)
+    expect(smartRes.updates).toHaveLength(1)
+    const fieldRes = parseNativePptxProposal(proposal('f1', { text: 'Slide 2' }), state)
+    expect(fieldRes.updates).toHaveLength(1)
+    const imageJson = JSON.stringify({
+      summary: 'add image',
+      updates: [],
+      additions: [
+        {
+          type: 'image',
+          x: 20,
+          y: 20,
+          width: 200,
+          height: 120,
+          imageSrc: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        }
+      ],
+      deletions: []
+    })
+    const imgRes = parseNativePptxProposal(imageJson, state)
+    expect(imgRes.additions).toHaveLength(1)
+    expect(imgRes.additions?.[0]?.type).toBe('image')
   })
   it('retains source-only table properties while applying a partial cell edit', () => {
     const state = snapshot([{ ...text('table'), type: 'table', tableData: { rows: [{ cells: [{ text: 'old', rawXml: { source: 'kept' } }] }], columnWidths: [1] } }])

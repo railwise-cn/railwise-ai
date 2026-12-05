@@ -19,6 +19,7 @@ import {
   FolderOpen,
   Import,
   KeyRound,
+  LayoutGrid,
   Loader2,
   Package as PackageIcon,
   Plus,
@@ -57,6 +58,7 @@ import { useChatStore } from '../store/chat-store'
 import { friendlyMarketplaceError, skillValidationWarning } from './plugin-marketplace-compat'
 import { marketplaceNeedsConfiguration, marketplacePackageDelivery, marketplacePackageStatus } from './plugin-marketplace-status'
 import { ConnectorCatalog } from './connectors/ConnectorCatalog'
+import { SidebarTitlebarToggleButton } from './sidebar/SidebarPrimitives'
 
 export * from './plugin-marketplace-compat'
 
@@ -417,7 +419,7 @@ function normalizedSkillRoot(skill: SkillListItem): string {
   return skill.root.replace(/\\/g, '/').toLowerCase()
 }
 
-function skillMatchesGroup(
+export function skillMatchesGroup(
   skill: SkillListItem,
   filter: Exclude<SkillBrowseFilter, 'overview'>,
   invalidRoots: Set<string>,
@@ -428,7 +430,10 @@ function skillMatchesGroup(
   const integration = root.includes('/.codex/plugins/cache/')
   const workwise = skill.source?.type === 'bundled' ||
     root.includes('/.workwise/') ||
-    root.includes('/contents/resources/app.asar')
+    root.includes('/contents/resources/app.asar') ||
+    root.includes('/resources/app.asar') ||
+    root.includes('/src/asset/skills/') ||
+    root.includes('/src/asset/agent-packs/')
 
   if (filter === 'workwise') return workwise
   if (filter === 'project') return skill.scope === 'project'
@@ -437,7 +442,15 @@ function skillMatchesGroup(
   return skill.scope === 'global' && !workwise && !integration
 }
 
-export function PluginMarketplaceView(): ReactElement {
+export type PluginMarketplaceViewProps = {
+  leftSidebarCollapsed?: boolean
+  onToggleLeftSidebar?: () => void
+}
+
+export function PluginMarketplaceView({
+  leftSidebarCollapsed = false,
+  onToggleLeftSidebar
+}: PluginMarketplaceViewProps = {}): ReactElement {
   const { t } = useTranslation('common')
   const text = useCallback<Text>((key, fallback, values) => {
     const translated = t(key, { defaultValue: fallback, ...values })
@@ -1082,16 +1095,54 @@ export function PluginMarketplaceView(): ReactElement {
   }
 
   return (
-    <div className="ds-no-drag ds-opaque-work-surface flex h-full min-h-0 flex-col bg-ds-page text-ds-ink">
-      <header className="shrink-0 border-b border-ds-border bg-ds-page px-5 py-4 md:px-7">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-[20px] font-semibold">{text('connectorHubHeading', 'Skills & connectors')}</h1>
-            <p className="mt-0.5 text-[12px] text-ds-muted">
-              {text('pluginUnifiedSummary', `Connect ${brand.platform} to the tools you use every day`, { productName: brand.platform })}
-            </p>
+    <div className="plugin-marketplace-shell ds-no-drag ds-opaque-work-surface flex h-full min-h-0 flex-col bg-ds-main text-ds-ink">
+      <header className="shrink-0 bg-ds-card">
+        <div className="ds-drag flex h-12 flex-nowrap items-center gap-3 border-b border-ds-border-muted px-3.5">
+          <div
+            className={`flex min-w-0 items-center gap-2 ${
+              leftSidebarCollapsed && onToggleLeftSidebar ? 'ds-window-controls-safe-inset' : ''
+            }`}
+          >
+            {leftSidebarCollapsed && onToggleLeftSidebar ? (
+              <SidebarTitlebarToggleButton
+                onClick={onToggleLeftSidebar}
+                title={t('sidebarExpand')}
+                ariaLabel={t('sidebarExpand')}
+              />
+            ) : null}
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </span>
+            <h1 className="plugin-hub-title-text truncate text-[13.5px] font-semibold tracking-[-0.01em] text-ds-ink">
+              {text('connectorHubHeading', 'Skills & connectors')}
+            </h1>
           </div>
-          <div className="flex items-center gap-2">
+
+          <div role="tablist" aria-label={text('connectorHubSections', 'Skills and connector sections')} className="ds-no-drag flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-ds-border-muted bg-ds-subtle/80 p-0.5">
+            {([
+              ['skills', text('pluginUnifiedSkillsTab', 'Skills')],
+              ['plugins', text('pluginUnifiedPluginsTab', 'Plugins')],
+              ['connectors', text('connectorHubTab', 'Connectors')]
+            ] as Array<[MarketplaceView, string]>).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={viewMode === value}
+                onClick={() => {
+                  setViewMode(value)
+                  setQuery('')
+                  setDetailsOpen(false)
+                  if (value === 'skills') setSkillFilter('overview')
+                }}
+                className={`h-7 shrink-0 whitespace-nowrap rounded-[6px] px-2.5 text-[12px] font-medium transition ${viewMode === value ? 'bg-ds-card text-ds-ink shadow-2xs ring-1 ring-ds-border-muted/80' : 'text-ds-muted hover:text-ds-ink'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="ds-no-drag ml-auto flex shrink-0 items-center gap-1.5">
             {viewMode === 'plugins' ? <IconButton
               label={text('pluginUnifiedFilters', 'Filters')}
               onClick={() => setFiltersOpen((value) => !value)}
@@ -1110,65 +1161,46 @@ export function PluginMarketplaceView(): ReactElement {
             <button
               type="button"
               onClick={() => viewMode === 'connectors' ? openSettings('mcp') : setImportOpen(true)}
-              className="inline-flex h-9 items-center gap-2 rounded-md bg-ds-userbubble px-3 text-[13px] font-semibold text-ds-userbubbleFg hover:opacity-90"
+              title={viewMode === 'connectors' ? text('connectorHubCustom', 'Custom connector') : text('pluginUnifiedAddPlugin', 'Add plugin')}
+              aria-label={viewMode === 'connectors' ? text('connectorHubCustom', 'Custom connector') : text('pluginUnifiedAddPlugin', 'Add plugin')}
+              className="plugin-hub-cta-btn inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105"
             >
-              {viewMode === 'connectors' ? <Plus className="h-4 w-4" /> : <Import className="h-4 w-4" />}
-              {viewMode === 'connectors' ? text('connectorHubCustom', 'Custom connector') : text('pluginUnifiedAddPlugin', 'Add plugin')}
-              {viewMode !== 'connectors' ? <ChevronDown className="h-3.5 w-3.5" /> : null}
+              {viewMode === 'connectors' ? <Plus className="h-3.5 w-3.5 shrink-0" /> : <Import className="h-3.5 w-3.5 shrink-0" />}
+              <span className="plugin-hub-cta-label">
+                {viewMode === 'connectors' ? text('connectorHubCustom', 'Custom connector') : text('pluginUnifiedAddPlugin', 'Add plugin')}
+              </span>
+              {viewMode !== 'connectors' ? <ChevronDown className="h-3 w-3 shrink-0 opacity-80" /> : null}
             </button>
           </div>
         </div>
 
-        <div role="tablist" aria-label={text('connectorHubSections', 'Skills and connector sections')} className="mt-3 flex w-fit items-center gap-1 rounded-md border border-ds-border bg-ds-subtle p-1">
-          {([
-            ['skills', text('pluginUnifiedSkillsTab', 'Skills')],
-            ['plugins', text('pluginUnifiedPluginsTab', 'Plugins')],
-            ['connectors', text('connectorHubTab', 'Connectors')]
-          ] as Array<[MarketplaceView, string]>).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={viewMode === value}
-              onClick={() => {
-                setViewMode(value)
-                setQuery('')
-                setDetailsOpen(false)
-                if (value === 'skills') setSkillFilter('overview')
-              }}
-              className={`h-7 rounded px-2.5 text-[12px] font-medium transition ${viewMode === value ? 'bg-ds-card text-ds-ink shadow-sm' : 'text-ds-muted hover:text-ds-ink'}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className={`mt-3 grid gap-2 ${viewMode !== 'skills' ? 'lg:grid-cols-1' : 'lg:grid-cols-[minmax(260px,1fr)_auto]'}`}>
-          <label className="relative min-w-0">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-faint" />
-            <input
-              value={query}
-              onChange={(event) => {
-                const value = event.target.value
-                setQuery(value)
-                if (viewMode === 'plugins' && value.trim() && statusFilter === 'recommended') {
-                  setStatusFilter('all')
-                }
-              }}
-              placeholder={viewMode === 'skills'
-                ? text('pluginUnifiedSearchSkills', 'Search indexed Skills by name or capability')
-                : viewMode === 'connectors' ? text('connectorHubSearch', 'Search connectors')
-                : text('pluginUnifiedSearch', 'Search plugins, publishers, and capabilities')}
-              className="h-10 w-full rounded-md border border-ds-border bg-ds-card pl-10 pr-3 text-[13px] outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/30"
-            />
-          </label>
-          {viewMode !== 'skills' ? null : (
-            <div className="flex h-10 items-center gap-2 rounded-md border border-ds-border bg-ds-card px-3 text-[12px] text-ds-muted">
-              <Sparkles className="h-4 w-4 text-accent" />
-              {text('pluginUnifiedSkillsRootCount', '{{count}} Skills indexed', { count: skills.length })}
-            </div>
-          )}
-        </div>
+        <div className="border-b border-ds-border-muted bg-ds-card px-5 py-3 md:px-7">
+          <div className={`grid gap-2 ${viewMode !== 'skills' ? '' : 'plugin-hub-filter-bar'}`}>
+            <label className="relative min-w-0">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-faint" />
+              <input
+                value={query}
+                onChange={(event) => {
+                  const value = event.target.value
+                  setQuery(value)
+                  if (viewMode === 'plugins' && value.trim() && statusFilter === 'recommended') {
+                    setStatusFilter('all')
+                  }
+                }}
+                placeholder={viewMode === 'skills'
+                  ? text('pluginUnifiedSearchSkills', 'Search indexed Skills by name or capability')
+                  : viewMode === 'connectors' ? text('connectorHubSearch', 'Search connectors')
+                  : text('pluginUnifiedSearch', 'Search plugins, publishers, and capabilities')}
+                className="h-9 w-full rounded-lg border border-ds-border bg-ds-main/60 pl-9 pr-3 text-[13px] outline-none transition focus:border-accent/50 focus:bg-ds-card focus:ring-1 focus:ring-accent/30"
+              />
+            </label>
+            {viewMode !== 'skills' ? null : (
+              <div className="flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-ds-border-muted bg-ds-subtle/60 px-3 text-[12px] font-medium text-ds-muted">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
+                {text('pluginUnifiedSkillsRootCount', '{{count}} Skills indexed', { count: skills.length })}
+              </div>
+            )}
+          </div>
 
         {viewMode === 'plugins' ? <>
           <InstalledPluginStrip entries={installedEntries} text={text} onSelect={(entry) => {
@@ -1176,7 +1208,7 @@ export function PluginMarketplaceView(): ReactElement {
             setDetailsOpen(true)
           }} />
           <div className="mt-3 flex items-center justify-between gap-3 border-b border-ds-border">
-            <div className="flex min-w-0 items-center gap-1 overflow-x-auto" role="tablist" aria-label={text('pluginUnifiedStatus', 'Plugin status')}>
+            <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={text('pluginUnifiedStatus', 'Plugin status')}>
               {([
                 ['recommended', text('pluginUnifiedFeatured', 'Featured')],
                 ['all', text('pluginUnifiedAllPlugins', 'All plugins')],
@@ -1190,20 +1222,20 @@ export function PluginMarketplaceView(): ReactElement {
                   role="tab"
                   aria-selected={statusFilter === value}
                   onClick={() => setStatusFilter(value)}
-                  className={`h-9 shrink-0 border-b-2 px-2.5 text-[12px] font-medium transition ${statusFilter === value ? 'border-accent text-ds-ink' : 'border-transparent text-ds-muted hover:text-ds-ink'}`}
+                  className={`h-9 shrink-0 whitespace-nowrap border-b-2 px-2.5 text-[12px] font-medium transition ${statusFilter === value ? 'border-accent text-ds-ink' : 'border-transparent text-ds-muted hover:text-ds-ink'}`}
                 >
-                  {label} <span className="text-[10px] text-ds-faint">{statusCounts[value]}</span>
+                  {label} <span className="text-[11px] text-ds-faint">{statusCounts[value]}</span>
                 </button>
               ))}
             </div>
-            <span className="hidden shrink-0 pb-2 text-[11px] text-ds-faint sm:block">
+            <span className="plugin-hub-catalog-count shrink-0 whitespace-nowrap pb-2 text-[11px] text-ds-faint">
               {text('pluginUnifiedCatalogCount', '{{featured}} featured · {{total}} total', {
                 featured: statusCounts.recommended,
                 total: statusCounts.all
               })}
             </span>
           </div>
-          {filtersOpen ? <div className="mt-2 grid gap-2 rounded-md border border-ds-border bg-ds-subtle/40 p-2 md:grid-cols-3">
+          {filtersOpen ? <div className="plugin-hub-grid-3 mt-2 gap-2 rounded-lg border border-ds-border bg-ds-subtle/40 p-2">
             <Select value={categoryFilter} onChange={setCategoryFilter} ariaLabel={text('pluginUnifiedCategory', 'Category')}>
               <option value="all">{text('pluginUnifiedAllCategories', 'All categories')}</option>
               {categories.map((category) => <option key={category} value={category}>{marketplaceCategoryLabel(category, text)}</option>)}
@@ -1212,19 +1244,20 @@ export function PluginMarketplaceView(): ReactElement {
               <option value="all">{text('pluginUnifiedAllSources', 'All sources')}</option>
               {sources.filter((source) => source.searchable).map((source) => <option key={source.id} value={source.id}>{sourceLabel(source, source.id, text)}</option>)}
             </Select>
-            <div className="flex h-10 items-center gap-1 overflow-x-auto" role="tablist" aria-label={text('pluginUnifiedAudience', 'Catalog audience')}>
+            <div className="flex h-9 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={text('pluginUnifiedAudience', 'Catalog audience')}>
               {([
                 ['official', text('pluginAudienceOfficial', 'Official')],
                 ['personal', text('pluginAudiencePersonal', 'Personal')],
                 ['team', text('pluginAudienceTeam', 'Team')]
-              ] as Array<[AudienceFilter, string]>).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={audienceFilter === value} onClick={() => setAudienceFilter(value)} className={`h-8 shrink-0 rounded-md px-2.5 text-[11px] font-medium transition ${audienceFilter === value ? 'bg-ds-card text-ds-ink shadow-sm' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'}`}>{label}</button>)}
+              ] as Array<[AudienceFilter, string]>).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={audienceFilter === value} onClick={() => setAudienceFilter(value)} className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[11.5px] font-medium transition ${audienceFilter === value ? 'bg-ds-card text-ds-ink shadow-sm' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'}`}>{label}</button>)}
             </div>
           </div> : null}
         </> : null}
+        </div>
       </header>
 
       {notice ? (
-        <div className={`mx-5 mt-3 flex shrink-0 items-start justify-between gap-3 rounded-md border px-3 py-2 text-[12px] ${statusTone(notice.tone)}`}>
+        <div className={`mx-5 mt-3 flex shrink-0 items-start justify-between gap-3 rounded-lg border px-3 py-2 text-[12px] ${statusTone(notice.tone)}`}>
           <span>{notice.message}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label={text('pluginCloseDetails', 'Close')}>
             <X className="h-4 w-4" />
@@ -1252,14 +1285,14 @@ export function PluginMarketplaceView(): ReactElement {
           <>
           <section className="mx-auto w-full max-w-[1040px] px-5 pt-5 md:px-7" aria-label={text('engineeringSkillSelection', 'Engineering skills')}>
             <h2 className="mb-2 text-[14px] font-semibold">{text('engineeringSkillSelection', 'Engineering skills')}</h2>
-            <div className="grid gap-3 md:grid-cols-2">{OPTIONAL_ENGINEERING_SKILLS.filter(skill => !query || `${skill.name} ${skill.summary}`.toLowerCase().includes(query.toLowerCase())).map(skill => {
+            <div className="plugin-hub-grid-2 gap-3">{OPTIONAL_ENGINEERING_SKILLS.filter(skill => !query || `${skill.name} ${skill.summary}`.toLowerCase().includes(query.toLowerCase())).map(skill => {
               const added = skills.some(item => item.id === skill.id || item.name === skill.id)
-              return <article key={skill.id} className="rounded-lg border border-ds-border bg-ds-card p-4"><h3 className="text-sm font-semibold">{skill.name}</h3><p className="mt-1 text-xs leading-5 text-ds-muted">{skill.summary}</p><button type="button" disabled={added || busy === `skill:${skill.id}`} onClick={() => void installEngineeringSkill(skill.id)} className="mt-3 rounded-md border border-ds-border px-3 py-1.5 text-xs hover:bg-ds-hover disabled:opacity-50">{added ? text('pluginInstalled', 'Installed') : busy === `skill:${skill.id}` ? text('pluginInstalling', 'Installing…') : text('pluginUnifiedInstall', 'Install')}</button></article>
+              return <article key={skill.id} className="flex items-start justify-between gap-3 rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/35"><div className="flex min-w-0 items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent"><Sparkles className="h-4 w-4" /></span><div className="min-w-0"><h3 className="text-[13.5px] font-semibold text-ds-ink">{skill.name}</h3><p className="mt-1 text-[12px] leading-5 text-ds-muted">{skill.summary}</p></div></div><button type="button" disabled={added || busy === `skill:${skill.id}`} onClick={() => void installEngineeringSkill(skill.id)} className="h-8 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-ds-hover disabled:opacity-50">{added ? text('pluginInstalled', 'Installed') : busy === `skill:${skill.id}` ? text('pluginInstalling', 'Installing…') : text('pluginUnifiedInstall', 'Install')}</button></article>
             })}</div>
           </section>
           {skillCatalogEntries.length ? <section className="mx-auto w-full max-w-[1040px] px-5 pt-5 md:px-7" aria-label={text('connectorHubSkillCatalog', 'Discover skills')}>
             <h2 className="mb-2 text-[14px] font-semibold">{text('connectorHubSkillCatalog', 'Discover skills')}</h2>
-            <div className="grid gap-x-9 md:grid-cols-2">{skillCatalogEntries.filter(entry => !OPTIONAL_ENGINEERING_SKILLS.some(skill => skill.id === entry.package.id)).map(entry => {
+            <div className="plugin-hub-grid-2">{skillCatalogEntries.filter(entry => !OPTIONAL_ENGINEERING_SKILLS.some(skill => skill.id === entry.package.id)).map(entry => {
               const record = installed.get(entry.package.id)
               return <PluginRow key={packageKey(entry)} entry={entry} installed={record} skillRuntime={runtimeStateForSkill(entry.package)} diagnostic={diagnosticMap.get(entry.package.id)} reviewSha256={entry.reviewSha256} server={installedServerForPackage(entry.package, mcpServers)} busy={busy === packageKey(entry) || busy === `promote:${entry.package.id}`} text={text} onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }} onAction={() => void invokePrimaryAction(entry)} onPromoteGlobal={record?.scope === 'workspace' ? () => void promoteToGlobal(entry, record) : undefined} />
             })}</div>
@@ -1294,16 +1327,16 @@ export function PluginMarketplaceView(): ReactElement {
           </div>
         ) : (
           <div className="mx-auto w-full max-w-[1040px] px-5 pb-8 md:px-7">
-            {!query && statusFilter === 'recommended' && categoryFilter === 'all' && audienceFilter === 'official' && sourceFilter === 'all' ? <section className="pt-5" aria-label={text('engineeringPluginSelection', 'Engineering essentials')}><h2 className="border-b border-ds-border pb-2 text-[13px] font-semibold">{text('engineeringPluginSelection', 'Engineering essentials')}</h2><div className="grid gap-x-9 md:grid-cols-2">{entries.filter(entry => ENGINEERING_FEATURED_PACKAGE_IDS.some(id => id === entry.package.id)).map(entry => <PluginRow key={packageKey(entry)} entry={entry} installed={installed.get(entry.package.id)} skillRuntime={runtimeStateForSkill(entry.package)} diagnostic={diagnosticMap.get(entry.package.id)} reviewSha256={entry.reviewSha256} server={installedServerForPackage(entry.package, mcpServers)} busy={busy === packageKey(entry)} text={text} onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }} onAction={() => void invokePrimaryAction(entry)} />)}</div></section> : null}
+            {!query && statusFilter === 'recommended' && categoryFilter === 'all' && audienceFilter === 'official' && sourceFilter === 'all' ? <section className="pt-5" aria-label={text('engineeringPluginSelection', 'Engineering essentials')}><h2 className="border-b border-ds-border pb-2 text-[13px] font-semibold">{text('engineeringPluginSelection', 'Engineering essentials')}</h2><div className="plugin-hub-grid-2">{entries.filter(entry => ENGINEERING_FEATURED_PACKAGE_IDS.some(id => id === entry.package.id)).map(entry => <PluginRow key={packageKey(entry)} entry={entry} installed={installed.get(entry.package.id)} skillRuntime={runtimeStateForSkill(entry.package)} diagnostic={diagnosticMap.get(entry.package.id)} reviewSha256={entry.reviewSha256} server={installedServerForPackage(entry.package, mcpServers)} busy={busy === packageKey(entry)} text={text} onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }} onAction={() => void invokePrimaryAction(entry)} />)}</div></section> : null}
             {visibleEntryGroups.map((group) => (
               <section key={group.category} className="pt-5">
                 <div className="flex h-8 items-center justify-between border-b border-ds-border">
                   <h2 className="text-[13px] font-semibold text-ds-ink">
                     {marketplaceCategoryLabel(group.category, text)}
                   </h2>
-                  <span className="text-[10px] text-ds-faint">{group.packages.length}</span>
+                  <span className="text-[11px] text-ds-faint">{group.packages.length}</span>
                 </div>
-                <div className="grid gap-x-9 md:grid-cols-2">
+                <div className="plugin-hub-grid-2">
                   {group.packages.map((entry) => {
                     const record = installed.get(entry.package.id)
                     return (
@@ -1497,15 +1530,15 @@ export function PluginMarketplaceView(): ReactElement {
                 autoFocus
                 value={oauth.code}
                 onChange={(event) => setOauth({ ...oauth, code: event.target.value })}
-                className="mt-2 h-10 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink outline-none focus:border-accent/50"
+                className="mt-2 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink outline-none focus:border-accent/50"
               />
             </label>
           )}
           <div className="mt-4 flex justify-end gap-2">
-            <button type="button" onClick={() => void window.workwise.openExternal(oauth.url)} className="h-9 rounded-md border border-ds-border px-3 text-[12px] font-medium hover:bg-ds-hover">
+            <button type="button" onClick={() => void window.workwise.openExternal(oauth.url)} className="h-9 rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">
               {text('pluginUnifiedOpenAuthorization', 'Open authorization page')}
             </button>
-            {oauth.callback === 'manual' ? <button type="button" disabled={!oauth.code.trim() || busy === `oauth:${oauth.serverId}`} onClick={() => void finishOauth()} className="h-9 rounded-md bg-ds-userbubble px-3 text-[12px] font-semibold text-ds-userbubbleFg disabled:opacity-50">
+            {oauth.callback === 'manual' ? <button type="button" disabled={!oauth.code.trim() || busy === `oauth:${oauth.serverId}`} onClick={() => void finishOauth()} className="h-9 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">
               {busy === `oauth:${oauth.serverId}` ? <Loader2 className="h-4 w-4 animate-spin" /> : text('pluginUnifiedAuthorize', 'Authorize')}
             </button> : null}
           </div>
@@ -1569,7 +1602,7 @@ function LocalSkillsList({
   ]
   return (
     <div className="min-h-full">
-      <div className="flex items-center justify-between border-b border-ds-border px-5 py-3 md:px-7">
+      <div className="flex items-center justify-between gap-3 border-b border-ds-border px-5 py-3 md:px-7">
         <div className="min-w-0">
           <h2 className="text-[14px] font-semibold text-ds-ink">{text('pluginUnifiedLocalSkillsTitle', 'Local Skills')}</h2>
           <p className="mt-0.5 text-[12px] text-ds-muted">
@@ -1581,7 +1614,7 @@ function LocalSkillsList({
         </IconButton>
       </div>
 
-      <div className="flex gap-1 overflow-x-auto border-b border-ds-border px-5 py-2.5 md:px-7" role="tablist">
+      <div className="flex gap-1 overflow-x-auto border-b border-ds-border px-5 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:px-7" role="tablist">
         {filters.map(([value, label, count]) => (
           <button
             key={value}
@@ -1589,7 +1622,7 @@ function LocalSkillsList({
             role="tab"
             aria-selected={filter === value}
             onClick={() => onFilter(value)}
-            className={`h-8 shrink-0 rounded-md px-3 text-[12px] font-medium transition ${
+            className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-3 text-[12px] font-medium transition ${
               filter === value ? 'bg-ds-subtle text-ds-ink' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
             }`}
           >
@@ -1599,7 +1632,7 @@ function LocalSkillsList({
       </div>
 
       {validationErrors.length > 0 ? (
-        <div className="mx-5 mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/25 dark:text-amber-100 md:mx-7">
+        <div className="mx-5 mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/25 dark:text-amber-100 md:mx-7">
           <div className="flex items-center gap-2 font-semibold">
             <CircleAlert className="h-4 w-4 shrink-0" />
             {text('pluginUnifiedSkillScanIssues', '{{count}} Skill roots need attention.', { count: validationErrors.length })}
@@ -1612,8 +1645,8 @@ function LocalSkillsList({
 
       {!browsing ? (
         <div className="px-5 pb-8 md:px-7">
-          <div className="flex items-end justify-between border-b border-ds-border py-4">
-            <div>
+          <div className="flex flex-wrap items-end justify-between gap-2 border-b border-ds-border py-4">
+            <div className="min-w-0">
               <h3 className="text-[14px] font-semibold text-ds-ink">
                 {text('pluginUnifiedSkillFeaturedTitle', '精选推荐')}
               </h3>
@@ -1621,25 +1654,25 @@ function LocalSkillsList({
                 {text('pluginUnifiedSkillFeaturedDesc', '从当前已索引技能中挑选适合直接开始的工作流。')}
               </p>
             </div>
-            <span className="text-[11px] text-ds-faint">
+            <span className="shrink-0 whitespace-nowrap text-[11px] text-ds-faint">
               {text('pluginUnifiedSkillOverviewTitle', '{{count}} Skills indexed', { count: totalIndexed })}
             </span>
           </div>
           {featuredSkills.length > 0 ? (
-            <div className="grid gap-3 py-4 md:grid-cols-2">
+            <div className="plugin-hub-grid-2 gap-3 py-4">
               {featuredSkills.map((skill) => {
                 const source = skill.source?.type === 'github'
                   ? `${skill.source.owner}/${skill.source.repo}`
                   : text('pluginUnifiedSkillBundled', `${brand.platform} bundled`, { productName: brand.platform })
                 return (
                   <div key={`${skill.root}:${skill.id}`} className="flex min-w-0 items-start gap-3 rounded-lg border border-ds-border bg-ds-card p-3">
-                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-ds-subtle text-accent">
+                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-ds-subtle text-accent">
                       <Sparkles className="h-4 w-4" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[13px] font-semibold text-ds-ink">{skill.name || skill.id}</div>
                       <div className="mt-1 line-clamp-2 text-[12px] leading-5 text-ds-muted">{skill.description || skill.id}</div>
-                      <div className="mt-2 text-[10px] text-ds-faint">{source}</div>
+                      <div className="mt-2 text-[11px] text-ds-faint">{source}</div>
                     </div>
                     {skillSourceUrl(skill) ? (
                       <IconButton label={text('pluginUnifiedSkillOpenSource', 'Open Skill source')} onClick={() => onOpenSource(skill)}>
@@ -1683,23 +1716,23 @@ function LocalSkillsList({
                 : text('pluginUnifiedSkillLocal', 'Local folder')
             return (
               <div key={`${skill.root}:${skill.id}`} className="flex min-w-0 items-start gap-3 px-5 py-3.5 md:px-7">
-                <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md bg-ds-subtle text-accent">
+                <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-ds-subtle text-accent">
                   <Sparkles className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <div className="truncate text-[13px] font-semibold text-ds-ink">{name}</div>
-                    <span className="rounded bg-ds-subtle px-1.5 py-0.5 text-[10px] font-medium text-ds-muted">
+                    <span className="shrink-0 whitespace-nowrap rounded bg-ds-subtle px-1.5 py-0.5 text-[11px] font-medium text-ds-muted">
                       {skill.scope === 'project' ? text('pluginUnifiedScopeWorkspace', 'Workspace') : text('pluginUnifiedScopeUser', 'User')}
                     </span>
-                    {duplicate ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">{text('pluginUnifiedSkillDuplicate', 'Duplicate')}</span> : null}
-                    <span className={`inline-flex items-center gap-1 text-[10px] font-semibold ${invalid ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
-                      {invalid ? <CircleAlert className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                    {duplicate ? <span className="shrink-0 whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">{text('pluginUnifiedSkillDuplicate', 'Duplicate')}</span> : null}
+                    <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-semibold ${invalid ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
+                      {invalid ? <CircleAlert className="h-3 w-3 shrink-0" /> : <CheckCircle2 className="h-3 w-3 shrink-0" />}
                       {invalid ? text('pluginUnifiedSkillNeedsAttention', 'Needs attention') : text('pluginUnifiedSkillHealthy', 'Healthy')}
                     </span>
                   </div>
                   <div className="mt-1 line-clamp-2 text-[12px] leading-5 text-ds-muted">{skill.description || skill.id}</div>
-                  <div className="mt-1.5 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-[10px] text-ds-faint">
+                  <div className="mt-1.5 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-[11px] text-ds-faint">
                     <span className="max-w-full break-all">{skill.root}</span>
                     <span>{source}</span>
                     {skill.source?.type === 'github' ? <span>{skill.source.autoUpdate ? text('pluginUnifiedSkillAutoUpdate', 'Auto update on') : text('pluginUnifiedSkillManualUpdate', 'Manual update')}</span> : null}
@@ -1727,7 +1760,7 @@ function IconButton({ label, onClick, disabled, children }: {
   children: ReactNode
 }): ReactElement {
   return (
-    <button type="button" title={label} aria-label={label} onClick={onClick} disabled={disabled} className="grid h-9 w-9 place-items-center rounded-md border border-ds-border bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50">
+    <button type="button" title={label} aria-label={label} onClick={onClick} disabled={disabled} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-ds-border bg-ds-card text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50">
       {children}
     </button>
   )
@@ -1741,7 +1774,7 @@ function Select({ value, onChange, ariaLabel, children }: {
 }): ReactElement {
   return (
     <label className="relative">
-      <select aria-label={ariaLabel} value={value} onChange={(event) => onChange(event.target.value)} className="h-10 w-full appearance-none rounded-md border border-ds-border bg-ds-card px-3 pr-9 text-[12px] text-ds-ink outline-none focus:border-accent/50">
+      <select aria-label={ariaLabel} value={value} onChange={(event) => onChange(event.target.value)} className="h-9 w-full appearance-none rounded-lg border border-ds-border bg-ds-card px-3 pr-9 text-[12px] text-ds-ink outline-none focus:border-accent/50">
         {children}
       </select>
       <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-faint" />
@@ -1750,8 +1783,8 @@ function Select({ value, onChange, ariaLabel, children }: {
 }
 
 function ComponentBadge({ type }: { type: string }): ReactElement {
-  const icon = type === 'mcp' ? <Server className="h-3 w-3" /> : type === 'cli' ? <Terminal className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />
-  return <span className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10px] font-semibold uppercase text-ds-muted ring-1 ring-inset ring-ds-border">{icon}{type}</span>
+  const icon = type === 'mcp' ? <Server className="h-3 w-3 shrink-0" /> : type === 'cli' ? <Terminal className="h-3 w-3 shrink-0" /> : <Sparkles className="h-3 w-3 shrink-0" />
+  return <span className="inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-[11px] font-semibold uppercase text-ds-muted ring-1 ring-inset ring-ds-border">{icon}{type}</span>
 }
 
 function productType(item: MarketplacePackageV1): MarketplaceProductTypeV1 {
@@ -1767,7 +1800,7 @@ function productTypeLabel(type: MarketplaceProductTypeV1, text: Text): string {
 
 function ProductTypeBadge({ item, text }: { item: MarketplacePackageV1; text: Text }): ReactElement {
   const type = productType(item)
-  return <span className="inline-flex h-5 items-center rounded px-1.5 text-[10px] font-medium text-ds-muted ring-1 ring-inset ring-ds-border">{productTypeLabel(type, text)}</span>
+  return <span className="inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded px-1.5 text-[11px] font-medium text-ds-muted ring-1 ring-inset ring-ds-border">{productTypeLabel(type, text)}</span>
 }
 
 const iconToneClasses: Record<NonNullable<MarketplaceIconV1['tone']>, string> = {
@@ -1799,7 +1832,7 @@ function PluginIcon({ item, text, compact = false }: { item: MarketplacePackageV
         tone: 'slate' as const,
         alt: item.name
       }
-  const size = compact ? 'h-9 w-9 text-[10px]' : 'h-10 w-10 text-[12px]'
+  const size = compact ? 'h-9 w-9 text-[11px]' : 'h-10 w-10 text-[12px]'
   const alt = icon.alt?.trim() || packageDisplayName(item, text)
   if (icon.kind === 'asset' && /^(?:\/|\.\/)/i.test(icon.value) && !assetFailed) {
     return <img src={icon.value} alt={alt} onError={() => setAssetFailed(true)} className={`${size} shrink-0 rounded-lg object-cover ring-1 ring-inset ring-black/10 dark:ring-white/10`} />
@@ -1824,7 +1857,7 @@ function InstalledPluginStrip({ entries, text, onSelect }: {
         <h2 className="text-[12px] font-semibold text-ds-ink">{text('pluginFilterInstalled', 'Installed')}</h2>
         <span className="text-[11px] text-ds-faint">{text('pluginUnifiedManageInstalled', 'Manage from plugin details')}</span>
       </div>
-      <div className="mt-2 flex items-center gap-2 overflow-x-auto">
+      <div className="mt-2 flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {entries.slice(0, 12).map((entry) => (
           <button
             key={packageKey(entry)}
@@ -1918,8 +1951,8 @@ function PrimaryAction({ item, installed, server, reviewSha256, diagnostic, busy
     : managesPermissions ? text('pluginUnifiedPermissions', 'Permissions')
     : text('pluginOpenSource', 'Open source')
   return (
-    <button type="button" disabled={busy || (!sourceOnly && Boolean(blocked))} onClick={(event) => { event.stopPropagation(); onClick() }} className="inline-flex h-8 min-w-[92px] items-center justify-center gap-1.5 rounded-md border border-ds-border bg-ds-card px-3 text-[11px] font-semibold hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-50">
-      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : sourceOnly || item.installation.mode === 'external' ? <ExternalLink className="h-3.5 w-3.5" /> : update ? <RefreshCw className="h-3.5 w-3.5" /> : managesPermissions ? <SlidersHorizontal className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5" />}
+    <button type="button" disabled={busy || (!sourceOnly && Boolean(blocked))} onClick={(event) => { event.stopPropagation(); onClick() }} className="inline-flex h-8 min-w-[76px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[11.5px] font-semibold transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-50">
+      {busy ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : sourceOnly || item.installation.mode === 'external' ? <ExternalLink className="h-3.5 w-3.5 shrink-0" /> : update ? <RefreshCw className="h-3.5 w-3.5 shrink-0" /> : managesPermissions ? <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" /> : <Download className="h-3.5 w-3.5 shrink-0" />}
       {label}
     </button>
   )
@@ -1950,7 +1983,7 @@ function PluginRow({ entry, installed, skillRuntime, server, reviewSha256, diagn
           {item.publisher.verified ? <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-label={text('pluginUnifiedVerified', 'Verified publisher')} /> : null}
         </div>
         <p className="mt-1 line-clamp-1 text-[12px] text-ds-muted">{packageDisplaySummary(item, text)}</p>
-        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-ds-faint">
+        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ds-faint">
           <span>{item.publisher.name}</span>
           {delivery ? <span>{delivery}</span> : null}
           {skillRuntime && item.id !== 'browser-skill' && !hasUpdate(item, installed, reviewSha256, diagnostic)
@@ -1958,19 +1991,19 @@ function PluginRow({ entry, installed, skillRuntime, server, reviewSha256, diagn
             : <PackageStatus item={item} installed={installed} server={server} diagnostic={diagnostic} reviewSha256={reviewSha256} text={text} />}
         </div>
       </div>
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         {skillRuntime === 'different-workspace' && onPromoteGlobal ? (
           <button
             type="button"
             disabled={busy}
             onClick={(event) => { event.stopPropagation(); onPromoteGlobal() }}
-            className="inline-flex h-8 items-center justify-center rounded-md border border-accent/40 bg-accent/10 px-2.5 text-[11px] font-semibold text-accent hover:bg-accent/15 disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-[11.5px] font-semibold text-accent transition hover:bg-accent/15 disabled:opacity-50"
           >
             {text('pluginPromoteGlobalShort', 'Use globally')}
           </button>
         ) : null}
         <PrimaryAction item={item} installed={installed} server={server} diagnostic={diagnostic} reviewSha256={reviewSha256} busy={busy} text={text} onClick={onAction} />
-        <ChevronRight className="h-4 w-4 text-ds-faint" />
+        <ChevronRight className="h-4 w-4 shrink-0 text-ds-faint" />
       </div>
     </div>
   )
@@ -1978,10 +2011,10 @@ function PluginRow({ entry, installed, skillRuntime, server, reviewSha256, diagn
 
 function Drawer({ title, closeLabel, onClose, children }: { title: string; closeLabel: string; onClose: () => void; children: ReactNode }): ReactElement {
   return (
-    <div className="ds-connector-overlay fixed inset-0 z-40 bg-black/20" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="ds-connector-overlay fixed inset-0 z-40 bg-black/30" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <aside className="absolute inset-y-0 right-0 flex w-full max-w-[480px] flex-col border-l border-ds-border bg-ds-card shadow-2xl">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-ds-border px-5">
-          <h2 className="truncate text-[15px] font-semibold">{title}</h2>
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-ds-border-muted px-4">
+          <h2 className="truncate text-[14px] font-semibold">{title}</h2>
           <IconButton label={closeLabel} onClick={onClose}><X className="h-4 w-4" /></IconButton>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
@@ -2030,7 +2063,7 @@ function DetailsDrawer({ entry, source, installed, skillRuntime, runtimeSkills, 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <PrimaryAction item={item} installed={installed} server={server} diagnostic={diagnostic} reviewSha256={entry.reviewSha256} busy={busy === packageKey(entry) || busy === `connect:${item.id}`} text={text} onClick={onAction} />
           {installed?.rollback.available ? (
-            <button type="button" disabled={busy === `rollback:${item.id}`} onClick={() => onRollback(installed)} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-ds-border px-3 text-[11px] font-semibold hover:bg-ds-hover disabled:opacity-50">
+            <button type="button" disabled={busy === `rollback:${item.id}`} onClick={() => onRollback(installed)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border px-3 text-[11.5px] font-semibold transition hover:bg-ds-hover disabled:opacity-50">
               <RotateCcw className="h-3.5 w-3.5" />{text('pluginUnifiedRollback', 'Rollback')}
             </button>
           ) : null}
@@ -2051,12 +2084,12 @@ function DetailsDrawer({ entry, source, installed, skillRuntime, runtimeSkills, 
             type="button"
             disabled={busy === `promote:${installed.packageId}`}
             onClick={() => onPromoteGlobal(installed)}
-            className="mt-2 rounded-md border border-accent/40 bg-accent/10 px-3 py-1.5 text-[12px] font-medium text-accent hover:bg-accent/15 disabled:opacity-50"
+            className="mt-2 h-8 rounded-lg border border-accent/40 bg-accent/10 px-3 text-[12px] font-medium text-accent transition hover:bg-accent/15 disabled:opacity-50"
           >
             {text('pluginPromoteGlobalScope', 'Enable in all workspaces')}
           </button>
         ) : null}
-        {skillRuntime !== 'loaded' && skillRuntime !== 'different-workspace' ? <button type="button" disabled={checkingRuntimeSkills} onClick={() => onRefreshSkillRuntime(skillRuntime === 'disabled')} className="mt-2 rounded-md border border-ds-border px-3 py-1.5 text-[12px] hover:bg-ds-hover disabled:opacity-50">
+        {skillRuntime !== 'loaded' && skillRuntime !== 'different-workspace' ? <button type="button" disabled={checkingRuntimeSkills} onClick={() => onRefreshSkillRuntime(skillRuntime === 'disabled')} className="mt-2 h-8 rounded-lg border border-ds-border px-3 text-[12px] transition hover:bg-ds-hover disabled:opacity-50">
           {skillRuntime === 'disabled' ? text('pluginSkillRuntimeEnable', 'Enable and load Skills') : text('pluginSkillRuntimeCheck', 'Recheck Skill load')}
         </button> : null}
       </DetailSection> : null}
@@ -2123,7 +2156,7 @@ function DefinitionList({ values }: { values: Array<[string, string]> }): ReactE
 }
 
 function PermissionLine({ permission, text }: { permission: PackagePermissionV1; text: Text }): ReactElement {
-  return <div className="flex items-start gap-2 text-[12px]"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-ds-faint" /><div><div className="font-medium">{permissionKindLabel(permission.kind, text)} · {permissionAccessLabel(permission.access, text)}</div><p className="mt-0.5 leading-5 text-ds-muted">{permissionDescription(permission, text)}</p>{permission.resources?.length ? <p className="mt-0.5 break-all text-[10px] text-ds-faint">{permission.resources.join(', ')}</p> : null}</div></div>
+  return <div className="flex items-start gap-2 text-[12px]"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-ds-faint" /><div><div className="font-medium">{permissionKindLabel(permission.kind, text)} · {permissionAccessLabel(permission.access, text)}</div><p className="mt-0.5 leading-5 text-ds-muted">{permissionDescription(permission, text)}</p>{permission.resources?.length ? <p className="mt-0.5 break-all text-[11px] text-ds-faint">{permission.resources.join(', ')}</p> : null}</div></div>
 }
 
 function emptySourceDraft(): SourceDraft {
@@ -2158,7 +2191,7 @@ function SourceDrawer({ sources, credentialStatuses, busy, text, workspaceAvaila
   return (
     <Drawer title={text('pluginUnifiedSources', 'Catalog sources')} closeLabel={text('pluginUnifiedClose', 'Close')} onClose={onClose}>
       <div className="border-b border-ds-border px-5 py-4">
-        <button type="button" onClick={() => setAdding((value) => !value)} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-ds-border px-3 text-[11px] font-semibold hover:bg-ds-hover">
+        <button type="button" onClick={() => setAdding((value) => !value)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border px-3 text-[11.5px] font-semibold transition hover:bg-ds-hover">
           <Plus className="h-3.5 w-3.5" />{text('pluginUnifiedAddSource', 'Add source')}
         </button>
         {adding ? (
@@ -2171,17 +2204,17 @@ function SourceDrawer({ sources, credentialStatuses, busy, text, workspaceAvaila
                 <option value="user">{text('pluginUnifiedScopeUser', 'User')}</option><option value="workspace" disabled={!workspaceAvailable}>{text('pluginUnifiedScopeWorkspace', 'Workspace')}</option><option value="team">{text('pluginUnifiedScopeTeam', 'Team')}</option>
               </Select>
             </div>
-            <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder={text('pluginUnifiedSourceName', 'Catalog name')} className="h-9 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" />
-            <input value={draft.location} onChange={(event) => setDraft({ ...draft, location: event.target.value })} placeholder={draft.type === 'project' ? '.agents/plugins/marketplace.json' : draft.type === 'local' ? '/path/to/marketplace.json' : 'https://...'} className="h-9 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" />
-            {draft.type === 'github' || draft.type === 'git' ? <input value={draft.defaultBranch} onChange={(event) => setDraft({ ...draft, defaultBranch: event.target.value })} placeholder={text('pluginUnifiedDefaultBranch', 'Default branch')} className="h-9 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" /> : null}
+            <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder={text('pluginUnifiedSourceName', 'Catalog name')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" />
+            <input value={draft.location} onChange={(event) => setDraft({ ...draft, location: event.target.value })} placeholder={draft.type === 'project' ? '.agents/plugins/marketplace.json' : draft.type === 'local' ? '/path/to/marketplace.json' : 'https://...'} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" />
+            {draft.type === 'github' || draft.type === 'git' ? <input value={draft.defaultBranch} onChange={(event) => setDraft({ ...draft, defaultBranch: event.target.value })} placeholder={text('pluginUnifiedDefaultBranch', 'Default branch')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" /> : null}
             {draft.type === 'github' || draft.type === 'https' ? (
-              <label className="flex items-center gap-2 text-[11px] text-ds-muted">
+              <label className="flex items-center gap-2 text-[11.5px] text-ds-muted">
                 <input type="checkbox" checked={draft.requiresToken} onChange={(event) => setDraft({ ...draft, requiresToken: event.target.checked, token: event.target.checked ? draft.token : '' })} />
                 {text('pluginUnifiedPrivateSource', 'Private catalog')}
               </label>
             ) : null}
-            {draft.requiresToken ? <input type="password" autoComplete="off" value={draft.token} onChange={(event) => setDraft({ ...draft, token: event.target.value })} placeholder={text('pluginUnifiedCatalogToken', 'Access token')} className="h-9 w-full rounded-md border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" /> : null}
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => { setAdding(false); setDraft(emptySourceDraft()) }} className="h-8 rounded-md px-3 text-[11px] font-medium text-ds-muted hover:bg-ds-hover">{text('pluginUnifiedCancel', 'Cancel')}</button><button type="button" disabled={!draft.name.trim() || !draft.location.trim() || (draft.requiresToken && !draft.token.trim()) || busy === 'source:add'} onClick={() => void onAdd(draft).then((added) => { if (added) { setAdding(false); setDraft(emptySourceDraft()) } })} className="inline-flex h-8 min-w-[72px] items-center justify-center rounded-md bg-ds-userbubble px-3 text-[11px] font-semibold text-ds-userbubbleFg disabled:opacity-50">{busy === 'source:add' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : text('pluginUnifiedAdd', 'Add')}</button></div>
+            {draft.requiresToken ? <input type="password" autoComplete="off" value={draft.token} onChange={(event) => setDraft({ ...draft, token: event.target.value })} placeholder={text('pluginUnifiedCatalogToken', 'Access token')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" /> : null}
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => { setAdding(false); setDraft(emptySourceDraft()) }} className="h-8 rounded-lg px-3 text-[11.5px] font-medium text-ds-muted transition hover:bg-ds-hover">{text('pluginUnifiedCancel', 'Cancel')}</button><button type="button" disabled={!draft.name.trim() || !draft.location.trim() || (draft.requiresToken && !draft.token.trim()) || busy === 'source:add'} onClick={() => void onAdd(draft).then((added) => { if (added) { setAdding(false); setDraft(emptySourceDraft()) } })} className="inline-flex h-8 min-w-[72px] items-center justify-center rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{busy === 'source:add' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : text('pluginUnifiedAdd', 'Add')}</button></div>
           </div>
         ) : null}
       </div>
@@ -2189,12 +2222,12 @@ function SourceDrawer({ sources, credentialStatuses, busy, text, workspaceAvaila
         {sources.map((source) => (
           <div key={source.id} className="px-5 py-4">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0"><div className="truncate text-[13px] font-semibold">{sourceLabel(source, source.id, text)}</div><div className="mt-1 flex flex-wrap gap-1.5 text-[10px] text-ds-faint"><span>{source.type}</span><span>·</span><span>{source.trust}</span><span>·</span><span>{catalogSourceStateLabel(source, text)}</span></div></div>
+              <div className="min-w-0"><div className="truncate text-[13px] font-semibold">{sourceLabel(source, source.id, text)}</div><div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-ds-faint"><span>{source.type}</span><span>·</span><span>{source.trust}</span><span>·</span><span>{catalogSourceStateLabel(source, text)}</span></div></div>
               <div className="flex gap-1">{source.auth.type === 'token' ? <IconButton label={text('pluginUnifiedConfigureCredential', 'Configure credential')} disabled={busy === `credential:${source.id}`} onClick={() => { setCredentialSourceId(source.id); setCredentialToken('') }}>{busy === `credential:${source.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}</IconButton> : null}{source.sync.mode !== 'bundled' ? <IconButton label={text('pluginUnifiedSyncSource', 'Sync source')} disabled={busy === `source:${source.id}`} onClick={() => onSync(source)}>{busy === `source:${source.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}</IconButton> : null}{source.scope !== 'system' ? <IconButton label={text('pluginUnifiedRemoveSource', 'Remove source')} disabled={busy === `source:${source.id}`} onClick={() => onRemove(source)}><Trash2 className="h-4 w-4" /></IconButton> : null}</div>
             </div>
             <p className="mt-2 break-all text-[11px] leading-4 text-ds-muted">{source.location}</p>
-            {source.auth.type === 'token' ? <p className="mt-1 text-[10px] text-ds-faint">{catalogCredentialStatusLabel(credentialMap.get(source.id), text)}</p> : null}
-            {credentialSourceId === source.id ? <div className="mt-3 flex gap-2"><input type="password" autoFocus autoComplete="off" value={credentialToken} onChange={(event) => setCredentialToken(event.target.value)} placeholder={text('pluginUnifiedCatalogToken', 'Access token')} className="h-8 min-w-0 flex-1 rounded-md border border-ds-border bg-ds-card px-3 text-[11px] outline-none focus:border-accent/50" /><button type="button" disabled={!credentialToken.trim() || busy === `credential:${source.id}`} onClick={() => void onCredential(source, credentialToken).then((saved) => { if (saved) { setCredentialSourceId(''); setCredentialToken('') } })} className="h-8 rounded-md bg-ds-userbubble px-3 text-[11px] font-semibold text-ds-userbubbleFg disabled:opacity-50">{text('pluginUnifiedSave', 'Save')}</button>{credentialMap.get(source.id)?.configured ? <button type="button" disabled={busy === `credential:${source.id}`} onClick={() => void onCredential(source, '').then((saved) => { if (saved) { setCredentialSourceId(''); setCredentialToken('') } })} className="h-8 rounded-md border border-ds-border px-3 text-[11px] font-medium hover:bg-ds-hover">{text('pluginUnifiedClear', 'Clear')}</button> : null}</div> : null}
+            {source.auth.type === 'token' ? <p className="mt-1 text-[11px] text-ds-faint">{catalogCredentialStatusLabel(credentialMap.get(source.id), text)}</p> : null}
+            {credentialSourceId === source.id ? <div className="mt-3 flex gap-2"><input type="password" autoFocus autoComplete="off" value={credentialToken} onChange={(event) => setCredentialToken(event.target.value)} placeholder={text('pluginUnifiedCatalogToken', 'Access token')} className="h-8 min-w-0 flex-1 rounded-lg border border-ds-border bg-ds-card px-3 text-[11.5px] outline-none focus:border-accent/50" /><button type="button" disabled={!credentialToken.trim() || busy === `credential:${source.id}`} onClick={() => void onCredential(source, credentialToken).then((saved) => { if (saved) { setCredentialSourceId(''); setCredentialToken('') } })} className="h-8 rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{text('pluginUnifiedSave', 'Save')}</button>{credentialMap.get(source.id)?.configured ? <button type="button" disabled={busy === `credential:${source.id}`} onClick={() => void onCredential(source, '').then((saved) => { if (saved) { setCredentialSourceId(''); setCredentialToken('') } })} className="h-8 rounded-lg border border-ds-border px-3 text-[11.5px] font-medium transition hover:bg-ds-hover">{text('pluginUnifiedClear', 'Clear')}</button> : null}</div> : null}
             {source.sync.error && source.id !== 'workwise-official' ? (
               <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
                 {catalogSourceStateLabel(source, text)}
@@ -2209,9 +2242,9 @@ function SourceDrawer({ sources, credentialStatuses, busy, text, workspaceAvaila
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }): ReactElement {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div role="dialog" aria-modal="true" aria-label={title} className="max-h-full w-full max-w-[620px] overflow-y-auto rounded-lg border border-ds-border bg-ds-card shadow-2xl">
-        <header className="flex h-14 items-center justify-between border-b border-ds-border px-5"><h2 className="text-[15px] font-semibold">{title}</h2><IconButton label="Close" onClick={onClose}><X className="h-4 w-4" /></IconButton></header>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="max-h-full w-full max-w-[620px] overflow-y-auto rounded-2xl border border-ds-border bg-ds-card shadow-2xl">
+        <header className="flex h-12 items-center justify-between border-b border-ds-border-muted px-4"><h2 className="text-[14px] font-semibold">{title}</h2><IconButton label="Close" onClick={onClose}><X className="h-4 w-4" /></IconButton></header>
         <div className="p-5">{children}</div>
       </div>
     </div>
@@ -2219,7 +2252,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 }
 
 function ImportChoice({ icon, title, description, busy, onClick }: { icon: ReactNode; title: string; description: string; busy: boolean; onClick: () => void }): ReactElement {
-  return <button type="button" disabled={busy} onClick={onClick} className="min-h-[120px] rounded-md border border-ds-border p-4 text-left hover:bg-ds-hover disabled:opacity-50"><div className="text-ds-muted">{busy ? <Loader2 className="h-5 w-5 animate-spin" /> : icon}</div><div className="mt-3 text-[13px] font-semibold">{title}</div><p className="mt-1 text-[11px] leading-4 text-ds-muted">{description}</p></button>
+  return <button type="button" disabled={busy} onClick={onClick} className="min-h-[120px] rounded-xl border border-ds-border p-4 text-left transition hover:bg-ds-hover disabled:opacity-50"><div className="text-ds-muted">{busy ? <Loader2 className="h-5 w-5 animate-spin" /> : icon}</div><div className="mt-3 text-[13px] font-semibold">{title}</div><p className="mt-1 text-[11.5px] leading-4 text-ds-muted">{description}</p></button>
 }
 
 function ReviewModal({ prepared, selections, scope, permissionUpdate, workspaceAvailable, busy, text, onSelection, onScope, onClose, onInstall }: {
@@ -2240,15 +2273,15 @@ function ReviewModal({ prepared, selections, scope, permissionUpdate, workspaceA
     ? text('pluginUnifiedInstallUpstream', 'Install from upstream') : text('pluginUnifiedInstall', 'Install')
   return (
     <Modal title={text('pluginUnifiedReviewTitle', 'Review {{name}}', { name: item.name })} onClose={onClose}>
-      <div className="flex items-start gap-3 rounded-md border border-ds-border bg-ds-subtle p-3"><ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" /><div><div className="text-[12px] font-semibold">{text('pluginUnifiedVerifiedReview', 'Content and metadata review')}</div>{!permissionUpdate && prepared.format === 'catalog' && marketplacePackageDelivery(item) === 'railwise' ? <p className="mt-1 text-[11px] text-ds-muted">{marketplaceHasBundledPayload(item)
+      <div className="flex items-start gap-3 rounded-lg border border-ds-border bg-ds-subtle p-3"><ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" /><div><div className="text-[12px] font-semibold">{text('pluginUnifiedVerifiedReview', 'Content and metadata review')}</div>{!permissionUpdate && prepared.format === 'catalog' && marketplacePackageDelivery(item) === 'railwise' ? <p className="mt-1 text-[11px] text-ds-muted">{marketplaceHasBundledPayload(item)
           ? text('pluginDeliveryOfflineVerified', 'Verified package from this app.')
-          : text('pluginDeliveryRailWiseVerified', 'Download from RailWise verified.')}</p> : null}<details className="mt-1 text-[11px] text-ds-muted"><summary className="cursor-pointer">{text('pluginInstallVerificationDetails', 'Verification details')}</summary><p className="break-all text-[10px]">SHA-256 {prepared.contentSha256}</p></details></div></div>
+          : text('pluginDeliveryRailWiseVerified', 'Download from RailWise verified.')}</p> : null}<details className="mt-1 text-[11px] text-ds-muted"><summary className="cursor-pointer">{text('pluginInstallVerificationDetails', 'Verification details')}</summary><p className="break-all text-[11px]">SHA-256 {prepared.contentSha256}</p></details></div></div>
       {item.installation.mode === 'upstream-only' && !item.license ? <p className="mt-3 text-[12px] leading-5 text-amber-700 dark:text-amber-300">{text('pluginUnifiedUndeclaredLicenseNotice', 'The upstream repository has no declared license. Installation uses its pinned source version.')}</p> : null}
-      {!prepared.compatibility.workwiseCompatible ? <div className="mt-3 flex gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-[12px] text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"><CircleAlert className="h-4 w-4 shrink-0" /><span>{prepared.compatibility.reasons.join(' ')}</span></div> : null}
-      <div className="mt-4"><h3 className="text-[11px] font-semibold uppercase text-ds-faint">{text('pluginUnifiedPermissions', 'Permissions')}</h3><div className="mt-2 max-h-[230px] space-y-2 overflow-y-auto">{item.permissions.length ? item.permissions.map((permission) => <label key={permission.id} className="flex cursor-pointer items-start gap-3 rounded-md border border-ds-border p-3"><input type="checkbox" checked={Boolean(selections[permission.id])} onChange={(event) => onSelection(permission.id, event.target.checked)} className="mt-0.5 h-4 w-4" /><div><div className="text-[12px] font-medium">{permissionKindLabel(permission.kind, text)} · {permissionAccessLabel(permission.access, text)}</div><p className="mt-0.5 text-[11px] leading-4 text-ds-muted">{permissionDescription(permission, text)}</p></div></label>) : <p className="text-[12px] text-ds-faint">{text('pluginUnifiedNoPermissions', 'No additional permissions declared.')}</p>}</div></div>
-      <div className="mt-4"><h3 className="text-[11px] font-semibold uppercase text-ds-faint">{text('pluginUnifiedScope', 'Install scope')}</h3><div className="mt-2 inline-flex rounded-md bg-ds-subtle p-1">{(['user', 'workspace', 'team'] as const).map((value) => <button key={value} type="button" disabled={(permissionUpdate && !(scope === 'workspace' && value === 'user')) || (value === 'workspace' && !workspaceAvailable)} onClick={() => onScope(value)} className={`h-8 rounded px-3 text-[11px] font-medium ${scope === value ? 'bg-ds-card shadow-sm' : 'text-ds-muted'} disabled:opacity-40`}>{text(`pluginUnifiedScope${value[0]!.toUpperCase()}${value.slice(1)}`, value)}</button>)}</div></div>
+      {!prepared.compatibility.workwiseCompatible ? <div className="mt-3 flex gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-[12px] text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"><CircleAlert className="h-4 w-4 shrink-0" /><span>{prepared.compatibility.reasons.join(' ')}</span></div> : null}
+      <div className="mt-4"><h3 className="text-[11px] font-semibold uppercase text-ds-faint">{text('pluginUnifiedPermissions', 'Permissions')}</h3><div className="mt-2 max-h-[230px] space-y-2 overflow-y-auto">{item.permissions.length ? item.permissions.map((permission) => <label key={permission.id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-ds-border p-3"><input type="checkbox" checked={Boolean(selections[permission.id])} onChange={(event) => onSelection(permission.id, event.target.checked)} className="mt-0.5 h-4 w-4" /><div><div className="text-[12px] font-medium">{permissionKindLabel(permission.kind, text)} · {permissionAccessLabel(permission.access, text)}</div><p className="mt-0.5 text-[11px] leading-4 text-ds-muted">{permissionDescription(permission, text)}</p></div></label>) : <p className="text-[12px] text-ds-faint">{text('pluginUnifiedNoPermissions', 'No additional permissions declared.')}</p>}</div></div>
+      <div className="mt-4"><h3 className="text-[11px] font-semibold uppercase text-ds-faint">{text('pluginUnifiedScope', 'Install scope')}</h3><div className="mt-2 inline-flex rounded-lg bg-ds-subtle p-1">{(['user', 'workspace', 'team'] as const).map((value) => <button key={value} type="button" disabled={(permissionUpdate && !(scope === 'workspace' && value === 'user')) || (value === 'workspace' && !workspaceAvailable)} onClick={() => onScope(value)} className={`h-8 rounded-md px-3 text-[11.5px] font-medium ${scope === value ? 'bg-ds-card shadow-sm' : 'text-ds-muted'} disabled:opacity-40`}>{text(`pluginUnifiedScope${value[0]!.toUpperCase()}${value.slice(1)}`, value)}</button>)}</div></div>
       {prepared.warnings.length ? <div className="mt-4 text-[11px] leading-4 text-amber-700 dark:text-amber-300">{prepared.warnings.join(' ')}</div> : null}
-      <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={onClose} className="h-9 rounded-md border border-ds-border px-3 text-[12px] font-medium hover:bg-ds-hover">{text('pluginUnifiedCancel', 'Cancel')}</button><button type="button" disabled={busy || !prepared.compatibility.workwiseCompatible} onClick={onInstall} className="inline-flex h-9 min-w-[96px] items-center justify-center gap-2 rounded-md bg-ds-userbubble px-3 text-[12px] font-semibold text-ds-userbubbleFg disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <><Check className="h-4 w-4" />{permissionUpdate ? text('pluginUnifiedApplyPermissions', 'Apply') : installLabel}</>}</button></div>
+      <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={onClose} className="h-9 rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{text('pluginUnifiedCancel', 'Cancel')}</button><button type="button" disabled={busy || !prepared.compatibility.workwiseCompatible} onClick={onInstall} className="inline-flex h-9 min-w-[96px] items-center justify-center gap-2 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <><Check className="h-4 w-4" />{permissionUpdate ? text('pluginUnifiedApplyPermissions', 'Apply') : installLabel}</>}</button></div>
     </Modal>
   )
 }

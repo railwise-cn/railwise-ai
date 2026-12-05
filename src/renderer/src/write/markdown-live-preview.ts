@@ -70,9 +70,9 @@ const markDeco = Decoration.mark({ class: 'cm-write-md-mark' })
 const codeBlockLineDeco = Decoration.line({ class: 'cm-write-md-codeblock-line' })
 
 const writeMarkdownHighlight = HighlightStyle.define([
-  { tag: tags.heading1, fontSize: '1.875em', fontWeight: '700', letterSpacing: '-0.02em' },
-  { tag: tags.heading2, fontSize: '1.5em', fontWeight: '650', letterSpacing: '-0.015em' },
-  { tag: tags.heading3, fontSize: '1.25em', fontWeight: '650' },
+  { tag: tags.heading1, fontSize: '1.65em', fontWeight: '680', letterSpacing: '-0.02em' },
+  { tag: tags.heading2, fontSize: '1.32em', fontWeight: '650', letterSpacing: '-0.015em' },
+  { tag: tags.heading3, fontSize: '1.14em', fontWeight: '620' },
   { tag: tags.heading4, fontSize: '1.06em', fontWeight: '650' },
   { tag: tags.heading5, fontSize: '1em', fontWeight: '650' },
   { tag: tags.heading6, fontSize: '0.95em', fontWeight: '650', color: 'var(--ds-text-muted)' },
@@ -366,7 +366,7 @@ function addFencedCodeLineDecorations(
     ranges.push({ from: line.from, to: line.from, deco: codeBlockLineDeco })
   }
 
-  if (startLine.from < startLine.to) {
+  if (startLine.from < startLine.to && !activeLines.has(startLine.number)) {
     ranges.push({
       from: startLine.from,
       to: startLine.to,
@@ -374,7 +374,7 @@ function addFencedCodeLineDecorations(
     })
   }
 
-  if (endLine.number !== startLine.number && endLine.from < endLine.to) {
+  if (endLine.number !== startLine.number && endLine.from < endLine.to && !activeLines.has(endLine.number)) {
     ranges.push({
       from: endLine.from,
       to: endLine.to,
@@ -733,6 +733,10 @@ const markdownLivePreviewPlugin = ViewPlugin.fromClass(
     decorations: (plugin) => plugin.decorations
   }
 )
+
+export function writeMarkdownSourceExtensions(): Extension[] {
+  return [syntaxHighlighting(writeMarkdownHighlight)]
+}
 
 export function writeMarkdownLivePreviewExtensions(filePath?: string | null, workspaceRoot?: string): Extension[] {
   return [

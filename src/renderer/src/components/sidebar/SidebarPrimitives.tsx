@@ -37,7 +37,7 @@ export function SidebarTitlebarToggleButton({
       aria-label={ariaLabel ?? title}
       className={cx('ds-titlebar-sidebar-toggle ds-no-drag', className)}
     >
-      {children ?? <PanelLeft className="h-[13px] w-[13px]" strokeWidth={1.55} />}
+      {children ?? <PanelLeft className="h-4 w-4" strokeWidth={1.75} />}
     </button>
   )
 }
@@ -58,15 +58,15 @@ export function SidebarFrame({
         className
       )}
     >
-      <div className="ds-sidebar-titlebar-spacer shrink-0 pb-3 pt-3">
-        <div className="ds-sidebar-titlebar-row flex min-h-[34px] items-start justify-between">
-          <div aria-hidden className="ds-titlebar-safe-block min-w-[86px]" />
+      <div className="ds-sidebar-titlebar-spacer shrink-0 pb-2 pt-2.5">
+        <div className="ds-sidebar-titlebar-row flex min-h-[32px] items-center justify-between">
+          <div aria-hidden className="ds-titlebar-safe-block min-w-[82px]" />
           {onCollapse ? (
             <SidebarTitlebarToggleButton
               onClick={onCollapse}
               title={t('sidebarCollapse')}
               ariaLabel={t('sidebarCollapse')}
-              className="ds-sidebar-titlebar-toggle mt-[5px]"
+              className="ds-sidebar-titlebar-toggle"
             />
           ) : null}
         </div>
@@ -123,29 +123,29 @@ export function SidebarCommandRow({
       aria-current={active && activeSemantics === 'current' ? 'page' : undefined}
       aria-pressed={activeSemantics === 'pressed' ? active : undefined}
       className={cx(
-        'flex min-h-[34px] w-full items-center gap-2.5 rounded-[8px] px-3 py-1.5 text-[13px] font-normal transition',
+        'group flex min-h-[34px] w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition',
         disabled
-          ? 'cursor-not-allowed text-[#a8a8a8] opacity-55'
+          ? 'cursor-not-allowed text-ds-faint opacity-50'
           : active
-            ? 'bg-[var(--ds-sidebar-row-active)] text-[#1f1f1f] shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)] dark:text-white'
+            ? 'bg-[var(--ds-sidebar-row-active)] font-medium text-ds-ink shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)]'
             : footer
-              ? 'text-[#4f4f4f] hover:bg-[var(--ds-sidebar-row-hover)] hover:text-[#1f1f1f] dark:text-white/70 dark:hover:text-white'
+              ? 'font-normal text-ds-muted hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink'
               : accent
-                ? 'text-[#1f1f1f] hover:bg-[var(--ds-sidebar-row-hover)] dark:text-white'
-                : 'text-[#343434] hover:bg-[var(--ds-sidebar-row-hover)] hover:text-[#1f1f1f] dark:text-white/75 dark:hover:text-white'
+                ? 'font-medium text-ds-ink hover:bg-[var(--ds-sidebar-row-hover)]'
+                : 'font-normal text-ds-muted hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink'
       )}
     >
       <span
         className={cx(
-          'flex h-5 w-5 shrink-0 items-center justify-center',
-          accent ? 'text-[#1f1f1f] dark:text-white' : footer ? 'text-[#888888]' : 'text-[#343434] dark:text-white/75'
+          'flex h-5 w-5 shrink-0 items-center justify-center transition-colors',
+          active ? 'text-accent' : accent ? 'text-ds-ink' : 'text-ds-faint group-hover:text-ds-ink'
         )}
       >
         {icon}
       </span>
       <span className="min-w-0 flex-1 truncate text-left">{label}</span>
       {shortcut ? (
-        <kbd className="ds-kbd hidden items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-ds-faint sm:inline-flex">
+        <kbd className="ds-kbd hidden shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[11.5px] font-medium text-ds-faint sm:inline-flex">
           <Command className="h-2.5 w-2.5" strokeWidth={2} />
           {shortcut.replace('⌘', '')}
         </kbd>
@@ -166,8 +166,8 @@ export function SidebarSectionHeader({
   actions
 }: SidebarSectionHeaderProps): ReactElement {
   return (
-    <div className="flex items-center justify-between px-2.5 pb-2 pt-5">
-      <span className="min-w-0 truncate text-[12px] font-normal text-[#9aa5b5] dark:text-white/35">
+    <div className="flex items-center justify-between px-2.5 pb-1.5 pt-4">
+      <span className="min-w-0 truncate text-[11.5px] font-medium text-ds-faint">
         {label}
       </span>
       {actions ? <div className="flex shrink-0 items-center gap-0.5">{actions}</div> : null}
@@ -201,9 +201,7 @@ export function SidebarIconButton({
   const toneClass =
     tone === 'danger'
       ? 'hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300'
-      : tone === 'accent'
-        ? 'hover:bg-[var(--ds-sidebar-row-hover)] hover:text-[#1f1f1f] dark:hover:text-white'
-        : 'hover:bg-[var(--ds-sidebar-row-hover)] hover:text-[#1f1f1f] dark:hover:text-white'
+      : 'hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink'
 
   return (
     <button
@@ -217,8 +215,8 @@ export function SidebarIconButton({
         onClick?.()
       }}
       className={cx(
-        'ds-no-drag inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[#9a9a9a] transition disabled:cursor-not-allowed disabled:opacity-40 dark:text-white/45',
-        active ? 'bg-[var(--ds-sidebar-row-active)] text-[#1f1f1f] shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)] dark:text-white' : toneClass,
+        'ds-no-drag inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-ds-faint transition disabled:cursor-not-allowed disabled:opacity-40',
+        active ? 'bg-[var(--ds-sidebar-row-active)] text-ds-ink shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)]' : toneClass,
         className
       )}
       title={title}
@@ -253,13 +251,13 @@ export function SidebarSearchField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="h-8 w-full rounded-[8px] border border-transparent bg-[var(--ds-sidebar-field-bg)] pl-7 pr-7 text-[13px] text-[#1f1f1f] outline-none transition placeholder:text-[#9aa5b5] focus:bg-[var(--ds-sidebar-field-focus)] dark:text-white"
+        className="h-8 w-full rounded-lg border border-transparent bg-[var(--ds-sidebar-field-bg)] pl-7 pr-7 text-[13px] text-ds-ink outline-none transition placeholder:text-ds-faint focus:border-ds-border focus:bg-[var(--ds-sidebar-field-focus)]"
       />
       {value.trim() ? (
         <button
           type="button"
           onClick={() => onChange('')}
-          className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-[#9a9a9a] transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-[#1f1f1f] dark:hover:text-white"
+          className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-ds-faint transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink"
           title={clearLabel}
           aria-label={clearLabel}
         >
@@ -315,8 +313,14 @@ export function SidebarTreeRow({
         : 'opacity-55 group-hover:opacity-100 focus-within:opacity-100'
   const actionsWrapClass =
     actionsLayout === 'overlay'
-      ? 'absolute inset-y-0 right-1.5 flex items-center gap-0.5'
+      ? 'absolute inset-y-0 right-1 flex items-center gap-0.5'
       : 'mr-1.5 flex shrink-0 items-center gap-0.5'
+  const overlayBackdropClass =
+    actionsLayout === 'overlay'
+      ? active
+        ? 'rounded-md bg-[var(--ds-sidebar-row-active)] pl-1.5 shadow-[-10px_0_12px_-4px_var(--ds-sidebar-row-active)]'
+        : 'rounded-md bg-[var(--ds-sidebar-row-hover)] pl-1.5 shadow-[-10px_0_12px_-4px_var(--ds-sidebar-row-hover)]'
+      : ''
   const trailingWrapClass =
     actionsLayout === 'overlay'
       ? 'mr-1.5 flex shrink-0 items-center gap-0.5 transition group-hover:opacity-0 group-focus-within:opacity-0'
@@ -325,12 +329,10 @@ export function SidebarTreeRow({
   return (
     <div
       className={cx(
-        'group relative flex w-full items-center overflow-hidden rounded-[8px] text-[13px] font-normal transition',
-        outlined
-          ? 'bg-[var(--ds-sidebar-row-active)] text-[#1f1f1f] shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)] dark:text-white'
-          : active
-            ? 'bg-[var(--ds-sidebar-row-active)] text-[#1f1f1f] shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)] dark:text-white'
-            : 'text-[#343434] hover:bg-[var(--ds-sidebar-row-hover)] dark:text-white/75',
+        'group relative flex w-full items-center overflow-hidden rounded-lg text-[13px] transition',
+        outlined || active
+          ? 'bg-[var(--ds-sidebar-row-active)] font-medium text-ds-ink shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)]'
+          : 'font-normal text-ds-muted hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink',
         className
       )}
       title={title}
@@ -361,7 +363,7 @@ export function SidebarTreeRow({
       {trailing ? <div className={trailingWrapClass}>{trailing}</div> : null}
       {actions ? (
         <div className={actionsWrapClass}>
-          <div className={cx('flex shrink-0 items-center gap-0.5 transition', actionsClass)}>
+          <div className={cx('flex shrink-0 items-center gap-0.5 transition', overlayBackdropClass, actionsClass)}>
             {actions}
           </div>
         </div>

@@ -149,10 +149,10 @@ describe('upstream model picker list', () => {
       if (result.ok) {
         expect(result.modelIds).toEqual([
           'auto',
-          'agnes-2.0-flash',
           'custom-provider-model',
           'deepseek-flash'
         ])
+        expect(result.modelIds).not.toContain('agnes-2.0-flash')
         expect(result.modelIds).not.toContain('deepseek-chat')
         expect(result.modelIds).not.toContain('deepseek-reasoner')
         expect(result.modelGroups?.find((group) => group.providerId === 'deepseek')?.modelIds)
@@ -221,6 +221,38 @@ describe('upstream model picker list', () => {
       }
     } finally {
       globalThis.fetch = originalFetch
+    }
+  })
+
+  it('marks configured metadata for keyed providers, local loopback servers, and unconfigured remote providers', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'workwise-models-'))
+    const input = settings(dataDir, 'custom-provider-model')
+    input.provider.providers.push(
+      {
+        id: 'ollama',
+        name: 'Ollama 本地模型',
+        apiKey: '',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        endpointFormat: 'chat_completions',
+        models: ['qwen3:14b']
+      },
+      {
+        id: 'openai',
+        name: 'OpenAI',
+        apiKey: '',
+        baseUrl: 'https://api.openai.com/v1',
+        endpointFormat: 'chat_completions',
+        models: ['gpt-5.4']
+      }
+    )
+
+    const result = await fetchUpstreamModelIds(input, '')
+    expect(result).toMatchObject({ ok: true })
+    if (result.ok) {
+      expect(result.modelGroups?.find((group) => group.providerId === 'custom-provider')?.configured).toBe(true)
+      expect(result.modelGroups?.find((group) => group.providerId === 'ollama')?.configured).toBe(true)
+      expect(result.modelGroups?.find((group) => group.providerId === 'openai')?.configured).toBe(false)
+      expect(result.modelGroups?.find((group) => group.providerId === 'deepseek')?.configured).toBe(false)
     }
   })
 })

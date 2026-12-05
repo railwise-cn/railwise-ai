@@ -132,10 +132,20 @@ export class PersistentApprovalGate implements ApprovalGate {
     if (decision === 'allow' && approval && scope !== 'once') {
       const extraThreads = owner?.originThreadId && owner.originThreadId !== approval.threadId ? [owner.originThreadId] : []
       this.sessionRules.recordFromApproval(approval, scope, extraThreads, now)
-      this.resolveMatchingPendingForThread(approval.threadId, extraThreads)
+      const siblings = this.resolveMatchingPendingForThread(approval.threadId, extraThreads)
+      if (siblings.length > 0) this.autoResolvedByTrigger.set(id, siblings)
     }
     this.flush()
     return true
+  }
+
+  private readonly autoResolvedByTrigger = new Map<string, ApprovalRequest[]>()
+
+  takeAutoResolvedApprovals(triggerApprovalId?: string): ApprovalRequest[] {
+    if (!triggerApprovalId) return []
+    const items = this.autoResolvedByTrigger.get(triggerApprovalId) ?? []
+    this.autoResolvedByTrigger.delete(triggerApprovalId)
+    return items
   }
 
   private resolveMatchingPendingForThread(threadId: string, extraThreadIds: readonly string[] = []): ApprovalRequest[] {

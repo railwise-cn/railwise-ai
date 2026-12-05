@@ -161,8 +161,9 @@ describe('Memory store and recall', () => {
     await bootstrapThread(h2, { workspace: '/tmp/ws', request: { prompt: 'frontend pnpm setup?' } })
     await h2.loop.runTurn(h2.threadId, h2.turnId)
     const finalInstructions = seenRequests.at(-1)?.contextInstructions?.join('\n') ?? ''
+    const finalStableInstructions = seenRequests.at(-1)?.stableContextInstructions?.join('\n') ?? ''
     expect(finalInstructions).not.toContain(memory.id)
-    expect(finalInstructions).toContain('Shell runtime:')
+    expect(finalStableInstructions).toContain('Shell runtime:')
   })
 
   it('writes memory records atomically (no .tmp file left on success)', async () => {

@@ -524,11 +524,15 @@ async function discoverSkills(
   scopedRoots: ReadonlyMap<string, string>,
   onProgress: (loaded: DiscoveredSkills) => void
 ): Promise<DiscoveredSkills> {
-  const skills: LoadedSkill[] = []
+  const discovered: Array<{ skill: LoadedSkill; discoveryRoot: string }> = []
   const validationErrors: Array<{ root: string; message: string }> = []
+  const seenRoots = new Set<string>()
   for (const rawRoot of config.roots) {
     const root = resolve(rawRoot)
     const workspace = scopedRoots.get(root)
+    const rootKey = JSON.stringify([workspace, root])
+    if (seenRoots.has(rootKey)) continue
+    seenRoots.add(rootKey)
     const verifiedPluginRoot = workspace && config.pluginRoots?.some(plugin =>
       resolve(plugin.root) === root && plugin.workspace && resolve(plugin.workspace) === workspace
     ) ? root : undefined
@@ -542,35 +546,48 @@ async function discoverSkills(
     try {
       const candidates = await packageCandidates(root).catch((error) => {
         validationErrors.push({ root, message: errorMessage(error) })
-        skills.push(...previousInScope.filter((skill) => skill.root === root || skill.root.startsWith(root + sep)))
+        for (const prev of previousInScope.filter((skill) => skill.root === root || skill.root.startsWith(root + sep))) {
+          discovered.push({ skill: prev, discoveryRoot: root })
+        }
         return []
       })
       for (const candidate of candidates) {
         const loaded = await loadSkillPackage(candidate, config.legacySkillMd).catch((error) => {
           validationErrors.push({ root: candidate, message: errorMessage(error) })
-          skills.push(...previousInScope.filter((skill) => skill.root === candidate))
+          for (const prev of previousInScope.filter((skill) => skill.root === candidate)) {
+            discovered.push({ skill: prev, discoveryRoot: root })
+          }
           return null
         })
         if (loaded) {
           loaded.workspace = workspace
           loaded.resourceScope = await snapshotResourceScope(loaded, verifiedPluginRoot).catch(() => undefined)
           loaded.dependencyInstructions = await loadCatalogDependencyInstructions(loaded, root)
-          skills.push(loaded)
-          onProgress({ skills: uniqueSkills(skills), validationErrors: [...validationErrors] })
+          discovered.push({ skill: loaded, discoveryRoot: root })
+          onProgress({ skills: uniqueSkills(discovered.map((entry) => entry.skill)), validationErrors: [...validationErrors] })
         }
       }
-      onProgress({ skills: uniqueSkills(skills), validationErrors: [...validationErrors] })
+      onProgress({ skills: uniqueSkills(discovered.map((entry) => entry.skill)), validationErrors: [...validationErrors] })
     } finally {
       clearTimeout(pendingRootTimer)
     }
   }
-  const unique = new Map<string, LoadedSkill>()
-  for (const skill of skills) {
-    const key = skillScopeKey(skill)
-    if (!unique.has(key)) unique.set(key, skill)
-    else validationErrors.push({ root: skill.root, message: `duplicate Skill id: ${skill.id}` })
+  const unique = new Map<string, { skill: LoadedSkill; discoveryRoot: string }>()
+  for (const entry of discovered) {
+    const key = skillScopeKey(entry.skill)
+    const existing = unique.get(key)
+    if (!existing) {
+      unique.set(key, entry)
+    } else if (existing.discoveryRoot === entry.discoveryRoot) {
+      // Report duplicate ids only when two packages inside the same root collide.
+      // Cross-root matches follow deterministic root precedence (higher-priority root wins).
+      validationErrors.push({ root: entry.skill.root, message: `duplicate Skill id: ${entry.skill.id}` })
+    }
   }
-  return { skills: [...unique.values()].sort((a, b) => a.id.localeCompare(b.id)), validationErrors }
+  return {
+    skills: [...unique.values()].map((entry) => entry.skill).sort((a, b) => a.id.localeCompare(b.id)),
+    validationErrors
+  }
 }
 
 function uniqueSkills(skills: LoadedSkill[]): LoadedSkill[] {

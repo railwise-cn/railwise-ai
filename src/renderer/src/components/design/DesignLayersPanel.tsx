@@ -1,7 +1,21 @@
 import type { ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from 'react-i18next'
-import { Eye, EyeOff, Lock, Unlock } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Circle,
+  Diamond,
+  Eye,
+  EyeOff,
+  Folder,
+  Frame,
+  Image,
+  Lock,
+  Minus,
+  Square,
+  Type,
+  Unlock
+} from 'lucide-react'
 import type { DesignElement } from '@shared/design-document'
 import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
 
@@ -75,7 +89,7 @@ export function DesignLayersPanel(): ReactElement {
                   isSelected ? 'bg-accent/10' : 'hover:bg-ds-hover/40'
                 } ${element.hidden ? 'opacity-50' : ''}`}
               >
-                <span className="text-[10px] font-mono text-ds-faint">
+                <span className="flex shrink-0 items-center justify-center text-ds-faint">
                   {layerIcon(element.type)}
                 </span>
                 <span className={`min-w-0 flex-1 truncate text-[12px] ${isSelected ? 'text-accent' : 'text-ds-ink'}`}>
@@ -114,18 +128,18 @@ export function DesignLayersPanel(): ReactElement {
   )
 }
 
-/** 元素类型 → 图层面板里的图标字符 */
-function layerIcon(type: DesignElement['type']): string {
+/** 元素类型 → 图层面板里的图标 */
+function layerIcon(type: DesignElement['type']): ReactElement {
   switch (type) {
-    case 'rect': return '▭'
-    case 'ellipse': return '◯'
-    case 'line': return '╱'
-    case 'text': return 'T'
-    case 'image': return '🖼'
-    case 'path': return '⬈'
-    case 'preset': return '◆'
-    case 'group': return '▣'
-    default: return '·'
+    case 'rect': return <Square className="h-3.5 w-3.5" strokeWidth={1.8} />
+    case 'ellipse': return <Circle className="h-3.5 w-3.5" strokeWidth={1.8} />
+    case 'line': return <Minus className="h-3.5 w-3.5" strokeWidth={1.8} />
+    case 'text': return <Type className="h-3.5 w-3.5" strokeWidth={1.8} />
+    case 'image': return <Image className="h-3.5 w-3.5" strokeWidth={1.8} />
+    case 'path': return <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.8} />
+    case 'preset': return <Diamond className="h-3.5 w-3.5" strokeWidth={1.8} />
+    case 'group': return <Folder className="h-3.5 w-3.5" strokeWidth={1.8} />
+    default: return <Frame className="h-3.5 w-3.5" strokeWidth={1.8} />
   }
 }
 

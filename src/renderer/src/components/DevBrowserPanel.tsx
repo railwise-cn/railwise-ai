@@ -426,7 +426,7 @@ export function DevBrowserPanel({
             <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
           </button>
         </div>
-        <form onSubmit={submitUrl} className="flex h-12 min-w-0 items-center gap-2 px-3">
+        <form onSubmit={submitUrl} className="flex min-h-12 min-w-0 flex-wrap items-center gap-2 px-3 py-1.5">
           <button
             type="button"
             onClick={onCollapse}
@@ -474,9 +474,9 @@ export function DevBrowserPanel({
             </button>
           </div>
 
-          <div className="flex h-8 min-w-[7rem] flex-1 items-center gap-2 rounded-full border border-ds-border-muted bg-ds-surface-subtle px-3 text-ds-muted transition focus-within:border-ds-border-strong focus-within:bg-white dark:bg-white/[0.07] dark:focus-within:bg-white/10">
+          <div className="flex h-8 min-w-[120px] flex-1 items-center gap-2 rounded-full border border-ds-border-muted bg-ds-surface-subtle px-3 text-ds-muted transition focus-within:border-ds-border-strong focus-within:bg-white dark:bg-white/[0.07] dark:focus-within:bg-white/10">
             <Globe2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-            {artifactPreviewScope ? <><span className="min-w-0 truncate text-[13px] font-medium text-ds-ink">{t('taskArtifactManagedStorage')} · {formatDevPreviewUrlLabel(activeUrl!)}</span>{activeUrl === normalizedPreferredUrl && sourceEvidenceStatus ? <span role="status" className="shrink-0 text-[11px] text-ds-muted">{t(sourceEvidenceStatus === 'draft' ? 'taskArtifactSourceEvidenceDraft' : 'taskArtifactSourceEvidenceVerified')}</span> : null}</> : <input
+            {artifactPreviewScope ? <><span className="min-w-0 truncate text-[13px] font-medium text-ds-ink">{t('taskArtifactManagedStorage')} · {formatDevPreviewUrlLabel(activeUrl!)}</span>{activeUrl === normalizedPreferredUrl && sourceEvidenceStatus ? <span role="status" className="shrink-0 whitespace-nowrap text-[11px] text-ds-muted">{t(sourceEvidenceStatus === 'draft' ? 'taskArtifactSourceEvidenceDraft' : 'taskArtifactSourceEvidenceVerified')}</span> : null}</> : <input
               value={draftUrl}
               onChange={(event) => setDraftUrl(event.target.value)}
               className="h-full w-full min-w-0 bg-transparent text-[13px] font-medium text-ds-ink outline-none"

@@ -26,6 +26,7 @@ export async function waitForApprovalDecision(request: () => Promise<'allow' | '
 export interface ApprovalGate {
   request(approval: ApprovalRequest): Promise<'allow' | 'deny'>
   decide(approvalId: string, decision: 'allow' | 'deny', reason?: string, scope?: 'once' | 'similar' | 'session'): boolean
+  takeAutoResolvedApprovals?(triggerApprovalId?: string): ApprovalRequest[]
   autoAllowIfMatched?(approval: ApprovalRequest): boolean
   setSessionAllowAll?(threadId: string, enabled: boolean): ApprovalRequest[] | void
   isSessionAllowAll?(threadId: string): boolean

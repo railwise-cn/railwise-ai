@@ -116,11 +116,14 @@ export class CapabilityRegistry {
     const specs: CapabilityToolSpec[] = []
     for (const record of this.tools.values()) {
       if (!this.canUseProvider(record.provider, context)) continue
-      if (!this.canUseTool(record.tool.name, context)) continue
+      if (!this.canUseTool(record.tool.name, context, record.tool.aliasOf)) continue
       if (!isToolAdvertisedInSandbox(record.tool, context)) continue
       if (context && record.tool.contextBlock?.(context)) continue
       if (record.tool.shouldAdvertise) {
         if (!context || !record.tool.shouldAdvertise(context)) continue
+      }
+      if (record.tool.shouldAdvertiseInCatalog && !record.tool.shouldAdvertiseInCatalog(context)) {
+        continue
       }
       specs.push({
         name: record.tool.name,
@@ -149,7 +152,7 @@ export class CapabilityRegistry {
     }
     const contextBlock = record.tool.contextBlock?.(context)
     if (contextBlock) throw Object.assign(new Error(contextBlock.message), { code: contextBlock.code })
-    if (!this.canUseTool(toolName, context)) {
+    if (!this.canUseTool(toolName, context, record.tool.aliasOf)) {
       throw new Error(`tool ${toolName} is not advertised by active tool policy`)
     }
     const sandboxBlock = sandboxBlockForTool(record.tool, context)
@@ -198,17 +201,24 @@ export class CapabilityRegistry {
     return true
   }
 
-  private canUseTool(toolName: string, context?: ToolHostContext): boolean {
+  private canUseTool(toolName: string, context?: ToolHostContext, aliasOf?: string): boolean {
     if (context?.disallowedToolNames?.includes(toolName)) {
       return false
     }
-    if (isPlanModeContext(context) && !PLAN_MODE_ALLOWED_TOOL_NAMES.has(toolName)) {
+    if (aliasOf && context?.disallowedToolNames?.includes(aliasOf)) {
+      return false
+    }
+    if (
+      isPlanModeContext(context) &&
+      !PLAN_MODE_ALLOWED_TOOL_NAMES.has(toolName) &&
+      !(aliasOf && PLAN_MODE_ALLOWED_TOOL_NAMES.has(aliasOf))
+    ) {
       return false
     }
     const allowed = context?.allowedToolNames
-    if (allowed && !allowed.includes(toolName)) return false
+    if (allowed && !allowed.includes(toolName) && !(aliasOf && allowed.includes(aliasOf))) return false
     const granted = context?.executionGrant?.allowedToolNames
-    return !granted || granted.includes(toolName)
+    return !granted || granted.includes(toolName) || Boolean(aliasOf && granted.includes(aliasOf))
   }
 }
 

@@ -10,6 +10,7 @@ export function estimateModelRequestInputTokens(request: ModelRequest): number {
   let tokens = 0
   tokens += estimateText(request.systemPrompt)
   tokens += estimateText(request.modeInstruction)
+  tokens += estimateText(request.stableContextInstructions?.join('\n'))
   tokens += estimateText(request.contextInstructions?.join('\n'))
   tokens += estimateItems(request.prefix)
   tokens += estimateItems(request.history)

@@ -1,4 +1,8 @@
-import { flushDesignWorkspaceSafely, isDesignWorkspaceReadyForUpdate } from '../design/design-workspace-safety'
+import {
+  flushDesignWorkspaceSafely,
+  isDesignSessionBusyOrNativeDirty,
+  isDesignWorkspaceReadyForUpdate
+} from '../design/design-workspace-safety'
 import i18n from '../i18n'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 
@@ -17,7 +21,10 @@ export function protectDesignNavigation(rawSet: ChatStoreSet, get: ChatStoreGet)
     const leavingDesign = before.route === 'design' &&
       ((patch.route !== undefined && patch.route !== 'design') ||
        (patch.workspaceRoot !== undefined && patch.workspaceRoot !== before.workspaceRoot))
-    if (!leavingDesign || isDesignWorkspaceReadyForUpdate()) {
+    // Without a workspace root on disk, an in-memory scratch canvas cannot be persisted yet
+    // and remains retained in useDesignWorkspaceStore across route switches; never trap navigation.
+    const canLeaveScratchCanvas = !before.workspaceRoot?.trim() && !isDesignSessionBusyOrNativeDirty()
+    if (!leavingDesign || isDesignWorkspaceReadyForUpdate() || canLeaveScratchCanvas) {
       rawSet(patch)
       return
     }

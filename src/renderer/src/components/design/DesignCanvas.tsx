@@ -63,6 +63,8 @@ export function DesignCanvas(): ReactElement | null {
   const resizeStateRef = useRef<{
     handle: ResizeHandle
     startBounds: ElementBounds
+    startPointerSvg: { x: number; y: number }
+    rotation: number
     elementId: string
   } | null>(null)
   const rotateStateRef = useRef<{
@@ -80,6 +82,10 @@ export function DesignCanvas(): ReactElement | null {
   const [isResizing, setIsResizing] = useState(false)
   const [isRotating, setIsRotating] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
+  const [pointerActive, setPointerActive] = useState(false)
+  const [editingTextId, setEditingTextId] = useState<string | null>(null)
+  const [editingTextDraft, setEditingTextDraft] = useState('')
+  const inlineTextRef = useRef<HTMLTextAreaElement | null>(null)
   const [fitScale, setFitScale] = useState(1)
   const [manualScale, setManualScale] = useState<number | null>(null)
   const [pan, setPan] = useState<DesignCanvasPan>({ x: 0, y: 0 })
@@ -110,7 +116,15 @@ export function DesignCanvas(): ReactElement | null {
     setPan({ x: 0, y: 0 })
     panStateRef.current = null
     setIsPanning(false)
+    setEditingTextId(null)
   }, [activePageId, document?.id])
+
+  useEffect(() => {
+    if (editingTextId && inlineTextRef.current) {
+      inlineTextRef.current.focus()
+      inlineTextRef.current.select()
+    }
+  }, [editingTextId])
 
   const screenToSvg = useCallback((clientX: number, clientY: number): { x: number; y: number } => {
     const svg = svgRef.current
@@ -122,6 +136,131 @@ export function DesignCanvas(): ReactElement | null {
     const transformed = pt.matrixTransform(ctm.inverse())
     return { x: transformed.x, y: transformed.y }
   }, [])
+
+  const commitInlineTextEdit = useCallback((): void => {
+    if (!editingTextId) return
+    const targetId = editingTextId
+    const nextText = editingTextDraft
+    setEditingTextId(null)
+    const currentPage = useDesignWorkspaceStore.getState().getActivePage()
+    const target = currentPage?.elements.find((el) => el.id === targetId)
+    if (target && target.type === 'text' && !target.locked && (target.text ?? '') !== nextText) {
+      updateElement(targetId, { text: nextText })
+    }
+  }, [editingTextDraft, editingTextId, updateElement])
+
+  const processPointerMove = useCallback((clientX: number, clientY: number, shiftKey: boolean): void => {
+    const panState = panStateRef.current
+    if (panState) {
+      const deltaX = clientX - panState.startClientX
+      const deltaY = clientY - panState.startClientY
+      if (Math.abs(deltaX) + Math.abs(deltaY) > 2) panState.moved = true
+      setPan(moveDesignCanvasPan(panState.startPan, deltaX, deltaY))
+      return
+    }
+    const rotate = rotateStateRef.current
+    if (rotate) {
+      if (!isRotating) {
+        setIsRotating(true)
+        beginTransientChange()
+      }
+      const svgPos = screenToSvg(clientX, clientY)
+      const newRotation = computeRotation(rotate.centerX, rotate.centerY, svgPos.x, svgPos.y, shiftKey)
+      updateElement(rotate.elementId, { rotation: newRotation })
+      return
+    }
+    const resize = resizeStateRef.current
+    if (resize) {
+      if (!isResizing) {
+        setIsResizing(true)
+        beginTransientChange()
+      }
+      const svgPos = screenToSvg(clientX, clientY)
+      const newBounds = computeResizedBounds(
+        resize.handle,
+        resize.startBounds,
+        svgPos.x - resize.startPointerSvg.x,
+        svgPos.y - resize.startPointerSvg.y,
+        { rotation: resize.rotation, preserveAspectRatio: shiftKey }
+      )
+      updateElement(resize.elementId, { x: newBounds.x, y: newBounds.y, w: newBounds.w, h: newBounds.h })
+      return
+    }
+    const drag = dragStateRef.current
+    if (!drag) return
+    if (!isDragging) {
+      setIsDragging(true)
+      beginTransientChange()
+    }
+    const currentPage = useDesignWorkspaceStore.getState().getActivePage()
+    if (!currentPage) return
+    const svgPos = screenToSvg(clientX, clientY)
+    const dx = svgPos.x - drag.startSvgX
+    const dy = svgPos.y - drag.startSvgY
+
+    let snapDx = 0
+    let snapDy = 0
+    if (drag.elementStarts.size === 1) {
+      const [entry] = drag.elementStarts
+      if (entry) {
+        const [elId, start] = entry
+        const origEl = currentPage.elements.find((e) => e.id === elId)
+        if (origEl) {
+          const newBounds = { x: start.x + dx, y: start.y + dy, w: origEl.w, h: origEl.h }
+          const otherBounds = currentPage.elements
+            .filter((e) => !drag.elementStarts.has(e.id))
+            .map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h }))
+          const snap = computeSnap(newBounds, otherBounds, currentPage.width, currentPage.height)
+          snapDx = snap.dx
+          snapDy = snap.dy
+          setSnapLines(snap.lines)
+        }
+      }
+    }
+
+    for (const [elementId, start] of drag.elementStarts) {
+      updateElement(elementId, {
+        x: Math.round(start.x + dx + snapDx),
+        y: Math.round(start.y + dy + snapDy)
+      })
+    }
+  }, [beginTransientChange, isDragging, isResizing, isRotating, screenToSvg, updateElement])
+
+  const finishPointerInteraction = useCallback((): void => {
+    panStateRef.current = null
+    setIsPanning(false)
+    setPointerActive(false)
+    const wasDragging = dragStateRef.current !== null
+    const wasResizing = resizeStateRef.current !== null
+    const wasRotating = rotateStateRef.current !== null
+    dragStateRef.current = null
+    resizeStateRef.current = null
+    rotateStateRef.current = null
+    setIsDragging(false)
+    setIsResizing(false)
+    setIsRotating(false)
+    if (wasDragging || wasResizing || wasRotating) endTransientChange()
+    setSnapLines([])
+  }, [endTransientChange])
+
+  // Capture pointer events on window during drag/resize/rotate/pan so fast drags outside canvas never stick or abort
+  useEffect(() => {
+    if (!pointerActive) return
+    const onWindowMove = (event: MouseEvent): void => {
+      processPointerMove(event.clientX, event.clientY, event.shiftKey)
+    }
+    const onWindowUp = (): void => {
+      finishPointerInteraction()
+    }
+    window.addEventListener('mousemove', onWindowMove)
+    window.addEventListener('mouseup', onWindowUp)
+    window.addEventListener('blur', onWindowUp)
+    return () => {
+      window.removeEventListener('mousemove', onWindowMove)
+      window.removeEventListener('mouseup', onWindowUp)
+      window.removeEventListener('blur', onWindowUp)
+    }
+  }, [finishPointerInteraction, pointerActive, processPointerMove])
 
   if (!document || !activePageId) return null
 
@@ -150,6 +289,7 @@ export function DesignCanvas(): ReactElement | null {
     const isEmptyViewport = target === event.currentTarget
     const isCanvasBackground = target === svgRef.current
     if (!isEmptyViewport && !isCanvasBackground) return
+    if (editingTextId) commitInlineTextEdit()
     panStateRef.current = {
       startClientX: event.clientX,
       startClientY: event.clientY,
@@ -157,10 +297,12 @@ export function DesignCanvas(): ReactElement | null {
       moved: false
     }
     setIsPanning(true)
+    setPointerActive(true)
     event.preventDefault()
   }
 
   const handleElementMouseDown = (element: DesignElement, event: React.MouseEvent): void => {
+    if (editingTextId && editingTextId !== element.id) commitInlineTextEdit()
     // Ctrl/Cmd+Click 切换选中；普通点击如果未选中则单选
     if (event.ctrlKey || event.metaKey) {
       if (selectedIdSet.has(element.id)) {
@@ -175,11 +317,6 @@ export function DesignCanvas(): ReactElement | null {
     // 锁定的元素不可拖拽
     if (element.locked) return
 
-    // 准备拖拽：记录所有选中元素的初始位置。
-    // 注意：必须读 store 的最新状态（get().selectedElementIds），
-    // 而非组件渲染时的 selectedIdSet 快照——因为上面的选中操作
-    // 刚更新了 store，但 selectedIdSet 还是旧值，会导致 Ctrl+Click
-    // 追加选中后拖拽时只拖新元素而非全部选中。
     const currentSelectedIds = useDesignWorkspaceStore.getState().selectedElementIds
     const currentSelectedSet = new Set(currentSelectedIds)
     const svgPos = screenToSvg(event.clientX, event.clientY)
@@ -198,7 +335,18 @@ export function DesignCanvas(): ReactElement | null {
       startSvgY: svgPos.y,
       elementStarts
     }
+    setPointerActive(true)
     event.stopPropagation()
+  }
+
+  const handleElementDoubleClick = (element: DesignElement, event: React.MouseEvent): void => {
+    event.stopPropagation()
+    if (element.type !== 'text' || element.locked) return
+    dragStateRef.current = null
+    setPointerActive(false)
+    selectElement(element.id)
+    setEditingTextId(element.id)
+    setEditingTextDraft(element.text ?? '')
   }
 
   // 手柄 mousedown：开始 resize（仅单选时）
@@ -208,9 +356,12 @@ export function DesignCanvas(): ReactElement | null {
     resizeStateRef.current = {
       handle,
       startBounds: { x: element.x, y: element.y, w: element.w, h: element.h },
+      startPointerSvg: screenToSvg(event.clientX, event.clientY),
+      rotation: element.rotation ?? 0,
       elementId: element.id
     }
     dragStateRef.current = null
+    setPointerActive(true)
   }
 
   // 旋转手柄 mousedown：开始旋转（仅单选时）
@@ -223,111 +374,17 @@ export function DesignCanvas(): ReactElement | null {
       centerY: element.y + element.h / 2
     }
     dragStateRef.current = null
+    setPointerActive(true)
   }
 
   const handleMouseMove = (event: React.MouseEvent): void => {
-    const panState = panStateRef.current
-    if (panState) {
-      const deltaX = event.clientX - panState.startClientX
-      const deltaY = event.clientY - panState.startClientY
-      if (Math.abs(deltaX) + Math.abs(deltaY) > 2) panState.moved = true
-      setPan(moveDesignCanvasPan(panState.startPan, deltaX, deltaY))
-      return
-    }
-    // 旋转优先级最高
-    const rotate = rotateStateRef.current
-    if (rotate) {
-      if (!isRotating) {
-        setIsRotating(true)
-        beginTransientChange()
-      }
-      const svgPos = screenToSvg(event.clientX, event.clientY)
-      const newRotation = computeRotation(
-        rotate.centerX,
-        rotate.centerY,
-        svgPos.x,
-        svgPos.y,
-        event.shiftKey
-      )
-      updateElement(rotate.elementId, { rotation: newRotation })
-      return
-    }
-    // resize 优先于拖拽
-    const resize = resizeStateRef.current
-    if (resize) {
-      if (!isResizing) {
-        setIsResizing(true)
-        beginTransientChange()
-      }
-      const svgPos = screenToSvg(event.clientX, event.clientY)
-      const handleStart = handlePosition(resize.handle, resize.startBounds)
-      const newBounds = computeResizedBounds(
-        resize.handle,
-        resize.startBounds,
-        svgPos.x - handleStart.x,
-        svgPos.y - handleStart.y
-      )
-      updateElement(resize.elementId, { x: newBounds.x, y: newBounds.y, w: newBounds.w, h: newBounds.h })
-      return
-    }
-    const drag = dragStateRef.current
-    if (!drag) return
-    if (!isDragging) {
-      // 第一次实际移动时才开始 transient（避免点击选中也记录历史）
-      setIsDragging(true)
-      beginTransientChange()
-    }
-
-    const svgPos = screenToSvg(event.clientX, event.clientY)
-    const dx = svgPos.x - drag.startSvgX
-    const dy = svgPos.y - drag.startSvgY
-
-    // 单选拖拽时计算吸附
-    let snapDx = 0
-    let snapDy = 0
-    if (drag.elementStarts.size === 1) {
-      const [entry] = drag.elementStarts
-      if (entry) {
-        const [elId, start] = entry
-        const newBounds = { x: start.x + dx, y: start.y + dy, w: 0, h: 0 }
-        // 找到原始元素获取 w/h
-        const origEl = page.elements.find((e) => e.id === elId)
-        if (origEl) {
-          newBounds.w = origEl.w
-          newBounds.h = origEl.h
-          const otherBounds = page.elements
-            .filter((e) => !drag.elementStarts.has(e.id))
-            .map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h }))
-          const snap = computeSnap(newBounds, otherBounds, page.width, page.height)
-          snapDx = snap.dx
-          snapDy = snap.dy
-          setSnapLines(snap.lines)
-        }
-      }
-    }
-
-    for (const [elementId, start] of drag.elementStarts) {
-      updateElement(elementId, {
-        x: Math.round(start.x + dx + snapDx),
-        y: Math.round(start.y + dy + snapDy)
-      })
-    }
+    if (pointerActive) return
+    processPointerMove(event.clientX, event.clientY, event.shiftKey)
   }
 
   const handleMouseUp = (): void => {
-    panStateRef.current = null
-    if (isPanning) setIsPanning(false)
-    const wasDragging = dragStateRef.current !== null
-    const wasResizing = resizeStateRef.current !== null
-    const wasRotating = rotateStateRef.current !== null
-    dragStateRef.current = null
-    resizeStateRef.current = null
-    rotateStateRef.current = null
-    if (isDragging) setIsDragging(false)
-    if (isResizing) setIsResizing(false)
-    if (isRotating) setIsRotating(false)
-    if (wasDragging || wasResizing || wasRotating) endTransientChange()
-    setSnapLines([])
+    if (pointerActive) return
+    finishPointerInteraction()
   }
 
   const scale = manualScale ?? fitScale
@@ -360,9 +417,8 @@ export function DesignCanvas(): ReactElement | null {
       onMouseDown={handleViewportMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
       onWheel={handleWheel}
-      style={{ touchAction: 'none', userSelect: 'none' }}
+      style={{ touchAction: 'none', userSelect: editingTextId ? 'text' : 'none' }}
     >
       <div
         className="absolute left-1/2 top-1/2 shadow-[0_8px_32px_rgba(15,23,42,0.12)]"
@@ -397,17 +453,19 @@ export function DesignCanvas(): ReactElement | null {
             />
           ) : sortedElements.map((element) => {
             const isSelected = selectedIdSet.has(element.id)
+            const isEditingThis = editingTextId === element.id
             return (
               <g
                 key={element.id}
                 onMouseDown={(event) => handleElementMouseDown(element, event)}
-                style={{ cursor: element.locked ? 'default' : isDragging ? 'grabbing' : 'grab' }}
+                onDoubleClick={(event) => handleElementDoubleClick(element, event)}
+                style={{ cursor: element.locked ? 'default' : isDragging ? 'grabbing' : 'grab', opacity: isEditingThis ? 0.15 : undefined }}
               >
                 <DesignElementRenderer
                   element={element}
                   assetDataUrl={element.imageAssetId ? assetDataUrls[element.imageAssetId] : undefined}
                 />
-                {isSelected ? (
+                {isSelected && !isEditingThis ? (
                   <SelectionOverlay
                     element={element}
                     showHandles={selectedElementIds.length === 1}
@@ -424,8 +482,44 @@ export function DesignCanvas(): ReactElement | null {
             : <line key={`snap-${i}`} x1={line.start} y1={line.position} x2={line.end} y2={line.position} stroke="#E11D48" strokeWidth={1} strokeDasharray="3 3" style={{ pointerEvents: 'none' }} />
           )}
         </svg>
+        {(() => {
+          const editingEl = editingTextId ? page.elements.find((e) => e.id === editingTextId) : null
+          if (!editingEl || editingEl.type !== 'text') return null
+          return (
+            <textarea
+              ref={inlineTextRef}
+              value={editingTextDraft}
+              onChange={(event) => setEditingTextDraft(event.target.value)}
+              onBlur={commitInlineTextEdit}
+              onMouseDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                event.stopPropagation()
+                if (event.key === 'Escape') {
+                  setEditingTextId(null)
+                } else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                  commitInlineTextEdit()
+                }
+              }}
+              style={{
+                position: 'absolute',
+                left: editingEl.x * scale,
+                top: editingEl.y * scale,
+                width: Math.max(80, editingEl.w * scale),
+                minHeight: Math.max(32, editingEl.h * scale),
+                fontSize: (editingEl.fontSize ?? 24) * scale,
+                fontFamily: editingEl.fontFamily ?? undefined,
+                fontWeight: editingEl.fontWeight ?? 'normal',
+                lineHeight: editingEl.lineHeight ?? 1.35,
+                textAlign: editingEl.textAlign ?? 'left',
+                color: formatSvgColor(editingEl.fill) ?? '#1A1A2E',
+                transform: editingEl.rotation ? `rotate(${editingEl.rotation}deg)` : undefined
+              }}
+              className="resize-none rounded border-2 border-accent bg-white/90 px-1 py-0.5 leading-snug outline-none shadow-md dark:bg-slate-900/90"
+            />
+          )
+        })()}
       </div>
-      <div className="ds-no-drag absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-lg border border-ds-border bg-ds-card/95 p-1 text-ds-muted shadow-sm backdrop-blur">
+      <div className="ds-no-drag absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-lg border border-ds-border bg-ds-card p-1 text-ds-muted shadow-sm">
         <button
           type="button"
           onClick={() => changeScale(-1)}

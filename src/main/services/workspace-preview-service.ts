@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises'
-import { extname } from 'node:path'
+import { dirname, extname, posix, resolve } from 'node:path'
 import JSZip from 'jszip'
 import MarkdownIt from 'markdown-it'
 import type {
@@ -105,7 +105,10 @@ export class WorkspacePreviewService {
     }
     if (extension === '.md' || extension === '.markdown' || extension === '.txt') {
       if (info.size > MAX_MARKDOWN_BYTES) return metadata(path, info.size, 'text/plain', 'Document is too large for rich Markdown preview.')
-      const source = await readFile(path, 'utf8')
+      const rawSource = await readFile(path, 'utf8')
+      const source = extension === '.txt'
+        ? rawSource
+        : await inlineWorkspaceMarkdownImages(rawSource, request.workspaceRoot, path)
       const html = new MarkdownIt({ html: false, linkify: false, typographer: false }).render(source)
       return { kind: 'markdown', html, source, sizeBytes: info.size }
     }
@@ -115,12 +118,27 @@ export class WorkspacePreviewService {
         throwIfPreviewCancelled(signal)
         let document: Awaited<ReturnType<DocumentEngineService['parse']>> | undefined
         let documentError: { code: DocumentParseErrorCode; message: string } | undefined
+        let effectiveMode: DocumentParsingMode = request.parsingMode ?? 'fast'
+        let preferredEngine: 'unlimited-ocr-local' | 'mineru-local' | undefined
+        if (!analysis.searchable && effectiveMode === 'auto') {
+          if (request.unlimitedOcrServerUrl?.trim()) {
+            effectiveMode = 'accurate'
+            preferredEngine = 'unlimited-ocr-local'
+          } else {
+            const engines = await this.documents.listEngines?.().catch(() => []) ?? []
+            if (engines.some((engine) => engine.id === 'mineru-local' && engine.state === 'available')) {
+              effectiveMode = 'accurate'
+              preferredEngine = 'mineru-local'
+            }
+          }
+        }
         try {
           document = await this.documents.parse({
             parseId: request.idempotencyKey,
             workspaceRoot: request.workspaceRoot,
             relativePath: request.relativePath,
-            mode: request.parsingMode ?? 'fast',
+            mode: effectiveMode,
+            ...(preferredEngine ? { preferredEngine } : {}),
             unlimitedOcrServerUrl: request.unlimitedOcrServerUrl,
             idempotencyKey: request.idempotencyKey,
             signal
@@ -163,6 +181,21 @@ export class WorkspacePreviewService {
         }
       } catch (error) {
         if (isDocumentCancellation(error) || signal.aborted) throw error
+        const errorCode = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
+        if (errorCode === 'password_required' && info.size <= MAX_INLINE_BYTES) {
+          return {
+            kind: 'pdf',
+            relativePath: request.relativePath,
+            pageCount: 0,
+            searchable: false,
+            pageTexts: [],
+            passwordProtected: true,
+            dataUrl: `data:application/pdf;base64,${(await readFile(path)).toString('base64')}`,
+            truncated: false,
+            warnings: ['此 PDF 已加密，请输入密码解锁预览。'],
+            sizeBytes: info.size
+          }
+        }
         return metadata(
           path,
           info.size,
@@ -184,10 +217,15 @@ export class WorkspacePreviewService {
       const spreadsheetPreview = extension === '.xlsx'
         ? normalizeSpreadsheetPreviewMarkdown(parsed.markdown)
         : null
+      const markdown = spreadsheetPreview?.markdown ?? (
+        extension === '.docx'
+          ? await inlineWorkspaceMarkdownImages(parsed.markdown, request.workspaceRoot, path)
+          : parsed.markdown
+      )
       return {
         kind: 'office',
         format: extension.slice(1) as 'docx' | 'pptx' | 'xlsx',
-        markdown: spreadsheetPreview?.markdown ?? parsed.markdown,
+        markdown,
         ...(structure.pageCount !== undefined ? { pageCount: structure.pageCount } : {}),
         ...(structure.sheetNames ? { sheetNames: structure.sheetNames } : {}),
         warnings: [
@@ -204,6 +242,62 @@ export class WorkspacePreviewService {
     }
     return metadata(path, info.size, undefined, 'Preview is unavailable for this file type; open it in the system application.')
   }
+}
+
+const MAX_INLINE_MD_IMAGE_BYTES = 4 * 1024 * 1024
+const MAX_INLINE_MD_TOTAL_BYTES = 12 * 1024 * 1024
+
+async function inlineWorkspaceMarkdownImages(
+  markdown: string,
+  workspaceRoot: string,
+  documentPath: string
+): Promise<string> {
+  const pattern = /!\[([^\]]*)\]\(([^)\r\n]+)\)/g
+  const matches = [...markdown.matchAll(pattern)]
+  if (matches.length === 0) return markdown
+
+  const baseDir = dirname(documentPath)
+  const replacements = new Map<string, string>()
+  let totalBytes = 0
+
+  for (const match of matches) {
+    const rawTarget = (match[2] ?? '').trim()
+    if (!rawTarget || replacements.has(rawTarget)) continue
+    const stripped = rawTarget.replace(/^<|>$/g, '').split(/\s+["']/)[0]?.trim() ?? ''
+    if (!stripped || /^(?:https?:|data:|blob:|mailto:|#)/i.test(stripped)) continue
+    let decoded = stripped
+    try { decoded = decodeURIComponent(stripped) } catch { /* keep raw */ }
+    const ext = extname(decoded).toLowerCase()
+    const mediaType = IMAGE_TYPES[ext]
+    if (!mediaType) continue
+    try {
+      const candidateTarget = decoded.startsWith('/')
+        ? posix.normalize(decoded.slice(1))
+        : resolve(baseDir, decoded)
+      const safePath = await resolveContainedPath({
+        root: workspaceRoot,
+        target: candidateTarget,
+        mustExist: true,
+        expect: 'file',
+        rejectFinalLink: true
+      })
+      const fileInfo = await stat(safePath)
+      if (fileInfo.size <= 0 || fileInfo.size > MAX_INLINE_MD_IMAGE_BYTES) continue
+      if (totalBytes + fileInfo.size > MAX_INLINE_MD_TOTAL_BYTES) break
+      const data = await readFile(safePath)
+      totalBytes += data.byteLength
+      replacements.set(rawTarget, `data:${mediaType};base64,${data.toString('base64')}`)
+    } catch {
+      // Uncontained or missing local image stays untouched and safely blocked by harden.
+    }
+  }
+
+  if (replacements.size === 0) return markdown
+  return markdown.replace(pattern, (full, alt: string, rawTarget: string) => {
+    const key = rawTarget.trim()
+    const inlined = replacements.get(key)
+    return inlined ? `![${alt}](${inlined})` : full
+  })
 }
 
 function mergeRetryReasons(

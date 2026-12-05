@@ -213,10 +213,11 @@ describe('ScheduleRuntime', () => {
     expect(store.read().schedule).toMatchObject({ keepAwake: true, tasks: [latest, sibling] })
   })
 
-  it('builds compact Scheduled task thread titles from task names', () => {
-    expect(scheduledThreadTitle('每日A股行情盘')).toBe('[Scheduled task] 每日A股')
-    expect(scheduledThreadTitle('Task 1')).toBe('[Scheduled task] Task')
+  it('builds readable Scheduled task thread titles from task names up to 40 chars', () => {
+    expect(scheduledThreadTitle('每日A股行情盘')).toBe('[Scheduled task] 每日A股行情盘')
+    expect(scheduledThreadTitle('Task 1')).toBe('[Scheduled task] Task 1')
     expect(scheduledThreadTitle('   ')).toBe('[Scheduled task]')
+    expect(scheduledThreadTitle('a'.repeat(50))).toBe(`[Scheduled task] ${'a'.repeat(40)}…`)
   })
 
   it('creates detected reminder requests into top-level schedule settings', async () => {
@@ -293,7 +294,7 @@ describe('ScheduleRuntime', () => {
       path === '/v1/threads/thr_1/turns'
     )?.[2]?.body
     expect(JSON.parse(String(createRequest))).toMatchObject({
-      title: '[Scheduled task] Task',
+      title: '[Scheduled task] Task 1',
       workspace: '/tmp/workspace',
       model: 'deepseek-flash',
       mode: 'agent'

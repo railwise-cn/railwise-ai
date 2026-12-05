@@ -33,6 +33,7 @@ function makeBaseState(): WriteWorkspaceState {
     restoreClosedFile: async () => undefined,
     toggleTabPinned: () => undefined,
     setFileContent: () => undefined,
+    acceptDraftOverConflict: () => undefined,
     syncActiveFileFromDisk: async () => false,
     syncActiveImageFromDisk: async () => false,
     flushSave: async () => true,

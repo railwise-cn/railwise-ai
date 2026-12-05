@@ -13,7 +13,7 @@ import {
 type View = { population?: SamplingPopulation; run?: SamplingRun; units?: SamplingPage; samples?: SamplingPage;
   history?: { kind: 'populations'; page: SamplingHistory<SamplingPopulation> } | { kind: 'runs'; page: SamplingHistory<SamplingRun> } }
 type Operation = (stillCurrent: () => boolean) => Promise<View>
-const buttonClass = 'min-h-9 max-w-full rounded border border-ds-border px-3 py-2 text-left text-[11px] hover:bg-ds-hover disabled:opacity-50'
+const buttonClass = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50'
 const inputClass = 'block w-full min-w-0 rounded border border-ds-border bg-ds-card px-2 py-2 text-[12px] text-ds-ink'
 const errorKeys: Record<string, string> = { stale: 'samplingStale', integrity: 'samplingIntegrity', conflict: 'samplingConflict', limit: 'samplingLimit', 'invalid-response': 'samplingInvalid', unavailable: 'samplingUnavailable', 'request-failed': 'samplingFailed' }
 const stageKeys: Record<SamplingStage, string> = { process: 'samplingStageProcess', 'final-office': 'samplingStageOffice', 'final-field': 'samplingStageField', acceptance: 'samplingStageAcceptance' }

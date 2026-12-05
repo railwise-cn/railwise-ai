@@ -78,24 +78,44 @@ export class FlowRuntimeService {
       if (waiting.status !== 'waiting_approval') throw new Error('approval wait not found')
       const run = this.repository.getRun(runId)
       if (!run || run.status !== 'waiting_approval') throw new Error('Flow is not waiting for approval')
-      const node = this.repository.getVersion(run.versionId)?.definition.nodes.find(item => item.id === nodeId)
+      const version = this.repository.getVersion(run.versionId)
+      const node = version?.definition.nodes.find(item => item.id === nodeId)
+      const hasRejectedBranch = Boolean(version?.definition.edges.some(edge => edge.sourceNodeId === nodeId && edge.sourcePortId === 'rejected'))
       const now = new Date().toISOString()
+      let shouldResume = decision === 'approve'
       if (decision === 'approve' && node?.type === 'restricted_code') {
         const grants = Array.isArray(run.checkpoint?.restrictedCodePermissionGrants) ? run.checkpoint.restrictedCodePermissionGrants.filter((item): item is string => typeof item === 'string') : []
         this.repository.deleteNodeRuns(runId, [nodeId])
         this.repository.saveRun({ ...run, checkpoint: { ...run.checkpoint, restrictedCodePermissionGrants: [...new Set([...grants, nodeId])] }, updatedAt: now })
+      } else if (decision === 'reject' && hasRejectedBranch) {
+        shouldResume = true
+        this.repository.saveNodeRun({
+          ...waiting,
+          status: 'succeeded',
+          output: { branch: 'rejected', decision, note, value: waiting.input },
+          completedAt: now
+        })
       } else {
-        this.repository.saveNodeRun({ ...waiting, status: decision === 'approve' ? 'succeeded' : 'failed', output: { decision, note }, error: decision === 'reject' ? 'Approval rejected' : undefined, completedAt: now })
+        const approvedBranch = node?.type === 'alert_confirmation' ? 'confirmed' : 'approved'
+        this.repository.saveNodeRun({
+          ...waiting,
+          status: decision === 'approve' ? 'succeeded' : 'failed',
+          output: decision === 'approve'
+            ? { branch: approvedBranch, decision, note, value: waiting.input }
+            : { decision, note },
+          error: decision === 'reject' ? 'Approval rejected' : undefined,
+          completedAt: now
+        })
         if (decision === 'reject') this.repository.saveRun({ ...run, status: 'failed', output: { error: 'Approval rejected', nodeId }, updatedAt: now, completedAt: now })
       }
       this.repository.finishOperation(runId, key, 'succeeded', { decision, nodeId })
-      if (decision === 'approve') {
+      if (shouldResume) {
         resumeOutboxId = `resume:${runId}:${nodeId}:${waiting.id}`
         this.repository.enqueueOutbox(resumeOutboxId, runId, 'flow_resume', { runId })
       }
-      return true
+      return shouldResume
     })
-    if (!accepted || decision === 'reject') return this.repository.getRun(runId)
+    if (!accepted) return this.repository.getRun(runId)
     return this.executor.resume(runId).then(run => { this.repository.acknowledgeOutbox(resumeOutboxId); return run })
   }
   retryFrom(runId: string, nodeId: string) {
@@ -205,6 +225,57 @@ export class FlowRuntimeService {
     const result = { version: 1, migratedAt: new Date().toISOString(), mappings, compatibilityTasks: tasks, readOnlyBackup: tasks }
     this.repository.setMigration(migrationKey, result)
     return { migrated: true as const, idempotent: false as const, result }
+  }
+  /**
+   * Safely roll back the v0.5 schedule-to-flow startup migration without deleting
+   * user data or Flow run history: pauses triggers on auto-migrated `flow_schedule_*`
+   * flows (marking them read-only archived) and returns all compatibility tasks
+   * (including any created via MCP while ScheduleRuntime was disabled).
+   */
+  rollbackLegacyScheduleMigration() {
+    const rollbackKey = 'schedule-to-flow-rollback-v1'
+    const existingRollback = this.repository.getMigration(rollbackKey)
+    const rawMigration = this.repository.getMigration('schedule-to-flow-v1')
+    if (!rawMigration || typeof rawMigration !== 'object') {
+      return { rolledBack: false as const, alreadyRolledBack: Boolean(existingRollback), restoredTasks: [] as LegacyScheduledTaskInput[], pausedFlowIds: [] as string[] }
+    }
+    const migration = this.scheduleMigration()
+    const pausedFlowIds: string[] = []
+    const restoredTasks = this.listLegacySchedules()
+    for (const mapping of migration.mappings) {
+      const flow = this.repository.get(mapping.flowId)
+      if (!flow) continue
+      const trigger = this.repository.getTriggerState(mapping.flowId, 'schedule')
+      if (trigger?.enabled) {
+        this.repository.saveTriggerState({ ...trigger, enabled: false })
+        pausedFlowIds.push(mapping.flowId)
+      }
+      if (flow.variables.migratedBackToSchedule !== true || flow.variables.archived !== true) {
+        this.repository.update(
+          {
+            ...flow,
+            variables: { ...flow.variables, enabled: false, archived: true, migratedBackToSchedule: true },
+            revision: flow.revision
+          },
+          flow.revision
+        )
+        if (!pausedFlowIds.includes(mapping.flowId)) pausedFlowIds.push(mapping.flowId)
+      }
+    }
+    if (!existingRollback) {
+      this.repository.setMigration(rollbackKey, {
+        version: 1,
+        rolledBackAt: new Date().toISOString(),
+        pausedFlowIds,
+        restoredTaskIds: restoredTasks.map((t) => t.id)
+      })
+    }
+    return {
+      rolledBack: true as const,
+      alreadyRolledBack: Boolean(existingRollback),
+      restoredTasks,
+      pausedFlowIds
+    }
   }
   listLegacySchedules(): LegacyScheduledTaskInput[] {
     const migration = this.scheduleMigration()

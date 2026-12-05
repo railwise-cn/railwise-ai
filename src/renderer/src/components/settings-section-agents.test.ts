@@ -514,9 +514,29 @@ describe('AgentsSettingsSection WorkWise Runtime diagnostics smoke', () => {
     expect(html).toContain('deepseek-flash')
     expect(html).toContain('Built-in model config')
     expect(html).toContain('1,000,000')
-    expect(html).toContain('980,000')
-    expect(html).toContain('990,000')
+    expect(html).toContain('820,000')
+    expect(html).toContain('920,000')
     expect(html).toContain('Fallback compaction thresholds')
+  })
+
+  it('displays built-in family compaction thresholds for non-DeepSeek models instead of fallback 16k/24k', () => {
+    const cases = [
+      ['claude-sonnet-4-20250514', '200,000', '160,000', '180,000'],
+      ['gpt-4.1', '256,000', '204,800', '230,400'],
+      ['gemini-2.5-pro', '1,000,000', '800,000', '900,000'],
+      ['mimo-v2-pro', '128,000', '102,400', '115,200'],
+      ['MiniMax-M2.5', '128,000', '102,400', '115,200']
+    ] as const
+    for (const [model, windowLabel, softLabel, hardLabel] of cases) {
+      const ctx = baseCtx()
+      ctx.kun = { ...(ctx.kun as Record<string, unknown>), model }
+      const html = renderToStaticMarkup(createElement(AgentsSettingsSection, { ctx }))
+      expect(html).toContain(model)
+      expect(html).toContain('Built-in model config')
+      expect(html).toContain(windowLabel)
+      expect(html).toContain(softLabel)
+      expect(html).toContain(hardLabel)
+    }
   })
 
   it('hides legacy DeepSeek IDs from assistant choices without rewriting provider config', () => {

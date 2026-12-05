@@ -137,9 +137,9 @@ export async function buildMcpToolProviders(
       diagnostics,
       search: mcpSearchDiagnostic({
         config: config?.search ?? {
-          enabled: false,
+          enabled: true,
           mode: 'auto',
-          autoThresholdToolCount: 24,
+          autoThresholdToolCount: 12,
           topKDefault: 5,
           topKMax: 10,
           minScore: 0.15,

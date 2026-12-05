@@ -95,4 +95,37 @@ describe('WorkspaceRichPreview PDF status', () => {
     expect(html).toContain('No high-accuracy document engine is configured.')
     expect(html).not.toContain('解析元数据暂不可用')
   })
+
+  it('renders an inline password unlock form for password-protected PDFs', () => {
+    const result: WorkspacePreviewResultV1 = {
+      kind: 'pdf',
+      relativePath: 'locked.pdf',
+      pageCount: 0,
+      searchable: false,
+      pageTexts: [],
+      passwordProtected: true,
+      dataUrl: 'data:application/pdf;base64,JVBERi0xLjQKJSVFT0Y=',
+      truncated: false,
+      warnings: ['此 PDF 已加密，请输入密码解锁预览。'],
+      sizeBytes: 128
+    }
+
+    const html = renderToStaticMarkup(createElement(WorkspaceRichPreview, { result }))
+    expect(html).toContain('此 PDF 受密码保护')
+    expect(html).toContain('解锁')
+  })
+
+  it('renders embedded raster data images in markdown/docx while blocking svg data URLs and external hosts', () => {
+    const result: WorkspacePreviewResultV1 = {
+      kind: 'markdown',
+      html: '',
+      source: '![chart](data:image/png;base64,iVBORw0KGgo=) ![svg](data:image/svg+xml;base64,PHN2Zz4=) ![ext](https://evil.example/a.png)',
+      sizeBytes: 64
+    }
+
+    const html = renderToStaticMarkup(createElement(WorkspaceRichPreview, { result }))
+    expect(html).toContain('data:image/png;base64,iVBORw0KGgo=')
+    expect(html).not.toContain('data:image/svg+xml')
+    expect(html).not.toContain('https://evil.example/a.png')
+  })
 })

@@ -52,12 +52,15 @@ describe('provider-aware composer selection', () => {
       ]
     })))
 
-    expect(container.textContent).toContain('DeepSeek / deepseek-flash')
+    expect(container.textContent).toContain('DeepSeek V4.1 Flash')
     await act(async () => container.querySelector('button')!.click())
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')]
-      .find(button => button.textContent?.includes('DeepSeek'))!.click())
+    // Currently selected provider auto-expands on menu open.
     const officialMenu = document.querySelector('[role="group"][aria-label="DeepSeek"]')!
+    expect(officialMenu).not.toBeNull()
+    expect(officialMenu.textContent).toContain('DeepSeek V4.1 Flash')
     expect(officialMenu.textContent).toContain('deepseek-flash')
+    expect(officialMenu.textContent).toContain('1M')
+    expect(officialMenu.textContent).toContain('composerModelTagCacheSavings')
     expect(officialMenu.querySelector('.lucide-check')).not.toBeNull()
     expect(officialMenu.textContent).not.toContain('deepseek-v4-flash')
     await act(async () => [...officialMenu.querySelectorAll<HTMLButtonElement>('button')]
@@ -65,27 +68,47 @@ describe('provider-aware composer selection', () => {
     expect(select).toHaveBeenLastCalledWith('deepseek-flash', 'deepseek')
   })
 
-  it('keeps a retired-looking id selectable under a custom provider', async () => {
+  it('keeps a retired-looking id selectable under a custom provider and dims unconfigured groups', async () => {
     await act(async () => root.render(createElement(FloatingComposerModelPicker, {
       compact: false, mode: 'select', composerModel: 'deepseek-v4-pro', composerProviderId: 'custom-provider',
       composerPickList: ['deepseek-v4-pro'], canChangeModel: true, onComposerModelChange: vi.fn(),
       composerModelGroups: [
-        { providerId: 'deepseek', label: 'DeepSeek', modelIds: ['deepseek-flash'] },
-        { providerId: 'custom-provider', label: 'Custom', modelIds: ['deepseek-v4-pro'] }
+        { providerId: 'deepseek', label: 'DeepSeek', modelIds: ['deepseek-flash'], configured: false } as any,
+        { providerId: 'custom-provider', label: 'Custom', modelIds: ['deepseek-v4-pro'], configured: true } as any
       ]
     })))
 
-    expect(container.textContent).toContain('Custom / deepseek-v4-pro')
+    expect(container.textContent).toContain('Custom / DeepSeek V4 Pro')
     await act(async () => container.querySelector('button')!.click())
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')]
-      .find(button => button.textContent?.includes('Custom'))!.click())
     expect(document.querySelector('[role="group"][aria-label="Custom"]')?.textContent)
       .toContain('deepseek-v4-pro')
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')]
-      .find(button => button.textContent?.includes('DeepSeek'))!.click())
+    const deepSeekRow = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')]
+      .find(button => button.textContent?.includes('DeepSeek'))!
+    expect(deepSeekRow.textContent).toContain('composerProviderMissingKey')
+    expect(deepSeekRow.className).toContain('opacity-60')
+    await act(async () => deepSeekRow.click())
     const officialMenu = document.querySelector('[role="group"][aria-label="DeepSeek"]')!
     expect(officialMenu.textContent).toContain('deepseek-flash')
     expect(officialMenu.textContent).not.toContain('deepseek-v4-pro')
+  })
+
+  it('renders single-provider models flat in one click without a provider accordion', async () => {
+    const select = vi.fn()
+    await act(async () => root.render(createElement(FloatingComposerModelPicker, {
+      compact: false, mode: 'select', composerModel: 'auto', composerProviderId: 'deepseek',
+      composerPickList: ['auto', 'deepseek-flash'], canChangeModel: true, onComposerModelChange: select,
+      composerModelGroups: [
+        { providerId: 'deepseek', label: 'DeepSeek', modelIds: ['deepseek-flash'] }
+      ]
+    })))
+
+    await act(async () => container.querySelector('button')!.click())
+    const flatMenu = document.querySelector('[role="group"][aria-label="DeepSeek"]')!
+    expect(flatMenu).not.toBeNull()
+    expect(document.querySelector('[role="menuitem"][aria-expanded]')).toBeNull()
+    await act(async () => [...flatMenu.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.includes('DeepSeek V4.1 Flash'))!.click())
+    expect(select).toHaveBeenLastCalledWith('deepseek-flash', 'deepseek')
   })
 
   it('persists a pair without deleting the legacy model preference and rejects malformed pairs', () => {

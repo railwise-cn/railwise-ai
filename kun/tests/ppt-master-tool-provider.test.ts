@@ -55,7 +55,7 @@ describe('PPT Master export tool provider', () => {
     expect(await host.listTools(baseContext)).toEqual([])
     const context = { ...baseContext, activeSkillIds: ['ppt-master'] }
     expect((await host.listTools(context)).map((tool) => tool.name)).toEqual([
-      'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check'
+      'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check', 'ppt_master_env'
     ])
 
     const result = await host.execute({
@@ -215,31 +215,41 @@ describe('PPT Master export tool provider', () => {
       output: { code: 'ppt_master_export_failed', error: 'specific exporter failure' } })
   })
 
-  it('uses the portable exporter when Python is unavailable', async () => {
-    const built = buildPptMasterToolProviders({
-      skillRoot,
-      pythonCommand: join(root, 'missing-python')
-    })
-    const host = new LocalToolHost({ registry: new CapabilityRegistry(built.providers) })
-    const context = {
-      threadId: 'thread_1',
-      turnId: 'turn_1',
-      workspace,
-      activeSkillIds: ['ppt-master'],
-      approvalPolicy: 'auto' as const,
-      sandboxMode: 'workspace-write' as const,
-      abortSignal: new AbortController().signal,
-      awaitApproval: async () => 'allow' as const
+  it('fails closed without silent image fallback when both sidecar and Python are unavailable', async () => {
+    const prevSidecar = process.env.WORKWISE_PPT_MASTER_SIDECAR
+    delete process.env.WORKWISE_PPT_MASTER_SIDECAR
+    try {
+      const built = buildPptMasterToolProviders({
+        skillRoot,
+        pythonCommand: join(root, 'missing-python')
+      })
+      const host = new LocalToolHost({ registry: new CapabilityRegistry(built.providers) })
+      const context = {
+        threadId: 'thread_1',
+        turnId: 'turn_1',
+        workspace,
+        activeSkillIds: ['ppt-master'],
+        approvalPolicy: 'auto' as const,
+        sandboxMode: 'workspace-write' as const,
+        abortSignal: new AbortController().signal,
+        awaitApproval: async () => 'allow' as const
+      }
+
+      const result = await host.execute({
+        callId: 'call_portable',
+        toolName: 'ppt_master_export',
+        arguments: { project_path: 'deck', output_path: 'portable.pptx' }
+      }, context)
+
+      expect(result.item).toMatchObject({
+        kind: 'tool_result',
+        isError: true,
+        output: {
+          code: 'ppt_master_export_failed'
+        }
+      })
+    } finally {
+      if (prevSidecar !== undefined) process.env.WORKWISE_PPT_MASTER_SIDECAR = prevSidecar
     }
-
-    const result = await host.execute({
-      callId: 'call_portable',
-      toolName: 'ppt_master_export',
-      arguments: { project_path: 'deck', output_path: 'portable.pptx' }
-    }, context)
-
-    expect(result.item).toMatchObject({ kind: 'tool_result', isError: false })
-    const bytes = await readFile(join(workspace, 'portable.pptx'))
-    expect(bytes.subarray(0, 2).toString('ascii')).toBe('PK')
   })
 })

@@ -2,10 +2,10 @@ import { claimTaskNotification } from '../services/task-notification-service'
 import { openDingTalkDesktop } from '../services/dingtalk-desktop-service'
 import { reviewDocumentCandidate, decideDocumentCandidate } from '../services/document-candidate-service'
 import { redactSecretText } from '../../shared/secret-redaction'
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeImage, Notification, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import brand from '../../shared/product-brand.json'
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, dirname, extname, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { startWorkspaceFileWatch, type WorkspaceFileWatch } from '../services/workspace-file-watch-service'
@@ -120,6 +120,7 @@ import {
   documentCommentUpdatePayloadSchema,
   documentSemanticsPayloadSchema,
   workspacePreviewPayloadSchema,
+  providerConnectionTestPayloadSchema,
   workspaceTrustGetPayloadSchema,
   workspaceTrustSetPayloadSchema,
   workspaceMigrationImportPayloadSchema,
@@ -128,6 +129,13 @@ import {
   writeRichClipboardPayloadSchema,
   designExportPayloadSchema,
   designPptxBytesExportPayloadSchema,
+  designDocumentCreatePptxPayloadSchema,
+  designDocumentRenamePayloadSchema,
+  designDocumentDuplicatePayloadSchema,
+  designDocumentDeletePayloadSchema,
+  designExportPathPickPayloadSchema,
+  designPdfBytesExportPayloadSchema,
+  designImageGeneratePayloadSchema,
   designDocumentListPayloadSchema,
   designDocumentLoadPayloadSchema,
   designDocumentSavePayloadSchema,
@@ -201,12 +209,17 @@ import { importPptxToDesign } from '../services/design-import-service'
 import { renderPresetShape, listPresetShapes } from '../services/design-preset-service'
 import { saveDesignAssetToWrite } from '../services/design-write-service'
 import {
+  createNativePptxDesignDocument,
+  deleteDesignDocument,
+  duplicateDesignDocument,
   exportDesignPptxRevisionBytes,
+  findOrSyncBoundWorkspacePptxDocument,
   listDesignDocuments,
   loadDesignDocument,
   readDesignAsset,
   readDesignPptxRevision,
   readSafeDesignImageSource,
+  renameDesignDocument,
   saveDesignPptxRevision,
   saveDesignDocument,
   storeDesignImageAsset,
@@ -214,6 +227,9 @@ import {
 } from '../services/design-document-service'
 import { normalizeDesignDocument } from '../../shared/design-document'
 import { generateAgnesImage } from '../services/write-agnes-image-service'
+import { testModelProviderConnection } from '../services/provider-connection-test'
+import { resolveKunImageGenerationSettings } from '../../shared/app-settings'
+import { createImageGenClient } from '../../../kun/src/adapters/tool/image-gen-tool-provider.js'
 import {
   installBundledSkill,
   installGithubSkill,
@@ -495,71 +511,6 @@ function saveDialogFilters(fileName: string, mimeType: string | undefined, local
   return filters
 }
 
-async function rasterizeImportedDesignSvg(input: {
-  bytes: Uint8Array
-  width: number
-  height: number
-}): Promise<{ bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg'; width: number; height: number }> {
-  const sourceWidth = Math.max(1, Math.round(input.width))
-  const sourceHeight = Math.max(1, Math.round(input.height))
-  if (sourceWidth > 32_768 || sourceHeight > 32_768 || input.bytes.byteLength > 32 * 1024 * 1024) {
-    throw new Error('The imported slide exceeds the safe rendering limit.')
-  }
-  const scale = Math.min(1, 4096 / Math.max(sourceWidth, sourceHeight))
-  const width = Math.max(1, Math.round(sourceWidth * scale))
-  const height = Math.max(1, Math.round(sourceHeight * scale))
-  const directory = await mkdtemp(join(tmpdir(), 'workwise-design-slide-'))
-  const sourcePath = join(directory, 'slide.svg')
-  let renderer: BrowserWindow | null = null
-  try {
-    await writeFile(sourcePath, input.bytes)
-    renderer = new BrowserWindow({
-      show: false,
-      width,
-      height,
-      backgroundColor: '#FFFFFF',
-      webPreferences: {
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        javascript: false,
-        webSecurity: true,
-        images: true,
-        offscreen: true,
-        backgroundThrottling: false,
-        partition: `design-pptx-raster-${randomUUID()}`
-      }
-    })
-    renderer.webContents.session.webRequest.onBeforeRequest(
-      { urls: ['<all_urls>'] },
-      (details, callback) => callback({
-        cancel: !(details.url.startsWith('file:') || details.url.startsWith('data:'))
-      })
-    )
-    await renderer.loadFile(sourcePath)
-    const captured = await renderer.webContents.capturePage({ x: 0, y: 0, width, height })
-    if (captured.isEmpty()) throw new Error('The imported slide could not be rendered.')
-    // capturePage uses the physical display scale on Retina screens. Normalize the
-    // persisted image to the logical slide size so results are deterministic and
-    // stay within the asset byte limit on every machine.
-    const normalized = captured.getSize().width === width && captured.getSize().height === height
-      ? captured
-      : captured.resize({ width, height, quality: 'best' })
-    const png = normalized.toPNG()
-    if (png.byteLength <= 12 * 1024 * 1024) {
-      return { bytes: png, mimeType: 'image/png', width, height }
-    }
-    const jpeg = normalized.toJPEG(95)
-    if (jpeg.byteLength <= 12 * 1024 * 1024) {
-      return { bytes: jpeg, mimeType: 'image/jpeg', width, height }
-    }
-    throw new Error('The rendered slide exceeds the 12 MiB image limit.')
-  } finally {
-    renderer?.destroy()
-    await rm(directory, { recursive: true, force: true }).catch(() => undefined)
-  }
-}
-
 async function saveWorkspaceFileAs(
   payload: unknown,
   getMainWindow: () => BrowserWindow | null,
@@ -682,6 +633,51 @@ function runDesktopCommand(
   }
 }
 
+export function isTrustedRendererFrameUrl(url: string, devRendererUrl?: string | null): boolean {
+  if (!url) return false
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'file:' && parsed.pathname.replaceAll('\\', '/').includes('/renderer/index.html')) {
+      return true
+    }
+    if (devRendererUrl) {
+      const devParsed = new URL(devRendererUrl)
+      if (parsed.origin === devParsed.origin) return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+export function assertTrustedIpcSender(
+  event: IpcMainInvokeEvent | undefined,
+  getMainWindow: () => BrowserWindow | null
+): void {
+  const senderFrame = event?.senderFrame
+  if (!senderFrame) {
+    // Allow synthetic Vitest handler calls that invoke callbacks without an Electron WebFrameMain.
+    if (process.env.NODE_ENV === 'test' || process.env.VITEST) return
+    const mainWin = getMainWindow()
+    if (mainWin && !mainWin.isDestroyed()) {
+      throw new Error('Rejected IPC request without a verified senderFrame.')
+    }
+    return
+  }
+  const frameUrl = typeof senderFrame.url === 'string' ? senderFrame.url : ''
+  const devUrl = process.env.ELECTRON_RENDERER_URL?.trim() || null
+  if (!isTrustedRendererFrameUrl(frameUrl, devUrl)) {
+    throw new Error(`Rejected IPC request from untrusted senderFrame: ${frameUrl || 'unknown'}`)
+  }
+  const topFrame = senderFrame.top
+  if (topFrame && topFrame !== senderFrame) {
+    const topUrl = typeof topFrame.url === 'string' ? topFrame.url : ''
+    if (!isTrustedRendererFrameUrl(topUrl, devUrl)) {
+      throw new Error(`Rejected IPC request from untrusted top frame: ${topUrl || 'unknown'}`)
+    }
+  }
+}
+
 export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
   const {
     store,
@@ -714,6 +710,17 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     resolveLogDirectory,
     logError
   } = options
+  const ipcMain = {
+    handle: (
+      channel: string,
+      listener: (event: IpcMainInvokeEvent, ...args: any[]) => unknown
+    ): void => {
+      electronIpcMain.handle(channel, (event, ...args) => {
+        assertTrustedIpcSender(event, getMainWindow)
+        return listener(event, ...args)
+      })
+    }
+  }
   const taskArtifactPreview = new TaskArtifactPreviewService(runtimeRequest)
   app.once('before-quit', () => { void taskArtifactPreview.dispose() })
   const workspaceFileWatchers = new Map<string, WorkspaceFileWatchRecord>()
@@ -1408,6 +1415,11 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
 
   ipcMain.handle('upstream:models', async () => fetchUpstreamModels())
+  ipcMain.handle('provider:test-connection', async (_, payload: unknown) =>
+    testModelProviderConnection(
+      parseIpcPayload('provider:test-connection', providerConnectionTestPayloadSchema, payload)
+    )
+  )
 
   ipcMain.handle('claw:status', async (): Promise<ClawRuntimeStatus> =>
     getClawRuntime()?.status() ?? {
@@ -1553,8 +1565,11 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   const resolveImHealth = (channelId?: string) => {
     const service = getImHealthService?.()
     if (!service) return []
-    const health = channelId ? service.get(channelId) : undefined
-    return health ? [health] : service.list()
+    if (channelId) {
+      const health = service.get(channelId)
+      return health ? [health] : []
+    }
+    return service.list()
   }
   const resolveImChannel = async (channelId?: string) => {
     const settings = await store.load()
@@ -1632,6 +1647,9 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       }
       if (kind === 'disconnect') {
         await clawRuntime.disconnectChannel(channel.id)
+        if (channel.credentialRef) {
+          await getImCredentialService?.()?.remove(channel.credentialRef).catch(() => undefined)
+        }
         const latest = await store.load()
         await applySettingsPatch({
           claw: { channels: latest.claw.channels.filter((item) => item.id !== channel.id) }
@@ -1748,9 +1766,28 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const result = mainWindow
       ? await dialog.showOpenDialog(mainWindow, options)
       : await dialog.showOpenDialog(options)
+    const pickedPath = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (pickedPath) {
+      // Explicitly choosing a folder through the native OS picker authorizes
+      // normal workspace read/write unless the user previously saved a stricter rule.
+      try {
+        const currentTrust = await workspaceTrustService.get(pickedPath)
+        if (currentTrust.revision === 0 && currentTrust.level === 'read-only') {
+          await workspaceTrustService.set({
+            workspaceRoot: pickedPath,
+            level: 'workspace-write',
+            expectedRevision: 0,
+            confirmed: true,
+            source: 'user'
+          })
+        }
+      } catch {
+        // Keep picker result even if the trust manifest cannot be updated.
+      }
+    }
     return {
       canceled: result.canceled,
-      path: result.canceled ? null : (result.filePaths[0] ?? null)
+      path: pickedPath
     }
   })
 
@@ -1871,16 +1908,43 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   ipcMain.handle('tool:browser-skill:install', async () => {
     const result = await getManagedBrowserSkillService().install()
     if (!result.ok) return result
-    const installed = await pluginManagementService.listInstalled()
-    if (!installed.some(item => item.packageId === 'browser-skill')) {
-      const entry = (await marketplaceCatalogService.listPackages()).packages.find(item => item.package.id === 'browser-skill')
-      if (!entry) throw new Error('BrowserSkill 技能来源当前不可用。CLI 已保留，可稍后重试安装配套技能。')
-      const prepared = await pluginManagementService.prepareCatalogPackage(entry.package)
-      await pluginManagementService.installPrepared({ preparedId: prepared.id, reviewSha256: prepared.reviewSha256,
-        expectedCurrentVersion: null, scope: 'user', permissions: [], idempotencyKey: 'browser-skill-companion-' + prepared.reviewSha256 })
+    let preparedId: string | null = null
+    try {
+      const installed = await pluginManagementService.listInstalled()
+      if (!installed.some(item => item.packageId === 'browser-skill')) {
+        const entry = (await marketplaceCatalogService.listPackages()).packages.find(item => item.package.id === 'browser-skill')
+        if (!entry) {
+          return {
+            ...result,
+            ok: false,
+            message: 'BrowserSkill 技能来源当前不可用。CLI 已保留，可稍后重试安装配套技能。'
+          }
+        }
+        const prepared = await pluginManagementService.prepareCatalogPackage(entry.package)
+        preparedId = prepared.id
+        await pluginManagementService.installPrepared({
+          preparedId: prepared.id,
+          reviewSha256: prepared.reviewSha256,
+          expectedCurrentVersion: null,
+          scope: 'user',
+          permissions: [],
+          idempotencyKey: 'browser-skill-companion-' + prepared.reviewSha256
+        })
+        preparedId = null
+      }
+      await notifySkillsChanged()
+      return refreshBrowser({ ...result, status: { ...result.status, skillInstalled: true } })
+    } catch (error) {
+      if (preparedId) {
+        await pluginManagementService.cancelPrepared(preparedId).catch(() => undefined)
+      }
+      const detail = error instanceof Error ? error.message : String(error)
+      return {
+        ...result,
+        ok: false,
+        message: `BrowserSkill 配套技能安装失败，CLI 已保留，可稍后重试。${detail ? `（${detail}）` : ''}`
+      }
     }
-    await notifySkillsChanged()
-    return refreshBrowser({ ...result, status: { ...result.status, skillInstalled: true } })
   })
   ipcMain.handle('tool:dingtalk:diagnose', async () => refreshDingTalk(await diagnoseManagedDingTalk()))
   let taskAccessCheck: Promise<import('../../shared/managed-dws').ManagedDwsTaskAccessResult> | undefined
@@ -2417,24 +2481,145 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }
     return exportDesignToPptx(normalizedDoc, result.filePath, assetDataUrls)
   })
-  ipcMain.handle('design:export-pptx-bytes', async (_, payload: unknown) => {
-    const parsed = parseIpcPayload('design:export-pptx-bytes', designPptxBytesExportPayloadSchema, payload)
+  ipcMain.handle('design:pick-export-path', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('design:pick-export-path', designExportPathPickPayloadSchema, payload)
     const mainWindow = getMainWindow()
-    const fileName = basename(parsed.name || 'presentation.pptx')
+    const ext = parsed.format === 'pdf' ? 'pdf' : 'pptx'
+    const base = basename(parsed.name || `presentation.${ext}`)
+    const defaultPath = base.toLowerCase().endsWith(`.${ext}`) ? base : `${base}.${ext}`
     const dialogOptions: Electron.SaveDialogOptions = {
-      title: 'Export PPTX',
-      defaultPath: fileName.toLowerCase().endsWith('.pptx') ? fileName : `${fileName}.pptx`,
-      filters: [{ name: 'PowerPoint', extensions: ['pptx'] }]
+      title: parsed.format === 'pdf' ? 'Export PDF' : 'Export PPTX',
+      defaultPath,
+      filters: parsed.format === 'pdf'
+        ? [{ name: 'PDF', extensions: ['pdf'] }]
+        : [{ name: 'PowerPoint', extensions: ['pptx'] }]
     }
     const result = mainWindow
       ? await dialog.showSaveDialog(mainWindow, dialogOptions)
       : await dialog.showSaveDialog(dialogOptions)
     if (result.canceled || !result.filePath) {
-      return { ok: false, canceled: true, message: 'Export canceled.' }
+      return { ok: false, canceled: true }
+    }
+    return { ok: true, path: result.filePath }
+  })
+  ipcMain.handle('design:export-pptx-bytes', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('design:export-pptx-bytes', designPptxBytesExportPayloadSchema, payload)
+    let outputPath = parsed.outputPath
+    if (!outputPath) {
+      const mainWindow = getMainWindow()
+      const fileName = basename(parsed.name || 'presentation.pptx')
+      const dialogOptions: Electron.SaveDialogOptions = {
+        title: 'Export PPTX',
+        defaultPath: fileName.toLowerCase().endsWith('.pptx') ? fileName : `${fileName}.pptx`,
+        filters: [{ name: 'PowerPoint', extensions: ['pptx'] }]
+      }
+      const result = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, dialogOptions)
+        : await dialog.showSaveDialog(dialogOptions)
+      if (result.canceled || !result.filePath) {
+        return { ok: false, canceled: true, message: 'Export canceled.' }
+      }
+      outputPath = result.filePath
     }
     try {
-      await exportDesignPptxRevisionBytes(parsed, result.filePath)
-      return { ok: true, path: result.filePath }
+      await exportDesignPptxRevisionBytes(parsed, outputPath)
+      return { ok: true, path: outputPath }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  })
+  ipcMain.handle('design:export-pdf-bytes', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('design:export-pdf-bytes', designPdfBytesExportPayloadSchema, payload)
+    let outputPath = parsed.outputPath
+    if (!outputPath) {
+      const mainWindow = getMainWindow()
+      const fileName = basename(parsed.name || 'presentation.pdf')
+      const dialogOptions: Electron.SaveDialogOptions = {
+        title: 'Export PDF',
+        defaultPath: fileName.toLowerCase().endsWith('.pdf') ? fileName : `${fileName}.pdf`,
+        filters: [{ name: 'PDF', extensions: ['pdf'] }]
+      }
+      const result = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, dialogOptions)
+        : await dialog.showSaveDialog(dialogOptions)
+      if (result.canceled || !result.filePath) {
+        return { ok: false, canceled: true, message: 'Export canceled.' }
+      }
+      outputPath = result.filePath
+    }
+    try {
+      const bytes = Buffer.from(parsed.bytes)
+      if (bytes.length < 4 || bytes.subarray(0, 4).toString('ascii') !== '%PDF') {
+        return { ok: false, message: 'Exported PDF bytes are invalid.' }
+      }
+      await durableWriteFile(outputPath, bytes)
+      return { ok: true, path: outputPath }
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
+  })
+  ipcMain.handle('design:document:create-pptx', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('design:document:create-pptx', designDocumentCreatePptxPayloadSchema, payload)
+    return createNativePptxDesignDocument(parsed)
+  })
+  ipcMain.handle('design:document:rename', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('design:document:rename', designDocumentRenamePayloadSchema, payload)
+    return renameDesignDocument(parsed)
+  })
+  ipcMain.handle('design:document:duplicate', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('design:document:duplicate', designDocumentDuplicatePayloadSchema, payload)
+    return duplicateDesignDocument(parsed)
+  })
+  ipcMain.handle('design:document:delete', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('design:document:delete', designDocumentDeletePayloadSchema, payload)
+    return deleteDesignDocument(parsed)
+  })
+  ipcMain.handle('design:asset:generate-image', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('design:asset:generate-image', designImageGeneratePayloadSchema, payload)
+    try {
+      const settings = await store.load()
+      const unified = resolveKunImageGenerationSettings(settings)
+      if (!unified.enabled || !unified.apiKey.trim() || !unified.baseUrl.trim()) {
+        return {
+          ok: false,
+          message: '请先在「设置 → 智能体 → 图像生成」中启用并配置图像生成服务。'
+        }
+      }
+      const client = createImageGenClient(unified)
+      const generated = await client.generate({
+        prompt: parsed.prompt,
+        model: parsed.model?.trim() || unified.model.trim(),
+        ...(parsed.size?.trim() ? { size: parsed.size.trim() } : unified.defaultSize.trim() ? { size: unified.defaultSize.trim() } : {}),
+        timeoutMs: unified.timeoutMs,
+        signal: AbortSignal.timeout(unified.timeoutMs)
+      })
+      const native = nativeImage.createFromBuffer(generated.data)
+      if (native.isEmpty()) {
+        return { ok: false, message: '生成的图片无法解码。' }
+      }
+      const size = native.getSize()
+      const mimeType = generated.mimeType === 'image/jpeg' || generated.mimeType === 'image/webp' || generated.mimeType === 'image/gif'
+        ? generated.mimeType
+        : 'image/png'
+      if (parsed.documentId) {
+        const stored = await storeDesignImageAsset({
+          workspaceRoot: parsed.workspaceRoot,
+          documentId: parsed.documentId,
+          originalFilename: `ai-image-${Date.now()}.${mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png'}`,
+          mimeType,
+          width: size.width,
+          height: size.height,
+          bytes: generated.data
+        })
+        return { ok: true, asset: stored.asset, dataUrl: stored.dataUrl, mimeType, width: size.width, height: size.height }
+      }
+      return {
+        ok: true,
+        dataUrl: `data:${mimeType};base64,${generated.data.toString('base64')}`,
+        mimeType,
+        width: size.width,
+        height: size.height
+      }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
     }
@@ -2537,44 +2722,45 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       }
       targetFilePath = result.filePaths[0]
     }
+    // Compute workspace-relative path when the PPTX lives inside the workspace root so we can
+    // bind directly (reuse existing doc & atomically write back instead of cloning doc_<uuid>).
+    let workspaceRelativePath: string | undefined
+    try {
+      const canonicalRoot = await realpath(parsed.workspaceRoot)
+      const canonicalTarget = await realpath(targetFilePath)
+      const rel = relative(canonicalRoot, canonicalTarget)
+      if (rel && !rel.startsWith('..') && !isAbsolute(rel) && !rel.startsWith('.workwise/')) {
+        workspaceRelativePath = rel.replaceAll('\\', '/')
+      }
+    } catch {
+      // External PPTX outside workspace: import as managed copy
+    }
+
+    if (workspaceRelativePath) {
+      try {
+        const diskBytes = await readFile(targetFilePath)
+        const existingBound = await findOrSyncBoundWorkspacePptxDocument(
+          parsed.workspaceRoot,
+          workspaceRelativePath,
+          diskBytes
+        )
+        if (existingBound) {
+          return {
+            ok: true,
+            document: existingBound.document,
+            activePageId: existingBound.activePageId,
+            persistedRevision: existingBound.document.revision,
+            warnings: []
+          }
+        }
+      } catch {
+        // Fall through to fresh import if existing bound doc is unavailable
+      }
+    }
+
     const imported = await importPptxToDesign(targetFilePath)
     if (!imported.ok) return imported
     try {
-      const idMap = new Map<string, string>()
-      const assets: DesignAsset[] = []
-      for (const image of imported.images) {
-        const rendered = image.mimeType === 'image/svg+xml'
-          ? await rasterizeImportedDesignSvg({
-              bytes: image.bytes,
-              width: image.width ?? 1280,
-              height: image.height ?? 720
-            })
-          : (() => {
-              const native = nativeImage.createFromBuffer(Buffer.from(image.bytes))
-              if (native.isEmpty()) throw new Error(`Imported image ${image.filename} could not be decoded.`)
-              const size = native.getSize()
-              return {
-                bytes: image.bytes,
-                mimeType: image.mimeType,
-                width: size.width,
-                height: size.height
-              }
-            })()
-        const stored = await storeDesignImageAsset({
-          workspaceRoot: parsed.workspaceRoot,
-          documentId: imported.document.id,
-          originalFilename: image.filename,
-          mimeType: rendered.mimeType,
-          width: rendered.width,
-          height: rendered.height,
-          bytes: rendered.bytes
-        })
-        idMap.set(image.provisionalId, stored.asset.id)
-        assets.push(stored.asset)
-      }
-      // Commit the immutable source only after all compatibility assets have
-      // passed decoding and persistence. A failed asset cannot leave a source
-      // file that has no corresponding document metadata.
       const source = await storeDesignSourcePptx({
         workspaceRoot: parsed.workspaceRoot,
         documentId: imported.document.id,
@@ -2589,33 +2775,14 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
           editorBackend: 'pptx-vanilla-viewer' as const,
           editorVersion: '3.80.0',
           source: {
+            ...(workspaceRelativePath ? { path: workspaceRelativePath } : {}),
             bytes: source.byteSize,
             sha256: source.sha256,
             cachedFilename: source.filename
           }
         },
         importReport: imported.importReport,
-        assets,
-        pages: imported.document.pages.map((page) => ({
-          ...page,
-          ...(page.fidelityImageAssetId
-            ? { fidelityImageAssetId: idMap.get(page.fidelityImageAssetId) ?? page.fidelityImageAssetId }
-            : {}),
-          elements: page.elements
-            .map((element) =>
-              element.type === 'image' && element.imageAssetId
-                ? {
-                    ...element,
-                    imageAssetId: idMap.get(element.imageAssetId) ?? element.imageAssetId
-                  }
-                : element
-            )
-            .filter((element) =>
-              element.type !== 'image' ||
-              !element.imageAssetId ||
-              assets.some((asset) => asset.id === element.imageAssetId)
-            )
-        }))
+        assets: []
       }
       return {
         ok: true,

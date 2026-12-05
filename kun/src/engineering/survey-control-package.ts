@@ -952,11 +952,22 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
   }
 
   if (packageState.planeSolution && packageState.planeSolution.points.length > 0) {
-    const dxfPlane = buildPlaneNetworkDxf(folderName, packageState.planeSolution)
+    const dxfPlane = buildPlaneNetworkDxf(folderName, packageState.planeSolution, {
+      enableHsrCpiiiSchematic: enableHsrCpiii
+    })
     writeEntry('02_已知点与网形配置', `${folderName}_平面控制网与误差椭圆图.dxf`, Buffer.from(dxfPlane, 'utf8'))
   }
   if (packageState.heightSolution && packageState.heightSolution.points.length > 0) {
-    const dxfHeight = buildHeightNetworkDxf(folderName, packageState.heightSolution)
+    const knownCoords = new Map<string, { x: number; y: number }>()
+    for (const kp of packageState.planeKnownPoints ?? []) {
+      knownCoords.set(kp.id, { x: kp.x, y: kp.y })
+    }
+    for (const pt of packageState.planeSolution?.points ?? []) {
+      knownCoords.set(pt.id, { x: pt.x, y: pt.y })
+    }
+    const dxfHeight = buildHeightNetworkDxf(folderName, packageState.heightSolution, {
+      knownCoordinates: knownCoords
+    })
     writeEntry('02_已知点与网形配置', `${folderName}_高程水准网示意图.dxf`, Buffer.from(dxfHeight, 'utf8'))
   }
 
@@ -1271,6 +1282,97 @@ export async function syncControlPackageWorkspaceArchive(options: Readonly<{
         writeEntry('05_控制点成果表', '控制网严密平差成果全表.xlsx', xlsxBytes)
       }
     }
+  }
+
+  // Materialize a single structured AI digest file so Survey AI can draft reports
+  // or diagnose blunders in 1–2 tool calls instead of reading 30+ raw fieldbooks.
+  {
+    const ps = packageState.planeSolution
+    const hs = packageState.heightSolution
+    const digestLines: string[] = [
+      `# ${folderName} · 工程测量检核与严密平差结构化摘要（Survey AI 快速引用）`,
+      '',
+      `- 归档目录：\`${relative(workspaceRoot, projectDir).replaceAll('\\', '/')}\``,
+      `- 原始文件：${(packageState.stationFiles ?? []).map((f) => `${f.fileName} (sha256:${f.sha256.slice(0, 12)})`).join('；') || '无'}`,
+      `- 等级预设：平面=${packageState.planeGradePreset ?? packageState.tolerancePreset}，高程=${packageState.heightGradePreset ?? 'leveling-grade-2'}，高铁CPIII模式=${enableHsrCpiii ? '是' : '否'}`,
+      ''
+    ]
+    if (packageState.stationChecks.length > 0) {
+      const passedCount = packageState.stationChecks.filter((s) => s.passed).length
+      digestLines.push(`## 一、外业测站多测回检核统计（${passedCount}/${packageState.stationChecks.length} 站合格）`, '')
+      digestLines.push('| 测站 | 测回数 | 方向数 | 最大2C互差(") | 指标差互差(") | 方向较差(") | 距离较差(mm) | 结论 |')
+      digestLines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |')
+      for (const st of packageState.stationChecks) {
+        digestLines.push(
+          `| ${st.stationId} | ${st.observedRounds} | ${st.targets.length} | ${st.maxTwoCSpreadArcSec.toFixed(2)} | ${st.maxIndexSpreadArcSec.toFixed(2)} | ${st.maxDirectionSpreadArcSec.toFixed(2)} | ${st.maxDistanceSpreadMm.toFixed(2)} | ${st.passed ? '合格' : '超限待核'} |`
+        )
+      }
+      digestLines.push('')
+    }
+    if ((packageState.planeKnownPoints ?? []).length > 0 || (packageState.heightBenchmarks ?? []).length > 0) {
+      digestLines.push('## 二、起算控制点与水准基准配置', '')
+      if ((packageState.planeKnownPoints ?? []).length > 0) {
+        digestLines.push('### 平面已知点', '| 点号 | X / N (m) | Y / E (m) | 高程 H (m) |', '| --- | ---: | ---: | ---: |')
+        for (const kp of (packageState.planeKnownPoints ?? []).slice(0, 80)) {
+          digestLines.push(`| ${kp.id} | ${kp.x.toFixed(4)} | ${kp.y.toFixed(4)} | ${kp.height !== undefined ? kp.height.toFixed(4) : '—'} |`)
+        }
+        digestLines.push('')
+      }
+      if ((packageState.heightBenchmarks ?? []).length > 0) {
+        digestLines.push('### 已知水准点', '| 点号 | 已知高程 H (m) |', '| --- | ---: |')
+        for (const bm of (packageState.heightBenchmarks ?? []).slice(0, 80)) {
+          digestLines.push(`| ${bm.id} | ${bm.height.toFixed(5)} |`)
+        }
+        digestLines.push('')
+      }
+    }
+    if (ps) {
+      digestLines.push('## 三、平面控制网严密平差成果摘要', '')
+      digestLines.push(
+        `- 基准模式：${ps.datumMode}，观测数 n=${ps.observationCount}，自由度 r=${ps.degreesOfFreedom}，验后单位权中误差 σ₀=±${ps.sigma0.toFixed(4)}`,
+        `- 最弱点：${ps.weakestPoint ? `${ps.weakestPoint.id} (Mp=±${ps.weakestPoint.mpMm.toFixed(2)} mm)` : '—'}`,
+        `- 最弱相邻点对：${ps.weakestAdjacentPair ? `${ps.weakestAdjacentPair.from}-${ps.weakestAdjacentPair.to} (M_ΔP=${ps.weakestAdjacentPair.mdpMm.toFixed(2)} mm / 限差 ${ps.weakestAdjacentPair.limitMm.toFixed(2)} mm, ${ps.weakestAdjacentPair.passed ? '合格' : '超限'})` : '—'}`,
+        `- 最弱相对边长精度：${ps.weakestRelativeEdge ? `${ps.weakestRelativeEdge.from}-${ps.weakestRelativeEdge.to} (1:${ps.weakestRelativeEdge.denom})` : '—'}，Baarda 疑似粗差=${ps.outlierCount} 条`,
+        ''
+      )
+      const topOutliers = [...ps.observations].sort((a, b) => Math.abs(b.baardaW) - Math.abs(a.baardaW)).slice(0, 12)
+      if (topOutliers.length > 0) {
+        digestLines.push('### 最大残差 / Baarda 检核项（前 12 条）', '| 测站→目标 | 类型 | 残差 v | 单位 | Baarda w | 冗余 r | 粗差标记 |', '| --- | --- | ---: | --- | ---: | ---: | --- |')
+        for (const o of topOutliers) {
+          digestLines.push(`| ${o.station}→${o.target} | ${o.type} | ${o.residual.toFixed(3)} | ${o.unit} | ${o.baardaW.toFixed(2)} | ${o.redundancy.toFixed(2)} | ${o.outlier ? '疑似粗差' : '正常'} |`)
+        }
+        digestLines.push('')
+      }
+      const unknownPts = ps.points.filter((p) => !p.isFixed).slice(0, 120)
+      if (unknownPts.length > 0) {
+        digestLines.push(`### 待定点平面平差坐标与精度（共 ${ps.points.filter((p) => !p.isFixed).length} 点，展示前 ${unknownPts.length} 点）`, '| 点号 | 角色 | X (m) | Y (m) | Mx (mm) | My (mm) | Mp (mm) |', '| --- | --- | ---: | ---: | ---: | ---: | ---: |')
+        for (const pt of unknownPts) {
+          digestLines.push(`| ${pt.id} | ${pt.role} | ${pt.x.toFixed(4)} | ${pt.y.toFixed(4)} | ${pt.mxMm.toFixed(2)} | ${pt.myMm.toFixed(2)} | ${pt.mpMm.toFixed(2)} |`)
+        }
+        digestLines.push('')
+      }
+    }
+    if (hs) {
+      digestLines.push('## 四、高程水准网严密平差成果摘要', '')
+      digestLines.push(
+        `- 基准模式：${hs.datumMode}，定权：${hs.weightingMode}，观测数 n=${hs.observationCount}，自由度 r=${hs.degreesOfFreedom}，路线总长=${hs.totalRouteLengthKm.toFixed(3)} km`,
+        `- 单位权中误差 μ=±${hs.unitWeightMuMm.toFixed(3)} ${hs.unitWeightLabel}，最弱点=${hs.weakestPoint ? `${hs.weakestPoint.id} (Mh=±${hs.weakestPoint.mhMm.toFixed(2)} mm)` : '—'}，Baarda 疑似粗差=${hs.outlierCount} 条`,
+        ''
+      )
+      const unknownH = hs.points.filter((p) => !p.isFixed).slice(0, 120)
+      if (unknownH.length > 0) {
+        digestLines.push(`### 待定点高程平差成果（共 ${hs.points.filter((p) => !p.isFixed).length} 点，展示前 ${unknownH.length} 点）`, '| 点号 | 平差高程 H (m) | 高程中误差 Mh (mm) |', '| --- | ---: | ---: |')
+        for (const pt of unknownH) {
+          digestLines.push(`| ${pt.id} | ${pt.height.toFixed(5)} | ${pt.mhMm.toFixed(2)} |`)
+        }
+        digestLines.push('')
+      }
+    }
+    digestLines.push('## 五、已归档工程成果清单', '')
+    for (const entry of written) {
+      digestLines.push(`- \`${entry.relativePath}\` (${entry.category})`)
+    }
+    writeEntry('04_严密平差报告', '_survey_ai_digest.md', Buffer.from(`${digestLines.join('\n')}\n`, 'utf8'))
   }
 
   return {

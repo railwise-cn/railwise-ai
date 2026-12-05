@@ -86,7 +86,7 @@ test('Windows acceptance workflow downloads the original artifact and performs n
   const { run_published_gui_update: publishedUpdate, run_repaired_gui_update: repairedUpdate,
     published_gui_upgrade_scenario: publishedScenario, published_gui_verify_overlay: publishedOverlay,
     run_frozen_gui_update: frozenUpdate, upgrade_058_to_candidate: currentUpgrade, upgrade_059_to_candidate: nextUpgrade, build_private_next: buildPrivateNext,
-    upgrade_0510_to_candidate: upgrade0510, upgrade_0511_to_candidate: upgrade0511, overlay_057_to_candidate: overlay057, web_ppt_journey: webPptJourney,
+    upgrade_0510_to_candidate: upgrade0510, upgrade_0511_to_candidate: upgrade0511, upgrade_0512_to_candidate: upgrade0512, overlay_057_to_candidate: overlay057, web_ppt_journey: webPptJourney,
     run_repaired_marketplace_install: marketplaceInstall, run_private_video_evaluation: privateVideoEvaluation,
     run_mac_startup_appearance: macStartup,
     package_run_id: packageRun, ...inspectionInputs } = workflow.on.workflow_dispatch.inputs
@@ -102,6 +102,7 @@ test('Windows acceptance workflow downloads the original artifact and performs n
   assert.equal(nextUpgrade.default, false)
   assert.equal(upgrade0510.default, false)
   assert.equal(upgrade0511.default, false)
+  assert.equal(upgrade0512.default, false)
   assert.equal(overlay057.default, false)
   assert.equal(webPptJourney.default, 'off')
   assert.deepEqual(webPptJourney.options, ['off', 'controlled', 'live', 'browser-fallback'])
@@ -128,12 +129,12 @@ test('Windows acceptance workflow downloads the original artifact and performs n
   assert.match(frozen.strategy.matrix.entry, /\["overlay","sidebar","settings"\]/)
   const mixedMode = frozen.steps.find(step => step.name === 'Validate exclusive acceptance scope')
   assert.doesNotMatch(mixedMode.env.HAS_OTHER_CASE, /run_startup_appearance/)
-  assert.match(mixedMode.run, /OVERLAY_0511 -eq 'true' -and \(\$env:UPGRADE_0510 -eq 'true' -or \$env:UPGRADE_0511 -eq 'true'\)/)
+  assert.match(mixedMode.run, /OVERLAY_0511 -eq 'true' -and \(\$env:UPGRADE_0510 -eq 'true' -or \$env:UPGRADE_0511 -eq 'true' -or \$env:UPGRADE_0512 -eq 'true'\)/)
   const invoke = frozen.steps.find(step => step.name === 'Exercise native update or the exact overlay fallback and reopen the existing conversation')
   assert.match(invoke.env.CANDIDATE_UPGRADE_BASELINE, /matrix\.entry != 'overlay'/)
   assert.match(invoke.run, /CANDIDATE_UPGRADE_BASELINE/)
   const retain = frozen.steps.find(step => step.name === 'Retain exact-package Windows updater evidence')
-  assert.match(retain.with.name, /inputs\.upgrade_0511_to_candidate/)
+  assert.match(retain.with.name, /inputs\.upgrade_0512_to_candidate/)
 })
 
 test('existing Windows package routing excludes every other release action and has independent concurrency', () => {

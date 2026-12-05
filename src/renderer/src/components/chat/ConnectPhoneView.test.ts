@@ -5,7 +5,6 @@ import type { ClawImChannelV1 } from '@shared/app-settings'
 import i18n from '../../i18n'
 import {
   ConnectPhoneSidebarPanel,
-  ConnectPhoneView,
   canReauthorizePhoneChannel,
   connectPhoneInstallRequestOptions,
   connectPhoneProviderForTarget,
@@ -49,17 +48,16 @@ describe('ConnectPhoneView', () => {
     await i18n.changeLanguage('en')
   })
 
-  it('renders the dedicated phone connection page before a channel is enabled', () => {
+  it('renders the phone connection panel before a channel is enabled', () => {
     const html = renderToStaticMarkup(
-      createElement(ConnectPhoneView, {
+      createElement(ConnectPhoneSidebarPanel, {
         channels: [],
         onAddProvider: async () => undefined,
-        leftSidebarCollapsed: false,
-        onToggleSidebar: () => undefined
+        onDisconnect: async () => undefined,
+        onOpenSettings: () => undefined
       })
     )
 
-    expect(html).toContain('Use your phone to connect RailWise AI')
     expect(html).toContain('Generate authorization QR')
     expect(html).not.toContain('RailWise AI Runtime usage')
   })

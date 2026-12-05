@@ -138,4 +138,25 @@ describe('Runtime-backed Flow adapters', () => {
     }
     await expect(adapters.get('docx_output')!(context('docx_output', 'bad', workspace, { outputPath: '../escape.docx' }))).rejects.toThrow('escapes')
   })
+
+  it('passes reasoningEffort off for lightweight JSON classification and parameter_extraction nodes', async () => {
+    const seenRequests: ModelRequest[] = []
+    const model: ModelClient = {
+      provider: 'test',
+      model: 'test-model',
+      async *stream(request: ModelRequest) {
+        seenRequests.push(request)
+        yield { kind: 'assistant_text_delta', text: '{"ok":true}' }
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }
+    const adapters = buildRuntimeFlowAdapters({ model, defaultModel: 'default' })
+    await adapters.get('classification')!(context('classification', 'classify this'))
+    await adapters.get('parameter_extraction')!(context('parameter_extraction', 'extract fields'))
+    await adapters.get('agent')!(context('agent', 'explain this'))
+
+    expect(seenRequests[0]?.reasoningEffort).toBe('off')
+    expect(seenRequests[1]?.reasoningEffort).toBe('off')
+    expect(seenRequests[2]?.reasoningEffort).toBeUndefined()
+  })
 })

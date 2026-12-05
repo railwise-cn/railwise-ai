@@ -68,9 +68,19 @@ export function createWriteSettingsActions({ set, get }: WriteSettingsActionCont
       const token = beginRequest()
       const normalized = normalizePath(workspaceRoot)
       if (!normalized) return
-      const roots = compactWorkspaceRoots([normalized, ...get().workspaceRoots])
-      set({ workspaceRoots: roots })
+      const currentRoot = get().workspaceRoot
+      if (currentRoot && normalizePath(currentRoot) !== normalized) {
+        if (!await get().flushSave(currentRoot)) return
+      }
       try {
+        // Validate workspace path on disk BEFORE persisting into settings or mutating state.
+        const probe = await window.workwise.listWorkspaceDirectory({ workspaceRoot: normalized })
+        if (!isCurrent(token)) return
+        if (!probe.ok) {
+          set({ settingsError: probe.message })
+          return
+        }
+        const roots = compactWorkspaceRoots([normalized, ...get().workspaceRoots])
         const settings = await rendererRuntimeClient.setSettings({
           write: {
             activeWorkspaceRoot: normalized,
@@ -90,8 +100,18 @@ export function createWriteSettingsActions({ set, get }: WriteSettingsActionCont
       const token = beginRequest()
       const normalized = normalizePath(workspaceRoot)
       if (!normalized) return
-      const roots = compactWorkspaceRoots([normalized, ...get().workspaceRoots])
+      const currentRoot = get().workspaceRoot
+      if (currentRoot && normalizePath(currentRoot) !== normalized) {
+        if (!await get().flushSave(currentRoot)) return
+      }
       try {
+        const probe = await window.workwise.listWorkspaceDirectory({ workspaceRoot: normalized })
+        if (!isCurrent(token)) return
+        if (!probe.ok) {
+          set({ settingsError: probe.message })
+          return
+        }
+        const roots = compactWorkspaceRoots([normalized, ...get().workspaceRoots])
         const settings = await rendererRuntimeClient.setSettings({
           write: {
             activeWorkspaceRoot: normalized,
@@ -122,6 +142,9 @@ export function createWriteSettingsActions({ set, get }: WriteSettingsActionCont
       const activeWorkspaceRoot = normalizePath(state.workspaceRoot) === normalized
         ? fallback
         : state.workspaceRoot
+      if (normalizePath(state.workspaceRoot) === normalized && state.workspaceRoot) {
+        if (!await get().flushSave(state.workspaceRoot)) return
+      }
       try {
         const settings = await rendererRuntimeClient.setSettings({
           write: {

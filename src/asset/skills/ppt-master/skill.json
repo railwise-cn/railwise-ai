@@ -1,0 +1,26 @@
+{
+  "id": "ppt-master",
+  "name": "PPT Master",
+  "description": "AI-driven presentation workflow for generating editable PPTX decks and slides, reconstructing page visuals, filling native PPTX templates, and enhancing finished PPTX files.",
+  "version": "6.8.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/ppt-master"
+    ],
+    "promptPatterns": [
+      "ppt-master",
+      "生成PPT",
+      "做PPT",
+      "演示文稿",
+      "美化PPT"
+    ],
+    "fileTypes": [
+      ".pptx",
+      ".svg"
+    ]
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 25
+}

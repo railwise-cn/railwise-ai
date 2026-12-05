@@ -163,15 +163,42 @@ export function useSddTrace(input: {
           await saveActiveSddDraftToDisk()
           return
         }
-        if (typeof window.workwise?.writeWorkspaceFile !== 'function') return
-        const written = await window.workwise.writeWorkspaceFile({
-          workspaceRoot,
-          path: draftRelativePath,
-          content: next
-        })
-        if (written.ok) {
+        let wroteOk = false
+        if (
+          typeof window.workwise?.readDocumentSnapshot === 'function' &&
+          typeof window.workwise?.writeDocumentChecked === 'function'
+        ) {
+          try {
+            const snap = await window.workwise.readDocumentSnapshot({ workspaceRoot, path: draftRelativePath })
+            if (snap.content === requirementMarkdown) {
+              const checked = await window.workwise.writeDocumentChecked({
+                workspaceRoot,
+                path: draftRelativePath,
+                content: next,
+                expectedRevision: snap.revision,
+                source: 'agent'
+              })
+              wroteOk = checked.ok
+            }
+          } catch {
+            wroteOk = false
+          }
+        } else if (typeof window.workwise?.writeWorkspaceFile === 'function') {
+          const written = await window.workwise.writeWorkspaceFile({
+            workspaceRoot,
+            path: draftRelativePath,
+            content: next
+          })
+          wroteOk = written.ok
+        }
+        if (wroteOk) {
           setDiskRequirement(next)
-          if (draftIsActive) useSddDraftStore.getState().markSaved(next)
+          if (draftIsActive) {
+            const store = useSddDraftStore.getState()
+            if (store.saveStatus === 'saved' && store.content === store.lastSavedContent) {
+              store.syncFromDisk(next)
+            }
+          }
         }
       } finally {
         writebackBusyRef.current = false

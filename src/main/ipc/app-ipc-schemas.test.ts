@@ -374,17 +374,19 @@ describe('app-ipc-schemas', () => {
     ]) expect(runtimeRequestPayloadSchema.safeParse(payload).success, JSON.stringify(payload)).toBe(false)
   })
 
-  it('limits conversation schedule access to listing or toggling one plan', () => {
+  it('limits conversation schedule access to listing, toggling, running, or deleting one plan', () => {
     const collection = '/v1/task-schedules'
     const entry = `${collection}/schedule_task_example`
     expect(runtimeRequestPayloadSchema.safeParse({ path: collection, method: 'GET' }).success).toBe(true)
     expect(runtimeRequestPayloadSchema.safeParse({ path: entry, method: 'PATCH',
       body: '{"enabled":false,"expectedRevision":1}' }).success).toBe(true)
+    expect(runtimeRequestPayloadSchema.safeParse({ path: entry, method: 'DELETE' }).success).toBe(true)
+    expect(runtimeRequestPayloadSchema.safeParse({ path: `${entry}/run`, method: 'POST' }).success).toBe(true)
     for (const request of [
       { path: collection, method: 'PATCH' },
       { path: entry, method: 'GET' },
-      { path: entry, method: 'DELETE' },
-      { path: `${entry}/run`, method: 'POST' }
+      { path: entry, method: 'PUT' },
+      { path: `${entry}/run`, method: 'GET' }
     ]) expect(runtimeRequestPayloadSchema.safeParse(request).success, JSON.stringify(request)).toBe(false)
   })
 
@@ -439,6 +441,7 @@ describe('app-ipc-schemas', () => {
       { path: '/v1/engineering/projects', method: 'POST' },
       { path: '/v1/engineering/projects/project_1', method: 'GET' },
       { path: '/v1/engineering/projects/project_1', method: 'PATCH' },
+      { path: '/v1/engineering/projects/project_1', method: 'DELETE' },
       { path: '/v1/engineering/projects/project_1/overview', method: 'GET' },
       { path: '/v1/engineering/datasets/import', method: 'POST' },
       { path: '/v1/engineering/datasets/dataset_1/validate', method: 'POST' },
@@ -490,7 +493,7 @@ describe('app-ipc-schemas', () => {
     }
     expect(() => runtimeRequestPayloadSchema.parse({
       path: '/v1/engineering/projects/project_1',
-      method: 'DELETE'
+      method: 'PUT'
     })).toThrow(/runtime request path is not allowed/)
     expect(() => runtimeRequestPayloadSchema.parse({
       path: '/v1/engineering/adjustments?workspace=%2Ftmp',

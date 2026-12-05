@@ -192,9 +192,8 @@ export function createChildAgentExecutor(options: ChildAgentExecutorOptions): Ch
     const stagingDirectory = options.dataDir && stagingAllowed ? (await resolveWorkspacePath(join('.workwise','task-staging',input.childId),{threadId:thread.id,turnId:input.parentTurnId,workspace:thread.workspace,approvalPolicy:thread.approvalPolicy,sandboxMode:thread.sandboxMode,abortSignal:input.signal,awaitApproval:async()=> 'deny'})).absolutePath : undefined
     if (stagingDirectory) await mkdir(stagingDirectory, { recursive: true })
     const childInstructions = [
-      stagingDirectory ? `Child staging directory: ${stagingDirectory}.` : '',
       'Read only authorized sources in the workspace. When the assignment requires file output, use propose_document for Markdown candidates in this child task\'s isolated directory and export_document for task-owned exports. Shell and arbitrary document mutations are unavailable. Final changes to user documents require the parent document review service.'
-    ].filter(Boolean).join('\n')
+    ].join('\n')
     const loop = new AgentLoop({
       validateTaskPermission: async () => {
         await options.validateTaskPermission?.(input.parentThreadId, parentGrant?.taskPermissionId)
@@ -248,7 +247,11 @@ export function createChildAgentExecutor(options: ChildAgentExecutorOptions): Ch
       ...(tasks?.activeTask(thread.id) ? { continuationTaskId: tasks.activeTask(thread.id)!.id } : {}),
       request: {
         ...inheritedSelection,
-        prompt: [input.recovering ? 'Continue the original assignment using the persisted conversation and verified tool results. Completed operations are evidence; do not repeat them.' : '', input.prompt].filter(Boolean).join('\n\n'),
+        prompt: [
+          stagingDirectory ? `Child staging directory: ${stagingDirectory}.` : '',
+          input.recovering ? 'Continue the original assignment using the persisted conversation and verified tool results. Completed operations are evidence; do not repeat them.' : '',
+          input.prompt
+        ].filter(Boolean).join('\n\n'),
         model,
         taskIntent: 'supplement',
         mode: 'agent'

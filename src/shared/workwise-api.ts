@@ -92,14 +92,28 @@ import type { WriteMermaidPreviewRequest, WriteMermaidPreviewResult } from './wr
 import type {
   DesignAssetReadPayload,
   DesignAssetReadResult,
+  DesignDocumentCreatePptxPayload,
+  DesignDocumentCreatePptxResult,
+  DesignDocumentDeletePayload,
+  DesignDocumentDeleteResult,
+  DesignDocumentDuplicatePayload,
+  DesignDocumentDuplicateResult,
   DesignDocumentListPayload,
   DesignDocumentListResult,
   DesignDocumentLoadPayload,
   DesignDocumentLoadResult,
+  DesignDocumentRenamePayload,
+  DesignDocumentRenameResult,
   DesignDocumentSavePayload,
   DesignDocumentSaveResult,
+  DesignExportPathPickPayload,
+  DesignExportPathPickResult,
+  DesignImageGeneratePayload,
+  DesignImageGenerateResult,
   DesignImageImportPayload,
   DesignImageImportResult,
+  DesignPdfBytesExportPayload,
+  DesignPdfBytesExportResult,
   DesignPptxImportPayload,
   DesignPptxImportResult,
   DesignPptxRevisionReadPayload,
@@ -347,6 +361,23 @@ export type ModelProviderModelGroup = {
   modelIds: string[]
   /** Models confirmed by the active provider's latest successful /v1/models response. */
   discoveredModelIds?: string[]
+  /** True when the provider has a configured API key or targets a local loopback endpoint. */
+  configured?: boolean
+}
+export type ModelProviderConnectionTestPayload = {
+  baseUrl: string
+  apiKey?: string
+  model?: string
+  apiFormat?: 'chat_completions' | 'responses' | 'messages' | 'auto' | 'openai-images' | 'minimax-image'
+  timeoutMs?: number
+}
+export type ModelProviderConnectionTestResult = {
+  ok: boolean
+  status?: number
+  latencyMs: number
+  code?: 'ok' | 'invalid_url' | 'unauthorized' | 'payment_required' | 'not_found' | 'rate_limited' | 'server_error' | 'timeout' | 'network_error'
+  message: string
+  models?: string[]
 }
 export type ClawImInstallQrResult =
   | { ok: true; url: string; deviceCode: string; userCode: string; interval: number; expireIn: number }
@@ -448,6 +479,9 @@ export type WorkWiseApi = {
   listShellSessions: (taskId?: string) => Promise<ShellSessionV1[]>
   terminateShellSession: (sessionId: string, request: RevisionTaskAction) => Promise<ShellSessionV1>
   fetchUpstreamModels: () => Promise<UpstreamModelsResult>
+  testModelProviderConnection: (
+    payload: ModelProviderConnectionTestPayload
+  ) => Promise<ModelProviderConnectionTestResult>
   getClawStatus: () => Promise<ClawRuntimeStatus>
   runClawTask: (taskId: string) => Promise<ClawRunResult>
   getScheduleStatus: () => Promise<ScheduleRuntimeStatus>
@@ -731,12 +765,19 @@ export type WorkWiseApi = {
   listDesignDocuments: (payload: DesignDocumentListPayload) => Promise<DesignDocumentListResult>
   loadDesignDocument: (payload: DesignDocumentLoadPayload) => Promise<DesignDocumentLoadResult>
   saveDesignDocument: (payload: DesignDocumentSavePayload) => Promise<DesignDocumentSaveResult>
+  createDesignPptxDocument: (payload: DesignDocumentCreatePptxPayload) => Promise<DesignDocumentCreatePptxResult>
+  renameDesignDocument: (payload: DesignDocumentRenamePayload) => Promise<DesignDocumentRenameResult>
+  duplicateDesignDocument: (payload: DesignDocumentDuplicatePayload) => Promise<DesignDocumentDuplicateResult>
+  deleteDesignDocument: (payload: DesignDocumentDeletePayload) => Promise<DesignDocumentDeleteResult>
   importDesignImageAsset: (payload: DesignImageImportPayload) => Promise<DesignImageImportResult>
+  generateDesignImageAsset: (payload: DesignImageGeneratePayload) => Promise<DesignImageGenerateResult>
   readDesignAsset: (payload: DesignAssetReadPayload) => Promise<DesignAssetReadResult>
   importPptxToDesign: (payload: DesignPptxImportPayload) => Promise<DesignPptxImportResult>
   readDesignPptxRevision: (payload: DesignPptxRevisionReadPayload) => Promise<DesignPptxRevisionReadResult>
   saveDesignPptxRevision: (payload: DesignPptxRevisionSavePayload) => Promise<DesignPptxRevisionSaveResult>
+  pickDesignExportPath: (payload: DesignExportPathPickPayload) => Promise<DesignExportPathPickResult>
   exportDesignPptxBytes: (payload: DesignPptxBytesExportPayload) => Promise<DesignPptxBytesExportResult>
+  exportDesignPdfBytes: (payload: DesignPdfBytesExportPayload) => Promise<DesignPdfBytesExportResult>
   saveDesignAssetToWrite: (
     payload: DesignWriteAssetPayload
   ) => Promise<DesignWriteAssetResult>

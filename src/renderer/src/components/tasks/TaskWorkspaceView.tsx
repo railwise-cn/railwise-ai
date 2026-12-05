@@ -91,7 +91,7 @@ export function TaskWorkspaceView({ workspaceRoot, runtimeReady, leftSidebarColl
   const openArtifact = async (task: TaskRunV1, artifact: TaskRunV1['artifacts'][number]): Promise<void> => {
     setArtifactOpenError('')
     try {
-      if (/\.xlsx$/i.test(artifact.relativePath) && artifact.absolutePath) {
+      if (/\.(?:xlsx|csv|rwsheet)$/i.test(artifact.relativePath) && artifact.absolutePath) {
         setSpreadsheet({ taskId: task.id, artifactId: artifact.id })
       } else if (/\.html?$/i.test(artifact.relativePath)) {
         await onOpenArtifact(task, artifact.relativePath, artifact.id)
@@ -369,10 +369,15 @@ export function TaskWorkspaceView({ workspaceRoot, runtimeReady, leftSidebarColl
   }
 
   return <section className="ds-task-workspace ds-no-drag flex h-full min-h-0 min-w-0 flex-col bg-ds-main text-ds-ink" aria-label={t('taskWorkspaceTitle')}>
-    <header className="flex flex-wrap items-center gap-3 border-b border-ds-border px-5 py-4">
-      <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar} title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')} ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')} />
-      <div className="min-w-0 flex-1"><h1 className="text-lg font-semibold">{t('taskWorkspaceTitle')}</h1><p className="mt-0.5 text-xs text-ds-muted">{t('taskWorkspaceSubtitle')}</p></div>
-      <button type="button" disabled={!runtimeReady || loading} onClick={() => void refresh()} className="inline-flex items-center gap-2 rounded-lg border border-ds-border bg-ds-card px-3 py-2 text-xs disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />{t('taskWorkspaceRefresh')}</button>
+    <header className="ds-drag flex h-12 shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted bg-ds-card px-4">
+      <div className={`flex min-w-0 items-center gap-2 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`}>
+        {leftSidebarCollapsed ? (
+          <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar} title={t('sidebarExpand')} ariaLabel={t('sidebarExpand')} />
+        ) : null}
+        <h1 className="truncate text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">{t('taskWorkspaceTitle')}</h1>
+        <p className="hidden truncate text-[12px] text-ds-muted sm:inline">{t('taskWorkspaceSubtitle')}</p>
+      </div>
+      <button type="button" disabled={!runtimeReady || loading} onClick={() => void refresh()} className="ds-no-drag inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />{t('taskWorkspaceRefresh')}</button>
     </header>
     {!runtimeReady ? <p role="status" className="m-5 rounded-xl border border-ds-border bg-ds-card p-4 text-sm text-ds-muted">{t('runtimeActionNeedsConnection')}</p> : null}
     {error || live.error ? <div role="alert" className="mx-5 mt-3 rounded-xl border border-amber-300/60 bg-ds-card p-3 text-xs text-ds-ink">
@@ -393,12 +398,12 @@ export function TaskWorkspaceView({ workspaceRoot, runtimeReady, leftSidebarColl
           {selectedAttention.length ? <div className="mb-4 mt-3 space-y-2">{selectedAttention.filter(item => visibleAttention.has(item.id)).map(item => <TaskAttentionCard key={`${item.id}:${item.revision}`} item={item} ownerTask={selectedGroup?.all.find(task => task.id === item.taskId)} conversationThreadId={conversationForAttention(item)} workspaceRoot={selectedGroup?.all.find(task => task.id === item.taskId)?.workspaceRoot} onResolved={onAttentionResolved} onOpenThread={onOpenThread} onOpenFlow={onOpenFlow} />)}</div> : null}
           <details className="mt-3 text-xs text-ds-muted"><summary className="cursor-pointer">{t('taskWorkspaceOriginalRequest')}</summary><p className="mt-2 whitespace-pre-wrap break-words leading-relaxed">{taskDisplayGoal(selected)}</p><p className="mt-2 break-all">{t('taskWorkspaceLocation')}: {selected.workspaceRoot}</p></details>
           <div className="my-4 flex min-w-0 max-w-full flex-wrap gap-2 [&>button]:min-w-0 [&>button]:max-w-full [&>button]:whitespace-normal">
-            {['stalled', 'failed', 'paused'].includes((currentExecution ?? selected).status) && legacyLocalArtifactSourceMismatch(currentExecution ?? selected) ? <button type="button" disabled={actionBusy} onClick={() => void mutate('revalidate')} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('taskWorkspaceRevalidateArtifacts')}</button> : null}
-            {selected.originThreadId || currentExecution?.originThreadId || !selected.visibility ? <button type="button" onClick={() => onOpenThread((selected.originThreadId ?? currentExecution?.originThreadId ?? selected.threadId))} className="inline-flex items-center gap-1 rounded-lg border border-ds-border px-3 py-2 text-xs"><MessageSquare className="h-3.5 w-3.5" />{t('taskWorkspaceOpenConversation')}</button> : null}
-            {!TERMINAL.has(currentExecution?.status ?? selected.status) && (currentExecution?.status ?? selected.status) !== 'paused' ? <button type="button" disabled={actionBusy} onClick={() => void mutate('pause')} className="inline-flex items-center gap-1 rounded-lg border border-ds-border px-3 py-2 text-xs disabled:opacity-50"><Pause className="h-3.5 w-3.5" />{t('taskWorkspacePause')}</button> : null}
-            {canResume ? <button type="button" disabled={actionBusy} onClick={() => void mutate('resume')} className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"><Play className="h-3.5 w-3.5" />{t('taskRunResume')}</button> : null}
-            {(actions.includes('retry') || !detailTask?.presentation && ['failed', 'cancelled'].includes(detailTask?.status ?? '')) ? <button type="button" disabled={actionBusy} onClick={() => void mutate('retry')} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{t('taskRunRetry')}</button> : null}
-            {!TERMINAL.has(currentExecution?.status ?? selected.status) ? <button type="button" disabled={actionBusy} onClick={() => void mutate('cancel')} className="inline-flex items-center gap-1 rounded-lg border border-ds-border px-3 py-2 text-xs disabled:opacity-50"><Square className="h-3.5 w-3.5" />{t('taskRunCancel')}</button> : null}
+            {['stalled', 'failed', 'paused'].includes((currentExecution ?? selected).status) && legacyLocalArtifactSourceMismatch(currentExecution ?? selected) ? <button type="button" disabled={actionBusy} onClick={() => void mutate('revalidate')} className="h-8 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{t('taskWorkspaceRevalidateArtifacts')}</button> : null}
+            {selected.originThreadId || currentExecution?.originThreadId || !selected.visibility ? <button type="button" onClick={() => onOpenThread((selected.originThreadId ?? currentExecution?.originThreadId ?? selected.threadId))} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover"><MessageSquare className="h-3.5 w-3.5" />{t('taskWorkspaceOpenConversation')}</button> : null}
+            {!TERMINAL.has(currentExecution?.status ?? selected.status) && (currentExecution?.status ?? selected.status) !== 'paused' ? <button type="button" disabled={actionBusy} onClick={() => void mutate('pause')} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover disabled:opacity-50"><Pause className="h-3.5 w-3.5" />{t('taskWorkspacePause')}</button> : null}
+            {canResume ? <button type="button" disabled={actionBusy} onClick={() => void mutate('resume')} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50"><Play className="h-3.5 w-3.5" />{t('taskRunResume')}</button> : null}
+            {(actions.includes('retry') || !detailTask?.presentation && ['failed', 'cancelled'].includes(detailTask?.status ?? '')) ? <button type="button" disabled={actionBusy} onClick={() => void mutate('retry')} className="h-8 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{t('taskRunRetry')}</button> : null}
+            {!TERMINAL.has(currentExecution?.status ?? selected.status) ? <button type="button" disabled={actionBusy} onClick={() => void mutate('cancel')} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover disabled:opacity-50"><Square className="h-3.5 w-3.5" />{t('taskRunCancel')}</button> : null}
           </div>
           <TaskPublicQueryRecoveryCard key={`public-query-recovery:${(currentExecution ?? selected).id}`} task={currentExecution ?? selected} runtimeReady={runtimeReady} disabled={actionBusy} onChanged={() => refresh()} onProjectionChange={recoveryProjectionChanged} onNotice={setControlNotice} />
           {actions.includes('extend_budget') ? <TaskBudgetControl key={selected.id} task={selected} onChanged={() => refresh()} /> : null}
