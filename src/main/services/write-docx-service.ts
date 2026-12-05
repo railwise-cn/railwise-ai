@@ -622,7 +622,28 @@ async function parseTableInner(tokens: MarkdownToken[], startIndex: number, sour
     i += 1
   }
 
-  const cellWidth = 100 / Math.max(1, maxCellCount)
+  const colCount = Math.max(1, maxCellCount)
+  const TABLE_CONTENT_DXA = 9026
+  const colWeights = Array.from({ length: colCount }, (_, colIdx) => {
+    let maxWeight = 4
+    for (const cells of rowCells) {
+      const cell = cells[colIdx]
+      if (!cell) continue
+      const textLen = cell.children.reduce((acc, child) => {
+        const raw = (child as unknown as { root?: Array<{ root?: unknown[] }> })
+        const jsonLen = JSON.stringify(raw)?.length ?? 0
+        return acc + Math.max(1, Math.min(80, Math.round(jsonLen / 18)))
+      }, 0)
+      if (textLen > maxWeight) maxWeight = textLen
+    }
+    return Math.max(4, Math.min(40, maxWeight))
+  })
+  const totalWeight = colWeights.reduce((sum, w) => sum + w, 0) || colCount
+  const columnWidths = colWeights.map((w) => Math.max(720, Math.round((w / totalWeight) * TABLE_CONTENT_DXA)))
+  const widthSum = columnWidths.reduce((sum, w) => sum + w, 0)
+  if (widthSum !== TABLE_CONTENT_DXA && columnWidths.length > 0) {
+    columnWidths[columnWidths.length - 1] = Math.max(720, columnWidths[columnWidths.length - 1]! + (TABLE_CONTENT_DXA - widthSum))
+  }
   const tableStyle = templateStyle('table')
   const tableParagraphOptions = tableStyle
     ? elementStyleToParagraphOptions(tableStyle)
@@ -641,9 +662,9 @@ async function parseTableInner(tokens: MarkdownToken[], startIndex: number, sour
     rows.push(
       new TableRow({
         tableHeader: isHeaderRow,
-        children: paddedCells.map((cell) => (
+        children: paddedCells.map((cell, colIdx) => (
           new TableCell({
-            width: { size: cellWidth, type: WidthType.PERCENTAGE },
+            width: { size: columnWidths[colIdx] ?? Math.round(TABLE_CONTENT_DXA / colCount), type: WidthType.DXA },
             shading: cell.header ? { type: ShadingType.CLEAR, fill: 'F3F6FA', color: 'auto' } : undefined,
             margins: { top: 90, bottom: 90, left: 120, right: 120 },
             children: [
@@ -666,7 +687,8 @@ async function parseTableInner(tokens: MarkdownToken[], startIndex: number, sour
   return {
     table: new Table({
       rows,
-      width: { size: 100, type: WidthType.PERCENTAGE },
+      columnWidths,
+      width: { size: TABLE_CONTENT_DXA, type: WidthType.DXA },
       borders: {
         top: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
         bottom: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },

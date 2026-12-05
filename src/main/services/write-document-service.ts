@@ -46,17 +46,30 @@ async function documentTarget(path: string, workspaceRoot: string): Promise<{ ro
   return { root, path: target }
 }
 
-async function readRegularFile(path: string, maxBytes: number): Promise<{ content: string; size: number; modifiedAt: number }> {
+function detectBufferEncoding(bytes: Buffer): DocumentSnapshot['encoding'] {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return 'utf-8-bom'
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le'
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be'
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return 'utf-8'
+  } catch {
+    return 'gb18030'
+  }
+}
+
+async function readRegularFile(path: string, maxBytes: number): Promise<{ content: string; size: number; modifiedAt: number; encoding: DocumentSnapshot['encoding'] }> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
     const metadata = await handle.stat()
     if (!metadata.isFile()) throw new Error('Document target is not a regular file.')
     if (metadata.size > maxBytes) throw new Error(`Document exceeds the ${maxBytes} byte read limit.`)
     const bytes = await handle.readFile()
+    const encoding = detectBufferEncoding(bytes)
     const content = decodeWorkspaceTextBuffer(bytes) ?? bytes.toString('utf8')
     const size = Buffer.byteLength(content, 'utf8')
     if (size > maxBytes) throw new Error(`Document exceeds the ${maxBytes} byte read limit.`)
-    return { content, size, modifiedAt: metadata.mtimeMs }
+    return { content, size, modifiedAt: metadata.mtimeMs, encoding }
   } finally { await handle.close() }
 }
 
@@ -81,7 +94,12 @@ export function revisionsEqual(a: DocumentRevision | null | undefined, b: Docume
 export async function readDocumentSnapshot(path: string, workspaceRoot: string): Promise<DocumentSnapshot> {
   const target = await documentTarget(path, workspaceRoot)
   const file = await readRegularFile(target.path, MAX_DOCUMENT_BYTES)
-  return { path: target.path, content: file.content, revision: computeDocumentRevision(file.content, file) }
+  return {
+    path: target.path,
+    content: file.content,
+    revision: computeDocumentRevision(file.content, file),
+    encoding: file.encoding
+  }
 }
 
 async function readCurrent(path: string, root: string): Promise<DocumentSnapshot | null> {
@@ -172,6 +190,46 @@ async function latestHistoryFingerprint(directory: string, path: string): Promis
   }
 }
 
+const HISTORY_INDEX_FILENAME = '_index.json'
+
+async function readHistoryMetadataIndex(directory: string, path: string): Promise<DocumentHistoryListResult['entries'] | null> {
+  try {
+    const file = await readRegularFile(resolve(directory, HISTORY_INDEX_FILENAME), MAX_SIDECAR_BYTES)
+    const parsed = JSON.parse(file.content) as { version?: number; entries?: unknown[] }
+    if (parsed?.version !== 1 || !Array.isArray(parsed.entries)) return null
+    const valid: DocumentHistoryListResult['entries'] = []
+    for (const item of parsed.entries) {
+      const candidate = item as DocumentHistoryListResult['entries'][number]
+      if (!candidate || !HISTORY_ID.test(candidate.id) || candidate.path !== path) continue
+      if (!['user', 'agent', 'external', 'restore'].includes(candidate.source)) continue
+      valid.push(candidate)
+    }
+    return valid
+  } catch {
+    return null
+  }
+}
+
+async function writeHistoryMetadataIndex(directory: string, entries: DocumentHistoryListResult['entries']): Promise<void> {
+  try {
+    await atomicWriteFile(
+      resolve(directory, HISTORY_INDEX_FILENAME),
+      JSON.stringify({ version: 1, entries: entries.slice(0, 200) })
+    )
+  } catch {
+    // Index cache is best-effort; full scan remains authoritative fallback.
+  }
+}
+
+async function upsertHistoryMetadataIndex(directory: string, entry: DocumentHistoryEntry): Promise<void> {
+  const { content: _content, ...summary } = entry
+  const existing = (await readHistoryMetadataIndex(directory, entry.path)) ?? []
+  const next = [summary, ...existing.filter((item) => item.id !== summary.id)]
+    .sort((a, b) => b.id.localeCompare(a.id))
+    .slice(0, MAX_HISTORY_ENTRIES_PER_DOCUMENT)
+  await writeHistoryMetadataIndex(directory, next)
+}
+
 async function pruneOldHistoryEntries(directory: string): Promise<void> {
   try {
     const entries = await readdir(directory, { withFileTypes: true })
@@ -198,6 +256,7 @@ async function appendHistory(root: string, snapshot: DocumentSnapshot, source: D
     await resolveContainedPath({ root, target, expect: 'file', rejectFinalLink: true })
   } })
   await pruneOldHistoryEntries(directory)
+  await upsertHistoryMetadataIndex(directory, entry)
   return entry
 }
 
@@ -215,7 +274,9 @@ export async function recordDocumentCommitHistory(workspaceRoot: string, snapsho
   catch (error) { if (!isMissing(error)) throw error }
   const entry: DocumentHistoryEntry = { ...snapshot, path, id, source, createdAt:new Date().toISOString() }
   await atomicWriteFile(target,JSON.stringify(entry), { beforeReplace:async()=> { await recheckContainedParent(root,target); await resolveContainedPath({root,target,expect:'file',rejectFinalLink:true}) } })
-  invalidateWriteDocumentIndex(root)
+  await pruneOldHistoryEntries(directory)
+  await upsertHistoryMetadataIndex(directory, entry)
+  invalidateWriteDocumentIndex(root, path)
   return entry
 }
 
@@ -241,8 +302,13 @@ export async function listDocumentHistory(input: DocumentReadPayload): Promise<D
   const directory = await sidecarDirectory(target.root, 'document-history', target.path, false)
   if (!directory) return { entries: [], total: 0, truncated: false, limit: 200 }
   const entries = await readdir(directory, { withFileTypes: true })
-  const result: DocumentHistoryListResult['entries'] = []
   const eligible = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.json') && HISTORY_ID.test(entry.name.slice(0, -5))).sort((a, b) => b.name.localeCompare(a.name))
+  const eligibleIds = new Set(eligible.map((entry) => entry.name.slice(0, -5)))
+  const cachedIndex = await readHistoryMetadataIndex(directory, target.path)
+  if (cachedIndex && cachedIndex.length === Math.min(eligible.length, 200) && cachedIndex.every((item) => eligibleIds.has(item.id))) {
+    return { entries: cachedIndex, total: eligible.length, truncated: eligible.length > 200, limit: 200 }
+  }
+  const result: DocumentHistoryListResult['entries'] = []
   for (const entry of eligible.slice(0, 200)) {
     try {
       const file = await readRegularFile(resolve(directory, entry.name), MAX_SIDECAR_BYTES)
@@ -252,6 +318,7 @@ export async function listDocumentHistory(input: DocumentReadPayload): Promise<D
       // Skip corrupted sidecar entry so one bad JSON file never bricks the History panel.
     }
   }
+  await writeHistoryMetadataIndex(directory, result)
   return { entries: result, total: eligible.length, truncated: eligible.length > 200, limit: 200 }
 }
 
@@ -460,7 +527,7 @@ export async function searchWorkspaceDocuments(input: { workspaceRoot: string; q
   const limit = Math.max(1, Math.min(input.limit ?? 50, MAX_SEARCH_RESULTS))
   const response: WorkspaceSearchResponse = { query: input.query, results: [], indexedFiles: 0, skippedFiles: 0, truncated: false, limits: { maxFiles: WRITE_DOCUMENT_INDEX_LIMITS.maxFiles, maxFileBytes: WRITE_DOCUMENT_INDEX_LIMITS.maxFileBytes, maxResults: limit } }
   if (!query) return response
-  const index = await loadWriteDocumentIndex(root, { forceRefresh: true })
+  const index = await loadWriteDocumentIndex(root)
   response.skippedFiles = index.skippedFiles
   response.truncated = index.truncated
   for (const { path, content } of index.documents.filter((document) => document.markdown)) {
@@ -487,7 +554,7 @@ export async function getDocumentSemantics(input: DocumentSemanticsPayload): Pro
   const target = await documentTarget(input.path, input.workspaceRoot)
   const content = input.content ?? (await readDocumentSnapshot(target.path, target.root)).content
   if (Buffer.byteLength(content, 'utf8') > MAX_DOCUMENT_BYTES) throw new Error('Document exceeds the semantic analysis limit.')
-  const index = await loadWriteDocumentIndex(target.root, { forceRefresh: true })
+  const index = await loadWriteDocumentIndex(target.root)
   const files: Array<{ path: string; content: string }> = index.documents.filter((document) => document.markdown).map((document) => ({ path: document.path, content: document.path === target.path ? content : document.content }))
   if (!files.some((file) => file.path === target.path)) files.push({ path: target.path, content })
   const knownPaths = new Set(files.map((file) => file.path))

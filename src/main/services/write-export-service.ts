@@ -1,5 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog } from 'electron'
-import { existsSync } from 'node:fs'
+import { BrowserWindow, clipboard, dialog } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,11 +24,6 @@ import { readWriteImageResource } from './write-image-resource'
 import { resolveExportTemplate } from './write-docx-styles'
 import { loadWriteMathExportCss, renderWriteMermaidDiagrams } from './write-advanced-renderer'
 import { assignWriteExportHeadings, resolveWriteExportLink } from './write-export-link'
-import {
-  legacyConverterRoot,
-  legacyMarkdownConverterPath,
-  legacyPandocPath
-} from '../compat/legacy-environment'
 import { atomicWriteFile as durableWriteFile } from './durable-file'
 
 const EXPORT_CSS = `
@@ -296,57 +290,6 @@ function exportDialogFilter(format: WriteExportFormat): Electron.FileFilter {
   if (format === 'pdf') return { name: 'PDF', extensions: ['pdf'] }
   if (format === 'doc') return { name: 'DOC', extensions: ['doc'] }
   return { name: 'DOCX', extensions: ['docx'] }
-}
-
-function platformConverterDirName(): string {
-  if (process.platform === 'win32') return 'win32-x64'
-  if (process.platform === 'darwin' && process.arch === 'arm64') return 'darwin-arm64'
-  if (process.platform === 'darwin' && process.arch === 'x64') return 'darwin-x64'
-  return `${process.platform}-${process.arch}`
-}
-
-function converterSearchRoots(): string[] {
-  const envRoot = process.env.WORKWISE_CONVERTER_ROOT?.trim() || legacyConverterRoot()
-  return [
-    envRoot,
-    join(process.resourcesPath || '', 'converters'),
-    join(app.getAppPath(), 'converters'),
-    join(process.cwd(), 'converters')
-  ].filter((value): value is string => Boolean(value))
-}
-
-function firstExistingPath(candidates: string[]): string {
-  return candidates.find((candidate) => candidate && existsSync(candidate)) ?? ''
-}
-
-function configuredPandocPath(): string {
-  const direct = process.env.WORKWISE_PANDOC_PATH?.trim() || legacyPandocPath() || process.env.PANDOC_PATH?.trim()
-  if (direct) return direct
-
-  const executable = process.platform === 'win32' ? 'pandoc.exe' : 'pandoc'
-  const platformDir = platformConverterDirName()
-  return firstExistingPath(
-    converterSearchRoots().flatMap((root) => [
-      join(root, platformDir, executable),
-      join(root, executable)
-    ])
-  )
-}
-
-export function resolveBundledMarkdownConverter(): { pandocPath: string; md2docxPath: string } {
-  const md2docxDirect = process.env.WORKWISE_MD2DOCX_PATH?.trim() || legacyMarkdownConverterPath()
-  const executable = process.platform === 'win32' ? 'md2docx.exe' : 'md2docx.bin'
-  const platformDir = platformConverterDirName()
-  const md2docxPath = md2docxDirect || firstExistingPath(
-    converterSearchRoots().flatMap((root) => [
-      join(root, platformDir, executable),
-      join(root, executable)
-    ])
-  )
-  return {
-    pandocPath: configuredPandocPath(),
-    md2docxPath
-  }
 }
 
 function ensureExportExtension(targetPath: string, format: WriteExportFormat): string {

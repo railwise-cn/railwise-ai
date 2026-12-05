@@ -1536,7 +1536,8 @@ export const writeExportPayloadSchema = z
   .strict()
 
 export const writeMermaidPreviewPayloadSchema = z.object({
-  source: z.string().min(1).max(WRITE_MERMAID_MAX_LENGTH)
+  source: z.string().min(1).max(WRITE_MERMAID_MAX_LENGTH),
+  theme: z.enum(['light', 'dark']).optional()
 }).strict()
 
 export const writeRichClipboardPayloadSchema = z

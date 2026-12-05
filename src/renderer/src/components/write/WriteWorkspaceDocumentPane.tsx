@@ -3,8 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { WriteInlineCompletionSettingsV1 } from '@shared/app-settings'
 import type { WriteRenderSafety } from '../../write/write-render-safety'
 import type { WriteRecentEdit } from '../../write/recent-edits'
-import type { WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
-import type { WriteEditorSelectionState } from './WriteMarkdownEditor'
+import type { WriteEditorSelectionState, WriteRichEditorHandle } from './WriteMarkdownEditor'
 import { WriteMarkdownEditor } from './WriteMarkdownEditor'
 import { WriteMarkdownPreview } from './WriteMarkdownPreview'
 import { WriteWorkspaceStart } from './WriteWorkspaceStart'
@@ -12,6 +11,8 @@ import { WriteImagePreview } from './WriteImagePreview'
 
 type Props = {
   startingTask?: boolean
+  recentDocuments?: Array<{ path: string; label: string }>
+  onOpenRecent?: (path: string) => void
   activeFilePath: string | null
   activeFileIsImage: boolean
   activeFileIsText: boolean
@@ -56,6 +57,8 @@ type Props = {
 
 export function WriteWorkspaceDocumentPane({
   startingTask,
+  recentDocuments,
+  onOpenRecent,
   activeFilePath,
   activeFileIsImage,
   activeFileIsText,
@@ -103,6 +106,8 @@ export function WriteWorkspaceDocumentPane({
     return (
       <WriteWorkspaceStart
         busy={startingTask}
+        recentDocuments={recentDocuments}
+        onOpenRecent={onOpenRecent}
         workspaceName={workspaceName}
         workspacePathLabel={workspacePathLabel}
         onAskAssistant={onAskAssistant}

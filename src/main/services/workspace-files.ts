@@ -77,7 +77,8 @@ const WORKSPACE_IMAGE_MIME_BY_EXT = new Map([
   ['.webp', 'image/webp'],
   ['.bmp', 'image/bmp'],
   ['.avif', 'image/avif'],
-  ['.ico', 'image/x-icon']
+  ['.ico', 'image/x-icon'],
+  ['.svg', 'image/svg+xml']
 ])
 
 export async function listWorkspaceDirectory(

@@ -1,13 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { diffLines } from 'diff'
 import { parseDocument, stringify } from 'yaml'
-import { FileSliders, History, Link2, MessageSquare, X } from 'lucide-react'
+import { FileSliders, History, Link2, MessageSquare, Sparkles, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { DocumentComment, DocumentHistoryEntry, DocumentHistorySummary, DocumentSemantics, DocumentRevision } from '@shared/write-document'
 import type { WriteEditorSelectionState } from './WriteMarkdownEditor'
 import { useWriteDialogFocus } from './use-write-dialog-focus'
 
-type Tool = 'properties' | 'links' | 'history' | 'comments'
+type Tool = 'properties' | 'links' | 'history' | 'comments' | 'ai'
 type Props = {
   workspaceRoot: string
   path: string
@@ -19,6 +19,7 @@ type Props = {
   onOpenFile: (path: string) => void
   onReviewComment: (comment: DocumentComment) => Promise<void>
   aiEditBusy: boolean
+  aiActionsSlot?: ReactNode
   onBeforeRestore: () => Promise<DocumentRevision | null>
   onRestoreHistory: (id: string, content: string, historyContent: string) => Promise<boolean>
 }
@@ -32,11 +33,14 @@ export function replaceDocumentFrontmatter(content: string, raw: string): string
 const buttonClass = 'rounded-lg border border-ds-border px-3 py-1.5 text-[12px] text-ds-ink transition hover:bg-ds-hover disabled:opacity-40'
 const fieldClass = 'w-full rounded-lg border border-ds-border bg-ds-panel px-3 py-2 text-[12px] text-ds-ink outline-none focus:border-accent'
 
-export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selection, readOnly, saveRevision, onChange, onOpenFile, onReviewComment, aiEditBusy, onBeforeRestore, onRestoreHistory }: Props): ReactElement {
+export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selection, readOnly, saveRevision, onChange, onOpenFile, onReviewComment, aiEditBusy, aiActionsSlot, onBeforeRestore, onRestoreHistory }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
   const label = (cn: string, en: string): string => zh ? cn : en
   const [tool, setTool] = useState<Tool | null>(null)
+  const [autoTermPropagation, setAutoTermPropagation] = useState<boolean>(() => {
+    try { return typeof localStorage !== 'undefined' && localStorage.getItem('workwise.write.autoTermPropagation') === '1' } catch { return false }
+  })
   const [semantics, setSemantics] = useState<DocumentSemantics | null>(null)
   const [history, setHistory] = useState<DocumentHistorySummary[]>([])
   const [historyTotal, setHistoryTotal] = useState(0)
@@ -56,7 +60,7 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
   useLayoutEffect(() => { panelEpoch.current += 1 }, [tool, path, workspaceRoot])
   useEffect(() => { setTool(null); setSelectedHistory(null); setError(null); setComment(''); setBusy(false) }, [path, workspaceRoot])
   useEffect(() => {
-    if (!tool) return
+    if (!tool || tool === 'ai') return
     let cancelled = false
     setBusy(true)
     setError(null)
@@ -118,57 +122,89 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
     { id: 'properties', name: label('属性', 'Properties'), icon: FileSliders },
     { id: 'links', name: label('链接与关系', 'Links'), icon: Link2 },
     { id: 'history', name: label('历史', 'History'), icon: History },
-    { id: 'comments', name: label('批注', 'Comments'), icon: MessageSquare }
+    { id: 'comments', name: label('批注', 'Comments'), icon: MessageSquare },
+    ...(aiActionsSlot ? [{ id: 'ai' as const, name: label('AI 快捷动作', 'AI Quick Actions'), icon: Sparkles }] : [])
   ]
 
+  const toggleTermPropagation = (enabled: boolean): void => {
+    setAutoTermPropagation(enabled)
+    try {
+      if (enabled) localStorage.setItem('workwise.write.autoTermPropagation', '1')
+      else localStorage.removeItem('workwise.write.autoTermPropagation')
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
+  }
+
   return (
-    <>
-      <div className="flex shrink-0 items-center gap-1">
-        {tools.map(({ id, name, icon: Icon }) => (
-          <button key={id} type="button" className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] transition hover:bg-ds-hover ${tool === id ? 'text-accent' : 'text-ds-muted'}`} title={name} aria-label={name} aria-expanded={tool === id} onClick={() => {
-            if (id === 'comments') setCommentAnchor(selection)
-            setTool((current) => current === id ? null : id)
-          }}><Icon className="h-3.5 w-3.5" /><span className="hidden xl:inline">{name}</span></button>
-        ))}
-      </div>
+    <div className="flex h-full min-h-0 shrink-0 items-stretch border-l border-ds-border-muted bg-ds-card/95">
       {tool ? (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/35 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setTool(null) }}>
-          <section className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-ds-border bg-ds-card p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="write-document-tools-title">
-            <div className="flex items-center justify-between gap-4">
-              <h2 id="write-document-tools-title" className="text-[16px] font-semibold text-ds-ink">{tools.find((item) => item.id === tool)?.name}</h2>
-              <button autoFocus type="button" className="rounded-lg p-2 text-ds-muted hover:bg-ds-hover" aria-label={t('close', { defaultValue: label('关闭', 'Close') })} onClick={() => setTool(null)}><X className="h-4 w-4" /></button>
-            </div>
-            <div className="mt-1 truncate text-[11px] text-ds-faint">{path}</div>
-            <div className="mt-4 min-h-0 flex-1 overflow-auto">
-              {busy ? <p role="status" className="py-4 text-[12px] text-ds-muted">{aiEditBusy ? label('正在生成修改建议…', 'Generating a suggestion…') : label('读取中…', 'Loading…')}</p> : null}
-              {error ? <p role="alert" className="mb-3 whitespace-pre-wrap text-[12px] text-red-600 dark:text-red-300">{error}</p> : null}
-              {tool === 'properties' ? (
-                <div className="space-y-3">
-                  <p className="text-[12px] leading-5 text-ds-muted">{label('属性保存在文档开头的 YAML 中。title、tags 和 stage 可用于整理写作流程。', 'Properties live in YAML at the start of the document. Use title, tags and stage to organize writing.')}</p>
-                  {semantics?.frontmatter.error ? <p className="text-[12px] text-amber-700 dark:text-amber-200">{semantics.frontmatter.error}</p> : null}
-                  <div className="flex flex-wrap gap-2">
-                    <select aria-label={label('文档模板', 'Document template')} className={buttonClass} defaultValue="" disabled={readOnly} onChange={(event) => {
-                      const template = event.target.value
-                      if (!template) return
-                      const title = content.match(/^#\s+(.+)$/m)?.[1] ?? label('未命名文档', 'Untitled')
-                      setRaw(stringify({ title, tags: [], stage: 'research', type: template, date: new Date().toISOString().slice(0, 10) }))
-                    }}>
-                      <option value="">{label('选择属性模板', 'Choose a property template')}</option>
-                      <option value="article">{label('文章', 'Article')}</option><option value="technical-report">{label('工程报告', 'Technical report')}</option><option value="research-notes">{label('研究笔记', 'Research notes')}</option>
-                    </select>
-                    <select aria-label={label('写作阶段', 'Writing stage')} className={buttonClass} defaultValue="" disabled={readOnly} onChange={(event) => {
-                      if (!event.target.value) return
-                      try { const data = parseDocument(raw).toJS({ maxAliasCount: 50 }) ?? {}; setRaw(stringify({ ...data, stage: event.target.value })) }
-                      catch (cause) { setError(String(cause)) }
-                    }}>
-                      <option value="">{label('设置写作阶段', 'Set writing stage')}</option>
-                      <option value="research">{label('研究资料', 'Research')}</option><option value="draft">{label('草稿', 'Draft')}</option><option value="reviewed">{label('审定稿', 'Reviewed')}</option><option value="published">{label('发布稿', 'Published')}</option>
-                    </select>
-                  </div>
-                  <textarea aria-label="YAML frontmatter" rows={11} value={raw} onChange={(event) => setRaw(event.target.value)} disabled={readOnly} className={`${fieldClass} font-mono leading-6`} spellCheck={false} />
-                  <button type="button" className={buttonClass} disabled={readOnly || busy} onClick={applyFrontmatter}>{label('应用属性', 'Apply properties')}</button>
+        <aside
+          className="flex h-full min-h-0 w-[320px] max-w-[42vw] flex-col border-r border-ds-border-muted bg-ds-card px-4 py-3"
+          role="complementary"
+          aria-labelledby="write-document-tools-title"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="write-document-tools-title" className="text-[14px] font-semibold text-ds-ink">
+              {tools.find((item) => item.id === tool)?.name}
+            </h2>
+            <button
+              autoFocus
+              type="button"
+              className="rounded-lg p-1.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+              aria-label={t('close', { defaultValue: label('关闭', 'Close') })}
+              onClick={() => setTool(null)}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-0.5 truncate text-[11px] text-ds-faint">{path}</div>
+          <div className="mt-3 min-h-0 flex-1 overflow-auto pr-0.5">
+            {busy ? <p role="status" className="py-3 text-[12px] text-ds-muted">{aiEditBusy ? label('正在生成修改建议…', 'Generating a suggestion…') : label('读取中…', 'Loading…')}</p> : null}
+            {error ? <p role="alert" className="mb-3 whitespace-pre-wrap text-[12px] text-red-600 dark:text-red-300">{error}</p> : null}
+            {tool === 'ai' && aiActionsSlot ? (
+              <div className="space-y-3">
+                <p className="text-[12px] leading-5 text-ds-muted">
+                  {label('快速对当前选区或全文发起 AI 润色、引用检索资料续写等写作动作。', 'Run quick AI edits or workspace-grounded drafting actions on your current selection or document.')}
+                </p>
+                <div className="flex flex-wrap gap-2">{aiActionsSlot}</div>
+              </div>
+            ) : null}
+            {tool === 'properties' ? (
+              <div className="space-y-3">
+                <p className="text-[12px] leading-5 text-ds-muted">{label('属性保存在文档开头的 YAML 中。title、tags 和 stage 可用于整理写作流程。', 'Properties live in YAML at the start of the document. Use title, tags and stage to organize writing.')}</p>
+                {semantics?.frontmatter.error ? <p className="text-[12px] text-amber-700 dark:text-amber-200">{semantics.frontmatter.error}</p> : null}
+                <label className="flex items-center justify-between gap-2 rounded-lg border border-ds-border-muted bg-ds-main/40 px-2.5 py-2 text-[12px] text-ds-ink">
+                  <span>{label('段内术语自动联动替换', 'Auto-propagate term edits in paragraph')}</span>
+                  <input
+                    type="checkbox"
+                    checked={autoTermPropagation}
+                    onChange={(event) => toggleTermPropagation(event.target.checked)}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <select aria-label={label('文档模板', 'Document template')} className={buttonClass} defaultValue="" disabled={readOnly} onChange={(event) => {
+                    const template = event.target.value
+                    if (!template) return
+                    const title = content.match(/^#\s+(.+)$/m)?.[1] ?? label('未命名文档', 'Untitled')
+                    setRaw(stringify({ title, tags: [], stage: 'research', type: template, date: new Date().toISOString().slice(0, 10) }))
+                  }}>
+                    <option value="">{label('选择属性模板', 'Choose a property template')}</option>
+                    <option value="article">{label('文章', 'Article')}</option><option value="technical-report">{label('工程报告', 'Technical report')}</option><option value="research-notes">{label('研究笔记', 'Research notes')}</option>
+                  </select>
+                  <select aria-label={label('写作阶段', 'Writing stage')} className={buttonClass} defaultValue="" disabled={readOnly} onChange={(event) => {
+                    if (!event.target.value) return
+                    try { const data = parseDocument(raw).toJS({ maxAliasCount: 50 }) ?? {}; setRaw(stringify({ ...data, stage: event.target.value })) }
+                    catch (cause) { setError(String(cause)) }
+                  }}>
+                    <option value="">{label('设置写作阶段', 'Set writing stage')}</option>
+                    <option value="research">{label('研究资料', 'Research')}</option><option value="draft">{label('草稿', 'Draft')}</option><option value="reviewed">{label('审定稿', 'Reviewed')}</option><option value="published">{label('发布稿', 'Published')}</option>
+                  </select>
                 </div>
-              ) : null}
+                <textarea aria-label="YAML frontmatter" rows={10} value={raw} onChange={(event) => setRaw(event.target.value)} disabled={readOnly} className={`${fieldClass} font-mono leading-6`} spellCheck={false} />
+                <button type="button" className={buttonClass} disabled={readOnly || busy} onClick={applyFrontmatter}>{label('应用属性', 'Apply properties')}</button>
+              </div>
+            ) : null}
               {tool === 'links' && semantics ? (
                 <div className="space-y-5 text-[12px]">
                   <div><h3 className="mb-2 font-semibold text-ds-ink">{label('文档链接', 'Outgoing links')}</h3>{semantics.outgoing.length ? semantics.outgoing.map((link, index) => (
@@ -223,10 +259,27 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
                   </article>)}
                 </div>
               ) : null}
-            </div>
-          </section>
-        </div>
+          </div>
+        </aside>
       ) : null}
-    </>
+      <div className="flex w-10 shrink-0 flex-col items-center gap-1 py-2.5" role="toolbar" aria-label={label('文档检查器', 'Document inspector')}>
+        {tools.map(({ id, name, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition hover:bg-ds-hover ${tool === id ? 'bg-accent/12 text-accent' : 'text-ds-muted'}`}
+            title={name}
+            aria-label={name}
+            aria-expanded={tool === id}
+            onClick={() => {
+              if (id === 'comments') setCommentAnchor(selection)
+              setTool((current) => current === id ? null : id)
+            }}
+          >
+            <Icon className="h-4 w-4" />
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }

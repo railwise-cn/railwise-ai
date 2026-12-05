@@ -74,18 +74,33 @@ export function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced
 }
 
-export function inlineAgentPosition(selection: {
-  anchorRect?: { left: number; top: number; bottom: number; width: number } | null
-}): WriteInlineAgentPosition | null {
+function currentDocumentCssZoom(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body) return 1
+  const raw = window.getComputedStyle(document.body).getPropertyValue('zoom')
+  const parsed = Number.parseFloat(raw)
+  return Number.isFinite(parsed) && parsed > 0.25 && parsed < 4 ? parsed : 1
+}
+
+export function inlineAgentPosition(
+  selection: {
+    anchorRect?: { left: number; top: number; bottom: number; width: number } | null
+  },
+  options?: { expanded?: boolean; estimatedHeight?: number }
+): WriteInlineAgentPosition | null {
   const rect = selection.anchorRect
   if (!rect) return null
-  const width = clamp(Math.round(window.innerWidth * 0.24), INLINE_AGENT_MIN_WIDTH, INLINE_AGENT_MAX_WIDTH)
-  const height = INLINE_AGENT_FALLBACK_HEIGHT
-  const viewportWidth = window.innerWidth
-  const viewportHeight = window.innerHeight
-  const left = clamp(rect.left + rect.width / 2 - width / 2, 16, viewportWidth - width - 16)
-  const bottomTop = rect.bottom + 8
-  const topTop = rect.top - height - 8
+  const zoom = currentDocumentCssZoom()
+  const leftCoord = rect.left / zoom
+  const topCoord = rect.top / zoom
+  const bottomCoord = rect.bottom / zoom
+  const widthCoord = rect.width / zoom
+  const viewportWidth = window.innerWidth / zoom
+  const viewportHeight = window.innerHeight / zoom
+  const width = clamp(Math.round(viewportWidth * 0.24), INLINE_AGENT_MIN_WIDTH, INLINE_AGENT_MAX_WIDTH)
+  const height = options?.estimatedHeight ?? (options?.expanded ? 196 : INLINE_AGENT_FALLBACK_HEIGHT)
+  const left = clamp(leftCoord + widthCoord / 2 - width / 2, 16, viewportWidth - width - 16)
+  const bottomTop = bottomCoord + 8
+  const topTop = topCoord - height - 8
   const useTop = bottomTop + height > viewportHeight - 16 && topTop >= 16
   const top = clamp(useTop ? topTop : bottomTop, 16, viewportHeight - height - 16)
   return {

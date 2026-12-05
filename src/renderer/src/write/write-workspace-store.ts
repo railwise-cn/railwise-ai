@@ -133,7 +133,8 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       (snapshot.saveStatus === 'dirty' ||
         snapshot.saveStatus === 'saving' ||
         snapshot.saveStatus === 'error' ||
-        snapshot.documentConflict !== null)
+        snapshot.documentConflict !== null ||
+        (snapshot.documentBaselineKnown && snapshot.fileContent !== lastSavedContent))
     ) {
       return false
     }
@@ -188,9 +189,21 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       (latest.saveStatus === 'dirty' ||
         latest.saveStatus === 'saving' ||
         latest.saveStatus === 'error' ||
-        latest.documentConflict !== null)
+        latest.documentConflict !== null ||
+        (latest.documentBaselineKnown && latest.fileContent !== lastSavedContent))
     ) {
       return false
+    }
+    // Suppress self-write echo when disk revision fingerprint matches our already-saved revision.
+    if (
+      !force &&
+      documentRevision &&
+      latest.documentRevision &&
+      documentRevision.fingerprint === latest.documentRevision.fingerprint &&
+      latest.saveStatus === 'saved' &&
+      latest.fileContent === lastSavedContent
+    ) {
+      return true
     }
     baselineEpoch += 1
     if (
@@ -273,7 +286,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
     const conflict = state.documentConflict
     if (!conflict) return
     // Align lastSavedContent to the disk version so flushSave recognizes the
-    // user's kept draft differs from disk and reliably writes it out.
+    // user's kept draft differs from disk and immediately writes it out.
     lastSavedContent = conflict.currentContent ?? ''
     set({
       documentRevision: conflict.currentRevision,
@@ -282,6 +295,9 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       fileError: null,
       saveStatus: 'dirty'
     })
+    if (state.workspaceRoot) {
+      void get().flushSave(state.workspaceRoot)
+    }
   },
 
   flushSave: async (workspaceRoot) => {

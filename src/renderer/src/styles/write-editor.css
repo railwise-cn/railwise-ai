@@ -845,3 +845,73 @@ html[data-theme='dark'] .cm-write-md-code-block-html > pre span {
     transform: scale(1) translateY(0);
   }
 }
+
+/* SDD requirement progress bar & shared advanced markdown preview styles */
+.sdd-req-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sdd-req-progress-track {
+  display: flex;
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ds-text) 8%, transparent);
+}
+
+.sdd-req-progress-seg-verified { background: #14b8a6; }
+.sdd-req-progress-seg-done { background: #22c55e; }
+.sdd-req-progress-seg-building { background: #f59e0b; }
+.sdd-req-progress-seg-planned { background: #3b82f6; }
+
+.write-math-block,
+.write-mermaid {
+  max-width: 100%;
+  margin: 0.75rem 0;
+  overflow-x: auto;
+}
+.write-mermaid svg,
+.write-mermaid img[data-write-diagram-image] {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 3rem;
+  max-height: 70vh;
+}
+.write-mermaid img[data-write-diagram-image] {
+  background: #fff;
+  border-radius: 0.5rem;
+}
+[data-theme='dark'] .write-mermaid img[data-write-diagram-image] {
+  background: transparent;
+}
+.write-math-inline .katex,
+.cm-write-math-inline .katex {
+  white-space: nowrap;
+}
+.write-math-error,
+.write-advanced-error {
+  color: var(--ds-text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.footnote-ref {
+  font-size: 0.75em;
+  vertical-align: super;
+}
+.footnotes {
+  margin-top: 1rem;
+  font-size: 0.9em;
+}
+.footnote-backref {
+  margin-left: 0.25rem;
+}
+.write-advanced-syntax-dialog {
+  background: var(--ds-bg-canvas);
+}
+.write-advanced-syntax-pane {
+  background: var(--ds-bg-main);
+}

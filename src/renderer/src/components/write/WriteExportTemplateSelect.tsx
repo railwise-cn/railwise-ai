@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { Check, ChevronDown, Star, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ExportStyleTemplate } from '@shared/write-export-templates'
@@ -22,10 +22,32 @@ export function WriteExportTemplateSelect({
 }: Props): ReactElement {
   const { t } = useTranslation('common')
   const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const selected = templates.find((tpl) => tpl.id === selectedId) ?? templates[0]
 
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setOpen(false)
+      }
+    }
+    const onMouseDown = (event: MouseEvent): void => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onMouseDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onMouseDown)
+    }
+  }, [open])
+
   return (
-    <div>
+    <div ref={rootRef}>
       <label className="mb-1.5 block text-[12.5px] font-medium text-ds-ink">
         {t('writeExportTemplate')}
       </label>

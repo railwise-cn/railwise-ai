@@ -293,13 +293,13 @@ export function createNavigationActions(
       writeThreadBelongsToWorkspace(activeThread, targetWorkspace, registry) &&
       writeThreadMatchesFileContext(activeThread.id, targetWorkspace, filePath, registry)
     ) {
-      set({ route: 'write', error: null })
+      set({ error: null })
       return activeThread.id
     }
 
     const existing = activeWriteThreadForWorkspace(targetWorkspace, state.threads, registry, filePath)
     if (existing) {
-      set({ route: 'write' })
+      if (get().route !== 'write') return existing.id
       await get().selectThread(existing.id)
       return existing.id
     }
@@ -326,12 +326,13 @@ export function createNavigationActions(
       })
       saveWriteThreadRegistry(markWriteThread(targetWorkspace, thread.id, readWriteThreadRegistry(), filePath))
       set((s) => ({
-        route: 'write',
         threads: s.threads.some((item) => item.id === thread.id) ? s.threads : [thread, ...s.threads],
         error: null
       }))
       await get().refreshThreads()
-      await get().selectThread(thread.id)
+      if (get().route === 'write') {
+        await get().selectThread(thread.id)
+      }
       return thread.id
     } catch (e) {
       set({

@@ -309,6 +309,7 @@ export function imageMimeTypeFromPath(path: string): string {
   if (lower.endsWith('.bmp')) return 'image/bmp'
   if (lower.endsWith('.avif')) return 'image/avif'
   if (lower.endsWith('.ico')) return 'image/x-icon'
+  if (lower.endsWith('.svg')) return 'image/svg+xml'
   return ''
 }
 

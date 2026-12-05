@@ -86,13 +86,62 @@ export async function saveActiveSddDraftToDisk(): Promise<boolean> {
   useSddDraftStore.getState().setSaveStatus('saving')
   const task = (async (): Promise<boolean> => {
     try {
-      const result = await window.workwise.writeWorkspaceFile({
-        workspaceRoot: draft.workspaceRoot,
-        path: draft.relativePath,
-        content: contentToSave
-      })
-      if (!result.ok) {
-        useSddDraftStore.getState().setSaveStatus('error', result.message)
+      let ok = false
+      let errorMessage = ''
+      if (
+        typeof window.workwise.readDocumentSnapshot === 'function' &&
+        typeof window.workwise.writeDocumentChecked === 'function'
+      ) {
+        let expectedRevision = null
+        try {
+          const snap = await window.workwise.readDocumentSnapshot({
+            workspaceRoot: draft.workspaceRoot,
+            path: draft.relativePath
+          })
+          expectedRevision = snap.revision
+        } catch {
+          expectedRevision = null
+        }
+        const checked = await window.workwise.writeDocumentChecked({
+          workspaceRoot: draft.workspaceRoot,
+          path: draft.relativePath,
+          content: contentToSave,
+          expectedRevision,
+          source: 'user'
+        })
+        if (checked.ok) {
+          ok = true
+        } else if (checked.conflict) {
+          // Re-check against latest revision if disk matched our last saved content, else surface conflict
+          if (checked.conflict.currentContent === snapshot.lastSavedContent) {
+            const retried = await window.workwise.writeDocumentChecked({
+              workspaceRoot: draft.workspaceRoot,
+              path: draft.relativePath,
+              content: contentToSave,
+              expectedRevision: checked.conflict.currentRevision,
+              source: 'user'
+            })
+            ok = retried.ok
+            errorMessage = retried.ok ? '' : retried.message
+          } else {
+            ok = false
+            errorMessage = checked.message
+          }
+        } else {
+          ok = false
+          errorMessage = checked.message
+        }
+      } else {
+        const result = await window.workwise.writeWorkspaceFile({
+          workspaceRoot: draft.workspaceRoot,
+          path: draft.relativePath,
+          content: contentToSave
+        })
+        ok = result.ok
+        errorMessage = result.ok ? '' : result.message
+      }
+      if (!ok) {
+        useSddDraftStore.getState().setSaveStatus('error', errorMessage || 'Failed to save SDD draft.')
         return false
       }
       const latest = useSddDraftStore.getState()

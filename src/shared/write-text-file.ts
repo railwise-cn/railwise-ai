@@ -16,7 +16,8 @@ export const WRITE_IMAGE_FILE_EXTENSIONS = new Set([
   '.webp',
   '.bmp',
   '.avif',
-  '.ico'
+  '.ico',
+  '.svg'
 ])
 
 export function isWriteTextFileExtension(ext: string): boolean {

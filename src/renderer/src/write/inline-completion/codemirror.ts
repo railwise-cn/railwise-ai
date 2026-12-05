@@ -278,6 +278,7 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
     private longTimer: number | null = null
     private readonly retryTimers = new Map<WriteInlineCompletionMode, number>()
     private readonly inFlightModes = new Set<WriteInlineCompletionMode>()
+    private readonly inFlightControllers = new Map<WriteInlineCompletionMode, AbortController>()
     private readonly pendingAfterInFlight = new Set<WriteInlineCompletionMode>()
     private readonly lastRequestStartedAt = new Map<WriteInlineCompletionMode, number>()
     private readonly emptyCooldowns = new Map<string, number>()
@@ -296,6 +297,7 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
     private schedule(state: EditorState): void {
       this.sequence += 1
       this.clearTimers()
+      this.abortInFlight()
       if (!this.view.hasFocus) {
         clearInlineCompletion(this.view)
         return
@@ -373,20 +375,29 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
 
       this.inFlightModes.add(mode)
       this.lastRequestStartedAt.set(mode, now)
+      const controller = new AbortController()
+      this.inFlightControllers.set(mode, controller)
       let suggestion: InlineCompletionSuggestion | null = null
       try {
-        suggestion = await config.requestCompletion(latestContext, mode).catch((error: unknown) => {
-          config.onError?.(error)
+        suggestion = await (config.requestCompletion as (
+          ctx: typeof latestContext,
+          m: WriteInlineCompletionMode,
+          signal?: AbortSignal
+        ) => Promise<InlineCompletionSuggestion | null>)(latestContext, mode, controller.signal).catch((error: unknown) => {
+          if (!controller.signal.aborted) config.onError?.(error)
           return null
         })
       } finally {
+        if (this.inFlightControllers.get(mode) === controller) {
+          this.inFlightControllers.delete(mode)
+        }
         this.inFlightModes.delete(mode)
-        if (this.pendingAfterInFlight.delete(mode)) {
+        if (!controller.signal.aborted && this.pendingAfterInFlight.delete(mode)) {
           this.schedule(this.view.state)
         }
       }
 
-      if (requestId !== this.sequence || !this.view.hasFocus) return
+      if (controller.signal.aborted || requestId !== this.sequence || !this.view.hasFocus) return
       if (this.view.state !== latestState) return
       // Never let a slower long completion overwrite an already-visible short ghost suggestion.
       const existingCompletion = this.view.state.field(inlineCompletionState)
@@ -418,6 +429,13 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
           feedback: decision.feedback
         })
       })
+    }
+
+    private abortInFlight(): void {
+      for (const controller of this.inFlightControllers.values()) {
+        controller.abort()
+      }
+      this.inFlightControllers.clear()
     }
 
     private clearTimers(): void {

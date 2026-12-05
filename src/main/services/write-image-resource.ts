@@ -3,6 +3,7 @@ import { lstat, open } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { canonicalizeContainmentRoot, isCanonicalPathContained, resolveContainedPath } from './canonical-containment'
+import { expandHomePath } from './workspace-paths'
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 const IMAGE_MIME: Record<string, string> = {
@@ -33,9 +34,11 @@ export async function readWriteImageResource(input: {
       if (/^[a-z][a-z\d+.-]*:/i.test(src) || /[?#]/.test(src) || /%(?:2f|5c)/i.test(src)) return null
       const decoded = decodeURIComponent(src)
       if (/^[a-z][a-z\d+.-]*:/i.test(decoded) || decoded.startsWith('//') || /\\|\p{Cc}/u.test(decoded)) return null
-      candidate = isAbsolute(decoded) ? decoded : resolve(dirname(input.sourcePath), decoded)
+      const expandedSource = expandHomePath(input.sourcePath)
+      candidate = isAbsolute(decoded) ? decoded : resolve(dirname(expandedSource), decoded)
     }
-    const rootInput = input.workspaceRoot || dirname(input.sourcePath)
+    const expandedSourcePath = expandHomePath(input.sourcePath)
+    const rootInput = input.workspaceRoot ? expandHomePath(input.workspaceRoot) : dirname(expandedSourcePath)
     const root = await canonicalizeContainmentRoot(rootInput)
     const path = await resolveContainedPath({ root: rootInput, target: candidate, mustExist: true, expect: 'file', rejectFinalLink: true })
     const lexicalPath = isCanonicalPathContained(resolve(rootInput), candidate)

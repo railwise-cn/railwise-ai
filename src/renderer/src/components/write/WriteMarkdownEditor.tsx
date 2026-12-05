@@ -19,7 +19,14 @@ import {
   type WriteTermReplacementSeed
 } from '../../write/term-propagation'
 import { writeSelectionStatesEqual } from '../../write/write-selection'
-import type { WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
+
+export type WriteEditorHandle = {
+  getProjectionText: () => string
+  applyProjectedReplacement: (range: { from: number; to: number }, expected: string, replacement: string) => boolean
+  insertAtCursor?: (text: string) => boolean
+}
+
+export type WriteRichEditorHandle = WriteEditorHandle
 
 export type WriteSelectionAnchorRect = {
   left: number
@@ -102,11 +109,34 @@ const findHighlightField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field)
 })
 
-function computeFindMatches(doc: string, query: string, caseSensitive: boolean): Array<{ from: number; to: number }> {
+function computeFindMatches(
+  doc: string,
+  query: string,
+  caseSensitive: boolean,
+  options?: { regex?: boolean; wholeWord?: boolean }
+): Array<{ from: number; to: number }> {
   if (!query) return []
+  const matches: Array<{ from: number; to: number }> = []
+  if (options?.regex || options?.wholeWord) {
+    try {
+      const source = options.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const pattern = options.wholeWord ? `\\b(?:${source})\\b` : source
+      const re = new RegExp(pattern, caseSensitive ? 'gu' : 'giu')
+      let match: RegExpExecArray | null
+      while ((match = re.exec(doc)) !== null && matches.length < 5000) {
+        if (match[0].length === 0) {
+          re.lastIndex += 1
+          continue
+        }
+        matches.push({ from: match.index, to: match.index + match[0].length })
+      }
+      return matches
+    } catch {
+      return []
+    }
+  }
   const hay = caseSensitive ? doc : doc.toLowerCase()
   const needle = caseSensitive ? query : query.toLowerCase()
-  const matches: Array<{ from: number; to: number }> = []
   let cursor = 0
   while (cursor <= hay.length - needle.length && matches.length < 5000) {
     const idx = hay.indexOf(needle, cursor)
@@ -385,6 +415,8 @@ export function WriteMarkdownEditor({
   const [findQuery, setFindQuery] = useState('')
   const [replaceText, setReplaceText] = useState('')
   const [findCaseSensitive, setFindCaseSensitive] = useState(false)
+  const [findRegex, setFindRegex] = useState(false)
+  const [findWholeWord, setFindWholeWord] = useState(false)
   const [findMatches, setFindMatches] = useState<Array<{ from: number; to: number }>>([])
   const [findActiveIndex, setFindActiveIndex] = useState(0)
   const findInputRef = useRef<HTMLInputElement | null>(null)
@@ -822,12 +854,15 @@ export function WriteMarkdownEditor({
       view.dispatch({ effects: setFindHighlightsEffect.of({ matches: [], activeIndex: -1 }) })
       return
     }
-    const matches = computeFindMatches(view.state.doc.toString(), findQuery, findCaseSensitive)
+    const matches = computeFindMatches(view.state.doc.toString(), findQuery, findCaseSensitive, {
+      regex: findRegex,
+      wholeWord: findWholeWord
+    })
     setFindMatches(matches)
     const nextIndex = matches.length === 0 ? 0 : Math.min(findActiveIndex, matches.length - 1)
     setFindActiveIndex(nextIndex)
     view.dispatch({ effects: setFindHighlightsEffect.of({ matches, activeIndex: matches.length > 0 ? nextIndex : -1 }) })
-  }, [findOpen, findQuery, findCaseSensitive, value])
+  }, [findOpen, findQuery, findCaseSensitive, findRegex, findWholeWord, value])
 
   const jumpToMatch = useCallback((nextIdx: number) => {
     const view = viewRef.current
@@ -868,7 +903,7 @@ export function WriteMarkdownEditor({
     const lineNum = Math.min(scrollToLine.line, view.state.doc.lines)
     const line = view.state.doc.line(lineNum)
     view.dispatch({
-      selection: EditorSelection.cursor(line.from),
+      selection: line.to > line.from ? EditorSelection.range(line.from, line.to) : EditorSelection.cursor(line.from),
       scrollIntoView: true
     })
     view.focus()
@@ -893,6 +928,22 @@ export function WriteMarkdownEditor({
           selection: EditorSelection.cursor(range.from + replacement.length),
           scrollIntoView: true
         })
+        return true
+      },
+      insertAtCursor: (text: string): boolean => {
+        const view = viewRef.current
+        if (!view || readOnly) return false
+        const { from, to } = view.state.selection.main
+        const doc = view.state.doc.toString()
+        const prefix = from > 0 && !doc.slice(0, from).endsWith('\n') ? '\n\n' : from > 0 && !doc.slice(0, from).endsWith('\n\n') ? '\n' : ''
+        const suffix = to < doc.length && !doc.slice(to).startsWith('\n') ? '\n\n' : ''
+        const inserted = `${prefix}${text}${suffix}`
+        view.dispatch({
+          changes: { from, to, insert: inserted },
+          selection: EditorSelection.cursor(from + inserted.length),
+          scrollIntoView: true
+        })
+        view.focus()
         return true
       }
     }
@@ -969,6 +1020,24 @@ export function WriteMarkdownEditor({
             className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${findCaseSensitive ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
           >
             Aa
+          </button>
+          <button
+            type="button"
+            onClick={() => setFindWholeWord((v) => !v)}
+            aria-pressed={findWholeWord}
+            title={isZh ? '全词匹配' : 'Match whole word'}
+            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${findWholeWord ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
+          >
+            \b
+          </button>
+          <button
+            type="button"
+            onClick={() => setFindRegex((v) => !v)}
+            aria-pressed={findRegex}
+            title={isZh ? '正则表达式' : 'Regular expression'}
+            className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${findRegex ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
+          >
+            .*
           </button>
           {!readOnly ? (
             <button

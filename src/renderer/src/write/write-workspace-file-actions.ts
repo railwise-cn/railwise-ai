@@ -205,10 +205,35 @@ export function createWriteFileActions({
       if (!root || get().workspaceRoot !== normalized) return
       set((state) => ({ rootDirectory: root, expandedDirs: new Set([...state.expandedDirs, root]) }))
       const session = readWorkspaceSession(normalized)
-      if (session) set({ ...session, activeTabId: null })
+      if (session) {
+        // Filter out ghost tabs whose files no longer exist in the loaded root directory
+        // (keep nested paths unless opening them fails, and prune missing root files right away).
+        const rootEntries = get().entriesByDir[root] ?? []
+        const rootFilePaths = new Set(
+          rootEntries.filter((entry) => entry.type === 'file').map((entry) => normalizePath(entry.path))
+        )
+        const normalizedRootPrefix = `${normalizePath(root)}/`
+        const filteredTabs = session.tabs.filter((tab) => {
+          const norm = normalizePath(tab.path)
+          if (!norm.startsWith(normalizedRootPrefix)) return true
+          const rel = norm.slice(normalizedRootPrefix.length)
+          if (rel.includes('/')) return true
+          return rootFilePaths.size === 0 || rootFilePaths.has(norm)
+        })
+        set({ ...session, tabs: filteredTabs, activeTabId: null })
+      }
       const remembered = session?.activeTabId ?? readRememberedActiveFile(normalized)
       if (remembered.trim() && isWriteWorkspaceFilePath(remembered)) {
-        await get().openFile(normalized, remembered)
+        const opened = await get().openFile(normalized, remembered)
+        if (!opened) {
+          // Prune unreadable ghost tab on boot so user doesn't stare at a broken tab.
+          const ghostId = tabIdForPath(remembered)
+          set((state) => ({
+            tabs: state.tabs.filter((tab) => tab.id !== ghostId),
+            fileError: null
+          }))
+          rememberActiveFile(normalized, null)
+        }
       } else if (remembered.trim()) {
         rememberActiveFile(normalized, null)
       }
@@ -360,7 +385,7 @@ export function createWriteFileActions({
           }
         }
         if (!openedReplacement) {
-          if (remaining.length > 0 && state.saveStatus === 'dirty') {
+          if (intent !== 'discard' && remaining.length > 0 && state.saveStatus === 'dirty') {
             return false
           }
           clearActive()
@@ -465,10 +490,12 @@ export function createWriteFileActions({
       const movedPath = (value: string): string => value === result.previousPath ? result.path :
         value.startsWith(previousPrefix) ? `${result.path}/${value.slice(previousPrefix.length)}` : value
       set((state) => {
-        const nextActiveFilePath = state.activeFilePath === result.previousPath
+        const normalizedActive = state.activeFilePath ? normalizePath(state.activeFilePath) : null
+        const normalizedPrev = normalizePath(result.previousPath)
+        const nextActiveFilePath = normalizedActive === normalizedPrev
           ? result.path
-          : state.activeFilePath?.startsWith(previousPrefix)
-            ? `${result.path}/${state.activeFilePath.slice(previousPrefix.length)}`
+          : normalizedActive?.startsWith(previousPrefix)
+            ? `${result.path}/${normalizedActive.slice(previousPrefix.length)}`
             : state.activeFilePath
         const keepActiveFile = nextActiveFilePath ? isWriteWorkspaceFilePath(nextActiveFilePath) : false
         const nextActiveFileKind = keepActiveFile && nextActiveFilePath

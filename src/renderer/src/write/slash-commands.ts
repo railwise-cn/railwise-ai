@@ -44,6 +44,24 @@ export const WRITE_SLASH_COMMANDS: readonly WriteSlashCommandItem[] = [
     insert: () => ({ text: '### ', cursorOffset: 4 })
   },
   {
+    id: 'bullet',
+    keywords: ['bullet', 'ul', 'list', '列表', '无序列表'],
+    labelZh: '无序列表',
+    labelEn: 'Bullet list',
+    descriptionZh: '- 要点列表',
+    descriptionEn: '- Bulleted list item',
+    insert: () => ({ text: '- ', cursorOffset: 2 })
+  },
+  {
+    id: 'ordered',
+    keywords: ['ordered', 'ol', 'number', 'numbered', '有序列表', '编号'],
+    labelZh: '有序列表',
+    labelEn: 'Numbered list',
+    descriptionZh: '1. 编号列表',
+    descriptionEn: '1. Numbered list item',
+    insert: () => ({ text: '1. ', cursorOffset: 3 })
+  },
+  {
     id: 'todo',
     keywords: ['todo', 'task', 'checkbox', '待办', '清单'],
     labelZh: '待办清单',
@@ -51,6 +69,15 @@ export const WRITE_SLASH_COMMANDS: readonly WriteSlashCommandItem[] = [
     descriptionZh: '- [ ] 待办事项',
     descriptionEn: '- [ ] Action item',
     insert: () => ({ text: '- [ ] ', cursorOffset: 6 })
+  },
+  {
+    id: 'image',
+    keywords: ['image', 'img', 'pic', 'photo', '插图', '图片'],
+    labelZh: '插入图片',
+    labelEn: 'Image',
+    descriptionZh: '![图片说明](图片路径)',
+    descriptionEn: '![Alt text](image-path)',
+    insert: () => ({ text: '![](assets/)', cursorOffset: 2 })
   },
   {
     id: 'table',

@@ -1,4 +1,4 @@
-import type { ReactElement, RefObject } from 'react'
+import type { ReactElement, ReactNode, RefObject } from 'react'
 import { BookOpenCheck, ChevronDown, Copy, Download, FileCode2, FilePenLine, FolderOpen, ImagePlus, Loader2, MoreHorizontal, Presentation, Save, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WriteExportFormat } from '@shared/write-export'
@@ -47,6 +47,7 @@ type Props = {
   setMoreMenuOpen: (open: boolean | ((open: boolean) => boolean)) => void
   setModeMenuOpen: (open: boolean | ((open: boolean) => boolean)) => void
   setPreviewMode: (mode: WritePreviewMode) => void
+  searchSlot?: ReactNode
 }
 
 export function WriteWorkspaceToolbar({
@@ -82,7 +83,8 @@ export function WriteWorkspaceToolbar({
   setExportMenuOpen,
   setMoreMenuOpen,
   setModeMenuOpen,
-  setPreviewMode
+  setPreviewMode,
+  searchSlot
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const generatePptLabel = t('writeGeneratePpt', {
@@ -90,8 +92,8 @@ export function WriteWorkspaceToolbar({
   })
   return (
     <div className="ds-stage-inset -mx-3 shrink-0 sm:-mx-4 md:-mx-6 lg:-mx-8">
-      <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[56px] w-full items-stretch overflow-visible rounded-[18px]">
-        <div className="write-workspace-toolbar-grid grid w-full min-w-0 items-center gap-2 px-3 py-2 sm:px-4 md:pl-5 md:pr-2 lg:gap-4">
+      <header className="ds-topbar-surface relative z-10 mt-2 flex min-h-[44px] w-full items-stretch overflow-visible rounded-[14px]">
+        <div className="write-workspace-toolbar-grid grid w-full min-w-0 items-center gap-2 px-3 py-1 sm:px-3.5 md:pl-4 md:pr-2 lg:gap-3">
           <div
             className={`flex min-w-0 items-center gap-2.5 ${
               leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
@@ -142,6 +144,7 @@ export function WriteWorkspaceToolbar({
           </div>
 
           <div className="write-workspace-toolbar-actions flex min-w-0 items-center justify-start gap-1.5">
+            {searchSlot ? <div className="mr-0.5 flex items-center">{searchSlot}</div> : null}
             <button
               type="button"
               onClick={() => setAssistantOpen(!assistantOpen)}

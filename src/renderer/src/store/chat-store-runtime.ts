@@ -1371,7 +1371,6 @@ export function buildThreadEventSink(
         null,
         completedKey
       )
-      notifyWriteWorkspaceFileRefresh(get)
       syncTurnCompletionPoll(set, get)
       void get().refreshThreads()
       void get().drainQueuedMessages()

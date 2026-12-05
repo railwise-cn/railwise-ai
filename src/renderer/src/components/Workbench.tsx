@@ -532,17 +532,13 @@ export function Workbench(): ReactElement {
     const targetWorkspace = activeWriteWorkspaceRoot || workspaceRoot
     if (!targetWorkspace) return
     const generation = ++writeContextGenerationRef.current
-    void ensureWriteThreadForWorkspace(targetWorkspace, activeWriteFilePath).then(() => {
+    void ensureWriteThreadForWorkspace(targetWorkspace).then(() => {
       if (writeContextGenerationRef.current === generation) return
       const latest = useWriteWorkspaceStore.getState()
-      if (!latest.assistantOpen) return
-      void ensureWriteThreadForWorkspace(
-        latest.workspaceRoot || workspaceRoot,
-        latest.activeFilePath
-      )
+      if (!latest.assistantOpen || useChatStore.getState().route !== 'write') return
+      void ensureWriteThreadForWorkspace(latest.workspaceRoot || workspaceRoot)
     })
   }, [
-    activeWriteFilePath,
     activeWriteWorkspaceRoot,
     busy,
     ensureWriteThreadForWorkspace,
@@ -1503,18 +1499,6 @@ export function Workbench(): ReactElement {
     if (useSddDraftStore.getState().activeDraft) {
       const saved = await saveActiveSddDraftToDisk()
       if (!saved) return
-    } else {
-      const restored = await restoreRememberedSddDraft({
-        workspaceRoot: targetWorkspace,
-        readWorkspaceFile: window.workwise.readWorkspaceFile
-      })
-      if (restored.kind === 'restored' && !dismissedSddDraftWorkspacesRef.current.has(targetWorkspace)) {
-        await openSddRequirementDraft(restored.draft, restored.content, {
-          lastSavedContent: restored.lastSavedContent,
-          saveStatus: restored.saveStatus
-        })
-        return
-      }
     }
 
     const draftUuid = globalThis.crypto?.randomUUID?.() ?? `draft-${Date.now()}`

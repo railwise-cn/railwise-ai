@@ -63,18 +63,27 @@ function lruSet(cache: Map<string, string> | null, key: string, value: string, m
   }
 }
 
+function currentMermaidTheme(): 'light' | 'dark' {
+  if (typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark') {
+    return 'dark'
+  }
+  return 'light'
+}
+
 export async function renderWriteMermaid(source: string): Promise<string> {
   const policy = validateWriteMermaidSource(source)
   if (!policy.ok) throw new Error(policy.message)
   const renderFn = window.workwise?.renderWriteMermaidPreview
   if (typeof renderFn !== 'function') throw new Error('The local diagram renderer is unavailable.')
+  const theme = currentMermaidTheme()
+  const cacheKey = `${theme}:${source}`
   const cache = getApiScopedCache(diagramCacheByApi, renderFn as unknown as object)
-  const cached = lruGet(cache, source)
+  const cached = lruGet(cache, cacheKey)
   if (cached) return cached
-  const result = await renderFn({ source })
+  const result = await renderFn(theme === 'dark' ? { source, theme } : { source })
   if (!result.ok) throw new Error(result.message)
   const sanitized = sanitizeWriteMermaidSvg(result.svg)
-  if (sanitized) lruSet(cache, source, sanitized, MAX_RENDERER_DIAGRAM_CACHE)
+  if (sanitized) lruSet(cache, cacheKey, sanitized, MAX_RENDERER_DIAGRAM_CACHE)
   return sanitized
 }
 

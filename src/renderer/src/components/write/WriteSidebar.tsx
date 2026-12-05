@@ -259,7 +259,9 @@ export function WriteSidebar({
       const picked = await window.workwise.pickWorkspaceDirectory(workspaceRoot || defaultWorkspaceRoot || undefined)
       if (!picked.canceled && picked.path) {
         await addWriteWorkspace(picked.path)
-        if (runtimeConnection === 'ready') void ensureWriteThreadForWorkspace(picked.path)
+        if (useWriteWorkspaceStore.getState().assistantOpen && runtimeConnection === 'ready') {
+          void ensureWriteThreadForWorkspace(picked.path)
+        }
       }
     } catch (error) {
       setFileError(formatWorkspacePickerError(error))
@@ -268,7 +270,9 @@ export function WriteSidebar({
 
   const selectWorkspaceAndThread = async (workspacePath: string): Promise<void> => {
     await selectWriteWorkspace(workspacePath)
-    if (runtimeConnection === 'ready') void ensureWriteThreadForWorkspace(workspacePath)
+    if (useWriteWorkspaceStore.getState().assistantOpen && runtimeConnection === 'ready') {
+      void ensureWriteThreadForWorkspace(workspacePath)
+    }
   }
 
   const toggleWorkspaceGroup = async (workspacePath: string): Promise<void> => {
@@ -571,6 +575,13 @@ function WriteEntryDialog({
   t: Translate
 }): ReactElement {
   const deleting = dialog.kind === 'delete'
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
   return (
     <div
       className="ds-no-drag fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/18 px-4 backdrop-blur-[2px] dark:bg-black/35"
