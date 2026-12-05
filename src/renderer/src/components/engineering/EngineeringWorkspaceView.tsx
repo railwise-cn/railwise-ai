@@ -2751,6 +2751,9 @@ export function EngineeringWorkspaceView({
                         pointId: activeDataset.fieldMapping.point ?? activeDataset.fieldMapping.pointId,
                         observedAt: activeDataset.fieldMapping.timestamp ?? activeDataset.fieldMapping.observedAt,
                         value: activeDataset.fieldMapping.value,
+                        cumulative: activeDataset.fieldMapping.cumulative,
+                        rate: activeDataset.fieldMapping.rate,
+                        controlThreshold: activeDataset.fieldMapping.controlThreshold,
                         unit: activeDataset.fieldMapping.unit,
                         sensorType: activeDataset.fieldMapping.monitoringItem ?? activeDataset.fieldMapping.sensorType
                       },

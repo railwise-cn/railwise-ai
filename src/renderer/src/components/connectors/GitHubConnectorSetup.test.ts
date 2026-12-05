@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { McpServerConfigV2 } from '@shared/agent-workbench'
 import { GITHUB_MCP_READONLY_URL, GITHUB_MCP_URL, GITHUB_TOKEN_CREATE_URL } from '@shared/github-connector'
+import i18n from '../../i18n'
 import { GitHubConnectorSetup } from './GitHubConnectorSetup'
 
 const runtimeRequest = vi.hoisted(() => vi.fn())
@@ -12,8 +13,9 @@ let container: HTMLDivElement
 let root: Root
 let saved: McpServerConfigV2 | undefined
 let changed = vi.fn<() => void>()
-beforeEach(() => {
+beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  await i18n.changeLanguage('zh')
   saved = undefined; changed = vi.fn()
   runtimeRequest.mockImplementation(async () => ({ ok: true, body: JSON.stringify({ mcpServers: saved ? [{ id: saved.id, enabled: saved.enabled, status: saved.enabled ? 'connected' : 'disabled', available: saved.enabled, toolCount: saved.enabled ? 2 : 0 }] : [] }) }))
   Object.defineProperty(window, 'workwise', { configurable: true, value: {
@@ -79,5 +81,17 @@ describe('GitHub connection setup', () => {
     expect(button('启用任务工具').disabled).toBe(true)
     expect(container.textContent).toContain('insufficient_scope')
     expect(saved?.enabled).toBe(false)
+  })
+
+  it('preserves the typed token in the input if credential storage fails and supports English locale', async () => {
+    vi.mocked(window.workwise.setMcpServerCredential).mockRejectedValueOnce(new Error('keychain locked'))
+    await render(); await typeToken('ghp_keep_me')
+    await act(async () => button('保存并检查').click())
+    expect(container.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe('ghp_keep_me')
+
+    await act(async () => { await i18n.changeLanguage('en') })
+    await render()
+    expect(container.textContent).toContain('Connect GitHub')
+    expect(container.textContent).toContain('Personal access token')
   })
 })

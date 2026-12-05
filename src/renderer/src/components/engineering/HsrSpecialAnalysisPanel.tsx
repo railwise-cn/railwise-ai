@@ -225,13 +225,39 @@ export function HsrSpecialAnalysisPanel({
   const [selectedSettlementPtIdx, setSelectedSettlementPtIdx] = useState(0)
 
   const [saaSectionName, setSaaSectionName] = useState('DK125+420 Ⅳ级围岩拱圈断面')
+  const [saaSegmentLengthM, setSaaSegmentLengthM] = useState('0.5')
+  const [saaEpochLabel, setSaaEpochLabel] = useState('第 18 期采集')
   const [saaUltimateMm, setSaaUltimateMm] = useState('60')
+  const [saaAnglesDraft, setSaaAnglesDraft] = useState('')
+  const [dsmsDraft, setDsmsDraft] = useState('')
   const [saaResult, setSaaResult] = useState<TunnelSaaResultView | null>(null)
   const [dsmsResult, setDsmsResult] = useState<DsmsResultView | null>(null)
 
   const [slabTrackCsvDraft, setSlabTrackCsvDraft] = useState('')
   const [slabReport, setSlabReport] = useState<SlabTrackReportView | null>(null)
+  const [savedNotice, setSavedNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const saveMarkdownToWorkspace = useCallback(
+    async (fileName: string, content: string): Promise<void> => {
+      if (!workspaceRoot || typeof window.workwise?.writeWorkspaceFile !== 'function') return
+      setSavedNotice(null)
+      setErrorMsg(null)
+      const safeProject = (projectName || '工程').replace(/[\\/:*?"<>|]/g, '_').trim() || '工程'
+      const relPath = `${safeProject}/04_严密平差报告/${fileName}`
+      const res = await window.workwise.writeWorkspaceFile({
+        workspaceRoot,
+        path: relPath,
+        content
+      })
+      if (!res.ok) {
+        setErrorMsg(res.message)
+        return
+      }
+      setSavedNotice(`已保存至工作区：${relPath}`)
+    },
+    [projectName, workspaceRoot]
+  )
 
   const runSettlementEval = useCallback(
     async (useDemoFallback = false) => {
@@ -262,12 +288,60 @@ export function HsrSpecialAnalysisPanel({
     [activeDatasetId, hasDataset, preferredModel, projectId, runtimeReady, settlementStandard, structureType]
   )
 
-  const runTunnelSaaEval = useCallback(async () => {
+  const loadDemoTunnelData = useCallback(() => {
+    const demo = buildDemoArchAngles()
+    setSaaAnglesDraft(demo.baseline.map((b, i) => `${b},${demo.current[i]}`).join('\n'))
+    setDsmsDraft(['0,12.6000', '5,12.5935', '12,12.5892', '18,12.5874'].join('\n'))
+  }, [])
+
+  const runTunnelSaaEval = useCallback(async (useDemo = false) => {
     if (!runtimeReady) return
     setBusy(true)
     setErrorMsg(null)
+    setSavedNotice(null)
     try {
-      const demo = buildDemoArchAngles()
+      let baseline: number[] = []
+      let current: number[] = []
+      if (!useDemo && saaAnglesDraft.trim()) {
+        for (const rawLine of saaAnglesDraft.trim().split(/\r?\n/)) {
+          const line = rawLine.trim()
+          if (!line || /^(?:基准|baseline|#|节段)/i.test(line)) continue
+          const cols = line.split(/[,\t\s]+/).map(Number)
+          if (Number.isFinite(cols[0]) && Number.isFinite(cols[1])) {
+            baseline.push(cols[0]!)
+            current.push(cols[1]!)
+          }
+        }
+      }
+      if (baseline.length < 4) {
+        if (!useDemo && saaAnglesDraft.trim()) {
+          throw new Error('SAA 节段倾角至少需要 4 行有效数据（每行格式：基准倾角deg, 本期倾角deg）。')
+        }
+        const demo = buildDemoArchAngles()
+        baseline = demo.baseline
+        current = demo.current
+      }
+      const parsedDsms: Array<{ day: number; chordLengthM: number }> = []
+      if (!useDemo && dsmsDraft.trim()) {
+        for (const rawLine of dsmsDraft.trim().split(/\r?\n/)) {
+          const line = rawLine.trim()
+          if (!line || /^(?:天|day|#|期次)/i.test(line)) continue
+          const cols = line.split(/[,\t\s]+/).map(Number)
+          if (Number.isFinite(cols[0]) && Number.isFinite(cols[1]) && cols[1]! > 0) {
+            parsedDsms.push({ day: cols[0]!, chordLengthM: cols[1]! })
+          }
+        }
+      }
+      const dsmsSamples = parsedDsms.length >= 2
+        ? parsedDsms
+        : useDemo || !dsmsDraft.trim()
+          ? [
+              { day: 0, chordLengthM: 12.6000 },
+              { day: 5, chordLengthM: 12.5935 },
+              { day: 12, chordLengthM: 12.5892 },
+              { day: 18, chordLengthM: 12.5874 }
+            ]
+          : []
       const res = await postHsrSpecialJson<{
         mode: string
         saaResult: TunnelSaaResultView
@@ -276,17 +350,12 @@ export function HsrSpecialAnalysisPanel({
         mode: 'tunnel-saa',
         tunnelStandard,
         sectionName: saaSectionName,
-        segmentLengthM: 0.5,
-        baselineAnglesDeg: demo.baseline,
-        currentAnglesDeg: demo.current,
-        epochLabel: '第 18 期自动化采集',
+        segmentLengthM: Math.max(0.1, Number(saaSegmentLengthM) || 0.5),
+        baselineAnglesDeg: baseline,
+        currentAnglesDeg: current,
+        epochLabel: saaEpochLabel.trim() || '当前采集期',
         ultimateAllowanceMm: Number(saaUltimateMm) || 60,
-        dsmsSamples: [
-          { day: 0, chordLengthM: 12.6000 },
-          { day: 5, chordLengthM: 12.5935 },
-          { day: 12, chordLengthM: 12.5892 },
-          { day: 18, chordLengthM: 12.5874 }
-        ]
+        ...(dsmsSamples.length >= 2 ? { dsmsSamples } : {})
       })
       setSaaResult(res.saaResult)
       setDsmsResult(res.dsmsResult)
@@ -295,7 +364,7 @@ export function HsrSpecialAnalysisPanel({
     } finally {
       setBusy(false)
     }
-  }, [projectId, runtimeReady, saaSectionName, saaUltimateMm, tunnelStandard])
+  }, [dsmsDraft, projectId, runtimeReady, saaAnglesDraft, saaEpochLabel, saaSectionName, saaSegmentLengthM, saaUltimateMm, tunnelStandard])
 
   const runSlabTrackEval = useCallback(async () => {
     if (!runtimeReady) return
@@ -708,6 +777,22 @@ export function HsrSpecialAnalysisPanel({
                 className="h-8.5 w-60 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
               />
               <label className="flex items-center gap-1.5 text-[11.5px] text-ds-muted">
+                <span>期次</span>
+                <input
+                  value={saaEpochLabel}
+                  onChange={(e) => setSaaEpochLabel(e.target.value)}
+                  className="h-8.5 w-28 rounded-lg border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 text-[11.5px] text-ds-muted">
+                <span>节段长(m)</span>
+                <input
+                  value={saaSegmentLengthM}
+                  onChange={(e) => setSaaSegmentLengthM(e.target.value)}
+                  className="h-8.5 w-16 rounded-lg border border-ds-border bg-ds-card px-2 font-mono text-[12px] text-ds-ink"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 text-[11.5px] text-ds-muted">
                 <span>预留变形量 U₀(mm)</span>
                 <input
                   value={saaUltimateMm}
@@ -718,13 +803,47 @@ export function HsrSpecialAnalysisPanel({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void runTunnelSaaEval()}
+                onClick={() => void runTunnelSaaEval(false)}
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white"
               >
                 <TrendingDown className="h-3.5 w-3.5" />
                 <span>重构 SAA 全断面轮廓与收敛场</span>
               </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={loadDemoTunnelData}
+                className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+              >
+                <span>填入示例数据</span>
+              </button>
             </div>
+            <div className="flex items-center gap-2">
+              {saaResult ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void saveMarkdownToWorkspace(
+                      '隧道SAA全断面与收敛分析报告.md',
+                      [
+                        `# ${saaResult.sectionName} 隧道断面收敛分析报告`,
+                        '',
+                        `- 采集期次：${saaResult.epochLabel}`,
+                        `- 节段数 / 节段长：${saaResult.segmentCount} 段 × ${saaResult.segmentLengthM} m`,
+                        `- 拱顶沉降：${saaResult.crownSettlementMm.toFixed(2)} mm`,
+                        `- 拱腰收敛：${saaResult.waistConvergenceMm.toFixed(2)} mm`,
+                        `- 最大径向内敛：${saaResult.maxRadialInwardMm.toFixed(2)} mm`,
+                        `- 预警等级：${saaResult.alertLevel}`,
+                        `- 综合研判：${saaResult.summaryZh}`,
+                        ...(dsmsResult ? ['', `## DSMS 激光收敛评定`, `- 测线：${dsmsResult.chordName}`, `- 累计收敛：${dsmsResult.cumulativeConvergenceMm.toFixed(2)} mm（日速率 ${dsmsResult.dailyRateMmPerDay.toFixed(2)} mm/d）`, `- 管理等级：${dsmsResult.managementTier}`, `- 建议：${dsmsResult.adviceZh}`] : [])
+                      ].join('\n')
+                    )
+                  }
+                  className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+                >
+                  <span>保存报告 (.md)</span>
+                </button>
+              ) : null}
             {saaResult ? (
               <button
                 type="button"
@@ -745,7 +864,59 @@ export function HsrSpecialAnalysisPanel({
                 <span>Survey AI 围岩稳定性研判</span>
               </button>
             ) : null}
+            </div>
           </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="block space-y-1 text-[11.5px] text-ds-muted">
+              <span className="flex items-center justify-between">
+                <span>实测 SAA 节段倾角数据（每行：基准倾角deg, 本期倾角deg；留空将使用内置示例）</span>
+                <input
+                  type="file"
+                  accept=".csv,.txt"
+                  className="max-w-[140px] text-[10.5px]"
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0]
+                    e.currentTarget.value = ''
+                    if (file) void file.text().then(setSaaAnglesDraft)
+                  }}
+                />
+              </span>
+              <textarea
+                rows={4}
+                value={saaAnglesDraft}
+                onChange={(e) => setSaaAnglesDraft(e.target.value)}
+                placeholder={'86.000,85.992\n80.452,80.410\n...'}
+                className="w-full rounded-lg border border-ds-border bg-ds-main p-2 font-mono text-[11.5px] text-ds-ink outline-none focus:border-accent"
+              />
+            </label>
+            <label className="block space-y-1 text-[11.5px] text-ds-muted">
+              <span className="flex items-center justify-between">
+                <span>实测 DSMS 弦长收敛数据（每行：观测天数day, 测线弦长m；可选）</span>
+                <input
+                  type="file"
+                  accept=".csv,.txt"
+                  className="max-w-[140px] text-[10.5px]"
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0]
+                    e.currentTarget.value = ''
+                    if (file) void file.text().then(setDsmsDraft)
+                  }}
+                />
+              </span>
+              <textarea
+                rows={4}
+                value={dsmsDraft}
+                onChange={(e) => setDsmsDraft(e.target.value)}
+                placeholder={'0,12.6000\n5,12.5935\n12,12.5892\n18,12.5874'}
+                className="w-full rounded-lg border border-ds-border bg-ds-main p-2 font-mono text-[11.5px] text-ds-ink outline-none focus:border-accent"
+              />
+            </label>
+          </div>
+          {savedNotice ? (
+            <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11.5px] text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
+              {savedNotice}
+            </p>
+          ) : null}
 
           {saaResult ? (
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">

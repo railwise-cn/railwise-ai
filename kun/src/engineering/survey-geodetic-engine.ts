@@ -1783,7 +1783,10 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
 
         GNorm = []
         if (effectiveDatumMode === 'free' && unknownPointIds.length >= 2) {
-          // 3-DOF Centroid Inner Constraints: sum(dX)=0, sum(dY)=0, sum(-dy*dX + dx*dY) + sum(dOmega) = 0
+          // Pure coordinate-space 3-DOF Helmert inner constraints (in metres):
+          // sum(dX)=0, sum(dY)=0, sum(-(y-cy)*dX + (x-cx)*dY)=0.
+          // Do not mix radian station orientation unknowns into the metre coordinate
+          // rotation constraint; fixing coordinate rotation uniquely anchors orientations.
           let cx = 0
           let cy = 0
           for (const id of unknownPointIds) {
@@ -1803,9 +1806,6 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
             g1[idx + 1] = 1
             g2[idx] = -(c.y - cy)
             g2[idx + 1] = c.x - cx
-          }
-          for (const st of directionStations) {
-            g2[oriIdx.get(st)!] = 1
           }
           for (const g of [g0, g1, g2]) {
             const norm = Math.hypot(...g)
@@ -2544,7 +2544,9 @@ export function solveRigorousHeightNetwork(params: Readonly<{
     const w = baseWeights[i]!
     const r = rVec[i] ?? 0
     const priorScaleMm = 1 / Math.sqrt(w)
-    const refMuMm = Math.max(std.maxAccidentalPerKmMm, Math.min(std.maxFullPerKmMm, muMm))
+    // Baarda's w-test requires a priori sigma0 so a large blunder inflating
+    // posterior mu cannot mask itself by deflating w_i.
+    const refMuMm = Math.max(0.2, std.maxAccidentalPerKmMm)
     const resSigMm = refMuMm * priorScaleMm * Math.sqrt(Math.max(1e-6, r))
     const baardaW = r > 1e-4 && dof > 0 ? Math.abs(vMm) / Math.max(1e-6, resSigMm) : 0
     const mdbMm = r > 1e-4 ? (BAARDA_DELTA0 * refMuMm * priorScaleMm) / Math.sqrt(r) : 0

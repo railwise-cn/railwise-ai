@@ -185,14 +185,49 @@ export function MessageTimeline({
       ? Math.max(0, activeThread.forkedFromTurnCount)
       : undefined
 
-  // Tick a clock while a turn is running so the live "Worked for Xs" updates.
-  const [tickNow, setTickNow] = useState(() => Date.now())
+  // Track active execution duration while a turn is running. Freeze while waiting
+  // on human approval / user input, and clamp single-tick sleep jumps (> 3s per
+  // 1s interval) so OS sleep never turns a 1-step turn into "3h11m".
+  const waitingForHuman = useMemo(() => {
+    const latestTurn = turns.at(-1)
+    if (!latestTurn || !currentTurnUserId || latestTurn.user?.id !== currentTurnUserId) return false
+    return latestTurn.blocks.some(block =>
+      isPendingProcessControl(block) && (!activeControlIds || activeControlIds.has(block.id))
+    )
+  }, [activeControlIds, currentTurnUserId, turns])
+
+  const [liveActiveDurationMs, setLiveActiveDurationMs] = useState<number | undefined>(undefined)
+  const activeClockRef = useRef<{ userId: string | null; accumulatedMs: number; lastTickAt: number }>({
+    userId: null,
+    accumulatedMs: 0,
+    lastTickAt: 0
+  })
+
   useEffect(() => {
-    if (!busy || !currentTurnUserId) return
-    setTickNow(Date.now())
-    const id = window.setInterval(() => setTickNow(Date.now()), 1000)
+    if (!busy || !currentTurnUserId) {
+      activeClockRef.current = { userId: null, accumulatedMs: 0, lastTickAt: 0 }
+      setLiveActiveDurationMs(undefined)
+      return
+    }
+    const now = Date.now()
+    const startedAt = turnStartedAtByUserId[currentTurnUserId]
+    if (activeClockRef.current.userId !== currentTurnUserId) {
+      const initial = typeof startedAt === 'number' ? Math.max(0, Math.min(now - startedAt, 10_000)) : 0
+      activeClockRef.current = { userId: currentTurnUserId, accumulatedMs: initial, lastTickAt: now }
+      setLiveActiveDurationMs(initial)
+    } else {
+      activeClockRef.current.lastTickAt = now
+    }
+    if (waitingForHuman) return
+    const id = window.setInterval(() => {
+      const tick = Date.now()
+      const delta = Math.max(0, Math.min(tick - activeClockRef.current.lastTickAt, 3_000))
+      activeClockRef.current.lastTickAt = tick
+      activeClockRef.current.accumulatedMs += delta
+      setLiveActiveDurationMs(activeClockRef.current.accumulatedMs)
+    }, 1000)
     return () => window.clearInterval(id)
-  }, [busy, currentTurnUserId])
+  }, [busy, currentTurnUserId, turnStartedAtByUserId, waitingForHuman])
 
   return (
     <div
@@ -239,7 +274,7 @@ export function MessageTimeline({
           const durationMs =
             recordedDuration ??
             (isLive && typeof startedAt === 'number'
-              ? Math.max(0, tickNow - startedAt)
+              ? (liveActiveDurationMs ?? Math.max(0, Date.now() - startedAt))
               : undefined)
           const reasoningFirst = userId ? turnReasoningFirstAtByUserId[userId] : undefined
           const reasoningLast = userId ? turnReasoningLastAtByUserId[userId] : undefined
@@ -319,7 +354,7 @@ export function MessageTimeline({
             viewMode={viewMode}
             durationMs={
               currentTurnUserId && typeof turnStartedAtByUserId[currentTurnUserId] === 'number'
-                ? Math.max(0, tickNow - turnStartedAtByUserId[currentTurnUserId])
+                ? (liveActiveDurationMs ?? Math.max(0, Date.now() - turnStartedAtByUserId[currentTurnUserId]))
                 : undefined
             }
             reasoningDurationMs={(() => {

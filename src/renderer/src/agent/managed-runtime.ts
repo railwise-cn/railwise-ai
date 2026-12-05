@@ -229,6 +229,28 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
     }))
     const latestTurn = turns.at(-1)
     const latestUserMessageId = [...executionItems].reverse().find((item) => item.kind === 'user_message')?.id
+    const turnDurationByUserId: Record<string, number> = {}
+    for (const turn of turns) {
+      const turnItems = turn.items ?? []
+      const userItem = turnItems.find((item) => item.kind === 'user_message')
+      if (!userItem) continue
+      const startMs = Date.parse(turn.startedAt ?? turn.createdAt)
+      const endMs = turn.finishedAt ? Date.parse(turn.finishedAt) : Number.NaN
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) continue
+      // Subtract human approval / user_input wait intervals from persisted turn duration.
+      const sorted = [...turnItems].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      let pausedMs = 0
+      for (let idx = 0; idx < sorted.length; idx += 1) {
+        const item = sorted[idx]!
+        if (item.kind !== 'approval_request' && item.kind !== 'user_input_request') continue
+        const pStart = Date.parse(item.createdAt)
+        if (!Number.isFinite(pStart)) continue
+        const nextItem = sorted[idx + 1]
+        const pEnd = nextItem ? Date.parse(nextItem.createdAt) : endMs
+        if (Number.isFinite(pEnd) && pEnd > pStart) pausedMs += pEnd - pStart
+      }
+      turnDurationByUserId[userItem.id] = Math.max(0, (endMs - startMs) - pausedMs)
+    }
     return {
       blocks,
       latestSeq: thread.latestSeq ?? 0,
@@ -237,6 +259,7 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
       latestTurnStatus: latestTurn?.status,
       latestTurnError: latestTurn?.error,
       latestUserMessageId,
+      turnDurationByUserId,
       goal: thread.goal ? goalFromCore(thread.goal) : null,
       todos: thread.todos ? todosFromCore(thread.todos) : null
     }

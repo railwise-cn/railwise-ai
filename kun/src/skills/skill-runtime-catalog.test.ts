@@ -105,4 +105,31 @@ describe('installed Skill dependency instructions', () => {
     const runtime = await SkillRuntime.create({ enabled: true, roots: [f.directory], legacySkillMd: true })
     expect(runtime.resolveTurn({ prompt: '$autocad-image-redraw', workspace: f.root }).instructions[0]).not.toContain('Catalog dependency requirements')
   })
+
+  it('deduplicates same-id Skills across different roots by precedence without reporting duplicate errors, while still flagging same-root collisions', async () => {
+    const highRoot = await mkdtemp(join(tmpdir(), 'railwise-skill-high-'))
+    const lowRoot = await mkdtemp(join(tmpdir(), 'railwise-skill-low-'))
+    roots.push(highRoot, lowRoot)
+
+    await mkdir(join(highRoot, 'humanizer'))
+    await writeFile(join(highRoot, 'humanizer', 'SKILL.md'), '---\nname: humanizer\ndescription: User override copy\n---\nUser override instructions')
+    await mkdir(join(lowRoot, 'humanizer'))
+    await writeFile(join(lowRoot, 'humanizer', 'SKILL.md'), '---\nname: humanizer\ndescription: Bundled copy\n---\nBundled instructions')
+
+    const crossRootRuntime = await SkillRuntime.create({ enabled: true, roots: [highRoot, lowRoot, highRoot], legacySkillMd: true })
+    expect(crossRootRuntime.diagnostics().validationErrors).toEqual([])
+    expect(crossRootRuntime.resolveTurn({ prompt: '$humanizer', workspace: highRoot }).instructions[0]).toContain('User override instructions')
+
+    const collisionRoot = await mkdtemp(join(tmpdir(), 'railwise-skill-collision-'))
+    roots.push(collisionRoot)
+    await mkdir(join(collisionRoot, 'copy-a'))
+    await mkdir(join(collisionRoot, 'copy-b'))
+    await writeFile(join(collisionRoot, 'copy-a', 'SKILL.md'), '---\nid: duplicated\nname: duplicated\ndescription: First\n---\nA')
+    await writeFile(join(collisionRoot, 'copy-b', 'SKILL.md'), '---\nid: duplicated\nname: duplicated\ndescription: Second\n---\nB')
+
+    const sameRootRuntime = await SkillRuntime.create({ enabled: true, roots: [collisionRoot], legacySkillMd: true })
+    expect(sameRootRuntime.diagnostics().validationErrors).toContainEqual(
+      expect.objectContaining({ message: 'duplicate Skill id: duplicated' })
+    )
+  })
 })

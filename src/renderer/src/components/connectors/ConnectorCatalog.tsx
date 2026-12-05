@@ -131,9 +131,16 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
     if (connections[id]?.enabled === false) return t('connectorHubDisabled')
     return t('connectorHubUnverified')
   }
+  const nativeSearchKeywords = (id: NativeConnector): string => (
+    id === 'lark'
+      ? 'feishu 飞书 lark'
+      : id === 'dingtalk'
+        ? 'dingtalk 钉钉'
+        : 'browser 浏览器 browser-skill'
+  )
   const needle = query.trim().toLocaleLowerCase()
   const larkPackages = entries.filter(entry => larkCatalogIds.has(entry.package.id))
-  const natives = nativeConnectors.filter(id => !needle || [id, nativeName(id), nativeSummary(id), id === 'lark' ? 'feishu 飞书 lark' : 'dingtalk 钉钉'].some(value => value.toLocaleLowerCase().includes(needle)))
+  const natives = nativeConnectors.filter(id => !needle || [id, nativeName(id), nativeSummary(id), nativeSearchKeywords(id)].some(value => value.toLocaleLowerCase().includes(needle)))
   const catalog = entries.filter(entry => !larkCatalogIds.has(entry.package.id) && !['dingtalk', 'browser-skill'].includes(entry.package.id) && (!needle || [name(entry), summary(entry), entry.package.id, entry.package.publisher.name].some(value => value.toLocaleLowerCase().includes(needle))))
   const details = (entry: MarketplaceCatalogPackageEntryV1): void => {
     if (['amap-maps', 'zotero-mcp'].includes(entry.package.id)) setReadonlyEntry(entry)
@@ -159,7 +166,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
           <span className="min-w-0"><span className="block text-[14px] font-semibold">{nativeName(id)}</span><span className="mt-1 block text-[12px] leading-5 text-ds-muted">{nativeSummary(id)}</span></span>
         </button>
         <div className="mt-4 flex items-center justify-between gap-3">
-          <span className={`inline-flex min-w-0 break-words items-center gap-1 text-[11px] ${id === 'lark' && isAvailable(id) ? 'text-emerald-700 dark:text-emerald-300' : 'text-ds-muted'}`}>{id === 'lark' && isAvailable(id) ? <CheckCircle2 className="h-3.5 w-3.5" /> : null}{nativeStatus(id)}</span>
+          <span className={`inline-flex min-w-0 break-words items-center gap-1 text-[11px] ${isAvailable(id) ? 'text-emerald-700 dark:text-emerald-300' : 'text-ds-muted'}`}>{isAvailable(id) ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : null}{nativeStatus(id)}</span>
           <button type="button" onClick={() => open(id, !isAvailable(id))} className="inline-flex min-h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border px-3 text-[12px] font-medium hover:bg-ds-hover">{t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')}<ArrowRight className="h-3.5 w-3.5" /></button>
         </div>
       </article>)}

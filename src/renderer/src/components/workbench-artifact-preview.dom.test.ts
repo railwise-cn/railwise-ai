@@ -10,6 +10,7 @@ let tasks: TaskRunV1[] = []
 vi.mock('../store/task-live-store', () => ({ useTaskState: () => ({ tasks }) }))
 let root: Root | undefined
 let container: HTMLDivElement | undefined
+const originalInnerWidth = window.innerWidth
 afterEach(async () => {
   await act(async () => root?.unmount())
   root = undefined
@@ -17,6 +18,7 @@ afterEach(async () => {
   tasks = []
   localStorage.clear()
   Reflect.deleteProperty(window, 'workwise')
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
 })
 
 function task(id: string, hash = 'html-v1'): TaskRunV1 {
@@ -25,6 +27,7 @@ function task(id: string, hash = 'html-v1'): TaskRunV1 {
 }
 
 async function mount() {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)

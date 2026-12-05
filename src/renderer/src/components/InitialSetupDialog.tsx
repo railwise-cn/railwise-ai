@@ -84,6 +84,22 @@ export function InitialSetupDialog(): ReactElement {
     applyTheme(theme)
   }
 
+  const handleCloseRef = useRef<() => Promise<void>>(async () => {})
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || saving) return
+      event.preventDefault()
+      if (!formRef.current) {
+        closeInitialSetup()
+        return
+      }
+      void handleCloseRef.current()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [closeInitialSetup, saving])
+
   const handleClose = async () => {
     const current = formRef.current ?? form
     const shouldOpenOfflineWrite = !isPreview && Boolean(current && !getActiveAgentApiKey(current).trim())
@@ -109,6 +125,8 @@ export function InitialSetupDialog(): ReactElement {
       setSaving(false)
     }
   }
+
+  handleCloseRef.current = handleClose
 
   const handleOpenOfficialApiPage = () => {
     if (typeof window.workwise?.openExternal !== 'function') return
@@ -258,6 +276,9 @@ export function InitialSetupDialog(): ReactElement {
               <button
                 type="button"
                 onClick={() => setShowApiKey((v) => !v)}
+                aria-label={t(showApiKey ? 'hideSecret' : 'showSecret')}
+                title={t(showApiKey ? 'hideSecret' : 'showSecret')}
+                aria-pressed={showApiKey}
                 className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-white/[0.06] dark:hover:text-slate-300"
               >
                 {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildMonitoringProfessionalReport } from './engineering-monitoring-report.js'
+import { calculateMonitoringAnalysisV2 } from './monitoring-analysis.js'
 import type { MonitoringAnalysisV1, MonitoringDatasetV1, MonitoringObservationV1, RailwiseProjectV1 } from '../contracts/engineering.js'
 
 const project = { schemaVersion: 1, id: 'project', name: 'Test', taskType: 'deformation', monitoringType: 'deformation', unit: 'mm', signConvention: 'positive', thresholds: { settlement: 10 }, reportPeriod: {}, workspace: '/tmp/project', revision: 1, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' } as RailwiseProjectV1
@@ -58,5 +59,40 @@ describe('monitoring professional report projection', () => {
     const report = buildMonitoringProfessionalReport({ project, dataset: { ...dataset, observations: [observation('o1', '2026-01-01', 2, 2, 100), observation('o2', '2026-01-02', 5, 3)] }, generatedAt: '2026-01-02' })
     expect(report.rows[0]?.cumulativeBasis).toBe('mixed-unavailable')
     expect(report.rows[0]?.cumulativeChange).toBeUndefined()
+  })
+
+  it('preserves explicit source cumulative and rate on single-row daily summary tables and avoids second-differencing period deltas', () => {
+    const singleRowObs: MonitoringObservationV1 = {
+      ...observation('o-daily', '2026-01-02', -1.2, 2, -12.5),
+      rate: -0.9
+    }
+    const analysisResults = calculateMonitoringAnalysisV2(project, [singleRowObs], { valueColumnName: '本次变化量' })
+    expect(analysisResults[0]).toMatchObject({
+      point: 'P-01',
+      currentValue: -1.2,
+      cumulativeChange: -12.5,
+      changeRate: -0.9,
+      thresholdStatus: 'alarm',
+      anomaly: true
+    })
+
+    const dailyReport = buildMonitoringProfessionalReport({
+      project,
+      dataset: { ...dataset, fieldMapping: { value: '本次变化量', cumulative: '累计变化量', rate: '变化速率' }, observations: [singleRowObs], observationCount: 1 },
+      generatedAt: '2026-01-02'
+    })
+    expect(dailyReport.rows[0]).toMatchObject({
+      periodChange: -1.2,
+      cumulativeChange: -12.5,
+      ratePerDay: -0.9
+    })
+
+    // Multi-epoch with period-delta column ("本次变化量") computes velocity (delta / dt), NOT acceleration ((d2 - d1) / dt)
+    const multiDelta = [
+      observation('d1', '2026-01-01', -2.0, 2, -2.0),
+      observation('d2', '2026-01-03', -2.0, 3, -4.0)
+    ]
+    const deltaAnalysis = calculateMonitoringAnalysisV2(project, multiDelta, { valueColumnName: '本次变化量' })
+    expect(deltaAnalysis[0]?.changeRate).toBeCloseTo(-1.0, 6)
   })
 })

@@ -105,13 +105,27 @@ export async function makeProfessionalReportPdf(model: ProfessionalReportModel):
       }
       document.moveDown(0.6)
     }
+    const splitWideTableForPrint = (table: ProfessionalReportTable): ProfessionalReportTable[] => {
+      if (table.id !== 'monitoring-daily' || table.columns.length <= 12) return [table]
+      const coreKeys = new Set([
+        'item', 'point', 'currentEpoch', 'initial', 'previous', 'current',
+        'periodChange', 'cumulative', 'rate', 'unit', 'threshold', 'status'
+      ])
+      const primaryCols = table.columns.filter((col) => coreKeys.has(col.key))
+      const secondaryCols = table.columns.filter((col) => col.key === 'item' || col.key === 'point' || !coreKeys.has(col.key))
+      if (primaryCols.length === 0 || secondaryCols.length <= 2) return [table]
+      return [
+        { ...table, id: `${table.id}-core`, title: `${table.title}（核心指标表）`, columns: primaryCols, note: undefined },
+        { ...table, id: `${table.id}-audit`, title: `${table.title}（期次连续性与溯源核查表）`, columns: secondaryCols }
+      ]
+    }
     try {
       document.font(font).fontSize(18).fillColor('#17212B').text(model.title, { paragraphGap: 12 })
       document.fontSize(10.5).text(`项目：${model.projectName}    作业类型：${model.taskType}`, { paragraphGap: 5 })
       document.text(`生成时间：${model.generatedAt}    状态：待审查草稿 · 未签认`, { paragraphGap: 8 })
       for (const note of model.notes) document.fontSize(9).fillColor('#475564').text(note, { paragraphGap: 4 })
       document.moveDown(0.8)
-      for (const table of model.tables) renderTable(table)
+      for (const table of model.tables.flatMap(splitWideTableForPrint)) renderTable(table)
       renderTable({ id: 'signoff', title: '签认栏（空白 / 未签认）', columns: [{ key: 'role', label: '角色' }, { key: 'name', label: '姓名' }, { key: 'date', label: '日期' }, { key: 'signature', label: '签名' }], rows: model.signoff.map(item => ({ ...item, name: '________________', date: '________________', signature: '________________' })) })
       if (model.appendix?.length) {
         document.addPage()

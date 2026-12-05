@@ -284,7 +284,8 @@ function base64ToFile(dataBase64: string, name: string, mimeType: string): File 
 }
 
 export function Workbench(): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const locale = (i18n.resolvedLanguage || i18n.language || 'zh').toLowerCase()
   const {
     threads,
     threadSearch,
@@ -681,6 +682,10 @@ export function Workbench(): ReactElement {
     beginRightResize,
     closeDevPreview,
     closeCompactNavigation,
+    dismissFileDeliverable,
+    dismissPendingDeliverableNotice,
+    openPendingDeliverableNotice,
+    pendingDeliverableNotice,
     activeOverlay,
     leftSidebarOverlay,
     rightSidebarOverlay,
@@ -725,6 +730,7 @@ export function Workbench(): ReactElement {
     busy,
     mode,
     route,
+    rightPanelMode,
     sendMessage,
     setError,
     setMode,
@@ -2186,6 +2192,11 @@ export function Workbench(): ReactElement {
       closeDevPreview()
       return
     }
+    if (rightPanelMode === 'file') {
+      dismissFileDeliverable()
+      setRightPanelMode(null)
+      return
+    }
     if (route === 'write' && rightPanelMode === 'sdd-ai') {
       setRightPanelMode(null)
       return
@@ -2775,6 +2786,34 @@ export function Workbench(): ReactElement {
                 ) : null
               }
             />
+            {pendingDeliverableNotice ? (
+              <div role="status" className="ds-no-drag mx-auto mt-1 flex w-full max-w-4xl items-center justify-center px-3 sm:px-6">
+                <div className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-accent/25 bg-ds-card px-3 py-2 text-[12px] shadow-sm">
+                  <span className="truncate font-medium text-ds-ink">
+                    {pendingDeliverableNotice.kind === 'file'
+                      ? (locale.startsWith('zh')
+                        ? `已生成新成果：${pendingDeliverableNotice.target.path.split(/[/\\]/).at(-1)}`
+                        : `Deliverable ready: ${pendingDeliverableNotice.target.path.split(/[/\\]/).at(-1)}`)
+                      : (locale.startsWith('zh') ? '网页预览已就绪' : 'Web preview ready')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={openPendingDeliverableNotice}
+                    className="ml-auto shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-white hover:brightness-110"
+                  >
+                    {locale.startsWith('zh') ? '查看成果' : 'Preview'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissPendingDeliverableNotice}
+                    aria-label={t('close')}
+                    className="shrink-0 rounded-md px-1.5 py-1 text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <div className="ds-chat-composer-dock ds-no-drag flex shrink-0 justify-center px-2 pb-3 pt-3 sm:px-4 md:px-6 lg:px-8"
               data-task-question-request-id={activeTaskComposerQuestion?.requestId}>
               <FloatingComposer

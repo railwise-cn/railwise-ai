@@ -362,6 +362,50 @@ function notifyTerminal(
 }
 
 /**
+ * Subtract human approval / user_input pause intervals from wall-clock turn
+ * duration so leaving a turn parked at "Waiting for approval" for hours never
+ * inflates the reported AI execution time (e.g. "3h11m · 1 step").
+ */
+export function computeHumanPauseMsForTurn(
+  blocks: readonly ChatBlock[],
+  userId: string,
+  endMs: number
+): number {
+  const userIndex = blocks.findIndex((block) => block.kind === 'user' && block.id === userId)
+  if (userIndex < 0) return 0
+  let pausedMs = 0
+  for (let i = userIndex + 1; i < blocks.length; i += 1) {
+    const block = blocks[i]!
+    if (block.kind === 'user') break
+    if (block.kind !== 'approval' && block.kind !== 'user_input') continue
+    const pauseStart = block.createdAt ? Date.parse(block.createdAt) : Number.NaN
+    if (!Number.isFinite(pauseStart)) continue
+    let pauseEnd = endMs
+    const isResolved =
+      (block.kind === 'approval' && block.status !== 'pending') ||
+      (block.kind === 'user_input' && block.status !== 'pending')
+    if (isResolved) {
+      let nextTimestamp = Number.NaN
+      for (let j = i + 1; j < blocks.length; j += 1) {
+        const next = blocks[j]!
+        if (next.kind === 'user') break
+        const candidate = next.createdAt ? Date.parse(next.createdAt) : Number.NaN
+        if (Number.isFinite(candidate) && candidate >= pauseStart) {
+          nextTimestamp = candidate
+          break
+        }
+      }
+      if (Number.isFinite(nextTimestamp)) pauseEnd = nextTimestamp
+      else continue
+    }
+    if (pauseEnd > pauseStart) {
+      pausedMs += pauseEnd - pauseStart
+    }
+  }
+  return pausedMs
+}
+
+/**
  * Compute the patch that finalizes timing for the current in-progress turn.
  * No-op if there is no current turn or its start time was not recorded.
  */
@@ -372,11 +416,14 @@ export function finalizeTurnTiming(state: ChatState): Partial<ChatState> {
   if (typeof startedAt !== 'number') {
     return { currentTurnUserId: null }
   }
+  const now = Date.now()
+  const rawElapsed = Math.max(0, now - startedAt)
+  const pausedMs = computeHumanPauseMsForTurn(state.blocks, userId, now)
   return {
     currentTurnUserId: null,
     turnDurationByUserId: {
       ...state.turnDurationByUserId,
-      [userId]: Math.max(0, Date.now() - startedAt)
+      [userId]: Math.max(0, rawElapsed - pausedMs)
     }
   }
 }

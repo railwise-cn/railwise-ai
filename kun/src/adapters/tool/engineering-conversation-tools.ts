@@ -17,6 +17,19 @@ import {
 } from '../../contracts/survey.js'
 import type { SurveyEvidenceReader } from '../../engineering/survey-evidence-reader.js'
 import type { SurveyService } from '../../engineering/survey-service.js'
+import type { EngineeringService } from '../../engineering/engineering-service.js'
+import {
+  applyHeightPlane,
+  applyHelmert7,
+  applySimilarity2d,
+  fitHeightPlane,
+  fitHelmert7,
+  fitSimilarity2d,
+  gaussKrugerForward,
+  gaussKrugerInverse,
+  resolveEllipsoid
+} from '../../engineering/survey-coordinate-transform.js'
+import { FieldMappingV1 } from '../../contracts/engineering.js'
 import { planToolParameterSchema } from '../../engineering/engineering-plan-execution.js'
 
 const operationRisks = engineeringPlanToolRisks
@@ -94,11 +107,71 @@ const configureControlPackageToolSchema = z.object({
   applyHomogeneousRemeasureUpdate: z.boolean().optional()
 }).strict()
 
+const coordTransformToolSchema = z.object({
+  mode: z.enum(['similarity-2d', 'helmert-7', 'height-fit', 'gauss-kruger-forward', 'gauss-kruger-inverse']),
+  ellipsoid: z.enum(['CGCS2000', 'WGS84', 'Xian80', 'Beijing54']).default('CGCS2000'),
+  centralMeridianDeg: z.number().finite().min(-180).max(180).optional(),
+  zoneWidth: z.union([z.literal(3), z.literal(6)]).default(3),
+  falseEasting: z.boolean().default(true),
+  zonePrefix: z.boolean().default(false),
+  controls: z.array(z.object({
+    id: z.string().optional(),
+    sourceX: z.number().finite(),
+    sourceY: z.number().finite(),
+    sourceZ: z.number().finite().optional(),
+    targetX: z.number().finite().optional(),
+    targetY: z.number().finite().optional(),
+    targetZ: z.number().finite().optional(),
+    sigma: z.number().positive().default(0.01)
+  }).strict()).max(500).optional(),
+  points: z.array(z.object({
+    id: z.string().min(1).max(120),
+    x: z.number().finite().optional(),
+    y: z.number().finite().optional(),
+    z: z.number().finite().optional(),
+    latitude: z.number().finite().optional(),
+    longitude: z.number().finite().optional()
+  }).strict()).min(1).max(2000)
+}).strict()
+
+const specialAnalysisToolSchema = z.object({
+  mode: z.enum(['settlement', 'tunnel-saa', 'slab-track']),
+  settlementStandard: z.enum(['building-jgj8', 'pit-gb50497', 'highway-jtg', 'hsr-tb10601']).optional(),
+  tunnelStandard: z.enum(['highway-jtg', 'metro-gb50308', 'railway-75']).optional(),
+  trackStandard: z.enum(['hsr-tb10601', 'metro-gb50308']).optional(),
+  structureType: z.enum(['bridge-pier', 'subgrade', 'tunnel', 'transition-zone']).optional(),
+  preferredModel: z.enum(['auto-best', 'load-time-exponential', 'hyperbolic', 'exponential', 'hoshino']).optional(),
+  datasetId: z.string().min(1).optional(),
+  sectionName: z.string().min(1).max(200).optional(),
+  segmentLengthM: z.number().positive().optional(),
+  baselineAnglesDeg: z.array(z.number().finite()).max(500).optional(),
+  currentAnglesDeg: z.array(z.number().finite()).max(500).optional(),
+  epochLabel: z.string().max(120).optional(),
+  ultimateAllowanceMm: z.number().positive().optional(),
+  dsmsSamples: z.array(z.object({ day: z.number().finite(), chordLengthM: z.number().positive() }).strict()).max(500).optional(),
+  rows: z.array(z.object({
+    mileageM: z.number().finite(),
+    gaugeDevMm: z.number().finite(),
+    crossLevelDevMm: z.number().finite(),
+    profileDevMm: z.number().finite(),
+    alignmentDevMm: z.number().finite()
+  }).strict()).max(5000).optional()
+}).strict()
+
+const monitoringRemapToolSchema = z.object({
+  datasetId: z.string().min(1),
+  expectedRevision: z.number().int().nonnegative().default(0),
+  fieldMapping: FieldMappingV1,
+  syncProjectUnit: z.boolean().default(true),
+  runAnalysis: z.boolean().default(true)
+}).strict()
+
 export function buildEngineeringConversationTools(
   threadStore: ThreadStore,
   getOrchestrator: () => EngineeringAiOrchestrator,
   evidenceReader?: SurveyEvidenceReader,
-  surveyService?: Pick<SurveyService, 'configureControlPackage'>
+  surveyService?: Pick<SurveyService, 'configureControlPackage'>,
+  engineeringService?: Pick<EngineeringService, 'runHsrSpecialAnalysis' | 'remapDataset' | 'validateDataset' | 'createAnalysis'>
 ): CapabilityToolProvider {
   const projectForThread = async (threadId: string): Promise<string> => {
     const thread = await threadStore.get(threadId)
@@ -236,6 +309,148 @@ export function buildEngineeringConversationTools(
                         }
                       : null,
                     smartDiagnostics: pkg.smartDiagnostics ?? null
+                  }
+                }
+              }
+            })
+          ]
+        : []),
+      LocalToolHost.defineTool({
+        name: 'survey_coord_transform',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_coord_transform') === true,
+        description: 'Run deterministic geodetic coordinate transformation: 2D 4-parameter similarity (similarity-2d), centroid-shifted 3D 7-parameter Bursa-Wolf Helmert (helmert-7), height plane fit (height-fit), or Gauss-Kruger 3-deg/6-deg forward/inverse projection (gauss-kruger-forward / gauss-kruger-inverse). Pure computation, zero file mutation.',
+        inputSchema: z.toJSONSchema(coordTransformToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          const req = coordTransformToolSchema.parse(args)
+          if (req.mode === 'similarity-2d') {
+            const controls = (req.controls ?? []).filter((c) => c.targetX !== undefined && c.targetY !== undefined).map((c) => ({
+              sourceX: c.sourceX, sourceY: c.sourceY, targetX: c.targetX!, targetY: c.targetY!, sigma: c.sigma
+            }))
+            const fitted = fitSimilarity2d(controls)
+            if (!fitted) return { isError: true, output: { error: 'Need at least 2 non-collinear control points for similarity-2d.' } }
+            return {
+              output: {
+                mode: req.mode,
+                parameters: fitted.parameters,
+                dof: fitted.adjustment.dof,
+                unitWeightStdDev: fitted.adjustment.unitWeightStdDev,
+                points: req.points.map((p) => ({ id: p.id, ...applySimilarity2d(p.x ?? 0, p.y ?? 0, fitted.parameters) }))
+              }
+            }
+          }
+          if (req.mode === 'helmert-7') {
+            const controls = (req.controls ?? []).filter((c) => c.sourceZ !== undefined && c.targetX !== undefined && c.targetY !== undefined && c.targetZ !== undefined).map((c) => ({
+              sourceX: c.sourceX, sourceY: c.sourceY, sourceZ: c.sourceZ!, targetX: c.targetX!, targetY: c.targetY!, targetZ: c.targetZ!, sigma: c.sigma
+            }))
+            const fitted = fitHelmert7(controls)
+            if (!fitted) return { isError: true, output: { error: 'Need at least 3 non-collinear 3D control points for helmert-7.' } }
+            return {
+              output: {
+                mode: req.mode,
+                parameters: fitted.parameters,
+                dof: fitted.adjustment.dof,
+                unitWeightStdDev: fitted.adjustment.unitWeightStdDev,
+                points: req.points.map((p) => ({ id: p.id, ...applyHelmert7(p.x ?? 0, p.y ?? 0, p.z ?? 0, fitted.parameters) }))
+              }
+            }
+          }
+          if (req.mode === 'height-fit') {
+            const controls = (req.controls ?? []).filter((c) => c.sourceZ !== undefined && c.targetZ !== undefined).map((c) => ({
+              x: c.sourceX, y: c.sourceY, sourceHeight: c.sourceZ!, targetHeight: c.targetZ!, sigma: c.sigma
+            }))
+            const fitted = fitHeightPlane(controls)
+            if (!fitted) return { isError: true, output: { error: 'Need at least 3 control points for height-fit.' } }
+            return {
+              output: {
+                mode: req.mode,
+                parameters: fitted.parameters,
+                dof: fitted.adjustment.dof,
+                points: req.points.map((p) => ({ id: p.id, height: applyHeightPlane(p.x ?? 0, p.y ?? 0, p.z ?? 0, fitted.parameters) }))
+              }
+            }
+          }
+          const ellipsoid = resolveEllipsoid(req.ellipsoid)
+          if (!ellipsoid || req.centralMeridianDeg === undefined) {
+            return { isError: true, output: { error: 'centralMeridianDeg and valid ellipsoid are required for Gauss-Kruger.' } }
+          }
+          const zone = req.zoneWidth === 6
+            ? Math.round((req.centralMeridianDeg + 3) / 6)
+            : Math.round(req.centralMeridianDeg / 3)
+          const points = req.points.map((p) => {
+            if (req.mode === 'gauss-kruger-forward') {
+              const out = gaussKrugerForward(p.latitude ?? 0, p.longitude ?? 0, req.centralMeridianDeg!, ellipsoid)
+              const y = out.y + (req.falseEasting ? 500_000 : 0) + (req.zonePrefix ? zone * 1_000_000 : 0)
+              return { id: p.id, x: out.x, y }
+            }
+            let y = p.y ?? 0
+            if (req.zonePrefix) y %= 1_000_000
+            if (req.falseEasting) y -= 500_000
+            return { id: p.id, ...gaussKrugerInverse(p.x ?? 0, y, req.centralMeridianDeg!, ellipsoid) }
+          })
+          return { output: { mode: req.mode, ellipsoid: req.ellipsoid, centralMeridianDeg: req.centralMeridianDeg, zone, points } }
+        }
+      }),
+      ...(engineeringService
+        ? [
+            LocalToolHost.defineTool({
+              name: 'engineering_run_special_analysis',
+              shouldAdvertise: (context) =>
+                context.engineeringConversationEnabled === true ||
+                context.allowedToolNames?.includes('engineering_run_special_analysis') === true,
+              description: 'Run deterministic special construction analysis for the active engineering project: 4-model post-construction settlement prediction (settlement), tunnel SAA arch reconstruction + DSMS chord convergence (tunnel-saa), or slab track 10m/30m/300m chord versine QC (slab-track).',
+              inputSchema: z.toJSONSchema(specialAnalysisToolSchema),
+              policy: 'auto',
+              execute: async (args, context) => {
+                const parsed = specialAnalysisToolSchema.parse(args)
+                const projectId = await projectForThread(context.threadId)
+                return { output: engineeringService.runHsrSpecialAnalysis(projectId, parsed) }
+              }
+            }),
+            LocalToolHost.defineTool({
+              name: 'monitoring_remap_and_analyze',
+              shouldAdvertise: (context) =>
+                context.engineeringConversationEnabled === true ||
+                context.allowedToolNames?.includes('monitoring_remap_and_analyze') === true,
+              description: 'Remap monitoring dataset columns (point, timestamp, value, cumulative, rate, unit, monitoringItem, controlThreshold), optionally align project unit, validate findings, and run deterministic monitoring analysis in one step.',
+              inputSchema: z.toJSONSchema(monitoringRemapToolSchema),
+              policy: 'auto',
+              execute: async (args, context) => {
+                const parsed = monitoringRemapToolSchema.parse(args)
+                const projectId = await projectForThread(context.threadId)
+                const key = `ai-mon-remap:${context.turnId}:${draftFingerprint(parsed)}`.slice(0, 180)
+                const remapped = await engineeringService.remapDataset({
+                  datasetId: parsed.datasetId,
+                  expectedRevision: parsed.expectedRevision,
+                  fieldMapping: parsed.fieldMapping,
+                  syncProjectUnit: parsed.syncProjectUnit,
+                  idempotencyKey: key
+                })
+                const analysis = parsed.runAnalysis
+                  ? engineeringService.createAnalysis({
+                      projectId,
+                      datasetId: remapped.dataset.id,
+                      expectedRevision: remapped.dataset.revision,
+                      idempotencyKey: `${key}:an`.slice(0, 200)
+                    })
+                  : null
+                return {
+                  output: {
+                    datasetId: remapped.dataset.id,
+                    revision: remapped.dataset.revision,
+                    observationCount: remapped.dataset.observationCount,
+                    projectUnit: remapped.project.unit,
+                    openBlockingFindings: remapped.dataset.findings.filter((f) => f.status === 'open' && f.severity === 'blocking').length,
+                    analysisSummary: analysis
+                      ? {
+                          analysisId: analysis.id,
+                          pointCount: analysis.results.length,
+                          alarmPoints: analysis.results.filter((r) => r.thresholdStatus === 'alarm').map((r) => r.point),
+                          warningPoints: analysis.results.filter((r) => r.thresholdStatus === 'warning').map((r) => r.point)
+                        }
+                      : null
                   }
                 }
               }

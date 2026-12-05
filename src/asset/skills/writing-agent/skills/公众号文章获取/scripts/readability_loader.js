@@ -11,7 +11,9 @@
  */
 
 (async function() {
-  const DEFAULT_SKILL_PATH = '.claude/skills/公众号文章获取/scripts';
+  const DEFAULT_SKILL_PATH = typeof __dirname === 'string'
+    ? __dirname
+    : '.workwise/skills/公众号文章获取/scripts';
   const SKILL_PATH = typeof globalThis !== 'undefined' && globalThis.__WEB_ARTICLE_EXTRACTOR_PATH__
     ? globalThis.__WEB_ARTICLE_EXTRACTOR_PATH__
     : DEFAULT_SKILL_PATH;

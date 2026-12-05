@@ -16,13 +16,16 @@ export function ConversationChecklist({ threadId, conversationActive, onOpenPlan
   const clearChecklist = useChatStore(state => state.clearActiveThreadTodos)
   if (checklist) {
     const hasInProgress = checklist.items.some(item => item.status === 'in_progress')
+    const hasOpenPlanItems = checklist.items.some(
+      item => item.source?.kind === 'plan' && item.status !== 'completed'
+    )
     const itemTimestamps = checklist.items
       .map(item => Date.parse(item.updatedAt))
       .filter(Number.isFinite)
     const latestItemMs = itemTimestamps.length > 0
       ? Math.max(...itemTimestamps)
       : Date.parse(checklist.updatedAt)
-    if (!hasInProgress) {
+    if (!hasInProgress && !hasOpenPlanItems) {
       if (conversationActive && Number.isFinite(latestItemMs) && Date.now() - latestItemMs > 5_000) {
         return null
       }

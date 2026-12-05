@@ -172,19 +172,30 @@ export class ChatAttachmentImportService {
       throw error
     })
     const warnings = [...new Set([...(result?.warnings ?? []), ...analysis.warnings])]
-    if (!analysis.searchable && request.mode === 'auto' && request.unlimitedOcrServerUrl?.trim()) {
-      const ocr = await this.options.documentEngine?.parse({
-        ...request,
-        mode: 'accurate',
-        preferredEngine: 'unlimited-ocr-local',
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(PDF_FALLBACK_TIMEOUT_MS)])
-      }).catch((error) => {
-        if (request.signal.aborted) throw error
-        return undefined
-      })
-      throwIfAttachmentParseCancelled(request.signal)
-      if (ocr && hasParsedText(ocr.markdown)) return withDocument(staged, ocr)
-      warnings.push('Configured local OCR did not return text within this import attempt.')
+    if (!analysis.searchable && request.mode === 'auto') {
+      let autoOcrEngine: 'unlimited-ocr-local' | 'mineru-local' | undefined
+      if (request.unlimitedOcrServerUrl?.trim()) {
+        autoOcrEngine = 'unlimited-ocr-local'
+      } else {
+        const engines = await this.options.documentEngine?.listEngines?.().catch(() => []) ?? []
+        if (engines.some((engine) => engine.id === 'mineru-local' && engine.state === 'available')) {
+          autoOcrEngine = 'mineru-local'
+        }
+      }
+      if (autoOcrEngine) {
+        const ocr = await this.options.documentEngine?.parse({
+          ...request,
+          mode: 'accurate',
+          preferredEngine: autoOcrEngine,
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(PDF_FALLBACK_TIMEOUT_MS)])
+        }).catch((error) => {
+          if (request.signal.aborted) throw error
+          return undefined
+        })
+        throwIfAttachmentParseCancelled(request.signal)
+        if (ocr && hasParsedText(ocr.markdown)) return withDocument(staged, ocr)
+        warnings.push('Configured local OCR did not return text within this import attempt.')
+      }
     }
 
     const pdfTextPages = analysis.pages.filter((page) => page.text.length > 0)

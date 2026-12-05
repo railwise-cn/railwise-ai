@@ -565,6 +565,7 @@ async function buildStructuredSurveyDocx(params: Readonly<{
   ${hasImage ? '<Default Extension="png" ContentType="image/png"/>' : ''}
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>
 </Types>`
   )
 
@@ -588,8 +589,24 @@ async function buildStructuredSurveyDocx(params: Readonly<{
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
 ${imageRelsXml}
 </Relationships>`
+  )
+
+  zip.file(
+    'word/footer1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p>
+    <w:pPr><w:jc w:val="center"/></w:pPr>
+    <w:r><w:rPr><w:sz w:val="16"/><w:color w:val="64748B"/></w:rPr><w:t xml:space="preserve">RailWise Survey · 待审查草稿 · 第 </w:t></w:r>
+    <w:fldSimple w:instr="PAGE"/>
+    <w:r><w:rPr><w:sz w:val="16"/><w:color w:val="64748B"/></w:rPr><w:t xml:space="preserve"> / </w:t></w:r>
+    <w:fldSimple w:instr="NUMPAGES"/>
+    <w:r><w:rPr><w:sz w:val="16"/><w:color w:val="64748B"/></w:rPr><w:t xml:space="preserve"> 页</w:t></w:r>
+  </w:p>
+</w:ftr>`
   )
 
   zip.file(
@@ -645,15 +662,32 @@ ${imageRelsXml}
 
   const renderPageBreak = (): string => '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
 
+  const displayLen = (value: string): number =>
+    [...value].reduce((acc, ch) => acc + (ch.charCodeAt(0) > 255 ? 2 : 1), 0)
+
   const renderWordTable = (headers: readonly string[], rows: readonly (readonly string[])[]): string => {
     const colCount = Math.max(1, headers.length)
     const totalDxa = 9000
-    const colW = Math.floor(totalDxa / colCount)
-    const grid = Array.from({ length: colCount }, () => `<w:gridCol w:w="${colW}"/>`).join('')
+    // Proportional column widths based on header & content display lengths so
+    // 11-digit coordinates (e.g. 3456789.1234) stay on one line while short columns stay compact.
+    const rawWeights = headers.map((h, ci) => {
+      const sampleMax = rows.slice(0, 60).reduce((max, row) => Math.max(max, displayLen(row[ci] ?? '')), 0)
+      return Math.max(4, Math.min(28, Math.max(displayLen(h) * 0.85, sampleMax)))
+    })
+    const weightSum = rawWeights.reduce((s, w) => s + w, 0) || colCount
+    const colWidths = rawWeights.map((w) => Math.max(540, Math.round((w / weightSum) * totalDxa)))
+    const sumW = colWidths.reduce((s, w) => s + w, 0)
+    if (sumW !== totalDxa && colWidths.length > 0) {
+      const scale = totalDxa / sumW
+      for (let i = 0; i < colWidths.length; i += 1) colWidths[i] = Math.max(480, Math.floor(colWidths[i]! * scale))
+      const rem = totalDxa - colWidths.reduce((s, w) => s + w, 0)
+      colWidths[colWidths.length - 1] = (colWidths[colWidths.length - 1] ?? 0) + rem
+    }
+    const grid = colWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')
     const thCells = headers
       .map(
-        (h) => `<w:tc>
-          <w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E8EEF5"/><w:vAlign w:val="center"/></w:tcPr>
+        (h, ci) => `<w:tc>
+          <w:tcPr><w:tcW w:w="${colWidths[ci]}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="E8EEF5"/><w:vAlign w:val="center"/></w:tcPr>
           <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${escapeXml(h)}</w:t></w:r></w:p>
         </w:tc>`
       )
@@ -664,7 +698,7 @@ ${imageRelsXml}
           `<w:tr>${headers
             .map(
               (_, ci) => `<w:tc>
-              <w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>
+              <w:tcPr><w:tcW w:w="${colWidths[ci]}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>
               <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="30" w:after="30"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${escapeXml(row[ci] ?? '')}</w:t></w:r></w:p>
             </w:tc>`
             )
@@ -786,10 +820,11 @@ ${imageRelsXml}
   zip.file(
     'word/document.xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
     ${bodyXml.join('\n')}
     <w:sectPr>
+      <w:footerReference w:type="default" r:id="rIdFooter"/>
       <w:pgSz w:w="11906" w:h="16838"/>
       <w:pgMar w:top="1440" w:right="1260" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
     </w:sectPr>

@@ -62,8 +62,11 @@ export function NativePptxAssistant({ documentId, documentName, workspaceRoot, g
         attachments.push(uploaded.id)
       }
       if (currentToken !== token.current) return
+      // Use standard agent mode so kun does not activate PLAN_MODE_INSTRUCTION /
+      // requiredToolName='create_plan' (which wrote PPTX JSON into .workwise/plans/
+      // and broke JSON.parse with a follow-up prose step).
       const turn = await provider.sendUserMessage(threadId, nativePptxPrompt(requestText, snapshot), {
-        mode: 'plan', displayText: requestText, attachmentIds: attachments
+        mode: 'agent', displayText: requestText, attachmentIds: attachments
       })
       pending.current = { threadId, turnId: turn.turnId }
       setHistory((items) => [...items, { role: 'user', text: requestText }])

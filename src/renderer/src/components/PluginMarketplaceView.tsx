@@ -417,7 +417,7 @@ function normalizedSkillRoot(skill: SkillListItem): string {
   return skill.root.replace(/\\/g, '/').toLowerCase()
 }
 
-function skillMatchesGroup(
+export function skillMatchesGroup(
   skill: SkillListItem,
   filter: Exclude<SkillBrowseFilter, 'overview'>,
   invalidRoots: Set<string>,
@@ -428,7 +428,10 @@ function skillMatchesGroup(
   const integration = root.includes('/.codex/plugins/cache/')
   const workwise = skill.source?.type === 'bundled' ||
     root.includes('/.workwise/') ||
-    root.includes('/contents/resources/app.asar')
+    root.includes('/contents/resources/app.asar') ||
+    root.includes('/resources/app.asar') ||
+    root.includes('/src/asset/skills/') ||
+    root.includes('/src/asset/agent-packs/')
 
   if (filter === 'workwise') return workwise
   if (filter === 'project') return skill.scope === 'project'

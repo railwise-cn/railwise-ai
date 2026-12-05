@@ -11,7 +11,79 @@
  * - Highlighted royal-blue directional sight fan (● ──▶ ○) for a representative interior station
  */
 
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
+
+type FontkitPathCmd = { command: string; args: number[] }
+type FontkitGlyph = { path: { commands: FontkitPathCmd[] } }
+type FontkitFont = {
+  unitsPerEm: number
+  ascent: number
+  layout: (text: string) => { glyphs: FontkitGlyph[]; positions: Array<{ xAdvance: number; xOffset: number; yOffset: number }> }
+}
+
+let cachedCjkFont: FontkitFont | null | undefined
+
+function loadBundledCjkFont(): FontkitFont | null {
+  if (cachedCjkFont !== undefined) return cachedCjkFont
+  try {
+    const req = createRequire(import.meta.url)
+    const fontkit = req('fontkit') as { openSync: (p: string) => FontkitFont }
+    const fontPath = fileURLToPath(new URL('../../assets/fonts/NotoSansSC-Regular.ttf', import.meta.url))
+    cachedCjkFont = fontkit.openSync(fontPath)
+    return cachedCjkFont
+  } catch {
+    cachedCjkFont = null
+    return null
+  }
+}
+
+function flattenGlyphEdges(commands: readonly FontkitPathCmd[]): Array<[number, number, number, number]> {
+  const edges: Array<[number, number, number, number]> = []
+  let cx = 0
+  let cy = 0
+  let sx = 0
+  let sy = 0
+  for (const cmd of commands) {
+    const a = cmd.args
+    if (cmd.command === 'moveTo') {
+      cx = a[0]!; cy = a[1]!; sx = cx; sy = cy
+    } else if (cmd.command === 'lineTo') {
+      const nx = a[0]!; const ny = a[1]!
+      if (nx !== cx || ny !== cy) edges.push([cx, cy, nx, ny])
+      cx = nx; cy = ny
+    } else if (cmd.command === 'quadraticCurveTo') {
+      const x1 = a[0]!; const y1 = a[1]!; const x2 = a[2]!; const y2 = a[3]!
+      const steps = 6
+      let px = cx; let py = cy
+      for (let s = 1; s <= steps; s += 1) {
+        const t = s / steps; const mt = 1 - t
+        const nx = mt * mt * cx + 2 * mt * t * x1 + t * t * x2
+        const ny = mt * mt * cy + 2 * mt * t * y1 + t * t * y2
+        edges.push([px, py, nx, ny])
+        px = nx; py = ny
+      }
+      cx = x2; cy = y2
+    } else if (cmd.command === 'bezierCurveTo') {
+      const x1 = a[0]!; const y1 = a[1]!; const x2 = a[2]!; const y2 = a[3]!; const x3 = a[4]!; const y3 = a[5]!
+      const steps = 8
+      let px = cx; let py = cy
+      for (let s = 1; s <= steps; s += 1) {
+        const t = s / steps; const mt = 1 - t
+        const nx = mt * mt * mt * cx + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3
+        const ny = mt * mt * mt * cy + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3
+        edges.push([px, py, nx, ny])
+        px = nx; py = ny
+      }
+      cx = x3; cy = y3
+    } else if (cmd.command === 'closePath') {
+      if (cx !== sx || cy !== sy) edges.push([cx, cy, sx, sy])
+      cx = sx; cy = sy
+    }
+  }
+  return edges
+}
 
 type Rgba = readonly [number, number, number, number]
 
@@ -198,7 +270,89 @@ class BitmapCanvas {
     }
   }
 
+  drawUnicodeText(text: string, centerX: number, topY: number, color: Rgba, fontPx: number): boolean {
+    const font = loadBundledCjkFont()
+    if (!font) return false
+    const trimmed = text.trim()
+    if (!trimmed) return true
+    const run = font.layout(trimmed)
+    const scale = fontPx / font.unitsPerEm
+    const totalAdvance = run.positions.reduce((sum, p) => sum + p.xAdvance, 0) * scale
+    let penX = centerX - totalAdvance / 2
+    const baselineY = topY + font.ascent * scale
+
+    for (let i = 0; i < run.glyphs.length; i += 1) {
+      const glyph = run.glyphs[i]!
+      const pos = run.positions[i]!
+      const gx = penX + pos.xOffset * scale
+      const gy = baselineY - pos.yOffset * scale
+      const rawEdges = flattenGlyphEdges(glyph.path.commands)
+      if (rawEdges.length > 0) {
+        let minY = Infinity
+        let maxY = -Infinity
+        const screenEdges: Array<[number, number, number, number]> = []
+        for (const [x0, y0, x1, y1] of rawEdges) {
+          const sx0 = gx + x0 * scale
+          const sy0 = gy - y0 * scale
+          const sx1 = gx + x1 * scale
+          const sy1 = gy - y1 * scale
+          minY = Math.min(minY, sy0, sy1)
+          maxY = Math.max(maxY, sy0, sy1)
+          if (Math.abs(sy1 - sy0) > 1e-6) {
+            screenEdges.push([sx0, sy0, sx1, sy1])
+          }
+        }
+        const yStart = Math.max(0, Math.floor(minY))
+        const yEnd = Math.min(this.height - 1, Math.ceil(maxY))
+        // 2x2 vertical subpixel scanline rasterization (non-zero winding rule)
+        const subOffsets = [0.25, 0.75]
+        for (let py = yStart; py <= yEnd; py += 1) {
+          const rowHits = new Map<number, number>()
+          for (const sub of subOffsets) {
+            const scanY = py + sub
+            const crossings: Array<{ x: number; dir: number }> = []
+            for (const [x0, y0, x1, y1] of screenEdges) {
+              if ((y0 <= scanY && y1 > scanY) || (y1 <= scanY && y0 > scanY)) {
+                const t = (scanY - y0) / (y1 - y0)
+                crossings.push({ x: x0 + t * (x1 - x0), dir: y1 > y0 ? 1 : -1 })
+              }
+            }
+            if (crossings.length < 2) continue
+            crossings.sort((a, b) => a.x - b.x)
+            let winding = 0
+            for (let c = 0; c < crossings.length - 1; c += 1) {
+              winding += crossings[c]!.dir
+              if (winding !== 0) {
+                const xL = Math.max(0, Math.floor(crossings[c]!.x))
+                const xR = Math.min(this.width - 1, Math.floor(crossings[c + 1]!.x))
+                for (let px = xL; px <= xR; px += 1) {
+                  const cov = Math.min(crossings[c + 1]!.x, px + 1) - Math.max(crossings[c]!.x, px)
+                  if (cov > 0) {
+                    rowHits.set(px, (rowHits.get(px) ?? 0) + cov * 0.5)
+                  }
+                }
+              }
+            }
+          }
+          for (const [px, alpha] of rowHits) {
+            this.blendPixel(px, py, color, Math.min(1, alpha))
+          }
+        }
+      }
+      penX += pos.xAdvance * scale
+    }
+    return true
+  }
+
   drawAsciiText(text: string, centerX: number, topY: number, color: Rgba, scale = 1): void {
+    // Render CJK / Unicode point labels with bundled NotoSansSC TrueType glyphs
+    // instead of stripping non-ASCII characters (which caused "水准1" -> "1").
+    if (/[^\x20-\x7e]/.test(text)) {
+      const fontPx = Math.max(11, Math.round(scale * 10.5))
+      if (this.drawUnicodeText(text, centerX, topY - Math.round((fontPx - 7 * scale) * 0.35), color, fontPx)) {
+        return
+      }
+    }
     const clean = text.toUpperCase().replace(/[^0-9A-Z\-_.:/()>=+ ]/g, '')
     if (!clean) return
     const charW = 5 * scale

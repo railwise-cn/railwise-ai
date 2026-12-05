@@ -2289,7 +2289,10 @@ function buildCoordinateTransformResult(network: SurveyNetworkV1, run: Adjustmen
   const centralMeridian = network.centralMeridian!
   const hasFalseEasting = network.instrumentParameters.falseEasting !== 0
   const hasZonePrefix = network.instrumentParameters.zonePrefix === 1
-  const zone = Math.round(centralMeridian / 3)
+  const zoneWidth = network.instrumentParameters.zoneWidth === 6 ? 6 : 3
+  const zone = zoneWidth === 6
+    ? Math.round((centralMeridian + 3) / 6)
+    : Math.round(centralMeridian / 3)
   const points = sourcePoints.map((point) => {
     if (transformType === 'gauss-kruger-forward') {
       const projected = gaussKrugerForward(point.latitude!, point.longitude!, centralMeridian, ellipsoid)

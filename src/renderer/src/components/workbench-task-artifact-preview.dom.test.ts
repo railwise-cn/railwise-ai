@@ -14,8 +14,10 @@ let tasks: TaskRunV1[] = []
 vi.mock('../store/task-live-store', () => ({ useTaskState: () => ({ tasks }) }))
 let root: Root | undefined
 let container: HTMLDivElement | undefined
+const originalInnerWidth = window.innerWidth
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
   vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Chrome/132 Electron/34.2.0')
 })
 afterEach(async () => {
@@ -25,6 +27,7 @@ afterEach(async () => {
   tasks = []
   localStorage.clear()
   Reflect.deleteProperty(window, 'workwise')
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth })
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })

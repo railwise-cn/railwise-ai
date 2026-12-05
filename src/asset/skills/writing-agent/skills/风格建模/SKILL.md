@@ -109,14 +109,14 @@ description: 当用户需要学习某种风格、提取写作配方、建立风�
 
 ### 6. 生成或更新风格文件
 
-在 `.claude/styles/` 目录下创建或**覆盖更新**风格文件。如果是增量更新，请保留原文件主体结构，但根据新样本调整内容，并在 Front Matter 中更新 `last_updated`。
+在当前工作区的 `.workwise/styles/` 目录（若存在历史 `.claude/styles/` 目录则兼容复用）下创建或**覆盖更新**风格文件。如果是增量更新，请保留原文件主体结构，但根据新样本调整内容，并在 Front Matter 中更新 `last_updated`。
 
 **硬规则：**
 - 所有风格文件都必须带 YAML Front Matter。
 - 最低必填字段只有 3 个：`author`、`source_count`、`last_updated`。
 - 如果是历史遗留文件，且样本数已经无法可靠追溯，允许写 `source_count: null`，不要编造数字。
 - 更新旧文件前，若发现没有 Front Matter，必须先运行：
-  - `.claude/skills/风格建模/scripts/normalize_style_frontmatter.py .claude/styles --refresh-existing`
+  - `python3 <skill_dir>/scripts/normalize_style_frontmatter.py <styles_dir> --refresh-existing`
 
 基本格式如下：
 

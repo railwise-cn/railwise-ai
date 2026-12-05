@@ -516,23 +516,40 @@ export function handleComposerAttachmentPaste({
   isAdditionalAttachment?: (file: File) => boolean
 }): boolean {
   if (!canPickAttachment || (!onPickAttachments && !onPasteClipboardImage)) return false
+  const plainText = clipboardData.getData?.('text/plain') ?? ''
+  const hasPlainText = plainText.length > 0
+  const hasRichHtml = Boolean(clipboardData.getData?.('text/html'))
   const files = filesFromComposerTransfer(clipboardData)
   const attachments = files.filter((file) => fileCanAttach(file, isAdditionalAttachment))
+
   if (attachments.length > 0 && onPickAttachments) {
-    preventDefault()
-    onPickAttachments(attachments)
-    return true
+    // Rich content copied from Excel/Word/WPS/IDE often carries both text/plain
+    // and a companion bitmap image. Keep plain text instead of swallowing it,
+    // while still attaching non-image files and Finder-copied image files whose
+    // plain text is only the image filename(s).
+    const allImages = attachments.every((file) => isImageMimeType(file.type))
+    const plainMatchesImageFilenames = (() => {
+      if (!hasPlainText || hasRichHtml) return false
+      const lines = plainText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      const names = new Set(attachments.map((file) => file.name.trim()).filter(Boolean))
+      return lines.length > 0 && names.size > 0 && lines.every((line) => names.has(line))
+    })()
+    if (!allImages || !hasPlainText || plainMatchesImageFilenames) {
+      preventDefault()
+      onPickAttachments(attachments)
+      return true
+    }
+    return false
   }
   if (!onPasteClipboardImage || (files.length > 0 && !files.some((file) => isImageMimeType(file.type)))) return false
 
-  const hasPlainText = Boolean(clipboardData.getData?.('text/plain'))
-  const hasImageTransfer = arrayLikeValues(clipboardData.items).some((item) =>
-    (!item.kind || item.kind === 'file') && isImageMimeType(item.type)
-  )
-  const shouldPreventDefault = !hasPlainText || hasImageTransfer
-  if (shouldPreventDefault) preventDefault()
-  void onPasteClipboardImage({ silentNoImage: !shouldPreventDefault })
-  return shouldPreventDefault
+  // When plain text is present (ordinary text paste or rich spreadsheet/doc copy),
+  // never hijack the paste or attach a surprise companion OS clipboard bitmap.
+  if (hasPlainText) return false
+
+  preventDefault()
+  void onPasteClipboardImage({ silentNoImage: false })
+  return true
 }
 
 export function formatGoalElapsedSeconds(seconds: number): string {

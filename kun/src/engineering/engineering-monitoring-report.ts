@@ -67,10 +67,23 @@ export function buildMonitoringProfessionalReport(input: {
     const previousInstant = previous ? monitoringTrendInstant(previous.timestamp).instant : undefined
     const intervalDays = previousInstant === undefined ? undefined : (currentInstant - previousInstant) / 86_400_000
     const ambiguousPeriod = ordered.some((observation, index) => index > 0 && monitoringTrendInstant(observation.timestamp).instant === monitoringTrendInstant(ordered[index - 1]!.timestamp).instant)
-    const periodChange = !unitConflict && !ambiguousPeriod && previous ? current.value - previous.value : undefined
-    const cumulativeChange = !unitConflict && !ambiguousPeriod && cumulativeBasis !== 'mixed-unavailable' && ordered.length > 1 ? currentCumulative - firstCumulative : undefined
-    const ratePerDay = !unitConflict && !ambiguousPeriod && intervalDays !== undefined && intervalDays > 0 && previous
-      ? (current.value - previous.value) / intervalDays
+    const isDeltaValueColumn = Boolean(input.dataset.fieldMapping?.value && /(?:本次|单次|本期变化|周期变化|增量|delta|period[\s_-]*change)/i.test(input.dataset.fieldMapping.value))
+    const periodChange = !unitConflict && !ambiguousPeriod
+      ? (isDeltaValueColumn ? current.value : previous ? current.value - previous.value : undefined)
+      : undefined
+    const cumulativeChange = !unitConflict && !ambiguousPeriod && cumulativeBasis !== 'mixed-unavailable'
+      ? (ordered.length > 1
+        ? currentCumulative - firstCumulative
+        : cumulativeBasis === 'source-cumulative'
+          ? current.cumulative
+          : undefined)
+      : undefined
+    const ratePerDay = !unitConflict && !ambiguousPeriod
+      ? (current.rate !== undefined && Number.isFinite(current.rate)
+        ? current.rate
+        : intervalDays !== undefined && intervalDays > 0 && previous
+          ? (isDeltaValueColumn ? current.value / intervalDays : (current.value - previous.value) / intervalDays)
+          : undefined)
       : undefined
     const thresholdCompatible = !unitConflict && currentUnit === input.project.unit.trim()
     const threshold = thresholdCompatible ? input.project.thresholds[current.monitoringItem] ?? input.project.thresholds.default : undefined

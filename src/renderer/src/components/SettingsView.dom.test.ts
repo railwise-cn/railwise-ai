@@ -10,26 +10,43 @@ import { SettingsView } from './SettingsView'
 const harness = vi.hoisted(() => ({
   section: 'general' as SettingsRouteSection,
   getSettings: vi.fn(),
-  applyI18n: vi.fn()
+  setSettings: vi.fn(),
+  applyI18n: vi.fn(),
+  reloadUiSettings: vi.fn(),
+  setRoute: vi.fn(),
+  openCode: vi.fn(),
+  lastGoBack: null as (() => void) | null,
+  lastAgentsCtx: null as { updateKun?: (patch: { port?: number }) => void } | null
 }))
 
 vi.mock('../store/chat-store', () => ({
   useChatStore: (selector: (state: Record<string, unknown>) => unknown) => selector({
     settingsSection: harness.section,
     settingsReturnRoute: 'code',
-    applyI18nFromSettings: harness.applyI18n
+    applyI18nFromSettings: harness.applyI18n,
+    reloadUiSettings: harness.reloadUiSettings,
+    setRoute: harness.setRoute,
+    openCode: harness.openCode
   })
 }))
-vi.mock('../agent/runtime-client', () => ({ rendererRuntimeClient: { getSettings: harness.getSettings } }))
+vi.mock('../agent/runtime-client', () => ({ rendererRuntimeClient: { getSettings: harness.getSettings, setSettings: harness.setSettings } }))
 vi.mock('../agent/registry', () => ({ getProvider: vi.fn() }))
 vi.mock('../lib/apply-theme', () => ({ applyTheme: vi.fn(), applyUiFontScale: vi.fn() }))
 vi.mock('./use-settings-gui-update', () => ({ useSettingsGuiUpdate: () => ({}) }))
-vi.mock('./SettingsSidebar', () => ({ SettingsSidebar: () => null }))
+vi.mock('./SettingsSidebar', () => ({
+  SettingsSidebar: (props: { goBack: () => void }) => {
+    harness.lastGoBack = props.goBack
+    return createElement('button', { type: 'button', 'data-testid': 'settings-back', onClick: props.goBack }, 'Back')
+  }
+}))
 vi.mock('./settings-debug-log', () => ({ WriteDebugLogModal: () => null }))
 vi.mock('./settings-sections', () => ({
   GeneralSettingsSection: () => createElement('section', { 'data-settings-section': 'general' }, 'DingTalk connector configuration'),
   ProvidersSettingsSection: () => createElement('section', { 'data-settings-section': 'providers' }, 'Model provider configuration'),
-  AgentsSettingsSection: () => createElement('section', { 'data-settings-section': 'agents' }),
+  AgentsSettingsSection: (props: { ctx: { updateKun?: (patch: { port?: number }) => void } }) => {
+    harness.lastAgentsCtx = props.ctx
+    return createElement('section', { 'data-settings-section': 'agents' })
+  },
   WriteSettingsSection: () => createElement('section', { 'data-settings-section': 'write' }),
   ImageGenerationSettingsSection: () => null,
   KeyboardShortcutsSettingsSection: () => null,
@@ -75,5 +92,25 @@ describe('settings deep links without a model API key', () => {
     // connector, workspace, or Agent configuration route with Providers.
     expect(container.textContent).toContain('apiKeyRequiredTitle')
     if (section !== 'providers') expect(container.querySelector('[data-settings-section="providers"]')).toBeNull()
+  })
+
+  it('blocks leaving Settings and displays an alert when an invalid port prevents saving pending edits', async () => {
+    harness.section = 'agents'
+    const settings = normalizeAppSettings({ provider: { apiKey: 'sk-ok', providers: [] } } as unknown as AppSettingsV1)
+    harness.getSettings.mockResolvedValue(settings)
+    await act(async () => root.render(createElement(SettingsView)))
+
+    await act(async () => {
+      harness.lastAgentsCtx?.updateKun?.({ port: 0 })
+    })
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="settings-back"]')?.click()
+      await Promise.resolve()
+    })
+
+    expect(harness.openCode).not.toHaveBeenCalled()
+    expect(harness.setRoute).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('portInvalid')
   })
 })

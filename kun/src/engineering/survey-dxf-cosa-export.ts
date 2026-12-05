@@ -124,11 +124,78 @@ function dxfEllipsePolygon(
   return parts.join('\n')
 }
 
-/** Generate AutoCAD R12 ASCII .dxf for a solved 2D Plane Control Network (CAD X=Easting, CAD Y=Northing). */
-export function buildPlaneNetworkDxf(projectName: string, sol: PlaneAdjustmentSolution): string {
+function buildUtf8DxfDocument(entities: readonly string[], layers: ReadonlyArray<{ name: string; color: number }>): string {
+  const layerEntries = layers
+    .map(
+      (layer, idx) =>
+        [
+          '0', 'LAYER',
+          '5', (0x30 + idx).toString(16).toUpperCase(),
+          '100', 'AcDbSymbolTableRecord',
+          '100', 'AcDbLayerTableRecord',
+          '2', layer.name,
+          '70', '0',
+          '62', String(layer.color),
+          '6', 'CONTINUOUS'
+        ].join('\n')
+    )
+    .join('\n')
+
+  return [
+    '0', 'SECTION',
+    '2', 'HEADER',
+    '9', '$ACADVER',
+    '1', 'AC1027',
+    '9', '$DWGCODEPAGE',
+    '3', 'UTF-8',
+    '9', '$INSUNITS',
+    '70', '6',
+    '0', 'ENDSEC',
+    '0', 'SECTION',
+    '2', 'TABLES',
+    '0', 'TABLE',
+    '2', 'STYLE',
+    '70', '1',
+    '0', 'STYLE',
+    '5', '20',
+    '100', 'AcDbSymbolTableRecord',
+    '100', 'AcDbTextStyleTableRecord',
+    '2', 'STANDARD',
+    '70', '0',
+    '40', '0.0',
+    '41', '1.0',
+    '50', '0.0',
+    '71', '0',
+    '42', '2.5',
+    '3', 'txt',
+    '4', 'hztxt.shx',
+    '1001', 'ACAD',
+    '1000', 'SimSun',
+    '0', 'ENDTAB',
+    '0', 'TABLE',
+    '2', 'LAYER',
+    '70', String(layers.length),
+    layerEntries,
+    '0', 'ENDTAB',
+    '0', 'ENDSEC',
+    '0', 'SECTION',
+    '2', 'ENTITIES',
+    entities.join('\n'),
+    '0', 'ENDSEC',
+    '0', 'EOF',
+    ''
+  ].join('\n')
+}
+
+/** Generate AutoCAD 2013 UTF-8 (AC1027) .dxf for a solved 2D Plane Control Network (CAD X=Easting, CAD Y=Northing). */
+export function buildPlaneNetworkDxf(
+  projectName: string,
+  sol: PlaneAdjustmentSolution,
+  options?: { enableHsrCpiiiSchematic?: boolean }
+): string {
   const entities: string[] = []
   if (sol.points.length === 0) {
-    return ['0', 'SECTION', '2', 'ENTITIES', '0', 'ENDSEC', '0', 'EOF'].join('\n')
+    return buildUtf8DxfDocument([], [{ name: '0', color: 7 }])
   }
 
   const easts = sol.points.map((p) => p.y)
@@ -216,7 +283,7 @@ export function buildPlaneNetworkDxf(projectName: string, sol: PlaneAdjustmentSo
   )
 
   const stationPoints = sol.points.filter((p) => p.role === 'station')
-  if (stationPoints.length >= 2) {
+  if (options?.enableHsrCpiiiSchematic !== false && stationPoints.length >= 2) {
     // Project points along principal axis to draw standard railway CPIII Bian-Jiao X-lattice schematic below
     const meanE = easts.reduce((s, v) => s + v, 0) / easts.length
     const meanN = norths.reduce((s, v) => s + v, 0) / norths.length
@@ -307,44 +374,118 @@ export function buildPlaneNetworkDxf(projectName: string, sol: PlaneAdjustmentSo
     }
   }
 
-  return [
-    '0',
-    'SECTION',
-    '2',
-    'HEADER',
-    '9',
-    '$ACADVER',
-    '1',
-    'AC1009',
-    '0',
-    'ENDSEC',
-    '0',
-    'SECTION',
-    '2',
-    'ENTITIES',
-    entities.join('\n'),
-    '0',
-    'ENDSEC',
-    '0',
-    'EOF',
-    ''
-  ].join('\n')
+  return buildUtf8DxfDocument(entities, [
+    { name: '0', color: 7 },
+    { name: 'DISTANCE_EDGES', color: 8 },
+    { name: 'DIRECTION_RAYS', color: 9 },
+    { name: 'KNOWN_POINTS', color: 1 },
+    { name: 'FREE_STATIONS', color: 30 },
+    { name: 'CONTROL_POINTS', color: 5 },
+    { name: 'POINT_LABELS', color: 7 },
+    { name: 'ERROR_ELLIPSES', color: 6 },
+    { name: 'TITLE_LEGEND', color: 7 },
+    ...(options?.enableHsrCpiiiSchematic !== false && stationPoints.length >= 2
+      ? [
+          { name: 'CPIII_SCHEMATIC_TITLE', color: 7 },
+          { name: 'CPIII_SCHEMATIC_EDGES', color: 7 },
+          { name: 'CPIII_SCHEMATIC_KNOWN', color: 1 },
+          { name: 'CPIII_SCHEMATIC_STATIONS', color: 4 },
+          { name: 'CPIII_SCHEMATIC_CPIII', color: 7 },
+          { name: 'CPIII_SCHEMATIC_LABELS', color: 7 }
+        ]
+      : [])
+  ])
 }
 
-/** Generate schematic AutoCAD R12 ASCII .dxf for a 1D Height / Leveling Control Network. */
-export function buildHeightNetworkDxf(projectName: string, sol: HeightAdjustmentSolution): string {
+/** Generate AutoCAD 2013 UTF-8 (AC1027) .dxf for a 1D Height / Leveling Control Network. */
+export function buildHeightNetworkDxf(
+  projectName: string,
+  sol: HeightAdjustmentSolution,
+  options?: { knownCoordinates?: ReadonlyMap<string, { x: number; y: number }> }
+): string {
   const entities: string[] = []
   const n = sol.points.length
   if (n === 0) {
-    return ['0', 'SECTION', '2', 'ENTITIES', '0', 'ENDSEC', '0', 'EOF'].join('\n')
+    return buildUtf8DxfDocument([], [{ name: '0', color: 7 }])
   }
-  // Place benchmarks & leveling points along a clean ring / linear corridor schematic
-  const radius = Math.max(30, n * 6)
+
+  // Prefer actual planar coordinates (Easting=Y, Northing=X) when available for >= 2 benchmarks;
+  // otherwise arrange points along a clean BFS topological corridor rather than an artificial circle.
+  const matchedCoords = sol.points.filter((pt) => options?.knownCoordinates?.has(pt.id))
+  const useRealCoords = matchedCoords.length >= Math.max(2, Math.ceil(n * 0.6))
   const pos = new Map<string, { x: number; y: number }>()
-  sol.points.forEach((pt, i) => {
-    const angle = (i / n) * 2 * Math.PI
-    pos.set(pt.id, { x: radius * Math.cos(angle), y: radius * Math.sin(angle) })
-  })
+  if (useRealCoords) {
+    let minE = Infinity
+    let maxE = -Infinity
+    let minN = Infinity
+    let maxN = -Infinity
+    for (const pt of matchedCoords) {
+      const c = options!.knownCoordinates!.get(pt.id)!
+      pos.set(pt.id, { x: c.y, y: c.x })
+      minE = Math.min(minE, c.y)
+      maxE = Math.max(maxE, c.y)
+      minN = Math.min(minN, c.x)
+      maxN = Math.max(maxN, c.x)
+    }
+    const step = Math.max(25, Math.hypot(maxE - minE, maxN - minN) * 0.08)
+    let fallbackIdx = 0
+    for (const pt of sol.points) {
+      if (!pos.has(pt.id)) {
+        pos.set(pt.id, { x: minE + fallbackIdx * step, y: minN - step })
+        fallbackIdx += 1
+      }
+    }
+  } else {
+    const adj = new Map<string, string[]>()
+    for (const pt of sol.points) adj.set(pt.id, [])
+    for (const obs of sol.observations) {
+      adj.get(obs.from)?.push(obs.to)
+      adj.get(obs.to)?.push(obs.from)
+    }
+    const levels = new Map<string, number>()
+    const roots = sol.points.filter((p) => p.isFixed).map((p) => p.id)
+    const queue = roots.length > 0 ? [...roots] : [sol.points[0]!.id]
+    for (const r of queue) levels.set(r, 0)
+    while (queue.length > 0) {
+      const curr = queue.shift()!
+      const lv = levels.get(curr) ?? 0
+      for (const nb of adj.get(curr) ?? []) {
+        if (!levels.has(nb)) {
+          levels.set(nb, lv + 1)
+          queue.push(nb)
+        }
+      }
+    }
+    const maxLv = Math.max(0, ...levels.values())
+    for (const pt of sol.points) {
+      if (!levels.has(pt.id)) levels.set(pt.id, maxLv + 1)
+    }
+    const buckets = new Map<number, string[]>()
+    for (const pt of sol.points) {
+      const lv = levels.get(pt.id) ?? 0
+      const list = buckets.get(lv) ?? []
+      list.push(pt.id)
+      buckets.set(lv, list)
+    }
+    const spacingX = 40
+    const spacingY = 26
+    for (const [lv, ids] of buckets) {
+      ids.forEach((id, idx) => {
+        const yOffset = (idx - (ids.length - 1) / 2) * spacingY
+        pos.set(id, { x: lv * spacingX, y: yOffset })
+      })
+    }
+  }
+
+  const allX = [...pos.values()].map((p) => p.x)
+  const allY = [...pos.values()].map((p) => p.y)
+  const minX = Math.min(...allX)
+  const maxX = Math.max(...allX)
+  const minY = Math.min(...allY)
+  const maxY = Math.max(...allY)
+  const span = Math.max(40, Math.hypot(maxX - minX, maxY - minY))
+  const symSize = Math.max(1.2, span * 0.015)
+  const textH = Math.max(1.2, span * 0.016)
 
   for (const obs of sol.observations) {
     const pA = pos.get(obs.from)
@@ -354,19 +495,19 @@ export function buildHeightNetworkDxf(projectName: string, sol: HeightAdjustment
     const mx = 0.5 * (pA.x + pB.x)
     const my = 0.5 * (pA.y + pB.y)
     entities.push(
-      dxfText('SECTION_LABELS', 8, mx, my, 1.4, `dh=${obs.adjustedDhM.toFixed(4)}m (${obs.routeLengthKm.toFixed(2)}km)`)
+      dxfText('SECTION_LABELS', 8, mx, my, textH * 0.85, `dh=${obs.adjustedDhM.toFixed(4)}m (${obs.routeLengthKm.toFixed(2)}km)`)
     )
   }
 
   for (const pt of sol.points) {
     const p = pos.get(pt.id)!
     if (pt.isFixed) {
-      entities.push(dxfTriangle('BENCHMARKS', 1, p.x, p.y, 2.2))
-      entities.push(dxfText('BENCHMARK_LABELS', 1, p.x + 2.4, p.y, 1.8, `${pt.id} H=${pt.height.toFixed(4)}m (FIXED)`))
+      entities.push(dxfTriangle('BENCHMARKS', 1, p.x, p.y, symSize * 1.25))
+      entities.push(dxfText('BENCHMARK_LABELS', 1, p.x + symSize * 1.4, p.y, textH, `${pt.id} H=${pt.height.toFixed(4)}m (已知水准点)`))
     } else {
-      entities.push(dxfCircle('LEVEL_POINTS', 5, p.x, p.y, 1.5))
+      entities.push(dxfCircle('LEVEL_POINTS', 5, p.x, p.y, symSize * 0.85))
       entities.push(
-        dxfText('BENCHMARK_LABELS', 5, p.x + 2.2, p.y, 1.6, `${pt.id} H=${pt.height.toFixed(5)}m (±${pt.mhMm.toFixed(2)}mm)`)
+        dxfText('BENCHMARK_LABELS', 5, p.x + symSize * 1.2, p.y, textH * 0.9, `${pt.id} H=${pt.height.toFixed(5)}m (±${pt.mhMm.toFixed(2)}mm)`)
       )
     }
   }
@@ -375,14 +516,22 @@ export function buildHeightNetworkDxf(projectName: string, sol: HeightAdjustment
     dxfText(
       'TITLE_LEGEND',
       7,
-      -radius,
-      -radius - 12,
-      2.2,
-      `${projectName} - Leveling Network (mu=${sol.unitWeightMuMm.toFixed(3)} ${sol.unitWeightLabel}, DOF=${sol.degreesOfFreedom})`
+      minX,
+      minY - span * 0.08,
+      textH * 1.2,
+      `${projectName} - 高程水准控制网图 (mu=${sol.unitWeightMuMm.toFixed(3)} ${sol.unitWeightLabel}, DOF=${sol.degreesOfFreedom})`
     )
   )
 
-  return ['0', 'SECTION', '2', 'ENTITIES', entities.join('\n'), '0', 'ENDSEC', '0', 'EOF', ''].join('\n')
+  return buildUtf8DxfDocument(entities, [
+    { name: '0', color: 7 },
+    { name: 'LEVEL_SECTIONS', color: 3 },
+    { name: 'SECTION_LABELS', color: 8 },
+    { name: 'BENCHMARKS', color: 1 },
+    { name: 'LEVEL_POINTS', color: 5 },
+    { name: 'BENCHMARK_LABELS', color: 7 },
+    { name: 'TITLE_LEGEND', color: 7 }
+  ])
 }
 
 // ======================= Classic COSA .in2 / .ou2 / .clo & .in1 / .ou1 / .gco Exporters =======================

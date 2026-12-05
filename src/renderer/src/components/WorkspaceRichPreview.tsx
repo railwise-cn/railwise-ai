@@ -1,20 +1,45 @@
 import type { WorkspacePreviewResultV1 } from '@shared/agent-workbench'
-import { ChevronLeft, ChevronRight, Minus, Plus, RefreshCw, Search } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Lock, Minus, Plus, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import { harden } from 'rehype-harden'
 import remarkGfm from 'remark-gfm'
 import type { PluggableList } from 'unified'
-import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { GlobalWorkerOptions, PasswordResponses, TextLayer, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
-const markdownRehypePlugins = [[harden, {
-  defaultOrigin: 'https://workwise.local',
-  allowedLinkPrefixes: ['https://', 'http://'],
-  allowedImagePrefixes: []
-}]] as unknown as PluggableList
+const SAFE_RASTER_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i
+
+function blockUnsafeDataImages() {
+  return (tree: unknown) => {
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== 'object') return
+      const el = node as { type?: string; tagName?: string; properties?: Record<string, unknown>; children?: unknown[] }
+      if (el.type === 'element' && el.tagName === 'img' && typeof el.properties?.src === 'string') {
+        const src = el.properties.src.trim()
+        if (src.startsWith('data:') && !SAFE_RASTER_DATA_IMAGE.test(src)) {
+          delete el.properties.src
+        }
+      }
+      if (Array.isArray(el.children)) {
+        for (const child of el.children) walk(child)
+      }
+    }
+    walk(tree)
+  }
+}
+
+const markdownRehypePlugins = [
+  blockUnsafeDataImages,
+  [harden, {
+    defaultOrigin: 'https://workwise.local',
+    allowedLinkPrefixes: ['https://', 'http://'],
+    allowedImagePrefixes: [],
+    allowDataImages: true
+  }]
+] as unknown as PluggableList
 
 export function WorkspaceRichPreview({ result, onRequestAccuratePdf }: {
   result: WorkspacePreviewResultV1
@@ -51,10 +76,20 @@ function MarkdownPreview({ source }: { source: string }): ReactElement {
   return <div className="h-full overflow-auto px-6 py-5"><MarkdownBody source={source} /></div>
 }
 
+function safeMarkdownUrlTransform(url: string, key: string): string {
+  const trimmed = url.trim()
+  if (key === 'src' && SAFE_RASTER_DATA_IMAGE.test(trimmed)) return trimmed
+  return defaultUrlTransform(url)
+}
+
 function MarkdownBody({ source }: { source: string }): ReactElement {
   return (
     <div className="prose prose-sm max-w-none text-ds-ink dark:prose-invert">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={markdownRehypePlugins}>{source}</ReactMarkdown>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={markdownRehypePlugins}
+        urlTransform={safeMarkdownUrlTransform}
+      >{source}</ReactMarkdown>
     </div>
   )
 }
@@ -64,30 +99,55 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
   onRequestAccuratePdf?: () => void
 }): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const textLayerRef = useRef<HTMLDivElement>(null)
   const documentRef = useRef<PDFDocumentProxy | null>(null)
   const [pageNumber, setPageNumber] = useState(1)
+  const [totalPages, setTotalPages] = useState(result.pageCount)
   const [scale, setScale] = useState(1.15)
   const [query, setQuery] = useState('')
+  const [matchCursor, setMatchCursor] = useState(0)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(Boolean(result.dataUrl))
+  const [needsPassword, setNeedsPassword] = useState(Boolean(result.passwordProtected))
+  const [passwordDraft, setPasswordDraft] = useState('')
+  const [submittedPassword, setSubmittedPassword] = useState<string | undefined>(undefined)
+  const [passwordError, setPasswordError] = useState('')
+
+  useEffect(() => {
+    setPageNumber(1)
+    setTotalPages(result.pageCount)
+    setMatchCursor(0)
+    setError('')
+    setNeedsPassword(Boolean(result.passwordProtected))
+    setPasswordDraft('')
+    setSubmittedPassword(undefined)
+    setPasswordError('')
+  }, [result.dataUrl, result.pageCount, result.passwordProtected])
+
   const matchingPages = useMemo(() => {
     const normalized = query.trim().toLowerCase()
     if (!normalized) return []
     return result.pageTexts.filter((page) => page.text.toLowerCase().includes(normalized)).map((page) => page.page)
   }, [query, result.pageTexts])
+
+  useEffect(() => {
+    setMatchCursor(0)
+  }, [query])
+
+  const effectivePageCount = Math.max(totalPages, result.pageCount)
   const referencePages = useMemo(
     () => [...new Set(result.document?.references.map((reference) => reference.page) ?? [])]
-      .filter((page) => page >= 1 && page <= result.pageCount)
+      .filter((page) => page >= 1 && page <= effectivePageCount)
       .slice(0, 12),
-    [result.document?.references, result.pageCount]
+    [result.document?.references, effectivePageCount]
   )
   const headingPages = useMemo(
     () => (result.document?.headings ?? [])
       .filter((heading): heading is typeof heading & { page: number } => (
-        typeof heading.page === 'number' && heading.page >= 1 && heading.page <= result.pageCount
+        typeof heading.page === 'number' && heading.page >= 1 && heading.page <= effectivePageCount
       ))
       .slice(0, 24),
-    [result.document?.headings, result.pageCount]
+    [result.document?.headings, effectivePageCount]
   )
   const switchReasons = [...new Set([
     ...(result.document?.route.switchReason ?? []),
@@ -97,36 +157,62 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
 
   useEffect(() => {
     if (!result.dataUrl) return
+    if (result.passwordProtected && submittedPassword === undefined) {
+      setLoading(false)
+      setNeedsPassword(true)
+      return
+    }
     let cancelled = false
+    setLoading(true)
+    setError('')
     const base64 = result.dataUrl.slice(result.dataUrl.indexOf(',') + 1)
     const binary = atob(base64)
     const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
-    const task = getDocument({ data: bytes, useWasm: false, maxImageSize: 20_000_000 })
+    const task = getDocument({
+      data: bytes,
+      ...(submittedPassword !== undefined ? { password: submittedPassword } : {}),
+      useWasm: false,
+      maxImageSize: 20_000_000
+    })
     void task.promise.then((document) => {
       if (cancelled) return undefined
       documentRef.current = document
+      setTotalPages(document.numPages)
+      setNeedsPassword(false)
+      setPasswordError('')
       setLoading(false)
       return undefined
     }).catch((reason) => {
-      if (!cancelled) {
-        setError(reason instanceof Error ? reason.message : String(reason))
+      if (cancelled) return
+      const err = reason as { name?: string; code?: number; message?: string } | null
+      if (err?.name === 'PasswordException') {
+        setNeedsPassword(true)
+        setPasswordError(
+          err.code === PasswordResponses.INCORRECT_PASSWORD
+            ? '密码不正确，请重新输入。'
+            : ''
+        )
         setLoading(false)
+        return
       }
+      setError(reason instanceof Error ? reason.message : String(reason))
+      setLoading(false)
     })
     return () => {
       cancelled = true
       documentRef.current = null
       void task.destroy()
     }
-  }, [result.dataUrl])
+  }, [result.dataUrl, result.passwordProtected, submittedPassword])
 
   useEffect(() => {
     const document = documentRef.current
     const canvas = canvasRef.current
-    if (!document || !canvas) return
+    if (!document || !canvas || loading || needsPassword) return
     let cancelled = false
     let cancelRender: (() => void) | undefined
-    void document.getPage(pageNumber).then((page) => {
+    let cancelTextLayer: (() => void) | undefined
+    void document.getPage(pageNumber).then(async (page) => {
       if (cancelled) return
       const viewport = page.getViewport({ scale })
       const context = canvas.getContext('2d', { alpha: false })
@@ -137,7 +223,33 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
       canvas.style.height = `${Math.ceil(viewport.height)}px`
       const renderTask = page.render({ canvas, canvasContext: context, viewport })
       cancelRender = () => renderTask.cancel()
-      return renderTask.promise.finally(() => page.cleanup())
+      await renderTask.promise
+      if (cancelled) {
+        page.cleanup()
+        return
+      }
+      const textContainer = textLayerRef.current
+      if (textContainer) {
+        textContainer.innerHTML = ''
+        textContainer.style.width = `${Math.ceil(viewport.width)}px`
+        textContainer.style.height = `${Math.ceil(viewport.height)}px`
+        textContainer.style.setProperty('--scale-factor', String(scale))
+        try {
+          const textContent = await page.getTextContent()
+          if (!cancelled && textLayerRef.current === textContainer) {
+            const layer = new TextLayer({
+              textContentSource: textContent,
+              container: textContainer,
+              viewport
+            })
+            cancelTextLayer = () => layer.cancel()
+            await layer.render()
+          }
+        } catch {
+          // Canvas preview remains usable even if text layer rendering is cancelled.
+        }
+      }
+      page.cleanup()
     }).catch((reason) => {
       if (!cancelled && reason?.name !== 'RenderingCancelledException') {
         setError(reason instanceof Error ? reason.message : String(reason))
@@ -146,26 +258,56 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
     return () => {
       cancelled = true
       cancelRender?.()
+      cancelTextLayer?.()
     }
-  }, [loading, pageNumber, scale])
+  }, [loading, needsPassword, pageNumber, scale])
 
-  const search = (): void => {
-    if (matchingPages.length > 0) setPageNumber(matchingPages[0])
+  const jumpToMatch = (direction: 1 | -1): void => {
+    if (matchingPages.length === 0) return
+    const nextIdx = (matchCursor + direction + matchingPages.length) % matchingPages.length
+    setMatchCursor(nextIdx)
+    setPageNumber(matchingPages[nextIdx]!)
+  }
+
+  const search = (reverse = false): void => {
+    if (matchingPages.length === 0) return
+    if (!matchingPages.includes(pageNumber)) {
+      setMatchCursor(0)
+      setPageNumber(matchingPages[0]!)
+      return
+    }
+    jumpToMatch(reverse ? -1 : 1)
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted px-3 py-2 text-[11px] text-ds-muted">
         <button type="button" className="ds-code-sidebar-icon-button" disabled={pageNumber <= 1} onClick={() => setPageNumber((page) => Math.max(1, page - 1))}><ChevronLeft className="h-3.5 w-3.5" /></button>
-        <span>{pageNumber} / {result.pageCount}</span>
-        <button type="button" className="ds-code-sidebar-icon-button" disabled={pageNumber >= result.pageCount} onClick={() => setPageNumber((page) => Math.min(result.pageCount, page + 1))}><ChevronRight className="h-3.5 w-3.5" /></button>
+        <span>{effectivePageCount > 0 ? `${pageNumber} / ${effectivePageCount}` : '0 / 0'}</span>
+        <button type="button" className="ds-code-sidebar-icon-button" disabled={pageNumber >= effectivePageCount} onClick={() => setPageNumber((page) => Math.min(effectivePageCount, page + 1))}><ChevronRight className="h-3.5 w-3.5" /></button>
         <button type="button" className="ds-code-sidebar-icon-button" onClick={() => setScale((value) => Math.max(0.6, value - 0.15))}><Minus className="h-3.5 w-3.5" /></button>
         <span>{Math.round(scale * 100)}%</span>
         <button type="button" className="ds-code-sidebar-icon-button" onClick={() => setScale((value) => Math.min(2.5, value + 0.15))}><Plus className="h-3.5 w-3.5" /></button>
-        <div className="ml-auto flex min-w-[150px] items-center rounded border border-ds-border-muted bg-ds-main px-2">
+        <div className="ml-auto flex min-w-[170px] items-center gap-0.5 rounded border border-ds-border-muted bg-ds-main px-2">
           <Search className="h-3.5 w-3.5 shrink-0" />
-          <input className="min-w-0 flex-1 bg-transparent px-1.5 py-1 outline-none" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') search() }} placeholder="搜索 PDF" />
-          {query ? <span>{matchingPages.length}</span> : null}
+          <input
+            className="min-w-0 flex-1 bg-transparent px-1.5 py-1 outline-none"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') search(event.shiftKey) }}
+            placeholder="搜索 PDF"
+          />
+          {query ? (
+            <>
+              <span className="shrink-0 tabular-nums">{matchingPages.length > 0 ? `${Math.min(matchCursor + 1, matchingPages.length)}/${matchingPages.length}` : '0'}</span>
+              {matchingPages.length > 1 ? (
+                <>
+                  <button type="button" className="rounded p-0.5 hover:bg-ds-hover" aria-label="上一匹配页" onClick={() => jumpToMatch(-1)}><ChevronUp className="h-3 w-3" /></button>
+                  <button type="button" className="rounded p-0.5 hover:bg-ds-hover" aria-label="下一匹配页" onClick={() => jumpToMatch(1)}><ChevronDown className="h-3 w-3" /></button>
+                </>
+              ) : null}
+            </>
+          ) : null}
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted px-3 py-1.5 text-[11px] text-ds-muted">
@@ -207,10 +349,47 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
       </div>
       {result.warnings.map((warning) => <div key={warning} className="shrink-0 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{warning}</div>)}
       <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-4 dark:bg-slate-950">
-        {!result.dataUrl ? <div className="py-12 text-center text-[12px] text-ds-muted">PDF 超过内嵌预览上限，请使用顶部“打开”按钮在系统阅读器中查看。</div> : <>
+        {!result.dataUrl ? <div className="py-12 text-center text-[12px] text-ds-muted">PDF 超过内嵌预览上限，请使用顶部“打开”按钮在系统阅读器中查看。</div> : needsPassword ? (
+          <form
+            className="mx-auto mt-10 max-w-sm rounded-xl border border-ds-border bg-ds-card p-5 text-[12px] shadow-sm"
+            onSubmit={(event) => {
+              event.preventDefault()
+              setSubmittedPassword(passwordDraft)
+            }}
+          >
+            <div className="flex items-center gap-2 font-semibold text-ds-ink">
+              <Lock className="h-4 w-4 text-accent" />
+              <span>此 PDF 受密码保护</span>
+            </div>
+            <p className="mt-1.5 text-ds-muted">输入打开密码后即可在应用内解锁并复制文本内容。</p>
+            <div className="mt-3 flex gap-2">
+              <input
+                type="password"
+                aria-label="PDF 密码"
+                value={passwordDraft}
+                onChange={(event) => setPasswordDraft(event.target.value)}
+                placeholder="请输入 PDF 密码"
+                className="min-w-0 flex-1 rounded-lg border border-ds-border bg-ds-main px-2.5 py-1.5 text-ds-ink outline-none focus:border-accent"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-accent px-3 py-1.5 font-medium text-white hover:brightness-110"
+              >
+                解锁
+              </button>
+            </div>
+            {passwordError ? <p className="mt-2 text-[11px] text-red-600 dark:text-red-400">{passwordError}</p> : null}
+          </form>
+        ) : <>
           {loading ? <div className="py-12 text-center text-[12px] text-ds-muted">正在加载 PDF…</div> : null}
           {error ? <div className="py-12 text-center text-[12px] text-red-600">{error}</div> : null}
-          <canvas ref={canvasRef} className="mx-auto bg-white shadow" />
+          <div className="relative mx-auto w-fit bg-white shadow">
+            <canvas ref={canvasRef} className="block" />
+            <div
+              ref={textLayerRef}
+              className="pointer-events-auto absolute inset-0 overflow-hidden select-text leading-none [&_span]:absolute [&_span]:origin-top-left [&_span]:whitespace-pre [&_span]:text-transparent [&_span]:selection:bg-accent/30"
+            />
+          </div>
         </>}
       </div>
     </div>

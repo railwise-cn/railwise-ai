@@ -820,6 +820,8 @@ function decodeLeicaWordValue(dataField: string, unitDigit: string): number {
   switch (unitDigit) {
     case '0':
       return rawNum / 1_000
+    case '1':
+      return (rawNum / 1_000) * 0.3048
     case '6':
       return rawNum / 10_000
     case '8':
@@ -829,25 +831,57 @@ function decodeLeicaWordValue(dataField: string, unitDigit: string): number {
     case '3':
       return ((rawNum / 100_000) * Math.PI) / 180
     case '4': {
-      const packed = rawNum / 100_000
+      // GSI-8 packs 8 digits as DDDMMSSs (/100_000 -> DDD.MMSSs); GSI-16 uses
+      // 16-digit fields where the leading 8 significant digits follow the same
+      // DMS packing with trailing sub-tenth-second digits.
+      const digits = dataField.replace(/^[+-]/, '')
+      const scale = digits.length >= 12 ? 10 ** (digits.length - 3) : 100_000
+      const packed = rawNum / scale
       return parseFlexibleAngleToRadians(packed, 'cosa-dms') ?? Number.NaN
     }
+    case '5':
+      return ((rawNum / 10_000) * (2 * Math.PI)) / 6400
     default:
       return dataField.includes('.') ? rawNum : rawNum / 1_000
   }
 }
 
+/**
+ * Decode Leica GSI point ID (WI 11 / WI 42). Strips GSI-8/GSI-16 zero-padding
+ * before alphanumeric names (e.g. "+0000BM01" -> "BM01"), while preserving
+ * significant leading zeros on compact zero-prefixed point IDs (e.g. "+0012" -> "0012").
+ */
+function decodeGsiPointId(rawData: string, fallback = ''): string {
+  const unsigned = rawData.replace(/^[+-]/, '')
+  if (!unsigned) return fallback
+  // Alphanumeric IDs like 0000BM01 or 000000000000CP01: strip pure leading zero padding.
+  if (/[A-Za-z_-]/.test(unsigned)) {
+    return unsigned.replace(/^0+/, '') || fallback
+  }
+  // Standard 8-char or 16-char fixed-width numeric GSI zero padding: strip padding zeros.
+  if ((unsigned.length === 8 || unsigned.length === 16) && unsigned.startsWith('0000')) {
+    return unsigned.replace(/^0+/, '') || '0'
+  }
+  // Compact numeric IDs (e.g. "+0012", "+0325"): preserve significant leading zeros!
+  return unsigned || fallback
+}
+
 type GsiWord = { wi: string; unitDigit: string; sign: string; rawData: string }
+
+const THREE_DIGIT_GSI_WIS = new Set(['331', '332', '333', '335', '336', '390', '391', '392', '573', '574'])
 
 function parseGsiLineWords(line: string): GsiWord[] {
   const words: GsiWord[] = []
   const tokens = line.trim().replace(/^\*/, '').split(/\s+/)
   for (const tok of tokens) {
-    const m = tok.match(/^(\d{2,3})([\d.]{3})([+-])(\S+)$/)
+    const m = tok.match(/^(\d{2})([\d.]{4})([+-])(\S+)$/)
     if (m) {
+      const prefix6 = `${m[1]!}${m[2]!}`
+      const wi3 = prefix6.slice(0, 3)
+      const isThreeDigit = THREE_DIGIT_GSI_WIS.has(wi3)
       words.push({
-        wi: m[1]!,
-        unitDigit: m[2]![2] ?? '.',
+        wi: isThreeDigit ? wi3 : m[1]!,
+        unitDigit: prefix6[5] ?? '.',
         sign: m[3]!,
         rawData: `${m[3]!}${m[4]!}`
       })
@@ -941,7 +975,7 @@ export function parseUniversalLeicaGsi(
 
     for (const words of parsedLines) {
       const w11 = words.find((w) => w.wi === '11')
-      const ptId = w11 ? w11.rawData.replace(/^[+-]0*/, '') || '0' : ''
+      const ptId = w11 ? decodeGsiPointId(w11.rawData, '0') : ''
       const bWord = words.find((w) => w.wi === '331' || w.wi === '335')
       const fWord = words.find((w) => w.wi === '332' || w.wi === '336')
       const dWord = words.find((w) => w.wi === '32')
@@ -1041,7 +1075,7 @@ export function parseUniversalLeicaGsi(
     const w82 = words.find((w) => w.wi === '82') // Target Northing
     const w83 = words.find((w) => w.wi === '83') // Target Elevation
 
-    const ptId = w11 ? w11.rawData.replace(/^[+-]0*/, '') || 'PT' : ''
+    const ptId = w11 ? decodeGsiPointId(w11.rawData, 'PT') : ''
 
     // Station setup block: either explicit WI84/85/88 without WI21, or code block WI41=STN/1 + WI42=stationName
     if (!w21 && (w84 || w85 || w88)) {
@@ -1058,7 +1092,7 @@ export function parseUniversalLeicaGsi(
       continue
     }
     if (!w21 && w41 && w42) {
-      const candSt = w42.rawData.replace(/^[+-]0*/, '')
+      const candSt = decodeGsiPointId(w42.rawData, '')
       if (candSt) currentStation = candSt
       if (w88) currentIh = decodeLeicaWordValue(w88.rawData, w88.unitDigit)
       continue
@@ -1213,10 +1247,27 @@ export function parseUniversalSdrOrRw5(fileName: string, text: string): {
     let currentIh = 0
     const stZeroMap = new Map<string, number>()
 
+    const parseSdrFields = (rawLine: string, expectedCols: number): string[] => {
+      const payload = rawLine.slice(4)
+      // Sokkia SDR33 uses fixed 16-byte columns starting at offset 4. When fields
+      // touch or optional fields are blank, fixed-width slicing preserves alignment.
+      if (payload.length >= 48) {
+        const sliced: string[] = []
+        for (let idx = 0; idx < expectedCols; idx += 1) {
+          sliced.push(payload.slice(idx * 16, (idx + 1) * 16).trim())
+        }
+        // Validate fixed-width alignment: first token should not contain internal multi-space splits of 2+ numeric fields.
+        if (sliced[0] && !/\s{2,}/.test(sliced[0]) && sliced.some((v, i) => i >= 1 && v !== '' && Number.isFinite(Number(v)))) {
+          return sliced
+        }
+      }
+      return payload.trim().split(/\s+/)
+    }
+
     for (const rawLine of text.split(/\r?\n/)) {
       const code = rawLine.slice(0, 4)
       if (code === '02TP') {
-        const tokens = rawLine.slice(4).trim().split(/\s+/)
+        const tokens = parseSdrFields(rawLine, 5)
         if (tokens[0]) currentSt = tokens[0]
         const n = Number(tokens[1])
         const e = Number(tokens[2])
@@ -1229,7 +1280,7 @@ export function parseUniversalSdrOrRw5(fileName: string, text: string): {
           }
         }
       } else if (code === '08KI' || code === '08TP') {
-        const tokens = rawLine.slice(4).trim().split(/\s+/)
+        const tokens = parseSdrFields(rawLine, 4)
         const id = tokens[0]
         const n = Number(tokens[1])
         const e = Number(tokens[2])
@@ -1239,15 +1290,15 @@ export function parseUniversalSdrOrRw5(fileName: string, text: string): {
           if (Number.isFinite(z)) heightBenchmarks.push({ id, height: z })
         }
       } else if (code === '09F1' || code === '09F2') {
-        const tokens = rawLine.slice(4).trim().split(/\s+/)
+        const tokens = parseSdrFields(rawLine, 6)
         // SDR33 09F1: stId, tgtId, sd, vzDeg, hzDeg [, th]
-        const stId = tokens.length >= 5 ? tokens[0]! : currentSt
+        const stId = tokens.length >= 5 && tokens[0] ? tokens[0] : currentSt
         const tgtId = tokens.length >= 5 ? tokens[1]! : tokens[0]!
         const base = tokens.length >= 5 ? 2 : 1
         const sd = Number(tokens[base])
         const vzDeg = Number(tokens[base + 1])
         const hzDeg = Number(tokens[base + 2])
-        const th = Number(tokens[base + 3] ?? 0)
+        const th = Number(tokens[base + 3] || 0)
         if (!tgtId || tgtId === stId) continue
 
         if (Number.isFinite(hzDeg)) {
@@ -1496,21 +1547,47 @@ async function extractXlsxSheetsRows(bytes: Buffer | Uint8Array): Promise<Array<
     }
   }
 
-  const sheetNames: string[] = []
-  const wbFile = zip.file('xl/workbook.xml')
-  if (wbFile) {
-    const wbXml = await wbFile.async('string')
-    for (const shMatch of wbXml.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)) {
-      sheetNames.push(parseSimpleXmlEntities(shMatch[1]!))
+  // Resolve exact sheet names -> target XML paths via xl/_rels/workbook.xml.rels
+  const relTargets = new Map<string, string>()
+  const relsFile = zip.file('xl/_rels/workbook.xml.rels')
+  if (relsFile) {
+    const relsXml = await relsFile.async('string')
+    for (const relMatch of relsXml.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
+      const attrs = relMatch[1]!
+      const idM = attrs.match(/\bId="([^"]+)"/)
+      const targetM = attrs.match(/\bTarget="([^"]+)"/)
+      if (idM && targetM) {
+        const target = targetM[1]!.replace(/^\/+/, '')
+        relTargets.set(idM[1]!, target.startsWith('xl/') ? target : `xl/${target}`)
+      }
     }
   }
 
-  const sheetFiles = Object.keys(zip.files)
-    .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const orderedSheets: Array<{ sheetName: string; path: string }> = []
+  const wbFile = zip.file('xl/workbook.xml')
+  if (wbFile) {
+    const wbXml = await wbFile.async('string')
+    for (const shMatch of wbXml.matchAll(/<sheet\b([^>]*)\/?>/g)) {
+      const attrs = shMatch[1]!
+      const nameM = attrs.match(/\bname="([^"]+)"/)
+      const rIdM = attrs.match(/\br:id="([^"]+)"/)
+      const name = nameM ? parseSimpleXmlEntities(nameM[1]!) : `Sheet${orderedSheets.length + 1}`
+      const targetPath = rIdM ? relTargets.get(rIdM[1]!) : undefined
+      if (targetPath && zip.file(targetPath)) {
+        orderedSheets.push({ sheetName: name, path: targetPath })
+      }
+    }
+  }
+
+  if (orderedSheets.length === 0) {
+    const fallbackFiles = Object.keys(zip.files)
+      .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    fallbackFiles.forEach((path, idx) => orderedSheets.push({ sheetName: `Sheet${idx + 1}`, path }))
+  }
 
   const out: Array<{ sheetName: string; rows: string[][] }> = []
-  for (const [idx, path] of sheetFiles.entries()) {
+  for (const { sheetName, path } of orderedSheets) {
     const xml = await zip.file(path)!.async('string')
     const rows: string[][] = []
     for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
@@ -1541,7 +1618,7 @@ async function extractXlsxSheetsRows(bytes: Buffer | Uint8Array): Promise<Array<
       }
     }
     if (rows.length > 0) {
-      out.push({ sheetName: sheetNames[idx] ?? `Sheet${idx + 1}`, rows })
+      out.push({ sheetName, rows })
     }
   }
   return out
@@ -1556,7 +1633,7 @@ function parseTabularSheetIntoBundle(fileName: string, rows: string[][], bundle:
     const joined = r.join('|')
     if (
       /(?:测站|起点|后视|点名|点号|station|from|point)/i.test(joined) &&
-      /(?:目标|前视|终点|方向|水平角|高差|北坐标|东坐标|X|Y|H|target|to|direction|angle|distance|dh|elev)/i.test(joined)
+      /(?:目标|前视|终点|方向|水平角|高差|高程|海拔|北坐标|东坐标|X|Y|H|target|to|direction|angle|distance|dh|elev)/i.test(joined)
     ) {
       headerIdx = i
       headerCols = r
@@ -1568,8 +1645,8 @@ function parseTabularSheetIntoBundle(fileName: string, rows: string[][], bundle:
   const findCol = (regex: RegExp): number => headerCols.findIndex((h) => regex.test(h))
 
   const idxPt = findCol(/^(?:点名|点号|编号|控制点|水准点|point|id|name)$/i)
-  const idxX = findCol(/^(?:X|北坐标|N|northing|X\s*\(m\))/i)
-  const idxY = findCol(/^(?:Y|东坐标|E|easting|Y\s*\(m\))/i)
+  const idxX = findCol(/^(?:X|北坐标|N|northing|X\s*[(（]m[)）])/i)
+  const idxY = findCol(/^(?:Y|东坐标|E|easting|Y\s*[(（]m[)）])/i)
   const idxH = findCol(/^(?:H|高程|海拔|Z|elevation|height)/i)
 
   const idxSt = findCol(/(?:^测站|设站|station)/i)
@@ -1577,13 +1654,13 @@ function parseTabularSheetIntoBundle(fileName: string, rows: string[][], bundle:
   const idxBs = findCol(/(?:后视点?|起点|backsight|^from$)/i)
   const idxDir = findCol(/(?:方向|水平方向|盘左|Hz|direction)/i)
   const idxAng = findCol(/(?:水平角|夹角|左角|折角|angle)/i)
-  const idxDist = findCol(/(?:平距|水平距离|边长|距离\(m\)|horiz.*dist|^边长|^S$)/i)
+  const idxDist = findCol(/(?:平距|水平距离|边长|距离[(（]m[)）]|horiz.*dist|^边长|^S$)/i)
   const idxSlope = findCol(/(?:斜距|slope)/i)
   const idxZenith = findCol(/(?:天顶距|竖直角|垂直角|zenith|vertical)/i)
   const idxDh = findCol(/(?:高差|观测高差|平均高差|delta\s*h|^dh)/i)
   const idxBsRead = findCol(/(?:后视读数|bs\s*read)/i)
   const idxFsRead = findCol(/(?:前视读数|fs\s*read)/i)
-  const idxRouteLen = findCol(/(?:路线长|测段长|视距和|距离\(km\)|距离|length|dist)/i)
+  const idxRouteLen = findCol(/(?:路线长|测段长|视距和|距离[(（]km[)）]|距离[(（]m[)）]|距离|length|dist)/i)
   const idxStCount = findCol(/(?:测站数|站数|setups)/i)
 
   const dataRows = rows.slice(headerIdx + 1)
@@ -1608,7 +1685,9 @@ function parseTabularSheetIntoBundle(fileName: string, rows: string[][], bundle:
 
   // Sheet Type 2: Leveling / Height Difference table
   if ((idxDh >= 0 || (idxBsRead >= 0 && idxFsRead >= 0)) && idxBs >= 0 && idxTgt >= 0 && idxDir < 0 && idxAng < 0) {
-    const isMetreLenCol = idxRouteLen >= 0 && /\(m\)|米|视距/i.test(headerCols[idxRouteLen] ?? '')
+    const routeHeader = headerCols[idxRouteLen] ?? ''
+    const isKmLenCol = idxRouteLen >= 0 && /[(（[【]\s*km\s*[)）\]】]|千米|公里/i.test(routeHeader)
+    const isMetreLenCol = idxRouteLen >= 0 && !isKmLenCol && /[(（[【]\s*m\s*[)）\]】]|米|视距/i.test(routeHeader)
     for (const [rIdx, r] of dataRows.entries()) {
       const from = (r[idxBs] ?? '').trim()
       const to = (r[idxTgt] ?? '').trim()

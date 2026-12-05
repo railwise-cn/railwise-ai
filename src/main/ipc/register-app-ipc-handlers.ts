@@ -1871,16 +1871,43 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   ipcMain.handle('tool:browser-skill:install', async () => {
     const result = await getManagedBrowserSkillService().install()
     if (!result.ok) return result
-    const installed = await pluginManagementService.listInstalled()
-    if (!installed.some(item => item.packageId === 'browser-skill')) {
-      const entry = (await marketplaceCatalogService.listPackages()).packages.find(item => item.package.id === 'browser-skill')
-      if (!entry) throw new Error('BrowserSkill 技能来源当前不可用。CLI 已保留，可稍后重试安装配套技能。')
-      const prepared = await pluginManagementService.prepareCatalogPackage(entry.package)
-      await pluginManagementService.installPrepared({ preparedId: prepared.id, reviewSha256: prepared.reviewSha256,
-        expectedCurrentVersion: null, scope: 'user', permissions: [], idempotencyKey: 'browser-skill-companion-' + prepared.reviewSha256 })
+    let preparedId: string | null = null
+    try {
+      const installed = await pluginManagementService.listInstalled()
+      if (!installed.some(item => item.packageId === 'browser-skill')) {
+        const entry = (await marketplaceCatalogService.listPackages()).packages.find(item => item.package.id === 'browser-skill')
+        if (!entry) {
+          return {
+            ...result,
+            ok: false,
+            message: 'BrowserSkill 技能来源当前不可用。CLI 已保留，可稍后重试安装配套技能。'
+          }
+        }
+        const prepared = await pluginManagementService.prepareCatalogPackage(entry.package)
+        preparedId = prepared.id
+        await pluginManagementService.installPrepared({
+          preparedId: prepared.id,
+          reviewSha256: prepared.reviewSha256,
+          expectedCurrentVersion: null,
+          scope: 'user',
+          permissions: [],
+          idempotencyKey: 'browser-skill-companion-' + prepared.reviewSha256
+        })
+        preparedId = null
+      }
+      await notifySkillsChanged()
+      return refreshBrowser({ ...result, status: { ...result.status, skillInstalled: true } })
+    } catch (error) {
+      if (preparedId) {
+        await pluginManagementService.cancelPrepared(preparedId).catch(() => undefined)
+      }
+      const detail = error instanceof Error ? error.message : String(error)
+      return {
+        ...result,
+        ok: false,
+        message: `BrowserSkill 配套技能安装失败，CLI 已保留，可稍后重试。${detail ? `（${detail}）` : ''}`
+      }
     }
-    await notifySkillsChanged()
-    return refreshBrowser({ ...result, status: { ...result.status, skillInstalled: true } })
   })
   ipcMain.handle('tool:dingtalk:diagnose', async () => refreshDingTalk(await diagnoseManagedDingTalk()))
   let taskAccessCheck: Promise<import('../../shared/managed-dws').ManagedDwsTaskAccessResult> | undefined

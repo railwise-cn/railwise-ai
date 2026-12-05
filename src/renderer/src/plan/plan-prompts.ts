@@ -44,10 +44,10 @@ export function buildDraftPlanPrompt(options: {
     '- ...',
     '',
     '## Implementation',
-    '- ...',
+    '- [ ] ...',
     '',
     '## Tests',
-    '- ...',
+    '- [ ] ...',
     GUI_PLAN_CLOSE
   ].join('\n')
 }
@@ -88,7 +88,8 @@ export function buildPlanBuildPrompt(planRelativePath: string): string {
   return [
     `${BUILD_PLAN_INTRO} \`${planRelativePath}\` in this workspace.`,
     'Treat that Markdown file as the source of truth for the implementation.',
-    'Use normal agent execution mode. Do not regenerate the plan unless the plan file explicitly asks for it.'
+    'Use normal agent execution mode. Do not regenerate the plan unless the plan file explicitly asks for it.',
+    'Keep the task checklist synchronized as you work: mark the active step in_progress and completed steps completed via todo_write, and check off completed `- [x]` items in the plan Markdown when appropriate.'
   ].join('\n')
 }
 

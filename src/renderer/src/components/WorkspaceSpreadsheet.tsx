@@ -234,24 +234,29 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
           if (!Number.isInteger(row) || !rowData) continue
           for (const [cKey, rawCell] of Object.entries(rowData)) {
             const column = Number(cKey)
-            const cell = rawCell as { t?: number; v?: string | number | boolean | null } | null | undefined
-            if (!Number.isInteger(column) || !cell || cell.v === undefined || cell.v === null || cell.v === '') continue
-            const value = cell.t === CellValueType.BOOLEAN
-              ? Boolean(cell.v)
-              : cell.t === CellValueType.NUMBER && typeof cell.v === 'number'
-                ? cell.v
-                : typeof cell.v === 'boolean' || typeof cell.v === 'number'
+            const cell = rawCell as { t?: number; v?: string | number | boolean | null; f?: string | null } | null | undefined
+            if (!Number.isInteger(column) || !cell) continue
+            const formula = typeof cell.f === 'string' && cell.f.trim() ? cell.f.trim() : ''
+            if (!formula && (cell.v === undefined || cell.v === null || cell.v === '')) continue
+            const value = formula
+              ? (formula.startsWith('=') ? formula : `=${formula}`)
+              : cell.t === CellValueType.BOOLEAN
+                ? Boolean(cell.v)
+                : cell.t === CellValueType.NUMBER && typeof cell.v === 'number'
                   ? cell.v
-                  : String(cell.v)
+                  : typeof cell.v === 'boolean' || typeof cell.v === 'number'
+                    ? cell.v
+                    : String(cell.v)
             cells.push({ row, column, value })
           }
         }
         return [{ name: sheet.name || `Sheet${index + 1}`, cells }]
       })
+      const savedSheets = sheets.length ? sheets : [{ name: 'Sheet1', cells: [] }]
       const result = await window.workwise.saveSpreadsheetFile({
         workspaceRoot,
         path: previous.path,
-        sheets: sheets.length ? sheets : [{ name: 'Sheet1', cells: [] }],
+        sheets: savedSheets,
         expectedSha256: previous.sha256
       })
       if (!result.ok) {
@@ -259,6 +264,14 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         return
       }
       saveLocation.current = { path: result.path, sha256: result.sha256 }
+      setLoaded((current) => {
+        if (!current || (current.kind !== 'xlsx' && current.kind !== 'csv')) return current
+        return {
+          ...current,
+          sha256: result.sha256,
+          preview: { ...current.preview, sheets: savedSheets }
+        }
+      })
       setStatus(`${label('已保存', 'Saved')} · ${previous.path.split(/[/\\]/).at(-1)}`)
     } catch (error) {
       setStatus(messageFrom(error))
@@ -295,6 +308,9 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
               >
                 {saving ? label('保存中…', 'Saving…') : label('保存修改', 'Save changes')}
               </button>
+            ) : null}
+            {sheetEditMode && loaded?.kind === 'xlsx' && loaded.preview.simplified ? (
+              <span className="text-ds-muted">{label('增量保存 · 保留原表样式与未修改公式', 'Lossless patch · preserves styles & untouched formulas')}</span>
             ) : null}
             <button type="button" className={buttonClass} disabled={!ready} onClick={exportCsv}>{label('导出 CSV', 'Export CSV')}</button>
           </>

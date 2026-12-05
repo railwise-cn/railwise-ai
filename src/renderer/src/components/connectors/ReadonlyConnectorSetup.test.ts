@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { McpServerConfigV2 } from '@shared/agent-workbench'
 import type { MarketplaceCatalogPackageEntryV1 } from '@shared/marketplace'
+import i18n from '../../i18n'
 import { ReadonlyConnectorSetup } from './ReadonlyConnectorSetup'
 
 let container: HTMLDivElement
@@ -15,8 +16,9 @@ function checkedServer(enabled = false): McpServerConfigV2 {
     serverRevision: 2, credentialRefId: 'synthetic', configurationHash: 'a'.repeat(64), checkedAt: '2026-11-12T01:02:03.000Z', state: 'connected', authorized: true, verification: 'tool_discovery', toolCount: 11
   } }
 }
-beforeEach(() => {
+beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  await i18n.changeLanguage('zh')
   saved = undefined
   Object.defineProperty(window, 'workwise', { configurable: true, value: {
     listMcpServers: vi.fn(async () => saved ? [saved] : []),
@@ -93,5 +95,12 @@ describe('read-only connection setup', () => {
     expect(container.textContent).toContain('连接检查未通过')
     expect(container.textContent).not.toContain('连接检查通过（')
     expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('renders localized English UI when locale is set to en', async () => {
+    await act(async () => { await i18n.changeLanguage('en') })
+    await act(async () => root.render(createElement(ReadonlyConnectorSetup, { entry, onClose: vi.fn(), onInstall: vi.fn(), onChanged: vi.fn() })))
+    expect(container.textContent).toContain('Get an Amap Web Service Key')
+    expect(container.textContent).toContain('Check connection')
   })
 })

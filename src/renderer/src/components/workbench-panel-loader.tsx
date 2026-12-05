@@ -12,6 +12,8 @@ import { useMemo, useRef, useState } from 'react'
 export type WorkbenchPanelRegistry = {
   loadTab: <Module = unknown>(id: string) => Promise<Module>
   loadFileViewer: <Module = unknown>(id: string) => Promise<Module>
+  getLoadedTab?: <Module = unknown>(id: string) => Module | undefined
+  getLoadedFileViewer?: <Module = unknown>(id: string) => Module | undefined
   renderTab: <Module = unknown>(id: string, module: Module, context: unknown) => unknown
   retry: (id: string, kind: 'tab' | 'viewer') => void
 }
@@ -99,6 +101,9 @@ export function WorkbenchPanelLoader<Module>({
   renderRef.current = children
   const contextRef = useRef(context)
   contextRef.current = context
+  const cachedModule = kind === 'viewer'
+    ? registry.getLoadedFileViewer?.<Module>(panelId)
+    : registry.getLoadedTab?.<Module>(panelId)
   const LazyPanel = useMemo(() => lazy(async () => {
     const module = kind === 'viewer'
       ? await registry.loadFileViewer<Module>(panelId)
@@ -126,9 +131,17 @@ export function WorkbenchPanelLoader<Module>({
         setGeneration((current) => current + 1)
       }}
     >
-      <Suspense fallback={fallback ?? <div className="h-full w-full bg-ds-main" />}>
-        <LazyPanel />
-      </Suspense>
+      {cachedModule !== undefined ? (
+        <Fragment key={generation}>
+          {children
+            ? children(cachedModule)
+            : registry.renderTab(panelId, cachedModule, context) as ReactNode}
+        </Fragment>
+      ) : (
+        <Suspense fallback={fallback ?? <div className="h-full w-full bg-ds-main" />}>
+          <LazyPanel />
+        </Suspense>
+      )}
     </WorkbenchPanelErrorBoundary>
   )
 }

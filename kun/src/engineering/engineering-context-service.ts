@@ -180,7 +180,13 @@ export class EngineeringContextService {
       pkg.reportProfile || pkg.reportVerdict
         ? `- Standard Report Profile: stage=${pkg.reportProfile?.surveyStage ?? 'initial-build'}, role=${pkg.reportProfile?.reportRole ?? 'survey-unit'}${pkg.reportVerdict ? `, verdict=${pkg.reportVerdict.verdict} (${pkg.reportVerdict.reportTitle})` : ''}.`
         : null,
-      pkg.smartDiagnostics ? `- Deterministic Chief-Engineer Diagnostics: ${pkg.smartDiagnostics.chiefEngineerSummaryZh}` : null
+      pkg.smartDiagnostics ? `- Deterministic Chief-Engineer Diagnostics: ${pkg.smartDiagnostics.chiefEngineerSummaryZh}` : null,
+      (() => {
+        const digestFile = pkg.archiveFiles.find((f) => f.fileName === '_survey_ai_digest.md')
+        return digestFile
+          ? `- [Fast-Path Digest] Complete station-by-station QC table, known datum points, closure loops, adjusted coordinates & archive index are pre-compiled in "${digestFile.relativePath}". Read this single digest file (instead of scanning raw .suc/.in2/.in1 files one by one) when drafting reports or running diagnostics.`
+          : null
+      })()
     ].filter((item): item is string => Boolean(item))
     return lines.join('\n')
   }

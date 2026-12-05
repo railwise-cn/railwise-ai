@@ -532,7 +532,12 @@ export class EngineeringService {
       this.remember(req.idempotencyKey, cached)
       return cached
     }
-    const results = calculateMonitoringAnalysisV2(project, dataset.observations)
+    const results = calculateMonitoringAnalysisV2(project, dataset.observations, {
+      valueColumnName: dataset.fieldMapping.value,
+      warningThresholdColumnName: dataset.fieldMapping.warningThreshold,
+      alarmThresholdColumnName: dataset.fieldMapping.alarmThreshold,
+      controlThresholdColumnName: dataset.fieldMapping.controlThreshold
+    })
     const analysis = MonitoringAnalysisV1.parse({ schemaVersion: 1, id: `analysis_${randomUUID()}`, projectId: project.id, datasetId: dataset.id, inputHash, algorithmVersion: ENGINEERING_ANALYSIS_ALGORITHM_VERSION, results, createdAt: this.nowIso() })
     this.db.prepare('INSERT INTO engineering_analyses(id, project_id, dataset_id, data_json, created_at) VALUES (?, ?, ?, ?, ?)').run(analysis.id, project.id, dataset.id, JSON.stringify(analysis), analysis.createdAt)
     this.remember(req.idempotencyKey, analysis); return analysis
@@ -845,7 +850,14 @@ export class EngineeringService {
               if (ambiguous) setOutcome('not-evaluated', 'ambiguous-tie-order')
               else {
                 try {
-                  const recomputed = MonitoringAnalysisV1.shape.results.parse(calculateMonitoringAnalysisV2(project, original))
+                  const recomputed = MonitoringAnalysisV1.shape.results.parse(
+                    calculateMonitoringAnalysisV2(project, original, {
+                      valueColumnName: mapping.value,
+                      warningThresholdColumnName: mapping.warningThreshold,
+                      alarmThresholdColumnName: mapping.alarmThreshold,
+                      controlThresholdColumnName: mapping.controlThreshold
+                    })
+                  )
                   evidence.recomputedResultsHash = digest(recomputed)
                   const matches = canonicalDeliveryJson(recomputed) === canonicalDeliveryJson(analysis.results)
                   setOutcome(matches ? 'passed' : 'failed', matches ? 'matched' : 'result-mismatch')

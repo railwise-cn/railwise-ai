@@ -7,7 +7,8 @@ import {
   mcpMarketplaceItemsFromConfigAndDiagnostics,
   mcpRuntimeErrorHint,
   mergeMcpJsonConfig,
-  skillMarketplaceItemsFromDiscoveredSkills
+  skillMarketplaceItemsFromDiscoveredSkills,
+  skillMatchesGroup
 } from './PluginMarketplaceView'
 
 describe('PluginMarketplaceView icon fallbacks', () => {
@@ -324,5 +325,43 @@ describe('skillMarketplaceItemsFromDiscoveredSkills', () => {
         statusTone: 'success'
       })
     ])
+  })
+
+  it('classifies Windows packaged and dev bundled skills under workwise rather than personal', () => {
+    const empty = new Set<string>()
+    const winBundled = {
+      id: 'humanizer',
+      name: 'Humanizer',
+      description: 'Polish text',
+      root: 'C:\\Program Files\\RailWise AI\\resources\\app.asar.unpacked\\src\\asset\\skills\\humanizer',
+      entryPath: 'C:\\Program Files\\RailWise AI\\resources\\app.asar.unpacked\\src\\asset\\skills\\humanizer\\SKILL.md',
+      scope: 'global' as const,
+      legacy: true
+    }
+    const devBundled = {
+      id: 'ppt-master',
+      name: 'PPT Master',
+      description: 'Slides',
+      root: '/Users/dev/WorkWise/src/asset/skills/ppt-master',
+      entryPath: '/Users/dev/WorkWise/src/asset/skills/ppt-master/SKILL.md',
+      scope: 'global' as const,
+      legacy: true
+    }
+    const personal = {
+      id: 'custom-user',
+      name: 'Custom User',
+      description: 'Personal',
+      root: '/Users/dev/.agents/skills/custom-user',
+      entryPath: '/Users/dev/.agents/skills/custom-user/SKILL.md',
+      scope: 'global' as const,
+      legacy: true
+    }
+
+    expect(skillMatchesGroup(winBundled, 'workwise', empty, empty)).toBe(true)
+    expect(skillMatchesGroup(winBundled, 'personal', empty, empty)).toBe(false)
+    expect(skillMatchesGroup(devBundled, 'workwise', empty, empty)).toBe(true)
+    expect(skillMatchesGroup(devBundled, 'personal', empty, empty)).toBe(false)
+    expect(skillMatchesGroup(personal, 'workwise', empty, empty)).toBe(false)
+    expect(skillMatchesGroup(personal, 'personal', empty, empty)).toBe(true)
   })
 })

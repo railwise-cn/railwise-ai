@@ -479,7 +479,7 @@ export function SettingsView(): ReactElement {
     patch: AppSettingsPatch,
     version: number
   ): Promise<boolean> => {
-    if (!canPersistSettingsWithPort(snapshot, patch)) return true
+    if (!canPersistSettingsWithPort(snapshot, patch)) return false
     setSaveStatus('saving')
     setSaveError(null)
 
@@ -521,7 +521,7 @@ export function SettingsView(): ReactElement {
       return Promise.resolve(true)
     }
     if (!canPersistSettingsWithPort(snapshot, pendingSettingsPatch.current)) {
-      return Promise.resolve(true)
+      return Promise.resolve(false)
     }
 
     const patch = pendingSettingsPatch.current
@@ -567,7 +567,13 @@ export function SettingsView(): ReactElement {
     if (
       hasSettingsPatch(pendingSettingsPatch.current) &&
       !canPersistSettingsWithPort(snapshot, pendingSettingsPatch.current)
-    ) return true
+    ) {
+      // Do not silently discard unsaved settings when an invalid port blocks persistence.
+      setCategory('agents')
+      setSaveError(t('portInvalid'))
+      setSaveStatus('error')
+      return false
+    }
     if (saveTimer.current) {
       window.clearTimeout(saveTimer.current)
       saveTimer.current = null
@@ -859,6 +865,18 @@ export function SettingsView(): ReactElement {
               <div className="text-[15px] font-semibold">{t('apiKeyRequiredTitle')}</div>
               <p className="mt-1 text-[13px] leading-6 text-amber-900/90 dark:text-amber-100/90">
                 {t('apiKeyRequiredBody')}
+              </p>
+            </div>
+          ) : null}
+
+          {portError && saveStatus === 'error' ? (
+            <div
+              role="alert"
+              className="mb-6 rounded-2xl border border-red-300/80 bg-red-50/95 px-5 py-4 text-red-900 shadow-sm dark:border-red-700/60 dark:bg-red-950/35 dark:text-red-100"
+            >
+              <div className="text-[14px] font-semibold">{t('autoApplyBlocked')}</div>
+              <p className="mt-1 text-[13px] leading-6 text-red-800/90 dark:text-red-100/90">
+                {portError}
               </p>
             </div>
           ) : null}

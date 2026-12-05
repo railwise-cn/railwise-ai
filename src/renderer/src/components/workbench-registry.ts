@@ -28,6 +28,7 @@ export class WorkbenchRegistry<TabContext, ViewerContext, Rendered = unknown> {
   private readonly tabs = new Map<string, WorkbenchTabDescriptor<TabContext, unknown, Rendered>>()
   private readonly viewers = new Map<string, FileViewerDescriptor<ViewerContext, unknown, Rendered>>()
   private readonly loads = new Map<string, Promise<unknown>>()
+  private readonly resolved = new Map<string, unknown>()
   private readonly activeTabs = new Map<string, {
     count: number
     context: TabContext
@@ -47,6 +48,7 @@ export class WorkbenchRegistry<TabContext, ViewerContext, Rendered = unknown> {
       }
       this.tabs.delete(descriptor.id)
       this.loads.delete(`tab:${descriptor.id}`)
+      this.resolved.delete(`tab:${descriptor.id}`)
     }
   }
 
@@ -58,6 +60,7 @@ export class WorkbenchRegistry<TabContext, ViewerContext, Rendered = unknown> {
       if (this.viewers.get(descriptor.id) !== stored) return
       this.viewers.delete(descriptor.id)
       this.loads.delete(`viewer:${descriptor.id}`)
+      this.resolved.delete(`viewer:${descriptor.id}`)
     }
   }
 
@@ -122,15 +125,28 @@ export class WorkbenchRegistry<TabContext, ViewerContext, Rendered = unknown> {
     return this.load(`viewer:${id}`, descriptor.load) as Promise<Module>
   }
 
+  getLoadedTab<Module = unknown>(id: string): Module | undefined {
+    return this.resolved.get(`tab:${id}`) as Module | undefined
+  }
+
+  getLoadedFileViewer<Module = unknown>(id: string): Module | undefined {
+    return this.resolved.get(`viewer:${id}`) as Module | undefined
+  }
+
   retry(id: string, kind: 'tab' | 'viewer'): void {
     this.loads.delete(`${kind}:${id}`)
+    this.resolved.delete(`${kind}:${id}`)
   }
 
   private load(key: string, loader: () => Promise<unknown>): Promise<unknown> {
     const existing = this.loads.get(key)
     if (existing) return existing
-    const pending = loader().catch((error) => {
+    const pending = loader().then((module) => {
+      this.resolved.set(key, module)
+      return module
+    }).catch((error) => {
       this.loads.delete(key)
+      this.resolved.delete(key)
       throw error
     })
     this.loads.set(key, pending)
