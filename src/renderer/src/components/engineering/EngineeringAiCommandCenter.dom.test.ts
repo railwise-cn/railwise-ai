@@ -380,7 +380,7 @@ describe('Engineering AI session recovery states', () => {
     const calls = runtimeRequest.mock.calls.filter(([, method]) => method === 'POST')
     expect(calls).toHaveLength(1)
     expect(calls[0]?.[0]).toBe(`/v1/engineering/ai/plans/${resumablePlan.id}/resume`)
-    expect(JSON.parse(calls[0]![2]!)).toMatchObject({ expectedRevision: 3, contextHash: resumablePlan.contextHash, model: 'test-model', providerId: 'provider-a', reasoningEffort: 'off' })
+    expect(JSON.parse(calls[0]![2]!)).toMatchObject({ expectedRevision: 3, contextHash: resumablePlan.contextHash, model: 'test-model', providerId: 'provider-a', reasoningEffort: 'low' })
     await act(async () => {
       useChatStore.setState({ composerModel: 'changed-model', composerProviderId: 'provider-b' })
       useEngineeringConversationDrafts.getState().update(scope, draft => ({ ...draft, reasoningEffort: 'max' }))
@@ -676,7 +676,8 @@ describe('Engineering AI session recovery states', () => {
   })
 
   it.each([
-    { effort: 'low', requestEffort: 'off' },
+    { effort: 'off', requestEffort: 'off' },
+    { effort: 'low', requestEffort: 'low' },
     { effort: 'high', requestEffort: 'high' }
   ] as const)('captures the model/provider/$effort selection before approval and retains it while the picker changes', async ({ effort, requestEffort }) => {
     const approval = deferred<RuntimeResponse>()
