@@ -33,10 +33,22 @@ export function computeSnap(
   const curCY = current.y + current.h / 2
   const curBottom = current.y + current.h
 
-  const lines: SnapLine[] = []
-  let bestDx = 0, bestDy = 0
+  let bestDx = 0
+  let bestDy = 0
   let bestDxAbs = SNAP_THRESHOLD + 1
   let bestDyAbs = SNAP_THRESHOLD + 1
+  let bestXLines: SnapLine[] = []
+  let bestYLines: SnapLine[] = []
+
+  const mergeLine = (list: SnapLine[], candidate: SnapLine): SnapLine[] => {
+    const existing = list.find((item) => item.orientation === candidate.orientation && item.position === candidate.position)
+    if (existing) {
+      existing.start = Math.min(existing.start, candidate.start)
+      existing.end = Math.max(existing.end, candidate.end)
+      return list
+    }
+    return [...list, candidate]
+  }
 
   // 垂直目标（x 对齐）
   const xTargets: Array<{ pos: number; start: number; end: number }> = [
@@ -52,10 +64,20 @@ export function computeSnap(
   for (const t of xTargets) {
     for (const cx of [curLeft, curCX, curRight]) {
       const delta = t.pos - cx
-      if (Math.abs(delta) <= SNAP_THRESHOLD && Math.abs(delta) < bestDxAbs) {
+      const absDelta = Math.abs(delta)
+      if (absDelta > SNAP_THRESHOLD) continue
+      const candidate: SnapLine = {
+        position: t.pos,
+        orientation: 'vertical',
+        start: Math.min(current.y, t.start),
+        end: Math.max(current.y + current.h, t.end)
+      }
+      if (absDelta < bestDxAbs) {
         bestDx = delta
-        bestDxAbs = Math.abs(delta)
-        lines.push({ position: t.pos, orientation: 'vertical', start: Math.min(current.y, t.start), end: Math.max(current.y + current.h, t.end) })
+        bestDxAbs = absDelta
+        bestXLines = [candidate]
+      } else if (absDelta === bestDxAbs && delta === bestDx) {
+        bestXLines = mergeLine(bestXLines, candidate)
       }
     }
   }
@@ -74,13 +96,23 @@ export function computeSnap(
   for (const t of yTargets) {
     for (const cy of [curTop, curCY, curBottom]) {
       const delta = t.pos - cy
-      if (Math.abs(delta) <= SNAP_THRESHOLD && Math.abs(delta) < bestDyAbs) {
+      const absDelta = Math.abs(delta)
+      if (absDelta > SNAP_THRESHOLD) continue
+      const candidate: SnapLine = {
+        position: t.pos,
+        orientation: 'horizontal',
+        start: Math.min(current.x, t.start),
+        end: Math.max(current.x + current.w, t.end)
+      }
+      if (absDelta < bestDyAbs) {
         bestDy = delta
-        bestDyAbs = Math.abs(delta)
-        lines.push({ position: t.pos, orientation: 'horizontal', start: Math.min(current.x, t.start), end: Math.max(current.x + current.w, t.end) })
+        bestDyAbs = absDelta
+        bestYLines = [candidate]
+      } else if (absDelta === bestDyAbs && delta === bestDy) {
+        bestYLines = mergeLine(bestYLines, candidate)
       }
     }
   }
 
-  return { dx: bestDx, dy: bestDy, lines }
+  return { dx: bestDx, dy: bestDy, lines: [...bestXLines, ...bestYLines] }
 }

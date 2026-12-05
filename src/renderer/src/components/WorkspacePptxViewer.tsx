@@ -61,6 +61,8 @@ export function WorkspacePptxViewer({
 }: Props): ReactElement {
   const { i18n } = useTranslation('common')
   const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language || 'zh')
+  const zhRef = useRef(zh)
+  zhRef.current = zh
   const label = useCallback((cn: string, en: string) => (zh ? cn : en), [zh])
 
   const hostRef = useRef<HTMLDivElement>(null)
@@ -69,8 +71,10 @@ export function WorkspacePptxViewer({
   const sha256Ref = useRef<string | null>(null)
   const activeSlideRef = useRef(0)
   const canvasSizeRef = useRef({ width: 1280, height: 720 })
+  const exportMenuRef = useRef<HTMLDivElement>(null)
 
   const [mode, setMode] = useState<'preview' | 'edit'>('preview')
+  const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [slidesPaneOpen, setSlidesPaneOpen] = useState(true)
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [viewerThemeMode, setViewerThemeMode] = useState<ViewerThemeMode>(currentViewerThemeMode)
@@ -95,6 +99,28 @@ export function WorkspacePptxViewer({
   useEffect(() => {
     viewerRef.current?.setTheme(viewerThemeFor(viewerThemeMode))
   }, [viewerThemeMode])
+
+  useEffect(() => {
+    viewerRef.current?.setLocale?.(zh ? 'zh-CN' : 'en')
+  }, [zh])
+
+  useEffect(() => {
+    if (!exportMenuOpen) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (exportMenuRef.current && event.target instanceof Node && !exportMenuRef.current.contains(event.target)) {
+        setExportMenuOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setExportMenuOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exportMenuOpen])
 
   useEffect(() => {
     const viewer = viewerRef.current
@@ -138,7 +164,7 @@ export function WorkspacePptxViewer({
     return () => { alive = false }
   }, [label, workspaceRoot, path])
 
-  const persistEditedBytes = useCallback(async (nextBytes: Uint8Array): Promise<boolean> => {
+  const persistEditedBytes = useCallback(async (nextBytes: Uint8Array, snapshotRevision?: number): Promise<boolean> => {
     const expectedSha256 = sha256Ref.current
     if (!expectedSha256 || typeof window.workwise?.saveWorkspacePptx !== 'function') {
       setStatus(label('PPTX 保存服务暂不可用。', 'PPTX save bridge is unavailable.'))
@@ -166,6 +192,9 @@ export function WorkspacePptxViewer({
       }
       sha256Ref.current = saved.sha256
       bytesRef.current = new Uint8Array(nextBytes)
+      if (snapshotRevision !== undefined) {
+        viewerRef.current?.acknowledgeSave?.(snapshotRevision)
+      }
       setDirty(false)
       setStatus(label('已保存幻灯片修改', 'Saved slide changes'))
       return true
@@ -185,12 +214,13 @@ export function WorkspacePptxViewer({
     setLoading(true)
     setError('')
     const isEdit = mode === 'edit'
+    const initialLocale = zhRef.current ? 'zh-CN' : 'en'
     const viewer = createPptxViewer(host, {
       source: new Uint8Array(bytes),
       fileName: displayName,
       theme: viewerThemeFor(currentViewerThemeMode()),
-      locale: zh ? 'zh-CN' : 'en',
-      defaultLocale: zh ? 'zh-CN' : 'en',
+      locale: initialLocale,
+      defaultLocale: initialLocale,
       messages: { 'zh-CN': translationsZhCN },
       editable: isEdit,
       readOnly: !isEdit,
@@ -249,7 +279,7 @@ export function WorkspacePptxViewer({
       viewerRef.current = null
       viewer.destroy()
     }
-  }, [bytesVersion, displayName, mode, persistEditedBytes, zh])
+  }, [bytesVersion, displayName, mode, persistEditedBytes])
 
   const goToSlide = useCallback((index: number): void => {
     if (slideCount <= 0) return
@@ -260,16 +290,38 @@ export function WorkspacePptxViewer({
   const handleSave = async (): Promise<void> => {
     const viewer = viewerRef.current
     if (!viewer || saving) return
-    const nextBytes = await viewer.save()
-    await persistEditedBytes(nextBytes)
+    if (typeof viewer.getSaveSnapshot === 'function') {
+      const snapshot = await viewer.getSaveSnapshot()
+      await persistEditedBytes(snapshot.content, snapshot.revision)
+    } else {
+      await persistEditedBytes(await viewer.save())
+    }
   }
 
   const toggleMode = async (): Promise<void> => {
     if (mode === 'edit' && dirty && viewerRef.current) {
-      const ok = await persistEditedBytes(await viewerRef.current.save())
+      const viewer = viewerRef.current
+      const ok = typeof viewer.getSaveSnapshot === 'function'
+        ? await (async () => {
+            const snap = await viewer.getSaveSnapshot()
+            return persistEditedBytes(snap.content, snap.revision)
+          })()
+        : await persistEditedBytes(await viewer.save())
       if (!ok) return
     }
     setMode((prev) => (prev === 'preview' ? 'edit' : 'preview'))
+  }
+
+  const exportPdf = async (): Promise<void> => {
+    setExportMenuOpen(false)
+    const viewer = viewerRef.current
+    if (!viewer || typeof viewer.exportPdf !== 'function') return
+    try {
+      setStatus('')
+      await viewer.exportPdf()
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err))
+    }
   }
 
   const exportCurrentSlide = async (format: 'png' | 'svg'): Promise<void> => {
@@ -283,8 +335,11 @@ export function WorkspacePptxViewer({
       if (format === 'svg') {
         const svg = exportSlideToSvg(slide, width, height)
         const bytes = new TextEncoder().encode(svg)
+        const chunkSize = 0x8000
         let binary = ''
-        for (const byte of bytes) binary += String.fromCharCode(byte)
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+          binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
+        }
         dataBase64 = btoa(binary)
       } else {
         const stage = hostRef.current?.querySelector<HTMLElement>('.pptxv-stage[aria-roledescription="slide"]')
@@ -436,28 +491,46 @@ export function WorkspacePptxViewer({
             </button>
           ) : null}
           {!loading && !error ? (
-            <details className="relative">
-              <summary className={`${btnClass} cursor-pointer list-none`}>
+            <div className="relative" ref={exportMenuRef}>
+              <button
+                type="button"
+                className={btnClass}
+                onClick={() => setExportMenuOpen((open) => !open)}
+                aria-expanded={exportMenuOpen}
+                aria-haspopup="menu"
+              >
                 <Download className="h-3.5 w-3.5" />
-                {label('导出单页', 'Export slide')}
-              </summary>
-              <div className="absolute right-0 z-30 mt-1 w-28 rounded-md border border-ds-border bg-ds-card p-1 shadow-lg">
-                <button
-                  type="button"
-                  className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
-                  onClick={() => void exportCurrentSlide('png')}
-                >
-                  PNG
-                </button>
-                <button
-                  type="button"
-                  className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
-                  onClick={() => void exportCurrentSlide('svg')}
-                >
-                  SVG
-                </button>
-              </div>
-            </details>
+                {label('导出', 'Export')}
+              </button>
+              {exportMenuOpen ? (
+                <div role="menu" className="absolute right-0 z-30 mt-1 w-32 rounded-md border border-ds-border bg-ds-card p-1 shadow-lg">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
+                    onClick={() => void exportPdf()}
+                  >
+                    PDF
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
+                    onClick={() => { setExportMenuOpen(false); void exportCurrentSlide('png') }}
+                  >
+                    PNG
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="block w-full rounded px-2 py-1 text-left text-xs text-ds-ink hover:bg-ds-hover"
+                    onClick={() => { setExportMenuOpen(false); void exportCurrentSlide('svg') }}
+                  >
+                    SVG
+                  </button>
+                </div>
+              ) : null}
+            </div>
           ) : null}
           {onOpenInDesign ? (
             <button
@@ -503,7 +576,7 @@ export function WorkspacePptxViewer({
               {label('正在渲染幻灯片…', 'Rendering slides…')}
             </div>
           ) : null}
-          <div ref={hostRef} className="h-full w-full" />
+          <div ref={hostRef} className="h-full w-full bg-ds-canvas" />
         </div>
       )}
     </section>

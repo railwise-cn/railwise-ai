@@ -4,6 +4,122 @@ const MAX_SVG_PATH_DATA_CHARS = 100_000
 const SAFE_SVG_PATH_DATA = /^[0-9MmLlHhVvCcSsQqTtAaZzEe+.,\s-]+$/
 const SAFE_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$/
 const MAX_IMAGE_DATA_URL_CHARS = 18 * 1024 * 1024
+export const DEFAULT_DESIGN_FONT_FAMILY = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif'
+
+/**
+ * Estimate the axis-aligned bounding box of an SVG path `d` string so dragged
+ * or resized `path` elements can be translated/scaled consistently in both the
+ * live canvas and exported SVG.
+ */
+export function computePathLocalTransform(
+  pathData: string | undefined,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): string | undefined {
+  if (!pathData || !SAFE_SVG_PATH_DATA.test(pathData)) return undefined
+  const tokens = pathData.match(/[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g)
+  if (!tokens || tokens.length === 0) return undefined
+
+  let cx = 0
+  let cy = 0
+  let sx = 0
+  let sy = 0
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  const include = (px: number, py: number): void => {
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return
+    if (px < minX) minX = px
+    if (py < minY) minY = py
+    if (px > maxX) maxX = px
+    if (py > maxY) maxY = py
+  }
+
+  let cmd = ''
+  let i = 0
+  const nextNum = (): number => Number.parseFloat(tokens[i++] ?? '0')
+  while (i < tokens.length) {
+    if (/^[A-Za-z]$/.test(tokens[i])) {
+      cmd = tokens[i++]
+      if (cmd === 'Z' || cmd === 'z') {
+        cx = sx
+        cy = sy
+        continue
+      }
+    }
+    if (!cmd) break
+    switch (cmd) {
+      case 'M':
+        cx = nextNum(); cy = nextNum(); sx = cx; sy = cy; include(cx, cy); cmd = 'L'; break
+      case 'm':
+        cx += nextNum(); cy += nextNum(); sx = cx; sy = cy; include(cx, cy); cmd = 'l'; break
+      case 'L':
+        cx = nextNum(); cy = nextNum(); include(cx, cy); break
+      case 'l':
+        cx += nextNum(); cy += nextNum(); include(cx, cy); break
+      case 'H':
+        cx = nextNum(); include(cx, cy); break
+      case 'h':
+        cx += nextNum(); include(cx, cy); break
+      case 'V':
+        cy = nextNum(); include(cx, cy); break
+      case 'v':
+        cy += nextNum(); include(cx, cy); break
+      case 'C': {
+        const x1 = nextNum(); const y1 = nextNum()
+        const x2 = nextNum(); const y2 = nextNum()
+        cx = nextNum(); cy = nextNum()
+        include(x1, y1); include(x2, y2); include(cx, cy); break
+      }
+      case 'c': {
+        const x1 = cx + nextNum(); const y1 = cy + nextNum()
+        const x2 = cx + nextNum(); const y2 = cy + nextNum()
+        cx += nextNum(); cy += nextNum()
+        include(x1, y1); include(x2, y2); include(cx, cy); break
+      }
+      case 'S': case 'Q': {
+        const x1 = nextNum(); const y1 = nextNum()
+        cx = nextNum(); cy = nextNum()
+        include(x1, y1); include(cx, cy); break
+      }
+      case 's': case 'q': {
+        const x1 = cx + nextNum(); const y1 = cy + nextNum()
+        cx += nextNum(); cy += nextNum()
+        include(x1, y1); include(cx, cy); break
+      }
+      case 'T':
+        cx = nextNum(); cy = nextNum(); include(cx, cy); break
+      case 't':
+        cx += nextNum(); cy += nextNum(); include(cx, cy); break
+      case 'A':
+        nextNum(); nextNum(); nextNum(); nextNum(); nextNum()
+        cx = nextNum(); cy = nextNum(); include(cx, cy); break
+      case 'a':
+        nextNum(); nextNum(); nextNum(); nextNum(); nextNum()
+        cx += nextNum(); cy += nextNum(); include(cx, cy); break
+      default:
+        i += 1
+        break
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return undefined
+  const bw = maxX - minX
+  const bh = maxY - minY
+  const scaleX = bw > 0.001 ? w / bw : 1
+  const scaleY = bh > 0.001 ? h / bh : 1
+  const samePos = Math.abs(minX - x) < 0.5 && Math.abs(minY - y) < 0.5
+  const sameSize = Math.abs(scaleX - 1) < 0.001 && Math.abs(scaleY - 1) < 0.001
+  if (samePos && sameSize) return undefined
+  const parts = [`translate(${Number(x.toFixed(3))} ${Number(y.toFixed(3))})`]
+  if (!sameSize) parts.push(`scale(${Number(scaleX.toFixed(4))} ${Number(scaleY.toFixed(4))})`)
+  if (Math.abs(minX) > 0.001 || Math.abs(minY) > 0.001) {
+    parts.push(`translate(${Number((-minX).toFixed(3))} ${Number((-minY).toFixed(3))})`)
+  }
+  return parts.join(' ')
+}
 
 export type DesignSvgSerializationOptions = {
   assetDataUrls?: Readonly<Record<string, string>>
@@ -60,17 +176,27 @@ export function elementToSvgString(
     case 'line':
       return `<line x1="${element.x}" y1="${element.y}" x2="${element.x + element.w}" y2="${element.y + element.h}" fill="none" ${styleStr} ${transform ? `transform="${transform}"` : ''} />`
 
-    case 'path':
-      return `<path d="${escapeXmlAttribute(safePathData(element.pathData, fallbackPathData(element)))}" fill="${fill}" ${styleStr} ${transform ? `transform="${transform}"` : ''} />`
+    case 'path': {
+      const pathD = safePathData(element.pathData, fallbackPathData(element))
+      const localTransform = computePathLocalTransform(pathD, element.x, element.y, element.w, element.h)
+      const combinedTransform = [transform, localTransform].filter(Boolean).join(' ')
+      return `<path d="${escapeXmlAttribute(pathD)}" fill="${fill}" ${styleStr} ${combinedTransform ? `transform="${combinedTransform}"` : ''} />`
+    }
 
     case 'text': {
-      const escaped = escapeXml(element.text ?? '')
+      const rawText = element.text ?? ''
+      const lines = rawText.split(/\r?\n/)
       const fontSize = element.fontSize ?? 24
-      const fontFamily = element.fontFamily ?? "system-ui, 'Microsoft YaHei', sans-serif"
+      const fontFamily = element.fontFamily ?? DEFAULT_DESIGN_FONT_FAMILY
       const fontWeight = element.fontWeight ?? 'normal'
+      const lineStep = Math.round(fontSize * (element.lineHeight ?? 1.35))
+      const letterSpacingAttr = element.letterSpacing !== undefined ? ` letter-spacing="${element.letterSpacing}"` : ''
       const textAnchor = element.textAlign === 'center' ? 'middle' : element.textAlign === 'right' ? 'end' : 'start'
       const textX = element.textAlign === 'center' ? element.x + element.w / 2 : element.textAlign === 'right' ? element.x + element.w : element.x
-      return `<text x="${textX}" y="${element.y + fontSize}" font-family="${escapeXmlAttribute(fontFamily)}" font-size="${fontSize}" font-weight="${escapeXmlAttribute(fontWeight)}" text-anchor="${textAnchor}" fill="${fill}" ${styleStr} ${transform ? `transform="${transform}"` : ''}>${escaped}</text>`
+      const inner = lines.length <= 1
+        ? escapeXml(rawText)
+        : lines.map((line, index) => `<tspan x="${textX}" dy="${index === 0 ? 0 : lineStep}">${escapeXml(line || ' ')}</tspan>`).join('')
+      return `<text x="${textX}" y="${element.y + fontSize}" font-family="${escapeXmlAttribute(fontFamily)}" font-size="${fontSize}" font-weight="${escapeXmlAttribute(fontWeight)}"${letterSpacingAttr} text-anchor="${textAnchor}" fill="${fill}" ${styleStr} ${transform ? `transform="${transform}"` : ''}>${inner}</text>`
     }
 
     case 'image':

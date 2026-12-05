@@ -1569,10 +1569,69 @@ export const designPptxBytesExportPayloadSchema = z
     documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/),
     name: z.string().max(256).optional(),
     expectedSlideCount: z.number().int().min(1).max(500),
+    outputPath: trimmedString(MAX_PATH_LENGTH).optional(),
     bytes: z.instanceof(Uint8Array).refine(
       (bytes) => bytes.byteLength > 0 && bytes.byteLength <= 200 * 1024 * 1024,
       'PPTX bytes must be between 1 byte and 200 MiB.'
     )
+  })
+  .strict()
+
+export const designDocumentCreatePptxPayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    name: z.string().trim().min(1).max(256),
+    format: z.enum(['ppt169', 'ppt43'])
+  })
+  .strict()
+
+export const designDocumentRenamePayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/),
+    name: z.string().trim().min(1).max(256)
+  })
+  .strict()
+
+export const designDocumentDuplicatePayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/)
+  })
+  .strict()
+
+export const designDocumentDeletePayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/)
+  })
+  .strict()
+
+export const designExportPathPickPayloadSchema = z
+  .object({
+    name: z.string().max(256).optional(),
+    format: z.enum(['pptx', 'pdf'])
+  })
+  .strict()
+
+export const designPdfBytesExportPayloadSchema = z
+  .object({
+    name: z.string().max(256).optional(),
+    outputPath: trimmedString(MAX_PATH_LENGTH).optional(),
+    bytes: z.instanceof(Uint8Array).refine(
+      (bytes) => bytes.byteLength > 0 && bytes.byteLength <= 200 * 1024 * 1024,
+      'PDF bytes must be between 1 byte and 200 MiB.'
+    )
+  })
+  .strict()
+
+export const designImageGeneratePayloadSchema = z
+  .object({
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    documentId: z.string().regex(/^doc_[A-Za-z0-9_-]{1,120}$/).optional(),
+    prompt: z.string().trim().min(1).max(8_000),
+    size: z.string().max(32).optional(),
+    model: z.string().max(128).optional()
   })
   .strict()
 

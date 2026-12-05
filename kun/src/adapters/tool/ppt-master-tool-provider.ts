@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs'
 import { createReadStream } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
-import PptxGenJS from 'pptxgenjs'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import { resolveWorkspacePath, withToolBoundary } from './builtin-tool-utils.js'
@@ -44,6 +43,8 @@ export type PptMasterQualityCheckRunner = (input: {
   workspaceRoot: string
   projectPath: string
   stage: 'first-page' | 'final'
+  qualityScriptPath?: string
+  pythonCommand?: string
   signal: AbortSignal
 }) => Promise<{ exitCode: number; reportPath?: string; report?: unknown }>
 
@@ -93,6 +94,8 @@ export function buildPptMasterToolProviders(
         beforeMutation: options.beforeMutation
       }),
       createPptMasterQualityCheckTool({
+        qualityScriptPath: skillRoot ? join(skillRoot, 'scripts', 'svg_quality_checker.py') : '',
+        pythonCommand: options.pythonCommand ?? defaultPythonCommand(),
         runner: options.qualityCheckRunner ?? runPptMasterQualityCheck,
         beforeMutation: options.beforeMutation
       })
@@ -327,6 +330,8 @@ function createPptMasterExportTool(input: {
 }
 
 function createPptMasterQualityCheckTool(input: {
+  qualityScriptPath: string
+  pythonCommand: string
   runner: PptMasterQualityCheckRunner
   beforeMutation?: PptMasterToolProviderOptions['beforeMutation']
 }) {
@@ -367,6 +372,8 @@ function createPptMasterQualityCheckTool(input: {
         workspaceRoot: context.workspace,
         projectPath: project.absolutePath,
         stage,
+        qualityScriptPath: input.qualityScriptPath,
+        pythonCommand: input.pythonCommand,
         signal: context.abortSignal
       })
       const summary = summarizeQualityCheck(result.report, stage, result.exitCode)
@@ -487,26 +494,18 @@ async function runPptMasterExport(input: PptMasterExportRunnerInput): Promise<vo
       return
     } catch (sidecarError) {
       if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
-      // Development builds may not have a frozen sidecar yet. Keep the
-      // audited Python and portable fallbacks for contributors, but packaged
-      // clients always receive WORKWISE_PPT_MASTER_SIDECAR.
+      // Packaged clients always receive WORKWISE_PPT_MASTER_SIDECAR; development builds
+      // may fall back to the audited bundled Python svg_to_pptx.py exporter.
       if (process.env.WORKWISE_PPT_MASTER_SIDECAR?.trim()) throw sidecarError
     }
   }
   try {
     await runPythonPptMasterExport(input)
-    return
   } catch (pythonError) {
     if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
-    try {
-      await runPortablePptxExport(input)
-      return
-    } catch (portableError) {
-      throw new Error([
-        `ppt_master_export_failed: ${errorMessage(portableError)}`,
-        `Python exporter also failed: ${errorMessage(pythonError)}`
-      ].join(' '))
-    }
+    throw new Error(
+      `ppt_master_export_failed: native editable PPTX export requires the bundled PPT Master sidecar or Python svg_to_pptx.py runtime (${errorMessage(pythonError)}).`
+    )
   }
 }
 
@@ -514,18 +513,88 @@ async function runPptMasterQualityCheck(input: {
   workspaceRoot: string
   projectPath: string
   stage: 'first-page' | 'final'
+  qualityScriptPath?: string
+  pythonCommand?: string
   signal: AbortSignal
 }): Promise<{ exitCode: number; reportPath?: string; report?: unknown }> {
-  const response = await runRuntimePptMasterSidecar({
-    operation: 'ppt-master-quality-check',
-    workspaceRoot: input.workspaceRoot,
-    projectPath: input.projectPath,
-    stage: input.stage
-  }, { timeoutMs: EXPORT_TIMEOUT_MS, signal: input.signal })
+  if (runtimePptMasterSidecarAvailable()) {
+    try {
+      const response = await runRuntimePptMasterSidecar({
+        operation: 'ppt-master-quality-check',
+        workspaceRoot: input.workspaceRoot,
+        projectPath: input.projectPath,
+        stage: input.stage
+      }, { timeoutMs: EXPORT_TIMEOUT_MS, signal: input.signal })
+      return {
+        exitCode: Number.isInteger(response.exitCode) ? response.exitCode! : 1,
+        ...(response.reportPath ? { reportPath: response.reportPath } : {}),
+        ...(response.report !== undefined ? { report: response.report } : {})
+      }
+    } catch (sidecarError) {
+      if (input.signal.aborted) throw new Error('operation_cancelled: PPT quality check was cancelled')
+      if (process.env.WORKWISE_PPT_MASTER_SIDECAR?.trim()) throw sidecarError
+    }
+  }
+  return runPythonPptMasterQualityCheck(input)
+}
+
+async function runPythonPptMasterQualityCheck(input: {
+  projectPath: string
+  stage: 'first-page' | 'final'
+  qualityScriptPath?: string
+  pythonCommand?: string
+  signal: AbortSignal
+}): Promise<{ exitCode: number; reportPath?: string; report?: unknown }> {
+  const scriptPath = input.qualityScriptPath?.trim() || ''
+  if (!scriptPath || !existsSync(scriptPath)) {
+    throw new Error('ppt_master_unavailable: bundled PPT Master runtime and svg_quality_checker.py are unavailable.')
+  }
+  const canonicalScript = await realpath(scriptPath)
+  const pythonCommand = input.pythonCommand?.trim() || defaultPythonCommand()
+  const reportFileName = input.stage === 'final' ? 'svg_quality_report.json' : 'svg_quality_first_page_report.json'
+  const expectedReportPath = join(input.projectPath, 'validation', reportFileName)
+  const exitCode = await new Promise<number>((resolvePromise, reject) => {
+    const child = execFile(
+      pythonCommand,
+      [canonicalScript, input.projectPath, '--stage', input.stage, '--json'],
+      {
+        cwd: input.projectPath,
+        encoding: 'utf8',
+        maxBuffer: MAX_EXPORT_OUTPUT_BYTES,
+        timeout: EXPORT_TIMEOUT_MS
+      },
+      (error) => {
+        input.signal.removeEventListener('abort', abort)
+        if (!error) {
+          resolvePromise(0)
+          return
+        }
+        const code = (error as NodeJS.ErrnoException & { code?: number | string }).code
+        if (typeof code === 'number') {
+          resolvePromise(code)
+          return
+        }
+        reject(new Error(`ppt_master_quality_check_failed: ${error.message}`))
+      }
+    )
+    const abort = (): void => {
+      child.kill()
+    }
+    if (input.signal.aborted) abort()
+    else input.signal.addEventListener('abort', abort, { once: true })
+  })
+  let report: unknown
+  if (existsSync(expectedReportPath)) {
+    try {
+      report = JSON.parse(await readFile(expectedReportPath, 'utf8'))
+    } catch {
+      report = undefined
+    }
+  }
   return {
-    exitCode: Number.isInteger(response.exitCode) ? response.exitCode! : 1,
-    ...(response.reportPath ? { reportPath: response.reportPath } : {}),
-    ...(response.report !== undefined ? { report: response.report } : {})
+    exitCode,
+    ...(existsSync(expectedReportPath) ? { reportPath: expectedReportPath } : {}),
+    ...(report !== undefined ? { report } : {})
   }
 }
 
@@ -559,39 +628,6 @@ async function runPythonPptMasterExport(input: PptMasterExportRunnerInput): Prom
     if (input.signal.aborted) abort()
     else input.signal.addEventListener('abort', abort, { once: true })
   })
-}
-
-async function runPortablePptxExport(input: PptMasterExportRunnerInput): Promise<void> {
-  if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
-  const sourceFolder = input.source === 'final' ? 'svg_final' : 'svg_output'
-  const svgRoot = join(input.projectPath, sourceFolder)
-  const svgFiles = (await readdir(svgRoot, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.svg'))
-    .map((entry) => entry.name)
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  if (svgFiles.length === 0) throw new Error('no SVG slides were found for portable export')
-
-  const pptx = new PptxGenJS()
-  pptx.layout = input.format === 'ppt43' ? 'LAYOUT_4X3' : 'LAYOUT_WIDE'
-  pptx.author = 'RailWise AI PPT Master'
-  pptx.company = 'RailWise AI'
-  pptx.subject = 'RailWise AI presentation export'
-  pptx.title = basename(input.outputPath, '.pptx')
-  const width = input.format === 'ppt43' ? 10 : 13.333
-  const height = 7.5
-  for (const fileName of svgFiles) {
-    if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
-    const svg = await readFile(join(svgRoot, fileName), 'utf8')
-    const slide = pptx.addSlide()
-    slide.addImage({
-      data: `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`,
-      x: 0,
-      y: 0,
-      w: width,
-      h: height
-    })
-  }
-  await pptx.writeFile({ fileName: input.outputPath, compression: true })
 }
 
 function requiredString(value: unknown, name: string): string {

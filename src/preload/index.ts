@@ -401,8 +401,18 @@ const api = {
     ipcRenderer.invoke('design:document:load', payload),
   saveDesignDocument: (payload) =>
     ipcRenderer.invoke('design:document:save', payload),
+  createDesignPptxDocument: (payload) =>
+    ipcRenderer.invoke('design:document:create-pptx', payload),
+  renameDesignDocument: (payload) =>
+    ipcRenderer.invoke('design:document:rename', payload),
+  duplicateDesignDocument: (payload) =>
+    ipcRenderer.invoke('design:document:duplicate', payload),
+  deleteDesignDocument: (payload) =>
+    ipcRenderer.invoke('design:document:delete', payload),
   importDesignImageAsset: (payload) =>
     ipcRenderer.invoke('design:asset:import-image', payload),
+  generateDesignImageAsset: (payload) =>
+    ipcRenderer.invoke('design:asset:generate-image', payload),
   readDesignAsset: (payload) =>
     ipcRenderer.invoke('design:asset:read', payload),
   importPptxToDesign: (payload) =>
@@ -411,8 +421,12 @@ const api = {
     ipcRenderer.invoke('design:pptx-revision:read', payload),
   saveDesignPptxRevision: (payload) =>
     ipcRenderer.invoke('design:pptx-revision:save', payload),
+  pickDesignExportPath: (payload) =>
+    ipcRenderer.invoke('design:pick-export-path', payload),
   exportDesignPptxBytes: (payload) =>
     ipcRenderer.invoke('design:export-pptx-bytes', payload),
+  exportDesignPdfBytes: (payload) =>
+    ipcRenderer.invoke('design:export-pdf-bytes', payload),
   saveDesignAssetToWrite: (payload) =>
     ipcRenderer.invoke('design:save-to-write', payload),
   renderPresetShape: (payload) =>

@@ -581,6 +581,9 @@ export function createPptMasterLocalTool(
       required: ['projectDir', 'outputPath']
     },
     policy: 'on-request',
+    // When the ppt-master skill is active, prefer ppt_master_export / ppt_master_quality_check
+    // from ppt-master-tool-provider so the model does not see two competing PPT export tools.
+    shouldAdvertise: (context) => context.activeSkillIds?.includes('ppt-master') !== true,
     execute: (args, toolContext) => executePptMasterExport(args, toolContext, options)
   })
 }

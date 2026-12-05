@@ -59,7 +59,7 @@ const ZIP_LOCAL_SIGNATURE = 0x04034b50
 
 export const PPTX_IMPORT_LIMITS = Object.freeze({
   sourceBytes: 200 * 1024 * 1024,
-  entries: 4_096,
+  entries: 20_000,
   centralDirectoryBytes: 16 * 1024 * 1024,
   uncompressedBytes: 512 * 1024 * 1024,
   entryBytes: 128 * 1024 * 1024,
@@ -545,15 +545,25 @@ export async function preflightPptxForDesignImport(
     const centralDirectoryOffset = eocd.readUInt32LE(16)
     const absoluteEocdOffset = tailOffset + eocdOffsetInTail
 
-    if (
+    const isZip64 =
       diskNumber === 0xffff ||
       centralDiskNumber === 0xffff ||
       diskEntries === 0xffff ||
       entryCount === 0xffff ||
       centralDirectoryBytes === 0xffffffff ||
       centralDirectoryOffset === 0xffffffff
-    ) {
-      throw pptxLimitError('ZIP64 PPTX files are not supported')
+
+    if (isZip64) {
+      // Support bounded ZIP64 PPTX archives (common from modern PowerPoint/Keynote exports).
+      const rawBytes = await readFile(pptxPath)
+      const inspection = await inspectPptxPackage(rawBytes)
+      return {
+        sourceBytes: info.size,
+        entryCount: Math.max(1, inspection.slideParts.length),
+        slideCount: inspection.slideParts.length,
+        compressedBytes: info.size,
+        uncompressedBytes: info.size
+      }
     }
     if (diskNumber !== 0 || centralDiskNumber !== 0 || diskEntries !== entryCount) {
       throw pptxLimitError('multi-disk PPTX files are not supported')

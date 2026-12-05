@@ -92,14 +92,28 @@ import type { WriteMermaidPreviewRequest, WriteMermaidPreviewResult } from './wr
 import type {
   DesignAssetReadPayload,
   DesignAssetReadResult,
+  DesignDocumentCreatePptxPayload,
+  DesignDocumentCreatePptxResult,
+  DesignDocumentDeletePayload,
+  DesignDocumentDeleteResult,
+  DesignDocumentDuplicatePayload,
+  DesignDocumentDuplicateResult,
   DesignDocumentListPayload,
   DesignDocumentListResult,
   DesignDocumentLoadPayload,
   DesignDocumentLoadResult,
+  DesignDocumentRenamePayload,
+  DesignDocumentRenameResult,
   DesignDocumentSavePayload,
   DesignDocumentSaveResult,
+  DesignExportPathPickPayload,
+  DesignExportPathPickResult,
+  DesignImageGeneratePayload,
+  DesignImageGenerateResult,
   DesignImageImportPayload,
   DesignImageImportResult,
+  DesignPdfBytesExportPayload,
+  DesignPdfBytesExportResult,
   DesignPptxImportPayload,
   DesignPptxImportResult,
   DesignPptxRevisionReadPayload,
@@ -731,12 +745,19 @@ export type WorkWiseApi = {
   listDesignDocuments: (payload: DesignDocumentListPayload) => Promise<DesignDocumentListResult>
   loadDesignDocument: (payload: DesignDocumentLoadPayload) => Promise<DesignDocumentLoadResult>
   saveDesignDocument: (payload: DesignDocumentSavePayload) => Promise<DesignDocumentSaveResult>
+  createDesignPptxDocument: (payload: DesignDocumentCreatePptxPayload) => Promise<DesignDocumentCreatePptxResult>
+  renameDesignDocument: (payload: DesignDocumentRenamePayload) => Promise<DesignDocumentRenameResult>
+  duplicateDesignDocument: (payload: DesignDocumentDuplicatePayload) => Promise<DesignDocumentDuplicateResult>
+  deleteDesignDocument: (payload: DesignDocumentDeletePayload) => Promise<DesignDocumentDeleteResult>
   importDesignImageAsset: (payload: DesignImageImportPayload) => Promise<DesignImageImportResult>
+  generateDesignImageAsset: (payload: DesignImageGeneratePayload) => Promise<DesignImageGenerateResult>
   readDesignAsset: (payload: DesignAssetReadPayload) => Promise<DesignAssetReadResult>
   importPptxToDesign: (payload: DesignPptxImportPayload) => Promise<DesignPptxImportResult>
   readDesignPptxRevision: (payload: DesignPptxRevisionReadPayload) => Promise<DesignPptxRevisionReadResult>
   saveDesignPptxRevision: (payload: DesignPptxRevisionSavePayload) => Promise<DesignPptxRevisionSaveResult>
+  pickDesignExportPath: (payload: DesignExportPathPickPayload) => Promise<DesignExportPathPickResult>
   exportDesignPptxBytes: (payload: DesignPptxBytesExportPayload) => Promise<DesignPptxBytesExportResult>
+  exportDesignPdfBytes: (payload: DesignPdfBytesExportPayload) => Promise<DesignPdfBytesExportResult>
   saveDesignAssetToWrite: (
     payload: DesignWriteAssetPayload
   ) => Promise<DesignWriteAssetResult>

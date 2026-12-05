@@ -80,9 +80,20 @@ export type DesignWorkspaceState = {
   duplicatePage: (pageId: string) => void
   movePage: (fromIndex: number, toIndex: number) => void
   setPageDisplayMode: (pageId: string, mode: 'editable' | 'fidelity') => void
+  updatePageBackground: (pageId: string, background: string | undefined) => void
 
   addElement: (element: DesignElement) => void
   addDefaultElement: (type: DesignElementType) => void
+  addPresetElement: (input: {
+    presetName: string
+    pathData: string
+    presetPaths: NonNullable<DesignElement['presetPaths']>
+    x: number
+    y: number
+    w: number
+    h: number
+    fill?: string
+  }) => void
   updateElement: (elementId: string, patch: Partial<DesignElement>) => void
   updateSelectedElements: (patch: Partial<DesignElement>) => void
   removeElement: (elementId: string) => void
@@ -545,11 +556,8 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
       const document = get().document
       if (!document || !document.pages.some((page) => page.id === pageId)) return
       set({
-        document: touchDocument(document),
         activePageId: pageId,
-        selectedElementIds: [],
-        saveState: 'idle',
-        saveError: null
+        selectedElementIds: []
       })
     },
     getActivePage: () => {
@@ -636,6 +644,27 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
         saveError: null
       })
     },
+    updatePageBackground: (pageId, background) => {
+      const document = get().document
+      if (!document || !document.pages.some((page) => page.id === pageId)) return
+      commitBeforeChange()
+      set({
+        document: touchDocument(
+          document,
+          document.pages.map((page) => {
+            if (page.id !== pageId) return page
+            if (!background) {
+              const rest = { ...page }
+              delete rest.background
+              return rest
+            }
+            return { ...page, background }
+          })
+        ),
+        saveState: 'idle',
+        saveError: null
+      })
+    },
     movePage: (fromIndex, toIndex) => {
       const document = get().document
       if (
@@ -670,6 +699,33 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
         x: Math.max(0, Math.round(page.width / 2 - 100)),
         y: Math.max(0, Math.round(page.height / 2 - 60)),
         zIndex: nextZIndex(page.elements)
+      })
+      get().addElement(element)
+    },
+    addPresetElement: (input) => {
+      const page = get().getActivePage()
+      if (!page) return
+      // Strip identical baked default fill on presetPaths so element.fill changes recolor the shape!
+      const defaultFillUpper = (input.fill ?? '1E3A5F').replace(/^#/, '').toUpperCase()
+      const inheritedPaths = input.presetPaths.map((p) => {
+        if (typeof p.fill === 'string' && p.fill.replace(/^#/, '').toUpperCase() === defaultFillUpper) {
+          const rest = { ...p }
+          delete rest.fill
+          return rest
+        }
+        return p
+      })
+      const element = createDesignElement('preset', {
+        presetName: input.presetName,
+        pathData: input.pathData,
+        presetPaths: inheritedPaths,
+        x: input.x,
+        y: input.y,
+        w: input.w,
+        h: input.h,
+        fill: defaultFillUpper,
+        zIndex: nextZIndex(page.elements),
+        name: input.presetName
       })
       get().addElement(element)
     },

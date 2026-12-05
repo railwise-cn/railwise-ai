@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { Loader2, Send, Sparkles } from 'lucide-react'
+import { Loader2, Send, Sparkles, Square } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useTranslation } from 'react-i18next'
 import type { DesignDocumentV1, DesignPage } from '@shared/design-document'
@@ -94,7 +94,8 @@ export function DesignAssistantPanel({
   commandNotice,
   disabled = false
 }: Props): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language)
   const [prompt, setPrompt] = useState('')
   const [requestLabel, setRequestLabel] = useState<string | null>(null)
   const [assistantThreadId, setAssistantThreadId] = useState('')
@@ -107,7 +108,8 @@ export function DesignAssistantPanel({
     runtimeConnection,
     error,
     sendMessage,
-    selectThread
+    selectThread,
+    interrupt
   } = useChatStore(
     useShallow((state) => ({
       activeThreadId: state.activeThreadId,
@@ -117,7 +119,8 @@ export function DesignAssistantPanel({
       runtimeConnection: state.runtimeConnection,
       error: state.error,
       sendMessage: state.sendMessage,
-      selectThread: state.selectThread
+      selectThread: state.selectThread,
+      interrupt: state.interrupt
     }))
   )
 
@@ -155,11 +158,10 @@ export function DesignAssistantPanel({
         threadId = await pending
       }
       if (cancelled) return
-      // Guard against re-selecting the same thread on every effect re-run.
-      // The runtime connection can flap while the managed Runtime is waking,
-      // and a repeated selectThread -> store update -> re-render cycle is what
-      // previously pushed React into error #185 (maximum update depth).
-      if (useChatStore.getState().activeThreadId !== threadId) {
+      // Only sync global activeThreadId while the user is actually on the Design route
+      // so background mounts or route switches never hijack the Chat tab's active thread.
+      const storeState = useChatStore.getState()
+      if (storeState.route === 'design' && storeState.activeThreadId !== threadId) {
         await selectThread(threadId)
       }
       if (cancelled) return
@@ -213,7 +215,7 @@ export function DesignAssistantPanel({
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <div className="mb-3 rounded-xl border border-ds-border-muted bg-ds-card p-2.5">
-          <div className="text-[11px] font-medium text-ds-muted">AI 修改目标</div>
+          <div className="text-[11px] font-medium text-ds-muted">{zh ? 'AI 修改目标' : 'AI Edit Target'}</div>
           {selectedElements.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {selectedElements.map((element) => (
@@ -223,7 +225,11 @@ export function DesignAssistantPanel({
               ))}
             </div>
           ) : (
-            <p className="mt-1 text-[10.5px] leading-4 text-ds-faint">未选择元素；AI 将按整页处理。先在画布点选元素即可进行定向修改。</p>
+            <p className="mt-1 text-[10.5px] leading-4 text-ds-faint">
+              {zh
+                ? '未选择元素；AI 将按整页处理。先在画布点选元素即可进行定向修改。'
+                : 'No selection — AI will edit the whole page. Click an element on canvas for targeted edits.'}
+            </p>
           )}
         </div>
 
@@ -261,19 +267,19 @@ export function DesignAssistantPanel({
           {commandNotice ? (
             <div className={`rounded-lg border px-2.5 py-2 text-[11.5px] ${
               commandNotice.tone === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-red-200 bg-red-50 text-red-700'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/35 dark:text-emerald-200'
+                : 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/70 dark:bg-red-950/35 dark:text-red-200'
             }`}>
               {commandNotice.message}
             </div>
           ) : null}
           {error && requestLabel ? (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[11.5px] text-red-700">
+            <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[11.5px] text-red-700 dark:border-red-800/70 dark:bg-red-950/35 dark:text-red-200">
               {error}
             </div>
           ) : null}
           {threadError ? (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[11.5px] text-red-700">
+            <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[11.5px] text-red-700 dark:border-red-800/70 dark:bg-red-950/35 dark:text-red-200">
               {threadError}
             </div>
           ) : null}
@@ -303,17 +309,26 @@ export function DesignAssistantPanel({
           <span className="text-[10.5px] text-ds-faint">
             {t('designAssistantCanvasScope')}
           </span>
-          <button
-            type="button"
-            onClick={() => void handleSubmit()}
-            disabled={!prompt.trim() || !assistantThreadId || disabled || busy || runtimeConnection !== 'ready'}
-            className="flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11.5px] font-medium text-white transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {busy
-              ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
-              : <Send className="h-3.5 w-3.5" strokeWidth={1.8} />}
-            {t('send')}
-          </button>
+          {busy ? (
+            <button
+              type="button"
+              onClick={() => void interrupt()}
+              className="flex h-7 items-center gap-1 rounded-lg bg-red-600 px-2.5 text-[11.5px] font-medium text-white transition hover:bg-red-700"
+            >
+              <Square className="h-3 w-3 fill-current" strokeWidth={1.8} />
+              {zh ? '停止' : 'Stop'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={!prompt.trim() || !assistantThreadId || disabled || runtimeConnection !== 'ready'}
+              className="flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11.5px] font-medium text-white transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Send className="h-3.5 w-3.5" strokeWidth={1.8} />
+              {t('send')}
+            </button>
+          )}
         </div>
       </div>
     </div>

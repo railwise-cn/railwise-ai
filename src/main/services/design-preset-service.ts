@@ -69,21 +69,6 @@ export function renderPresetShape(
   frame: { x: number; y: number; w: number; h: number },
   fill = '#1E3A5F'
 ): Promise<PresetRenderResult> {
-  const scriptPath = resolvePptMasterScript('preset_shape_svg.py')
-  if (!scriptPath) {
-    return Promise.resolve({ ok: false, message: 'PPT Master scripts not found.' })
-  }
-
-  const pythonCmd = resolvePythonCommand()
-  const args = [
-    scriptPath,
-    'render',
-    presetName,
-    '--id', `preset-${Date.now()}`,
-    '--frame', String(frame.x), String(frame.y), String(frame.w), String(frame.h),
-    '--fill', fill
-  ]
-
   return enqueuePresetPython(async () => {
     if (isPptMasterSidecarAvailable()) {
       try {
@@ -99,10 +84,22 @@ export function renderPresetShape(
         }
         return { ok: true, svg: response.stdout }
       } catch {
-        // A stale or locally invalid sidecar must not hide the verified Python
-        // implementation that is bundled with the PPT Master skill.
+        // A stale or locally invalid sidecar falls back to the bundled Python script.
       }
     }
+    const scriptPath = resolvePptMasterScript('preset_shape_svg.py')
+    if (!scriptPath) {
+      return { ok: false, message: 'PPT Master scripts not found.' }
+    }
+    const pythonCmd = resolvePythonCommand()
+    const args = [
+      scriptPath,
+      'render',
+      presetName,
+      '--id', `preset-${Date.now()}`,
+      '--frame', String(frame.x), String(frame.y), String(frame.w), String(frame.h),
+      '--fill', fill
+    ]
     const result = await executePython(pythonCmd, args)
     return result.ok
       ? { ok: true, svg: result.stdout }
@@ -114,28 +111,36 @@ export function renderPresetShape(
  * 列出所有可用预设形状名。
  */
 export function listPresetShapes(): Promise<string[]> {
-  if (cachedPresetShapes) return Promise.resolve([...cachedPresetShapes])
-  const scriptPath = resolvePptMasterScript('preset_shape_svg.py')
-  if (!scriptPath) return Promise.resolve([])
+  if (cachedPresetShapes && cachedPresetShapes.length > 0) {
+    return Promise.resolve([...cachedPresetShapes])
+  }
 
-  const pythonCmd = resolvePythonCommand()
   return enqueuePresetPython(async () => {
-    if (cachedPresetShapes) return [...cachedPresetShapes]
+    if (cachedPresetShapes && cachedPresetShapes.length > 0) return [...cachedPresetShapes]
     if (isPptMasterSidecarAvailable()) {
       try {
         const response = await runPptMasterSidecar({
           operation: 'ppt-master-list-presets',
           workspaceRoot: tmpdir()
         }, { timeoutMs: RENDER_TIMEOUT_MS })
-        cachedPresetShapes = (response.stdout ?? '').split('\n').filter(Boolean)
-        if (cachedPresetShapes.length > 0) return [...cachedPresetShapes]
+        const names = (response.stdout ?? '').split('\n').map((s) => s.trim()).filter(Boolean)
+        if (names.length > 0) {
+          cachedPresetShapes = names
+          return [...names]
+        }
       } catch {
         // Fall through to the Python implementation below.
       }
     }
+    const scriptPath = resolvePptMasterScript('preset_shape_svg.py')
+    if (!scriptPath) return []
+    const pythonCmd = resolvePythonCommand()
     const result = await executePython(pythonCmd, [scriptPath, 'list'])
     if (!result.ok) return []
-    cachedPresetShapes = result.stdout.split('\n').filter(Boolean)
-    return [...cachedPresetShapes]
+    const names = result.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+    if (names.length > 0) {
+      cachedPresetShapes = names
+    }
+    return [...names]
   })
 }

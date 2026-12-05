@@ -101,12 +101,12 @@ function createDesignApplyCanvasCommandsTool(): LocalTool {
               element: {
                 type: 'object',
                 description:
-                  'For add: rect, ellipse, line, path or text with x/y/w/h. Put fill, stroke and stroke_width directly on the element (or inside style). Colors may be 0D9488 or #0D9488; use "none" for no fill. For paths use path_data or path.',
+                  'For add: rect, ellipse, line, path, text, preset or image with x/y/w/h. Put fill, stroke and stroke_width directly on the element (or inside style). Colors may be 0D9488 or #0D9488; use "none" for no fill. For paths use path_data or path. For preset use preset_name. For image use image_asset_id.',
                 properties: {
                   id: { type: 'string' },
                   type: {
                     type: 'string',
-                    enum: ['rect', 'ellipse', 'line', 'path', 'text']
+                    enum: ['rect', 'ellipse', 'line', 'path', 'text', 'preset', 'image']
                   },
                   x: { type: 'number' },
                   y: { type: 'number' },
@@ -131,12 +131,16 @@ function createDesignApplyCanvasCommandsTool(): LocalTool {
                   font_size: { type: 'number' },
                   font_family: { type: 'string' },
                   font_weight: { type: 'string' },
+                  letter_spacing: { type: 'number' },
+                  line_height: { type: 'number' },
                   text_align: {
                     type: 'string',
                     enum: ['left', 'center', 'right']
                   },
                   path_data: { type: 'string' },
                   path: { type: 'string' },
+                  preset_name: { type: 'string' },
+                  image_asset_id: { type: 'string' },
                   style: {
                     type: 'object',
                     description: 'Optional SVG-like paint object. Prefer top-level paint fields.',
@@ -451,16 +455,18 @@ function normalizeElement(value: unknown): Record<string, unknown> {
     'fill', 'stroke', 'stroke_width', 'strokeWidth', 'opacity', 'style',
     'stroke_linecap', 'strokeLinecap', 'stroke_linejoin', 'strokeLinejoin',
     'text', 'font_size', 'fontSize', 'font_family', 'fontFamily',
-    'font_weight', 'fontWeight', 'text_align', 'textAlign',
-    'path', 'path_data', 'pathData'
+    'font_weight', 'fontWeight', 'letter_spacing', 'letterSpacing',
+    'line_height', 'lineHeight', 'text_align', 'textAlign',
+    'path', 'path_data', 'pathData',
+    'preset_name', 'presetName', 'image_asset_id', 'imageAssetId'
   ])
   for (const key of Object.keys(element)) {
     if (!allowed.has(key)) throw new Error(`invalid_input: element.${key} is not supported`)
   }
   const style = element.style === undefined ? {} : recordOf(element.style, 'element.style')
   const type = element.type
-  if (!['rect', 'ellipse', 'line', 'path', 'text'].includes(String(type))) {
-    throw new Error('invalid_input: add.element.type must be rect, ellipse, line, path or text')
+  if (!['rect', 'ellipse', 'line', 'path', 'text', 'preset', 'image'].includes(String(type))) {
+    throw new Error('invalid_input: add.element.type must be rect, ellipse, line, path, text, preset or image')
   }
   const normalized: Record<string, unknown> = {
     id: element.id === undefined
@@ -554,6 +560,22 @@ function normalizeElement(value: unknown): Record<string, unknown> {
       throw new Error('invalid_input: element.text_align is invalid')
     }
     normalized.textAlign = align
+    if (element.letter_spacing !== undefined || element.letterSpacing !== undefined) {
+      normalized.letterSpacing = boundedNumber(
+        element.letter_spacing ?? element.letterSpacing,
+        'element.letter_spacing',
+        -20,
+        100
+      )
+    }
+    if (element.line_height !== undefined || element.lineHeight !== undefined) {
+      normalized.lineHeight = boundedNumber(
+        element.line_height ?? element.lineHeight,
+        'element.line_height',
+        0.5,
+        5
+      )
+    }
   }
   if (type === 'path') {
     const pathData = optionalText(
@@ -565,6 +587,23 @@ function normalizeElement(value: unknown): Record<string, unknown> {
       throw new Error('invalid_input: element.path_data is invalid')
     }
     normalized.pathData = pathData
+  }
+  if (type === 'preset') {
+    const presetName = requiredIdentifier(
+      element.preset_name ?? element.presetName,
+      'element.preset_name',
+      120
+    )
+    normalized.presetName = presetName
+  }
+  if (type === 'image') {
+    const imageAssetId = requiredIdentifier(
+      element.image_asset_id ?? element.imageAssetId,
+      'element.image_asset_id',
+      160
+    )
+    normalized.imageAssetId = imageAssetId
+    delete normalized.fill
   }
   return normalized
 }
@@ -602,26 +641,33 @@ function normalizePatch(value: unknown): Record<string, unknown> {
     'x', 'y', 'w', 'h', 'rotation', 'fill', 'stroke', 'stroke_width', 'strokeWidth',
     'stroke_linecap', 'strokeLinecap', 'stroke_linejoin', 'strokeLinejoin',
     'opacity', 'text', 'font_size', 'fontSize', 'font_family', 'fontFamily',
-    'font_weight', 'fontWeight', 'text_align', 'textAlign', 'path', 'path_data', 'pathData',
+    'font_weight', 'fontWeight', 'letter_spacing', 'letterSpacing',
+    'line_height', 'lineHeight', 'text_align', 'textAlign', 'path', 'path_data', 'pathData',
+    'preset_name', 'presetName', 'image_asset_id', 'imageAssetId',
     'name', 'locked', 'hidden', 'z_index', 'zIndex'
   ])
   for (const key of Object.keys(patch)) {
     if (!allowed.has(key)) throw new Error(`invalid_input: patch.${key} is not editable`)
   }
+  const hasPath = patch.path !== undefined || patch.path_data !== undefined || patch.pathData !== undefined
+  const hasPreset = patch.preset_name !== undefined || patch.presetName !== undefined
+  const hasImage = patch.image_asset_id !== undefined || patch.imageAssetId !== undefined
   const probe = normalizeElement({
     id: 'el_probe',
-    type: patch.path !== undefined || patch.path_data !== undefined || patch.pathData !== undefined
-      ? 'path'
-      : 'text',
+    type: hasPath ? 'path' : hasPreset ? 'preset' : hasImage ? 'image' : 'text',
     x: patch.x ?? 0,
     y: patch.y ?? 0,
     w: patch.w ?? 1,
     h: patch.h ?? 1,
     rotation: patch.rotation ?? 0,
     zIndex: patch.z_index ?? patch.zIndex ?? 0,
-    ...(patch.path !== undefined || patch.path_data !== undefined || patch.pathData !== undefined
+    ...(hasPath
       ? { pathData: patch.path_data ?? patch.pathData ?? patch.path }
-      : { text: patch.text ?? '', fontSize: patch.font_size ?? patch.fontSize ?? 32 }),
+      : hasPreset
+        ? { presetName: patch.preset_name ?? patch.presetName }
+        : hasImage
+          ? { imageAssetId: patch.image_asset_id ?? patch.imageAssetId }
+          : { text: patch.text ?? '', fontSize: patch.font_size ?? patch.fontSize ?? 32 }),
     ...patch
   })
   const normalized: Record<string, unknown> = {}
@@ -631,13 +677,17 @@ function normalizePatch(value: unknown): Record<string, unknown> {
         : key === 'font_size' ? 'fontSize'
           : key === 'font_family' ? 'fontFamily'
             : key === 'font_weight' ? 'fontWeight'
-              : key === 'text_align' ? 'textAlign'
-                : key === 'path_data' ? 'pathData'
-                  : key === 'path' ? 'pathData'
-                    : key === 'stroke_linecap' ? 'strokeLinecap'
-                      : key === 'stroke_linejoin' ? 'strokeLinejoin'
-                  : key === 'z_index' ? 'zIndex'
-                    : key
+              : key === 'letter_spacing' ? 'letterSpacing'
+                : key === 'line_height' ? 'lineHeight'
+                  : key === 'text_align' ? 'textAlign'
+                    : key === 'path_data' ? 'pathData'
+                      : key === 'path' ? 'pathData'
+                        : key === 'preset_name' ? 'presetName'
+                          : key === 'image_asset_id' ? 'imageAssetId'
+                            : key === 'stroke_linecap' ? 'strokeLinecap'
+                              : key === 'stroke_linejoin' ? 'strokeLinejoin'
+                                : key === 'z_index' ? 'zIndex'
+                                  : key
     if (camelKey === 'fill' || camelKey === 'stroke') {
       normalized[camelKey] = optionalColor(original, `patch.${camelKey}`)
     } else {

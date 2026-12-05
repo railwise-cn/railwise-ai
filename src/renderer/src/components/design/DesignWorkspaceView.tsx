@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import { useDesignWorkspaceStore, type DesignTool } from '../../design/design-workspace-store'
-import { selectActiveCanvasCommandForLatestRequest } from '../../design/design-command-consumer'
+import { selectActiveCanvasCommandsForLatestRequest } from '../../design/design-command-consumer'
 import {
   designExportFileStem,
   designPageToPngBase64,
@@ -42,7 +42,7 @@ import { parsePresetPathsFromSvg } from '@shared/design-svg-parser'
 import { DesignCanvas } from './DesignCanvas'
 import { DesignAssistantPanel, designAssistantScopeKey } from './DesignAssistantPanel'
 import { DesignLayersPanel } from './DesignLayersPanel'
-import { DesignNewDocumentDialog } from './DesignNewDocumentDialog'
+import { DesignNewDocumentDialog, type DesignNewDocumentOptions } from './DesignNewDocumentDialog'
 import { DesignPropertiesPanel } from './DesignPropertiesPanel'
 import { DesignShapeLibraryPanel } from './DesignShapeLibraryPanel'
 import { PptxEditorAdapter, type NativePptxController } from './PptxEditorAdapter'
@@ -132,6 +132,7 @@ export function DesignWorkspaceView({
     activeTool,
     createNewDocument,
     addDefaultElement,
+    addPresetElement,
     removeSelectedElements,
     setActiveTool,
     selectedElementIds,
@@ -159,6 +160,9 @@ export function DesignWorkspaceView({
     groupSelectedElements,
     ungroupSelectedElements,
     duplicateSelectedElements,
+    selectAll,
+    clearSelection,
+    updateSelectedElements,
     applyCanvasCommand
   } = useDesignWorkspaceStore(
     useShallow((s) => ({
@@ -166,6 +170,7 @@ export function DesignWorkspaceView({
       activeTool: s.activeTool,
       createNewDocument: s.createNewDocument,
       addDefaultElement: s.addDefaultElement,
+      addPresetElement: s.addPresetElement,
       removeSelectedElements: s.removeSelectedElements,
       setActiveTool: s.setActiveTool,
       selectedElementIds: s.selectedElementIds,
@@ -193,6 +198,9 @@ export function DesignWorkspaceView({
       groupSelectedElements: s.groupSelectedElements,
       ungroupSelectedElements: s.ungroupSelectedElements,
       duplicateSelectedElements: s.duplicateSelectedElements,
+      selectAll: s.selectAll,
+      clearSelection: s.clearSelection,
+      updateSelectedElements: s.updateSelectedElements,
       applyCanvasCommand: s.applyCanvasCommand
     }))
   )
@@ -244,11 +252,12 @@ export function DesignWorkspaceView({
   const [exporting, setExporting] = useState<'pptx' | 'png' | 'svg' | 'write' | null>(null)
   const [importing, setImporting] = useState(false)
   const [importingImage, setImportingImage] = useState(false)
+  const [aiImageOpen, setAiImageOpen] = useState(false)
+  const [aiImagePrompt, setAiImagePrompt] = useState('')
+  const [aiImageGenerating, setAiImageGenerating] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [savedDocuments, setSavedDocuments] = useState<DesignDocumentSummaryV1[]>([])
   const [presetShapes, setPresetShapes] = useState<string[]>([])
-  const [presetPanelOpen, setPresetPanelOpen] = useState(false)
-  const [presetSearch, setPresetSearch] = useState('')
   const [renderingPreset, setRenderingPreset] = useState(false)
   const [operationNotice, setOperationNotice] = useState<{
     tone: 'success' | 'warning' | 'error'
@@ -413,7 +422,7 @@ export function DesignWorkspaceView({
 
   useEffect(() => {
     if (!nativeDirty) return
-    const timer = window.setTimeout(() => void flushDesignSave(), 1500)
+    const timer = window.setTimeout(() => void flushDesignSave(), 3000)
     return () => window.clearTimeout(timer)
   }, [nativeDirty, flushDesignSave])
 
@@ -540,7 +549,7 @@ export function DesignWorkspaceView({
       .filter((command): command is DesignCanvasCommandV1 => command !== null)
       .slice(-64)
 
-    const selection = selectActiveCanvasCommandForLatestRequest(commands, {
+    const selection = selectActiveCanvasCommandsForLatestRequest(commands, {
       workspaceRoot,
       documentId: document.id,
       pageId: activePageId
@@ -548,64 +557,64 @@ export function DesignWorkspaceView({
     for (const ignoredCommandId of selection.ignoredCommandIds) {
       processedCanvasCommandsRef.current.add(ignoredCommandId)
     }
-    const command = selection.command
-    if (!command) return
-    if (
-      processedCanvasCommandsRef.current.has(command.idempotencyKey) ||
-      enqueuedCanvasCommandsRef.current.has(command.idempotencyKey)
-    ) {
-      return
-    }
-    enqueuedCanvasCommandsRef.current.add(command.idempotencyKey)
-    const commandScope = canvasCommandScopeRef.current
-    let markProcessed = false
-    const queued = canvasCommandQueueRef.current
-      .catch(() => undefined)
-      .then(async () => {
-        if (commandScope !== canvasCommandScopeRef.current) return
-        const ack = applyCanvasCommand(command, workspaceRoot)
-        if (!ack.ok) {
-          markProcessed = true
-          setAssistantCommandNotice({
-            tone: 'error',
-            message: t('designAssistantApplyFailed')
-          })
-          return
-        }
-        const saved = await flushDesignSave()
-        if (commandScope !== canvasCommandScopeRef.current) return
-        if (saved) {
-          markProcessed = true
-          canvasCommandSaveRetriesRef.current.delete(command.idempotencyKey)
-        } else {
-          const retryCount =
-            (canvasCommandSaveRetriesRef.current.get(command.idempotencyKey) ?? 0) + 1
-          canvasCommandSaveRetriesRef.current.set(command.idempotencyKey, retryCount)
-          if (retryCount < 3) {
-            window.setTimeout(() => {
-              if (commandScope === canvasCommandScopeRef.current) {
-                setCanvasCommandRetryGeneration((value) => value + 1)
-              }
-            }, retryCount * 750)
-          }
-        }
-        setAssistantCommandNotice(saved
-          ? {
-              tone: 'success',
-              message: t('designAssistantApplied', { count: ack.appliedOperations })
-            }
-          : {
+    const pendingCommands = selection.commands.filter(
+      (cmd) =>
+        !processedCanvasCommandsRef.current.has(cmd.idempotencyKey) &&
+        !enqueuedCanvasCommandsRef.current.has(cmd.idempotencyKey)
+    )
+    if (pendingCommands.length === 0) return
+    for (const command of pendingCommands) {
+      enqueuedCanvasCommandsRef.current.add(command.idempotencyKey)
+      const commandScope = canvasCommandScopeRef.current
+      let markProcessed = false
+      const queued = canvasCommandQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (commandScope !== canvasCommandScopeRef.current) return
+          const ack = applyCanvasCommand(command, workspaceRoot)
+          if (!ack.ok) {
+            markProcessed = true
+            setAssistantCommandNotice({
               tone: 'error',
-              message: t('designAssistantSaveFailed')
+              message: t('designAssistantApplyFailed')
             })
-      })
-      .finally(() => {
-        if (markProcessed && commandScope === canvasCommandScopeRef.current) {
-          processedCanvasCommandsRef.current.add(command.idempotencyKey)
-        }
-        enqueuedCanvasCommandsRef.current.delete(command.idempotencyKey)
-      })
-    canvasCommandQueueRef.current = queued
+            return
+          }
+          const saved = await flushDesignSave()
+          if (commandScope !== canvasCommandScopeRef.current) return
+          if (saved) {
+            markProcessed = true
+            canvasCommandSaveRetriesRef.current.delete(command.idempotencyKey)
+          } else {
+            const retryCount =
+              (canvasCommandSaveRetriesRef.current.get(command.idempotencyKey) ?? 0) + 1
+            canvasCommandSaveRetriesRef.current.set(command.idempotencyKey, retryCount)
+            if (retryCount < 3) {
+              window.setTimeout(() => {
+                if (commandScope === canvasCommandScopeRef.current) {
+                  setCanvasCommandRetryGeneration((value) => value + 1)
+                }
+              }, retryCount * 750)
+            }
+          }
+          setAssistantCommandNotice(saved
+            ? {
+                tone: 'success',
+                message: t('designAssistantApplied', { count: ack.appliedOperations })
+              }
+            : {
+                tone: 'error',
+                message: t('designAssistantSaveFailed')
+              })
+        })
+        .finally(() => {
+          if (markProcessed && commandScope === canvasCommandScopeRef.current) {
+            processedCanvasCommandsRef.current.add(command.idempotencyKey)
+          }
+          enqueuedCanvasCommandsRef.current.delete(command.idempotencyKey)
+        })
+      canvasCommandQueueRef.current = queued
+    }
   }, [
     activePageId,
     applyCanvasCommand,
@@ -634,13 +643,39 @@ export function DesignWorkspaceView({
       if (documentId) void handleOpenSavedDocument(documentId)
     }
     const newDocument = (): void => setNewDocDialogOpen(true)
+    const handleDeleted = (event: Event): void => {
+      const detail = (event as CustomEvent<{ documentId?: string; nextActiveDocumentId?: string }>).detail
+      const deletedId = detail?.documentId?.trim()
+      if (!deletedId) return
+      void refreshSavedDocuments().catch(() => undefined)
+      if (useDesignWorkspaceStore.getState().document?.id === deletedId) {
+        forgetActiveDesignDocumentForWorkspace(workspaceRoot)
+        closeDocument()
+        if (detail?.nextActiveDocumentId) {
+          void restoreDesignDocument(detail.nextActiveDocumentId)
+        }
+      }
+    }
+    const handleRenamed = (event: Event): void => {
+      const detail = (event as CustomEvent<{ documentId?: string; name?: string }>).detail
+      if (!detail?.documentId || !detail.name) return
+      void refreshSavedDocuments().catch(() => undefined)
+      const current = useDesignWorkspaceStore.getState().document
+      if (current?.id === detail.documentId) {
+        useDesignWorkspaceStore.setState({ document: { ...current, name: detail.name } })
+      }
+    }
     window.addEventListener('workwise:design-open-document', openDocument)
     window.addEventListener('workwise:design-new-document', newDocument)
+    window.addEventListener('workwise:design-document-deleted', handleDeleted)
+    window.addEventListener('workwise:design-document-renamed', handleRenamed)
     return () => {
       window.removeEventListener('workwise:design-open-document', openDocument)
       window.removeEventListener('workwise:design-new-document', newDocument)
+      window.removeEventListener('workwise:design-document-deleted', handleDeleted)
+      window.removeEventListener('workwise:design-document-renamed', handleRenamed)
     }
-  }, [handleOpenSavedDocument])
+  }, [closeDocument, handleOpenSavedDocument, refreshSavedDocuments, restoreDesignDocument, workspaceRoot])
 
   useEffect(() => {
     const requestedDocumentId = consumeRequestedDesignDocument()
@@ -679,6 +714,43 @@ export function DesignWorkspaceView({
     }
   }
 
+  const handleGenerateCanvasAiImage = async (): Promise<void> => {
+    const currentDocument = useDesignWorkspaceStore.getState().document
+    const prompt = aiImagePrompt.trim()
+    if (
+      aiImageGenerating ||
+      !prompt ||
+      !workspaceRoot ||
+      !currentDocument ||
+      typeof window.workwise?.generateDesignImageAsset !== 'function'
+    ) return
+    setAiImageGenerating(true)
+    try {
+      const result = await window.workwise.generateDesignImageAsset({
+        workspaceRoot,
+        documentId: currentDocument.id,
+        prompt
+      })
+      if (result.ok && result.asset && result.dataUrl) {
+        addImageAsset(result.asset, result.dataUrl)
+        setAiImagePrompt('')
+        setAiImageOpen(false)
+      } else {
+        setOperationNotice({
+          tone: 'error',
+          message: result.message || t('designImageImportFailed')
+        })
+      }
+    } catch (error) {
+      setOperationNotice({
+        tone: 'error',
+        message: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      setAiImageGenerating(false)
+    }
+  }
+
   // 加载预设形状列表（首次打开面板时）
   const loadPresetShapes = async (): Promise<void> => {
     if (presetShapes.length > 0) return
@@ -687,7 +759,7 @@ export function DesignWorkspaceView({
     setPresetShapes(shapes)
   }
 
-  // 插入预设形状到画布中心
+  // 插入预设形状到画布中心（单步原子插入，支持后续修改填充色）
   const handleInsertPreset = async (presetName: string): Promise<void> => {
     if (renderingPreset) return
     if (typeof window.workwise?.renderPresetShape !== 'function') return
@@ -708,22 +780,16 @@ export function DesignWorkspaceView({
           setOperationNotice({ tone: 'error', message: t('designPresetInsertFailed') })
           return
         }
-        useDesignWorkspaceStore.getState().addDefaultElement('preset')
-        // 更新刚添加的元素
-        const state = useDesignWorkspaceStore.getState()
-        const elements = state.getActivePage()?.elements ?? []
-        const last = elements[elements.length - 1]
-        if (last) {
-          state.updateElement(last.id, {
-            presetName,
-            pathData,
-            presetPaths,
-            w: 200,
-            h: 150,
-            x: cx,
-            y: cy
-          })
-        }
+        addPresetElement({
+          presetName,
+          pathData,
+          presetPaths,
+          x: cx,
+          y: cy,
+          w: 200,
+          h: 150,
+          fill: '1E3A5F'
+        })
       } else {
         setOperationNotice({
           tone: 'error',
@@ -963,6 +1029,10 @@ export function DesignWorkspaceView({
           path
         }).catch(() => undefined)
       }
+      if (editorMode === 'pptx' && !nativeControllerRef.current) {
+        setOperationNotice({ tone: 'error', message: t('designPptxNotReady') })
+        return
+      }
       const dataBase64 = editorMode === 'pptx'
         ? (await nativeControllerRef.current!.captureImage('png')).replace(/^data:image\/png;base64,/, '')
         : await designPageToPngBase64(page, assetDataUrls)
@@ -1022,29 +1092,63 @@ export function DesignWorkspaceView({
     }
   }
 
-  // 键盘快捷键：Ctrl/Cmd+Z 撤销，Ctrl/Cmd+Shift+Z 或 Ctrl+Y 重做
+  // 自由画布完整快捷键：Undo/Redo, Delete/Backspace, Cmd+D/G/Shift+G/A/S, Esc, Arrow nudge
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (!document || editorMode === 'pptx') return
-      // 只在焦点不在 input/textarea 时响应（避免与文字编辑冲突）
-      const target = event.target as HTMLElement
+      const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return
       }
-      const isUndo = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z'
-      const isRedo = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'z'
-      const isRedoY = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'y'
-      if (isUndo) {
+      const mod = event.ctrlKey || event.metaKey
+      const key = event.key.toLowerCase()
+      if (mod && !event.shiftKey && key === 'z') {
         event.preventDefault()
         undo()
-      } else if (isRedo || isRedoY) {
+      } else if ((mod && event.shiftKey && key === 'z') || (mod && !event.shiftKey && key === 'y')) {
         event.preventDefault()
         redo()
+      } else if (mod && !event.shiftKey && key === 's') {
+        event.preventDefault()
+        void flushDesignSave()
+      } else if (mod && !event.shiftKey && key === 'd') {
+        event.preventDefault()
+        duplicateSelectedElements()
+      } else if (mod && !event.shiftKey && key === 'a') {
+        event.preventDefault()
+        selectAll()
+      } else if (mod && !event.shiftKey && key === 'g') {
+        event.preventDefault()
+        groupSelectedElements()
+      } else if (mod && event.shiftKey && key === 'g') {
+        event.preventDefault()
+        ungroupSelectedElements()
+      } else if (event.key === 'Delete' || event.key === 'Backspace') {
+        if (useDesignWorkspaceStore.getState().selectedElementIds.length > 0) {
+          event.preventDefault()
+          removeSelectedElements()
+        }
+      } else if (event.key === 'Escape') {
+        clearSelection()
+      } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        const state = useDesignWorkspaceStore.getState()
+        const page = state.getActivePage()
+        if (!page || state.selectedElementIds.length === 0) return
+        event.preventDefault()
+        const step = event.shiftKey ? 10 : 1
+        const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0
+        const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0
+        for (const id of state.selectedElementIds) {
+          const el = page.elements.find((item) => item.id === id)
+          if (el && !el.locked) {
+            state.updateElement(id, { x: el.x + dx, y: el.y + dy })
+          }
+        }
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [document, editorMode, undo, redo])
+  }, [clearSelection, document, duplicateSelectedElements, editorMode, flushDesignSave, groupSelectedElements, redo, removeSelectedElements, selectAll, undo, ungroupSelectedElements, updateSelectedElements])
   const [sidebarTab, setSidebarTab] = useState<'assistant' | 'properties' | 'layers' | 'shapes'>('assistant')
   const [pptxSlidesRailOpen, setPptxSlidesRailOpen] = useState(() => window.innerWidth >= 900)
   const [pptxPanelsOpen, setPptxPanelsOpen] = useState(false)
@@ -1052,8 +1156,8 @@ export function DesignWorkspaceView({
   return (
     <div className="ds-opaque-work-surface ds-no-drag flex h-full min-h-0 flex-col bg-ds-main">
       <SurveyDraftEditorNotice workspace={workspaceRoot} documentId={document?.id} save={flushDesignSave} />
-      {/* 顶栏 */}
-      <header className="ds-drag flex h-12 shrink-0 items-center gap-2 border-b border-ds-border-muted px-3">
+      {/* 顶栏（精简 44px 单行） */}
+      <header className="ds-drag flex h-11 shrink-0 items-center gap-2 border-b border-ds-border-muted px-3">
         {leftSidebarCollapsed ? (
           <SidebarTitlebarToggleButton
             onClick={onToggleLeftSidebar}
@@ -1186,12 +1290,29 @@ export function DesignWorkspaceView({
                 ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.85} />
                 : <ImagePlus className="h-4 w-4" strokeWidth={1.85} />}
             </button>
+            <button
+              type="button"
+              onClick={() => setAiImageOpen((v) => !v)}
+              disabled={aiImageGenerating}
+              className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] transition ${
+                aiImageOpen
+                  ? 'bg-accent/15 text-accent'
+                  : 'text-ds-faint hover:bg-ds-hover/60 hover:text-ds-ink'
+              } disabled:cursor-not-allowed disabled:opacity-40`}
+              title={t('designAiImageGenerate')}
+              aria-label={t('designAiImageGenerate')}
+            >
+              {aiImageGenerating
+                ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.85} />
+                : <Sparkles className="h-3.5 w-3.5" strokeWidth={1.85} />}
+              <span className="hidden xl:inline">{t('designAiImageGenerate')}</span>
+            </button>
             <div className="mx-1 h-5 w-px bg-ds-border-muted" />
             <button
               type="button"
-              onClick={() => { void loadPresetShapes(); setPresetPanelOpen((v) => !v) }}
+              onClick={() => { void loadPresetShapes(); setSidebarTab('shapes') }}
               className={`flex h-7 w-7 items-center justify-center rounded-lg transition ${
-                presetPanelOpen ? 'bg-accent/15 text-accent' : 'text-ds-faint hover:bg-ds-hover/60 hover:text-ds-ink'
+                sidebarTab === 'shapes' ? 'bg-accent/15 text-accent' : 'text-ds-faint hover:bg-ds-hover/60 hover:text-ds-ink'
               }`}
               title={t('designPresetShapes')}
               aria-label={t('designPresetShapes')}
@@ -1361,10 +1482,10 @@ export function DesignWorkspaceView({
               role={operationNotice.tone === 'error' ? 'alert' : 'status'}
               className={`flex min-h-8 shrink-0 items-center justify-between border-b px-3 text-[12px] ${
                 operationNotice.tone === 'error'
-                  ? 'border-red-200 bg-red-50 text-red-700'
+                  ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/50 dark:bg-red-950/50 dark:text-red-200'
                   : operationNotice.tone === 'warning'
-                    ? 'border-amber-200 bg-amber-50 text-amber-800'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/50 dark:text-amber-200'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/50 dark:text-emerald-200'
               }`}
             >
               <span className="truncate">{operationNotice.message}</span>
@@ -1451,35 +1572,38 @@ export function DesignWorkspaceView({
               </button>
             </div>
           ) : null}
-          {/* 预设形状面板（可折叠） */}
-          {editorMode === 'canvas' && presetPanelOpen ? (
-            <div className="flex max-h-48 shrink-0 flex-col border-b border-ds-border-muted bg-ds-card/95">
-              <div className="flex items-center gap-2 border-b border-ds-border-muted px-3 py-1.5">
-                <input
-                  type="text"
-                  value={presetSearch}
-                  onChange={(e) => setPresetSearch(e.target.value)}
-                  placeholder={t('designPresetSearch')}
-                  className="min-w-0 flex-1 rounded-md border border-ds-border bg-ds-card px-2 py-1 text-[12px] text-ds-ink outline-none focus:border-accent"
-                />
-                <span className="text-[11px] text-ds-faint">{presetShapes.length}</span>
-              </div>
-              <div className="flex flex-wrap content-start gap-1 overflow-y-auto p-2">
-                {presetShapes
-                  .filter((name) => !presetSearch || name.toLowerCase().includes(presetSearch.toLowerCase()))
-                  .slice(0, 60)
-                  .map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      onClick={() => void handleInsertPreset(name)}
-                      disabled={renderingPreset}
-                      className="rounded-md border border-ds-border bg-ds-card px-2 py-1 text-[11px] text-ds-faint transition hover:border-accent hover:text-accent disabled:opacity-40"
-                    >
-                      {name}
-                    </button>
-                  ))}
-              </div>
+          {/* AI 生图快捷栏（自由画布） */}
+          {editorMode === 'canvas' && aiImageOpen ? (
+            <div className="flex shrink-0 items-center gap-2 border-b border-ds-border-muted bg-ds-card px-3 py-2">
+              <input
+                type="text"
+                value={aiImagePrompt}
+                onChange={(e) => setAiImagePrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleGenerateCanvasAiImage()
+                  if (e.key === 'Escape') setAiImageOpen(false)
+                }}
+                placeholder={t('designAiImagePromptPlaceholder')}
+                disabled={aiImageGenerating}
+                className="min-w-0 flex-1 rounded-lg border border-ds-border bg-ds-main px-2.5 py-1.5 text-[12px] text-ds-ink outline-none focus:border-accent"
+              />
+              <button
+                type="button"
+                disabled={aiImageGenerating || !aiImagePrompt.trim()}
+                onClick={() => void handleGenerateCanvasAiImage()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-45"
+              >
+                {aiImageGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {aiImageGenerating ? t('designAiImageGenerating') : t('designAiImageGenerate')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiImageOpen(false)}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-ds-faint hover:bg-ds-hover hover:text-ds-ink"
+                aria-label={t('close')}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           ) : null}
           {editorMode === 'canvas' && isFlatImagePage ? (
@@ -1563,14 +1687,38 @@ export function DesignWorkspaceView({
 
       <DesignNewDocumentDialog
         open={newDocDialogOpen}
+        defaultKind={typeof window.workwise?.createDesignPptxDocument === 'function' ? 'pptx' : 'free-canvas'}
         onClose={() => setNewDocDialogOpen(false)}
-        onCreate={(options) => {
+        onCreate={(options: DesignNewDocumentOptions) => {
           void (async () => {
             if (!(await flushDesignSave())) {
               setOperationNotice({
                 tone: 'error',
                 message: t('designSaveFailed')
               })
+              return
+            }
+            if (options.kind === 'pptx' && typeof window.workwise?.createDesignPptxDocument === 'function') {
+              const created = await window.workwise.createDesignPptxDocument({
+                workspaceRoot,
+                name: options.name,
+                format: options.format === 'ppt43' ? 'ppt43' : 'ppt169'
+              })
+              if (!created.ok || !created.document) {
+                setOperationNotice({
+                  tone: 'error',
+                  message: created.message || t('designSaveFailed')
+                })
+                return
+              }
+              loadDocument(created.document, {
+                activePageId: created.activePageId,
+                persistedRevision: created.document.revision
+              })
+              rememberActiveDesignDocument(workspaceRoot, created.document.id)
+              void refreshSavedDocuments().catch(() => undefined)
+              window.dispatchEvent(new CustomEvent('workwise:design-documents-changed'))
+              setNewDocDialogOpen(false)
               return
             }
             createNewDocument({

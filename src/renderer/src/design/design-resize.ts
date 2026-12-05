@@ -32,61 +32,90 @@ export type ElementBounds = {
   h: number
 }
 
+export type ResizeOptions = {
+  rotation?: number
+  preserveAspectRatio?: boolean
+}
+
 /**
  * 根据手柄方向和鼠标 delta，计算缩放后的元素边界。
+ * 支持旋转元素（局部坐标系投影 + 锚点反算）以及 Shift 等比缩放。
  *
  * @param handle 手柄方向
  * @param start 缩放开始时的元素边界
  * @param deltaX 鼠标 X 位移（SVG 坐标系）
  * @param deltaY 鼠标 Y 位移（SVG 坐标系）
+ * @param options 可选旋转角度与等比锁定
  * @returns 新的元素边界（已取整，w/h ≥ MIN_ELEMENT_SIZE）
  */
 export function computeResizedBounds(
   handle: ResizeHandle,
   start: ElementBounds,
   deltaX: number,
-  deltaY: number
+  deltaY: number,
+  options?: ResizeOptions
 ): ElementBounds {
-  let { x, y, w, h } = start
+  const rotation = options?.rotation ?? 0
+  const preserveAspectRatio = options?.preserveAspectRatio === true
+  const isCorner = handle.length === 2
+  const aspect = start.h > 0 ? start.w / start.h : 1
 
-  // 水平方向
-  if (handle.includes('e')) {
-    // 右边移动：w 变
-    w = start.w + deltaX
-  } else if (handle.includes('w')) {
-    // 左边移动：x 和 w 同时变（右边固定）
-    x = start.x + deltaX
-    w = start.w - deltaX
-  }
+  // Rotate world delta into element-local axes when rotated
+  const rad = (rotation * Math.PI) / 180
+  const cos = Math.cos(rad)
+  const sin = Math.sin(rad)
+  const localDx = rotation !== 0 ? deltaX * cos + deltaY * sin : deltaX
+  const localDy = rotation !== 0 ? -deltaX * sin + deltaY * cos : deltaY
 
-  // 垂直方向
-  if (handle.includes('s')) {
-    // 下边移动：h 变
-    h = start.h + deltaY
-  } else if (handle.includes('n')) {
-    // 上边移动：y 和 h 同时变（下边固定）
-    y = start.y + deltaY
-    h = start.h - deltaY
-  }
+  let dw = 0
+  let dh = 0
+  if (handle.includes('e')) dw = localDx
+  else if (handle.includes('w')) dw = -localDx
+  if (handle.includes('s')) dh = localDy
+  else if (handle.includes('n')) dh = -localDy
 
-  // 最小尺寸约束：如果 w 缩到小于 MIN，回拉 x 使右边不超过原右边
-  if (w < MIN_ELEMENT_SIZE) {
-    // 如果是左边拖（w 方向），x 需要回退，保持右边不动
-    if (handle.includes('w')) {
-      x = start.x + start.w - MIN_ELEMENT_SIZE
+  let w = start.w + dw
+  let h = start.h + dh
+
+  if (preserveAspectRatio && isCorner && Number.isFinite(aspect) && aspect > 0) {
+    if (Math.abs(dw) / Math.max(1, start.w) >= Math.abs(dh) / Math.max(1, start.h)) {
+      w = Math.max(MIN_ELEMENT_SIZE, w)
+      h = Math.max(MIN_ELEMENT_SIZE, w / aspect)
+    } else {
+      h = Math.max(MIN_ELEMENT_SIZE, h)
+      w = Math.max(MIN_ELEMENT_SIZE, h * aspect)
     }
-    w = MIN_ELEMENT_SIZE
-  }
-  if (h < MIN_ELEMENT_SIZE) {
-    if (handle.includes('n')) {
-      y = start.y + start.h - MIN_ELEMENT_SIZE
-    }
-    h = MIN_ELEMENT_SIZE
+  } else {
+    w = Math.max(MIN_ELEMENT_SIZE, w)
+    h = Math.max(MIN_ELEMENT_SIZE, h)
   }
 
+  // Axis-aligned fast path (preserves exact legacy rounding & anchor semantics)
+  if (rotation === 0) {
+    let x = start.x
+    let y = start.y
+    if (handle.includes('w')) x = start.x + start.w - w
+    if (handle.includes('n')) y = start.y + start.h - h
+    return {
+      x: Math.round(x),
+      y: Math.round(y),
+      w: Math.round(w),
+      h: Math.round(h)
+    }
+  }
+
+  // Rotated resize: keep opposite anchor edge/corner stationary in world space
+  const startCx = start.x + start.w / 2
+  const startCy = start.y + start.h / 2
+  const signX = handle.includes('e') ? 1 : handle.includes('w') ? -1 : 0
+  const signY = handle.includes('s') ? 1 : handle.includes('n') ? -1 : 0
+  const localCenterShiftX = (signX * (w - start.w)) / 2
+  const localCenterShiftY = (signY * (h - start.h)) / 2
+  const nextCx = startCx + localCenterShiftX * cos - localCenterShiftY * sin
+  const nextCy = startCy + localCenterShiftX * sin + localCenterShiftY * cos
   return {
-    x: Math.round(x),
-    y: Math.round(y),
+    x: Math.round(nextCx - w / 2),
+    y: Math.round(nextCy - h / 2),
     w: Math.round(w),
     h: Math.round(h)
   }

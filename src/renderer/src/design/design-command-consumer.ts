@@ -31,3 +31,31 @@ export function selectActiveCanvasCommandForLatestRequest(
       .map((command) => command.idempotencyKey)
   }
 }
+
+/**
+ * Selects ALL matching commands for the active workspace/document/page in order
+ * so multi-batch AI tool calls in a single turn are applied sequentially instead
+ * of silently dropping batch #2 and beyond.
+ */
+export function selectActiveCanvasCommandsForLatestRequest(
+  commands: DesignCanvasCommandV1[],
+  target: ActiveDesignCanvasTarget
+): {
+  commands: DesignCanvasCommandV1[]
+  ignoredCommandIds: string[]
+} {
+  const matched: DesignCanvasCommandV1[] = []
+  const ignoredCommandIds: string[] = []
+  for (const command of commands) {
+    if (
+      command.workspaceRoot === target.workspaceRoot &&
+      command.documentId === target.documentId &&
+      command.pageId === target.pageId
+    ) {
+      matched.push(command)
+    } else {
+      ignoredCommandIds.push(command.idempotencyKey)
+    }
+  }
+  return { commands: matched, ignoredCommandIds }
+}

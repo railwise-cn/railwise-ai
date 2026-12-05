@@ -1,5 +1,6 @@
-import type { ReactElement, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { formatSvgColor, type DesignElement } from '@shared/design-document'
+import { computePathLocalTransform, DEFAULT_DESIGN_FONT_FAMILY } from '@shared/design-svg-serializer'
 
 /**
  * 把单个 DesignElement 渲染为对应的 SVG 子节点。
@@ -90,16 +91,24 @@ export function DesignElementRenderer({
         />
       )
 
-    case 'path':
+    case 'path': {
+      const pathD = element.pathData ?? `M${element.x},${element.y} L${element.x + element.w},${element.y + element.h}`
+      const localTransform = computePathLocalTransform(pathD, element.x, element.y, element.w, element.h)
+      const combinedTransform = [transform, localTransform].filter(Boolean).join(' ') || undefined
       return (
         <path
-          d={element.pathData ?? `M${element.x},${element.y} L${element.x + element.w},${element.y + element.h}`}
+          d={pathD}
           {...styleProps}
-          {...(transform ? { transform } : {})}
+          {...(combinedTransform ? { transform: combinedTransform } : {})}
         />
       )
+    }
 
     case 'text': {
+      const rawText = element.text ?? ''
+      const lines = rawText.split(/\r?\n/)
+      const fontSize = element.fontSize ?? 24
+      const lineStep = Math.round(fontSize * (element.lineHeight ?? 1.35))
       const textX = element.textAlign === 'center'
         ? element.x + element.w / 2
         : element.textAlign === 'right'
@@ -108,16 +117,22 @@ export function DesignElementRenderer({
       return (
         <text
           x={textX}
-          y={element.y + (element.fontSize ?? 24)}
-          fontSize={element.fontSize ?? 24}
-          fontFamily={element.fontFamily ?? "system-ui, 'Microsoft YaHei', sans-serif"}
+          y={element.y + fontSize}
+          fontSize={fontSize}
+          fontFamily={element.fontFamily ?? DEFAULT_DESIGN_FONT_FAMILY}
           fontWeight={element.fontWeight ?? 'normal'}
           {...(element.letterSpacing !== undefined ? { letterSpacing: element.letterSpacing } : {})}
           textAnchor={textAnchorForAlign(element.textAlign)}
           {...styleProps}
           {...(transform ? { transform } : {})}
         >
-          {element.text ?? ''}
+          {lines.length <= 1
+            ? rawText
+            : lines.map((line, index) => (
+              <tspan key={`${element.id}-line-${index}`} x={textX} dy={index === 0 ? 0 : lineStep}>
+                {line || ' '}
+              </tspan>
+            ))}
         </text>
       )
     }

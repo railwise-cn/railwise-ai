@@ -175,7 +175,7 @@ describe('Design PPTX ZIP preflight', () => {
     await expect(preflightPptxForDesignImport(above)).rejects.toThrow('500 slides')
   })
 
-  it('rejects an archive with more than 4096 central-directory entries', async () => {
+  it('rejects an archive with more than 20000 central-directory entries', { timeout: 20_000 }, async () => {
     const { root } = await createImportRoot()
     const path = await writePptx(root, (zip) => {
       for (let index = 0; index < PPTX_IMPORT_LIMITS.entries; index += 1) {
@@ -183,7 +183,7 @@ describe('Design PPTX ZIP preflight', () => {
       }
     })
 
-    await expect(preflightPptxForDesignImport(path)).rejects.toThrow('4096 entries')
+    await expect(preflightPptxForDesignImport(path)).rejects.toThrow('20000 entries')
   })
 
   it('rejects case-insensitive duplicate ZIP entry paths', async () => {

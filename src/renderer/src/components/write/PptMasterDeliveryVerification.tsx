@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { CheckCircle2, Loader2, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { ExternalLink, Loader2, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type {
   PptMasterDeliverableVerifyRequest,
   PptMasterDeliverableVerifyResult
 } from '@shared/ppt-master-services'
 import { useChatStore } from '../../store/chat-store'
+import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
 
 function latestAssistantClaim(
   blocks: Array<{ kind: string; text?: string }>
@@ -54,10 +55,12 @@ export function PptMasterDeliveryVerification({
 }: {
   workspaceRoot: string
 }): ReactElement | null {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language)
   const blocks = useChatStore((state) => state.blocks)
   const [result, setResult] = useState<PptMasterDeliverableVerifyResult | null>(null)
   const [busy, setBusy] = useState(false)
+  const [openingDesign, setOpeningDesign] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [resolvedProjectDir, setResolvedProjectDir] = useState<string | null>(null)
   const lastClaimRef = useRef<string | null>(null)
@@ -163,6 +166,32 @@ export function PptMasterDeliveryVerification({
 
   if (!claim || !resolvedProjectDir) return null
 
+  const handleOpenInDesign = async (): Promise<void> => {
+    const filePath = result?.file?.path
+    if (!filePath || openingDesign || typeof window.workwise?.importPptxToDesign !== 'function') return
+    setOpeningDesign(true)
+    setError(null)
+    try {
+      const imported = await window.workwise.importPptxToDesign({
+        workspaceRoot,
+        sourcePath: filePath
+      })
+      if (!imported.ok || !imported.document) {
+        throw new Error(imported.message || (zh ? '无法在设计工作区打开此 PPTX。' : 'Failed to open PPTX in Design.'))
+      }
+      useDesignWorkspaceStore.setState({ workspaceRoot })
+      useDesignWorkspaceStore.getState().loadDocument(imported.document, {
+        activePageId: imported.activePageId,
+        persistedRevision: null
+      })
+      useChatStore.getState().setRoute('design')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setOpeningDesign(false)
+    }
+  }
+
   const PassIcon = result?.ok ? ShieldCheck : ShieldAlert
   return (
     <div
@@ -181,14 +210,31 @@ export function PptMasterDeliveryVerification({
           <PassIcon className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.9} />
         )}
         <div className="min-w-0 flex-1">
-          <div className="font-semibold">
-            {busy
-              ? t('pptVerifyRunning')
-              : result?.ok
-                ? t('pptVerifyPassed')
-                : result
-                  ? t('pptVerifyFailed')
-                  : t('pptVerifyChecking')}
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-semibold">
+              {busy
+                ? t('pptVerifyRunning')
+                : result?.ok
+                  ? t('pptVerifyPassed')
+                  : result
+                    ? t('pptVerifyFailed')
+                    : t('pptVerifyChecking')}
+            </div>
+            {result?.file?.path ? (
+              <button
+                type="button"
+                disabled={openingDesign}
+                onClick={() => void handleOpenInDesign()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-current/25 bg-white/70 px-2 py-0.5 text-[11px] font-medium transition hover:bg-white dark:bg-white/10 dark:hover:bg-white/15 disabled:opacity-50"
+              >
+                {openingDesign ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <ExternalLink className="h-3 w-3" strokeWidth={1.8} />
+                )}
+                {zh ? '在设计中打开' : 'Open in Design'}
+              </button>
+            ) : null}
           </div>
           {error ? (
             <div className="mt-0.5 text-red-600 dark:text-red-300">{error}</div>

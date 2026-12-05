@@ -1,74 +1,110 @@
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, FilePlus2, X } from 'lucide-react'
+import { Check, FilePlus2, Presentation, Shapes, X } from 'lucide-react'
 import {
   DEFAULT_DESIGN_CANVAS_FORMAT,
-  DESIGN_CANVAS_FORMATS,
   DESIGN_CANVAS_PRESETS,
   canvasSizeForFormat,
   type DesignCanvasFormat
 } from '@shared/design-document'
 
-type Props = {
-  open: boolean
-  onClose: () => void
-  onCreate: (options: {
-    name: string
-    format: DesignCanvasFormat
-    customSize?: { width: number; height: number }
-  }) => void
+export type DesignNewDocumentOptions = {
+  kind: 'pptx' | 'free-canvas'
+  name: string
+  format: DesignCanvasFormat
+  customSize?: { width: number; height: number }
 }
 
+type Props = {
+  open: boolean
+  defaultKind?: 'pptx' | 'free-canvas'
+  onClose: () => void
+  onCreate: (options: DesignNewDocumentOptions) => void
+}
+
+const PPTX_PRESETS = DESIGN_CANVAS_PRESETS.filter(
+  (preset) => preset.format === 'ppt169' || preset.format === 'ppt43'
+)
+
 /**
- * 新建文档对话框。
- *
- * 让用户选文档名 + 画布尺寸（9 种预设或自定义）。
- * 尺寸预设来自 DESIGN_CANVAS_PRESETS（✅ 已核实各预设尺寸）。
- * custom 格式时显示宽高输入框，支持任意正整数像素
- * （✅ canvas_contract.py 只要求正数 + 原点 0,0）。
- *
- * 对话框样式参考 WriteExportDialog（同项目对话框视觉一致性）。
+ * 新建设计文档对话框：明确区分「演示文稿（原生 .pptx）」与「自由视觉画布」。
  */
-export function DesignNewDocumentDialog({ open, onClose, onCreate }: Props): ReactElement | null {
+export function DesignNewDocumentDialog({
+  open,
+  defaultKind = 'pptx',
+  onClose,
+  onCreate
+}: Props): ReactElement | null {
   const { t } = useTranslation('common')
+  const [kind, setKind] = useState<'pptx' | 'free-canvas'>(defaultKind)
   const [name, setName] = useState('')
   const [format, setFormat] = useState<DesignCanvasFormat>(DEFAULT_DESIGN_CANVAS_FORMAT)
   const [customWidth, setCustomWidth] = useState('1280')
   const [customHeight, setCustomHeight] = useState('720')
 
+  useEffect(() => {
+    if (!open) return
+    setKind(defaultKind)
+    setFormat(DEFAULT_DESIGN_CANVAS_FORMAT)
+  }, [defaultKind, open])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose, open])
+
   if (!open) return null
+
+  const effectiveFormat: DesignCanvasFormat =
+    kind === 'pptx' && format !== 'ppt169' && format !== 'ppt43'
+      ? 'ppt169'
+      : format
 
   const handleCreate = (): void => {
     const trimmedName = name.trim() || t('designUntitled')
-    const options: { name: string; format: DesignCanvasFormat; customSize?: { width: number; height: number } } = {
+    const options: DesignNewDocumentOptions = {
+      kind,
       name: trimmedName,
-      format
+      format: effectiveFormat
     }
-    if (format === 'custom') {
+    if (kind === 'free-canvas' && effectiveFormat === 'custom') {
       const w = Math.max(1, Math.round(Number(customWidth) || 1280))
       const h = Math.max(1, Math.round(Number(customHeight) || 720))
       options.customSize = { width: w, height: h }
     }
     onCreate(options)
-    // 重置
     setName('')
     setFormat(DEFAULT_DESIGN_CANVAS_FORMAT)
     setCustomWidth('1280')
     setCustomHeight('720')
   }
 
-  // 预览当前选中尺寸
   const previewSize = canvasSizeForFormat(
-    format,
-    format === 'custom'
+    effectiveFormat,
+    kind === 'free-canvas' && effectiveFormat === 'custom'
       ? { width: Number(customWidth) || 0, height: Number(customHeight) || 0 }
       : undefined
   )
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/38 px-4 py-6 backdrop-blur-sm">
-      <div className="flex max-h-[88vh] w-full max-w-lg min-w-0 flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_28px_80px_rgba(15,23,42,0.28)]">
-        {/* Header */}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/38 px-4 py-6 backdrop-blur-sm"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="flex max-h-[88vh] w-full max-w-lg min-w-0 flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_28px_80px_rgba(15,23,42,0.28)]"
+      >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/12 text-accent">
@@ -93,8 +129,57 @@ export function DesignNewDocumentDialog({ open, onClose, onCreate }: Props): Rea
           </button>
         </div>
 
-        {/* Body */}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {/* 文档类型 */}
+          <div className="mb-4">
+            <label className="mb-1.5 block text-[12.5px] font-medium text-ds-ink">
+              {t('designDocumentKindLabel')}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setKind('pptx')
+                  if (format !== 'ppt169' && format !== 'ppt43') setFormat('ppt169')
+                }}
+                className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                  kind === 'pptx'
+                    ? 'border-accent bg-accent/10'
+                    : 'border-ds-border bg-ds-card hover:bg-ds-hover/40'
+                }`}
+              >
+                <Presentation className={`mt-0.5 h-4 w-4 shrink-0 ${kind === 'pptx' ? 'text-accent' : 'text-ds-faint'}`} />
+                <span className="min-w-0">
+                  <span className={`block text-[12.5px] font-semibold ${kind === 'pptx' ? 'text-accent' : 'text-ds-ink'}`}>
+                    {t('designDocumentKindPptx')}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-4 text-ds-faint">
+                    {t('designDocumentKindPptxDesc')}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setKind('free-canvas')}
+                className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition ${
+                  kind === 'free-canvas'
+                    ? 'border-accent bg-accent/10'
+                    : 'border-ds-border bg-ds-card hover:bg-ds-hover/40'
+                }`}
+              >
+                <Shapes className={`mt-0.5 h-4 w-4 shrink-0 ${kind === 'free-canvas' ? 'text-accent' : 'text-ds-faint'}`} />
+                <span className="min-w-0">
+                  <span className={`block text-[12.5px] font-semibold ${kind === 'free-canvas' ? 'text-accent' : 'text-ds-ink'}`}>
+                    {t('designDocumentKindCanvas')}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-4 text-ds-faint">
+                    {t('designDocumentKindCanvasDesc')}
+                  </span>
+                </span>
+              </button>
+            </div>
+          </div>
+
           {/* 文档名 */}
           <div className="mb-4">
             <label className="mb-1.5 block text-[12.5px] font-medium text-ds-ink">
@@ -113,76 +198,90 @@ export function DesignNewDocumentDialog({ open, onClose, onCreate }: Props): Rea
             />
           </div>
 
-          {/* 尺寸预设网格 */}
+          {/* 尺寸预设 */}
           <div className="mb-2">
             <label className="mb-1.5 block text-[12.5px] font-medium text-ds-ink">
               {t('designCanvasSize')}
             </label>
           </div>
-          <div className="grid grid-cols-3 gap-2">
-            {DESIGN_CANVAS_PRESETS.map((preset) => (
-              <SizePresetCard
-                key={preset.format}
-                selected={format === preset.format}
-                onClick={() => setFormat(preset.format)}
-                label={t(preset.labelKey)}
-                width={preset.width}
-                height={preset.height}
-              />
-            ))}
-            {/* 自定义 */}
-            <SizePresetCard
-              selected={format === 'custom'}
-              onClick={() => setFormat('custom')}
-              label={t('designFormatCustom')}
-              width={null}
-              height={null}
-            />
-          </div>
-
-          {/* 自定义尺寸输入 */}
-          {format === 'custom' ? (
-            <div className="mt-3 rounded-xl border border-ds-border-muted bg-ds-subtle/40 p-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-ds-faint">
-                    {t('designCustomWidth')}
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={50000}
-                    value={customWidth}
-                    onChange={(e) => setCustomWidth(e.target.value)}
-                    className="w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[13px] text-ds-ink outline-none focus:border-accent"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-ds-faint">
-                    {t('designCustomHeight')}
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={50000}
-                    value={customHeight}
-                    onChange={(e) => setCustomHeight(e.target.value)}
-                    className="w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[13px] text-ds-ink outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-              <p className="mt-2 text-[11px] text-ds-faint">
-                {t('designCustomHint', { width: previewSize.width, height: previewSize.height })}
-              </p>
+          {kind === 'pptx' ? (
+            <div className="grid grid-cols-2 gap-2">
+              {PPTX_PRESETS.map((preset) => (
+                <SizePresetCard
+                  key={preset.format}
+                  selected={effectiveFormat === preset.format}
+                  onClick={() => setFormat(preset.format)}
+                  label={t(preset.labelKey)}
+                  width={preset.width}
+                  height={preset.height}
+                />
+              ))}
             </div>
           ) : (
-            <p className="mt-3 text-[11.5px] text-ds-faint">
-              {previewSize.width} × {previewSize.height} px
-            </p>
+            <>
+              <div className="grid grid-cols-3 gap-2">
+                {DESIGN_CANVAS_PRESETS.map((preset) => (
+                  <SizePresetCard
+                    key={preset.format}
+                    selected={effectiveFormat === preset.format}
+                    onClick={() => setFormat(preset.format)}
+                    label={t(preset.labelKey)}
+                    width={preset.width}
+                    height={preset.height}
+                  />
+                ))}
+                <SizePresetCard
+                  selected={effectiveFormat === 'custom'}
+                  onClick={() => setFormat('custom')}
+                  label={t('designFormatCustom')}
+                  width={null}
+                  height={null}
+                />
+              </div>
+
+              {effectiveFormat === 'custom' ? (
+                <div className="mt-3 rounded-xl border border-ds-border-muted bg-ds-subtle/40 p-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-ds-faint">
+                        {t('designCustomWidth')}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={50000}
+                        value={customWidth}
+                        onChange={(e) => setCustomWidth(e.target.value)}
+                        className="w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[13px] text-ds-ink outline-none focus:border-accent"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-ds-faint">
+                        {t('designCustomHeight')}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={50000}
+                        value={customHeight}
+                        onChange={(e) => setCustomHeight(e.target.value)}
+                        className="w-full rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[13px] text-ds-ink outline-none focus:border-accent"
+                      />
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] text-ds-faint">
+                    {t('designCustomHint', { width: previewSize.width, height: previewSize.height })}
+                  </p>
+                </div>
+              ) : (
+                <p className="mt-3 text-[11.5px] text-ds-faint">
+                  {previewSize.width} × {previewSize.height} px
+                </p>
+              )}
+            </>
           )}
         </div>
 
-        {/* Footer */}
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-ds-border-muted px-5 py-3.5">
           <button
             type="button"
@@ -205,9 +304,6 @@ export function DesignNewDocumentDialog({ open, onClose, onCreate }: Props): Rea
   )
 }
 
-/**
- * 尺寸预设卡片。显示格式名 + 尺寸 + 缩略比例框。
- */
 function SizePresetCard({
   selected,
   onClick,
@@ -221,7 +317,6 @@ function SizePresetCard({
   width: number | null
   height: number | null
 }): ReactElement {
-  // 计算缩略框的宽高比（最大 32×24 内）
   let thumbW = 24
   let thumbH = 18
   if (width !== null && height !== null && width > 0 && height > 0) {
@@ -258,9 +353,7 @@ function SizePresetCard({
       ) : (
         <span className="text-[10px] text-ds-faint">∞</span>
       )}
-      {selected ? (
-        <Check className="h-3 w-3 text-accent" strokeWidth={2.2} />
-      ) : null}
+      {selected ? <Check className="h-3 w-3 text-accent" strokeWidth={2.2} /> : null}
     </button>
   )
 }

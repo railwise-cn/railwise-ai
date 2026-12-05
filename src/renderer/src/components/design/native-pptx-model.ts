@@ -58,15 +58,68 @@ export function nativeElementEntries(elements: readonly PptxElement[], ancestors
   ])
 }
 
+export type NativePptxSlideOp =
+  | { kind: 'add'; afterIndex?: number }
+  | { kind: 'delete'; index: number }
+  | { kind: 'move'; from: number; to: number }
+
+export type NativePptxProposal = {
+  summary: string
+  updates: ElementUpdate[]
+  additions?: Array<Record<string, unknown>>
+  deletions?: string[]
+  slideOps?: NativePptxSlideOp[]
+  snapshot: NativePptxSnapshot
+}
+
+const ADDITION_TYPES = new Set(['text', 'shape', 'line'])
+
+function extractJsonObject(text: string): string {
+  const trimmed = text.trim()
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const candidate = fenced ? fenced[1].trim() : trimmed
+  const start = candidate.indexOf('{')
+  if (start < 0) return candidate
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < candidate.length; i += 1) {
+    const ch = candidate[i]
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{') {
+      depth += 1
+    } else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return candidate.slice(start, i + 1)
+    }
+  }
+  return candidate.slice(start)
+}
+
 export function nativePptxPrompt(request: string, snapshot: NativePptxSnapshot): string {
   const slideProperties = Object.fromEntries(Object.entries(snapshot.slide).filter(([key]) => key !== 'elements'))
   const entries = nativeElementEntries(snapshot.slide.elements)
   return [
     'You are proposing edits to the currently open RailWise AI native PPTX slide.',
-    'Return ONLY one JSON object: {"summary":"short description","updates":[{"elementId":"existing id","patch":{...}}]}.',
+    'Return ONLY one JSON object: {"summary":"short description","updates":[{"elementId":"existing id","patch":{...}}],"additions":[...],"deletions":[...],"slideOps":[...]}.',
+    'Omit additions, deletions, or slideOps when not needed (updates alone is preferred for modifying existing elements).',
     'Do not call tools, write files or execute commands. This is a proposal; the user reviews it before applying.',
     'All updates must target existing objects on this slide, including objects nested in groups. A batch is one undo step.',
     `Allowed patch keys: ${[...PATCH_KEYS].join(', ')}. Nested properties replace the full property: retain existing unrelated values.`,
+    'Optional additions support type "text", "shape", or "line" with x, y, width, height and optional text/textStyle/shapeStyle/name.',
+    'Optional deletions is an array of existing non-protected element ids on this slide.',
+    'Optional slideOps entries support {"kind":"add","afterIndex":n}, {"kind":"delete","index":n}, or {"kind":"move","from":a,"to":b}.',
     'Do not change locked/protected objects. No source, URLs, raw XML, relationship, lock or object identity changes.',
     'When changing text, update textSegments as well so the rich-text runs agree with text.',
     'For table/chart edits preserve existing structure and change only requested cells or data.',
@@ -83,13 +136,11 @@ export function nativePptxPrompt(request: string, snapshot: NativePptxSnapshot):
         parentId: ancestors.at(-1)?.id,
         protected: isProtectedNativeElement(element) || ancestors.some(isProtectedNativeElement)
       })),
-      capabilities: { update: [...PATCH_KEYS], atomicUndo: true, add: false, delete: false, editProtected: false }
+      capabilities: { update: [...PATCH_KEYS], atomicUndo: true, add: true, delete: true, slideOps: true, editProtected: false }
     })}`,
     `User request: ${request}`
   ].join('\n')
 }
-
-export type NativePptxProposal = { summary: string; updates: ElementUpdate[]; snapshot: NativePptxSnapshot }
 
 function preserveSourceProperties(existing: unknown, proposed: unknown): unknown {
   if (Array.isArray(existing) && Array.isArray(proposed)) {
@@ -123,14 +174,35 @@ function safeJson(value: unknown, depth = 0, property = ''): boolean {
 }
 
 export function parseNativePptxProposal(text: string, snapshot: NativePptxSnapshot): NativePptxProposal {
-  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
-  const proposal = JSON.parse(cleaned) as { summary?: unknown; updates?: unknown }
-  if (typeof proposal.summary !== 'string' || !Array.isArray(proposal.updates) || proposal.updates.length === 0 || proposal.updates.length > 1000) {
+  const cleaned = extractJsonObject(text)
+  const proposal = JSON.parse(cleaned) as {
+    summary?: unknown
+    updates?: unknown
+    additions?: unknown
+    deletions?: unknown
+    slideOps?: unknown
+  }
+  const rawUpdates = proposal.updates === undefined ? [] : proposal.updates
+  const rawAdditions = proposal.additions === undefined ? [] : proposal.additions
+  const rawDeletions = proposal.deletions === undefined ? [] : proposal.deletions
+  const rawSlideOps = proposal.slideOps === undefined ? [] : proposal.slideOps
+  if (
+    typeof proposal.summary !== 'string' ||
+    !Array.isArray(rawUpdates) ||
+    !Array.isArray(rawAdditions) ||
+    !Array.isArray(rawDeletions) ||
+    !Array.isArray(rawSlideOps) ||
+    rawUpdates.length + rawAdditions.length + rawDeletions.length + rawSlideOps.length === 0 ||
+    rawUpdates.length > 1000 ||
+    rawAdditions.length > 100 ||
+    rawDeletions.length > 200 ||
+    rawSlideOps.length > 50
+  ) {
     throw new Error('AI must return a summary and a non-empty update batch.')
   }
   const entries = nativeElementEntries(snapshot.slide.elements)
   const updates = new Map<string, ElementUpdate>()
-  for (const value of proposal.updates) {
+  for (const value of rawUpdates) {
     if (!value || typeof value !== 'object') throw new Error('Invalid AI update.')
     const candidate = value as { elementId?: unknown; patch?: unknown }
     const entry = entries.find((item) => item.element.id === candidate.elementId)
@@ -170,7 +242,88 @@ export function parseNativePptxProposal(text: string, snapshot: NativePptxSnapsh
       updates.set(root.id, { slideId: snapshot.slideId, elementId: root.id, patch: { ...prior?.patch, children: updatedRoot.children } })
     }
   }
-  return { summary: proposal.summary, updates: [...updates.values()], snapshot }
+
+  const additions: Array<Record<string, unknown>> = []
+  for (const rawAdd of rawAdditions) {
+    if (!rawAdd || typeof rawAdd !== 'object' || Array.isArray(rawAdd) || !safeJson(rawAdd)) {
+      throw new Error('AI returned an invalid or unsafe element addition.')
+    }
+    const item = rawAdd as Record<string, unknown>
+    const type = typeof item.type === 'string' ? item.type : ''
+    if (!ADDITION_TYPES.has(type)) {
+      throw new Error(`Unsupported AI addition type: ${type || 'unknown'}.`)
+    }
+    for (const key of ['x', 'y', 'width', 'height']) {
+      const num = item[key]
+      if (typeof num !== 'number' || !Number.isFinite(num)) throw new Error(`Invalid addition ${key}.`)
+    }
+    if ((item.width as number) <= 0 || (item.height as number) <= 0) {
+      throw new Error('AI addition must have positive width and height.')
+    }
+    const added: Record<string, unknown> = {
+      ...item,
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      rotation: typeof item.rotation === 'number' && Number.isFinite(item.rotation) ? item.rotation : 0
+    }
+    if (typeof added.text === 'string' && !('textSegments' in added)) {
+      added.textSegments = [{ text: added.text, style: (added.textStyle && typeof added.textStyle === 'object' ? added.textStyle : {}) }]
+    }
+    additions.push(added)
+  }
+
+  const deletions: string[] = []
+  for (const rawId of rawDeletions) {
+    if (typeof rawId !== 'string' || !rawId.trim()) throw new Error('Invalid AI deletion id.')
+    const entry = entries.find((item) => item.element.id === rawId)
+    if (!entry || isProtectedNativeElement(entry.element) || entry.ancestors.some(isProtectedNativeElement)) {
+      throw new Error('AI attempted to delete an unavailable or protected object.')
+    }
+    if (snapshot.selectedIds.length > 0 && ![entry.element.id, ...entry.ancestors.map((p) => p.id)].some((id) => snapshot.selectedIds.includes(id))) {
+      throw new Error('AI attempted to delete an object outside the selected scope.')
+    }
+    const locks = Object.assign({}, ...entry.ancestors.map((parent) => parent.locks ?? {}), entry.element.locks ?? {})
+    if (locks.noSelect || locks.noMove || locks.noResize) {
+      throw new Error('AI attempted to delete a locked object.')
+    }
+    if (!deletions.includes(rawId)) deletions.push(rawId)
+  }
+
+  const slideOps: NativePptxSlideOp[] = []
+  for (const rawOp of rawSlideOps) {
+    if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) {
+      throw new Error('Invalid AI slide operation.')
+    }
+    const op = rawOp as Record<string, unknown>
+    if (op.kind === 'add') {
+      const afterIndex = op.afterIndex === undefined ? undefined : Number(op.afterIndex)
+      if (afterIndex !== undefined && (!Number.isInteger(afterIndex) || afterIndex < 0)) {
+        throw new Error('Invalid slideOps add afterIndex.')
+      }
+      slideOps.push({ kind: 'add', ...(afterIndex !== undefined ? { afterIndex } : {}) })
+    } else if (op.kind === 'delete') {
+      const index = Number(op.index)
+      if (!Number.isInteger(index) || index < 0) throw new Error('Invalid slideOps delete index.')
+      slideOps.push({ kind: 'delete', index })
+    } else if (op.kind === 'move') {
+      const from = Number(op.from)
+      const to = Number(op.to)
+      if (!Number.isInteger(from) || from < 0 || !Number.isInteger(to) || to < 0) {
+        throw new Error('Invalid slideOps move indices.')
+      }
+      slideOps.push({ kind: 'move', from, to })
+    } else {
+      throw new Error('Unsupported AI slide operation kind.')
+    }
+  }
+
+  return {
+    summary: proposal.summary,
+    updates: [...updates.values()],
+    ...(additions.length > 0 ? { additions } : {}),
+    ...(deletions.length > 0 ? { deletions } : {}),
+    ...(slideOps.length > 0 ? { slideOps } : {}),
+    snapshot
+  }
 }
 
 function elementSignature(element: PptxElement): unknown {
