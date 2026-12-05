@@ -162,13 +162,16 @@ describe('automatic Skill relevance before instruction injection', () => {
     const second = await h.turns.startTurn({ threadId: h.threadId, request: { prompt: '确认，继续。' } })
     await h.loop.runTurn(h.threadId, second.turnId)
     expect((await h.turns.getTurn(h.threadId, second.turnId))?.activeSkillIds).toContain('dingtalk-minutes')
-    expect(requests.find(request => request.turnId === second.turnId)?.contextInstructions?.join('\n')).toContain('Active Skill: dingtalk-minutes')
+    expect(requests.find(request => request.turnId === second.turnId)?.stableContextInstructions?.join('\n')).toContain('Active Skill: dingtalk-minutes')
     const third = await h.turns.startTurn({ threadId: h.threadId, request: { prompt: SVG_REQUEST } })
     await h.loop.runTurn(h.threadId, third.turnId)
     const localRequests = requests.filter(request => request.turnId === third.turnId)
     expect(localRequests.length).toBeGreaterThan(0)
     expect((await h.turns.getTurn(h.threadId, third.turnId))?.activeSkillIds).toEqual([])
-    for (const request of localRequests) expect(request.contextInstructions?.join('\n') ?? '').not.toContain('Active Skill: dingtalk')
+    for (const request of localRequests) {
+      expect(request.stableContextInstructions?.join('\n') ?? '').not.toContain('Active Skill: dingtalk')
+      expect(request.contextInstructions?.join('\n') ?? '').not.toContain('Active Skill: dingtalk')
+    }
   })
 
   it('keeps the reported browser spelling ahead of unrelated platform matches', async () => {

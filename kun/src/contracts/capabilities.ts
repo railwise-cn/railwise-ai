@@ -57,9 +57,9 @@ export type McpToolDiscoveryMode = z.infer<typeof McpToolDiscoveryMode>
 
 export const McpSearchConfig = z
   .object({
-    enabled: z.boolean().default(false),
+    enabled: z.boolean().default(true),
     mode: McpToolDiscoveryMode.default('auto'),
-    autoThresholdToolCount: z.number().int().positive().default(24),
+    autoThresholdToolCount: z.number().int().positive().default(12),
     topKDefault: z.number().int().positive().default(5),
     topKMax: z.number().int().positive().default(10),
     minScore: z.number().nonnegative().default(0.15),

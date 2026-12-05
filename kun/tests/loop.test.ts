@@ -8,8 +8,8 @@ import { CREATE_PLAN_TOOL_NAME } from '../src/adapters/tool/create-plan-tool.js'
 import { GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from '../src/adapters/tool/goal-tools.js'
 import { FileThreadStore, FileSessionStore } from '../src/adapters/file/index.js'
 import { RuntimeEventRecorder } from '../src/services/runtime-event-recorder.js'
-import { ContextCompactor } from '../src/loop/context-compactor.js'
-import { resolveModelContextProfile } from '../src/loop/model-context-profile.js'
+import { ContextCompactor, effectiveHistoryAfterLatestCompaction } from '../src/loop/context-compactor.js'
+import { contextThresholdsForModel, modelCapabilitiesForModel, resolveModelContextProfile } from '../src/loop/model-context-profile.js'
 import {
   makeApprovalItem,
   makeAssistantTextItem,
@@ -178,7 +178,7 @@ describe('AgentLoop', () => {
       await expect(h.loop.runTurn(h.threadId, h.turnId)).resolves.toBe('completed')
 
       expect(calls).toBe(3)
-      expect(observedRequests[0]?.contextInstructions?.join('\n')).toContain(
+      expect(observedRequests[0]?.stableContextInstructions?.join('\n')).toContain(
         `<workspace-reference path="${directory}" kind="directory" />`
       )
       expect(JSON.stringify(observedRequests[0])).not.toContain(sentinel)
@@ -563,8 +563,8 @@ describe('AgentLoop', () => {
     const request = observedRequest as ModelRequest | null
     if (!request) throw new Error('expected model request')
     expect(request.tools.map((tool) => tool.name)).toContain('bash')
-    expect(request.contextInstructions?.join('\n')).toContain('Shell runtime:')
-    expect(request.contextInstructions?.join('\n')).toContain('shell commands appropriate for the host platform')
+    expect(request.stableContextInstructions?.join('\n')).toContain('Shell runtime:')
+    expect(request.stableContextInstructions?.join('\n')).toContain('shell commands appropriate for the host platform')
   })
 
   it('records elapsed seconds for active goals after a turn finishes', async () => {
@@ -1206,9 +1206,10 @@ describe('AgentLoop', () => {
     expect(persistedEvents).not.toContain('"arguments":{"path"')
   })
 
-  it('uses raw tool arguments only in the active turn and safe summaries in the next turn', async () => {
+  it('retains ephemeral raw tool arguments in RAM across turns within TTL without persisting them, and evicts after TTL or compaction', async () => {
     const requests: ModelRequest[] = []
     let modelCall = 0
+    let currentTimeMs = 1_000_000
     const h = makeHarness({
       provider: 'tool-argument-lifetime',
       model: 'tool-argument-lifetime',
@@ -1227,9 +1228,14 @@ describe('AgentLoop', () => {
         }
         yield { kind: 'completed', stopReason: 'stop' }
       }
+    }, {
+      nowMs: () => currentTimeMs
     })
     await bootstrapThread(h)
     await expect(h.loop.runTurn(h.threadId, h.turnId)).resolves.toBe('completed')
+
+    // Turn 2 within 20-min TTL keeps Turn 1's tool_call wire-stable in RAM.
+    currentTimeMs += 5 * 60 * 1000
     const secondTurn = await h.turns.startTurn({
       threadId: h.threadId,
       request: { prompt: 'continue in a new turn' }
@@ -1244,10 +1250,36 @@ describe('AgentLoop', () => {
     )
     expect(sameTurnCall?.kind === 'tool_call' ? sameTurnCall.arguments : null)
       .toEqual({ text: 'active-turn-secret' })
-    expect(nextTurnCall?.kind === 'tool_call' ? nextTurnCall.arguments : null).toEqual({})
-    expect(nextTurnCall?.kind === 'tool_call' ? nextTurnCall.argumentSummary : '')
-      .toContain('Message content: omitted (18 chars)')
+    expect(nextTurnCall?.kind === 'tool_call' ? nextTurnCall.arguments : null)
+      .toEqual({ text: 'active-turn-secret' })
+    expect(requests[2]?.toolArgumentAvailability).toContainEqual({
+      turnId: h.turnId,
+      callId: 'call_argument_lifetime',
+      state: 'available'
+    })
+    // Disk/store and runtime events MUST remain 100% free of raw arguments.
     expect(JSON.stringify(await h.sessionStore.loadItems(h.threadId))).not.toContain('active-turn-secret')
+    expect(JSON.stringify(await h.sessionStore.loadEventsSince(h.threadId, 0))).not.toContain('active-turn-secret')
+
+    // Turn 3 after 20-min TTL expires evicts the RAM cache and falls back safely.
+    currentTimeMs += 21 * 60 * 1000
+    const thirdTurn = await h.turns.startTurn({
+      threadId: h.threadId,
+      request: { prompt: 'after ttl expiry' }
+    })
+    await expect(h.loop.runTurn(h.threadId, thirdTurn.turnId)).resolves.toBe('completed')
+
+    const expiredTurnCall = requests[3]?.history.find(
+      (item) => item.kind === 'tool_call' && item.callId === 'call_argument_lifetime'
+    )
+    expect(expiredTurnCall?.kind === 'tool_call' ? expiredTurnCall.arguments : null).toEqual({})
+    expect(expiredTurnCall?.kind === 'tool_call' ? expiredTurnCall.argumentSummary : '')
+      .toContain('Message content: omitted (18 chars)')
+    expect(requests[3]?.toolArgumentAvailability).toContainEqual({
+      turnId: h.turnId,
+      callId: 'call_argument_lifetime',
+      state: 'omitted'
+    })
   })
 
   it('keeps long approval details out of tool summaries and continues the approved turn', async () => {
@@ -3001,7 +3033,116 @@ describe('AgentLoop', () => {
 
     await h.loop.runTurn(h.threadId, turnId)
 
-    expect(seenModels).toEqual(['deepseek-flash', 'deepseek-flash'])
+    // Explicit reasoningEffort skips the redundant _auto_router LLM call.
+    expect(seenModels).toEqual(['deepseek-flash'])
+  })
+
+  it('preserves kept tail items after compaction and prevents manual /compact from re-summarizing already-compacted history', async () => {
+    const seenHistory: ModelRequest['history'][] = []
+    const h = makeHarness({
+      provider: 'compact-tail-check',
+      model: 'compact-tail-check',
+      async *stream(request: ModelRequest): AsyncIterable<ModelStreamChunk> {
+        seenHistory.push(request.history)
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }, {
+      compactor: new ContextCompactor({ softThreshold: 100_000, hardThreshold: 120_000 })
+    })
+    await bootstrapThread(h)
+    await h.turns.finishTurn({ threadId: h.threadId, turnId: h.turnId, status: 'completed' })
+    for (let i = 0; i < 6; i += 1) {
+      await h.sessionStore.appendItem(
+        h.threadId,
+        makeUserItem({
+          id: `tail_test_${i}`,
+          turnId: h.turnId,
+          threadId: h.threadId,
+          text: i === 0 ? 'ancient requirement omega' : `kept detail ${i}`
+        })
+      )
+    }
+
+    const firstCompact = await h.turns.compact({
+      threadId: h.threadId,
+      request: { reason: 'first manual compact' }
+    })
+    expect(firstCompact.replacedTokens).toBeGreaterThan(0)
+    expect(firstCompact.summary).toContain('ancient requirement omega')
+
+    // Kept tail items (tail_test_2..5) MUST survive in effective history on the next turn!
+    const next = await h.turns.startTurn({
+      threadId: h.threadId,
+      request: { prompt: 'follow up after first compact' }
+    })
+    await h.loop.runTurn(h.threadId, next.turnId)
+
+    const effective = seenHistory[0] ?? []
+    expect(effective[0]?.kind).toBe('compaction')
+    expect(effective.map((item) => item.id)).toContain('tail_test_5')
+    expect(effective.map((item) => item.id)).toContain('tail_test_2')
+    expect(effective.map((item) => item.id)).not.toContain('tail_test_0')
+
+    // Adding more turns and running a second manual /compact slices from the
+    // latest compaction boundary instead of re-summarizing tail_test_0.
+    for (let i = 6; i < 9; i += 1) {
+      await h.sessionStore.appendItem(
+        h.threadId,
+        makeUserItem({
+          id: `tail_test_${i}`,
+          turnId: next.turnId,
+          threadId: h.threadId,
+          text: `newer detail ${i}`
+        })
+      )
+    }
+    const secondCompact = await h.turns.compact({
+      threadId: h.threadId,
+      request: { reason: 'second manual compact' }
+    })
+    expect(secondCompact.replacedTokens).toBeGreaterThan(0)
+    expect(secondCompact.sourceItemIds).not.toContain('tail_test_0')
+    expect(secondCompact.sourceItemIds).toContain('tail_test_2')
+
+    const reloaded = effectiveHistoryAfterLatestCompaction(await h.sessionStore.loadItems(h.threadId))
+    expect(reloaded[0]?.kind).toBe('compaction')
+    expect(reloaded.map((item) => item.id)).toContain('tail_test_8')
+  })
+
+  it('recognizes Xiaomi mimo-* profiles and caps built-in thresholds when user Settings configure lower defaults', () => {
+    expect(resolveModelContextProfile('mimo-v2-pro')).toMatchObject({
+      contextWindowTokens: 256_000,
+      maxOutputTokens: 32_768,
+      inputModalities: ['text']
+    })
+    expect(modelCapabilitiesForModel('mimo-v2-omni')).toMatchObject({
+      contextWindowTokens: 256_000,
+      inputModalities: ['text', 'image'],
+      messageParts: ['text', 'image_url']
+    })
+    expect(resolveModelContextProfile('mimo-v2.5-pro')?.contextWindowTokens).toBe(256_000)
+
+    const userCapped = new ContextCompactor({
+      contextCompaction: {
+        defaultSoftThreshold: 32_000,
+        defaultHardThreshold: 48_000
+      }
+    })
+    expect(userCapped.thresholds('deepseek-v4-pro')).toEqual({
+      softThreshold: 32_000,
+      hardThreshold: 48_000
+    })
+    expect(userCapped.thresholds('mimo-v2-pro')).toEqual({
+      softThreshold: 32_000,
+      hardThreshold: 48_000
+    })
+    expect(contextThresholdsForModel('claude-sonnet-4-5', undefined, undefined, {
+      defaultSoftThreshold: 50_000,
+      defaultHardThreshold: 70_000
+    })).toEqual({
+      softThreshold: 50_000,
+      hardThreshold: 70_000
+    })
   })
 
   it('falls back to a concrete heuristic model when auto router fails', async () => {

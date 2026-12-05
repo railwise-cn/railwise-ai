@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CapabilityRegistry } from '../src/adapters/tool/capability-registry.js'
 import { LocalToolHost, defaultLocalTools } from '../src/adapters/tool/local-tool-host.js'
+import { buildRailwiseToolProviders } from '../src/adapters/tool/railwise-tool-provider.js'
+import { buildAttachmentToolProviders } from '../src/adapters/tool/attachment-tool-provider.js'
 import { modelCapabilitiesForModel } from '../src/loop/model-context-profile.js'
 import type { ToolHostContext } from '../src/ports/tool-host.js'
 
@@ -169,5 +171,65 @@ describe('CapabilityRegistry', () => {
       })
     )
     expect(visible.map((entry) => entry.name)).toEqual(['vision_tool'])
+  })
+
+  it('hides duplicate railwise.* aliases from catalog schemas while keeping them executable on the host, and gates railwise tools off non-engineering turns', async () => {
+    const fakeEngineering = {
+      createAnalysis: vi.fn(({ projectId, datasetId }: { projectId: string; datasetId: string }) => ({
+        id: `analysis_${projectId}_${datasetId}`
+      })),
+      validateDataset: vi.fn(),
+      createChart: vi.fn(),
+      previewReport: vi.fn()
+    }
+    const registry = new CapabilityRegistry(buildRailwiseToolProviders(fakeEngineering as never))
+    const host = new LocalToolHost({ registry })
+
+    const engineeringSpecs = await host.listTools(buildContext({ engineeringToolsActive: true }))
+    const engineeringNames = engineeringSpecs.map((tool) => tool.name)
+    expect(engineeringNames).toContain('monitoring_csv')
+    expect(engineeringNames).toContain('survey_calculator')
+    expect(engineeringNames.filter((name) => name.startsWith('railwise.'))).toEqual([])
+
+    const nonEngineeringSpecs = await host.listTools(buildContext({ engineeringToolsActive: false }))
+    expect(nonEngineeringSpecs).toEqual([])
+
+    // Legacy railwise.* alias remains callable on the host even when hidden from
+    // catalog schemas and when executionGrant.allowedToolNames only lists the
+    // canonical tool name.
+    const aliasResult = await host.execute(
+      {
+        callId: 'call_legacy_alias',
+        toolName: 'railwise.monitoring_csv',
+        arguments: { projectId: 'proj_1', datasetId: 'ds_1' }
+      },
+      buildContext({
+        engineeringToolsActive: true,
+        allowedToolNames: ['monitoring_csv']
+      })
+    )
+    expect(aliasResult.item.kind).toBe('tool_result')
+    expect(aliasResult.item.kind === 'tool_result' ? aliasResult.item.isError : true).toBe(false)
+    expect(fakeEngineering.createAnalysis).toHaveBeenCalledOnce()
+  })
+
+  it('gates attachment retrieval tool schemas to turns with attachments while keeping handlers registered', async () => {
+    const fakeStore = {
+      listSections: vi.fn(async () => [{ id: 'sec_1' }]),
+      searchSections: vi.fn(async () => []),
+      readSection: vi.fn(async () => null)
+    }
+    const registry = new CapabilityRegistry(buildAttachmentToolProviders(fakeStore as never))
+    const host = new LocalToolHost({ registry })
+
+    const withoutAttachments = await host.listTools(buildContext({ hasAttachments: false }))
+    expect(withoutAttachments).toEqual([])
+
+    const withAttachments = await host.listTools(buildContext({ hasAttachments: true }))
+    expect(withAttachments.map((tool) => tool.name).sort()).toEqual([
+      'list_attachment_sections',
+      'read_attachment_section',
+      'search_attachment'
+    ])
   })
 })

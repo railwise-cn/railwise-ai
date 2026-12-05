@@ -11,6 +11,7 @@ import { z } from 'zod'
 export const UsageSnapshotSchema = z.object({
   promptTokens: z.number().int().nonnegative(),
   completionTokens: z.number().int().nonnegative(),
+  reasoningTokens: z.number().int().nonnegative().optional(),
   totalTokens: z.number().int().nonnegative(),
   cachedTokens: z.number().int().nonnegative().optional(),
   cacheHitTokens: z.number().int().nonnegative().optional(),
@@ -75,7 +76,9 @@ export type DailyUsageResponse = z.infer<typeof DailyUsageResponseSchema>
 export const ThreadUsageBucketSchema = DailyUsageCountersSchema.omit({
   thread_count: true
 }).extend({
-  thread_id: z.string().min(1)
+  thread_id: z.string().min(1),
+  last_prompt_tokens: z.number().int().nonnegative().optional(),
+  cost_known: z.boolean().optional()
 })
 export type ThreadUsageBucket = z.infer<typeof ThreadUsageBucketSchema>
 

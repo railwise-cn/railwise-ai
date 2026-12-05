@@ -223,6 +223,7 @@ export function makeCompactionItem(input: {
   sourceDigest?: string
   digestMarker?: string
   sourceItemIds?: string[]
+  preservedTailItemIds?: string[]
 }): TurnItem {
   return {
     id: input.id,
@@ -238,7 +239,8 @@ export function makeCompactionItem(input: {
     pinnedConstraints: input.pinnedConstraints,
     ...(input.sourceDigest ? { sourceDigest: input.sourceDigest } : {}),
     ...(input.digestMarker ? { digestMarker: input.digestMarker } : {}),
-    ...(input.sourceItemIds ? { sourceItemIds: [...input.sourceItemIds] } : {})
+    ...(input.sourceItemIds ? { sourceItemIds: [...input.sourceItemIds] } : {}),
+    ...(input.preservedTailItemIds?.length ? { preservedTailItemIds: [...input.preservedTailItemIds] } : {})
   }
 }
 

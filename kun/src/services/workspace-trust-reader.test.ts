@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FileWorkspaceTrustReader } from './workspace-trust-reader.js'
+import { FileWorkspaceTrustReader, isManagedDefaultWorkspaceRoot } from './workspace-trust-reader.js'
 
 const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
@@ -45,5 +45,14 @@ describe('persistent workspace trust at runtime', () => {
     const entry = { canonicalRoot: f.workspace, level: 'full-access', revision: 1 }
     await writeFile(f.manifest, JSON.stringify({ schema: 'workwise.workspace-trust', version: 1, workspaces: [entry, entry] }))
     await expect(f.reader.get(f.workspace)).rejects.toMatchObject({ code: 'workspace_trust_unavailable' })
+  })
+
+  it('recognizes RailWise managed default and write workspaces outside candidate mode', () => {
+    const home = homedir()
+    expect(isManagedDefaultWorkspaceRoot(join(home, '.workwise', 'default_workspace'), {})).toBe(true)
+    expect(isManagedDefaultWorkspaceRoot(join(home, '.workwise', 'write_workspace'), {})).toBe(true)
+    expect(isManagedDefaultWorkspaceRoot(join(home, '.kun', 'write_workspace'), {})).toBe(true)
+    expect(isManagedDefaultWorkspaceRoot(join(home, '.workwise', 'design_workspace'), {})).toBe(true)
+    expect(isManagedDefaultWorkspaceRoot(join(home, '.workwise', 'write_workspace'), { WORKWISE_CANDIDATE: '1' })).toBe(false)
   })
 })

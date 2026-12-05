@@ -140,6 +140,19 @@ export type ToolHostContext = {
   disallowedToolNames?: readonly string[]
   /** Enables engineering project conversation tools on unified-harness engineering threads. */
   engineeringConversationEnabled?: boolean
+  /**
+   * Controls whether engineering (`railwise`) tools are advertised in the model
+   * tool catalog. When explicitly `false`, railwise tools are hidden from
+   * catalog schemas to avoid token bloat on non-engineering turns while keeping
+   * registered handlers executable if allowlisted.
+   */
+  engineeringToolsActive?: boolean
+  /**
+   * Indicates whether the current thread/turn has any attachments. When
+   * explicitly `false`, attachment-retrieval tools are omitted from catalog
+   * advertisement while remaining registered on the host.
+   */
+  hasAttachments?: boolean
   approvalPolicy: ApprovalPolicy
   /** Filesystem/command sandbox selected for this turn. Defaults at execution time for old callers. */
   sandboxMode?: SandboxMode

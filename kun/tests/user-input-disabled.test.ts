@@ -35,7 +35,7 @@ describe('agent loop: disableUserInput turns (IM bridges)', () => {
     const advertised = seenRequests[0]?.tools.map((tool) => tool.name) ?? []
     expect(advertised).not.toContain('user_input')
     expect(advertised).not.toContain('request_user_input')
-    expect(seenRequests[0]?.contextInstructions?.join(' ')).toMatch(
+    expect(seenRequests[0]?.stableContextInstructions?.join(' ')).toMatch(
       /Interactive user input is unavailable/
     )
 
@@ -68,7 +68,7 @@ describe('agent loop: disableUserInput turns (IM bridges)', () => {
     const advertised = seenRequests[0]?.tools.map((tool) => tool.name) ?? []
     expect(advertised).toContain('user_input')
     expect(advertised).toContain('request_user_input')
-    expect(seenRequests[0]?.contextInstructions?.join(' ') ?? '').not.toMatch(
+    expect(seenRequests[0]?.stableContextInstructions?.join(' ') ?? '').not.toMatch(
       /Interactive user input is unavailable/
     )
   })

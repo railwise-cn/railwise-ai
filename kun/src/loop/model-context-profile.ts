@@ -25,6 +25,8 @@ export type ModelContextProfile = ModelContextThresholds & {
   outputModalities: readonly ModelInputModality[]
   supportsToolCalling: boolean
   messageParts: readonly ModelMessagePartSupport[]
+  /** True when explicitly configured via user/runtime modelProfiles or models.profiles. */
+  isExplicitOverride?: boolean
 }
 
 export type ModelContextProfileConfig = {
@@ -125,6 +127,10 @@ function familyProfileForUnknownModel(normalized: string): ModelContextProfile |
   if (/^gemini-(?:1\.5|2|3)/.test(shortName)) {
     return make(shortName, 1_000_000, 65_536, true)
   }
+  if (/^mimo(?:-|$)/.test(shortName)) {
+    const vision = /(?:omni|vl|vision)/i.test(shortName)
+    return make(shortName, 256_000, 32_768, vision)
+  }
   if (/^(?:qwen|qwq|glm-4|glm-5|kimi|moonshot|minimax|doubao|step-)/.test(shortName)) {
     const vision = /(?:vl|vision|omni|4v)/i.test(shortName)
     return make(shortName, 128_000, 16_384, vision)
@@ -148,13 +154,29 @@ export function resolveModelContextProfile(
 export function contextThresholdsForModel(
   model: string | undefined,
   fallback: ModelContextThresholds = DEFAULT_CONTEXT_THRESHOLDS,
-  profiles: readonly ModelContextProfile[] = MODEL_CONTEXT_PROFILES
+  profiles: readonly ModelContextProfile[] = MODEL_CONTEXT_PROFILES,
+  configuredDefaults?: Pick<ContextCompactionConfig, 'defaultSoftThreshold' | 'defaultHardThreshold'>
 ): ModelContextThresholds {
   const profile = resolveModelContextProfile(model, profiles)
   if (!profile) return fallback
+  if (profile.isExplicitOverride) {
+    return {
+      softThreshold: profile.softThreshold,
+      hardThreshold: profile.hardThreshold
+    }
+  }
+  const softThreshold = configuredDefaults?.defaultSoftThreshold !== undefined
+    ? Math.min(profile.softThreshold, configuredDefaults.defaultSoftThreshold)
+    : profile.softThreshold
+  const hardThreshold = Math.max(
+    softThreshold,
+    configuredDefaults?.defaultHardThreshold !== undefined
+      ? Math.min(profile.hardThreshold, configuredDefaults.defaultHardThreshold)
+      : profile.hardThreshold
+  )
   return {
-    softThreshold: profile.softThreshold,
-    hardThreshold: profile.hardThreshold
+    softThreshold,
+    hardThreshold
   }
 }
 
@@ -267,7 +289,8 @@ function mergeModelContextProfile(
     inputModalities: uniqueModelCapabilityValues(input.inputModalities ?? current?.inputModalities ?? DEFAULT_MODEL_INPUT_MODALITIES),
     outputModalities: uniqueModelCapabilityValues(input.outputModalities ?? current?.outputModalities ?? DEFAULT_MODEL_OUTPUT_MODALITIES),
     supportsToolCalling: input.supportsToolCalling ?? current?.supportsToolCalling ?? true,
-    messageParts: uniqueModelCapabilityValues(input.messageParts ?? current?.messageParts ?? DEFAULT_MODEL_MESSAGE_PARTS)
+    messageParts: uniqueModelCapabilityValues(input.messageParts ?? current?.messageParts ?? DEFAULT_MODEL_MESSAGE_PARTS),
+    isExplicitOverride: true
   }
 }
 

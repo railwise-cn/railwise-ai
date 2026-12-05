@@ -203,7 +203,8 @@ describe('DeepseekCompatModelClient', () => {
       { type: 'text', text: 'describe the animation' },
       {
         type: 'image',
-        source: { type: 'base64', media_type: 'image/gif', data: imageBase64 }
+        source: { type: 'base64', media_type: 'image/gif', data: imageBase64 },
+        cache_control: { type: 'ephemeral' }
       }
     ])
     expect(JSON.stringify(sentBodies)).not.toContain(`describe the animation${imageBase64}`)
@@ -489,7 +490,8 @@ describe('DeepseekCompatModelClient', () => {
       }
     }
 
-    expect(sentBodies[0]).toMatchObject({ reasoning_effort: 'high' })
+    expect(sentBodies[0]).toMatchObject({ reasoning_effort: 'low' })
+    expect(sentBodies[0]).not.toHaveProperty('thinking')
     expect(sentBodies[1]).toMatchObject({ reasoning: { effort: 'medium' } })
     expect(sentBodies[1]?.input).not.toContainEqual(expect.objectContaining({ type: 'reasoning' }))
     expect(sentBodies[2]).not.toHaveProperty('thinking')
@@ -654,12 +656,17 @@ describe('DeepseekCompatModelClient', () => {
     expect(sentBodies[0]).toMatchObject({
       model: 'deepseek-chat',
       max_tokens: 4096,
-      system: 'You are a helpful assistant.',
+      system: [{
+        type: 'text',
+        text: 'You are a helpful assistant.',
+        cache_control: { type: 'ephemeral' }
+      }],
       messages: [],
       tools: [{
         name: 'echo',
         description: 'Echo a string back to the model.',
-        input_schema: expect.objectContaining({ type: 'object' })
+        input_schema: expect.objectContaining({ type: 'object' }),
+        cache_control: { type: 'ephemeral' }
       }]
     })
     expect(chunks).toEqual([
@@ -1631,9 +1638,15 @@ describe('DeepseekCompatModelClient', () => {
         text: 'Done.',
         status: 'completed'
       }),
+      makeUserItem({
+        id: 'user_sep',
+        turnId: 'turn_1',
+        threadId: 'thr_1',
+        text: 'continue'
+      }),
       makeToolCallItem({
         id: 'call_a',
-        turnId: 'turn_2',
+        turnId: 'turn_1',
         threadId: 'thr_1',
         callId: 'call_a',
         toolName: 'echo',
@@ -1641,7 +1654,7 @@ describe('DeepseekCompatModelClient', () => {
       }),
       makeToolResultItem({
         id: 'result_a',
-        turnId: 'turn_2',
+        turnId: 'turn_1',
         threadId: 'thr_1',
         callId: 'call_a',
         toolName: 'echo',
@@ -2272,5 +2285,209 @@ describe('DeepseekCompatModelClient', () => {
       code: 'stream_idle_timeout'
     })
     expect(chunks.find((chunk) => chunk.kind === 'completed')).toBeUndefined()
+  })
+
+  it('places stableContextInstructions before history and volatile contextInstructions after history', async () => {
+    const sentBodies: Array<{ messages?: Array<{ role: string; content?: unknown }> }> = []
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      sentBodies.push(JSON.parse(String(init?.body ?? '{}')))
+      return new Response(JSON.stringify({
+        id: 'r_split',
+        model: 'deepseek-chat',
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const client = new DeepseekCompatModelClient({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'k',
+      model: 'deepseek-chat',
+      fetchImpl,
+      nonStreaming: true
+    })
+    const request = buildRequest(new AbortController().signal)
+    request.modeInstruction = 'Plan mode active.'
+    request.stableContextInstructions = ['AGENTS.md workspace instructions.', 'Active Skill: test-skill']
+    request.contextInstructions = ['Tokens used: 1234 — volatile reminder.']
+    request.history = [
+      makeUserItem({ id: 'u1', turnId: 'turn_1', threadId: 'thr_1', text: 'hello world' })
+    ]
+    for await (const _chunk of client.stream(request)) { /* drain */ }
+
+    const messages = sentBodies[0]?.messages ?? []
+    const systemIdx = messages.findIndex((m) => m.content === 'You are a helpful assistant.')
+    const modeIdx = messages.findIndex((m) => m.content === 'Plan mode active.')
+    const stableIdx = messages.findIndex((m) => m.content === 'AGENTS.md workspace instructions.')
+    const userIdx = messages.findIndex((m) => m.role === 'user' && m.content === 'hello world')
+    const volatileIdx = messages.findIndex((m) => m.content === 'Tokens used: 1234 — volatile reminder.')
+
+    expect(systemIdx).toBe(0)
+    expect(modeIdx).toBe(1)
+    expect(stableIdx).toBe(2)
+    expect(userIdx).toBeGreaterThan(stableIdx)
+    expect(volatileIdx).toBeGreaterThan(userIdx)
+  })
+
+  it('applies Anthropic prompt caching without hoisting volatile or compaction notes to system, and fixes cache usage math', async () => {
+    const sentBodies: Array<Record<string, unknown>> = []
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      sentBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+      return new Response(JSON.stringify({
+        id: 'msg_cache_1',
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'cached ok' }],
+        stop_reason: 'end_turn',
+        usage: {
+          input_tokens: 100,
+          cache_read_input_tokens: 800,
+          cache_creation_input_tokens: 100,
+          output_tokens: 50
+        }
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const client = new DeepseekCompatModelClient({
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: 'anthropic-key',
+      model: 'claude-sonnet-4-5',
+      endpointFormat: 'messages',
+      fetchImpl,
+      nonStreaming: true
+    })
+    const request = buildRequest(new AbortController().signal)
+    request.model = 'claude-sonnet-4-5'
+    request.stableContextInstructions = ['Static workspace AGENTS.md']
+    request.contextInstructions = ['Volatile ticking tokens: 999']
+    request.tools = [
+      { name: 'alpha', description: 'Alpha tool', inputSchema: { type: 'object' } },
+      { name: 'zebra', description: 'Zebra tool', inputSchema: { type: 'object' } }
+    ]
+    request.history = [
+      makeCompactionItem({
+        id: 'cmp_1',
+        turnId: 'turn_1',
+        threadId: 'thr_1',
+        summary: 'Earlier summary text.',
+        replacedTokens: 500,
+        pinnedConstraints: []
+      }),
+      makeUserItem({ id: 'u1', turnId: 'turn_1', threadId: 'thr_1', text: 'latest question' })
+    ]
+    const chunks: ModelStreamChunk[] = []
+    for await (const chunk of client.stream(request)) chunks.push(chunk)
+
+    const body = sentBodies[0]!
+    expect(body.system).toEqual([
+      { type: 'text', text: 'You are a helpful assistant.' },
+      { type: 'text', text: 'Static workspace AGENTS.md', cache_control: { type: 'ephemeral' } }
+    ])
+    expect(JSON.stringify(body.system)).not.toContain('Earlier summary text.')
+    expect(JSON.stringify(body.system)).not.toContain('Volatile ticking tokens: 999')
+
+    const tools = body.tools as Array<Record<string, unknown>>
+    expect(tools[0]).not.toHaveProperty('cache_control')
+    expect(tools[1]).toMatchObject({ name: 'zebra', cache_control: { type: 'ephemeral' } })
+
+    const anthropicMessages = body.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>
+    expect(anthropicMessages).toHaveLength(1)
+    expect(anthropicMessages[0]?.role).toBe('user')
+    expect(anthropicMessages[0]?.content).toEqual([
+      { type: 'text', text: '<system-reminder>\nConversation summary from earlier turns:\nEarlier summary text.\n</system-reminder>' },
+      { type: 'text', text: 'latest question', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: '<system-reminder>\nVolatile ticking tokens: 999\n</system-reminder>' }
+    ])
+
+    const usageChunk = chunks.find((c) => c.kind === 'usage')
+    expect(usageChunk?.kind === 'usage' ? usageChunk.usage : null).toMatchObject({
+      promptTokens: 1000,
+      completionTokens: 50,
+      totalTokens: 1050,
+      cacheHitTokens: 800,
+      cacheMissTokens: 200,
+      cacheHitRate: 0.8
+    })
+  })
+
+  it('strips DeepSeek reasoning_content from prior completed turns while keeping it on active-turn tool steps', async () => {
+    const sentBodies: Array<{ messages?: Array<Record<string, unknown>> }> = []
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      sentBodies.push(JSON.parse(String(init?.body ?? '{}')))
+      return new Response(JSON.stringify({
+        id: 'r_ds_multi',
+        model: 'deepseek-flash',
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'done' } }],
+        usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30, completion_tokens_details: { reasoning_tokens: 7 } }
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const client = new DeepseekCompatModelClient({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'k',
+      model: 'deepseek-flash',
+      fetchImpl,
+      nonStreaming: true
+    })
+    const request = buildRequest(new AbortController().signal)
+    request.turnId = 'turn_2'
+    request.model = 'deepseek-flash'
+    request.reasoningEffort = 'high'
+    request.history = [
+      makeUserItem({ id: 'u1', turnId: 'turn_1', threadId: 'thr_1', text: 'first turn' }),
+      makeAssistantReasoningItem({ id: 'r1', turnId: 'turn_1', threadId: 'thr_1', text: 'Turn 1 secret thoughts', status: 'completed' }),
+      makeToolCallItem({ id: 'tc1', turnId: 'turn_1', threadId: 'thr_1', callId: 'c1', toolName: 'echo', arguments: { text: '1' } }),
+      makeToolResultItem({ id: 'tr1', turnId: 'turn_1', threadId: 'thr_1', callId: 'c1', toolName: 'echo', output: '1' }),
+      makeAssistantReasoningItem({ id: 'r1b', turnId: 'turn_1', threadId: 'thr_1', text: 'Turn 1 final thoughts', status: 'completed' }),
+      makeAssistantTextItem({ id: 'a1', turnId: 'turn_1', threadId: 'thr_1', text: 'Turn 1 answer', status: 'completed' }),
+      makeUserItem({ id: 'u2', turnId: 'turn_2', threadId: 'thr_1', text: 'second turn' }),
+      makeAssistantReasoningItem({ id: 'r2', turnId: 'turn_2', threadId: 'thr_1', text: 'Turn 2 active thoughts', status: 'completed' }),
+      makeToolCallItem({ id: 'tc2', turnId: 'turn_2', threadId: 'thr_1', callId: 'c2', toolName: 'echo', arguments: { text: '2' } }),
+      makeToolResultItem({ id: 'tr2', turnId: 'turn_2', threadId: 'thr_1', callId: 'c2', toolName: 'echo', output: '2' })
+    ]
+    const chunks: ModelStreamChunk[] = []
+    for await (const chunk of client.stream(request)) chunks.push(chunk)
+
+    const assistants = (sentBodies[0]?.messages ?? []).filter((m) => m.role === 'assistant')
+    expect(assistants).toHaveLength(3)
+    expect(assistants[0]).not.toHaveProperty('reasoning_content')
+    expect(assistants[1]).not.toHaveProperty('reasoning_content')
+    expect(assistants[2]?.reasoning_content).toBe('Turn 2 active thoughts')
+
+    const usageChunk = chunks.find((c) => c.kind === 'usage')
+    expect(usageChunk?.kind === 'usage' ? usageChunk.usage.reasoningTokens : undefined).toBe(7)
+  })
+
+  it('scopes thinking/reasoning_content off generic OpenAI-compatible gateways and preserves distinct effort levels', async () => {
+    const sentBodies: Array<Record<string, unknown>> = []
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      sentBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+      return new Response(JSON.stringify({
+        id: 'r_generic',
+        model: 'gpt-4o',
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const client = new DeepseekCompatModelClient({
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'k',
+      model: 'gpt-4o',
+      fetchImpl,
+      nonStreaming: true
+    })
+    for (const effort of ['low', 'medium', 'high', 'max', 'off'] as const) {
+      const request = buildRequest(new AbortController().signal)
+      request.model = 'gpt-4o'
+      request.reasoningEffort = effort
+      request.history = [
+        makeAssistantTextItem({ id: 'a1', turnId: 'turn_1', threadId: 'thr_1', text: 'prior reply', status: 'completed' })
+      ]
+      for await (const _chunk of client.stream(request)) { /* drain */ }
+    }
+
+    expect(sentBodies.map((b) => b.reasoning_effort)).toEqual(['low', 'medium', 'high', 'max', undefined])
+    for (const body of sentBodies) {
+      expect(body).not.toHaveProperty('thinking')
+      const assistant = (body.messages as Array<Record<string, unknown>>).find((m) => m.role === 'assistant')
+      expect(assistant).not.toHaveProperty('reasoning_content')
+    }
   })
 })

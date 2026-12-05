@@ -34,8 +34,16 @@ export type ModelRequest = {
    */
   modeInstruction?: string
   /**
-   * Dynamic per-turn system instructions, such as active Skill
-   * guidance. These are intentionally outside the immutable prefix.
+   * Static per-turn/per-thread context instructions (e.g. AGENTS.md,
+   * active Skill bodies, agent profile, execution grant, attachment
+   * manifests, workspace references, shell/web guidance). Rendered
+   * BEFORE conversation history so steps 2..N reuse provider KV cache.
+   */
+  stableContextInstructions?: string[]
+  /**
+   * Volatile per-step system instructions (e.g. active goal counters,
+   * todo state, memories, recovery hints, catalog drift warnings).
+   * Rendered AFTER conversation history to protect the cached prefix.
    */
   contextInstructions?: string[]
   prefix: TurnItem[]

@@ -6,7 +6,7 @@ import { ContextEstimator } from './loop/context-estimator.js'
 import { alignCompactionSplitToToolPairs } from './loop/context-compactor.js'
 import { calculateMonitoringAnalysisV2 } from './engineering/monitoring-analysis.js'
 import type { TurnItem } from './contracts/items.js'
-import type { EngineeringDatasetV1, EngineeringProjectV1 } from './contracts/engineering.js'
+import type { RailwiseProjectV1 } from './contracts/engineering.js'
 
 describe('v0.6.0 Wave 1 security, context, and monitoring P0 fixes', () => {
   it('uses constant-time token comparison in isAuthorized', () => {
@@ -84,7 +84,7 @@ describe('v0.6.0 Wave 1 security, context, and monitoring P0 fixes', () => {
       revision: 1,
       createdAt: '2026-01-01T00:00:00Z',
       updatedAt: '2026-01-01T00:00:00Z'
-    } as unknown as EngineeringProjectV1
+    } as unknown as RailwiseProjectV1
     const observations = [
       { monitoringItem: '竖向位移', point: 'DB-01', timestamp: '2026-01-02T00:00:00Z', value: 12, cumulative: 12, unit: 'mm', sourceRow: 2 },
       { monitoringItem: '竖向位移', point: 'DB-02', timestamp: '2026-01-02T00:00:00Z', value: 22, cumulative: 22, unit: 'mm', sourceRow: 3 },

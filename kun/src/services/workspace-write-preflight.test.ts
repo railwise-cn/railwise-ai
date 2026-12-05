@@ -17,6 +17,7 @@ describe('explicit workspace write admission', () => {
     expect(explicitWorkspaceWrite('修改当前工作区的 README.md 文件。')?.edit).toBe(true)
     expect(explicitWorkspaceWrite('修改当前工作区的 README.md 文件。')?.target).toBe('README.md')
     expect(explicitWorkspaceWrite('保存到 项目资料/report.html')?.target).toBe('项目资料/report.html')
+    expect(explicitWorkspaceWrite('写入工作区的 目标、受众与大纲.md')?.target).toBe('目标、受众与大纲.md')
   })
   it('recognizes task-managed output destinations without treating their prose as workspace paths', () => {
     for (const text of [browserReportRequest, '保存到本任务成果并自动打开右侧预览。',

@@ -70,7 +70,7 @@ function flowRequestTexts(value: unknown, depth = 0): string[] {
 async function collectModelText(model: ModelClient, input: { threadId: string; turnId: string; model: string; prompt: string; signal: AbortSignal; json: boolean }): Promise<string> {
   let text = ''
   const createdAt = new Date().toISOString()
-  for await (const chunk of model.stream({ threadId: input.threadId, turnId: input.turnId, model: input.model, prefix: [], history: [{ id: `flow_input_${input.turnId}`, turnId: input.turnId, threadId: input.threadId, role: 'user', status: 'completed', kind: 'user_message', text: input.prompt, createdAt, finishedAt: createdAt }], tools: [], responseFormat: input.json ? 'json_object' : undefined, temperature: input.json ? 0 : undefined, abortSignal: input.signal })) {
+  for await (const chunk of model.stream({ threadId: input.threadId, turnId: input.turnId, model: input.model, prefix: [], history: [{ id: `flow_input_${input.turnId}`, turnId: input.turnId, threadId: input.threadId, role: 'user', status: 'completed', kind: 'user_message', text: input.prompt, createdAt, finishedAt: createdAt }], tools: [], responseFormat: input.json ? 'json_object' : undefined, temperature: input.json ? 0 : undefined, ...(input.json ? { reasoningEffort: 'off' } : {}), abortSignal: input.signal })) {
     if (chunk.kind === 'assistant_text_delta') { text += chunk.text; if (text.length > MAX_MODEL_TEXT) throw new Error('Flow model output exceeds limit') }
     if (chunk.kind === 'error') throw new Error(chunk.message)
   }

@@ -54,18 +54,34 @@ type ChatMessageContentPart =
   | { type: 'text'; text: string }
   | { type: 'image_url'; image_url: { url: string } }
 
+type AnthropicCacheControl = {
+  type: 'ephemeral'
+}
+
+type AnthropicSystemBlock = {
+  type: 'text'
+  text: string
+  cache_control?: AnthropicCacheControl
+}
+
 type AnthropicContentBlock =
-  | { type: 'text'; text: string }
-  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } | { type: 'url'; url: string } }
+  | { type: 'text'; text: string; cache_control?: AnthropicCacheControl }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } | { type: 'url'; url: string }; cache_control?: AnthropicCacheControl }
   | { type: 'thinking'; thinking: string }
-  | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
-  | { type: 'tool_result'; tool_use_id: string; content: string }
+  | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown>; cache_control?: AnthropicCacheControl }
+  | { type: 'tool_result'; tool_use_id: string; content: string; cache_control?: AnthropicCacheControl }
 
 type AnthropicImageSource = Extract<AnthropicContentBlock, { type: 'image' }>['source']
 
 type AnthropicMessage = {
   role: 'user' | 'assistant'
   content: string | AnthropicContentBlock[]
+}
+
+type CollectedMessages = {
+  messages: ChatMessage[]
+  staticSystemCount: number
+  trailingVolatileCount: number
 }
 
 type ChatCompletionResponse = {
@@ -91,6 +107,8 @@ type ChatCompletionResponse = {
     prompt_cache_hit_tokens?: number
     prompt_cache_miss_tokens?: number
     prompt_tokens_details?: { cached_tokens?: number }
+    completion_tokens_details?: { reasoning_tokens?: number }
+    reasoning_tokens?: number
     cache_creation_input_tokens?: number
     cache_read_input_tokens?: number
   }
@@ -368,13 +386,14 @@ export class DeepseekCompatModelClient implements ModelClient {
   ): Record<string, unknown> {
     const requestModel = request.model?.trim()
     const model = resolveDeepSeekModelId(requestModel || this.config.model, this.config.baseUrl)
-    const messages = this.collectMessages(request, model)
+    const collected = this.collectMessagesWithMeta(request, model)
+    const messages = collected.messages
     const endpointFormat = this.endpointFormat()
     if (endpointFormat === 'responses') {
       return this.buildResponsesRequestBody(request, model, messages, stream)
     }
     if (endpointFormat === 'messages') {
-      return this.buildAnthropicMessagesRequestBody(request, model, messages, stream)
+      return this.buildAnthropicMessagesRequestBody(request, model, collected, stream)
     }
     const body: Record<string, unknown> = {
       model,
@@ -396,7 +415,7 @@ export class DeepseekCompatModelClient implements ModelClient {
     if (stream && options.includeStreamUsage !== false) {
       body.stream_options = { include_usage: true }
     }
-    const includeThinking = !isAzureOpenAiEndpoint(this.config.baseUrl)
+    const includeThinking = supportsDeepSeekThinkingPayload(this.config.baseUrl, model)
     applyReasoningEffort(body, request.reasoningEffort, {
       includeThinking,
       deepSeek: isDeepSeekHost(this.config.baseUrl)
@@ -464,42 +483,48 @@ export class DeepseekCompatModelClient implements ModelClient {
   private buildAnthropicMessagesRequestBody(
     request: ModelRequest,
     model: string,
-    messages: ChatMessage[],
+    collected: CollectedMessages,
     stream: boolean
   ): Record<string, unknown> {
     const deepSeek = isDeepSeekHost(this.config.baseUrl)
-    const converted = messagesToAnthropic(messages, { includeThinking: deepSeek })
+    const converted = messagesToAnthropic(collected, { includeThinking: deepSeek })
+    const systemBlocks: AnthropicSystemBlock[] = [...converted.system]
+    if (request.responseFormat === 'json_object') {
+      systemBlocks.push({ type: 'text', text: 'Return a valid JSON object only.' })
+    }
+    if (systemBlocks.length > 0) {
+      systemBlocks[systemBlocks.length - 1] = {
+        ...systemBlocks[systemBlocks.length - 1]!,
+        cache_control: { type: 'ephemeral' }
+      }
+    }
     const body: Record<string, unknown> = {
       model,
       stream,
       max_tokens: request.maxTokens ?? DEFAULT_MESSAGES_MAX_TOKENS,
       messages: converted.messages
     }
-    if (converted.system) body.system = converted.system
+    if (systemBlocks.length > 0) body.system = systemBlocks
     if (request.temperature !== undefined) {
       body.temperature = request.temperature
     }
     if (request.topP !== undefined) {
       body.top_p = request.topP
     }
-    if (request.responseFormat === 'json_object') {
-      body.system = [converted.system, 'Return a valid JSON object only.']
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .join('\n\n')
-    }
     if (deepSeek) applyAnthropicReasoningEffort(body, request.reasoningEffort)
     const tools = normalizeToolSpecs(request.tools)
     if (tools.length > 0) {
-      body.tools = tools.map((tool) => ({
+      body.tools = tools.map((tool, index) => ({
         name: tool.name,
         description: tool.description,
-        input_schema: tool.inputSchema
+        input_schema: tool.inputSchema,
+        ...(index === tools.length - 1 ? { cache_control: { type: 'ephemeral' as const } } : {})
       }))
     }
     return body
   }
 
-  private collectMessages(request: ModelRequest, model: string): ChatMessage[] {
+  private collectMessagesWithMeta(request: ModelRequest, model: string): CollectedMessages {
     const out: ChatMessage[] = []
     if (request.systemPrompt) {
       out.push({ role: 'system', content: request.systemPrompt })
@@ -507,55 +532,91 @@ export class DeepseekCompatModelClient implements ModelClient {
     if (request.modeInstruction) {
       out.push({ role: 'system', content: request.modeInstruction })
     }
+    // Static per-turn/per-thread instructions (AGENTS.md, active skills,
+    // execution grant, attachment manifests, workspace references) precede
+    // history so provider KV prefix caching hits across steps 2..N.
+    for (const instruction of request.stableContextInstructions ?? []) {
+      if (instruction.trim()) out.push({ role: 'system', content: instruction })
+    }
+    const staticSystemCount = out.length
     const windowSize = this.config.historyLimit
     const history = windowSize
       ? limitHistoryPreservingCompaction(request.history, windowSize)
       : request.history
     const thinkingMode = requiresReasoningRoundTrip(request.reasoningEffort, model, this.config.baseUrl)
+    const activeTurnMessages = new WeakSet<ChatMessage>()
     out.push(...this.itemsToMessages(
       repairModelHistoryItems([...request.prefix, ...history]),
       thinkingMode,
-      request.toolArgumentAvailability
+      request.toolArgumentAvailability,
+      request.turnId,
+      activeTurnMessages
     ))
-    // Per-turn context (goal budgets, todo state, memories, skill notes,
-    // drift warnings) is volatile — the goal instruction alone embeds a
-    // tokens-used counter that changes every step. It must trail the
-    // stable history: placed before it, every counter tick invalidated
-    // the provider prompt cache for the entire conversation.
+    // Volatile per-step reminders (goal budgets, todo state, memories,
+    // step-0 reminders, drift warnings, recovery notices) trail the stable
+    // history so ticking counters never invalidate the cached prefix.
+    const beforeVolatile = out.length
     for (const instruction of request.contextInstructions ?? []) {
       if (instruction.trim()) out.push({ role: 'system', content: instruction })
     }
+    const trailingVolatileCount = out.length - beforeVolatile
     if (request.attachments?.length) {
       attachImagesToLatestUserMessage(out, request.attachments)
     }
-    return normalizeThinkingAssistantMessages(healToolMessagePairs(out), thinkingMode)
+    const normalized = normalizeThinkingAssistantMessages(
+      healToolMessagePairs(out),
+      thinkingMode,
+      activeTurnMessages
+    )
+    return {
+      messages: normalized,
+      staticSystemCount,
+      trailingVolatileCount
+    }
   }
 
-  private itemsToMessages(items: TurnItem[], thinkingMode: boolean, availability: ModelRequest['toolArgumentAvailability'] = []): ChatMessage[] {
+  private itemsToMessages(
+    items: TurnItem[],
+    thinkingMode: boolean,
+    availability: ModelRequest['toolArgumentAvailability'] = [],
+    currentTurnId?: string,
+    activeTurnMessages?: WeakSet<ChatMessage>
+  ): ChatMessage[] {
     const out: ChatMessage[] = []
     const omitted = new Set(availability.filter(item => item.state === 'omitted').map(item => JSON.stringify([item.turnId, item.callId])))
+    const includeReasoningForTurn = (itemTurnId: string): boolean =>
+      thinkingMode && (!currentTurnId || itemTurnId === currentTurnId)
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index]
       if (isBridgeItemBeforeToolCall(items, index)) {
         continue
       }
-      if (thinkingMode && item?.kind === 'assistant_reasoning') {
+      if (item?.kind === 'assistant_reasoning' && includeReasoningForTurn(item.turnId)) {
         const next = items[index + 1]
         if (next?.kind === 'assistant_text' && next.turnId === item.turnId) {
           const cleaned = stripHallucinatedToolRecordText(next.text)
           if (cleaned.trim()) {
-            out.push({
+            const msg: ChatMessage = {
               role: 'assistant',
               content: cleaned,
               reasoning_content: reasoningContentOrSpace(item.text)
-            })
+            }
+            activeTurnMessages?.add(msg)
+            out.push(msg)
           }
           index += 1
         }
         continue
       }
       if (item?.kind === 'tool_call') {
-        const block = this.toolCallBlockToMessages(items, index, thinkingMode, omitted)
+        const block = this.toolCallBlockToMessages(
+          items,
+          index,
+          thinkingMode,
+          omitted,
+          currentTurnId,
+          activeTurnMessages
+        )
         if (block) {
           out.push(...block.messages)
           index = block.nextIndex - 1
@@ -563,7 +624,7 @@ export class DeepseekCompatModelClient implements ModelClient {
         continue
       }
       if (item?.kind === 'tool_result') continue
-      const message = this.itemToMessage(item, thinkingMode)
+      const message = this.itemToMessage(item, thinkingMode, currentTurnId, activeTurnMessages)
       if (message) out.push(message)
     }
     return out
@@ -573,7 +634,9 @@ export class DeepseekCompatModelClient implements ModelClient {
     items: TurnItem[],
     startIndex: number,
     thinkingMode: boolean,
-    omitted: ReadonlySet<string>
+    omitted: ReadonlySet<string>,
+    currentTurnId?: string,
+    activeTurnMessages?: WeakSet<ChatMessage>
   ): { messages: ChatMessage[]; nextIndex: number } | null {
     const calls: Extract<TurnItem, { kind: 'tool_call' }>[] = []
     let index = startIndex
@@ -584,6 +647,7 @@ export class DeepseekCompatModelClient implements ModelClient {
     if (calls.length === 0) return null
 
     const turnId = calls[0]?.turnId ?? ''
+    const includeTurnReasoning = thinkingMode && (!currentTurnId || turnId === currentTurnId)
     const expectedCallIds = new Set(calls.map((call) => call.callId))
     const seenResultIds = new Set<string>()
     const resultMessages: ChatMessage[] = []
@@ -641,14 +705,20 @@ export class DeepseekCompatModelClient implements ModelClient {
       return null
     }
     const availableCalls = calls.filter(call => !omitted.has(JSON.stringify([call.turnId, call.callId])))
-    return {
-      messages: [
-        ...(availableCalls.length || assistantText.length ? [{
+    const assistantMsg: ChatMessage | null = availableCalls.length || assistantText.length
+      ? {
           role: 'assistant',
           content: assistantText.length > 0 ? assistantText.join('\n') : '',
-          ...(thinkingMode ? { reasoning_content: reasoningContentOrSpace(reasoningText.join('\n')) } : {}),
+          ...(includeTurnReasoning ? { reasoning_content: reasoningContentOrSpace(reasoningText.join('\n')) } : {}),
           ...(availableCalls.length ? { tool_calls: availableCalls.map((call) => this.toolCallToWire(call)) } : {})
-        } as ChatMessage] : []),
+        }
+      : null
+    if (assistantMsg && includeTurnReasoning) {
+      activeTurnMessages?.add(assistantMsg)
+    }
+    return {
+      messages: [
+        ...(assistantMsg ? [assistantMsg] : []),
         ...resultMessages,
         ...(historicalRecordEntries.length ? [{
           role: 'user' as const,
@@ -694,7 +764,13 @@ export class DeepseekCompatModelClient implements ModelClient {
     }
   }
 
-  private itemToMessage(item: TurnItem, thinkingMode: boolean): ChatMessage | null {
+  private itemToMessage(
+    item: TurnItem,
+    thinkingMode: boolean,
+    currentTurnId?: string,
+    activeTurnMessages?: WeakSet<ChatMessage>
+  ): ChatMessage | null {
+    const includeTurnReasoning = thinkingMode && (!currentTurnId || item.turnId === currentTurnId)
     switch (item.kind) {
       case 'user_message':
         return { role: 'user', content: item.text }
@@ -715,21 +791,26 @@ export class DeepseekCompatModelClient implements ModelClient {
       case 'assistant_text': {
         const cleaned = stripHallucinatedToolRecordText(item.text)
         if (!cleaned.trim() && item.text.trim()) return null
-        return {
+        const msg: ChatMessage = {
           role: 'assistant',
           content: cleaned,
-          ...(thinkingMode ? { reasoning_content: ' ' } : {})
+          ...(includeTurnReasoning ? { reasoning_content: ' ' } : {})
         }
+        if (includeTurnReasoning) activeTurnMessages?.add(msg)
+        return msg
       }
       case 'assistant_reasoning':
         return null
-      case 'tool_call':
-        return {
+      case 'tool_call': {
+        const msg: ChatMessage = {
           role: 'assistant',
           content: '',
-          ...(thinkingMode ? { reasoning_content: ' ' } : {}),
+          ...(includeTurnReasoning ? { reasoning_content: ' ' } : {}),
           tool_calls: [this.toolCallToWire(item)]
         }
+        if (includeTurnReasoning) activeTurnMessages?.add(msg)
+        return msg
+      }
       case 'tool_result':
         return this.toolResultToMessage(item)
       case 'compaction':
@@ -1405,11 +1486,13 @@ export class DeepseekCompatModelClient implements ModelClient {
   }
 
   private mapUsage(usage: Record<string, unknown>): UsageSnapshot {
-    const promptTokens = Number(usage.prompt_tokens ?? usage.prompt_eval_count ?? usage.input_tokens ?? 0) || 0
+    const rawPromptTokens = Number(usage.prompt_tokens ?? usage.prompt_eval_count ?? usage.input_tokens ?? 0) || 0
     const completionTokens = Number(usage.completion_tokens ?? usage.eval_count ?? usage.output_tokens ?? 0) || 0
-    const totalTokens = Number(usage.total_tokens ?? promptTokens + completionTokens) || 0
     const promptDetails = (usage.prompt_tokens_details ?? usage.input_tokens_details) as
       | { cached_tokens?: number }
+      | undefined
+    const completionDetails = (usage.completion_tokens_details ?? usage.output_tokens_details) as
+      | { reasoning_tokens?: number }
       | undefined
     const nativeHit = Number(usage.prompt_cache_hit_tokens ?? 0) || 0
     const nativeMiss = Number(usage.prompt_cache_miss_tokens ?? 0) || 0
@@ -1417,8 +1500,29 @@ export class DeepseekCompatModelClient implements ModelClient {
     const cachedTokens = Number(promptDetails?.cached_tokens ?? 0) || 0
     const cacheRead = Number(usage.cache_read_input_tokens ?? 0) || 0
     const cacheCreation = Number(usage.cache_creation_input_tokens ?? 0) || 0
+    const isAnthropicUsage =
+      usage.input_tokens !== undefined &&
+      usage.prompt_tokens === undefined &&
+      (usage.cache_read_input_tokens !== undefined ||
+        usage.cache_creation_input_tokens !== undefined ||
+        this.endpointFormat() === 'messages')
+    const promptTokens = isAnthropicUsage
+      ? rawPromptTokens + cacheRead + cacheCreation
+      : rawPromptTokens
+    const totalTokens = isAnthropicUsage
+      ? promptTokens + completionTokens
+      : (Number(usage.total_tokens ?? promptTokens + completionTokens) || 0)
     const cacheHit = hasNativeCache ? nativeHit : (cachedTokens > 0 ? cachedTokens : cacheRead)
-    const cacheMiss = hasNativeCache ? nativeMiss : Math.max(promptTokens - cacheHit, 0)
+    const cacheMiss = hasNativeCache
+      ? nativeMiss
+      : isAnthropicUsage
+        ? rawPromptTokens + cacheCreation
+        : Math.max(promptTokens - cacheHit, 0)
+    const rawReasoningTokens = completionDetails?.reasoning_tokens ?? usage.reasoning_tokens
+    const parsedReasoningTokens = rawReasoningTokens !== undefined ? Number(rawReasoningTokens) : NaN
+    const reasoningTokens = Number.isFinite(parsedReasoningTokens) && parsedReasoningTokens > 0
+      ? Math.floor(parsedReasoningTokens)
+      : undefined
     const cacheTotal = cacheHit + cacheMiss
     const cacheHitRate = cacheTotal === 0 ? null : cacheHit / cacheTotal
     const estimatedCost = estimateDeepseekCost({
@@ -1439,6 +1543,7 @@ export class DeepseekCompatModelClient implements ModelClient {
       ...emptyUsageSnapshot(),
       promptTokens,
       completionTokens,
+      ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
       totalTokens,
       cachedTokens: cacheHit || cachedTokens || cacheRead || 0,
       cacheHitTokens: cacheHit,
@@ -1613,31 +1718,76 @@ function messagesToResponsesInput(
 }
 
 function messagesToAnthropic(
-  messages: ChatMessage[],
+  collected: CollectedMessages,
   options: { includeThinking?: boolean } = {}
-): { system: string; messages: AnthropicMessage[] } {
-  const system: string[] = []
+): { system: AnthropicSystemBlock[]; messages: AnthropicMessage[] } {
+  const { messages, staticSystemCount, trailingVolatileCount } = collected
+  const volatileStart = messages.length - trailingVolatileCount
+  const system: AnthropicSystemBlock[] = []
   const out: AnthropicMessage[] = []
-  for (const message of messages) {
-    if (message.role === 'system') {
+  const stableBoundary: { block: Exclude<AnthropicContentBlock, { type: 'thinking' }> | null } = { block: null }
+
+  const pushBlocks = (
+    role: 'user' | 'assistant',
+    blocks: AnthropicContentBlock[],
+    trackStable: boolean
+  ): void => {
+    if (blocks.length === 0) return
+    if (trackStable) {
+      for (let i = blocks.length - 1; i >= 0; i -= 1) {
+        const candidate = blocks[i]
+        if (candidate && candidate.type !== 'thinking') {
+          stableBoundary.block = candidate
+          break
+        }
+      }
+    }
+    const previous = out[out.length - 1]
+    if (previous && previous.role === role && Array.isArray(previous.content)) {
+      previous.content.push(...blocks)
+      return
+    }
+    out.push({ role, content: blocks })
+  }
+
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!
+    const isLeadingStaticSystem = index < staticSystemCount && message.role === 'system'
+    const isStableHistory = index >= staticSystemCount && index < volatileStart
+    if (isLeadingStaticSystem) {
       const text = chatContentToPlainText(message.content).trim()
-      if (text) system.push(text)
+      if (text) system.push({ type: 'text', text })
+      continue
+    }
+    if (message.role === 'system') {
+      // Mid-history compaction/review notes and trailing volatile reminders
+      // stay inside `messages` rather than hoisting into `body.system`, so
+      // Anthropic prompt caching on the static system prefix is never busted.
+      const text = chatContentToPlainText(message.content).trim()
+      if (text) {
+        pushBlocks(
+          'user',
+          [{ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` }],
+          isStableHistory
+        )
+      }
       continue
     }
     if (message.role === 'tool') {
       if (!message.tool_call_id) continue
-      out.push({
-        role: 'user',
-        content: [{
+      pushBlocks(
+        'user',
+        [{
           type: 'tool_result',
           tool_use_id: message.tool_call_id,
           content: chatContentToPlainText(message.content)
-        }]
-      })
+        }],
+        isStableHistory
+      )
       continue
     }
     const content = chatContentToAnthropicContent(message.content)
-    const blocks = Array.isArray(content)
+    const blocks: AnthropicContentBlock[] = Array.isArray(content)
       ? [...content]
       : content.trim()
         ? [{ type: 'text' as const, text: content }]
@@ -1657,12 +1807,13 @@ function messagesToAnthropic(
         input: repairToolArguments(call.function.arguments).arguments
       })
     }
-    if (blocks.length > 0) {
-      out.push({ role: message.role, content: blocks })
-      continue
-    }
+    pushBlocks(message.role, blocks, isStableHistory)
   }
-  return { system: system.join('\n\n'), messages: out }
+
+  if (stableBoundary.block) {
+    stableBoundary.block.cache_control = { type: 'ephemeral' }
+  }
+  return { system, messages: out }
 }
 
 function chatContentToResponsesContent(
@@ -1759,6 +1910,7 @@ function responsesReasoningForEffort(
       return { effort: 'low' }
     case 'medium':
     case 'mid':
+      return { effort: 'medium' }
     case 'high':
     case 'xhigh':
       return { effort: 'high' }
@@ -1912,6 +2064,10 @@ function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSnapshot)
   if (!current) return next
   const promptTokens = next.promptTokens || current.promptTokens
   const completionTokens = Math.max(next.completionTokens, current.completionTokens)
+  const reasoningTokens =
+    current.reasoningTokens === undefined && next.reasoningTokens === undefined
+      ? undefined
+      : Math.max(current.reasoningTokens ?? 0, next.reasoningTokens ?? 0)
   const totalTokens = next.totalTokens > 0 && next.promptTokens > 0
     ? next.totalTokens
     : promptTokens + completionTokens
@@ -1920,6 +2076,7 @@ function mergeUsageSnapshots(current: UsageSnapshot | null, next: UsageSnapshot)
     ...next,
     promptTokens,
     completionTokens,
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     totalTokens,
     cachedTokens: Math.max(current.cachedTokens ?? 0, next.cachedTokens ?? 0),
     cacheHitTokens: Math.max(current.cacheHitTokens ?? 0, next.cacheHitTokens ?? 0),
@@ -1939,7 +2096,7 @@ function applyReasoningEffort(
 ): void {
   const normalized = effort?.trim().toLowerCase()
   if (!normalized) return
-  const includeThinking = options.includeThinking !== false
+  const includeThinking = options.includeThinking === true
   switch (normalized) {
     case 'off':
     case 'disabled':
@@ -1949,11 +2106,14 @@ function applyReasoningEffort(
       break
     case 'low':
     case 'minimal':
-      body.reasoning_effort = options.deepSeek === true ? 'low' : 'high'
+      body.reasoning_effort = 'low'
       if (includeThinking) body.thinking = { type: 'enabled' }
       break
     case 'medium':
     case 'mid':
+      body.reasoning_effort = 'medium'
+      if (includeThinking) body.thinking = { type: 'enabled' }
+      break
     case 'high':
       body.reasoning_effort = 'high'
       if (includeThinking) body.thinking = { type: 'enabled' }
@@ -1990,6 +2150,9 @@ function applyAnthropicReasoningEffort(
       break
     case 'medium':
     case 'mid':
+      body.thinking = { type: 'enabled' }
+      body.output_config = { effort: 'medium' }
+      break
     case 'high':
     case 'xhigh':
       body.thinking = { type: 'enabled' }
@@ -2029,16 +2192,32 @@ function isThinkingMode(effort: string | undefined): boolean {
   return !['off', 'disabled', 'none', 'false'].includes(normalized)
 }
 
+function supportsDeepSeekThinkingPayload(baseUrl: string, model: string | undefined): boolean {
+  if (isAzureOpenAiEndpoint(baseUrl)) return false
+  return isDeepSeekHost(baseUrl) || isDeepSeekThinkingModel(model)
+}
+
+function isDeepSeekThinkingModel(model: string | undefined): boolean {
+  const normalized = normalizeModelId(model)
+  if (!normalized) return false
+  return isThinkingProducerModel(normalized) ||
+    normalized === 'deepseek-chat' ||
+    normalized.endsWith('/deepseek-chat') ||
+    normalized === 'deepseek-r1' ||
+    normalized.endsWith('/deepseek-r1') ||
+    normalized.includes('deepseek-r1-')
+}
+
 function requiresReasoningRoundTrip(
   effort: string | undefined,
   model: string | undefined,
   baseUrl: string
 ): boolean {
   // Thinking-mode round trip is a DeepSeek-specific protocol extension.
-  // OpenAI-compat providers (OpenRouter, llama.cpp, etc.) may reject
-  // or misinterpret the `thinking` field, so we only auto-enable it
-  // on the official DeepSeek host. User-selected reasoningEffort still
-  // forces the path (opt-in). See issue #26.
+  // Generic OpenAI-compat gateways (OpenAI, Ollama, vLLM, Azure) reject or
+  // misinterpret `thinking` and `reasoning_content`, so gate round-trip
+  // reasoning strictly to thinking-capable DeepSeek endpoints/models.
+  if (!supportsDeepSeekThinkingPayload(baseUrl, model)) return false
   return isThinkingMode(effort) || (isDeepSeekHost(baseUrl) && isThinkingProducerModel(model))
 }
 
@@ -2116,11 +2295,17 @@ function isBridgeItemBeforeToolCall(items: TurnItem[], index: number): boolean {
 
 function normalizeThinkingAssistantMessages(
   messages: ChatMessage[],
-  thinkingMode: boolean
+  thinkingMode: boolean,
+  activeTurnMessages?: WeakSet<ChatMessage>
 ): ChatMessage[] {
   if (!thinkingMode) return messages
   return messages.map((message) => {
     if (message.role !== 'assistant') return message
+    if (activeTurnMessages && !activeTurnMessages.has(message)) {
+      if (!Object.prototype.hasOwnProperty.call(message, 'reasoning_content')) return message
+      const { reasoning_content: _omitted, ...rest } = message
+      return rest
+    }
     const next = { ...message }
     if (next.content == null) next.content = ''
     if (

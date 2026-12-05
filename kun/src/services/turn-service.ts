@@ -15,7 +15,7 @@ import type { ApprovalGate } from '../ports/approval-gate.js'
 import type { UserInputGate } from '../ports/user-input-gate.js'
 import type { InflightTracker } from '../loop/inflight-tracker.js'
 import type { SteeringQueue } from '../loop/steering-queue.js'
-import { ContextCompactor } from '../loop/context-compactor.js'
+import { ContextCompactor, effectiveHistoryAfterLatestCompaction } from '../loop/context-compactor.js'
 import { makeUserItem, makeAssistantTextItem, makeErrorItem, makeUiActionItem } from '../domain/item.js'
 import { appendTurnItem, createTurnRecord, finishTurn, replaceTurnItem, startTurn as startTurnRecord } from '../domain/turn.js'
 import { touchThread } from '../domain/thread.js'
@@ -690,7 +690,9 @@ export class TurnService {
     if (!thread) throw new Error(`thread not found: ${input.threadId}`)
     const turnId = input.turnId ?? thread.turns[thread.turns.length - 1]?.id ?? this.deps.ids.next('turn')
     const items = await this.deps.sessionStore.loadItems(input.threadId)
-    const history = items.filter((item) => !this.isSystemOnly(item))
+    const history = effectiveHistoryAfterLatestCompaction(items).filter(
+      (item) => item.kind !== 'error' && (item.kind !== 'compaction' || item.replacedTokens > 0)
+    )
     const prefix = {
       systemPrompt: '',
       tools: [],
@@ -1044,10 +1046,6 @@ export class TurnService {
     }
     const itemStatus = status === 'completed' ? 'completed' : status
     return { ...item, status: itemStatus, finishedAt } as TurnItem
-  }
-
-  private isSystemOnly(item: TurnItem): boolean {
-    return item.kind === 'compaction' || item.kind === 'error'
   }
 }
 

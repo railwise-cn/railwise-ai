@@ -29,7 +29,7 @@ import type { RuntimeEventRecorder } from '../services/runtime-event-recorder.js
 import type { PipelineStage, TurnTerminalReason } from '../contracts/events.js'
 import type { IdGenerator } from '../ports/id-generator.js'
 import type { ImmutablePrefix } from '../cache/immutable-prefix.js'
-import { ContextCompactor } from './context-compactor.js'
+import { ContextCompactor, effectiveHistoryAfterLatestCompaction } from './context-compactor.js'
 import { InflightTracker } from './inflight-tracker.js'
 import { SteeringQueue } from './steering-queue.js'
 import {
@@ -80,6 +80,7 @@ import { applyRequestHistoryHygiene } from './request-history-hygiene.js'
 import { estimateModelRequestInputTokens } from './model-request-estimator.js'
 import { estimateDeepseekInputTokenCost } from '../adapters/model/deepseek-pricing.js'
 import {
+  AUTO_MODEL_FLASH,
   recentAutoRouterContext,
   resolveAutoModelRoute,
   type AutoModelRouteSelection
@@ -608,6 +609,15 @@ export function taskHasApprovedWebReadOrigin(
  * The loop is driven by `runTurn(threadId, turnId)` and is fully
  * cancellable through the AbortSignal returned by `getAbortController`.
  */
+const EPHEMERAL_TOOL_ARGS_MAX_THREADS = 24
+const EPHEMERAL_TOOL_ARGS_MAX_TURNS = 200
+const EPHEMERAL_TOOL_ARGS_TTL_MS = 20 * 60 * 1000
+
+type EphemeralTurnToolArguments = {
+  updatedAtMs: number
+  byCall: Map<string, Record<string, unknown>>
+}
+
 export class AgentLoop {
   private readonly artifactPublications = new WeakMap<ToolHostResult, NonNullable<ReturnType<TaskController['beginToolOperation']>>>()
   private readonly activeRuns = new Map<string, Promise<'completed' | 'failed' | 'aborted'>>()
@@ -626,13 +636,15 @@ export class AgentLoop {
   private readonly contextOverflowRecoveriesByTurn = new Map<string, number>()
   private readonly turnTimers = new Map<string, PausableTurnTimer>()
   /**
-   * Execution-private tool arguments for the active turn. Persisted history
-   * deliberately contains `{}`; this map repairs the provider-visible call /
-   * result pair until the turn finishes without crossing the Runtime boundary.
+   * Execution-private tool arguments kept strictly in process RAM (never
+   * persisted to disk or runtime events). Bounded by thread/turn LRU caps and
+   * a 20-minute TTL so follow-up turns in the same thread keep wire-identical
+   * tool_call prefixes for KV cache hits, while compacted or reset turns are
+   * evicted immediately.
    */
-  private readonly ephemeralToolArgumentsByTurn = new Map<
+  private readonly ephemeralToolArgumentsByThread = new Map<
     string,
-    Map<string, Record<string, unknown>>
+    Map<string, EphemeralTurnToolArguments>
   >()
 
   constructor(opts: AgentLoopOptions) {
@@ -671,6 +683,7 @@ export class AgentLoop {
       return 'aborted'
     }
     let goalTimer: GoalElapsedTimer | null = null
+    let retainEphemeralArguments = false
     const unregisterExecutionAbort=this.opts.tasks?.registerExecutionAbort(turnId,reason=>this.opts.turns.abortTurn(turnId,reason))
     const turnTimer = createPausableTurnTimer(RUNTIME_RESOURCE_LIMITS_V1.turnTotalMs, () => {
       this.opts.turns.abortTurn(turnId, 'turn_total_timeout')
@@ -844,6 +857,7 @@ export class AgentLoop {
               }
             : {})
         })
+        retainEphemeralArguments = status === 'completed'
         return status
       }
     } catch (error) {
@@ -917,30 +931,154 @@ export class AgentLoop {
       this.contextOverflowRecoveriesByTurn.delete(turnId)
       this.hallucinatedToolRecordRecoveriesByTurn.delete(turnId)
       this.browserSuppressionRecoveriesByTurn.delete(turnId)
-      this.ephemeralToolArgumentsByTurn.delete(turnId)
+      if (!retainEphemeralArguments) {
+        this.deleteEphemeralToolArgumentsForTurn(threadId, turnId)
+      }
+      this.pruneEphemeralToolArguments(this.nowMs())
+    }
+  }
+
+  /** Clear in-memory ephemeral tool arguments (e.g. on thread reset). */
+  clearEphemeralToolArguments(threadId?: string): void {
+    if (threadId === undefined) {
+      this.ephemeralToolArgumentsByThread.clear()
+      return
+    }
+    this.ephemeralToolArgumentsByThread.delete(threadId)
+  }
+
+  private deleteEphemeralToolArgumentsForTurn(threadId: string, turnId: string): void {
+    const byTurn = this.ephemeralToolArgumentsByThread.get(threadId)
+    if (!byTurn) return
+    byTurn.delete(turnId)
+    if (byTurn.size === 0) {
+      this.ephemeralToolArgumentsByThread.delete(threadId)
     }
   }
 
   private rememberEphemeralToolArguments(
+    threadId: string,
     turnId: string,
     callId: string,
     argumentsValue: Record<string, unknown>
   ): void {
-    let byCall = this.ephemeralToolArgumentsByTurn.get(turnId)
-    if (!byCall) {
-      byCall = new Map()
-      this.ephemeralToolArgumentsByTurn.set(turnId, byCall)
+    const now = this.nowMs()
+    this.pruneEphemeralToolArguments(now)
+    let byTurn = this.ephemeralToolArgumentsByThread.get(threadId)
+    if (!byTurn) {
+      byTurn = new Map()
+    } else {
+      // Touch thread recency for LRU ordering.
+      this.ephemeralToolArgumentsByThread.delete(threadId)
     }
-    byCall.set(callId, argumentsValue)
+    this.ephemeralToolArgumentsByThread.set(threadId, byTurn)
+
+    let entry = byTurn.get(turnId)
+    if (!entry) {
+      entry = { updatedAtMs: now, byCall: new Map() }
+    } else {
+      byTurn.delete(turnId)
+      entry.updatedAtMs = now
+    }
+    byTurn.set(turnId, entry)
+    entry.byCall.set(callId, { ...argumentsValue })
+
+    while (this.ephemeralToolArgumentsByThread.size > EPHEMERAL_TOOL_ARGS_MAX_THREADS) {
+      const oldestThread = this.ephemeralToolArgumentsByThread.keys().next().value
+      if (oldestThread === undefined) break
+      this.ephemeralToolArgumentsByThread.delete(oldestThread)
+    }
+    this.enforceEphemeralTurnCap()
   }
 
-  private restoreEphemeralToolArguments(turnId: string, items: TurnItem[]): TurnItem[] {
-    const byCall = this.ephemeralToolArgumentsByTurn.get(turnId)
-    if (!byCall || byCall.size === 0) return items
+  private hasEphemeralToolArguments(threadId: string, turnId: string, callId: string): boolean {
+    return this.ephemeralToolArgumentsByThread.get(threadId)?.get(turnId)?.byCall.has(callId) === true
+  }
+
+  private pruneEphemeralToolArguments(now: number): void {
+    for (const [threadId, byTurn] of this.ephemeralToolArgumentsByThread) {
+      for (const [turnId, entry] of byTurn) {
+        if (now - entry.updatedAtMs > EPHEMERAL_TOOL_ARGS_TTL_MS) {
+          byTurn.delete(turnId)
+        }
+      }
+      if (byTurn.size === 0) {
+        this.ephemeralToolArgumentsByThread.delete(threadId)
+      }
+    }
+  }
+
+  private enforceEphemeralTurnCap(): void {
+    let totalTurns = 0
+    for (const byTurn of this.ephemeralToolArgumentsByThread.values()) {
+      totalTurns += byTurn.size
+    }
+    while (totalTurns > EPHEMERAL_TOOL_ARGS_MAX_TURNS) {
+      let oldest: { threadId: string; turnId: string; updatedAtMs: number } | undefined
+      for (const [threadId, byTurn] of this.ephemeralToolArgumentsByThread) {
+        for (const [turnId, entry] of byTurn) {
+          if (!oldest || entry.updatedAtMs < oldest.updatedAtMs) {
+            oldest = { threadId, turnId, updatedAtMs: entry.updatedAtMs }
+          }
+        }
+      }
+      if (!oldest) break
+      const byTurn = this.ephemeralToolArgumentsByThread.get(oldest.threadId)
+      byTurn?.delete(oldest.turnId)
+      if (byTurn && byTurn.size === 0) {
+        this.ephemeralToolArgumentsByThread.delete(oldest.threadId)
+      }
+      totalTurns -= 1
+    }
+  }
+
+  private pruneEphemeralToolArgumentsForItems(threadId: string, retainedItems: readonly TurnItem[]): void {
+    const byTurn = this.ephemeralToolArgumentsByThread.get(threadId)
+    if (!byTurn || byTurn.size === 0) return
+    const retainedCallsByTurn = new Map<string, Set<string>>()
+    for (const item of retainedItems) {
+      if (item.kind !== 'tool_call') continue
+      let calls = retainedCallsByTurn.get(item.turnId)
+      if (!calls) {
+        calls = new Set()
+        retainedCallsByTurn.set(item.turnId, calls)
+      }
+      calls.add(item.callId)
+    }
+    for (const [turnId, entry] of byTurn) {
+      const retainedCalls = retainedCallsByTurn.get(turnId)
+      if (!retainedCalls) {
+        byTurn.delete(turnId)
+        continue
+      }
+      for (const callId of entry.byCall.keys()) {
+        if (!retainedCalls.has(callId)) entry.byCall.delete(callId)
+      }
+      if (entry.byCall.size === 0) byTurn.delete(turnId)
+    }
+    if (byTurn.size === 0) {
+      this.ephemeralToolArgumentsByThread.delete(threadId)
+    }
+  }
+
+  private restoreEphemeralToolArguments(threadId: string, items: TurnItem[]): TurnItem[] {
+    const now = this.nowMs()
+    this.pruneEphemeralToolArguments(now)
+    const byTurn = this.ephemeralToolArgumentsByThread.get(threadId)
+    if (!byTurn || byTurn.size === 0) return items
+    if (items.some((item) => item.kind === 'compaction') || !items.some((item) => item.kind === 'tool_call')) {
+      this.pruneEphemeralToolArgumentsForItems(threadId, items)
+      if (!this.ephemeralToolArgumentsByThread.has(threadId)) return items
+    }
+    this.ephemeralToolArgumentsByThread.delete(threadId)
+    this.ephemeralToolArgumentsByThread.set(threadId, byTurn)
     return items.map((item) => {
-      if (item.kind !== 'tool_call' || item.turnId !== turnId) return item
-      const argumentsValue = byCall.get(item.callId)
-      return argumentsValue ? { ...item, arguments: { ...argumentsValue } } : item
+      if (item.kind !== 'tool_call' || Object.keys(item.arguments).length > 0) return item
+      const turnEntry = byTurn.get(item.turnId)
+      const argumentsValue = turnEntry?.byCall.get(item.callId)
+      if (!argumentsValue || !turnEntry) return item
+      turnEntry.updatedAtMs = now
+      return { ...item, arguments: { ...argumentsValue } }
     })
   }
 
@@ -1343,6 +1481,11 @@ export class AgentLoop {
       ? intersectAgentToolAllowlist(engineeringPolicy?.allowedToolNames ?? [], thread?.agentProfile?.toolAllowlist)
       : generalAllowedToolNames
     const allowedMcpProviderIds = normalizeAgentAllowlist(thread?.agentProfile?.mcpAllowlist)
+    const engineeringToolsActive = Boolean(engineeringTurn || thread?.projectId || engineeringPolicy)
+    const hasThreadAttachments =
+      requestedAttachmentIds.length > 0 ||
+      (thread?.turns.some((candidate) => (candidate.attachmentIds?.length ?? 0) > 0) ?? false) ||
+      healed.items.some((item) => item.kind === 'user_message' && (item.attachmentIds?.length ?? 0) > 0)
     // IM/headless turns run without the user-input gate; the tools key
     // their advertisement off `awaitUserInput`, so omitting it hides
     // `user_input`/`request_user_input` and rejects stray calls.
@@ -1362,6 +1505,8 @@ export class AgentLoop {
       ...(allowedToolNames ? { allowedToolNames } : {}),
       ...(engineeringDisallowedToolNames?.length ? { disallowedToolNames: engineeringDisallowedToolNames } : {}),
       ...(engineeringUnifiedHarness ? { engineeringConversationEnabled: true } : {}),
+      engineeringToolsActive,
+      hasAttachments: hasThreadAttachments,
       ...(allowedMcpProviderIds ? { allowedMcpProviderIds } : {}),
       approvalPolicy,
       sandboxMode,
@@ -1401,6 +1546,8 @@ export class AgentLoop {
       activeSkillIds: skillResolution.activeSkillIds,
       allowedToolNames,
       userInputDisabled,
+      engineeringToolsActive,
+      hasAttachments: hasThreadAttachments,
       fingerprint: toolCatalog.fingerprint,
       toolNames: toolCatalog.toolNames,
       toolHashes: toolCatalog.toolHashes
@@ -1461,26 +1608,20 @@ export class AgentLoop {
     if (signal.aborted) return 'aborted'
     // Compaction must see the redacted representation. Restore execution-only
     // arguments only after compaction and before request history hygiene.
-    const history = this.restoreEphemeralToolArguments(turnId, compactedHistory)
+    const history = this.restoreEphemeralToolArguments(threadId, compactedHistory)
     await this.recordPipelineStage(threadId, turnId, 'input_compressed', {
       historyItems: history.length
     })
     const occurrenceTask = this.opts.tasks?.activeTask(threadId)
     // Exact Skill selections are already present in the resolved instructions.
     const contextualCapabilities = capabilityReferences.filter(reference => reference.kind !== 'skill')
-    const contextInstructions = [
+    // Static per-turn/per-thread instructions stay BEFORE conversation history
+    // so provider KV prefix caching reuses them across steps 2..N.
+    const stableContextInstructions = [
       ...(executionGrant ? [executionGrantInstruction(executionGrant)] : []),
       ...(engineeringPolicy ? [engineeringPolicy.instruction] : []),
       ...(thread?.agentProfile ? [agentProfileInstruction(thread.agentProfile)] : []),
-      ...(activeGoalInstruction ? [activeGoalInstruction] : []),
-      ...(activeTodoInstruction ? [activeTodoInstruction] : []),
-      ...memoryInstructions(memories),
       ...(attachments.documentManifests.length ? [documentAttachmentInstruction(attachments.documentManifests)] : []),
-      ...(occurrenceTask && stepIndex === 0 ? [
-        'Use the task’s explicitly attached documents and workspace references as primary inputs. Read them with the advertised scoped tools before attempting production. If a necessary file is missing or a scanned PDF has no usable text, ask the user to attach the specific file or a readable copy. Do not search the user profile or whole disk for material.',
-        'Check only the dependencies required by the active Skill. If a renderer or runtime is unavailable, state which dependency is missing and preserve the draft and source materials for continuation.',
-        'Resolve routine choices from the request and authorized sources. Ask a concise question only when an essential detail is missing, and continue the same work after the answer. Use the dedicated approval flow for operations that require authorization.'
-      ] : []),
       ...(attachments.evidence.length ? [attachmentEvidenceInstruction(attachments.evidence)] : []),
       ...(workspaceReferences.length ? [workspaceReferenceInstruction(workspaceReferences)] : []),
       ...(contextualCapabilities.length
@@ -1494,6 +1635,32 @@ export class AgentLoop {
       ...(effectiveToolSpecs.some(tool => tool.name === 'ppt_master_quality_check')
         ? ['For PPT Master in RailWise, run ppt_master_quality_check with stage="final" after the final SVGs and before ppt_master_export or ppt_master. Fix reported issues by editing the relevant project files. Use these built-in tools for quality checking and PPTX export instead of host-shell commands.']
         : []),
+      ...(executionGrant?.managedArtifactRoot && effectiveToolSpecs.some(tool => tool.name === 'publish_artifact') ? [
+        'Save task deliverables with publish_artifact using a relative filename (independent of workspace write permission) and refine existing reports at the same relative filename instead of publishing duplicate drafts.'
+        + (effectiveToolSpecs.some(tool => tool.name === 'read_artifact') ? ' Inspect saved content with read_artifact using that same relative filename.' : '')
+        + (effectiveToolSpecs.some(tool => tool.name === 'verify_web_artifact') && occurrenceTask?.acceptance.requiresWebEvidence
+          ? ' For web-research HTML reports, publish the typed report manifest after required source reads and pass the returned verificationInput unchanged to verify_web_artifact.'
+          : '')
+      ] : []),
+      ...(userInputDisabled ? [userInputUnavailableInstruction()] : []),
+      ...optionalInstruction(webSearchCapabilityInstruction(workflowPrompt, toolSpecs)),
+      ...optionalInstruction(webSourceToolInstruction(effectiveToolSpecs)),
+      ...(effectiveToolSpecs.some((tool) => tool.name === 'bash' || tool.name === 'request_host_shell') ? [shellRuntimeInstruction()] : []),
+      ...(effectiveToolSpecs.some((tool) => tool.name === 'request_host_shell') ? [
+        'Before requesting a host command, use listed, scoped document, file inspection, connector and task artifact tools for equivalent work. Read supplied material through those tools and ask for a specific missing file if needed. Do not search the user profile or request host-wide access for attached-file reads, workspace reads, connector operations or normal task deliverables. If a necessary command has no scoped alternative, propose only the exact operation and use the returned tool result or session to continue. Do not re-request an unchanged rejected or completed command.'
+      ] : [])
+    ]
+    // Volatile per-step reminders stay AFTER history so ticking counters,
+    // todos, recoveries, or dynamic memories never bust the history prefix.
+    const contextInstructions = [
+      ...(activeGoalInstruction ? [activeGoalInstruction] : []),
+      ...(activeTodoInstruction ? [activeTodoInstruction] : []),
+      ...memoryInstructions(memories),
+      ...(occurrenceTask && stepIndex === 0 ? [
+        'Use the task’s explicitly attached documents and workspace references as primary inputs. Read them with the advertised scoped tools before attempting production. If a necessary file is missing or a scanned PDF has no usable text, ask the user to attach the specific file or a readable copy. Do not search the user profile or whole disk for material.',
+        'Check only the dependencies required by the active Skill. If a renderer or runtime is unavailable, state which dependency is missing and preserve the draft and source materials for continuation.',
+        'Resolve routine choices from the request and authorized sources. Ask a concise question only when an essential detail is missing, and continue the same work after the answer. Use the dedicated approval flow for operations that require authorization.'
+      ] : []),
       ...(occurrenceTask?.scheduledBy ? [
         `Scheduled task occurrence (server-owned): ${JSON.stringify({ taskId: occurrenceTask.id,
           scheduleId: occurrenceTask.scheduledBy.scheduleId, dueAt: occurrenceTask.scheduledBy.dueAt, phase: 'due_execution' })}`,
@@ -1502,13 +1669,6 @@ export class AgentLoop {
         + 'Use list_schedules, when available, to read back the existing plan that triggered this occurrence. If readback is unavailable or fails, report the actual failure or changed authorization; do not conclude that the plan never existed or ask the user to create it again. '
         + 'Identify the current run and its fresh results as this due execution in the final response, rather than a preparation round or a promise to run later.'
       ] : []),
-      ...(executionGrant?.managedArtifactRoot && effectiveToolSpecs.some(tool => tool.name === 'publish_artifact') ? [
-        'For requested HTML or file deliverables, use publish_artifact with a relative filename to save a persistent task artifact. Local creative HTML/SVG uses complete content. A first web-research HTML report requires the typed report manifest after actual primary-source reads; content mode only repairs an existing report with its trusted saved manifest. Saving proves file integrity, not source verification. The app previews HTML automatically. This output namespace is available independently of workspace write permission. '
-        + (effectiveToolSpecs.some(tool => tool.name === 'read_artifact') ? 'Inspect saved content with read_artifact using that same relative filename, rather than generic file read or requesting workspace permission for this task-owned output. ' : '')
-        + (effectiveToolSpecs.some(tool => tool.name === 'verify_web_artifact') ? 'For web-research HTML reports, follow the server-sealed task acceptance and publish_artifact evidence instructions. Only a task explicitly sealed by the server as observed_feed may summarize actual same-record subscription-list facts using neutral source classification, actual observed hrefs or explicitly no independent link, unknown fields marked unverified, and a clear list-data/primary-text-not-verified label with honest coverage limits. The model cannot choose or lower this evidence basis through report arguments. Legacy/default tasks still require actual source/result hrefs and complete primary documents or an actual query-zero result. Then publish report:{title,evidence:{coverage,items,noMatches}} and use the returned verificationInput unchanged in verify_web_artifact. It may be a task-owned {path,manifestRef}; do not reconstruct its URLs from redacted projections. The server resolves that sealed reference to exact saved bytes, original public URLs and actual source receipts. Legacy complete evidence inputs remain accepted. Each required source must meet its sealed evidence basis; for legacy/default primary-document tasks, visiting its homepage/search alone is not enough. Do not treat existing unverified draft leads as facts or ask the user to search/copy pages. A rejected source-first write means continue the actual source reads; changing HTML or filenames is not progress and cannot clear a repeated semantic failure. ' : '')
-        + 'Refine an existing report at the same relative filename instead of publishing duplicate drafts. Saving a draft does not complete source verification or schedule creation. Deliver artifact references in the final response.'
-      ] : []),
-      ...(userInputDisabled ? [userInputUnavailableInstruction()] : []),
       ...(completionRecoveryInstruction ? [completionRecoveryInstruction] : []),
       ...(this.browserSuppressionRecoveriesByTurn.has(turnId) ? [
         `Repeated browser observation recovery (server-owned, bounded): ${JSON.stringify(this.browserSuppressionRecoveriesByTurn.get(turnId))}. `
@@ -1517,18 +1677,12 @@ export class AgentLoop {
         + 'Use an already-read source and its real receipt to publish, read back and verify the requested artifact when sufficient; otherwise use a genuinely different authorized read or explain the concrete remaining blocker. '
         + 'Do not replay mutations, reset guards, fabricate evidence or weaken verification. Existing unknown outcomes and all execution budgets remain binding.'
       ] : []),
-      ...optionalInstruction(webSearchCapabilityInstruction(workflowPrompt, toolSpecs)),
-      ...optionalInstruction(webSourceToolInstruction(effectiveToolSpecs)),
       ...optionalInstruction(webFailureGuard?.recoveryInstruction()),
-      ...(effectiveToolSpecs.some((tool) => tool.name === 'bash' || tool.name === 'request_host_shell') ? [shellRuntimeInstruction()] : []),
-      ...(effectiveToolSpecs.some((tool) => tool.name === 'request_host_shell') ? [
-        'Before requesting a host command, use listed, scoped document, file inspection, connector and task artifact tools for equivalent work. Read supplied material through those tools and ask for a specific missing file if needed. Do not search the user profile or request host-wide access for attached-file reads, workspace reads, connector operations or normal task deliverables. If a necessary command has no scoped alternative, propose only the exact operation and use the returned tool result or session to continue. Do not re-request an unchanged rejected or completed command.'
-      ] : []),
       ...(toolCatalogDriftMessage ? [toolCatalogDriftMessage] : [])
     ]
     await this.recordPipelineStage(threadId, turnId, 'input_remembered', {
       memoryCount: memories.length,
-      contextInstructionCount: contextInstructions.length
+      contextInstructionCount: stableContextInstructions.length + contextInstructions.length
     })
     const tokenEconomy = normalizeTokenEconomyConfig(this.opts.tokenEconomy)
     const baseRequest: ModelRequest = {
@@ -1538,12 +1692,13 @@ export class AgentLoop {
       model,
       systemPrompt: this.opts.prefix.systemPrompt,
       ...(planTurnActive ? { modeInstruction: PLAN_MODE_INSTRUCTION } : {}),
+      ...(stableContextInstructions.length ? { stableContextInstructions } : {}),
       ...(contextInstructions.length ? { contextInstructions } : {}),
       prefix: this.opts.prefix.fewShots,
       history,
       toolArgumentAvailability: [...this.opts.prefix.fewShots, ...history].filter((item): item is Extract<TurnItem, { kind: 'tool_call' }> => item.kind === 'tool_call').map(item => ({
         turnId: item.turnId, callId: item.callId,
-        state: Object.keys(item.arguments).length > 0 || item.turnId === turnId && this.ephemeralToolArgumentsByTurn.get(turnId)?.has(item.callId)
+        state: Object.keys(item.arguments).length > 0 || this.hasEphemeralToolArguments(threadId, item.turnId, item.callId)
           ? 'available' as const : 'omitted' as const
       })),
       ...(attachments.imageAttachments.length ? { attachments: attachments.imageAttachments } : {}),
@@ -1703,7 +1858,7 @@ export class AgentLoop {
             toolKind,
             arguments: repaired.arguments
           })
-          this.rememberEphemeralToolArguments(turnId, chunk.callId, repaired.arguments)
+          this.rememberEphemeralToolArguments(threadId, turnId, chunk.callId, repaired.arguments)
           const itemId = `item_tool_${turnId}_${chunk.callId}`
           const argumentSummary = buildToolArgumentSummary({
             toolName: chunk.toolName,
@@ -1907,7 +2062,7 @@ export class AgentLoop {
             toolKind,
             arguments: argumentsForFallback
           }
-          this.rememberEphemeralToolArguments(turnId, callId, argumentsForFallback)
+          this.rememberEphemeralToolArguments(threadId, turnId, callId, argumentsForFallback)
           const itemId = `item_tool_${turnId}_${callId}`
           const argumentSummary = buildToolArgumentSummary({
             toolName: CREATE_PLAN_TOOL_NAME,
@@ -2099,6 +2254,8 @@ export class AgentLoop {
       allowedToolNames,
       disallowedToolNames: engineeringDisallowedToolNames,
       engineeringConversationEnabled: engineeringUnifiedHarness,
+      engineeringToolsActive,
+      hasAttachments: hasThreadAttachments,
       allowedMcpProviderIds,
       executionGrant,
       userInputDisabled,
@@ -2170,6 +2327,8 @@ export class AgentLoop {
     allowedToolNames?: readonly string[]
     disallowedToolNames?: readonly string[]
     engineeringConversationEnabled?: boolean
+    engineeringToolsActive?: boolean
+    hasAttachments?: boolean
     allowedMcpProviderIds?: readonly string[]
     executionGrant?: ExecutionGrant
     userInputDisabled?: boolean
@@ -2377,6 +2536,8 @@ export class AgentLoop {
     allowedToolNames?: readonly string[]
     disallowedToolNames?: readonly string[]
     engineeringConversationEnabled?: boolean
+    engineeringToolsActive?: boolean
+    hasAttachments?: boolean
     allowedMcpProviderIds?: readonly string[]
     executionGrant?: ExecutionGrant
     userInputDisabled?: boolean
@@ -2400,6 +2561,8 @@ export class AgentLoop {
       ...(input.allowedToolNames ? { allowedToolNames: input.allowedToolNames } : {}),
       ...(input.disallowedToolNames?.length ? { disallowedToolNames: input.disallowedToolNames } : {}),
       ...(input.engineeringConversationEnabled ? { engineeringConversationEnabled: true } : {}),
+      ...(input.engineeringToolsActive !== undefined ? { engineeringToolsActive: input.engineeringToolsActive } : {}),
+      ...(input.hasAttachments !== undefined ? { hasAttachments: input.hasAttachments } : {}),
       ...(input.allowedMcpProviderIds ? { allowedMcpProviderIds: input.allowedMcpProviderIds } : {}),
       ...(input.executionGrant ? {
         executionGrant: input.executionGrant,
@@ -2922,6 +3085,7 @@ export class AgentLoop {
     })
     if (result.replacedTokens <= 0) return false
     this.opts.toolHost.clearReadTracker?.(context.threadId)
+    this.pruneEphemeralToolArgumentsForItems(context.threadId, result.next)
     await this.opts.sessionStore.appendItem(context.threadId, result.summaryItem)
     await this.opts.events.record({
       kind: 'compaction_completed',
@@ -2985,6 +3149,7 @@ export class AgentLoop {
     // skip when no items need summarisation.
     if (result.replacedTokens > 0) {
       this.opts.toolHost.clearReadTracker?.(threadId)
+      this.pruneEphemeralToolArgumentsForItems(threadId, result.next)
       await this.opts.sessionStore.appendItem(threadId, result.summaryItem)
       await this.opts.events.record({
         kind: 'compaction_completed',
@@ -3215,6 +3380,8 @@ export class AgentLoop {
     activeSkillIds: readonly string[]
     allowedToolNames?: readonly string[]
     userInputDisabled?: boolean
+    engineeringToolsActive?: boolean
+    hasAttachments?: boolean
     fingerprint: string
     toolNames: string[]
     toolHashes: Record<string, string>
@@ -3226,7 +3393,9 @@ export class AgentLoop {
       model: input.model,
       activeSkillIds: [...input.activeSkillIds].sort(),
       allowedToolNames: input.allowedToolNames ? [...input.allowedToolNames].sort() : [],
-      userInputDisabled: input.userInputDisabled === true
+      userInputDisabled: input.userInputDisabled === true,
+      engineeringToolsActive: input.engineeringToolsActive === true,
+      hasAttachments: input.hasAttachments === true
     })
     const current: ToolCatalogSnapshot = {
       fingerprint: input.fingerprint,
@@ -3327,6 +3496,12 @@ export class AgentLoop {
       return {
         model: resolved.model,
         ...(requestedReasoningEffort ? { reasoningEffort: requestedReasoningEffort } : {})
+      }
+    }
+    if (requestedReasoningEffort) {
+      return {
+        model: AUTO_MODEL_FLASH,
+        reasoningEffort: requestedReasoningEffort
       }
     }
     const key = autoModelRouteKey(input.threadId, input.turnId)
@@ -3848,16 +4023,6 @@ function fitTextToBytes(text: string, maxBytes: number): string {
     used += bytes
   }
   return `${out.trimEnd()}\n...[truncated for model compaction summary]`
-}
-
-function effectiveHistoryAfterLatestCompaction(items: TurnItem[]): TurnItem[] {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]
-    if (item.kind === 'compaction' && item.replacedTokens > 0) {
-      return items.slice(index)
-    }
-  }
-  return items
 }
 
 function resolveModelMode(...candidates: Array<string | undefined>): { kind: 'fixed'; model: string } | { kind: 'auto' } {

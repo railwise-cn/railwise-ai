@@ -103,13 +103,17 @@ const STDERR_TAIL_MAX_CHARS = 4_000
 const GUI_SCHEDULE_MCP_TIMEOUT_MS = 5_000
 const HISTORICAL_DEFAULT_ATTACHMENT_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const
 const MCP_PATH_ENV_KEY = process.platform === 'win32' ? 'Path' : 'PATH'
+const LEGACY_DEEPSEEK_COMPACTION_SOFT_THRESHOLD = 980_000
+const LEGACY_DEEPSEEK_COMPACTION_HARD_THRESHOLD = 990_000
+const DEFAULT_DEEPSEEK_COMPACTION_SOFT_THRESHOLD = 820_000
+const DEFAULT_DEEPSEEK_COMPACTION_HARD_THRESHOLD = 920_000
 const DEFAULT_MANAGED_RUNTIME_MODEL_PROFILES: Record<string, Record<string, unknown>> = {
   'deepseek-flash': {
     contextWindowTokens: 1_000_000,
     maxOutputTokens: 384_000,
     contextCompaction: {
-      softThreshold: 980_000,
-      hardThreshold: 990_000
+      softThreshold: DEFAULT_DEEPSEEK_COMPACTION_SOFT_THRESHOLD,
+      hardThreshold: DEFAULT_DEEPSEEK_COMPACTION_HARD_THRESHOLD
     },
     inputModalities: ['text', 'image'],
     outputModalities: ['text'],
@@ -120,8 +124,8 @@ const DEFAULT_MANAGED_RUNTIME_MODEL_PROFILES: Record<string, Record<string, unkn
     contextWindowTokens: 1_000_000,
     maxOutputTokens: 384_000,
     contextCompaction: {
-      softThreshold: 980_000,
-      hardThreshold: 990_000
+      softThreshold: DEFAULT_DEEPSEEK_COMPACTION_SOFT_THRESHOLD,
+      hardThreshold: DEFAULT_DEEPSEEK_COMPACTION_HARD_THRESHOLD
     },
     inputModalities: ['text'],
     outputModalities: ['text'],
@@ -133,8 +137,8 @@ const DEFAULT_MANAGED_RUNTIME_MODEL_PROFILES: Record<string, Record<string, unkn
     contextWindowTokens: 1_000_000,
     maxOutputTokens: 384_000,
     contextCompaction: {
-      softThreshold: 980_000,
-      hardThreshold: 990_000
+      softThreshold: DEFAULT_DEEPSEEK_COMPACTION_SOFT_THRESHOLD,
+      hardThreshold: DEFAULT_DEEPSEEK_COMPACTION_HARD_THRESHOLD
     },
     inputModalities: ['text'],
     outputModalities: ['text'],
@@ -145,8 +149,8 @@ const DEFAULT_MANAGED_RUNTIME_MODEL_PROFILES: Record<string, Record<string, unkn
     contextWindowTokens: 1_000_000,
     maxOutputTokens: 384_000,
     contextCompaction: {
-      softThreshold: 980_000,
-      hardThreshold: 990_000
+      softThreshold: DEFAULT_DEEPSEEK_COMPACTION_SOFT_THRESHOLD,
+      hardThreshold: DEFAULT_DEEPSEEK_COMPACTION_HARD_THRESHOLD
     },
     inputModalities: ['text', 'image'],
     outputModalities: ['text'],
@@ -1285,13 +1289,32 @@ function modelConfigForRuntime(existing: Record<string, unknown>): Record<string
   for (const [modelId, profile] of Object.entries(existingProfiles)) {
     const defaultProfile = objectValue(DEFAULT_MANAGED_RUNTIME_MODEL_PROFILES[modelId])
     const existingProfile = objectValue(profile)
+    const defaultCompaction = objectValue(defaultProfile.contextCompaction)
+    const existingCompaction = objectValue(existingProfile.contextCompaction)
+    const isLegacyDefaultCompaction =
+      modelId in DEFAULT_MANAGED_RUNTIME_MODEL_PROFILES &&
+      existingCompaction.softThreshold === LEGACY_DEEPSEEK_COMPACTION_SOFT_THRESHOLD &&
+      existingCompaction.hardThreshold === LEGACY_DEEPSEEK_COMPACTION_HARD_THRESHOLD
+    const mergedCompaction: Record<string, unknown> = isLegacyDefaultCompaction
+      ? {
+          ...existingCompaction,
+          ...defaultCompaction
+        }
+      : {
+          ...defaultCompaction,
+          ...existingCompaction
+        }
+    if (
+      typeof mergedCompaction.softThreshold === 'number' &&
+      typeof mergedCompaction.hardThreshold === 'number' &&
+      mergedCompaction.hardThreshold < mergedCompaction.softThreshold
+    ) {
+      mergedCompaction.hardThreshold = mergedCompaction.softThreshold
+    }
     profiles[modelId] = {
       ...defaultProfile,
       ...existingProfile,
-      contextCompaction: {
-        ...objectValue(defaultProfile.contextCompaction),
-        ...objectValue(existingProfile.contextCompaction)
-      }
+      contextCompaction: mergedCompaction
     }
   }
   return {

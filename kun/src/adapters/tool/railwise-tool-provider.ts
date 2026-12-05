@@ -28,22 +28,51 @@ export function buildRailwiseToolProviders(service: EngineeringService, survey?:
     unknownColumns: dataset.unknownColumns,
     findings: dataset.findings.map((finding) => ({ id: finding.id, code: finding.code, severity: finding.severity, status: finding.status, row: finding.row, message: finding.message, suggestion: finding.suggestion }))
   })
-  const make = (name: string, description: string, inputSchema: Record<string, unknown>, execute: (args: Record<string, unknown>) => Promise<{ output: unknown; isError?: boolean }>, approvedOnly = false) => LocalToolHost.defineTool({ name, description, inputSchema, policy: 'auto', ...(approvedOnly ? { shouldAdvertise: (context: { allowedToolNames?: readonly string[] }) => context.allowedToolNames?.includes(name) === true } : {}), execute: async (args, context) => {
-    const gate = getPlanGate?.()
-    const authorization = await gate?.authorizeToolCall(context.threadId, context.turnId, name, args)
-    if (approvedOnly && !authorization) throw new Error('source reimport requires an approved engineering plan')
-    try {
-      const result = await execute(authorization?.parameters ?? args)
-      if (authorization) {
-        if (result.isError) gate!.recordToolFailure(authorization)
-        else gate!.recordToolResult(authorization, result.output)
+  const make = (
+    name: string,
+    description: string,
+    inputSchema: Record<string, unknown>,
+    execute: (args: Record<string, unknown>) => Promise<{ output: unknown; isError?: boolean }>,
+    options: boolean | { approvedOnly?: boolean; aliasOf?: string } = false
+  ) => {
+    const approvedOnly = typeof options === 'boolean' ? options : options.approvedOnly === true
+    const aliasOf = typeof options === 'object' ? options.aliasOf : undefined
+    return LocalToolHost.defineTool({
+      name,
+      description,
+      inputSchema,
+      policy: 'auto',
+      ...(aliasOf ? { aliasOf } : {}),
+      ...(approvedOnly
+        ? { shouldAdvertise: (context: { allowedToolNames?: readonly string[] }) => context.allowedToolNames?.includes(name) === true }
+        : {
+            shouldAdvertiseInCatalog: aliasOf
+              ? (context) =>
+                  context?.engineeringToolsActive !== false &&
+                  context?.allowedToolNames?.includes(name) === true &&
+                  context.allowedToolNames.includes(aliasOf) !== true
+              : (context) =>
+                  context?.engineeringToolsActive !== false ||
+                  context?.allowedToolNames?.includes(name) === true
+          }),
+      execute: async (args, context) => {
+        const gate = getPlanGate?.()
+        const authorization = await gate?.authorizeToolCall(context.threadId, context.turnId, name, args)
+        if (approvedOnly && !authorization) throw new Error('source reimport requires an approved engineering plan')
+        try {
+          const result = await execute(authorization?.parameters ?? args)
+          if (authorization) {
+            if (result.isError) gate!.recordToolFailure(authorization)
+            else gate!.recordToolResult(authorization, result.output)
+          }
+          return result
+        } catch (error) {
+          if (authorization) gate!.recordToolFailure(authorization)
+          throw error
+        }
       }
-      return result
-    } catch (error) {
-      if (authorization) gate!.recordToolFailure(authorization)
-      throw error
-    }
-  } })
+    })
+  }
   const analysis = async (args: Record<string, unknown>) => {
     if (typeof args.projectId !== 'string' || typeof args.datasetId !== 'string') return { output: { error: 'projectId and datasetId are required' }, isError: true }
     return { output: { analysis: service.createAnalysis({ projectId: args.projectId, datasetId: args.datasetId, expectedRevision: Number(args.expectedRevision ?? 0), idempotencyKey: String(args.idempotencyKey ?? `railwise-${args.datasetId}`) }) } }
@@ -202,17 +231,17 @@ export function buildRailwiseToolProviders(service: EngineeringService, survey?:
       return { output: { network: surveyNetworkSummary(await survey.reimportHeightNetwork(args)) } }
     }, true),
     make('monitoring_csv', 'Normalize a managed monitoring dataset without sending raw rows to a model.', { type: 'object', properties: { projectId: { type: 'string' }, datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['projectId', 'datasetId'] }, analysis),
-    make('railwise.monitoring_csv', 'RailWise namespaced alias for monitoring_csv.', { type: 'object', properties: { projectId: { type: 'string' }, datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['projectId', 'datasetId'] }, analysis),
+    make('railwise.monitoring_csv', 'RailWise namespaced alias for monitoring_csv.', { type: 'object', properties: { projectId: { type: 'string' }, datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['projectId', 'datasetId'] }, analysis, { aliasOf: 'monitoring_csv' }),
     make('deformation_rate', 'Calculate deterministic monitoring change rates and trends.', { type: 'object', properties: { projectId: { type: 'string' }, datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['projectId', 'datasetId'] }, analysis),
-    make('railwise.deformation_rate', 'RailWise namespaced alias for deformation_rate.', { type: 'object', properties: { projectId: { type: 'string' }, datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['projectId', 'datasetId'] }, analysis),
+    make('railwise.deformation_rate', 'RailWise namespaced alias for deformation_rate.', { type: 'object', properties: { projectId: { type: 'string' }, datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['projectId', 'datasetId'] }, analysis, { aliasOf: 'deformation_rate' }),
     make('monitoring_data_first_check', 'Run deterministic quality checks for a monitoring dataset.', { type: 'object', properties: { datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['datasetId'] }, async (args) => ({ output: { dataset: datasetSummary(service.validateDataset({ datasetId: args.datasetId, expectedRevision: Number(args.expectedRevision ?? 0), idempotencyKey: String(args.idempotencyKey ?? `railwise-check-${args.datasetId}`) })) } })),
-    make('railwise.monitoring_data_first_check', 'RailWise namespaced alias for monitoring_data_first_check.', { type: 'object', properties: { datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['datasetId'] }, async (args) => ({ output: { dataset: datasetSummary(service.validateDataset({ datasetId: args.datasetId, expectedRevision: Number(args.expectedRevision ?? 0), idempotencyKey: String(args.idempotencyKey ?? `railwise-check-${args.datasetId}`) })) } })),
+    make('railwise.monitoring_data_first_check', 'RailWise namespaced alias for monitoring_data_first_check.', { type: 'object', properties: { datasetId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['datasetId'] }, async (args) => ({ output: { dataset: datasetSummary(service.validateDataset({ datasetId: args.datasetId, expectedRevision: Number(args.expectedRevision ?? 0), idempotencyKey: String(args.idempotencyKey ?? `railwise-check-${args.datasetId}`) })) } }), { aliasOf: 'monitoring_data_first_check' }),
     make('chart_generator', 'Generate a validated SVG monitoring trend chart.', { type: 'object', properties: { analysisId: { type: 'string' }, chartType: { type: 'string' } }, required: ['analysisId'] }, chart),
-    make('railwise.chart_generator', 'RailWise namespaced alias for chart_generator.', { type: 'object', properties: { analysisId: { type: 'string' }, chartType: { type: 'string' } }, required: ['analysisId'] }, chart),
+    make('railwise.chart_generator', 'RailWise namespaced alias for chart_generator.', { type: 'object', properties: { analysisId: { type: 'string' }, chartType: { type: 'string' } }, required: ['analysisId'] }, chart, { aliasOf: 'chart_generator' }),
     make('report_export', 'Export DOCX/PDF/XLSX from a monitoring dataset or selected survey results. Survey-only delivery does not require monitoring data.', reportSchema, report),
-    make('railwise.report_export', 'RailWise namespaced alias for report_export.', reportSchema, report),
+    make('railwise.report_export', 'RailWise namespaced alias for report_export.', reportSchema, report, { aliasOf: 'report_export' }),
     make('excel_export', 'Export the XLSX evidence package from a monitoring dataset or selected survey results.', reportSchema, report),
-    make('railwise.excel_export', 'RailWise namespaced alias for excel_export.', reportSchema, report),
+    make('railwise.excel_export', 'RailWise namespaced alias for excel_export.', reportSchema, report, { aliasOf: 'excel_export' }),
     make('standard_query', 'Return a citation placeholder for a local standard or knowledge source.', { type: 'object', properties: { source: { type: 'string' } }, required: ['source'] }, async (args) => ({ output: { citation: { id: `cite_${Date.now()}`, sourceType: 'standard', source: String(args.source), locator: 'user-supplied' } } })),
     make('tool_norm_cite', 'Normalize a RailWise citation without changing source content.', { type: 'object', properties: { source: { type: 'string' } }, required: ['source'] }, async (args) => ({ output: { citation: { id: `cite_${Date.now()}`, sourceType: 'other', source: String(args.source) } } })),
     make('survey_network_validate', 'Validate a bounded survey-network summary without running an adjustment or returning raw observations.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, validateSurveyNetwork),
@@ -223,14 +252,14 @@ export function buildRailwiseToolProviders(service: EngineeringService, survey?:
     make('coord_transform', 'Run only a configured coordinate transformation network.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.coord_transform)),
     make('distance_calculator', 'Use the survey Runtime distance reduction pipeline.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor()),
     make('angle_convert', 'Use the survey Runtime angle conversion and adjustment pipeline.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor()),
-    make('railwise.survey_network_validate', 'RailWise alias for survey_network_validate.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, validateSurveyNetwork),
-    make('railwise.survey_adjustment_read', 'RailWise alias for survey_adjustment_read.', { type: 'object', properties: { networkId: { type: 'string' }, adjustmentId: { type: 'string' } }, required: ['networkId'] }, readSurveyAdjustment),
-    make('railwise.survey_calculator', 'RailWise alias for leveling and height-control adjustment.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.survey_calculator)),
-    make('railwise.control_network', 'RailWise alias for traverse, plane-control, triangulation and GNSS adjustment.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.control_network)),
-    make('railwise.cpiii_adjustment', 'RailWise alias for CPIII adjustment.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.cpiii_adjustment)),
-    make('railwise.coord_transform', 'RailWise alias for coordinate transformation.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.coord_transform)),
-    make('railwise.distance_calculator', 'RailWise alias for distance_calculator.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor()),
-    make('railwise.angle_convert', 'RailWise alias for angle_convert.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor())
+    make('railwise.survey_network_validate', 'RailWise alias for survey_network_validate.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, validateSurveyNetwork, { aliasOf: 'survey_network_validate' }),
+    make('railwise.survey_adjustment_read', 'RailWise alias for survey_adjustment_read.', { type: 'object', properties: { networkId: { type: 'string' }, adjustmentId: { type: 'string' } }, required: ['networkId'] }, readSurveyAdjustment, { aliasOf: 'survey_adjustment_read' }),
+    make('railwise.survey_calculator', 'RailWise alias for leveling and height-control adjustment.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.survey_calculator), { aliasOf: 'survey_calculator' }),
+    make('railwise.control_network', 'RailWise alias for traverse, plane-control, triangulation and GNSS adjustment.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.control_network), { aliasOf: 'control_network' }),
+    make('railwise.cpiii_adjustment', 'RailWise alias for CPIII adjustment.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.cpiii_adjustment), { aliasOf: 'cpiii_adjustment' }),
+    make('railwise.coord_transform', 'RailWise alias for coordinate transformation.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.coord_transform), { aliasOf: 'coord_transform' }),
+    make('railwise.distance_calculator', 'RailWise alias for distance_calculator.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(), { aliasOf: 'distance_calculator' }),
+    make('railwise.angle_convert', 'RailWise alias for angle_convert.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, adjustmentFor(), { aliasOf: 'angle_convert' })
   ]
   return [{ id: 'railwise', kind: 'built-in', enabled: true, available: true, tools }]
 }

@@ -121,7 +121,6 @@ describe('v0.5.13 engineering parser, geodesy & export hardening', () => {
   it('renders CJK point labels onto network PNG instead of stripping them to blank pixels', () => {
     const renderWithName = (label: string): Buffer =>
       renderCpiiiNetworkPng({
-        projectName: '测试',
         points: [
           { id: label, role: 'known', x: 1000, y: 500 },
           { id: 'S1', role: 'station', x: 1050, y: 525 },

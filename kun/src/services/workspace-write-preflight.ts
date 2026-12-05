@@ -21,7 +21,7 @@ export function explicitWorkspaceWrite(text: string): { target?: string; edit: b
     if (/^(?:飞书|钉钉|Lark|Feishu|DingTalk|云盘|网盘|云端|远端|GitHub|Notion|腾讯文档)/i.test(targetText)) continue
     const quoted = /["'`“]([^"'`”\n]+)["'`”]/.exec(targetText)?.[1]
     const absolute = /(?:^|\s)((?:[A-Za-z]:[\\/]|\/)[^\s，。；！？"'`<>]+)/.exec(targetText)?.[1]
-    const relative = /^(?:\.\.?[\\/])?[\w\p{L}.-]+(?:[\\/][\w\p{L}.-]+)*(?:\.[\w]+)?/u.exec(targetText)?.[0]
+    const relative = /^(?:\.\.?[\\/])?[\w\p{L}.、-]+(?:[\\/][\w\p{L}.、-]+)*(?:\.[\w]+)?/u.exec(targetText)?.[0]
     // “进” and “入” also occur inside words such as “进展” and “入门”.
     if (destination.ambiguousPreposition && rawTarget === targetText &&
       !/^(?:["'`“]|[\\/]|[A-Za-z]:[\\/])/.test(targetText) &&

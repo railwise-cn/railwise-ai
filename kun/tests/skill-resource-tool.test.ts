@@ -74,7 +74,7 @@ describe('activated Skill resource reads', () => {
       async *stream(request) {
         if (requests++ === 0) {
           expect(request.tools.map(tool => tool.name)).toContain(toolName)
-          expect(request.contextInstructions?.join('\n')).toContain('Read relative Skill references with read_skill_resource')
+          expect(request.stableContextInstructions?.join('\n')).toContain('Read relative Skill references with read_skill_resource')
           yield {
             kind: 'tool_call_complete',
             callId: 'read-reference',

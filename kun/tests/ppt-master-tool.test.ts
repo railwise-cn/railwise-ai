@@ -12,8 +12,8 @@ function buildContext(workspace: string): ToolHostContext {
     threadId: 'thread_ppt',
     turnId: 'turn_ppt',
     workspace,
-    cwd: workspace,
-    accessLevel: 'workspace-write',
+    approvalPolicy: 'on-request',
+    awaitApproval: async () => 'allow',
     abortSignal: new AbortController().signal,
     activeSkillIds: ['ppt-master']
   }

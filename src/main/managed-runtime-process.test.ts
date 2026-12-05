@@ -745,6 +745,10 @@ describe('syncManagedRuntimeConfig', () => {
     expect(parsed.models.profiles['deepseek-flash']).toMatchObject({
       contextWindowTokens: 1_000_000,
       maxOutputTokens: 384_000,
+      contextCompaction: {
+        softThreshold: 820_000,
+        hardThreshold: 920_000
+      },
       inputModalities: ['text', 'image'],
       supportsToolCalling: true,
       messageParts: ['text', 'image_url']
@@ -753,8 +757,8 @@ describe('syncManagedRuntimeConfig', () => {
       contextWindowTokens: 1_000_000,
       maxOutputTokens: 384_000,
       contextCompaction: {
-        softThreshold: 980_000,
-        hardThreshold: 990_000
+        softThreshold: 820_000,
+        hardThreshold: 920_000
       }
     })
     expect(parsed.models.profiles['deepseek-v4-flash']).toMatchObject({
@@ -762,13 +766,17 @@ describe('syncManagedRuntimeConfig', () => {
       contextWindowTokens: 1_000_000,
       maxOutputTokens: 384_000,
       contextCompaction: {
-        softThreshold: 980_000,
-        hardThreshold: 990_000
+        softThreshold: 820_000,
+        hardThreshold: 920_000
       }
     })
     expect(parsed.models.profiles['deepseek-v4-flash-vision-exp']).toMatchObject({
       contextWindowTokens: 1_000_000,
       maxOutputTokens: 384_000,
+      contextCompaction: {
+        softThreshold: 820_000,
+        hardThreshold: 920_000
+      },
       inputModalities: ['text', 'image'],
       outputModalities: ['text'],
       messageParts: ['text', 'image_url']
@@ -788,7 +796,11 @@ describe('syncManagedRuntimeConfig', () => {
       searchEnabled: true,
       provider: 'deepseek-responses+yuanbao-opensearch'
     })
-    expect(parsed.capabilities.mcp.search).toMatchObject({ enabled: false, mode: 'auto' })
+    expect(parsed.capabilities.mcp.search).toMatchObject({
+      enabled: true,
+      mode: 'auto',
+      autoThresholdToolCount: 12
+    })
     expect(parsed.capabilities.imageGen).toEqual({
       enabled: false,
       protocol: 'openai-images',
@@ -1045,7 +1057,7 @@ describe('syncManagedRuntimeConfig', () => {
           },
           'deepseek-v4-pro': {
             contextCompaction: {
-              softThreshold: 970000
+              softThreshold: 700000
             }
           }
         }
@@ -1178,8 +1190,8 @@ describe('syncManagedRuntimeConfig', () => {
     expect(parsed.models.profiles['deepseek-v4-pro']).toMatchObject({
       contextWindowTokens: 1_000_000,
       contextCompaction: {
-        softThreshold: 970_000,
-        hardThreshold: 990_000
+        softThreshold: 700_000,
+        hardThreshold: 920_000
       }
     })
     expect(parsed.runtime.toolStorm).toMatchObject({
@@ -1493,5 +1505,54 @@ describe('syncManagedRuntimeConfig', () => {
     await module.syncManagedRuntimeConfig(tempRoot, { ...defaultManagedRuntimeSettings(), model: 'deepseek-flash' })
     const parsed = JSON.parse(readFileSync(join(tempRoot, 'config.json'), 'utf8')) as any
     expect(parsed.capabilities.web).toMatchObject({ enabled: true, fetchEnabled: true, searchEnabled: true, provider: 'yuanbao-opensearch' })
+  })
+
+  it('migrates legacy 980k/990k compaction thresholds to safe 820k/920k headroom while preserving custom thresholds', async () => {
+    if (!tempRoot) throw new Error('temp root not initialized')
+    const configPath = join(tempRoot, 'config.json')
+    writeFileSync(configPath, JSON.stringify({
+      models: {
+        profiles: {
+          'deepseek-flash': {
+            contextWindowTokens: 1_000_000,
+            contextCompaction: {
+              softThreshold: 980_000,
+              hardThreshold: 990_000
+            }
+          },
+          'deepseek-v4-pro': {
+            contextWindowTokens: 1_000_000,
+            contextCompaction: {
+              softThreshold: 600_000,
+              hardThreshold: 750_000
+            }
+          },
+          'deepseek-v4-flash': {
+            contextWindowTokens: 1_000_000,
+            contextCompaction: {
+              softThreshold: 950_000
+            }
+          }
+        }
+      }
+    }), 'utf8')
+    const module = await import('./managed-runtime-process')
+
+    await module.syncManagedRuntimeConfig(tempRoot, defaultManagedRuntimeSettings())
+
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as any
+    expect(KunConfigSchema.safeParse(parsed).success).toBe(true)
+    expect(parsed.models.profiles['deepseek-flash'].contextCompaction).toEqual({
+      softThreshold: 820_000,
+      hardThreshold: 920_000
+    })
+    expect(parsed.models.profiles['deepseek-v4-pro'].contextCompaction).toEqual({
+      softThreshold: 600_000,
+      hardThreshold: 750_000
+    })
+    expect(parsed.models.profiles['deepseek-v4-flash'].contextCompaction).toEqual({
+      softThreshold: 950_000,
+      hardThreshold: 950_000
+    })
   })
 })

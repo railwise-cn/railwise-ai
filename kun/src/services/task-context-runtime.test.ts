@@ -182,4 +182,61 @@ describe('TaskContextRuntime production adapters', () => {
     expect(context.listContextBundles('task')[0].objects).toHaveLength(1)
     context.close(); tasks.close()
   })
+
+  it('keeps spilled historical tool results byte-identical across consecutive steps and avoids premature spill of fresh 12-32KB results', async () => {
+    const { tasks, context, runtime } = await setup()
+    const common = { threadId: 'thread_task', status: 'completed' as const, createdAt: '2026-12-05T00:00:00.000Z' }
+    const mediumPayload = 'M'.repeat(20 * 1024) // 20 KB: between 12 KB and 32 KB
+    const largePayload = 'L'.repeat(40 * 1024) // 40 KB: exceeds 32 KB
+    const sent: ModelRequest[] = []
+    const client: ModelClient = {
+      provider: 'test',
+      model: 'synthetic',
+      async *stream(actual) {
+        sent.push(actual)
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }
+    const wrapped = runtime.wrapModel(client)
+    const tools = [{ name: 'read_task_context', description: 'bounded recall', inputSchema: {} }]
+
+    // Step 1: fresh 20 KB tool result should stay inline (not prematurely spilled)
+    const step1History: ModelRequest['history'] = [
+      { ...common, id: 'u1', turnId: 'turn_1', role: 'user', kind: 'user_message', text: 'inspect files' },
+      { ...common, id: 'c1', turnId: 'turn_1', role: 'assistant', kind: 'tool_call', toolName: 'read', callId: 'c1', toolKind: 'tool_call', arguments: { path: 'a.txt' } },
+      { ...common, id: 'r1', turnId: 'turn_1', role: 'tool', kind: 'tool_result', toolName: 'read', callId: 'c1', toolKind: 'tool_call', output: { content: mediumPayload }, isError: false }
+    ]
+    for await (const _ of wrapped.stream({ threadId: 'thread_task', turnId: 'turn_1', model: 'synthetic', prefix: [], history: step1History, tools, abortSignal: new AbortController().signal })) { /* drain */ }
+    expect((sent[0]!.history[2] as Extract<ModelRequest['history'][number], { kind: 'tool_result' }>).output).toEqual({ content: mediumPayload })
+
+    // Step 2: a second step arrives with a 40 KB result; r1 is now an older step (>12 KB) and r2 exceeds 32 KB
+    const step2History: ModelRequest['history'] = [
+      ...step1History,
+      { ...common, id: 'c2', turnId: 'turn_1', role: 'assistant', kind: 'tool_call', toolName: 'read', callId: 'c2', toolKind: 'tool_call', arguments: { path: 'b.txt' } },
+      { ...common, id: 'r2', turnId: 'turn_1', role: 'tool', kind: 'tool_result', toolName: 'read', callId: 'c2', toolKind: 'tool_call', output: { content: largePayload }, isError: false }
+    ]
+    for await (const _ of wrapped.stream({ threadId: 'thread_task', turnId: 'turn_1', model: 'synthetic', prefix: [], history: step2History, tools, abortSignal: new AbortController().signal })) { /* drain */ }
+
+    // Step 3: a third small step arrives; both r1 and r2 MUST be byte-identical to step 2!
+    const step3History: ModelRequest['history'] = [
+      ...step2History,
+      { ...common, id: 'c3', turnId: 'turn_1', role: 'assistant', kind: 'tool_call', toolName: 'read', callId: 'c3', toolKind: 'tool_call', arguments: { path: 'c.txt' } },
+      { ...common, id: 'r3', turnId: 'turn_1', role: 'tool', kind: 'tool_result', toolName: 'read', callId: 'c3', toolKind: 'tool_call', output: { content: 'small' }, isError: false }
+    ]
+    for await (const _ of wrapped.stream({ threadId: 'thread_task', turnId: 'turn_1', model: 'synthetic', prefix: [], history: step3History, tools, abortSignal: new AbortController().signal })) { /* drain */ }
+
+    const step2R1 = sent[1]!.history[2]!
+    const step3R1 = sent[2]!.history[2]!
+    const step2R2 = sent[1]!.history[4]!
+    const step3R2 = sent[2]!.history[4]!
+    expect(JSON.stringify(step3R1)).toBe(JSON.stringify(step2R1))
+    expect(JSON.stringify(step3R2)).toBe(JSON.stringify(step2R2))
+    expect(JSON.stringify(sent[2]!.history.slice(0, 5))).toBe(JSON.stringify(sent[1]!.history))
+    const spillRef = (step3R1 as Extract<ModelRequest['history'][number], { kind: 'tool_result' }>).output as {
+      contextSpill: { bundle_id: string; object_id: string }
+    }
+    expect(spillRef.contextSpill.bundle_id).toBe('context_spill_task')
+    expect(JSON.parse(runtime.readObject('task', spillRef.contextSpill.bundle_id, spillRef.contextSpill.object_id).toString())).toEqual({ content: mediumPayload })
+    context.close(); tasks.close()
+  })
 })

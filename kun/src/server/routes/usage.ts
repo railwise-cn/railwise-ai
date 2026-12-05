@@ -233,6 +233,7 @@ function usageRecordModel(
 function diffUsage(current: UsageSnapshot, previous: UsageSnapshot): UsageSnapshot {
   const promptTokens = diffNumber(current.promptTokens, previous.promptTokens)
   const completionTokens = diffNumber(current.completionTokens, previous.completionTokens)
+  const reasoningTokens = diffOptionalNumber(current.reasoningTokens, previous.reasoningTokens)
   const reportedTotal = diffNumber(current.totalTokens, previous.totalTokens)
   const totalTokens = reportedTotal || promptTokens + completionTokens
   const cachedTokens = diffOptionalNumber(current.cachedTokens, previous.cachedTokens)
@@ -245,6 +246,7 @@ function diffUsage(current: UsageSnapshot, previous: UsageSnapshot): UsageSnapsh
   return {
     promptTokens,
     completionTokens,
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
     totalTokens,
     ...(cachedTokens !== undefined ? { cachedTokens } : {}),
     ...(cacheHitTokens !== undefined ? { cacheHitTokens } : {}),
@@ -303,6 +305,7 @@ function diffOptionalNumber(current?: number, previous?: number): number | undef
 function hasUsage(usage: UsageSnapshot): boolean {
   return usage.promptTokens > 0
     || usage.completionTokens > 0
+    || (usage.reasoningTokens ?? 0) > 0
     || usage.totalTokens > 0
     || (usage.cachedTokens ?? 0) > 0
     || (usage.cacheHitTokens ?? 0) > 0

@@ -390,4 +390,56 @@ describe('daily usage service', () => {
       thread_count: 3
     })
   })
+
+  it('accumulates real reasoningTokens and tracks last_prompt_tokens and cost_known on thread buckets', () => {
+    const service = new UsageService()
+    const first = service.record('thr_reasoning', usage({
+      promptTokens: 120,
+      completionTokens: 80,
+      reasoningTokens: 45,
+      totalTokens: 200
+    }))
+    const second = service.record('thr_reasoning', usage({
+      promptTokens: 260,
+      completionTokens: 90,
+      reasoningTokens: 35,
+      totalTokens: 350
+    }))
+    expect(first.reasoningTokens).toBe(45)
+    expect(second.reasoningTokens).toBe(80)
+    expect(service.total().reasoningTokens).toBe(80)
+
+    const threadResponse = buildThreadUsageResponse([
+      {
+        threadId: 'thr_priced',
+        completedAt: '2026-05-01T10:00:00.000Z',
+        usage: usage({ promptTokens: 120, completionTokens: 80, reasoningTokens: 45, totalTokens: 200, costUsd: 0.01, costCny: 0.07 })
+      },
+      {
+        threadId: 'thr_priced',
+        completedAt: '2026-05-01T10:05:00.000Z',
+        usage: usage({ promptTokens: 310, completionTokens: 60, reasoningTokens: 25, totalTokens: 370, costUsd: 0.02, costCny: 0.14 })
+      },
+      {
+        threadId: 'thr_unpriced',
+        completedAt: '2026-05-01T11:00:00.000Z',
+        usage: usage({ promptTokens: 500, completionTokens: 50, reasoningTokens: 10, totalTokens: 550, costUsd: undefined, costCny: undefined })
+      }
+    ])
+
+    expect(ThreadUsageResponseSchema.parse(threadResponse)).toEqual(threadResponse)
+    const priced = threadResponse.buckets.find((b) => b.thread_id === 'thr_priced')
+    const unpriced = threadResponse.buckets.find((b) => b.thread_id === 'thr_unpriced')
+    expect(priced).toMatchObject({
+      reasoning_tokens: 70,
+      last_prompt_tokens: 310,
+      cost_known: true
+    })
+    expect(unpriced).toMatchObject({
+      reasoning_tokens: 10,
+      last_prompt_tokens: 500,
+      cost_known: false
+    })
+    expect(threadResponse.totals.reasoning_tokens).toBe(80)
+  })
 })
