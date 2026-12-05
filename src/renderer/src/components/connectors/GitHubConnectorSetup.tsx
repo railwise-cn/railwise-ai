@@ -111,7 +111,7 @@ export function GitHubConnectorSetup({ workspaceRoot, onClose, onChanged, onAdva
         remember(current)
       }
       const result = await window.workwise.testMcpServer(current.id, current.workspaceRoot)
-      if (enteredToken && result.ok) {
+      if (enteredToken && result.authorized && result.state === 'connected') {
         setToken('')
       }
       setCheck({ revision: current.revision, result })

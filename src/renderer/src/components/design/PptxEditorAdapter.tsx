@@ -89,7 +89,7 @@ export type PptxEditorAdapterProps = {
   referencePreview?: string
 }
 
-const HIDDEN_INSPECTOR_CARDS = ['theme', 'themeOverride', 'templateBackground']
+const HIDDEN_INSPECTOR_CARDS = ['theme', 'themeOverride', 'templateBackground'] as const
 
 export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
   const {

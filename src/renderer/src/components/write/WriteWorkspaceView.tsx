@@ -498,7 +498,7 @@ export function WriteWorkspaceView({
       return
     }
     if (handle) {
-      if (!handle.applyProjectedReplacement({ from: scope.from, to: scope.to }, scope.text, replacement, instruction)) {
+      if (!handle.applyProjectedReplacement({ from: scope.from, to: scope.to }, scope.text, replacement)) {
         setAiReviewError(t('writeInlineEditChanged'))
         return
       }
@@ -571,8 +571,7 @@ export function WriteWorkspaceView({
         const applied = richHandle.applyProjectedReplacement(
           { from: insertAt, to: insertAt },
           '',
-          insertion,
-          t('writeInfographicGenerate')
+          insertion
         )
         if (!applied) {
           setFileError(t('writeInlineEditChanged'))
@@ -1008,6 +1007,21 @@ export function WriteWorkspaceView({
     syncActiveImageFromDisk
   ])
 
+  useEffect(() => {
+    if (!workspaceReady) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== 'w') return
+      if (!activeFilePath) return
+      const activeTab = tabs.find((tab) => tab.id === activeTabId)
+      if (activeTab?.pinned) return
+      event.preventDefault()
+      requestCloseFile(activeFilePath)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [workspaceReady, activeFilePath, activeTabId, tabs, requestCloseFile])
+
   if (!workspaceReady) {
     return <WriteWorkspaceEmptyState error={fileError} onPickWorkspace={() => void pickWriteWorkspace()} />
   }
@@ -1059,20 +1073,6 @@ export function WriteWorkspaceView({
       active: previewMode === 'preview'
     }
   ]
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
-      if (event.key.toLowerCase() !== 'w') return
-      if (!activeFilePath) return
-      const activeTab = tabs.find((tab) => tab.id === activeTabId)
-      if (activeTab?.pinned) return
-      event.preventDefault()
-      requestCloseFile(activeFilePath)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeFilePath, activeTabId, tabs])
 
   return (
     <div className="write-workspace-view ds-no-drag flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-3 sm:px-4 md:px-6 lg:px-8">

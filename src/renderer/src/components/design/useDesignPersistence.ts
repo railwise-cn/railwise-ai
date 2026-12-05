@@ -166,8 +166,8 @@ export function useDesignPersistence(options: {
             pageCount: result.document!.pages.length,
             updatedAt: result.document!.updatedAt
           }
-          return [summary, ...current.filter((item) => item.id !== summary.id)].sort((left, right) =>
-            right.updatedAt.localeCompare(left.updatedAt)
+          return [summary, ...current.filter((item) => item.id !== summary.id)].sort(
+            (left, right) => right.updatedAt - left.updatedAt
           )
         })
         window.dispatchEvent(new CustomEvent('workwise:design-documents-changed'))

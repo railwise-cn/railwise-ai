@@ -135,7 +135,7 @@ describe('document workbench review tools', () => {
     await act(async () => button('生成修改建议').click())
     await act(async () => button('属性').click())
     await act(async () => complete())
-    expect(container.querySelector('[role="dialog"]')?.textContent).toContain('YAML')
+    expect(container.querySelector('[role="complementary"]')?.textContent).toContain('YAML')
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 

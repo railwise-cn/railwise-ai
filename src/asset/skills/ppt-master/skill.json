@@ -1,6 +1,6 @@
 {
   "id": "ppt-master",
-  "name": "ppt-master",
+  "name": "PPT Master",
   "description": "AI-driven presentation workflow for generating editable PPTX decks and slides, reconstructing page visuals, filling native PPTX templates, and enhancing finished PPTX files.",
   "version": "6.8.0",
   "entry": "SKILL.md",

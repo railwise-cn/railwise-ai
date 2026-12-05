@@ -251,7 +251,7 @@ export type PptxDeckHostProps = {
   showCompatibilityToasts?: boolean
   slidesPaneOpen?: boolean
   inspectorOpen?: boolean
-  hiddenCards?: string[]
+  hiddenCards?: NonNullable<NonNullable<PptxViewerOptions['customization']>['inspector']>['hiddenCards']
   enableCmdSave?: boolean
   isProtectedElement?: (element: PptxElement, slide: PptxSlide) => boolean
   onProtectedEditBlocked?: () => void

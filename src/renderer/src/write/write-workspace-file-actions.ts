@@ -224,7 +224,8 @@ export function createWriteFileActions({
       }
       const remembered = session?.activeTabId ?? readRememberedActiveFile(normalized)
       if (remembered.trim() && isWriteWorkspaceFilePath(remembered)) {
-        const opened = await get().openFile(normalized, remembered)
+        await get().openFile(normalized, remembered)
+        const opened = get().activeFilePath === remembered && !get().fileError
         if (!opened) {
           // Prune unreadable ghost tab on boot so user doesn't stare at a broken tab.
           const ghostId = tabIdForPath(remembered)
@@ -385,7 +386,7 @@ export function createWriteFileActions({
           }
         }
         if (!openedReplacement) {
-          if (intent !== 'discard' && remaining.length > 0 && state.saveStatus === 'dirty') {
+          if (remaining.length > 0 && state.saveStatus === 'dirty') {
             return false
           }
           clearActive()

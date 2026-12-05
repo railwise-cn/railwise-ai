@@ -67,7 +67,7 @@ describe('native PPTX AI boundary', () => {
     })
     const imgRes = parseNativePptxProposal(imageJson, state)
     expect(imgRes.additions).toHaveLength(1)
-    expect(imgRes.additions[0].type).toBe('image')
+    expect(imgRes.additions?.[0]?.type).toBe('image')
   })
   it('retains source-only table properties while applying a partial cell edit', () => {
     const state = snapshot([{ ...text('table'), type: 'table', tableData: { rows: [{ cells: [{ text: 'old', rawXml: { source: 'kept' } }] }], columnWidths: [1] } }])

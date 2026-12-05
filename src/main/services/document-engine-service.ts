@@ -548,7 +548,7 @@ export class DocumentEngineService {
           pageTextCharacters: pdfAnalysis?.pages.reduce((sum, page) => sum + page.text.length, 0)
         })
         if (quality.needsAccurateEngine) {
-          const autoAccurateEngine: DocumentEngineId | null = Boolean(unlimitedOcrServerUrl)
+          const autoAccurateEngine: DocumentEngineId | null = unlimitedOcrServerUrl
             ? 'unlimited-ocr-local'
             : mineruAvailable
               ? 'mineru-local'

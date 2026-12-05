@@ -127,13 +127,9 @@ export async function generateAgnesImage(
   try {
     const request = resolveAgnesImageClientRequest(settings, payload)
     const client = createImageGenClient({
-      enabled: true,
       protocol: request.protocol,
       baseUrl: request.baseUrl,
-      apiKey: request.apiKey,
-      model: request.model,
-      defaultSize: request.size,
-      timeoutMs: request.timeoutMs
+      apiKey: request.apiKey
     })
     const generated = await client.generate({
       prompt: request.prompt,
@@ -158,8 +154,7 @@ export async function generateAgnesImage(
       size: generated.data.length,
       model: request.model,
       prompt: request.prompt,
-      createdAt: saved.createdAt,
-      ...(generated.revisedPrompt ? { revisedPrompt: generated.revisedPrompt } : {})
+      createdAt: saved.createdAt
     }
   } catch (error) {
     return {

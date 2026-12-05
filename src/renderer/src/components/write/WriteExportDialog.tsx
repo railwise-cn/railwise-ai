@@ -89,6 +89,15 @@ export function WriteExportDialog({
     return override ? { ...base, ...override } : base
   }, [selectedTemplate, activeElement, styleOverride])
 
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !exporting) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, exporting, onClose])
+
   if (!open || !selectedTemplate) return null
 
   const isBuiltin = BUILTIN_TEMPLATE_IDS.has(selectedTemplate.id)
@@ -175,15 +184,6 @@ export function WriteExportDialog({
       styleOverride: Object.keys(styleOverride).length > 0 ? styleOverride : undefined
     })
   }
-
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !exporting) onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, exporting, onClose])
 
   const hasOverride = Object.keys(styleOverride).length > 0
 

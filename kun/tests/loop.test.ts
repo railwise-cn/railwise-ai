@@ -2466,7 +2466,7 @@ describe('AgentLoop', () => {
     expect(compactor.shouldCompact(items)).toBe(true)
     expect(compactor.shouldCompact(items, { model: 'deepseek-v4-pro' })).toBe(false)
     expect(compactor.shouldCompact(items, { model: 'deepseek-v4-flash' })).toBe(false)
-    expect(compactor.hardCap('deepseek-v4-flash')).toBe(990_000)
+    expect(compactor.hardCap('deepseek-v4-flash')).toBe(920_000)
   })
 
   it('uses reported prompt tokens as a compaction pressure signal', () => {

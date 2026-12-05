@@ -111,7 +111,7 @@ export async function saveActiveSddDraftToDisk(): Promise<boolean> {
         })
         if (checked.ok) {
           ok = true
-        } else if (checked.conflict) {
+        } else if ('conflict' in checked) {
           // Re-check against latest revision if disk matched our last saved content, else surface conflict
           if (checked.conflict.currentContent === snapshot.lastSavedContent) {
             const retried = await window.workwise.writeDocumentChecked({
@@ -122,10 +122,10 @@ export async function saveActiveSddDraftToDisk(): Promise<boolean> {
               source: 'user'
             })
             ok = retried.ok
-            errorMessage = retried.ok ? '' : retried.message
+            errorMessage = retried.ok ? '' : 'message' in retried ? retried.message : 'Document conflict while saving SDD draft.'
           } else {
             ok = false
-            errorMessage = checked.message
+            errorMessage = 'Document changed externally while saving SDD draft.'
           }
         } else {
           ok = false

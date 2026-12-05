@@ -85,7 +85,7 @@ describe('v0.6.0 Wave 3 Design & PPTX backend hardening', () => {
     }
     const finalDiskBytes = await readFile(boundAbsPath)
     expect(Buffer.compare(finalDiskBytes, lastBytes)).toBe(0)
-    const revDir = join(workspace, '.workwise', 'design', 'assets', doc.id, 'revisions')
+    const revDir = join(workspace, '.workwise', 'design', 'backups', doc.id)
     const revFiles = (await readdir(revDir)).filter((name) => name.endsWith('.pptx'))
     expect(revFiles.length).toBeLessThanOrEqual(10)
 

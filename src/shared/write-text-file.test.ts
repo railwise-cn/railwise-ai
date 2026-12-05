@@ -25,7 +25,8 @@ describe('write text file helpers', () => {
     expect(isWriteImageFileExtension('.png')).toBe(true)
     expect(isWriteImageFileExtension('.JPG')).toBe(true)
     expect(isWriteImageFileExtension('.webp')).toBe(true)
-    expect(isWriteImageFileExtension('.svg')).toBe(false)
+    expect(isWriteImageFileExtension('.svg')).toBe(true)
+    expect(isWriteImageFileExtension('.pdf')).toBe(false)
   })
 
   it('checks file paths with extension matching', () => {

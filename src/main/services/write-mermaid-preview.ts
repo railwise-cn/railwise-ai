@@ -27,7 +27,7 @@ export function renderWriteMermaidPreview(request: WriteMermaidPreviewRequest): 
   if (pending.size >= MAX_PENDING) return Promise.resolve({ ok: false, message: 'The local diagram renderer is busy. Try again shortly.' })
   const operation = tail.then(async (): Promise<WriteMermaidPreviewResult> => {
     try {
-      const diagram = (await renderWriteMermaidDiagrams([source], { pool: true, capturePng: false, theme })).get(source)
+      const diagram = (await renderWriteMermaidDiagrams([source], { pool: true, capturePng: false, theme: theme === 'dark' ? 'dark' : 'default' })).get(source)
       if (!diagram) return { ok: false, message: 'Unable to render this Mermaid diagram.' }
       const result = { ok: true as const, svg: diagram.svg, width: diagram.width, height: diagram.height }
       const bytes = Buffer.byteLength(cacheKey) + Buffer.byteLength(result.svg)
