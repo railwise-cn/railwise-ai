@@ -1,5 +1,5 @@
 import type { ReactElement, RefObject } from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle2, ChevronDown, ChevronRight, FileEdit, Hammer, ListTodo, MessageSquareQuote, SearchCode, TriangleAlert } from 'lucide-react'
 import type { ReviewBlock, ToolBlock } from '../../agent/types'
@@ -296,10 +296,60 @@ export function TurnChangeSummary({
   )
 }
 
+export type LiveTurnTimerConfig = {
+  active: boolean
+  turnKey: string
+  startedAt?: number
+  waitingForHuman: boolean
+}
+
+const LiveTurnDurationSpan = memo(function LiveTurnDurationSpan({
+  turnKey,
+  startedAt,
+  waitingForHuman
+}: {
+  turnKey: string
+  startedAt?: number
+  waitingForHuman: boolean
+}): ReactElement | null {
+  const clockRef = useRef<{ turnKey: string; accumulatedMs: number; lastTickAt: number }>({
+    turnKey: '',
+    accumulatedMs: 0,
+    lastTickAt: 0
+  })
+  const [elapsedMs, setElapsedMs] = useState<number>(() => {
+    const now = Date.now()
+    return typeof startedAt === 'number' ? Math.max(0, Math.min(now - startedAt, 10_000)) : 0
+  })
+
+  useEffect(() => {
+    const now = Date.now()
+    if (clockRef.current.turnKey !== turnKey) {
+      const initial = typeof startedAt === 'number' ? Math.max(0, Math.min(now - startedAt, 10_000)) : 0
+      clockRef.current = { turnKey, accumulatedMs: initial, lastTickAt: now }
+      setElapsedMs(initial)
+    } else {
+      clockRef.current.lastTickAt = now
+    }
+    if (waitingForHuman) return
+    const id = window.setInterval(() => {
+      const tick = Date.now()
+      const delta = Math.max(0, Math.min(tick - clockRef.current.lastTickAt, 3_000))
+      clockRef.current.lastTickAt = tick
+      clockRef.current.accumulatedMs += delta
+      setElapsedMs(clockRef.current.accumulatedMs)
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [turnKey, startedAt, waitingForHuman])
+
+  return <span className="tabular-nums text-ds-faint">· {formatDuration(elapsedMs)}</span>
+})
+
 /** Turn-level work-process summary. Details stay collapsed until the user opens them. */
 export function WorkMetaRow({
   processing,
   durationMs,
+  liveTimer,
   reasoningDurationMs,
   stepCount,
   expanded,
@@ -307,6 +357,7 @@ export function WorkMetaRow({
 }: {
   processing: boolean
   durationMs?: number
+  liveTimer?: LiveTurnTimerConfig
   reasoningDurationMs?: number
   stepCount?: number
   expanded: boolean
@@ -329,6 +380,12 @@ export function WorkMetaRow({
       <span>{t('taskEvidenceExecutionDetails')}</span>
       {typeof durationMs === 'number' ? (
         <span className="tabular-nums text-ds-faint">· {formatDuration(durationMs)}</span>
+      ) : liveTimer?.active ? (
+        <LiveTurnDurationSpan
+          turnKey={liveTimer.turnKey}
+          startedAt={liveTimer.startedAt}
+          waitingForHuman={liveTimer.waitingForHuman}
+        />
       ) : null}
       {typeof stepCount === 'number' && stepCount > 0 ? (
         <span className="tabular-nums text-[13.5px] text-ds-faint">

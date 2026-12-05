@@ -217,6 +217,18 @@ export const EngineeringProjectUpdateRequest = RevisionMutationV1.extend({
 }).strict()
 export const EngineeringProjectDeleteRequest = RevisionMutationV1
 export const DatasetImportRequest = RevisionMutationV1.extend({ projectId: z.string().min(1), attachmentId: z.string().optional(), name: z.string().min(1).optional(), dataBase64: z.string().min(1).optional(), fieldMapping: FieldMappingV1.optional() }).strict().refine((v) => Boolean(v.attachmentId || (v.name && v.dataBase64)), { message: 'attachmentId or name/dataBase64 is required' })
+export const DatasetMergeRequest = RevisionMutationV1.extend({
+  projectId: z.string().min(1),
+  name: z.string().min(1).max(200).optional(),
+  datasetIds: z.array(z.string().min(1)).max(50).optional(),
+  files: z.array(z.object({
+    name: z.string().min(1),
+    dataBase64: z.string().min(1),
+    fieldMapping: FieldMappingV1.optional()
+  }).strict()).max(50).optional()
+}).strict().refine((v) => ((v.datasetIds?.length ?? 0) + (v.files?.length ?? 0)) >= 2, {
+  message: 'at least two datasets or epoch files are required to merge'
+})
 export const DatasetRemapRequest = RevisionMutationV1.extend({
   datasetId: z.string().min(1),
   fieldMapping: FieldMappingV1,
@@ -225,7 +237,15 @@ export const DatasetRemapRequest = RevisionMutationV1.extend({
 export const DatasetValidateRequest = RevisionMutationV1.extend({ datasetId: z.string().min(1) }).strict()
 export const AcceptQualityFindingRequest = RevisionMutationV1.extend({ datasetId: z.string().min(1), findingId: z.string().min(1) }).strict()
 export const AnalysisRequest = RevisionMutationV1.extend({ projectId: z.string().min(1), datasetId: z.string().min(1) }).strict()
-export const ChartRequest = RevisionMutationV1.extend({ analysisId: z.string().min(1), chartType: z.string().default('trend') }).strict()
+export const ChartRequest = RevisionMutationV1.extend({
+  analysisId: z.string().min(1),
+  chartType: z.string().default('trend'),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().min(1).max(24).optional(),
+  selectedPoints: z.array(z.string().min(1)).max(24).optional(),
+  metric: z.enum(['raw', 'single', 'cumulative', 'rate']).optional(),
+  theme: z.enum(['light', 'dark']).optional()
+}).strict()
 const DeliveryInputs = {
   projectId: z.string().min(1),
   // With no monitoring dataset, expectedRevision refers to the project.

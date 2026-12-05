@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import type { ComponentPropsWithRef, MouseEvent, ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Streamdown, type AnimateOptions, type StreamdownProps } from 'streamdown'
@@ -164,10 +164,17 @@ type Props = {
   restricted?: boolean
 }
 
-export function StreamdownAssistant({ text, streaming, className, workspaceRoot, restricted }: Props): ReactElement {
+const REMARK_PLUGINS: StreamdownProps['remarkPlugins'] = [remarkGfm]
+
+export const StreamdownAssistant = memo(function StreamdownAssistant({ text, streaming, className, workspaceRoot, restricted }: Props): ReactElement {
   const { t } = useTranslation('common')
   const animated = streaming && shouldAnimateStreamingText(text) ? STREAMING_ANIMATED : false
   const isAnimating = animated !== false
+  const translations = useMemo(() => ({
+    copyTable: t('markdownCopyTable'),
+    downloadTable: t('markdownDownloadTable'),
+    viewFullscreen: t('markdownViewFullscreen')
+  }), [t])
 
   return (
     <MarkdownWorkspaceContext.Provider value={workspaceRoot}>
@@ -177,14 +184,14 @@ export function StreamdownAssistant({ text, streaming, className, workspaceRoot,
         parseIncompleteMarkdown={streaming}
         isAnimating={isAnimating}
         animated={animated}
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={rehypePlugins}
         components={restricted ? restrictedComponents : components}
         skipHtml={restricted || undefined}
-        translations={{ copyTable: t('markdownCopyTable'), downloadTable: t('markdownDownloadTable'), viewFullscreen: t('markdownViewFullscreen') }}
+        translations={translations}
       >
         {text}
       </Streamdown>
     </MarkdownWorkspaceContext.Provider>
   )
-}
+})

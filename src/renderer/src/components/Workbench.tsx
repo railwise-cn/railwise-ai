@@ -38,7 +38,7 @@ import { Sidebar } from './chat/Sidebar'
 import { ReleaseHighlights } from './ReleaseHighlights'
 import { WorkbenchTopBar, type RightPanelMode } from './chat/WorkbenchTopBar'
 import { MessageTimeline } from './chat/MessageTimeline'
-import { activeConversationControls, composerReplyQuestion, stripHallucinatedRuntimeRecords } from './chat/conversation-visibility'
+import { activeConversationControls, composerReplyQuestion } from './chat/conversation-visibility'
 import { TaskRunStatusBar } from './chat/TaskRunStatusBar'
 import type { TaskComposerQuestion } from './tasks/TaskAttentionCard'
 import { ConversationChecklist } from './chat/ConversationChecklist'
@@ -284,6 +284,18 @@ function base64ToFile(dataBase64: string, name: string, mimeType: string): File 
   return new File([bytes], name || 'image', { type: mimeType })
 }
 
+function LiveStreamPanelBridge<P extends { liveReasoning: string; liveAssistant: string }>({
+  Component,
+  panelProps
+}: {
+  Component: (props: P) => ReactElement
+  panelProps: Omit<P, 'liveReasoning' | 'liveAssistant'>
+}): ReactElement {
+  const liveReasoning = useChatStore((s) => s.liveReasoning)
+  const liveAssistant = useChatStore((s) => s.liveAssistant)
+  return <Component {...({ ...panelProps, liveReasoning, liveAssistant } as P)} />
+}
+
 export function Workbench(): ReactElement {
   const { t, i18n } = useTranslation('common')
   const locale = (i18n.resolvedLanguage || i18n.language || 'zh').toLowerCase()
@@ -295,8 +307,8 @@ export function Workbench(): ReactElement {
     selectThread,
     createThread,
     blocks,
-    liveReasoning,
-    liveAssistant,
+    hasLiveStream,
+    liveDevPreviewUrl,
     error,
     runtimeErrorDetail,
     busy,
@@ -357,8 +369,10 @@ export function Workbench(): ReactElement {
       selectThread: s.selectThread,
       createThread: s.createThread,
       blocks: s.blocks,
-      liveReasoning: s.liveReasoning,
-      liveAssistant: s.liveAssistant,
+      hasLiveStream: Boolean(s.liveAssistant.trim() || s.liveReasoning.trim()),
+      liveDevPreviewUrl: s.liveAssistant
+        ? (extractLatestTurnDevPreviewUrls([{ kind: 'assistant', id: '__live-assistant-dev-preview', text: s.liveAssistant }]).at(-1) ?? null)
+        : null,
       error: s.error,
       runtimeErrorDetail: s.runtimeErrorDetail,
       busy: s.busy,
@@ -548,23 +562,17 @@ export function Workbench(): ReactElement {
   const composerActionsRef = useRef<ComposerActions>(null)
   const submittingQuestion = useRef<string | null>(null)
   const timelineMessageIds = useMemo(() => new Set(timelineBlocks.map(block => block.id)), [timelineBlocks])
-  const timelineLiveReasoning = liveReasoning
-  const timelineLiveAssistant = useMemo(
-    () => stripHallucinatedRuntimeRecords(liveAssistant),
-    [liveAssistant]
-  )
   const devPreviewBlocks = useMemo<ChatBlock[]>(() => {
-    const liveText = timelineLiveAssistant.trim()
-    if (!liveText) return timelineBlocks
+    if (!liveDevPreviewUrl) return timelineBlocks
     return [
       ...timelineBlocks,
       {
         kind: 'assistant',
         id: '__live-assistant-dev-preview',
-        text: timelineLiveAssistant
+        text: liveDevPreviewUrl
       }
     ]
-  }, [timelineBlocks, timelineLiveAssistant])
+  }, [timelineBlocks, liveDevPreviewUrl])
   const detectedDevPreviewUrls = useMemo(
     () => extractLatestTurnDevPreviewUrls(devPreviewBlocks),
     [devPreviewBlocks]
@@ -2411,78 +2419,80 @@ export function Workbench(): ReactElement {
     'sdd-ai': (module) => {
       const Panel = (module as typeof import('./sdd/SddAssistantPanel')).SddAssistantPanel
       return activeSddDraft ? (
-        <Panel
-          draft={activeSddDraft}
-          input={input}
-          setInput={setInput}
-          mode={mode}
-          setMode={setMode}
-          busy={busy}
-          runtimeConnection={runtimeConnection}
-          activeThreadId={activeThreadId}
-          blocks={blocks}
-          liveReasoning={liveReasoning}
-          liveAssistant={liveAssistant}
-          composerModel={writeAssistantModel}
-          composerProviderId={writeAssistantProviderId}
-          composerPickList={writeAssistantPickList}
-          composerModelGroups={composerModelGroups}
-          composerReasoningEffort={composerReasoningEffort}
-          setComposerModel={setWriteAssistantModel}
-          setComposerReasoningEffort={setComposerReasoningEffort}
-          queuedMessages={queuedMessages}
-          removeQueuedMessage={removeQueuedMessage}
-          onSend={handleSend}
-          onInterrupt={(options) => void interrupt(options)}
-          onRetryConnection={() => void probeRuntime('user')}
-          onOpenSettings={() => openSettings('agents')}
-          onNewConversation={() => {
-            setInput('')
-            void createSddAssistantThreadForDraft(activeSddDraft)
+        <LiveStreamPanelBridge
+          Component={Panel}
+          panelProps={{
+            draft: activeSddDraft,
+            input,
+            setInput,
+            mode,
+            setMode,
+            busy,
+            runtimeConnection,
+            activeThreadId,
+            blocks,
+            composerModel: writeAssistantModel,
+            composerProviderId: writeAssistantProviderId,
+            composerPickList: writeAssistantPickList,
+            composerModelGroups,
+            composerReasoningEffort,
+            setComposerModel: setWriteAssistantModel,
+            setComposerReasoningEffort,
+            queuedMessages,
+            removeQueuedMessage,
+            onSend: handleSend,
+            onInterrupt: (options) => void interrupt(options),
+            onRetryConnection: () => void probeRuntime('user'),
+            onOpenSettings: () => openSettings('agents'),
+            onNewConversation: () => {
+              setInput('')
+              void createSddAssistantThreadForDraft(activeSddDraft)
+            },
+            onCollapse: closeRightPanel,
+            className: 'h-full max-h-full w-full'
           }}
-          onCollapse={closeRightPanel}
-          className="h-full max-h-full w-full"
         />
       ) : null
     },
     'write-assistant': (module) => {
       const Panel = (module as typeof import('./write/WriteAssistantPanel')).WriteAssistantPanel
       return (
-        <Panel
-          input={input}
-          setInput={setInput}
-          mode={mode}
-          setMode={setMode}
-          busy={busy}
-          runtimeConnection={runtimeConnection}
-          activeThreadId={activeThreadId}
-          blocks={blocks}
-          liveReasoning={liveReasoning}
-          liveAssistant={liveAssistant}
-          composerModel={writeAssistantModel}
-          composerProviderId={writeAssistantProviderId}
-          composerPickList={writeAssistantPickList}
-          composerModelGroups={composerModelGroups}
-          composerReasoningEffort={composerReasoningEffort}
-          setComposerModel={setWriteAssistantModel}
-          setComposerReasoningEffort={setComposerReasoningEffort}
-          queuedMessages={queuedMessages}
-          removeQueuedMessage={removeQueuedMessage}
-          attachments={writeAttachments}
-          attachmentUploadEnabled={attachmentUploadEnabled}
-          attachmentUploadBusy={writeAttachmentUploadBusy}
-          attachmentUploadError={writeAttachmentUploadError}
-          onPickAttachments={(files) => void handlePickAttachments(files, 'write')}
-          onPasteClipboardImage={(options) => void handlePasteClipboardImage(options)}
-          onRemoveAttachment={(id) => removeComposerAttachment(id, 'write')}
-          onRetryAttachment={(id) => void retryComposerAttachment(id, 'write')}
-          onSend={handleSend}
-          onInterrupt={(options) => void interrupt(options)}
-          onRetryConnection={() => void probeRuntime('user')}
-          onOpenSettings={() => openSettings('agents')}
-          onNewConversation={startNewWriteAssistantConversation}
-          onCollapse={closeRightPanel}
-          className="h-full max-h-full w-full"
+        <LiveStreamPanelBridge
+          Component={Panel}
+          panelProps={{
+            input,
+            setInput,
+            mode,
+            setMode,
+            busy,
+            runtimeConnection,
+            activeThreadId,
+            blocks,
+            composerModel: writeAssistantModel,
+            composerProviderId: writeAssistantProviderId,
+            composerPickList: writeAssistantPickList,
+            composerModelGroups,
+            composerReasoningEffort,
+            setComposerModel: setWriteAssistantModel,
+            setComposerReasoningEffort,
+            queuedMessages,
+            removeQueuedMessage,
+            attachments: writeAttachments,
+            attachmentUploadEnabled,
+            attachmentUploadBusy: writeAttachmentUploadBusy,
+            attachmentUploadError: writeAttachmentUploadError,
+            onPickAttachments: (files) => void handlePickAttachments(files, 'write'),
+            onPasteClipboardImage: (options) => void handlePasteClipboardImage(options),
+            onRemoveAttachment: (id) => removeComposerAttachment(id, 'write'),
+            onRetryAttachment: (id) => void retryComposerAttachment(id, 'write'),
+            onSend: handleSend,
+            onInterrupt: (options) => void interrupt(options),
+            onRetryConnection: () => void probeRuntime('user'),
+            onOpenSettings: () => openSettings('agents'),
+            onNewConversation: startNewWriteAssistantConversation,
+            onCollapse: closeRightPanel,
+            className: 'h-full max-h-full w-full'
+          }}
         />
       )
     },
@@ -2837,7 +2847,7 @@ export function Workbench(): ReactElement {
                 <TaskRunStatusBar
                   threadId={activeThreadId}
                   runtimeReady={runtimeConnection === 'ready'}
-                  conversationActive={busy || Boolean(timelineLiveAssistant.trim()) || Boolean(timelineLiveReasoning.trim()) || timelineBlocks.some(hasPendingRuntimeWork)}
+                  conversationActive={busy || hasLiveStream || timelineBlocks.some(hasPendingRuntimeWork)}
                   conversationControls={conversationControls}
                   composerReplies={route === 'chat' && mode === 'agent'}
                   onComposerQuestionChange={setTaskComposerQuestion}
@@ -2850,12 +2860,10 @@ export function Workbench(): ReactElement {
                 <ConversationChecklist
                   key={activeThreadId}
                   threadId={activeThreadId}
-                  conversationActive={busy || Boolean(timelineLiveAssistant.trim()) || Boolean(timelineLiveReasoning.trim()) || timelineBlocks.some(hasPendingRuntimeWork)}
+                  conversationActive={busy || hasLiveStream || timelineBlocks.some(hasPendingRuntimeWork)}
                   onOpenPlan={openGuiPlanPanel}
                 />
               </> : undefined}
-              liveReasoning={timelineLiveReasoning}
-              live={timelineLiveAssistant}
               activeThreadId={activeThreadId}
               runtimeConnection={runtimeConnection}
               runtimeError={showConversationError ? null : error}

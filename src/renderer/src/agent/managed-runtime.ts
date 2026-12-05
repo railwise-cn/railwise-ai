@@ -556,12 +556,18 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
     approvalId: string,
     decision: 'allow' | 'deny',
     _remember?: boolean,
-    scope?: 'once' | 'similar' | 'session'
+    scope?: 'once' | 'similar' | 'session',
+    reason?: string
   ): Promise<void> {
+    const trimmedReason = reason?.trim()
     const response = await rendererRuntimeClient.runtimeRequest(
       runtimeApprovalPath(approvalId),
       'POST',
-      JSON.stringify({ decision, ...(scope && scope !== 'once' ? { scope } : {}) })
+      JSON.stringify({
+        decision,
+        ...(scope && scope !== 'once' ? { scope } : {}),
+        ...(trimmedReason ? { reason: trimmedReason } : {})
+      })
     )
     if (!response.ok) {
       throw runtimeErrorToError(readRuntimeError(response.body, 'approval decision failed'))

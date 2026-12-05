@@ -49,6 +49,15 @@ export async function importDataset(service: EngineeringService | undefined, req
   const body = await readJsonBody(request); if (!body.ok) return body.response
   try { return jsonResponse({ dataset: await service.importDataset(body.value) }, 201) } catch (error) { return mapError(error) }
 }
+export async function mergeDatasets(service: EngineeringService | undefined, request: Request): Promise<JsonResponse | Response> {
+  if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
+  const body = await readJsonBody(request, 96 * 1024 * 1024); if (!body.ok) return body.response
+  try { return jsonResponse({ dataset: await service.mergeDatasets(body.value) }, 201) } catch (error) { return mapError(error) }
+}
+export function getDatasetSeries(service: EngineeringService | undefined, datasetId: string): JsonResponse {
+  if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
+  try { return jsonResponse({ series: service.getDatasetSeries(datasetId) }) } catch (error) { return mapError(error) }
+}
 export async function remapDataset(service: EngineeringService | undefined, request: Request, pathDatasetId?: string): Promise<JsonResponse | Response> {
   if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
   const body = await readJsonBody(request); if (!body.ok) return body.response

@@ -367,6 +367,8 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_ENGINEERING_PROJECT_OVERVIEW_TEMPLATE, ['GET']),
   compileEndpoint(RUNTIME_ENGINEERING_PROJECT_TEMPLATE, ['GET', 'PATCH', 'DELETE']),
   compileEndpoint(RUNTIME_ENGINEERING_DATASETS_IMPORT_TEMPLATE, ['POST']),
+  compileEndpoint('/v1/engineering/datasets/merge', ['POST']),
+  compileEndpoint('/v1/engineering/datasets/{id}/series', ['GET']),
   compileEndpoint(RUNTIME_ENGINEERING_DATASET_VALIDATE_TEMPLATE, ['POST']),
   compileEndpoint('/v1/engineering/datasets/{id}/remap', ['POST']),
   compileEndpoint('/v1/engineering/projects/{id}/hsr-special-analysis', ['POST']),
@@ -1383,7 +1385,8 @@ export const workspaceFileWritePayloadSchema = z
   .object({
     path: trimmedString(MAX_PATH_LENGTH),
     workspaceRoot: optionalTrimmedString(MAX_PATH_LENGTH),
-    content: z.string().max(MAX_BODY_BYTES)
+    content: z.string().max(MAX_BODY_BYTES),
+    expectedSha256: z.string().regex(/^[a-f0-9]{64}$/).optional()
   })
   .strict()
 

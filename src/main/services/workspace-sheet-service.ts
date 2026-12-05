@@ -234,8 +234,14 @@ function parseCsvTextToPreview(name: string, text: string): SpreadsheetPreview {
       const raw = line[c] ?? ''
       if (raw === '') continue
       if (++cellCount > MAX_WORKBOOK_CELLS) throw new Error('CSV 单元格数量超出内置预览上限。')
-      const num = /^-?\d+(?:\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN
-      cells.push({ row: r, column: c, value: Number.isFinite(num) ? num : raw })
+      const trimmed = raw.trim()
+      // Preserve leading zeros (e.g. "00123", postal codes, point IDs) and huge numeric IDs as strings.
+      const isPlainNumber = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)
+      const num = isPlainNumber ? Number(trimmed) : Number.NaN
+      const keepNumber = Number.isFinite(num) && (
+        trimmed.includes('.') ? true : Math.abs(num) <= Number.MAX_SAFE_INTEGER
+      )
+      cells.push({ row: r, column: c, value: keepNumber ? num : raw })
     }
   }
   return { sheets: [{ name: name || 'Sheet1', cells }], simplified: false }
@@ -368,6 +374,39 @@ function patchWorksheetDocument(
     cols.set(entry.column, entry.value)
   }
 
+  // Collect all coordinates covered by <mergeCell ref="A1:D1"/> so we never
+  // drop styled empty follower cells inside merged headers/blocks.
+  const mergedCells = new Set<string>()
+  for (const mergeEl of descendants(worksheet, 'mergeCell')) {
+    const rangeRef = mergeEl.getAttribute('ref') ?? ''
+    const [startRef, endRef] = rangeRef.split(':')
+    if (!startRef || !endRef) continue
+    try {
+      const start = position(startRef)
+      const end = position(endRef)
+      const maxCells = (end.row - start.row + 1) * (end.column - start.column + 1)
+      if (maxCells > 10_000) continue
+      for (let r = start.row; r <= end.row; r += 1) {
+        for (let c = start.column; c <= end.column; c += 1) {
+          mergedCells.add(`${r}:${c}`)
+        }
+      }
+    } catch {
+      // Ignore malformed mergeCell refs.
+    }
+  }
+
+  const clearCellValuePreservingStyle = (cellEl: Element): void => {
+    if (descendants(cellEl, 'f').length > 0) changedFormula = true
+    cellEl.removeAttribute('t')
+    while (cellEl.firstChild) {
+      cellEl.removeChild(cellEl.firstChild)
+    }
+  }
+
+  const shouldPreserveEmptyCell = (rowIdx: number, colIdx: number, cellEl: Element): boolean =>
+    Boolean(cellEl.getAttribute('s')) || mergedCells.has(`${rowIdx}:${colIdx}`)
+
   let changedFormula = false
   const existingRows = new Map<number, Element>()
   for (const rowEl of descendants(sheetData, 'row')) {
@@ -375,7 +414,8 @@ function patchWorksheetDocument(
     if (Number.isInteger(rNum) && rNum >= 1) existingRows.set(rNum - 1, rowEl)
   }
 
-  // Patch or prune existing rows in-place, preserving untouched cell styles & formulas.
+  // Patch or prune existing rows in-place, preserving untouched cell styles,
+  // merged header followers, and formulas.
   for (const [rowIdx, rowEl] of existingRows) {
     const targetCols = nextByRow.get(rowIdx)
     const existingCells = new Map<number, Element>()
@@ -388,11 +428,19 @@ function patchWorksheetDocument(
     }
 
     if (!targetCols || targetCols.size === 0) {
-      for (const cellEl of cellElements) {
-        if (descendants(cellEl, 'f').length > 0) changedFormula = true
-        rowEl.removeChild(cellEl)
+      let keptAnyCell = false
+      for (const [colIdx, cellEl] of existingCells) {
+        if (shouldPreserveEmptyCell(rowIdx, colIdx, cellEl)) {
+          clearCellValuePreservingStyle(cellEl)
+          keptAnyCell = true
+        } else {
+          if (descendants(cellEl, 'f').length > 0) changedFormula = true
+          rowEl.removeChild(cellEl)
+        }
       }
-      sheetData.removeChild(rowEl)
+      if (!keptAnyCell) {
+        sheetData.removeChild(rowEl)
+      }
       continue
     }
 
@@ -400,8 +448,12 @@ function patchWorksheetDocument(
     for (const [colIdx, cellEl] of existingCells) {
       const nextVal = targetCols.get(colIdx)
       if (nextVal === undefined) {
-        if (descendants(cellEl, 'f').length > 0) changedFormula = true
-        rowEl.removeChild(cellEl)
+        if (shouldPreserveEmptyCell(rowIdx, colIdx, cellEl)) {
+          clearCellValuePreservingStyle(cellEl)
+        } else {
+          if (descendants(cellEl, 'f').length > 0) changedFormula = true
+          rowEl.removeChild(cellEl)
+        }
         continue
       }
       const prevVal = cellValue(cellEl, sharedStrings)
@@ -694,6 +746,11 @@ export async function openSpreadsheet(target: SheetFileTarget, artifactReader: T
       const { proof, bytes } = await readVerifiedTaskArtifact(target, artifactReader, MAX_WORKBOOK_BYTES)
       const ext = extname(proof.absolutePath).toLowerCase()
       if (ext === '.csv') return { kind: 'csv', preview: parseCsvTextToPreview(proof.absolutePath.split(/[/\\]/).pop()?.replace(/\.csv$/i, '') || 'CSV', bytes.toString('utf8')) }
+      if (ext === WORKBOOK_SUFFIX) {
+        const content = bytes.toString('utf8')
+        validateWorkbook(content)
+        return { kind: 'workbook', content, sha256: sha(bytes) }
+      }
       if (ext !== '.xlsx') throw new Error('此成果没有可用的表格预览。')
       return { kind: 'xlsx', preview: await parseSpreadsheetPreview(bytes) }
     }

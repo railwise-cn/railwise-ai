@@ -21,6 +21,8 @@ export type WorkspaceFileWritePayload = {
   path: string
   workspaceRoot?: string
   content: string
+  /** Optional SHA-256 hex digest for optimistic locking against concurrent edits. */
+  expectedSha256?: string
 }
 
 export type WorkspaceFileSaveAsPayload = {
@@ -96,6 +98,7 @@ export type WorkspaceFileReadResult =
       content: string
       size: number
       truncated: boolean
+      sha256?: string
       line?: number
       column?: number
     }
@@ -162,8 +165,9 @@ export type WorkspaceFileWriteResult =
       ok: true
       path: string
       savedAt: string
+      sha256?: string
     }
-  | { ok: false; message: string }
+  | { ok: false; conflict?: boolean; message: string }
 
 export type WorkspaceFileCreateResult =
   | {

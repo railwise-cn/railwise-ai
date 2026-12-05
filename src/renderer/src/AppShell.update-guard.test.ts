@@ -78,8 +78,10 @@ describe('AppShell update protection across Settings lifecycle', () => {
     } })
 
     await act(async () => useChatStore.setState({ route: 'settings' }))
-    expect(lifecycle.workbenchUnmounted).toBe(1)
-    expect(container.querySelector('[data-testid="workbench-route"]')).toBeNull()
+    // Workbench stays mounted (hidden) across Settings navigation to preserve unsaved workspace state
+    expect(lifecycle.workbenchUnmounted).toBe(0)
+    const workbenchWrapper = container.querySelector('[data-testid="workbench-route"]')?.parentElement
+    expect(workbenchWrapper?.getAttribute('aria-hidden')).toBe('true')
     const install = container.querySelector<HTMLButtonElement>('[data-testid="settings-install"]')!
     expect(install).not.toBeNull()
     await act(async () => install.click())

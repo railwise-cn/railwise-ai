@@ -9,6 +9,7 @@ import {
   type OpenSpreadsheetResult, type SheetFileTarget, type SpreadsheetPreview
 } from '@shared/workspace-sheet'
 import { exportSpreadsheetCsv, parseSpreadsheetCsv } from './spreadsheet-csv'
+import { confirmDialog } from '../lib/confirm-dialog'
 
 type LoadedSpreadsheet = Exclude<OpenSpreadsheetResult, { kind: 'error' }>
 type Workbook = ReturnType<ReturnType<typeof createUniver>['univerAPI']['createWorkbook']>
@@ -67,6 +68,8 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
   const fileInput = useRef<HTMLInputElement>(null)
   const workbookRef = useRef<Workbook | null>(null)
   const saveLocation = useRef<{ path: string; sha256: string } | null>(null)
+  const latestPreviewRef = useRef<SpreadsheetPreview | null>(null)
+  const baselineSnapshotRef = useRef<string | null>(null)
   const workspaceRoot = 'workspaceRoot' in target ? target.workspaceRoot : undefined
   const path = 'path' in target ? target.path : undefined
   const taskId = 'taskId' in target ? target.taskId : undefined
@@ -90,6 +93,8 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         if (path && 'sha256' in result && result.sha256) {
           saveLocation.current = { path, sha256: result.sha256 }
         }
+        latestPreviewRef.current = result.kind === 'xlsx' || result.kind === 'csv' ? result.preview : null
+        baselineSnapshotRef.current = null
         setLoaded(result)
       }).catch(error => { if (live) setLoadError(messageFrom(error)) })
     }
@@ -129,11 +134,12 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       dispose = () => univer.dispose()
       const data = loaded.kind === 'workbook'
         ? safeWorkbookSnapshot(JSON.parse(loaded.content).workbook)
-        : previewData(displayName, loaded.preview)
+        : previewData(displayName, latestPreviewRef.current ?? loaded.preview)
       const workbook = univerAPI.createWorkbook(data)
       if (readOnly) await workbook.getWorkbookPermission().setReadOnly()
       if (!live) return
       workbookRef.current = workbook
+      baselineSnapshotRef.current = JSON.stringify(safeWorkbookSnapshot(workbook.save()))
       setReady(true)
     })().catch(error => { if (live) setLoadError(messageFrom(error)) })
     return () => {
@@ -264,20 +270,32 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         return
       }
       saveLocation.current = { path: result.path, sha256: result.sha256 }
-      setLoaded((current) => {
-        if (!current || (current.kind !== 'xlsx' && current.kind !== 'csv')) return current
-        return {
-          ...current,
-          sha256: result.sha256,
-          preview: { ...current.preview, sheets: savedSheets }
-        }
-      })
+      // Update in-place refs WITHOUT calling setLoaded(), so Univer stays mounted
+      // and preserves active sheet, scroll position, and undo stack after saving.
+      if (latestPreviewRef.current) {
+        latestPreviewRef.current = { ...latestPreviewRef.current, sheets: savedSheets }
+      }
+      baselineSnapshotRef.current = JSON.stringify(snap)
       setStatus(`${label('已保存', 'Saved')} · ${previous.path.split(/[/\\]/).at(-1)}`)
     } catch (error) {
       setStatus(messageFrom(error))
     } finally {
       setSaving(false)
     }
+  }
+
+  async function toggleSheetEditMode(): Promise<void> {
+    if (sheetEditMode && workbookRef.current && baselineSnapshotRef.current !== null) {
+      const currentSnapshot = JSON.stringify(safeWorkbookSnapshot(workbookRef.current.save()))
+      if (currentSnapshot !== baselineSnapshotRef.current) {
+        const ok = await confirmDialog(
+          label('放弃未保存的表格修改？', 'Discard unsaved spreadsheet changes?'),
+          label('返回只读预览将丢弃尚未保存的编辑内容。', 'Switching back to preview mode will discard unsaved edits.')
+        )
+        if (!ok) return
+      }
+    }
+    setSheetEditMode((v) => !v)
   }
 
   const editable = loaded?.kind === 'workbook'
@@ -296,7 +314,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       </> : <>
         {canEditWorkspaceSheet ? (
           <>
-            <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => setSheetEditMode((v) => !v)}>
+            <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => void toggleSheetEditMode()}>
               {sheetEditMode ? label('返回预览', 'Preview mode') : label('编辑表格', 'Edit sheet')}
             </button>
             {sheetEditMode ? (

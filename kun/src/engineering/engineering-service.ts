@@ -31,7 +31,7 @@ import {
 import { buildMonitoringProfessionalReport } from './engineering-monitoring-report.js'
 import { MonitoringReplayAudit } from './monitoring-replay-audit.js'
 import {
-  AnalysisRequest, ChartArtifactV1, ChartRequest, DatasetImportRequest, DatasetRemapRequest, DatasetValidateRequest, ENGINEERING_TREND_RENDERER_VERSION, ENGINEERING_ANALYSIS_ALGORITHM_VERSION,
+  AnalysisRequest, ChartArtifactV1, ChartRequest, DatasetImportRequest, DatasetMergeRequest, DatasetRemapRequest, DatasetValidateRequest, ENGINEERING_TREND_RENDERER_VERSION, ENGINEERING_ANALYSIS_ALGORITHM_VERSION,
   DeliverableManifestV1, DeliverableVerificationV1, EngineeringProjectCreateRequest, EngineeringProjectDeleteRequest, EngineeringProjectUpdateRequest, AcceptQualityFindingRequest, FieldMappingV1, FinalizeDeliverableRequest,
   KnowledgeCitationV1, MonitoringAnalysisV1, MonitoringDatasetV1, MonitoringObservationV1, MonitoringReplayVerificationV1,
   QualityFindingV1, RailwiseProjectV1, inferEngineeringTaskType, ReportPreviewRequest, RunMutationRequest, SurveySourceEvidenceV1
@@ -416,6 +416,225 @@ export class EngineeringService {
     })
   }
 
+  /**
+   * Consolidate multiple monitoring datasets and/or newly uploaded epoch files
+   * into a single chronologically ordered, replay-auditable multi-epoch dataset.
+   */
+  async mergeDatasets(input: unknown): Promise<StoredDataset> {
+    const req = DatasetMergeRequest.parse(input)
+    return this.withIdempotencyLock(req.idempotencyKey, async () => {
+      const replay = this.replay(req.idempotencyKey)
+      if (replay) return replay as StoredDataset
+      const project = this.mustProject(req.projectId)
+      if (project.revision !== req.expectedRevision && req.expectedRevision !== 0) {
+        throw new EngineeringRevisionConflictError(`project revision conflict: expected ${req.expectedRevision}, actual ${project.revision}`)
+      }
+      type CanonicalRow = {
+        monitoringItem: string
+        point: string
+        timestamp: string
+        value: string
+        unit: string
+        cumulative?: string
+        rate?: string
+        sourceFile: string
+        _instant: number
+      }
+      const collected: CanonicalRow[] = []
+      const sourceNames: string[] = []
+      const seenExact = new Set<string>()
+      let hasCumulative = false
+      let hasRate = false
+
+      const pushObservation = (obs: MonitoringObservationV1, sourceFile: string): void => {
+        const instant = monitoringTrendInstant(obs.timestamp).instant
+        const exactKey = JSON.stringify([obs.monitoringItem, obs.point, instant, obs.value, obs.unit ?? project.unit])
+        if (seenExact.has(exactKey)) return
+        seenExact.add(exactKey)
+        if (obs.cumulative !== undefined) hasCumulative = true
+        if (obs.rate !== undefined) hasRate = true
+        collected.push({
+          monitoringItem: obs.monitoringItem,
+          point: obs.point,
+          timestamp: obs.timestamp,
+          value: String(obs.value),
+          unit: obs.unit?.trim() || project.unit,
+          ...(obs.cumulative !== undefined ? { cumulative: String(obs.cumulative) } : {}),
+          ...(obs.rate !== undefined ? { rate: String(obs.rate) } : {}),
+          sourceFile,
+          _instant: instant
+        })
+      }
+
+      for (const datasetId of req.datasetIds ?? []) {
+        const ds = this.mustDataset(datasetId)
+        if (ds.projectId !== project.id) throw new Error(`dataset ${datasetId} does not belong to project ${project.id}`)
+        sourceNames.push(ds.sourceFileName)
+        for (const obs of ds.observations) pushObservation(obs, ds.sourceFileName)
+      }
+
+      for (const file of req.files ?? []) {
+        const bytes = Buffer.from(file.dataBase64, 'base64')
+        if (bytes.length > 32 * 1024 * 1024) throw new Error(`monitoring source ${file.name} exceeds 32 MiB limit`)
+        const fileHash = createHash('sha256').update(bytes).digest('hex')
+        const rows = await parseTabular(file.name, bytes, file.fieldMapping)
+        const mapping = FieldMappingV1.parse({ ...inferMapping(rows[0] ?? {}), ...(file.fieldMapping ?? {}) })
+        const normalized = normalizeRows(rows, mapping, project, fileHash)
+        if (normalized.observations.length === 0) {
+          throw new Error(`monitoring epoch file "${file.name}" contained no valid observations`)
+        }
+        sourceNames.push(file.name)
+        for (const obs of normalized.observations) pushObservation(obs, file.name)
+      }
+
+      if (collected.length === 0) {
+        throw new Error('merged monitoring datasets contained no valid observations')
+      }
+
+      collected.sort((a, b) => a._instant - b._instant || a.monitoringItem.localeCompare(b.monitoringItem) || a.point.localeCompare(b.point))
+      const jsonRows = collected.map(({ _instant: _ignored, ...row }) => row)
+      const bytes = Buffer.from(JSON.stringify(jsonRows), 'utf8')
+      if (bytes.length > 32 * 1024 * 1024) throw new Error('merged monitoring dataset exceeds 32 MiB limit')
+      const rawName = req.name?.trim() || `merged-${sourceNames.length}-epochs.json`
+      const mergedName = rawName.toLowerCase().endsWith('.json') ? rawName : `${rawName}.json`
+      const sourceFileHash = createHash('sha256').update(bytes).digest('hex')
+      const canonicalMapping = FieldMappingV1.parse({
+        monitoringItem: 'monitoringItem',
+        point: 'point',
+        timestamp: 'timestamp',
+        value: 'value',
+        unit: 'unit',
+        ...(hasCumulative ? { cumulative: 'cumulative' } : {}),
+        ...(hasRate ? { rate: 'rate' } : {})
+      })
+      const rows = await parseTabular(mergedName, bytes, canonicalMapping)
+      const normalized = normalizeRows(rows, canonicalMapping, project, sourceFileHash)
+      const now = this.nowIso()
+      const id = `dataset_${randomUUID()}`
+      const observations = normalized.observations.map((observation) => ({ ...observation, datasetId: id }))
+      const mergedFindings = mergeFindings(
+        normalized.findings.map((item) => ({ ...item, datasetId: id })),
+        runQualityChecks(observations, project, this.nowIso)
+      ).map((item) => ({ ...item, datasetId: id }))
+      const parsed = validateStoredDataset({
+        schemaVersion: 1 as const,
+        id,
+        projectId: project.id,
+        sourceFileName: mergedName,
+        sourceFileHash,
+        fieldMapping: canonicalMapping,
+        unknownColumns: normalized.unknownColumns,
+        rowCount: rows.length,
+        columnCount: normalized.columnCount,
+        observationCount: observations.length,
+        timeRange: normalized.timeRange,
+        status: 'validated' as const,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+        observations,
+        findings: mergedFindings
+      })
+      const sourceContext = JSON.stringify({ datasetId: id, project, requestedMapping: canonicalMapping, fieldMapping: canonicalMapping, sourceFileName: mergedName, sourceFileHash })
+      if (Buffer.byteLength(sourceContext) > 256 * 1024) throw new Error('monitoring source context exceeds 256 KiB limit')
+      this.db.transaction(() => {
+        this.db.prepare('INSERT INTO engineering_datasets(id, project_id, revision, data_json, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, project.id, 1, JSON.stringify(parsed), now)
+        this.db.prepare('INSERT INTO engineering_monitoring_sources(dataset_id,project_id,source_hash,source_bytes,context_json,context_hash) VALUES(?,?,?,?,?,?)')
+          .run(id, project.id, sourceFileHash, bytes, sourceContext, createHash('sha256').update(sourceContext).digest('hex'))
+      }).immediate()
+      await this.persistMetadata(project.workspace, 'datasets', parsed.id, parsed)
+      this.remember(req.idempotencyKey, parsed)
+      return parsed
+    })
+  }
+
+  /** Return structured time-series grouped by monitoring item and point for interactive charting. */
+  getDatasetSeries(datasetId: string): {
+    datasetId: string
+    projectId: string
+    unit: string
+    thresholds: Record<string, number>
+    items: Array<{
+      monitoringItem: string
+      unit: string
+      points: Array<{
+        point: string
+        maxAbsValue: number
+        maxAbsCumulative: number
+        samples: Array<{
+          id: string
+          timestamp: string
+          instant: number
+          value: number
+          singleChange: number
+          cumulative: number
+          rate: number
+        }>
+      }>
+    }>
+  } {
+    const dataset = this.mustDataset(datasetId)
+    const project = this.mustProject(dataset.projectId)
+    const groups = new Map<string, { monitoringItem: string; unit: string; points: Map<string, MonitoringObservationV1[]> }>()
+    for (const obs of dataset.observations) {
+      const unit = obs.unit?.trim() || project.unit
+      const key = JSON.stringify([obs.monitoringItem, unit])
+      const group = groups.get(key) ?? { monitoringItem: obs.monitoringItem, unit, points: new Map<string, MonitoringObservationV1[]>() }
+      const list = group.points.get(obs.point) ?? []
+      list.push(obs)
+      group.points.set(obs.point, list)
+      groups.set(key, group)
+    }
+    const items = [...groups.values()].map((group) => {
+      const points = [...group.points.entries()].map(([point, rawList]) => {
+        const sorted = rawList
+          .map((obs) => {
+            let instant = 0
+            try { instant = monitoringTrendInstant(obs.timestamp).instant } catch { instant = Date.parse(obs.timestamp) || 0 }
+            return { obs, instant }
+          })
+          .sort((a, b) => a.instant - b.instant || a.obs.id.localeCompare(b.obs.id))
+        const baseValue = sorted[0]?.obs.value ?? 0
+        let maxAbsValue = 0
+        let maxAbsCumulative = 0
+        const samples = sorted.map(({ obs, instant }, idx) => {
+          const prev = idx > 0 ? sorted[idx - 1]! : undefined
+          const singleChange = prev ? obs.value - prev.obs.value : 0
+          const cumulative = typeof obs.cumulative === 'number' && Number.isFinite(obs.cumulative)
+            ? obs.cumulative
+            : obs.value - baseValue
+          let rate = 0
+          if (typeof obs.rate === 'number' && Number.isFinite(obs.rate)) {
+            rate = obs.rate
+          } else if (prev && instant > prev.instant) {
+            const days = (instant - prev.instant) / 86_400_000
+            rate = days > 0 ? singleChange / days : 0
+          }
+          maxAbsValue = Math.max(maxAbsValue, Math.abs(obs.value))
+          maxAbsCumulative = Math.max(maxAbsCumulative, Math.abs(cumulative))
+          return {
+            id: obs.id,
+            timestamp: obs.timestamp,
+            instant,
+            value: obs.value,
+            singleChange,
+            cumulative,
+            rate
+          }
+        })
+        return { point, maxAbsValue, maxAbsCumulative, samples }
+      }).sort((a, b) => b.maxAbsCumulative - a.maxAbsCumulative || b.maxAbsValue - a.maxAbsValue || a.point.localeCompare(b.point))
+      return { monitoringItem: group.monitoringItem, unit: group.unit, points }
+    })
+    return {
+      datasetId: dataset.id,
+      projectId: project.id,
+      unit: project.unit,
+      thresholds: project.thresholds,
+      items
+    }
+  }
+
   async remapDataset(input: unknown): Promise<{ dataset: StoredDataset; project: RailwiseProjectV1 }> {
     const req = DatasetRemapRequest.parse(input)
     return this.withIdempotencyLock(req.idempotencyKey, async () => {
@@ -564,7 +783,15 @@ export class EngineeringService {
         }
         return durable
       }
-      const { svg, dataRange } = renderMonitoringTrendChart(dataset.observations, project)
+      const { svg, dataRange } = renderMonitoringTrendChart(dataset.observations, project, {
+        paginate: true,
+        ...(req.page !== undefined ? { page: req.page } : {}),
+        ...(req.pageSize !== undefined ? { pageSize: req.pageSize } : {}),
+        ...(req.selectedPoints ? { selectedPoints: req.selectedPoints } : {}),
+        ...(req.metric ? { metric: req.metric } : {}),
+        ...(req.theme ? { theme: req.theme } : {}),
+        thresholds: project.thresholds
+      })
       const runId = `chart_${randomUUID()}`; const outDir = this.outputDir(project, runId); await mkdir(outDir, { recursive: true })
       const path = join(outDir, `${req.chartType}.svg`); await atomicWriteFile(path, svg); const sha256 = createHash('sha256').update(svg).digest('hex')
       const chart = ChartArtifactV1.parse({ schemaVersion: 1, id: runId, analysisId: analysis.id, chartType: req.chartType, rendererVersion: ENGINEERING_TREND_RENDERER_VERSION, inputHash: analysis.inputHash, dataRange, relativePath: relative(project.workspace, path), sha256, validation: 'valid', createdAt: this.nowIso() })

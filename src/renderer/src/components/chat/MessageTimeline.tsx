@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode, RefObject } from 'react'
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useMemo, useRef, useState } from 'react'
 import { Clock } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ChatBlock, RuntimeConnectionStatus } from '../../agent/types'
@@ -12,7 +12,7 @@ import { deriveTurnSections } from './derive-turn-sections'
 import { MessageTimelineEmptyHero, ThreadForkBanner, ThreadForkPoint } from './message-timeline-empty'
 import { GeneratedFilesPanel, MessageBubble } from './message-timeline-bubbles'
 import { sourcesForAssistantMessages } from './ConversationSources'
-import { ReviewPlanCard, ReviewSummaryCard, TurnChangeSummary, WorkMetaRow } from './message-timeline-cards'
+import { ReviewPlanCard, ReviewSummaryCard, TurnChangeSummary, WorkMetaRow, type LiveTurnTimerConfig } from './message-timeline-cards'
 import { ProcessStackRows, summarizeToolBlock } from './message-timeline-process'
 import { AnimatedWorkLogo } from './AnimatedWorkLogo'
 import {
@@ -29,6 +29,7 @@ import {
   deriveSemanticProgress,
   isInlineProcessControl,
   isPendingProcessControl,
+  stripHallucinatedRuntimeRecords,
   visibleProcessBlocksForMode
 } from './conversation-visibility'
 
@@ -40,8 +41,8 @@ type Props = {
   replyQuestionId?: string
   pausedTaskQuestionRequestIds?: ReadonlySet<string>
   taskActivity?: ReactNode
-  liveReasoning: string
-  live: string
+  liveReasoning?: string
+  live?: string
   activeThreadId: string | null
   runtimeConnection: RuntimeConnectionStatus
   runtimeError?: string | null
@@ -90,8 +91,8 @@ export function MessageTimeline({
   replyQuestionId,
   pausedTaskQuestionRequestIds,
   taskActivity,
-  liveReasoning,
-  live,
+  liveReasoning: liveReasoningProp,
+  live: liveProp,
   activeThreadId,
   runtimeConnection,
   runtimeError,
@@ -120,6 +121,13 @@ export function MessageTimeline({
     turnReasoningLastAtByUserId,
     activeThread
   } = useTimelineStores(activeThreadId)
+  const storeLiveReasoning = useChatStore((state) => (liveReasoningProp === undefined ? state.liveReasoning : ''))
+  const storeLiveAssistant = useChatStore((state) => (liveProp === undefined ? state.liveAssistant : ''))
+  const liveReasoning = liveReasoningProp ?? storeLiveReasoning
+  const live = useMemo(
+    () => (liveProp !== undefined ? liveProp : stripHallucinatedRuntimeRecords(storeLiveAssistant)),
+    [liveProp, storeLiveAssistant]
+  )
   const runActivity = useChatStore(state => {
     const activity = state.runActivity
     return activity?.threadId === activeThreadId && activity.runId === state.currentTurnId ? activity : undefined
@@ -185,9 +193,9 @@ export function MessageTimeline({
       ? Math.max(0, activeThread.forkedFromTurnCount)
       : undefined
 
-  // Track active execution duration while a turn is running. Freeze while waiting
-  // on human approval / user input, and clamp single-tick sleep jumps (> 3s per
-  // 1s interval) so OS sleep never turns a 1-step turn into "3h11m".
+  // Freeze live turn clock while waiting on human approval / user input.
+  // The 1-second interval itself lives inside WorkMetaRow's leaf badge so
+  // MessageTimeline never re-renders every second during active turns.
   const waitingForHuman = useMemo(() => {
     const latestTurn = turns.at(-1)
     if (!latestTurn || !currentTurnUserId || latestTurn.user?.id !== currentTurnUserId) return false
@@ -195,39 +203,6 @@ export function MessageTimeline({
       isPendingProcessControl(block) && (!activeControlIds || activeControlIds.has(block.id))
     )
   }, [activeControlIds, currentTurnUserId, turns])
-
-  const [liveActiveDurationMs, setLiveActiveDurationMs] = useState<number | undefined>(undefined)
-  const activeClockRef = useRef<{ userId: string | null; accumulatedMs: number; lastTickAt: number }>({
-    userId: null,
-    accumulatedMs: 0,
-    lastTickAt: 0
-  })
-
-  useEffect(() => {
-    if (!busy || !currentTurnUserId) {
-      activeClockRef.current = { userId: null, accumulatedMs: 0, lastTickAt: 0 }
-      setLiveActiveDurationMs(undefined)
-      return
-    }
-    const now = Date.now()
-    const startedAt = turnStartedAtByUserId[currentTurnUserId]
-    if (activeClockRef.current.userId !== currentTurnUserId) {
-      const initial = typeof startedAt === 'number' ? Math.max(0, Math.min(now - startedAt, 10_000)) : 0
-      activeClockRef.current = { userId: currentTurnUserId, accumulatedMs: initial, lastTickAt: now }
-      setLiveActiveDurationMs(initial)
-    } else {
-      activeClockRef.current.lastTickAt = now
-    }
-    if (waitingForHuman) return
-    const id = window.setInterval(() => {
-      const tick = Date.now()
-      const delta = Math.max(0, Math.min(tick - activeClockRef.current.lastTickAt, 3_000))
-      activeClockRef.current.lastTickAt = tick
-      activeClockRef.current.accumulatedMs += delta
-      setLiveActiveDurationMs(activeClockRef.current.accumulatedMs)
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [busy, currentTurnUserId, turnStartedAtByUserId, waitingForHuman])
 
   return (
     <div
@@ -271,11 +246,11 @@ export function MessageTimeline({
           const isLive = !!(userId && currentTurnUserId === userId)
           const startedAt = userId ? turnStartedAtByUserId[userId] : undefined
           const recordedDuration = userId ? turnDurationByUserId[userId] : undefined
-          const durationMs =
-            recordedDuration ??
-            (isLive && typeof startedAt === 'number'
-              ? (liveActiveDurationMs ?? Math.max(0, Date.now() - startedAt))
-              : undefined)
+          const durationMs = recordedDuration
+          const liveTimer: LiveTurnTimerConfig | undefined =
+            recordedDuration === undefined && busy && isLive && typeof startedAt === 'number'
+              ? { active: true, turnKey: userId!, startedAt, waitingForHuman }
+              : undefined
           const reasoningFirst = userId ? turnReasoningFirstAtByUserId[userId] : undefined
           const reasoningLast = userId ? turnReasoningLastAtByUserId[userId] : undefined
           const reasoningDurationMs =
@@ -304,6 +279,7 @@ export function MessageTimeline({
                 liveReasoning={isLatestTurn ? liveReasoning : ''}
                 live={isLatestTurn ? live : ''}
                 durationMs={durationMs}
+                liveTimer={liveTimer}
                 reasoningDurationMs={reasoningDurationMs}
                 devPreviewCard={isLatestTurn ? devPreviewCard : null}
                 planActionsBusy={planActionsBusy}
@@ -352,9 +328,9 @@ export function MessageTimeline({
             workspaceRoot={timelineWorkspaceRoot}
             activeThreadId={activeThreadId}
             viewMode={viewMode}
-            durationMs={
-              currentTurnUserId && typeof turnStartedAtByUserId[currentTurnUserId] === 'number'
-                ? (liveActiveDurationMs ?? Math.max(0, Date.now() - turnStartedAtByUserId[currentTurnUserId]))
+            liveTimer={
+              busy && currentTurnUserId && typeof turnStartedAtByUserId[currentTurnUserId] === 'number'
+                ? { active: true, turnKey: currentTurnUserId, startedAt: turnStartedAtByUserId[currentTurnUserId], waitingForHuman }
                 : undefined
             }
             reasoningDurationMs={(() => {
@@ -386,6 +362,7 @@ function MessageTurn({
   liveReasoning,
   live,
   durationMs,
+  liveTimer,
   reasoningDurationMs,
   devPreviewCard,
   planActionsBusy,
@@ -408,6 +385,7 @@ function MessageTurn({
   liveReasoning: string
   live: string
   durationMs?: number
+  liveTimer?: LiveTurnTimerConfig
   reasoningDurationMs?: number
   devPreviewCard?: ReactElement | null
   planActionsBusy?: boolean
@@ -496,6 +474,7 @@ function MessageTurn({
             : <WorkMetaRow
               processing={isProcessing}
               durationMs={durationMs}
+              liveTimer={liveTimer}
               reasoningDurationMs={reasoningDurationMs}
               stepCount={processStepBlocks.length}
               expanded={workExpanded}
@@ -603,6 +582,10 @@ const MemoMessageTurn = memo(MessageTurn, (prev, next) => (
   prev.liveReasoning === next.liveReasoning &&
   prev.live === next.live &&
   prev.durationMs === next.durationMs &&
+  prev.liveTimer?.active === next.liveTimer?.active &&
+  prev.liveTimer?.turnKey === next.liveTimer?.turnKey &&
+  prev.liveTimer?.startedAt === next.liveTimer?.startedAt &&
+  prev.liveTimer?.waitingForHuman === next.liveTimer?.waitingForHuman &&
   prev.reasoningDurationMs === next.reasoningDurationMs &&
   prev.devPreviewCard === next.devPreviewCard &&
   prev.planActionsBusy === next.planActionsBusy &&

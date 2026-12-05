@@ -647,7 +647,7 @@ export function createMaintenanceActions(
     if (!sent && skillSelections.length) set({ blocks: state.blocks })
   },
 
-  resolveApproval: async (blockId, decision, scope = 'once') => {
+  resolveApproval: async (blockId, decision, scope = 'once', reason) => {
     const { blocks } = get()
     const block = blocks.find((b) => b.id === blockId)
     if (!block || block.kind !== 'approval' || block.status !== 'pending') return
@@ -661,7 +661,8 @@ export function createMaintenanceActions(
         block.approvalId,
         decision === 'allow' ? 'allow' : 'deny',
         scope !== 'once',
-        scope
+        scope,
+        reason
       )
       if (decision === 'allow' && scope === 'session' && typeof window !== 'undefined') {
         const activeId = get().activeThreadId

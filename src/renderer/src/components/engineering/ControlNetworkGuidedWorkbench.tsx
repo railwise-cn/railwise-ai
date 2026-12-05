@@ -380,60 +380,130 @@ export function ControlNetworkGuidedWorkbench({
     onStepChange?.(step)
   }, [onStepChange, step])
 
+  const pkgSyncSnapshotRef = useRef<string | null>(null)
+  const pkgSyncedProjectIdRef = useRef<string | null>(null)
+  const serializeControlForm = (state: {
+    planeGrade: string
+    heightGrade: string
+    planeDatumMode: string
+    heightDatumMode: string
+    heightWeightingMode: string
+    enableHvce: boolean
+    enableRobustIgg3: boolean
+    projEnabled: boolean
+    projEllipsoid: string
+    projSurfaceHM: string
+    projLatDeg: string
+    coordinateSystem: string
+    verticalDatum: string
+    knownRows: ReadonlyArray<{ id: string; x: string; y: string; height: string }>
+    benchmarkRows: ReadonlyArray<{ id: string; height: string }>
+  }): string =>
+    JSON.stringify({
+      ...state,
+      knownRows: state.knownRows.map(({ id, x, y, height }) => ({ id, x, y, height })),
+      benchmarkRows: state.benchmarkRows.map(({ id, height }) => ({ id, height }))
+    })
+  const currentFormSnapshotRef = useRef<string>('')
+  currentFormSnapshotRef.current = serializeControlForm({
+    planeGrade,
+    heightGrade,
+    planeDatumMode,
+    heightDatumMode,
+    heightWeightingMode,
+    enableHvce,
+    enableRobustIgg3,
+    projEnabled,
+    projEllipsoid,
+    projSurfaceHM,
+    projLatDeg,
+    coordinateSystem,
+    verticalDatum,
+    knownRows,
+    benchmarkRows
+  })
+
   useEffect(() => {
     if (!pkg) return
-    if (pkg.planeGradePreset) setPlaneGrade(pkg.planeGradePreset)
-    else setPlaneGrade(pkg.tolerancePreset)
-    if (pkg.heightGradePreset) setHeightGrade(pkg.heightGradePreset)
-    if (pkg.planeDatumMode) setPlaneDatumMode(pkg.planeDatumMode)
-    if (pkg.heightDatumMode) setHeightDatumMode(pkg.heightDatumMode)
-    if (pkg.heightWeightingMode) setHeightWeightingMode(pkg.heightWeightingMode)
-    if (pkg.enableHvce !== undefined) setEnableHvce(pkg.enableHvce)
-    if (pkg.enableRobustIgg3 !== undefined) setEnableRobustIgg3(pkg.enableRobustIgg3)
+    const sameProject = pkgSyncedProjectIdRef.current === project.id
+    if (
+      sameProject &&
+      pkgSyncSnapshotRef.current !== null &&
+      currentFormSnapshotRef.current !== pkgSyncSnapshotRef.current
+    ) {
+      // Preserve unsaved local user form edits during background package refreshes.
+      return
+    }
+    const nextPlaneGrade: PlaneGradePresetId = pkg.planeGradePreset ?? pkg.tolerancePreset
+    const nextHeightGrade: HeightGradePresetId = pkg.heightGradePreset ?? heightGrade
+    const nextPlaneDatum = pkg.planeDatumMode ?? planeDatumMode
+    const nextHeightDatum = pkg.heightDatumMode ?? heightDatumMode
+    const nextHeightWeight = pkg.heightWeightingMode ?? heightWeightingMode
+    const nextEnableHvce = pkg.enableHvce !== undefined ? pkg.enableHvce : enableHvce
+    const nextEnableIgg3 = pkg.enableRobustIgg3 !== undefined ? pkg.enableRobustIgg3 : enableRobustIgg3
+    const nextProjEnabled = pkg.projectionReduction ? Boolean(pkg.projectionReduction.enabled) : projEnabled
+    const nextProjEllipsoid = pkg.projectionReduction?.ellipsoid ?? projEllipsoid
+    const nextProjSurfaceHM =
+      pkg.projectionReduction?.projectionSurfaceHeightM !== undefined
+        ? String(pkg.projectionReduction.projectionSurfaceHeightM)
+        : projSurfaceHM
+    const nextProjLatDeg =
+      pkg.projectionReduction?.meanLatitudeDeg !== undefined
+        ? String(pkg.projectionReduction.meanLatitudeDeg)
+        : projLatDeg
+    const nextCoordSys = pkg.coordinateSystem || '工程独立坐标系 / CGCS2000'
+    const nextVertDatum = pkg.verticalDatum || '1985国家高程基准'
+
+    setPlaneGrade(nextPlaneGrade)
+    if (pkg.heightGradePreset) setHeightGrade(nextHeightGrade)
+    if (pkg.planeDatumMode) setPlaneDatumMode(nextPlaneDatum)
+    if (pkg.heightDatumMode) setHeightDatumMode(nextHeightDatum)
+    if (pkg.heightWeightingMode) setHeightWeightingMode(nextHeightWeight)
+    if (pkg.enableHvce !== undefined) setEnableHvce(nextEnableHvce)
+    if (pkg.enableRobustIgg3 !== undefined) setEnableRobustIgg3(nextEnableIgg3)
     if (pkg.projectionReduction) {
-      setProjEnabled(Boolean(pkg.projectionReduction.enabled))
-      if (pkg.projectionReduction.ellipsoid) setProjEllipsoid(pkg.projectionReduction.ellipsoid)
+      setProjEnabled(nextProjEnabled)
+      if (pkg.projectionReduction.ellipsoid) setProjEllipsoid(nextProjEllipsoid)
       if (pkg.projectionReduction.projectionSurfaceHeightM !== undefined) {
-        setProjSurfaceHM(String(pkg.projectionReduction.projectionSurfaceHeightM))
+        setProjSurfaceHM(nextProjSurfaceHM)
       }
       if (pkg.projectionReduction.meanLatitudeDeg !== undefined) {
-        setProjLatDeg(String(pkg.projectionReduction.meanLatitudeDeg))
+        setProjLatDeg(nextProjLatDeg)
       }
     }
-    setCoordinateSystem(pkg.coordinateSystem || '工程独立坐标系 / CGCS2000')
-    setVerticalDatum(pkg.verticalDatum || '1985国家高程基准')
+    setCoordinateSystem(nextCoordSys)
+    setVerticalDatum(nextVertDatum)
 
+    let nextKnownRows = knownRows
     const pks = pkg.planeKnownPoints && pkg.planeKnownPoints.length > 0 ? pkg.planeKnownPoints : pkg.knownPoints
     if (pks.length > 0) {
-      setKnownRows(
-        pks.map((kp, idx) => ({
-          rowKey: `kp-${kp.id}-${idx}`,
-          id: kp.id,
-          x: kp.x !== undefined ? String(kp.x) : '',
-          y: kp.y !== undefined ? String(kp.y) : '',
-          height: kp.height !== undefined ? String(kp.height) : ''
-        }))
-      )
+      nextKnownRows = pks.map((kp, idx) => ({
+        rowKey: `kp-${kp.id}-${idx}`,
+        id: kp.id,
+        x: kp.x !== undefined ? String(kp.x) : '',
+        y: kp.y !== undefined ? String(kp.y) : '',
+        height: kp.height !== undefined ? String(kp.height) : ''
+      }))
+      setKnownRows(nextKnownRows)
     } else if (pkg.candidateControlPointIds.length > 0) {
-      setKnownRows(
-        pkg.candidateControlPointIds.slice(0, 4).map((cid, idx) => ({
-          rowKey: `cand-${cid}-${idx}`,
-          id: cid,
-          x: '',
-          y: '',
-          height: ''
-        }))
-      )
+      nextKnownRows = pkg.candidateControlPointIds.slice(0, 4).map((cid, idx) => ({
+        rowKey: `cand-${cid}-${idx}`,
+        id: cid,
+        x: '',
+        y: '',
+        height: ''
+      }))
+      setKnownRows(nextKnownRows)
     }
 
+    let nextBenchmarkRows = benchmarkRows
     if (pkg.heightBenchmarks && pkg.heightBenchmarks.length > 0) {
-      setBenchmarkRows(
-        pkg.heightBenchmarks.map((bm, idx) => ({
-          rowKey: `bm-${bm.id}-${idx}`,
-          id: bm.id,
-          height: String(bm.height)
-        }))
-      )
+      nextBenchmarkRows = pkg.heightBenchmarks.map((bm, idx) => ({
+        rowKey: `bm-${bm.id}-${idx}`,
+        id: bm.id,
+        height: String(bm.height)
+      }))
+      setBenchmarkRows(nextBenchmarkRows)
     }
 
     if (pkg.planeObservations && pkg.planeObservations.length > 0 && pkg.stationFiles.length === 0) {
@@ -460,7 +530,27 @@ export function ControlNetworkGuidedWorkbench({
         }))
       )
     }
-  }, [pkg])
+
+    pkgSyncedProjectIdRef.current = project.id
+    pkgSyncSnapshotRef.current = serializeControlForm({
+      planeGrade: nextPlaneGrade,
+      heightGrade: nextHeightGrade,
+      planeDatumMode: nextPlaneDatum,
+      heightDatumMode: nextHeightDatum,
+      heightWeightingMode: nextHeightWeight,
+      enableHvce: nextEnableHvce,
+      enableRobustIgg3: nextEnableIgg3,
+      projEnabled: nextProjEnabled,
+      projEllipsoid: nextProjEllipsoid,
+      projSurfaceHM: nextProjSurfaceHM,
+      projLatDeg: nextProjLatDeg,
+      coordinateSystem: nextCoordSys,
+      verticalDatum: nextVertDatum,
+      knownRows: nextKnownRows,
+      benchmarkRows: nextBenchmarkRows
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pkg, project.id])
 
   const candidateIdSet = useMemo(() => new Set(pkg?.candidateControlPointIds ?? []), [pkg?.candidateControlPointIds])
   const disabledObsSet = useMemo(() => new Set(pkg?.disabledObservationIds ?? []), [pkg?.disabledObservationIds])
@@ -584,7 +674,7 @@ export function ControlNetworkGuidedWorkbench({
           `/v1/engineering/survey/projects/${encodeURIComponent(project.id)}/package/configure`,
           'POST',
           {
-            expectedRevision: 0,
+            expectedRevision: project.revision,
             idempotencyKey: `pkg-cfg-${project.id}-${Date.now()}`,
             tolerancePreset,
             planeGradePreset: planeGrade,
@@ -606,6 +696,8 @@ export function ControlNetworkGuidedWorkbench({
             ...overrides
           }
         )
+        // Allow post-save server reload to refresh form fields with committed values.
+        pkgSyncSnapshotRef.current = null
         await onReloadAll()
         if (targetStep) setStep(targetStep)
         setFeedback({ tone: 'success', message: successMsg })
@@ -635,6 +727,7 @@ export function ControlNetworkGuidedWorkbench({
       projLatDeg,
       projSurfaceHM,
       project.id,
+      project.revision,
       runtimeReady,
       verticalDatum
     ]
@@ -2946,6 +3039,7 @@ export function ControlNetworkGuidedWorkbench({
                 edges={diagramEdges}
                 candidateIds={candidateIdSet}
                 ellipsesById={ellipsesById}
+                observationResiduals={solvedPlane.observations}
                 showEllipses
                 isHsrCpiii={isHsrScenario}
               />

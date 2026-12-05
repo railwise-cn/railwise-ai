@@ -578,7 +578,8 @@ export interface AgentProvider {
     approvalId: string,
     decision: 'allow' | 'deny',
     remember?: boolean,
-    scope?: 'once' | 'similar' | 'session'
+    scope?: 'once' | 'similar' | 'session',
+    reason?: string
   ): Promise<void>
   /** Runtime HTTP compatibility path for request_user_input responses. */
   submitUserInputResponse?(requestId: string, answers: UserInputAnswer[]): Promise<void>

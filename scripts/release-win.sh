@@ -113,6 +113,11 @@ collect() {
 
 collect "Windows exe" "dist/RailWise-AI-*-win-*.exe"
 collect "Windows blockmap" "dist/RailWise-AI-*-win-*.exe.blockmap"
+collect "Windows latest manifest" "dist/latest.yml"
+if [[ -f "${ROOT}/dist/SHA256SUMS-win.txt" ]]; then
+  ASSETS+=("${ROOT}/dist/SHA256SUMS-win.txt")
+  green "  ✓ Windows sha256 sums: dist/SHA256SUMS-win.txt"
+fi
 
 cyan "Uploading ${#ASSETS[@]} Windows asset(s) to ${TAG_NAME}..."
 for asset in "${ASSETS[@]}"; do

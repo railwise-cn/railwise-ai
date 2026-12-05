@@ -284,20 +284,42 @@ function releaseUrlForVersion(version: string): string {
   return page
 }
 
-function parseVersionParts(v: string): number[] {
-  const cleaned = v.trim().replace(/^v/i, '').replace(/-.*$/, '')
-  return cleaned.split('.').map((part) => Number.parseInt(part, 10) || 0)
+function parseSemver(v: string): { core: number[]; prerelease: Array<number | string> } {
+  const cleaned = v.trim().replace(/^v/i, '').split('+')[0] ?? ''
+  const dashIdx = cleaned.indexOf('-')
+  const coreStr = dashIdx === -1 ? cleaned : cleaned.slice(0, dashIdx)
+  const preStr = dashIdx === -1 ? '' : cleaned.slice(dashIdx + 1)
+  const core = coreStr.split('.').map((part) => Number.parseInt(part, 10) || 0)
+  const prerelease = preStr
+    ? preStr.split('.').map((id) => (/^\d+$/.test(id) ? Number.parseInt(id, 10) : id))
+    : []
+  return { core, prerelease }
 }
 
 function isVersionGreater(latest: string, current: string): boolean {
-  const a = parseVersionParts(latest)
-  const b = parseVersionParts(current)
-  const len = Math.max(a.length, b.length)
+  const a = parseSemver(latest)
+  const b = parseSemver(current)
+  const len = Math.max(a.core.length, b.core.length)
   for (let i = 0; i < len; i += 1) {
-    const av = a[i] ?? 0
-    const bv = b[i] ?? 0
+    const av = a.core[i] ?? 0
+    const bv = b.core[i] ?? 0
     if (av > bv) return true
     if (av < bv) return false
+  }
+  // SemVer 2.0.0 §11: a normal release has higher precedence than a prerelease.
+  if (a.prerelease.length === 0 && b.prerelease.length > 0) return true
+  if (a.prerelease.length > 0 && b.prerelease.length === 0) return false
+  const preLen = Math.max(a.prerelease.length, b.prerelease.length)
+  for (let i = 0; i < preLen; i += 1) {
+    const ai = a.prerelease[i]
+    const bi = b.prerelease[i]
+    if (ai === undefined) return false
+    if (bi === undefined) return true
+    if (ai === bi) continue
+    if (typeof ai === 'number' && typeof bi === 'number') return ai > bi
+    if (typeof ai === 'number') return false
+    if (typeof bi === 'number') return true
+    return ai > bi
   }
   return false
 }
@@ -360,8 +382,7 @@ function parseYamlScalar(source: string, key: string): string {
 
 function macAutoUpdateAllowed(): boolean {
   if (process.platform !== 'darwin') return true
-  if (process.env.NODE_ENV === 'test' && process.env.WORKWISE_ALLOW_UNSIGNED_UPDATES === '1') return true
-  if (legacyUnsignedUpdatesEnabled()) return true
+  if (process.env.NODE_ENV === 'test' && (process.env.WORKWISE_ALLOW_UNSIGNED_UPDATES === '1' || legacyUnsignedUpdatesEnabled())) return true
 
   const pkg = readPackageJson()
   const hints = pkg?.buildHints
@@ -1116,6 +1137,8 @@ export const _internals = {
   downloadPageUrl,
   parseScheduledCheckAt,
   resolveWithdrawnVersion,
+  isVersionGreater,
+  macAutoUpdateAllowed,
   validateCandidateVersion,
   configureUpdaterRequestHeaders
 }

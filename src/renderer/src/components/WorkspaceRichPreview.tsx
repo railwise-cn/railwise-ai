@@ -1,6 +1,7 @@
 import type { WorkspacePreviewResultV1 } from '@shared/agent-workbench'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Lock, Minus, Plus, RefreshCw, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useTranslation } from 'react-i18next'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import { harden } from 'rehype-harden'
 import remarkGfm from 'remark-gfm'
@@ -45,6 +46,8 @@ export function WorkspaceRichPreview({ result, onRequestAccuratePdf }: {
   result: WorkspacePreviewResultV1
   onRequestAccuratePdf?: () => void
 }): ReactElement {
+  const { i18n } = useTranslation('common')
+  const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language || 'zh')
   if (result.kind === 'image') {
     return <div className="flex h-full items-center justify-center overflow-auto p-4"><img src={result.dataUrl} alt="" className="max-h-full max-w-full object-contain" /></div>
   }
@@ -59,8 +62,8 @@ export function WorkspaceRichPreview({ result, onRequestAccuratePdf }: {
         <div className={isDocx ? 'mx-auto max-w-[760px] rounded-xl border border-ds-border bg-ds-card px-7 py-6 shadow-sm' : ''}>
           <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-ds-border-muted pb-3 text-[11px] text-ds-muted">
             <span className="rounded bg-accent/10 px-2 py-0.5 font-semibold uppercase text-accent">{result.format}</span>
-            {result.pageCount ? <span>{result.pageCount} 页</span> : null}
-            {result.sheetNames?.length ? <span>{result.sheetNames.length} 个工作表</span> : null}
+            {result.pageCount ? <span>{zh ? `${result.pageCount} 页` : `${result.pageCount} pages`}</span> : null}
+            {result.sheetNames?.length ? <span>{zh ? `${result.sheetNames.length} 个工作表` : `${result.sheetNames.length} sheets`}</span> : null}
           </div>
           {result.warnings.map((warning) => <div key={warning} className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{warning}</div>)}
           <MarkdownBody source={result.markdown} />
@@ -94,10 +97,23 @@ function MarkdownBody({ source }: { source: string }): ReactElement {
   )
 }
 
+async function decodeDataUrlBytes(dataUrl: string): Promise<Uint8Array> {
+  try {
+    const res = await fetch(dataUrl)
+    return new Uint8Array(await res.arrayBuffer())
+  } catch {
+    const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+    const binary = atob(base64)
+    return Uint8Array.from(binary, (character) => character.charCodeAt(0))
+  }
+}
+
 function PdfJsPreview({ result, onRequestAccuratePdf }: {
   result: Extract<WorkspacePreviewResultV1, { kind: 'pdf' }>
   onRequestAccuratePdf?: () => void
 }): ReactElement {
+  const { i18n } = useTranslation('common')
+  const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language || 'zh')
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textLayerRef = useRef<HTMLDivElement>(null)
   const documentRef = useRef<PDFDocumentProxy | null>(null)
@@ -112,6 +128,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
   const [passwordDraft, setPasswordDraft] = useState('')
   const [submittedPassword, setSubmittedPassword] = useState<string | undefined>(undefined)
   const [passwordError, setPasswordError] = useState('')
+  const [extractedPageTexts, setExtractedPageTexts] = useState<Array<{ page: number; text: string }>>([])
 
   useEffect(() => {
     setPageNumber(1)
@@ -122,13 +139,16 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
     setPasswordDraft('')
     setSubmittedPassword(undefined)
     setPasswordError('')
+    setExtractedPageTexts([])
   }, [result.dataUrl, result.pageCount, result.passwordProtected])
+
+  const effectivePageTexts = result.pageTexts.length > 0 ? result.pageTexts : extractedPageTexts
 
   const matchingPages = useMemo(() => {
     const normalized = query.trim().toLowerCase()
     if (!normalized) return []
-    return result.pageTexts.filter((page) => page.text.toLowerCase().includes(normalized)).map((page) => page.page)
-  }, [query, result.pageTexts])
+    return effectivePageTexts.filter((page) => page.text.toLowerCase().includes(normalized)).map((page) => page.page)
+  }, [query, effectivePageTexts])
 
   useEffect(() => {
     setMatchCursor(0)
@@ -163,25 +183,49 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
       return
     }
     let cancelled = false
+    let activeTask: ReturnType<typeof getDocument> | null = null
     setLoading(true)
     setError('')
-    const base64 = result.dataUrl.slice(result.dataUrl.indexOf(',') + 1)
-    const binary = atob(base64)
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
-    const task = getDocument({
-      data: bytes,
-      ...(submittedPassword !== undefined ? { password: submittedPassword } : {}),
-      useWasm: false,
-      maxImageSize: 20_000_000
-    })
-    void task.promise.then((document) => {
+    void decodeDataUrlBytes(result.dataUrl).then((bytes) => {
       if (cancelled) return undefined
-      documentRef.current = document
-      setTotalPages(document.numPages)
-      setNeedsPassword(false)
-      setPasswordError('')
-      setLoading(false)
-      return undefined
+      const task = getDocument({
+        data: bytes,
+        ...(submittedPassword !== undefined ? { password: submittedPassword } : {}),
+        useWasm: false,
+        maxImageSize: 20_000_000
+      })
+      activeTask = task
+      return task.promise.then((document) => {
+        if (cancelled) return undefined
+        documentRef.current = document
+        setTotalPages(document.numPages)
+        setNeedsPassword(false)
+        setPasswordError('')
+        setLoading(false)
+        // Extract page text lazily after unlocking encrypted PDFs so search works.
+        if (result.pageTexts.length === 0 && document.numPages > 0) {
+          void (async () => {
+            const pages: Array<{ page: number; text: string }> = []
+            const maxPages = Math.min(document.numPages, 200)
+            for (let p = 1; p <= maxPages; p += 1) {
+              if (cancelled) return
+              try {
+                const page = await document.getPage(p)
+                const content = await page.getTextContent()
+                const text = content.items
+                  .map((item) => ('str' in item && typeof item.str === 'string' ? item.str : ''))
+                  .join(' ')
+                pages.push({ page: p, text })
+                page.cleanup()
+              } catch {
+                // Skip unreadable page
+              }
+            }
+            if (!cancelled) setExtractedPageTexts(pages)
+          })()
+        }
+        return undefined
+      })
     }).catch((reason) => {
       if (cancelled) return
       const err = reason as { name?: string; code?: number; message?: string } | null
@@ -189,7 +233,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
         setNeedsPassword(true)
         setPasswordError(
           err.code === PasswordResponses.INCORRECT_PASSWORD
-            ? '密码不正确，请重新输入。'
+            ? (zh ? '密码不正确，请重新输入。' : 'Incorrect password. Please try again.')
             : ''
         )
         setLoading(false)
@@ -201,9 +245,9 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
     return () => {
       cancelled = true
       documentRef.current = null
-      void task.destroy()
+      if (activeTask) void activeTask.destroy()
     }
-  }, [result.dataUrl, result.passwordProtected, submittedPassword])
+  }, [result.dataUrl, result.pageTexts.length, result.passwordProtected, submittedPassword, zh])
 
   useEffect(() => {
     const document = documentRef.current
@@ -217,11 +261,17 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
       const viewport = page.getViewport({ scale })
       const context = canvas.getContext('2d', { alpha: false })
       if (!context) throw new Error('Canvas is unavailable.')
-      canvas.width = Math.ceil(viewport.width)
-      canvas.height = Math.ceil(viewport.height)
+      const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3)
+      canvas.width = Math.ceil(viewport.width * dpr)
+      canvas.height = Math.ceil(viewport.height * dpr)
       canvas.style.width = `${Math.ceil(viewport.width)}px`
       canvas.style.height = `${Math.ceil(viewport.height)}px`
-      const renderTask = page.render({ canvas, canvasContext: context, viewport })
+      const renderTask = page.render({
+        canvas,
+        canvasContext: context,
+        viewport,
+        ...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {})
+      })
       cancelRender = () => renderTask.cancel()
       await renderTask.promise
       if (cancelled) {
@@ -295,15 +345,15 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') search(event.shiftKey) }}
-            placeholder="搜索 PDF"
+            placeholder={zh ? '搜索 PDF' : 'Search PDF'}
           />
           {query ? (
             <>
               <span className="shrink-0 tabular-nums">{matchingPages.length > 0 ? `${Math.min(matchCursor + 1, matchingPages.length)}/${matchingPages.length}` : '0'}</span>
               {matchingPages.length > 1 ? (
                 <>
-                  <button type="button" className="rounded p-0.5 hover:bg-ds-hover" aria-label="上一匹配页" onClick={() => jumpToMatch(-1)}><ChevronUp className="h-3 w-3" /></button>
-                  <button type="button" className="rounded p-0.5 hover:bg-ds-hover" aria-label="下一匹配页" onClick={() => jumpToMatch(1)}><ChevronDown className="h-3 w-3" /></button>
+                  <button type="button" className="rounded p-0.5 hover:bg-ds-hover" aria-label={zh ? '上一匹配页' : 'Previous match'} onClick={() => jumpToMatch(-1)}><ChevronUp className="h-3 w-3" /></button>
+                  <button type="button" className="rounded p-0.5 hover:bg-ds-hover" aria-label={zh ? '下一匹配页' : 'Next match'} onClick={() => jumpToMatch(1)}><ChevronDown className="h-3 w-3" /></button>
                 </>
               ) : null}
             </>
@@ -312,44 +362,44 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted px-3 py-1.5 text-[11px] text-ds-muted">
         {result.document ? <>
-          <span>当前引擎：{result.document.engine} {result.document.engineVersion}</span>
-          <span>质量：{result.document.quality.status}</span>
-          <span>解析模式：{documentParsingModeLabel(result.document.route.requestedMode)}</span>
-          {result.document.route.fallbackFrom ? <span>降级来源：{result.document.route.fallbackFrom}</span> : null}
+          <span>{zh ? '当前引擎：' : 'Engine: '}{result.document.engine} {result.document.engineVersion}</span>
+          <span>{zh ? '质量：' : 'Quality: '}{result.document.quality.status}</span>
+          <span>{zh ? '解析模式：' : 'Mode: '}{documentParsingModeLabel(result.document.route.requestedMode, zh)}</span>
+          {result.document.route.fallbackFrom ? <span>{zh ? '降级来源：' : 'Fallback from: '}{result.document.route.fallbackFrom}</span> : null}
           {headingPages.length > 0 ? (
             <span className="flex min-w-0 flex-wrap items-center gap-1">
-              标题页：
+              {zh ? '标题页：' : 'Headings: '}
               {headingPages.map((heading, index) => (
                 <button
                   key={`${heading.page}:${heading.text}:${index}`}
                   type="button"
                   onClick={() => setPageNumber(heading.page)}
                   className="max-w-[220px] truncate rounded border border-ds-border-muted px-1.5 py-0.5 text-left hover:bg-ds-hover"
-                  title={`转到第 ${heading.page} 页：${heading.text}`}
+                  title={zh ? `转到第 ${heading.page} 页：${heading.text}` : `Go to page ${heading.page}: ${heading.text}`}
                 >
                   {heading.text} · {heading.page}
                 </button>
               ))}
             </span>
           ) : null}
-          {referencePages.length > 0 ? <span className="flex items-center gap-1">引用页：{referencePages.map((page) => <button key={page} type="button" onClick={() => setPageNumber(page)} className="rounded border border-ds-border-muted px-1.5 py-0.5 hover:bg-ds-hover" title={`转到第 ${page} 页`}>{page}</button>)}</span> : null}
+          {referencePages.length > 0 ? <span className="flex items-center gap-1">{zh ? '引用页：' : 'References: '}{referencePages.map((page) => <button key={page} type="button" onClick={() => setPageNumber(page)} className="rounded border border-ds-border-muted px-1.5 py-0.5 hover:bg-ds-hover" title={zh ? `转到第 ${page} 页` : `Go to page ${page}`}>{page}</button>)}</span> : null}
         </> : result.documentError ? (
           <span className="text-red-600 dark:text-red-300">
-            解析失败 [{result.documentError.code}]：{result.documentError.message}
+            {zh ? '解析失败' : 'Parse failed'} [{result.documentError.code}]: {result.documentError.message}
           </span>
-        ) : <span>解析元数据暂不可用，仍可使用 PDF 阅读和搜索。</span>}
+        ) : <span>{zh ? '解析元数据暂不可用，仍可使用 PDF 阅读和搜索。' : 'Parsing metadata unavailable; PDF reading and search remain usable.'}</span>}
         {switchReasons.length > 0 ? (
-          <span>切换原因：{switchReasons.map(documentQualityReasonLabel).join('、')}</span>
+          <span>{zh ? '切换原因：' : 'Reasons: '}{switchReasons.map((r) => documentQualityReasonLabel(r, zh)).join(zh ? '、' : ', ')}</span>
         ) : null}
         {onRequestAccuratePdf && (!result.document || result.document.route.requestedMode !== 'accurate') ? (
           <button type="button" className="ml-auto inline-flex items-center gap-1 rounded border border-ds-border-muted px-2 py-1 text-ds-text-primary hover:bg-ds-hover" onClick={onRequestAccuratePdf}>
-            <RefreshCw className="h-3 w-3" /> 使用高精度解析
+            <RefreshCw className="h-3 w-3" /> {zh ? '使用高精度解析' : 'Use high-accuracy parse'}
           </button>
         ) : null}
       </div>
       {result.warnings.map((warning) => <div key={warning} className="shrink-0 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{warning}</div>)}
       <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-4 dark:bg-slate-950">
-        {!result.dataUrl ? <div className="py-12 text-center text-[12px] text-ds-muted">PDF 超过内嵌预览上限，请使用顶部“打开”按钮在系统阅读器中查看。</div> : needsPassword ? (
+        {!result.dataUrl ? <div className="py-12 text-center text-[12px] text-ds-muted">{zh ? 'PDF 超过内嵌预览上限，请使用顶部“打开”按钮在系统阅读器中查看。' : 'PDF exceeds inline preview limit. Use Open in the top bar to view externally.'}</div> : needsPassword ? (
           <form
             className="mx-auto mt-10 max-w-sm rounded-xl border border-ds-border bg-ds-card p-5 text-[12px] shadow-sm"
             onSubmit={(event) => {
@@ -359,29 +409,29 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
           >
             <div className="flex items-center gap-2 font-semibold text-ds-ink">
               <Lock className="h-4 w-4 text-accent" />
-              <span>此 PDF 受密码保护</span>
+              <span>{zh ? '此 PDF 受密码保护' : 'This PDF is password protected'}</span>
             </div>
-            <p className="mt-1.5 text-ds-muted">输入打开密码后即可在应用内解锁并复制文本内容。</p>
+            <p className="mt-1.5 text-ds-muted">{zh ? '输入打开密码后即可在应用内解锁并复制文本内容。' : 'Enter the password to unlock and search this PDF in-app.'}</p>
             <div className="mt-3 flex gap-2">
               <input
                 type="password"
-                aria-label="PDF 密码"
+                aria-label={zh ? 'PDF 密码' : 'PDF password'}
                 value={passwordDraft}
                 onChange={(event) => setPasswordDraft(event.target.value)}
-                placeholder="请输入 PDF 密码"
+                placeholder={zh ? '请输入 PDF 密码' : 'Enter PDF password'}
                 className="min-w-0 flex-1 rounded-lg border border-ds-border bg-ds-main px-2.5 py-1.5 text-ds-ink outline-none focus:border-accent"
               />
               <button
                 type="submit"
                 className="rounded-lg bg-accent px-3 py-1.5 font-medium text-white hover:brightness-110"
               >
-                解锁
+                {zh ? '解锁' : 'Unlock'}
               </button>
             </div>
             {passwordError ? <p className="mt-2 text-[11px] text-red-600 dark:text-red-400">{passwordError}</p> : null}
           </form>
         ) : <>
-          {loading ? <div className="py-12 text-center text-[12px] text-ds-muted">正在加载 PDF…</div> : null}
+          {loading ? <div className="py-12 text-center text-[12px] text-ds-muted">{zh ? '正在加载 PDF…' : 'Loading PDF…'}</div> : null}
           {error ? <div className="py-12 text-center text-[12px] text-red-600">{error}</div> : null}
           <div className="relative mx-auto w-fit bg-white shadow">
             <canvas ref={canvasRef} className="block" />
@@ -396,23 +446,24 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
   )
 }
 
-function documentParsingModeLabel(mode: 'auto' | 'fast' | 'accurate'): string {
-  if (mode === 'fast') return '快解析'
-  if (mode === 'accurate') return '高精度解析'
-  return '自动'
+function documentParsingModeLabel(mode: 'auto' | 'fast' | 'accurate', zh: boolean): string {
+  if (mode === 'fast') return zh ? '快解析' : 'Fast'
+  if (mode === 'accurate') return zh ? '高精度解析' : 'Accurate'
+  return zh ? '自动' : 'Auto'
 }
 
-function documentQualityReasonLabel(reason: string): string {
-  const labels: Record<string, string> = {
-    low_text_density: '文本密度过低',
-    weak_text_layer: 'PDF 文本层较弱',
-    scanned_document: '扫描件或 OCR 需求',
-    scanned_or_sparse_pages: '扫描或稀疏页面',
-    garbled_text: '文本存在乱码',
-    formula_dense: '公式密集',
-    table_dense: '表格或跨页表格密集',
-    complex_layout: '复杂或多栏版式',
-    engine_fallback: '高精度引擎失败后已降级'
+function documentQualityReasonLabel(reason: string, zh: boolean): string {
+  const labels: Record<string, [string, string]> = {
+    low_text_density: ['文本密度过低', 'Low text density'],
+    weak_text_layer: ['PDF 文本层较弱', 'Weak PDF text layer'],
+    scanned_document: ['扫描件或 OCR 需求', 'Scanned document / OCR needed'],
+    scanned_or_sparse_pages: ['扫描或稀疏页面', 'Scanned or sparse pages'],
+    garbled_text: ['文本存在乱码', 'Garbled text detected'],
+    formula_dense: ['公式密集', 'Formula-dense'],
+    table_dense: ['表格或跨页表格密集', 'Table-dense'],
+    complex_layout: ['复杂或多栏版式', 'Complex / multi-column layout'],
+    engine_fallback: ['高精度引擎失败后已降级', 'Fallback from accurate engine']
   }
-  return labels[reason] ?? reason
+  const pair = labels[reason]
+  return pair ? (zh ? pair[0] : pair[1]) : reason
 }

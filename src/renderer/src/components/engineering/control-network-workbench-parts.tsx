@@ -798,6 +798,7 @@ export function PlaneNetworkDiagram({
   edges,
   candidateIds,
   ellipsesById,
+  observationResiduals,
   showEllipses = false,
   isHsrCpiii = true
 }: {
@@ -805,6 +806,7 @@ export function PlaneNetworkDiagram({
   edges: ReadonlyArray<{ from: string; to: string }>
   candidateIds: ReadonlySet<string>
   ellipsesById?: ReadonlyMap<string, { majorMm: number; minorMm: number; azimuthDeg: number }>
+  observationResiduals?: ReadonlyArray<PlaneAdjustmentSolutionView['observations'][number]>
   showEllipses?: boolean
   isHsrCpiii?: boolean
 }): ReactElement {
@@ -813,6 +815,40 @@ export function PlaneNetworkDiagram({
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null)
   const [hoveredPointId, setHoveredPointId] = useState<string | null>(null)
   const [planZoom, setPlanZoom] = useState(1)
+  const [viewZoom, setViewZoom] = useState(1)
+  const [viewPan, setViewPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [selectedEdgeKey, setSelectedEdgeKey] = useState<{ from: string; to: string; key: string } | null>(null)
+  const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number; moved: boolean }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+    moved: false
+  })
+
+  const residualsByPair = useMemo(() => {
+    const map = new Map<string, PlaneAdjustmentSolutionView['observations'][number][]>()
+    if (!observationResiduals?.length) return map
+    for (const obs of observationResiduals) {
+      const k1 = `${obs.station}|${obs.target}`
+      const k2 = `${obs.target}|${obs.station}`
+      const list1 = map.get(k1) ?? []
+      list1.push(obs)
+      map.set(k1, list1)
+      if (k2 !== k1) {
+        const list2 = map.get(k2) ?? []
+        list2.push(obs)
+        map.set(k2, list2)
+      }
+    }
+    return map
+  }, [observationResiduals])
+
+  const resetCanvasView = (): void => {
+    setViewZoom(1)
+    setViewPan({ x: 0, y: 0 })
+  }
 
   const cpiiiAudit = useMemo(() => computeCpiiiIntersectionAudit(points, edges), [points, edges])
 
@@ -1276,6 +1312,33 @@ export function PlaneNetworkDiagram({
               </button>
             ))}
           </div>
+
+          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-300">
+            <button
+              type="button"
+              onClick={() => setViewZoom((z) => Math.max(0.6, Number((z / 1.25).toFixed(2))))}
+              aria-label="缩小画布"
+              className="rounded px-1.5 py-0.5 font-mono font-semibold hover:bg-slate-100 dark:hover:bg-white/10"
+            >
+              −
+            </button>
+            <span className="min-w-[38px] text-center font-mono">{Math.round(viewZoom * 100)}%</span>
+            <button
+              type="button"
+              onClick={() => setViewZoom((z) => Math.min(4, Number((z * 1.25).toFixed(2))))}
+              aria-label="放大画布"
+              className="rounded px-1.5 py-0.5 font-mono font-semibold hover:bg-slate-100 dark:hover:bg-white/10"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              onClick={resetCanvasView}
+              className="rounded px-1.5 py-0.5 font-medium hover:bg-slate-100 dark:hover:bg-white/10"
+            >
+              适配画布
+            </button>
+          </div>
         </div>
 
         <div className="text-[11px] text-slate-600 dark:text-slate-300">
@@ -1305,13 +1368,98 @@ export function PlaneNetworkDiagram({
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-slate-100 bg-white dark:border-white/5 dark:bg-slate-950">
+      <div className="relative overflow-x-auto rounded-lg border border-slate-100 bg-white dark:border-white/5 dark:bg-slate-950">
+        {selectedEdgeKey ? (() => {
+          const edgeObs = residualsByPair.get(`${selectedEdgeKey.from}|${selectedEdgeKey.to}`) ?? []
+          const ptA = layout.byId.get(selectedEdgeKey.from)
+          const ptB = layout.byId.get(selectedEdgeKey.to)
+          const distM = ptA && ptB ? Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y) : null
+          return (
+            <div
+              data-testid="plane-edge-inspection-popover"
+              className="absolute right-3 top-3 z-20 w-[290px] rounded-lg border border-slate-200 bg-white/96 p-2.5 text-[11px] shadow-lg backdrop-blur-xs dark:border-white/15 dark:bg-slate-900/96"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200/75 pb-1.5 dark:border-white/10">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  观测边检视：{selectedEdgeKey.from} → {selectedEdgeKey.to}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedEdgeKey(null)}
+                  className="rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-slate-200"
+                  aria-label="关闭边检视"
+                >
+                  ×
+                </button>
+              </div>
+              {distM !== null ? (
+                <p className="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                  几何边长：{distM.toFixed(3)} m
+                </p>
+              ) : null}
+              {edgeObs.length > 0 ? (
+                <div className="mt-1.5 max-h-40 space-y-1.5 overflow-y-auto">
+                  {edgeObs.map((obs) => (
+                    <div
+                      key={obs.id}
+                      className={`rounded-md border px-2 py-1 ${
+                        obs.outlier
+                          ? 'border-rose-300 bg-rose-50/75 dark:border-rose-500/40 dark:bg-rose-500/10'
+                          : 'border-slate-200/80 bg-slate-50/75 dark:border-white/10 dark:bg-white/[0.03]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-medium text-slate-800 dark:text-slate-200">
+                        <span>{obs.type === 'distance' ? '边长观测' : obs.type === 'direction' ? '方向观测' : obs.type}</span>
+                        {obs.outlier ? (
+                          <span className="rounded bg-rose-600 px-1 py-0.5 text-[9.5px] font-bold text-white">Baarda 粗差</span>
+                        ) : (
+                          <span className="text-[10px] text-emerald-700 dark:text-emerald-300">合格</span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 grid grid-cols-3 gap-1 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                        <span>v={obs.residual >= 0 ? '+' : ''}{obs.residual.toFixed(2)}{obs.unit === 'arcsec' ? '″' : 'mm'}</span>
+                        <span>|w|={Math.abs(obs.baardaW).toFixed(2)}</span>
+                        <span>r={obs.redundancy.toFixed(2)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                  完成严密平差后可在此查看方向/边长残差 v 与 Baarda w 检验值。
+                </p>
+              )}
+            </div>
+          )
+        })() : null}
         <svg
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          viewBox={`${(layout.width / 2 - layout.width / (2 * viewZoom) - viewPan.x).toFixed(1)} ${(layout.height / 2 - layout.height / (2 * viewZoom) - viewPan.y).toFixed(1)} ${(layout.width / viewZoom).toFixed(1)} ${(layout.height / viewZoom).toFixed(1)}`}
           style={planZoom > 1 || layout.width > 960 ? { minWidth: `${layout.width}px` } : undefined}
-          className="h-[272px] w-full select-none"
+          className="h-[272px] w-full cursor-grab select-none active:cursor-grabbing"
           role="img"
           aria-label="平面控制网多站边角交会拓扑与点位误差椭圆图"
+          onWheel={(e) => {
+            if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) < 4) return
+            e.preventDefault()
+            const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14
+            setViewZoom((z) => Math.max(0.6, Math.min(4, Number((z * factor).toFixed(3)))))
+          }}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return
+            dragRef.current = { active: true, startX: e.clientX, startY: e.clientY, origX: viewPan.x, origY: viewPan.y, moved: false }
+          }}
+          onPointerMove={(e) => {
+            if (!dragRef.current.active) return
+            const dx = e.clientX - dragRef.current.startX
+            const dy = e.clientY - dragRef.current.startY
+            if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragRef.current.moved = true
+            setViewPan({
+              x: dragRef.current.origX + dx / viewZoom,
+              y: dragRef.current.origY + dy / viewZoom
+            })
+          }}
+          onPointerUp={() => { dragRef.current.active = false }}
+          onPointerLeave={() => { dragRef.current.active = false }}
         >
           <defs>
             <marker
@@ -1374,19 +1522,30 @@ export function PlaneNetworkDiagram({
             const a = layout.byId.get(edge.from)
             const b = layout.byId.get(edge.to)
             if (!a || !b) return null
+            const isSelectedEdge = selectedEdgeKey?.key === edge.key
+            const hasOutlier = (residualsByPair.get(`${edge.from}|${edge.to}`) ?? []).some((o) => o.outlier)
             const isHighlighted =
-              activeHighlightId !== null && (edge.from === activeHighlightId || edge.to === activeHighlightId)
+              isSelectedEdge || (activeHighlightId !== null && (edge.from === activeHighlightId || edge.to === activeHighlightId))
             return (
-              <line
+              <g
                 key={`base-${edge.key}`}
-                x1={a.sx}
-                y1={a.sy}
-                x2={b.sx}
-                y2={b.sy}
-                stroke={isHighlighted ? '#1d4ed8' : '#1e293b'}
-                strokeOpacity={isHighlighted ? 0.96 : userFocusId ? 0.25 : 0.82}
-                strokeWidth={isHighlighted ? 2.1 : 1.45}
-              />
+                style={{ cursor: 'pointer' }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (!dragRef.current.moved) setSelectedEdgeKey({ from: edge.from, to: edge.to, key: edge.key })
+                }}
+              >
+                <line
+                  x1={a.sx}
+                  y1={a.sy}
+                  x2={b.sx}
+                  y2={b.sy}
+                  stroke={hasOutlier ? '#e11d48' : isHighlighted ? '#1d4ed8' : '#1e293b'}
+                  strokeOpacity={isHighlighted || hasOutlier ? 0.96 : userFocusId ? 0.25 : 0.82}
+                  strokeWidth={isSelectedEdge ? 2.8 : isHighlighted || hasOutlier ? 2.1 : 1.45}
+                />
+                <line x1={a.sx} y1={a.sy} x2={b.sx} y2={b.sy} stroke="transparent" strokeWidth={9} />
+              </g>
             )
           })}
 
@@ -1395,20 +1554,31 @@ export function PlaneNetworkDiagram({
             const a = layout.byId.get(ray.from)
             const b = layout.byId.get(ray.to)
             if (!a || !b) return null
+            const isSelectedEdge = selectedEdgeKey?.key === ray.key
+            const hasOutlier = (residualsByPair.get(`${ray.from}|${ray.to}`) ?? []).some((o) => o.outlier)
             const isHighlighted =
               activeHighlightId !== null && (ray.from === activeHighlightId || ray.to === activeHighlightId)
-            if (isHighlighted) return null
+            if (isHighlighted && !isSelectedEdge) return null
             return (
-              <line
+              <g
                 key={`ray-${ray.key}`}
-                x1={a.sx}
-                y1={a.sy}
-                x2={b.sx}
-                y2={b.sy}
-                className="stroke-slate-800 dark:stroke-slate-300"
-                strokeOpacity={userFocusId ? 0.2 : 0.72}
-                strokeWidth={1.15}
-              />
+                style={{ cursor: 'pointer' }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (!dragRef.current.moved) setSelectedEdgeKey({ from: ray.from, to: ray.to, key: ray.key })
+                }}
+              >
+                <line
+                  x1={a.sx}
+                  y1={a.sy}
+                  x2={b.sx}
+                  y2={b.sy}
+                  className={hasOutlier ? 'stroke-rose-600' : isSelectedEdge ? 'stroke-blue-600' : 'stroke-slate-800 dark:stroke-slate-300'}
+                  strokeOpacity={isSelectedEdge || hasOutlier ? 0.96 : userFocusId ? 0.2 : 0.72}
+                  strokeWidth={isSelectedEdge ? 2.6 : hasOutlier ? 2 : 1.15}
+                />
+                <line x1={a.sx} y1={a.sy} x2={b.sx} y2={b.sy} stroke="transparent" strokeWidth={8} />
+              </g>
             )
           })}
 
@@ -1420,17 +1590,26 @@ export function PlaneNetworkDiagram({
                 const b = layout.byId.get(ray.to)
                 if (!a || !b) return null
                 return (
-                  <line
+                  <g
                     key={`ray-hi-${ray.key}`}
-                    x1={a.sx}
-                    y1={a.sy}
-                    x2={b.sx}
-                    y2={b.sy}
-                    stroke="#1d4ed8"
-                    strokeOpacity={0.96}
-                    strokeWidth={2.05}
-                    markerEnd="url(#cpiii-sight-arrow)"
-                  />
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (!dragRef.current.moved) setSelectedEdgeKey({ from: ray.from, to: ray.to, key: ray.key })
+                    }}
+                  >
+                    <line
+                      x1={a.sx}
+                      y1={a.sy}
+                      x2={b.sx}
+                      y2={b.sy}
+                      stroke="#1d4ed8"
+                      strokeOpacity={0.96}
+                      strokeWidth={2.05}
+                      markerEnd="url(#cpiii-sight-arrow)"
+                    />
+                    <line x1={a.sx} y1={a.sy} x2={b.sx} y2={b.sy} stroke="transparent" strokeWidth={9} />
+                  </g>
                 )
               })
             : null}
@@ -1642,8 +1821,36 @@ export function LevelingNetworkDiagram({
   observations
 }: {
   points: ReadonlyArray<{ id: string; isFixed: boolean; height: number; mhMm: number }>
-  observations: ReadonlyArray<{ id: string; from: string; to: string; observedDhM: number; routeLengthKm: number; outlier?: boolean }>
+  observations: ReadonlyArray<{
+    id: string
+    from: string
+    to: string
+    observedDhM: number
+    adjustedDhM?: number
+    residualMm?: number
+    routeLengthKm: number
+    stationCount?: number
+    redundancy?: number
+    baardaW?: number
+    mdbMm?: number
+    outlier?: boolean
+  }>
 }): ReactElement {
+  const [viewZoom, setViewZoom] = useState(1)
+  const [viewPan, setViewPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [selectedObsId, setSelectedObsId] = useState<string | null>(null)
+  const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number; moved: boolean }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+    moved: false
+  })
+  const selectedObs = useMemo(
+    () => (selectedObsId ? observations.find((o) => o.id === selectedObsId) ?? null : null),
+    [observations, selectedObsId]
+  )
   const layout = useMemo(() => {
     if (!points.length) return null
     const width = 940
@@ -1735,12 +1942,119 @@ export function LevelingNetworkDiagram({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200/85 bg-[#f8fafc] p-3 dark:border-white/10 dark:bg-slate-950/60">
+    <div className="relative overflow-hidden rounded-xl border border-slate-200/85 bg-[#f8fafc] p-3 dark:border-white/10 dark:bg-slate-950/60">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 pb-1.5 text-[10.5px] text-slate-600 dark:border-white/10 dark:text-slate-300">
+        <span>滚轮缩放 · 拖拽平移 · 点击水准测段可检视残差 v 与 Baarda |w|</span>
+        <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 dark:border-white/10 dark:bg-white/5">
+          <button
+            type="button"
+            onClick={() => setViewZoom((z) => Math.max(0.6, Number((z / 1.25).toFixed(2))))}
+            aria-label="缩小水准网图"
+            className="rounded px-1.5 py-0.5 font-mono font-semibold hover:bg-slate-100 dark:hover:bg-white/10"
+          >
+            −
+          </button>
+          <span className="min-w-[38px] text-center font-mono">{Math.round(viewZoom * 100)}%</span>
+          <button
+            type="button"
+            onClick={() => setViewZoom((z) => Math.min(4, Number((z * 1.25).toFixed(2))))}
+            aria-label="放大水准网图"
+            className="rounded px-1.5 py-0.5 font-mono font-semibold hover:bg-slate-100 dark:hover:bg-white/10"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={() => { setViewZoom(1); setViewPan({ x: 0, y: 0 }) }}
+            className="rounded px-1.5 py-0.5 font-medium hover:bg-slate-100 dark:hover:bg-white/10"
+          >
+            适配画布
+          </button>
+        </div>
+      </div>
+
+      {selectedObs ? (
+        <div
+          data-testid="leveling-edge-inspection-popover"
+          className="absolute right-4 top-12 z-20 w-[270px] rounded-lg border border-slate-200 bg-white/96 p-2.5 text-[11px] shadow-lg backdrop-blur-xs dark:border-white/15 dark:bg-slate-900/96"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200/75 pb-1 dark:border-white/10">
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              水准测段：{selectedObs.from} → {selectedObs.to}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedObsId(null)}
+              className="rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-slate-200"
+              aria-label="关闭水准测段检视"
+            >
+              ×
+            </button>
+          </div>
+          <dl className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 font-mono text-[10.5px]">
+            <dt className="text-slate-500">观测高差</dt>
+            <dd className="text-right text-slate-900 dark:text-slate-100">{selectedObs.observedDhM >= 0 ? '+' : ''}{selectedObs.observedDhM.toFixed(5)} m</dd>
+            {selectedObs.adjustedDhM !== undefined ? (
+              <>
+                <dt className="text-slate-500">平差高差</dt>
+                <dd className="text-right text-slate-900 dark:text-slate-100">{selectedObs.adjustedDhM >= 0 ? '+' : ''}{selectedObs.adjustedDhM.toFixed(5)} m</dd>
+              </>
+            ) : null}
+            <dt className="text-slate-500">路线长</dt>
+            <dd className="text-right text-slate-900 dark:text-slate-100">{selectedObs.routeLengthKm.toFixed(3)} km</dd>
+            {selectedObs.residualMm !== undefined ? (
+              <>
+                <dt className="text-slate-500">残差 v</dt>
+                <dd className={`text-right font-semibold ${selectedObs.outlier ? 'text-rose-600' : 'text-emerald-700 dark:text-emerald-300'}`}>
+                  {selectedObs.residualMm >= 0 ? '+' : ''}{selectedObs.residualMm.toFixed(3)} mm
+                </dd>
+              </>
+            ) : null}
+            {selectedObs.baardaW !== undefined ? (
+              <>
+                <dt className="text-slate-500">Baarda |w|</dt>
+                <dd className={`text-right font-semibold ${selectedObs.outlier ? 'text-rose-600' : 'text-slate-900 dark:text-slate-100'}`}>
+                  {Math.abs(selectedObs.baardaW).toFixed(2)}{selectedObs.outlier ? ' (超限)' : ''}
+                </dd>
+              </>
+            ) : null}
+            {selectedObs.redundancy !== undefined ? (
+              <>
+                <dt className="text-slate-500">多余观测 r_i</dt>
+                <dd className="text-right text-slate-900 dark:text-slate-100">{selectedObs.redundancy.toFixed(2)}</dd>
+              </>
+            ) : null}
+          </dl>
+        </div>
+      ) : null}
+
       <svg
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        className="h-[235px] w-full select-none"
+        viewBox={`${(layout.width / 2 - layout.width / (2 * viewZoom) - viewPan.x).toFixed(1)} ${(layout.height / 2 - layout.height / (2 * viewZoom) - viewPan.y).toFixed(1)} ${(layout.width / viewZoom).toFixed(1)} ${(layout.height / viewZoom).toFixed(1)}`}
+        className="h-[235px] w-full cursor-grab select-none active:cursor-grabbing"
         role="img"
         aria-label={layout.isRectangularCpiii ? '高铁CPIII矩形环闭合水准路线示意图' : '高程水准路线与闭合环拓扑示意图'}
+        onWheel={(e) => {
+          if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) < 4) return
+          e.preventDefault()
+          const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14
+          setViewZoom((z) => Math.max(0.6, Math.min(4, Number((z * factor).toFixed(3)))))
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          dragRef.current = { active: true, startX: e.clientX, startY: e.clientY, origX: viewPan.x, origY: viewPan.y, moved: false }
+        }}
+        onPointerMove={(e) => {
+          if (!dragRef.current.active) return
+          const dx = e.clientX - dragRef.current.startX
+          const dy = e.clientY - dragRef.current.startY
+          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragRef.current.moved = true
+          setViewPan({
+            x: dragRef.current.origX + dx / viewZoom,
+            y: dragRef.current.origY + dy / viewZoom
+          })
+        }}
+        onPointerUp={() => { dragRef.current.active = false }}
+        onPointerLeave={() => { dragRef.current.active = false }}
       >
         <defs>
           <marker id="lvl-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
@@ -1765,24 +2079,35 @@ export function LevelingNetworkDiagram({
           const mx = (a.sx + b.sx) / 2
           const my = (a.sy + b.sy) / 2
           const isRung = layout.isRectangularCpiii && Math.abs(a.sy - b.sy) > 80 && Math.abs(a.sx - b.sx) < 90
+          const isSelected = selectedObsId === obs.id
           return (
-            <g key={obs.id}>
+            <g
+              key={obs.id}
+              style={{ cursor: 'pointer' }}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (!dragRef.current.moved) setSelectedObsId((prev) => (prev === obs.id ? null : obs.id))
+              }}
+            >
               <line
                 x1={a.sx}
                 y1={a.sy}
                 x2={b.sx}
                 y2={b.sy}
-                strokeWidth={obs.outlier ? 2.2 : isRung ? 1.8 : 1.6}
+                strokeWidth={isSelected ? 3 : obs.outlier ? 2.2 : isRung ? 1.8 : 1.6}
                 strokeDasharray={isRung ? '3 2' : undefined}
                 markerEnd="url(#lvl-arrow)"
                 className={
-                  obs.outlier
-                    ? 'stroke-rose-500'
-                    : isRung
-                      ? 'stroke-indigo-600/80 dark:stroke-indigo-400/80'
-                      : 'stroke-teal-700/75 dark:stroke-teal-400/75'
+                  isSelected
+                    ? 'stroke-blue-600 dark:stroke-blue-400'
+                    : obs.outlier
+                      ? 'stroke-rose-500'
+                      : isRung
+                        ? 'stroke-indigo-600/80 dark:stroke-indigo-400/80'
+                        : 'stroke-teal-700/75 dark:stroke-teal-400/75'
                 }
               />
+              <line x1={a.sx} y1={a.sy} x2={b.sx} y2={b.sy} stroke="transparent" strokeWidth={10} />
               {observations.length <= 28 ? (
                 <text x={mx} y={my - 4} textAnchor="middle" className="fill-slate-600 text-[9px] font-medium dark:fill-slate-300">
                   {obs.observedDhM >= 0 ? `+${obs.observedDhM.toFixed(4)}` : obs.observedDhM.toFixed(4)}
@@ -1997,6 +2322,12 @@ export function StandardReportCenterCard({
   const [mileageRange, setMileageRange] = useState(savedProfile?.mileageRange ?? '')
   const [surveyUnitName, setSurveyUnitName] = useState(savedProfile?.surveyUnitName ?? '')
   const [assessmentUnitName, setAssessmentUnitName] = useState(savedProfile?.assessmentUnitName ?? '')
+  const [clientUnitName, setClientUnitName] = useState(savedProfile?.clientUnitName ?? '')
+  const [reportCode, setReportCode] = useState(savedProfile?.reportCode ?? '')
+  const [surveyDateRange, setSurveyDateRange] = useState(savedProfile?.surveyDateRange ?? '')
+  const [planeInstrumentModel, setPlaneInstrumentModel] = useState(savedProfile?.planeInstrumentModel ?? '')
+  const [heightInstrumentModel, setHeightInstrumentModel] = useState(savedProfile?.heightInstrumentModel ?? '')
+  const [previousEpochLabel, setPreviousEpochLabel] = useState(savedProfile?.previousEpochLabel ?? '')
   const [prismOffsetStr, setPrismOffsetStr] = useState(
     String(savedProfile?.prismHeightOffsetM !== undefined ? savedProfile.prismHeightOffsetM : -0.01)
   )
@@ -2018,6 +2349,12 @@ export function StandardReportCenterCard({
     if (savedProfile.mileageRange !== undefined) setMileageRange(savedProfile.mileageRange)
     if (savedProfile.surveyUnitName !== undefined) setSurveyUnitName(savedProfile.surveyUnitName)
     if (savedProfile.assessmentUnitName !== undefined) setAssessmentUnitName(savedProfile.assessmentUnitName)
+    if (savedProfile.clientUnitName !== undefined) setClientUnitName(savedProfile.clientUnitName)
+    if (savedProfile.reportCode !== undefined) setReportCode(savedProfile.reportCode)
+    if (savedProfile.surveyDateRange !== undefined) setSurveyDateRange(savedProfile.surveyDateRange)
+    if (savedProfile.planeInstrumentModel !== undefined) setPlaneInstrumentModel(savedProfile.planeInstrumentModel)
+    if (savedProfile.heightInstrumentModel !== undefined) setHeightInstrumentModel(savedProfile.heightInstrumentModel)
+    if (savedProfile.previousEpochLabel !== undefined) setPreviousEpochLabel(savedProfile.previousEpochLabel)
     if (savedProfile.prismHeightOffsetM !== undefined) setPrismOffsetStr(String(savedProfile.prismHeightOffsetM))
     if (savedProfile.comparisonTolerancePreset) setComparisonTolerancePreset(savedProfile.comparisonTolerancePreset)
   }, [savedProfile])
@@ -2048,6 +2385,12 @@ export function StandardReportCenterCard({
       ...(mileageRange.trim() ? { mileageRange: mileageRange.trim() } : {}),
       ...(surveyUnitName.trim() ? { surveyUnitName: surveyUnitName.trim() } : {}),
       ...(assessmentUnitName.trim() ? { assessmentUnitName: assessmentUnitName.trim() } : {}),
+      ...(clientUnitName.trim() ? { clientUnitName: clientUnitName.trim() } : {}),
+      ...(reportCode.trim() ? { reportCode: reportCode.trim() } : {}),
+      ...(surveyDateRange.trim() ? { surveyDateRange: surveyDateRange.trim() } : {}),
+      ...(planeInstrumentModel.trim() ? { planeInstrumentModel: planeInstrumentModel.trim() } : {}),
+      ...(heightInstrumentModel.trim() ? { heightInstrumentModel: heightInstrumentModel.trim() } : {}),
+      ...(previousEpochLabel.trim() ? { previousEpochLabel: previousEpochLabel.trim() } : {}),
       prismHeightOffsetM: Number.isFinite(parsedPrism) ? parsedPrism : -0.01,
       comparisonTolerancePreset
     }
@@ -2265,6 +2608,60 @@ export function StandardReportCenterCard({
               onChange={(e) => setPrismOffsetStr(e.target.value)}
               placeholder="-0.010"
               className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">建设 / 委托单位全称</span>
+            <input
+              value={clientUnitName}
+              onChange={(e) => setClientUnitName(e.target.value)}
+              placeholder="如：某市轨道交通建设有限公司"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">报告编号</span>
+            <input
+              value={reportCode}
+              onChange={(e) => setReportCode(e.target.value)}
+              placeholder="如：RW-CPIII-2026-001"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">外业施测起止日期</span>
+            <input
+              value={surveyDateRange}
+              onChange={(e) => setSurveyDateRange(e.target.value)}
+              placeholder="如：2026-08-01 ～ 2026-08-10"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">平面测量仪器型号与精度</span>
+            <input
+              value={planeInstrumentModel}
+              onChange={(e) => setPlaneInstrumentModel(e.target.value)}
+              placeholder="如：Leica TS60 (0.5″, 0.6mm+1ppm)"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">水准测量仪器型号</span>
+            <input
+              value={heightInstrumentModel}
+              onChange={(e) => setHeightInstrumentModel(e.target.value)}
+              placeholder="如：Trimble DiNi03 / Leica LS15"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
+            />
+          </label>
+          <label className="space-y-1 text-[11px]">
+            <span className="font-medium text-ds-muted">上期对比期次标签</span>
+            <input
+              value={previousEpochLabel}
+              onChange={(e) => setPreviousEpochLabel(e.target.value)}
+              placeholder="如：2025年首期建网 / 第1次复测"
+              className="h-8 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-blue-500"
             />
           </label>
         </div>

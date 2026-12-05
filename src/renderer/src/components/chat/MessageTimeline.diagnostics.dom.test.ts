@@ -231,8 +231,9 @@ describe('conversation execution details', () => {
     const cardB = container.querySelector<HTMLElement>('[data-approval-id="approval-b"][data-request-hash="hash-b"]')
     expect(container.querySelectorAll('[data-approval-id="approval-a"][data-request-hash="hash-a"]')).toHaveLength(1)
     expect(container.querySelectorAll('[data-approval-id="approval-b"][data-request-hash="hash-b"]')).toHaveLength(1)
-    expect(cardA?.querySelectorAll('button')).toHaveLength(4)
-    expect(cardB?.querySelectorAll('button')).toHaveLength(4)
+    // Approve once, allow session, allow always, deny, and deny with reason
+    expect(cardA?.querySelectorAll('button')).toHaveLength(5)
+    expect(cardB?.querySelectorAll('button')).toHaveLength(5)
     expect(cardA?.querySelector('[data-request-hash="hash-b"]')).toBeNull()
     expect(cardB?.querySelector('[data-request-hash="hash-a"]')).toBeNull()
   })

@@ -172,17 +172,27 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   const refreshedPackageToolIdsRef = useRef(new Set<string>())
   useEffect(() => {
     if (!engineeringThreadActive) return
+    const REFRESH_TOOLS = [
+      'survey_configure_control_package',
+      'monitoring_remap_and_analyze',
+      'engineering_run_special_analysis',
+      'monitoring_import_dataset',
+      'monitoring_validate_dataset',
+      'monitoring_analyze',
+      'monitoring_merge_datasets',
+      'survey_run_adjustment',
+      'survey_validate_network'
+    ]
     let triggered = false
     for (const block of blocks) {
+      if (block.kind !== 'tool' || block.status === 'running') continue
       const toolName =
-        block.kind === 'tool' && typeof block.meta?.toolName === 'string'
+        typeof block.meta?.toolName === 'string'
           ? block.meta.toolName.toLowerCase()
           : ''
+      const summaryLower = block.summary.toLowerCase()
       if (
-        block.kind === 'tool' &&
-        block.status !== 'running' &&
-        (toolName === 'survey_configure_control_package' ||
-          block.summary.toLowerCase().includes('survey_configure_control_package')) &&
+        REFRESH_TOOLS.some((name) => toolName === name || summaryLower.includes(name)) &&
         !refreshedPackageToolIdsRef.current.has(block.id)
       ) {
         refreshedPackageToolIdsRef.current.add(block.id)
@@ -533,7 +543,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   }, [effectiveTaskType, resolvedScenario])
 
   const liveContextActions: Array<{ id: string; label: string; prompt: string }> = (() => {
-    if (!project || !isZh) return []
+    if (!project) return []
     if (controlPackage) {
       const isHsr = Boolean(resolvedScenario?.enableHsrCpiiiTables || controlPackage.hsrLayoutAudit)
       const step = liveViewState?.activeStep
@@ -545,47 +555,71 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         exceededThirdSide > 0
           ? {
               id: 'third-side',
-              label: `诊断第三边超限 (${exceededThirdSide}对)`,
-              prompt: `当前工程「${project.name}」平差前${isHsr ? ' CPIII ' : '多站共视'}第三边余弦较差检核共发现 ${exceededThirdSide} 对超限（限差 ≤${controlPackage.thirdSideCheck?.limitMm.toFixed(1) ?? '2.0'} mm，最大极差 ${controlPackage.thirdSideCheck?.maxSpreadMm.toFixed(2)} mm${topBlunder ? `，首要疑似：${topBlunder.diagnosisZh}` : ''}）。请直接引用上下文检核明细，分析粗差根因并给出处置建议。`
+              label: isZh ? `诊断第三边超限 (${exceededThirdSide}对)` : `Diagnose 3rd-side (${exceededThirdSide})`,
+              prompt: isZh
+                ? `当前工程「${project.name}」平差前${isHsr ? ' CPIII ' : '多站共视'}第三边余弦较差检核共发现 ${exceededThirdSide} 对超限（限差 ≤${controlPackage.thirdSideCheck?.limitMm.toFixed(1) ?? '2.0'} mm，最大极差 ${controlPackage.thirdSideCheck?.maxSpreadMm.toFixed(2)} mm${topBlunder ? `，首要疑似：${topBlunder.diagnosisZh}` : ''}）。请直接引用上下文检核明细，分析粗差根因并给出处置建议。`
+                : `Project "${project.name}" found ${exceededThirdSide} exceeded pre-adjustment third-side cosine check pairs (limit <= ${controlPackage.thirdSideCheck?.limitMm.toFixed(1) ?? '2.0'} mm, max spread ${controlPackage.thirdSideCheck?.maxSpreadMm.toFixed(2)} mm). Diagnose root causes and recommend remediation using the synced context.`
             }
           : null
       const stationQcAction = {
         id: 'station-qc',
-        label: failedStations.length > 0 ? `外业超限诊断 (${failedStations.length}站)` : '外业多测回核查',
-        prompt: failedStations.length > 0
-          ? `请诊断当前工程「${project.name}」外业测站超限项（${failedStations
-              .map((s) => `${s.stationId} 指标差互差 ${s.maxIndexSpreadArcSec.toFixed(2)}″`)
-              .join('、')}），判断其对平面控制网与高程平差的具体影响及处置建议。`
-          : `请核查当前「${project.name}」${controlPackage.stationFiles.length} 个原始手簿的外业多测回限差与闭合差质量。`
+        label: isZh
+          ? (failedStations.length > 0 ? `外业超限诊断 (${failedStations.length}站)` : '外业多测回核查')
+          : (failedStations.length > 0 ? `Station QC Alerts (${failedStations.length})` : 'Multi-round Station QC'),
+        prompt: isZh
+          ? (failedStations.length > 0
+              ? `请诊断当前工程「${project.name}」外业测站超限项（${failedStations
+                  .map((s) => `${s.stationId} 指标差互差 ${s.maxIndexSpreadArcSec.toFixed(2)}″`)
+                  .join('、')}），判断其对平面控制网与高程平差的具体影响及处置建议。`
+              : `请核查当前「${project.name}」${controlPackage.stationFiles.length} 个原始手簿的外业多测回限差与闭合差质量。`)
+          : (failedStations.length > 0
+              ? `Diagnose station tolerance exceedances in "${project.name}" (${failedStations.map((s) => `${s.stationId} index spread ${s.maxIndexSpreadArcSec.toFixed(2)}"`).join(', ')}) and evaluate adjustment impact.`
+              : `Verify multi-round station tolerance checks and closure quality across ${controlPackage.stationFiles.length} fieldbooks in "${project.name}".`)
       }
       const bindKnownAction = {
         id: 'bind-known',
-        label: '粘贴已知点配准',
-        prompt: `我将直接粘贴「${project.name}」联测已知点/水准点坐标（推荐网端点：${controlPackage.candidateControlPointIds.join('、') || '待指定'}），请解析后直接调用控制网工具执行固定约束严密平差并同步五级归档：\n`
+        label: isZh ? '粘贴已知点配准' : 'Paste Known Points',
+        prompt: isZh
+          ? `我将直接粘贴「${project.name}」联测已知点/水准点坐标（推荐网端点：${controlPackage.candidateControlPointIds.join('、') || '待指定'}），请解析后直接调用控制网工具执行固定约束严密平差并同步五级归档：\n`
+          : `I will paste known control / benchmark coordinates for "${project.name}" (suggested endpoints: ${controlPackage.candidateControlPointIds.join(', ') || 'TBD'}). Parse them, run constrained adjustment, and update the archive:\n`
       }
       const precisionAction = {
         id: 'precision-review',
-        label: isHsr ? 'TSDI 相对精度与粗差复核' : '平差精度与粗差复核',
-        prompt: isHsr
-          ? `请直接结合当前「${project.name}」平面与高程严密平差的验后单位权中误差、相邻点相对点位中误差 M_ΔP（TB 10601 限差 ≤1.0 mm）、分类残差及 Baarda |w_i| 指标，出具总工级精度复核与粗差处置意见。`
-          : `请直接结合当前「${project.name}」（${resolvedScenario?.standardCode ?? 'GB 50026'}）平面与高程严密平差的验后单位权中误差、导线/水准闭合差、最弱点中误差、最弱边相对精度及 Baarda 粗差指标，出具精度复核意见。`
+        label: isZh
+          ? (isHsr ? 'TSDI 相对精度与粗差复核' : '平差精度与粗差复核')
+          : (isHsr ? 'TSDI Precision & Blunder Review' : 'Precision & Blunder Review'),
+        prompt: isZh
+          ? (isHsr
+              ? `请直接结合当前「${project.name}」平面与高程严密平差的验后单位权中误差、相邻点相对点位中误差 M_ΔP（TB 10601 限差 ≤1.0 mm）、分类残差及 Baarda |w_i| 指标，出具总工级精度复核与粗差处置意见。`
+              : `请直接结合当前「${project.name}」（${resolvedScenario?.standardCode ?? 'GB 50026'}）平面与高程严密平差的验后单位权中误差、导线/水准闭合差、最弱点中误差、最弱边相对精度及 Baarda 粗差指标，出具精度复核意见。`)
+          : `Review posterior unit-weight sigma0, relative precision, weakest point/edge accuracy, and Baarda |w_i| outlier statistics for "${project.name}" (${resolvedScenario?.standardCode ?? 'GB 50026'}).`
       }
       const overlapZoneAction = {
         id: 'overlap-zone',
-        label: isHsr ? '搭接与换带投影核查' : '投影改正与基准核查',
-        prompt: isHsr
-          ? `请核查当前工程「${project.name}」的投影面长度变形（≤10~25 mm/km）、相邻标段 ≥6 对公共点搭接限差（|ΔX|,|ΔY|≤3mm, |ΔH|≤2mm）及换带双投影带设置建议。`
-          : `请核查当前工程「${project.name}」的坐标系与投影面长度变形控制、两化改正参数及已知控制点起算兼容性。`
+        label: isZh
+          ? (isHsr ? '搭接与换带投影核查' : '投影改正与基准核查')
+          : (isHsr ? 'Overlap & Projection Check' : 'Projection & Datum Check'),
+        prompt: isZh
+          ? (isHsr
+              ? `请核查当前工程「${project.name}」的投影面长度变形（≤10~25 mm/km）、相邻标段 ≥6 对公共点搭接限差（|ΔX|,|ΔY|≤3mm, |ΔH|≤2mm）及换带双投影带设置建议。`
+              : `请核查当前工程「${project.name}」的坐标系与投影面长度变形控制、两化改正参数及已知控制点起算兼容性。`)
+          : `Verify projection distortion limits, reduction parameters, and datum compatibility for "${project.name}".`
       }
       const reportAction = {
         id: 'draft-report',
-        label: '撰写平差技术报告',
-        prompt: `请直接引用当前工程「${project.name}」上下文及已生成的确定性平差汇总，快速起草规范的《${resolvedScenario?.nameZh ?? '工程控制网'}严密平差技术报告》初稿（无需反复扫描全部 CSV 原始行）。`
+        label: isZh ? '撰写平差技术报告' : 'Draft Adjustment Report',
+        prompt: isZh
+          ? `请直接引用当前工程「${project.name}」上下文及已生成的确定性平差汇总，快速起草规范的《${resolvedScenario?.nameZh ?? '工程控制网'}严密平差技术报告》初稿（无需反复扫描全部 CSV 原始行）。`
+          : `Using the synced context and deterministic adjustment summaries for "${project.name}", draft a standards-compliant technical adjustment report.`
       }
       const remeasureAction = {
         id: 'remeasure-update',
-        label: isHsr ? '复测较差与同精度内插' : '复测较差与稳定性分析',
-        prompt: `请基于当前工程「${project.name}」复测对比结果，评估超限测点分布并给出稳定性结论与处置方案。`
+        label: isZh
+          ? (isHsr ? '复测较差与同精度内插' : '复测较差与稳定性分析')
+          : 'Re-measurement Stability Analysis',
+        prompt: isZh
+          ? `请基于当前工程「${project.name}」复测对比结果，评估超限测点分布并给出稳定性结论与处置方案。`
+          : `Evaluate re-measurement epoch differences and point stability for "${project.name}" and recommend actions.`
       }
 
       if (step === 2) return [thirdSideAction, stationQcAction, precisionAction].filter((x): x is NonNullable<typeof x> => Boolean(x))
@@ -596,8 +630,8 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     }
     return scenarioQuickCards.slice(0, 3).map((card) => ({
       id: card.id,
-      label: card.titleZh,
-      prompt: card.promptZh
+      label: isZh ? card.titleZh : card.titleEn,
+      prompt: isZh ? card.promptZh : card.promptEn
     }))
   })()
 
@@ -687,7 +721,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         </select>
       </div>
     ) : null}
-    {project && (controlPackage || liveViewState) && isZh ? (
+    {project && (controlPackage || liveViewState) ? (
       <div
         className="shrink-0 border-b border-indigo-200/70 bg-indigo-50/55 px-3.5 py-2 text-[11px] dark:border-indigo-500/20 dark:bg-indigo-500/10"
         data-testid={controlPackage ? 'survey-ai-control-package-bridge' : 'survey-ai-live-context-card'}
@@ -696,7 +730,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           <span className="flex min-w-0 items-center gap-1.5 truncate font-semibold">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
             <span className="truncate">
-              已同步左侧项目「{project.name}」
+              {isZh ? `已同步左侧项目「${project.name}」` : `Synced project "${project.name}"`}
               {liveViewState?.activeStepLabel
                 ? ` · ${liveViewState.activeStepLabel}`
                 : liveViewState?.stageLabel
@@ -706,16 +740,24 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           </span>
           <span className="shrink-0 text-[10px] text-indigo-700/85 dark:text-indigo-300/85">
             {controlPackage
-              ? `${controlPackage.stationFiles.length}手簿${controlPackage.planeSolution ? ` · σ₀=±${controlPackage.planeSolution.sigma0.toFixed(3)}` : ''}`
+              ? isZh
+                ? `${controlPackage.stationFiles.length}手簿${controlPackage.planeSolution ? ` · σ₀=±${controlPackage.planeSolution.sigma0.toFixed(3)}` : ''}`
+                : `${controlPackage.stationFiles.length} files${controlPackage.planeSolution ? ` · σ₀=±${controlPackage.planeSolution.sigma0.toFixed(3)}` : ''}`
               : dataset
-                ? `${dataset.observationCount}条观测`
-                : '实时上下文'}
+                ? isZh
+                  ? `${dataset.observationCount}条观测`
+                  : `${dataset.observationCount} obs`
+                : isZh
+                  ? '实时上下文'
+                  : 'Live context'}
           </span>
         </div>
         {activePreviewFileName ? (
           <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-indigo-800/90 dark:text-indigo-200/90">
             <FileText className="h-3 w-3 shrink-0" />
-            <span className="truncate">当前预览文件已纳入上下文：{activePreviewFileName}</span>
+            <span className="truncate">
+              {isZh ? `当前预览文件已纳入上下文：${activePreviewFileName}` : `Preview file in context: ${activePreviewFileName}`}
+            </span>
           </div>
         ) : null}
         {liveContextActions.length > 0 ? (
