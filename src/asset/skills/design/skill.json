@@ -1,0 +1,25 @@
+{
+  "id": "design",
+  "name": "design",
+  "description": "RailWise AI Design 画板编辑与导出能力。用户在 Design 工作区修改当前画板、使用预设形状或导出 PowerPoint 时使用。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/design"
+    ],
+    "promptPatterns": [
+      "设计画板",
+      "画布编辑",
+      "导出PPT",
+      "修改画板"
+    ],
+    "fileTypes": [
+      ".design.json",
+      ".pptx"
+    ]
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 20
+}

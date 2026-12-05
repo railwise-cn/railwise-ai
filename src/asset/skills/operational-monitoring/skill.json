@@ -1,0 +1,29 @@
+{
+  "id": "operational-monitoring",
+  "name": "operational-monitoring",
+  "description": "城市轨道交通运营期结构长期变形监测通用作业技能，覆盖沉降监测、内径收敛、净空断面、三维激光扫描、控制网联测、科傻平差与期报归档。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/operational-monitoring"
+    ],
+    "promptPatterns": [
+      "运营期监测",
+      "运营监测",
+      "内径收敛",
+      "净空断面",
+      "一等水准",
+      "aBFFB"
+    ],
+    "fileTypes": [
+      ".in1",
+      ".dat",
+      ".csv",
+      ".xlsx"
+    ]
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 30
+}

@@ -72,6 +72,7 @@ export type DatasetImportStatusV1 = z.infer<typeof DatasetImportStatusV1>
 export const FieldMappingV1 = z.object({
   project: z.string().optional(), period: z.string().optional(), monitoringItem: z.string().optional(),
   point: z.string().optional(), timestamp: z.string().optional(), value: z.string().optional(),
+  periodDelta: z.string().optional(), initialValue: z.string().optional(),
   unit: z.string().optional(), cumulative: z.string().optional(), rate: z.string().optional(),
   warningThreshold: z.string().optional(), alarmThreshold: z.string().optional(), controlThreshold: z.string().optional(),
   valid: z.string().optional(), note: z.string().optional()
@@ -92,7 +93,9 @@ export type MonitoringDatasetV1 = z.infer<typeof MonitoringDatasetV1>
 export const MonitoringObservationV1 = z.object({
   schemaVersion: z.literal(ENGINEERING_SCHEMA_VERSION), id: z.string().min(1), projectId: z.string().min(1),
   datasetId: z.string().min(1), monitoringItem: z.string().min(1), point: z.string().min(1),
-  timestamp: z.string().min(1), value: z.number().finite(), unit: z.string().optional(), cumulative: z.number().finite().optional(),
+  timestamp: z.string().min(1), value: z.number().finite(), unit: z.string().optional(),
+  periodDelta: z.number().finite().optional(), initialValue: z.number().finite().optional(),
+  cumulative: z.number().finite().optional(),
   rate: z.number().finite().optional(), sourceRow: z.number().int().positive(), sourceFields: z.record(z.string(), z.unknown()).default({})
 }).strict()
 export type MonitoringObservationV1 = z.infer<typeof MonitoringObservationV1>

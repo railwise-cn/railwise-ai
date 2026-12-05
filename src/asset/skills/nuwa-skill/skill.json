@@ -1,0 +1,27 @@
+{
+  "id": "nuwa-skill",
+  "name": "huashu-nuwa",
+  "description": "女娲造人：输入人名/主题或模糊需求，自动深度调研、提炼思维框架并生成可运行的人物视角 Skill。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/nuwa-skill",
+      "/女娲"
+    ],
+    "promptPatterns": [
+      "造skill",
+      "蒸馏",
+      "女娲",
+      "造人",
+      "思维方式"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [
+    "references/research-and-synthesis.md",
+    "references/build-and-refinement.md"
+  ],
+  "priority": 15
+}

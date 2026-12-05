@@ -1,0 +1,26 @@
+{
+  "id": "document-illustrator",
+  "name": "document-illustrator",
+  "description": "为 Markdown、纯文本、PDF、DOCX、PPTX 或 XLSX 文档规划并生成可交付配图，适用于文章配图、报告插图、封面图与概念解释图。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/document-illustrator"
+    ],
+    "promptPatterns": [
+      "给文档配图",
+      "生成插图",
+      "做封面图",
+      "文章配图"
+    ],
+    "fileTypes": [
+      ".md",
+      ".docx",
+      ".pptx"
+    ]
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 15
+}

@@ -155,4 +155,31 @@ describe('v0.5.13 engineering parser, geodesy & export hardening', () => {
     }
     expect(diffBytes).toBeGreaterThan(200)
   })
+
+  it('uses strict Leica GSI-8 lexer and populates Face-I/Face-II tpsStationChecks into UniversalSurveyBundle', async () => {
+    // Valid GSI-8 8-char payload words: station ST01 observing CP01 & CP02 in Face I & Face II
+    // Hz unit digit 3 = 360 decimal deg (/100000): 01000000 => 10.00000 deg, 19000100 => 190.00100 deg (2C = -3.6")
+    // Vz unit digit 3 = 360 decimal deg (/100000): 09000000 => 90.00000 deg, 27000100 => 270.00100 deg (index = +1.8")
+    const gsiTps = [
+      '110001+0000ST01 84..00+00500000 85..00+01000000 88..00+00001500',
+      '110002+0000CP01 21.023+01000000 22.023+09000000 31..00+00100000 87..00+00001300',
+      '110003+0000CP01 21.023+19000100 22.023+27000100 31..00+00100001 87..00+00001300',
+      '110004+0000CP02 21.023+07500000 22.023+08950000 31..00+00120000 87..00+00001300',
+      '110005+0000CP02 21.023+25500050 22.023+27050050 31..00+00120001 87..00+00001300'
+    ].join('\n')
+    const bundle = await ingestUniversalSurveyFiles({
+      files: [{ fileName: 'tps_station.gsi', bytes: Buffer.from(gsiTps, 'utf8') }],
+      planePreset: 'cpiii-1sec'
+    })
+    expect(bundle.tpsStationChecks).toHaveLength(1)
+    const stCheck = bundle.tpsStationChecks[0]!
+    expect(stCheck.stationId).toBe('ST01')
+    expect(stCheck.instrumentModel).toContain('GSI8')
+    expect(stCheck.observedDirections).toBe(2)
+    expect(stCheck.maxTwoCSpreadArcSec).toBeGreaterThan(0)
+    expect(stCheck.maxTwoCSpreadArcSec).toBeLessThan(9)
+    expect(stCheck.maxIndexSpreadArcSec).toBeLessThan(9)
+    expect(stCheck.maxFaceDistanceDiffMm).toBeCloseTo(1, 2)
+    expect(stCheck.passed).toBe(true)
+  })
 })

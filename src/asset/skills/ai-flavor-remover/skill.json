@@ -1,0 +1,27 @@
+{
+  "id": "ai-flavor-remover",
+  "name": "ai-flavor-remover",
+  "description": "中文 AI 味去除与文章润色 Skill。适用于把 AI 生成稿改得更自然、更有读者感，同时保留原意、逻辑和关键事实。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/ai-flavor-remover"
+    ],
+    "promptPatterns": [
+      "去AI味",
+      "AI味去除",
+      "改得像人写",
+      "降低机器感"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [
+    "read",
+    "write",
+    "edit",
+    "user_input"
+  ],
+  "assets": [],
+  "priority": 10
+}

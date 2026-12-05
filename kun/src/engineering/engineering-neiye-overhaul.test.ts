@@ -9,6 +9,7 @@ import { EngineeringAiOrchestrator } from './engineering-ai-orchestrator.js'
 import { EngineeringAiRepository } from './engineering-ai-repository.js'
 import { SurveyService } from './survey-service.js'
 import { SurveyTabularMappingV1 } from '../contracts/survey-tabular.js'
+import { buildEngineeringConversationTools } from '../adapters/tool/engineering-conversation-tools.js'
 
 async function buildRealFieldXlsx(): Promise<Buffer> {
   const zip = new JSZip()
@@ -274,8 +275,99 @@ describe('Engineering 内业 overhaul capabilities', () => {
     expect(policy.allowedToolNames).toContain('export_document')
     expect(policy.allowedToolNames).toContain('ppt_master_export')
     expect(policy.allowedToolNames).toContain('ppt_master_env')
+    expect(policy.allowedToolNames).toContain('monitoring_remap_and_configure')
+    expect(policy.allowedToolNames).toContain('engineering_finalize_deliverable')
+    expect(policy.allowedToolNames).toContain('engineering_run_special_analysis')
     expect(policy.allowedToolNames).not.toContain('ppt_master')
     expect(policy.allowedToolNames).not.toContain('survey_network_reimport')
     expect(policy.allowedToolNames).not.toContain('survey_calculator')
+  })
+
+  it('persists HSR special analysis runs in SQLite and executes monitoring_remap_and_configure + engineering_finalize_deliverable', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'railwise-m1-closure-'))
+    const service = new EngineeringService({ rootDir: join(root, 'runtime') })
+    try {
+      const project = service.createProject({
+        name: '专项核算与闭环交付',
+        unit: 'm',
+        workspace: root,
+        expectedRevision: 0,
+        idempotencyKey: 'm1-closure-proj'
+      })
+      const csv = [
+        '测点编号,观测日期,初测值,实测值(mm),单次变化(mm),累计变化(mm)',
+        'DB01,2026-10-01,100.0,-1.0,-1.0,-1.0',
+        'DB01,2026-10-05,100.0,-2.5,-1.5,-2.5',
+        'DB01,2026-10-10,100.0,-4.2,-1.7,-4.2'
+      ].join('\n')
+      const imported = await service.importDataset({
+        projectId: project.id,
+        name: 'monitor.csv',
+        dataBase64: Buffer.from(csv, 'utf8').toString('base64'),
+        expectedRevision: project.revision,
+        idempotencyKey: 'm1-closure-import'
+      })
+
+      const threadStore = {
+        get: async () => ({ id: 'th-1', domain: 'engineering', projectId: project.id, workspace: root })
+      }
+      const provider = buildEngineeringConversationTools(
+        threadStore as never,
+        () => { throw new Error('unused') },
+        undefined,
+        undefined,
+        service
+      )
+      const remapTool = provider.tools.find((t) => t.name === 'monitoring_remap_and_configure')!
+      const finalizeTool = provider.tools.find((t) => t.name === 'engineering_finalize_deliverable')!
+      expect(remapTool).toBeTruthy()
+      expect(finalizeTool).toBeTruthy()
+
+      const ctx = {
+        threadId: 'th-1',
+        turnId: 'turn-1',
+        workspace: root,
+        signal: new AbortController().signal,
+        emit: () => undefined
+      } as never
+
+      const remapRes = await remapTool.execute(
+        {
+          datasetId: imported.id,
+          expectedRevision: imported.revision,
+          fieldMapping: {
+            point: '测点编号',
+            timestamp: '观测日期',
+            value: '实测值(mm)',
+            periodDelta: '单次变化(mm)',
+            initialValue: '初测值',
+            cumulative: '累计变化(mm)'
+          },
+          syncProjectUnit: true,
+          thresholds: { default: 10 },
+          runAnalysis: true
+        },
+        ctx
+      )
+      const remapOut = remapRes.output as Record<string, unknown>
+      expect(remapOut.projectUnit).toBe('mm')
+      expect(remapOut.observationCount).toBe(3)
+      expect((remapOut.analysisSummary as Record<string, unknown>).pointCount).toBe(1)
+
+      const finRes = await finalizeTool.execute({}, ctx)
+      const finOut = finRes.output as { status: string; reviewRequired: boolean; files: Array<{ path: string; sha256: string }> }
+      expect(finOut.status).toBe('draft')
+      expect(finOut.reviewRequired).toBe(true)
+      expect(finOut.files.some((f) => f.path.endsWith('report.docx'))).toBe(true)
+      expect(finOut.files.some((f) => f.path.endsWith('report.pdf'))).toBe(true)
+
+      const specialRes = service.runHsrSpecialAnalysis(project.id, { mode: 'settlement' })
+      expect(typeof specialRes.runId).toBe('string')
+      const history = service.listHsrSpecialAnalysisRuns(project.id, 'settlement')
+      expect(history.runs).toHaveLength(1)
+      expect(history.runs[0]!.id).toBe(specialRes.runId)
+    } finally {
+      service.close()
+    }
   })
 })

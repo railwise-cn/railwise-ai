@@ -337,6 +337,20 @@ export function listDeformations(service: SurveyService | undefined, projectId?:
   return jsonResponse({ deformations: service.listDeformations(projectId) })
 }
 
+export function listHsrSpecialAnalysisRuns(
+  service: EngineeringService | undefined,
+  request: Request,
+  projectId: string
+): JsonResponse {
+  if (!service) return ERRORS.unavailable('engineering workbench is unavailable')
+  try {
+    const mode = new URL(request.url).searchParams.get('mode') || undefined
+    return jsonResponse(service.listHsrSpecialAnalysisRuns(projectId, mode))
+  } catch (error) {
+    return mapError(error)
+  }
+}
+
 export async function runHsrSpecialAnalysis(
   service: EngineeringService | undefined,
   request: Request,
@@ -356,7 +370,7 @@ export function engineeringCapabilities(service: SurveyService | undefined): Jso
   const available = Boolean(service)
   const capabilities: EngineeringCapabilityV1[] = [
     { id: 'survey-adjustment', label: '工程测量与平差', category: 'survey', skillIds: ['data-analysis', 'adjustment-report', 'rail-any-station-control-network'], toolIds: ['survey_network_validate', 'survey_calculator', 'control_network', 'cpiii_adjustment', 'coord_transform', 'survey_adjustment_read'], available, ...(available ? {} : { reason: 'survey runtime unavailable' }) },
-    { id: 'third-party-monitoring', label: '地保与第三方监测', category: 'monitoring', skillIds: ['di-bao-monitoring', 'report-dibao', 'construction-monitoring', 'operational-monitoring'], toolIds: ['monitoring_csv', 'deformation_rate', 'monitoring_remap_and_analyze', 'engineering_run_special_analysis'], available, ...(available ? {} : { reason: 'engineering runtime unavailable' }) },
+    { id: 'third-party-monitoring', label: '地保与第三方监测', category: 'monitoring', skillIds: ['di-bao-monitoring', 'report-dibao', 'construction-monitoring', 'operational-monitoring'], toolIds: ['monitoring_csv', 'deformation_rate', 'monitoring_remap_and_analyze', 'monitoring_remap_and_configure', 'engineering_run_special_analysis', 'engineering_finalize_deliverable'], available, ...(available ? {} : { reason: 'engineering runtime unavailable' }) },
     { id: 'engineering-delivery', label: '测绘成果交付', category: 'documents', skillIds: ['report-writing', 'docx-generation', 'excel-operations'], toolIds: ['report_export', 'excel_export', 'chart_generator'], available, ...(available ? {} : { reason: 'survey runtime unavailable' }) },
     { id: 'tender-master', label: '标书编制', category: 'documents', skillIds: ['tender-master', 'bidding-knowledge'], toolIds: ['standard_query'], available, ...(available ? {} : { reason: 'skill runtime unavailable' }) },
     { id: 'standards', label: '规范与知识库', category: 'standards', skillIds: ['standard-reference'], toolIds: ['standard_query', 'tool_norm_cite'], available, ...(available ? {} : { reason: 'skill runtime unavailable' }) }

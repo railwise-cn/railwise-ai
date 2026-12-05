@@ -517,4 +517,34 @@ describe('professional survey report formats', () => {
     expect(pdf.text).toContain('本期')
     expect(pdf.text).not.toContain('result-current-hash')
   }, 20000)
+
+  it('embeds monitoring deformation trend chart PNGs inside both DOCX and PDF deliverables', async () => {
+    const observations = [
+      { schemaVersion: 1 as const, id: 'obs-1', projectId: 'mon-1', datasetId: 'ds-1', monitoringItem: '地表沉降', point: 'DB01', timestamp: '2026-10-01', value: -1.2, unit: 'mm', cumulative: -1.2, sourceRow: 2, sourceFields: {} },
+      { schemaVersion: 1 as const, id: 'obs-2', projectId: 'mon-1', datasetId: 'ds-1', monitoringItem: '地表沉降', point: 'DB01', timestamp: '2026-10-05', value: -2.8, unit: 'mm', cumulative: -2.8, sourceRow: 3, sourceFields: {} },
+      { schemaVersion: 1 as const, id: 'obs-3', projectId: 'mon-1', datasetId: 'ds-1', monitoringItem: '地表沉降', point: 'DB01', timestamp: '2026-10-10', value: -4.6, unit: 'mm', cumulative: -4.6, sourceRow: 4, sourceFields: {} }
+    ]
+    const model = buildProfessionalReportModel({
+      project: { id: 'mon-1', name: '地铁盾构监测', monitoringType: 'deformation', workspace: '/tmp/mon-trend' },
+      reviews: [],
+      monitoringObservations: observations,
+      monitoringThresholds: { alarm: 10 },
+      generatedAt: '2026-10-10T08:00:00.000Z'
+    })
+    expect(model.monitoringTrendSeries).toHaveLength(1)
+    expect(model.monitoringTrendSeries![0]!.series[0]!.samples).toHaveLength(3)
+
+    const docx = await JSZip.loadAsync(await makeProfessionalDocx(model))
+    const pngFile = docx.file('word/media/monitoring_trend_1.png')
+    expect(pngFile).toBeTruthy()
+    const pngBytes = await pngFile!.async('nodebuffer')
+    expect(pngBytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect(await docx.file('word/document.xml')!.async('text')).toContain('rIdTrend1')
+    expect(await docx.file('[Content_Types].xml')!.async('text')).toContain('image/png')
+
+    const pdfBytes = await makeProfessionalReportPdf(model)
+    expect(pdfBytes.subarray(0, 5).toString('ascii')).toBe('%PDF-')
+    const pdfParsed = await readReportPdf(pdfBytes)
+    expect(pdfParsed.text.replace(/\s+/g, '')).toContain('监测变形时程趋势图')
+  }, 20000)
 })

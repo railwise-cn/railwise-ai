@@ -1,0 +1,27 @@
+{
+  "id": "tender-master",
+  "name": "tender-master",
+  "description": "招投标全流程编制专家（技术标/投标文件）：解析招标文件与评分表、搭建评分镜像目录、逐章撰写技术方案、废标合规核查并导出 DOCX。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/tender-master"
+    ],
+    "promptPatterns": [
+      "写标书",
+      "投标文件",
+      "技术标",
+      "评分表",
+      "招标文件",
+      "废标核查"
+    ],
+    "fileTypes": [
+      ".docx",
+      ".pdf"
+    ]
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 25
+}

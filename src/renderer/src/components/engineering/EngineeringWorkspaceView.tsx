@@ -371,10 +371,14 @@ function fileToBase64(file: File, translate: Translate): Promise<string> {
 
 function monitoringFieldLabel(field: string, translate: Translate): string {
   const key = ({ project: 'engineeringFieldProject', period: 'engineeringFieldPeriod', monitoringItem: 'engineeringFieldMonitoringItem',
-    point: 'engineeringFieldPoint', timestamp: 'engineeringFieldTimestamp', value: 'engineeringFieldValue', unit: 'engineeringFieldUnit',
+    point: 'engineeringFieldPoint', timestamp: 'engineeringFieldTimestamp', value: 'engineeringFieldValue',
+    periodDelta: 'engineeringFieldPeriodDelta', initialValue: 'engineeringFieldInitialValue',
+    unit: 'engineeringFieldUnit',
     cumulative: 'engineeringFieldCumulative', rate: 'engineeringFieldRate', warningThreshold: 'engineeringFieldWarningThreshold',
     alarmThreshold: 'engineeringFieldAlarmThreshold', controlThreshold: 'engineeringFieldControlThreshold', valid: 'engineeringFieldValid',
     note: 'engineeringFieldNote' } as Record<string, string>)[field]
+  if (field === 'periodDelta') return translate(key, { defaultValue: '本次变化量' })
+  if (field === 'initialValue') return translate(key, { defaultValue: '初始值' })
   return translate(key ?? 'engineeringFieldOther')
 }
 
@@ -1990,6 +1994,22 @@ export function EngineeringWorkspaceView({
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                data-testid="engineering-jump-special-analysis"
+                onClick={() => {
+                  setTab('analysis', 'monitoring')
+                  window.requestAnimationFrame(() => {
+                    document
+                      .querySelector('[data-testid="hsr-special-analysis-panel"]')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  })
+                }}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-blue-200/80 bg-blue-50/80 px-2 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-400/30 dark:bg-blue-500/15 dark:text-blue-200 dark:hover:bg-blue-500/25"
+              >
+                <Activity className="h-3 w-3" />
+                <span>{locale.startsWith('zh') ? '专项核算（沉降/隧道/轨道）' : 'Special Analysis'}</span>
+              </button>
               {overview.datasets.length > 0 && surveyNetworks.length > 0 ? (
                 <div className="inline-flex items-center rounded-lg border border-ds-border-muted bg-slate-100/80 p-0.5 dark:bg-white/[0.05]" data-testid="engineering-dual-source-switcher">
                   <span className="sr-only">{locale.startsWith('zh') ? '当前活跃数据源：' : 'Active data source:'}</span>
@@ -2853,6 +2873,8 @@ export function EngineeringWorkspaceView({
                         pointId: activeDataset.fieldMapping.point ?? activeDataset.fieldMapping.pointId,
                         observedAt: activeDataset.fieldMapping.timestamp ?? activeDataset.fieldMapping.observedAt,
                         value: activeDataset.fieldMapping.value,
+                        periodDelta: activeDataset.fieldMapping.periodDelta,
+                        initialValue: activeDataset.fieldMapping.initialValue,
                         cumulative: activeDataset.fieldMapping.cumulative,
                         rate: activeDataset.fieldMapping.rate,
                         controlThreshold: activeDataset.fieldMapping.controlThreshold,
@@ -3049,6 +3071,7 @@ export function EngineeringWorkspaceView({
                 activeDatasetId={activeDataset?.id}
                 hasDataset={Boolean(activeDataset)}
                 runtimeReady={runtimeReady}
+                autoHydrate
                 onOpenAi={() => {
                   setAiOpen(true)
                   window.requestAnimationFrame(() =>

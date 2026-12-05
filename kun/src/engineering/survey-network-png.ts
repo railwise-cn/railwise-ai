@@ -1001,3 +1001,162 @@ export function renderHsrLevelingLoopPng(params: Readonly<{
   }
 }
 
+export type MonitoringTrendChartPanelInput = Readonly<{
+  item: string
+  unit: string
+  threshold?: number
+  series: ReadonlyArray<Readonly<{
+    point: string
+    samples: ReadonlyArray<Readonly<{ label: string; instant: number; value: number }>>
+  }>>
+}>
+
+export type RenderedMonitoringTrendChartPng = Readonly<{
+  pngBytes: Buffer
+  width: number
+  height: number
+  seriesCount: number
+  sampleCount: number
+}>
+
+const TREND_SERIES_COLORS: ReadonlyArray<Rgba> = [
+  [37, 99, 235, 255],
+  [220, 38, 38, 255],
+  [22, 163, 74, 255],
+  [202, 138, 4, 255],
+  [147, 51, 234, 255],
+  [8, 145, 178, 255],
+  [225, 29, 72, 255],
+  [101, 163, 13, 255],
+  [234, 88, 12, 255],
+  [2, 132, 199, 255]
+]
+
+/**
+ * Pure-TypeScript Monitoring Deformation Time-Series Trend Chart PNG Renderer.
+ * Embedded directly into DOCX and PDF engineering deliverables without external runtime deps.
+ */
+export function renderMonitoringTrendChartPng(
+  panel: MonitoringTrendChartPanelInput
+): RenderedMonitoringTrendChartPng {
+  const width = 1200
+  const height = 420
+  const canvas = new BitmapCanvas(width, height, COLOR_WHITE)
+
+  canvas.drawLine(14, 14, width - 14, 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(width - 14, 14, width - 14, height - 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(width - 14, height - 14, 14, height - 14, COLOR_BORDER, 1.4)
+  canvas.drawLine(14, height - 14, 14, 14, COLOR_BORDER, 1.4)
+
+  const displayed = panel.series.slice(0, 10)
+  const allSamples = displayed.flatMap((s) => s.samples)
+  if (allSamples.length === 0) {
+    canvas.drawAsciiText('NO MONITORING TREND SAMPLES', width / 2, height / 2 - 6, COLOR_MUTED, 2)
+    return { pngBytes: canvas.toPngBuffer(), width, height, seriesCount: 0, sampleCount: 0 }
+  }
+
+  let minT = Infinity
+  let maxT = -Infinity
+  let minV = Infinity
+  let maxV = -Infinity
+  for (const s of allSamples) {
+    if (s.instant < minT) minT = s.instant
+    if (s.instant > maxT) maxT = s.instant
+    if (s.value < minV) minV = s.value
+    if (s.value > maxV) maxV = s.value
+  }
+  if (panel.threshold !== undefined && Number.isFinite(panel.threshold) && panel.threshold > 0) {
+    if (maxV >= 0) maxV = Math.max(maxV, panel.threshold)
+    if (minV < 0) minV = Math.min(minV, -panel.threshold)
+  }
+  const spanV = maxV - minV
+  const padV = spanV > 1e-6 ? spanV * 0.14 : Math.max(1, Math.abs(maxV) * 0.2)
+  const yMin = minV - padV
+  const yMax = maxV + padV
+  const tSpan = Math.max(1, maxT - minT)
+
+  const padL = 86
+  const padR = 36
+  const padT = 56
+  const padB = 74
+  const plotW = width - padL - padR
+  const plotH = height - padT - padB
+
+  const xOf = (t: number) =>
+    maxT === minT ? padL + plotW / 2 : padL + ((t - minT) / tSpan) * plotW
+  const yOf = (v: number) =>
+    padT + plotH - ((v - yMin) / Math.max(1e-9, yMax - yMin)) * plotH
+
+  // Horizontal grid + Y labels
+  for (let step = 0; step <= 4; step += 1) {
+    const val = yMin + ((yMax - yMin) * step) / 4
+    const py = yOf(val)
+    canvas.drawLine(padL, py, padL + plotW, py, COLOR_GUIDE, 1.0)
+    canvas.drawAsciiText(val.toFixed(2), padL - 36, py - 3, COLOR_MUTED, 1)
+  }
+  // Zero baseline when 0 is within range
+  if (yMin < 0 && yMax > 0) {
+    canvas.drawLine(padL, yOf(0), padL + plotW, yOf(0), COLOR_CENTER_GUIDE, 1.3)
+  }
+  canvas.drawLine(padL, padT, padL, padT + plotH, COLOR_CENTER_GUIDE, 1.5)
+  canvas.drawLine(padL, padT + plotH, padL + plotW, padT + plotH, COLOR_CENTER_GUIDE, 1.5)
+
+  // Threshold dashed red lines
+  if (panel.threshold !== undefined && Number.isFinite(panel.threshold) && panel.threshold > 0) {
+    for (const bound of [panel.threshold, -panel.threshold]) {
+      if (bound >= yMin && bound <= yMax) {
+        const py = yOf(bound)
+        canvas.drawLine(padL, py, padL + plotW, py, COLOR_RED, 1.6, true)
+        canvas.drawAsciiText(`LIMIT ${bound > 0 ? '+' : ''}${bound.toFixed(1)}`, padL + plotW - 58, py - 11, COLOR_RED, 1)
+      }
+    }
+  }
+
+  // Plot each point's time-series polyline & markers
+  displayed.forEach((series, idx) => {
+    const color = TREND_SERIES_COLORS[idx % TREND_SERIES_COLORS.length]!
+    for (let i = 1; i < series.samples.length; i += 1) {
+      const a = series.samples[i - 1]!
+      const b = series.samples[i]!
+      canvas.drawLine(xOf(a.instant), yOf(a.value), xOf(b.instant), yOf(b.value), color, 2.2)
+    }
+    for (const s of series.samples) {
+      canvas.drawCircle(xOf(s.instant), yOf(s.value), 3.6, COLOR_WHITE, color, 1.8)
+    }
+  })
+
+  // X-axis epoch labels (start / mid / end)
+  const firstLabel = allSamples.reduce((a, b) => (a.instant <= b.instant ? a : b)).label.slice(0, 10)
+  const lastLabel = allSamples.reduce((a, b) => (a.instant >= b.instant ? a : b)).label.slice(0, 10)
+  canvas.drawAsciiText(firstLabel, padL + 36, padT + plotH + 14, COLOR_MUTED, 1)
+  if (lastLabel !== firstLabel) {
+    canvas.drawAsciiText(lastLabel, padL + plotW - 36, padT + plotH + 14, COLOR_MUTED, 1)
+  }
+
+  // Title & legend
+  canvas.drawAsciiText(
+    `MONITORING TREND (${panel.unit.toUpperCase()})  |  SERIES: ${displayed.length}/${panel.series.length}  SAMPLES: ${allSamples.length}`,
+    width / 2,
+    26,
+    COLOR_INK,
+    1
+  )
+  const legendStartX = padL
+  const legendY = height - 28
+  const slotW = Math.min(110, Math.floor(plotW / Math.max(1, displayed.length)))
+  displayed.forEach((series, idx) => {
+    const color = TREND_SERIES_COLORS[idx % TREND_SERIES_COLORS.length]!
+    const lx = legendStartX + idx * slotW
+    canvas.drawLine(lx, legendY, lx + 14, legendY, color, 2.4)
+    canvas.drawAsciiText(series.point.slice(0, 10), lx + 52, legendY - 3, COLOR_INK, 1)
+  })
+
+  return {
+    pngBytes: canvas.toPngBuffer(),
+    width,
+    height,
+    seriesCount: displayed.length,
+    sampleCount: allSamples.length
+  }
+}
+

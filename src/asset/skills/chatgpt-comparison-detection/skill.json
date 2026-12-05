@@ -1,0 +1,26 @@
+{
+  "id": "chatgpt-comparison-detection",
+  "name": "chatgpt-comparison-detection",
+  "description": "文本 AI 痕迹审阅与人类表达对照 Skill。基于 HC3 对比语料和检测仓库资料，帮助判断文本是否有 AI 写作特征，并给出修正建议。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/chatgpt-comparison-detection"
+    ],
+    "promptPatterns": [
+      "检测AI痕迹",
+      "判断是不是AI写的",
+      "ChatGPT检测",
+      "文本像不像人写"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [
+    "read",
+    "write",
+    "edit"
+  ],
+  "assets": [],
+  "priority": 10
+}

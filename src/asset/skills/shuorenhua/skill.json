@@ -1,0 +1,23 @@
+{
+  "id": "shuorenhua",
+  "name": "shuorenhua",
+  "description": "按用户要求审稿或去 AI 味，支持中英文；保留事实、术语与责任主体，支持只标问题。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/shuorenhua",
+      "/说人话"
+    ],
+    "promptPatterns": [
+      "说人话",
+      "审稿",
+      "去AI味",
+      "自然一点"
+    ],
+    "fileTypes": []
+  },
+  "allowedTools": [],
+  "assets": [],
+  "priority": 15
+}

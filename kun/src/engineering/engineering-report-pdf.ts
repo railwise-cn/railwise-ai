@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Readable } from 'node:stream'
 import PDFDocument from 'pdfkit'
 import { professionalReportCellText, professionalReportPresentation, type ProfessionalReportModel, type ProfessionalReportTable } from './survey-professional-report.js'
+import { renderMonitoringTrendChartPng } from './survey-network-png.js'
 
 const fontUrl = new URL('../../assets/fonts/NotoSansSC-Regular.ttf', import.meta.url)
 let fontBytes: Promise<Buffer> | undefined
@@ -126,6 +127,26 @@ export async function makeProfessionalReportPdf(model: ProfessionalReportModel):
       for (const note of model.notes) document.fontSize(9).fillColor('#475564').text(note, { paragraphGap: 4 })
       document.moveDown(0.8)
       for (const table of model.tables.flatMap(splitWideTableForPrint)) renderTable(table)
+      if (model.monitoringTrendSeries?.length) {
+        const contentWidth = document.page.width - 84
+        const chartHeight = Math.round(contentWidth * 0.35)
+        model.monitoringTrendSeries.forEach((panel, idx) => {
+          const rendered = renderMonitoringTrendChartPng(panel)
+          if (rendered.sampleCount === 0) return
+          ensureSpace(chartHeight + 56)
+          if (idx === 0) {
+            document.fontSize(12).fillColor('#17212B').text('监测变形时程趋势图', { width: contentWidth, paragraphGap: 6 })
+          }
+          document.image(rendered.pngBytes, 42, document.y, { width: contentWidth, height: chartHeight })
+          document.y += chartHeight + 6
+          document.fontSize(9).fillColor('#475564').text(
+            `图 ${idx + 1} ${panel.item}（${panel.unit}）时程趋势图（展示 ${rendered.seriesCount} 个代表测点，共 ${rendered.sampleCount} 条观测）`,
+            42,
+            document.y,
+            { width: contentWidth, align: 'center', paragraphGap: 8 }
+          )
+        })
+      }
       renderTable({ id: 'signoff', title: '签认栏（空白 / 未签认）', columns: [{ key: 'role', label: '角色' }, { key: 'name', label: '姓名' }, { key: 'date', label: '日期' }, { key: 'signature', label: '签名' }], rows: model.signoff.map(item => ({ ...item, name: '________________', date: '________________', signature: '________________' })) })
       if (model.appendix?.length) {
         document.addPage()

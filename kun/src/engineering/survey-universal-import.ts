@@ -11,6 +11,7 @@
  * - Multi-sheet Excel (.xlsx) & CSV fieldbooks (tolerant of merged title banners & formulas)
  */
 
+import { createHash } from 'node:crypto'
 import JSZip from 'jszip'
 import {
   HEIGHT_GRADE_STANDARDS,
@@ -28,11 +29,17 @@ import {
   type PlaneObservationInput
 } from './survey-geodetic-engine.js'
 import {
+  CPIII_TOLERANCE_PRESETS,
   isCpiiiMultiRoundSuc,
   parseCpiiiSucStation,
+  radiansToCosaDms,
+  radiansToDisplayDms,
+  type CpiiiRoundCheck,
   type CpiiiStationCheckResult,
+  type CpiiiTargetReduction,
   type CpiiiTolerancePresetId
 } from './survey-cpiii-suc.js'
+import { lexLeicaGsi } from './survey-leica-gsi-lexer.js'
 import { mergeSplitGroupStationDirections } from './survey-hsr-precheck-and-trig.js'
 
 export type DigitalLevelStationCheck = Readonly<{
@@ -904,11 +911,34 @@ export function parseUniversalLeicaGsi(
   tpsStationChecks: CpiiiStationCheckResult[]
   levelingQc?: LevelingFileQcSummary
 } {
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-  const parsedLines = lines.map(parseGsiLineWords).filter((w) => w.length > 0)
+  // Prefer the strict physical Leica GSI-8 / GSI-16 lexer; fall back to tolerant
+  // line tokenization only when vendor exports contain non-standard compact word widths.
+  const lexed = lexLeicaGsi(text)
+  type ParsedGsiLine = { lineNo: number; words: GsiWord[] }
+  const parsedLinesWithNo: ParsedGsiLine[] = lexed.state === 'lexed'
+    ? lexed.records
+        .map((rec) => ({
+          lineNo: rec.line,
+          words: rec.words
+            .filter((w): w is Extract<typeof w, { kind: 'standard' }> => w.kind === 'standard')
+            .map((w) => {
+              const prefix6 = `${w.wi}${w.information}`
+              const wi3 = prefix6.slice(0, 3)
+              const isThreeDigit = THREE_DIGIT_GSI_WIS.has(wi3)
+              return {
+                wi: isThreeDigit ? wi3 : w.wi,
+                unitDigit: prefix6[5] ?? '.',
+                sign: w.sign,
+                rawData: `${w.sign}${w.rawData}`
+              }
+            })
+        }))
+        .filter((entry) => entry.words.length > 0)
+    : text
+        .split(/\r?\n/)
+        .map((rawLine, idx) => ({ lineNo: idx + 1, words: parseGsiLineWords(rawLine.trim()) }))
+        .filter((entry) => entry.words.length > 0)
+  const parsedLines = parsedLinesWithNo.map((entry) => entry.words)
 
   // Detect DNA03 / LS15 digital leveling: presence of WI331/332/335/336 or WI83 + WI573/574
   const isLeveling = parsedLines.some((words) =>
@@ -1052,13 +1082,14 @@ export function parseUniversalLeicaGsi(
   const heightBenchmarks: HeightKnownBenchmark[] = []
   const planeObservations: PlaneObservationInput[] = []
   const heightObservations: HeightObservationInput[] = []
+  const tpsStationChecks: CpiiiStationCheckResult[] = []
 
-  type RawTpsShot = { target: string; hz: number; vz?: number; sd?: number; hd?: number; th: number }
+  type RawTpsShot = { lineNo: number; target: string; hz: number; vz?: number; sd?: number; hd?: number; th: number }
   const stationShots = new Map<string, { ih: number; shots: RawTpsShot[] }>()
   let currentStation = fileName.replace(/\.[^.]+$/, '')
   let currentIh = 0
 
-  for (const words of parsedLines) {
+  for (const { lineNo, words } of parsedLinesWithNo) {
     const w11 = words.find((w) => w.wi === '11')
     const w41 = words.find((w) => w.wi === '41')
     const w42 = words.find((w) => w.wi === '42')
@@ -1120,11 +1151,18 @@ export function parseUniversalLeicaGsi(
       if (!stationShots.has(currentStation)) {
         stationShots.set(currentStation, { ih: currentIh, shots: [] })
       }
-      stationShots.get(currentStation)!.shots.push({ target: ptId, hz, vz, sd, hd, th })
+      stationShots.get(currentStation)!.shots.push({ lineNo, target: ptId, hz, vz, sd, hd, th })
     }
   }
 
-  // Reduce each station's Face-I / Face-II shots into clean mean direction + horizontal distance + trig height!
+  const tolPreset: CpiiiTolerancePresetId =
+    planePreset === 'cpiii-05sec' ? 'cpiii-05sec'
+    : planePreset === 'cpiii-1sec' ? 'cpiii-1sec'
+    : 'metro-precision'
+  const tolSpec = CPIII_TOLERANCE_PRESETS[tolPreset]
+  const fileSha256 = createHash('sha256').update(text, 'utf8').digest('hex')
+
+  // Reduce each station's Face-I / Face-II shots into clean mean direction + horizontal distance + trig height + station QC!
   let obsIdx = 0
   for (const [stId, { ih, shots }] of stationShots) {
     if (shots.length === 0) continue
@@ -1149,31 +1187,96 @@ export function parseUniversalLeicaGsi(
       reducedHz.set(tgt, wrapPositiveRad(ref + meanOff))
     }
 
-    const zeroHz = reducedHz.get(targetOrder[0]!) ?? 0
+    const zeroTargetId = targetOrder[0]!
+    const zeroHz = reducedHz.get(zeroTargetId) ?? 0
+    const allTwoCValues: number[] = []
+    const allIndexValues: number[] = []
+    let maxDirectionSpreadArcSec = 0
+    let maxDistanceSpreadMm = 0
+    let maxFaceDistanceDiffMm = 0
+    let observedRounds = 1
+    const targetReductions: CpiiiTargetReduction[] = []
+
+    const computeShotHd = (s: RawTpsShot): number | undefined => {
+      const vz = s.vz !== undefined ? wrapPositiveRad(s.vz) : undefined
+      const zenithFace1 = vz !== undefined ? (vz > Math.PI ? 2 * Math.PI - vz : vz) : undefined
+      if (s.hd !== undefined && s.hd > 0) return s.hd
+      if (s.sd !== undefined && s.sd > 0 && zenithFace1 !== undefined) return s.sd * Math.abs(Math.sin(zenithFace1))
+      if (s.sd !== undefined && s.sd > 0) return s.sd
+      return undefined
+    }
+
     for (const tgt of targetOrder) {
       const list = byTarget.get(tgt)!
+      const meanDirectionRad = wrapPositiveRad((reducedHz.get(tgt) ?? 0) - zeroHz)
       obsIdx += 1
       planeObservations.push({
         id: `${fileName}:gsi:L:${obsIdx}`,
         type: 'direction',
         station: stId,
         target: tgt,
-        value: wrapPositiveRad((reducedHz.get(tgt) ?? 0) - zeroHz),
+        value: meanDirectionRad,
         sourceFile: fileName
       })
 
+      const face1Shots = list.filter((s) => s.vz === undefined || wrapPositiveRad(s.vz) <= Math.PI)
+      const face2Shots = list.filter((s) => s.vz !== undefined && wrapPositiveRad(s.vz) > Math.PI)
+      const pairCount = Math.min(face1Shots.length, face2Shots.length)
+      const tgtRounds = Math.max(1, pairCount, face1Shots.length, face2Shots.length)
+      observedRounds = Math.max(observedRounds, tgtRounds)
+
+      const tgtTwoC: number[] = []
+      const tgtIndex: number[] = []
+      const roundDirs: number[] = []
+      const roundHds: number[] = []
+
+      for (let p = 0; p < pairCount; p += 1) {
+        const f1 = face1Shots[p]!
+        const f2 = face2Shots[p]!
+        const twoC = wrapSignedRad(wrapPositiveRad(f1.hz) - wrapPositiveRad(f2.hz - Math.PI)) * RHO_ARCSEC
+        tgtTwoC.push(twoC)
+        allTwoCValues.push(twoC)
+
+        const roundHz = wrapPositiveRad(f1.hz + 0.5 * wrapSignedRad(wrapPositiveRad(f2.hz - Math.PI) - f1.hz))
+        roundDirs.push(wrapPositiveRad(roundHz - zeroHz))
+
+        if (f1.vz !== undefined && f2.vz !== undefined) {
+          const idxErr = 0.5 * wrapSignedRad(wrapPositiveRad(f1.vz) + wrapPositiveRad(f2.vz) - 2 * Math.PI) * RHO_ARCSEC
+          tgtIndex.push(idxErr)
+          allIndexValues.push(idxErr)
+        }
+        const hd1 = computeShotHd(f1)
+        const hd2 = computeShotHd(f2)
+        if (hd1 !== undefined && hd2 !== undefined) {
+          maxFaceDistanceDiffMm = Math.max(maxFaceDistanceDiffMm, Math.abs(hd1 - hd2) * 1_000)
+          roundHds.push(0.5 * (hd1 + hd2))
+        }
+      }
+
+      if (roundDirs.length <= 1 && list.length > 1) {
+        for (const s of list) {
+          const isFace2 = s.vz !== undefined && wrapPositiveRad(s.vz) > Math.PI
+          const eq = isFace2 ? wrapPositiveRad(s.hz - Math.PI) : wrapPositiveRad(s.hz)
+          roundDirs.push(wrapPositiveRad(eq - zeroHz))
+        }
+      }
+      const dirOffsets = roundDirs.length > 1
+        ? roundDirs.map((a) => wrapSignedRad(a - meanDirectionRad) * RHO_ARCSEC)
+        : [0]
+      const directionSpreadArcSec = dirOffsets.length > 1 ? Math.max(...dirOffsets) - Math.min(...dirOffsets) : 0
+      maxDirectionSpreadArcSec = Math.max(maxDirectionSpreadArcSec, directionSpreadArcSec)
+
       const horizList: number[] = []
+      const slopeList: number[] = []
+      const zenithList: number[] = []
       const dhList: number[] = []
       for (const s of list) {
         const vz = s.vz !== undefined ? wrapPositiveRad(s.vz) : undefined
         const zenithFace1 = vz !== undefined ? (vz > Math.PI ? 2 * Math.PI - vz : vz) : undefined
-        if (s.hd !== undefined && s.hd > 0) {
-          horizList.push(s.hd)
-        } else if (s.sd !== undefined && s.sd > 0 && zenithFace1 !== undefined) {
-          horizList.push(s.sd * Math.abs(Math.sin(zenithFace1)))
-        } else if (s.sd !== undefined && s.sd > 0) {
-          horizList.push(s.sd)
-        }
+        const hdVal = computeShotHd(s)
+        if (hdVal !== undefined) horizList.push(hdVal)
+        if (s.sd !== undefined && s.sd > 0) slopeList.push(s.sd)
+        if (zenithFace1 !== undefined) zenithList.push(zenithFace1)
         if (s.sd !== undefined && s.sd > 0 && zenithFace1 !== undefined) {
           dhList.push(
             reduceTrigonometricHeightDiff({
@@ -1186,8 +1289,20 @@ export function parseUniversalLeicaGsi(
         }
       }
 
+      const hdSpreadSource = roundHds.length > 1 ? roundHds : horizList
+      const horizontalDistanceSpreadMm = hdSpreadSource.length > 1
+        ? (Math.max(...hdSpreadSource) - Math.min(...hdSpreadSource)) * 1_000
+        : 0
+      maxDistanceSpreadMm = Math.max(maxDistanceSpreadMm, horizontalDistanceSpreadMm)
+
+      const meanHd = horizList.length > 0 ? horizList.reduce((a, b) => a + b, 0) / horizList.length : 0
+      const meanSd = slopeList.length > 0 ? slopeList.reduce((a, b) => a + b, 0) / slopeList.length : meanHd
+      const meanVz = zenithList.length > 0 ? zenithList.reduce((a, b) => a + b, 0) / zenithList.length : Math.PI / 2
+      const meanDh = dhList.length > 0 ? dhList.reduce((a, b) => a + b, 0) / dhList.length : 0
+      const meanTwoCArcSec = tgtTwoC.length > 0 ? tgtTwoC.reduce((a, b) => a + b, 0) / tgtTwoC.length : 0
+      const meanIndexErrorArcSec = tgtIndex.length > 0 ? tgtIndex.reduce((a, b) => a + b, 0) / tgtIndex.length : 0
+
       if (horizList.length > 0) {
-        const meanHd = horizList.reduce((a, b) => a + b, 0) / horizList.length
         obsIdx += 1
         planeObservations.push({
           id: `${fileName}:gsi:S:${obsIdx}`,
@@ -1198,7 +1313,6 @@ export function parseUniversalLeicaGsi(
           sourceFile: fileName
         })
         if (dhList.length > 0) {
-          const meanDh = dhList.reduce((a, b) => a + b, 0) / dhList.length
           heightObservations.push({
             id: `${fileName}:gsi:H:${obsIdx}`,
             from: stId,
@@ -1211,17 +1325,106 @@ export function parseUniversalLeicaGsi(
           })
         }
       }
+
+      targetReductions.push({
+        targetId: tgt,
+        isZeroDirection: tgt === zeroTargetId,
+        roundsObserved: tgtRounds,
+        meanDirectionRad,
+        meanDirectionCosaDms: radiansToCosaDms(meanDirectionRad),
+        meanDirectionDisplayDms: radiansToDisplayDms(meanDirectionRad),
+        meanHorizontalDistanceM: meanHd,
+        meanSlopeDistanceM: meanSd,
+        meanZenithRad: meanVz,
+        meanHeightDiffM: meanDh,
+        targetHeightM: list[0]!.th,
+        prismConstantMm: 0,
+        meanTwoCArcSec,
+        meanIndexErrorArcSec,
+        directionSpreadArcSec,
+        horizontalDistanceSpreadMm,
+        firstSourceLine: list[0]!.lineNo,
+        passed:
+          directionSpreadArcSec <= tolSpec.maxDirectionSpreadArcSec &&
+          horizontalDistanceSpreadMm <= tolSpec.maxDistanceSpreadMm
+      })
     }
+
+    const maxTwoCSpreadArcSec = allTwoCValues.length > 1
+      ? Math.max(...allTwoCValues) - Math.min(...allTwoCValues)
+      : allTwoCValues.length === 1
+        ? Math.abs(allTwoCValues[0]!)
+        : 0
+    const maxIndexSpreadArcSec = allIndexValues.length > 1
+      ? Math.max(...allIndexValues) - Math.min(...allIndexValues)
+      : allIndexValues.length === 1
+        ? Math.abs(allIndexValues[0]!)
+        : 0
+
+    const exceededChecks: string[] = []
+    if (maxTwoCSpreadArcSec > tolSpec.maxTwoCSpreadArcSec) {
+      exceededChecks.push(`2C 互差 ${maxTwoCSpreadArcSec.toFixed(1)}″ > ${tolSpec.maxTwoCSpreadArcSec}″`)
+    }
+    if (maxIndexSpreadArcSec > tolSpec.maxIndexSpreadArcSec) {
+      exceededChecks.push(`竖盘指标差互差 ${maxIndexSpreadArcSec.toFixed(1)}″ > ${tolSpec.maxIndexSpreadArcSec}″`)
+    }
+    if (maxDirectionSpreadArcSec > tolSpec.maxDirectionSpreadArcSec) {
+      exceededChecks.push(`各测回方向值互差 ${maxDirectionSpreadArcSec.toFixed(1)}″ > ${tolSpec.maxDirectionSpreadArcSec}″`)
+    }
+    if (maxDistanceSpreadMm > tolSpec.maxDistanceSpreadMm) {
+      exceededChecks.push(`测回边长互差 ${maxDistanceSpreadMm.toFixed(2)}mm > ${tolSpec.maxDistanceSpreadMm}mm`)
+    }
+    if (maxFaceDistanceDiffMm > tolSpec.maxFaceDistanceDiffMm) {
+      exceededChecks.push(`盘左盘右边长互差 ${maxFaceDistanceDiffMm.toFixed(2)}mm > ${tolSpec.maxFaceDistanceDiffMm}mm`)
+    }
+
+    const roundChecks: CpiiiRoundCheck[] = Array.from({ length: observedRounds }, (_, idx) => ({
+      roundNumber: idx + 1,
+      targetCount: targetOrder.length,
+      faceIZeroClosureArcSec: null,
+      faceIIZeroClosureArcSec: null,
+      twoCSpreadArcSec: maxTwoCSpreadArcSec,
+      indexSpreadArcSec: maxIndexSpreadArcSec,
+      maxFaceDistanceDiffMm,
+      passed: exceededChecks.length === 0
+    }))
+
+    tpsStationChecks.push({
+      fileName,
+      sha256: fileSha256,
+      stationId: stId,
+      instrumentModel: lexed.state === 'lexed' ? `Leica TPS (${lexed.mode.toUpperCase()})` : 'Leica TPS (GSI)',
+      startedAt: null,
+      endedAt: null,
+      declaredRounds: observedRounds,
+      observedRounds,
+      declaredDirections: targetOrder.length,
+      observedDirections: targetOrder.length,
+      instrumentHeightM: ih,
+      pressureHpa: null,
+      temperatureC: null,
+      zeroTargetId,
+      maxHalfRoundZeroClosureArcSec: 0,
+      maxTwoCSpreadArcSec,
+      maxIndexSpreadArcSec,
+      maxDirectionSpreadArcSec,
+      maxDistanceSpreadMm,
+      maxFaceDistanceDiffMm,
+      tolerancePreset: tolPreset,
+      passed: exceededChecks.length === 0,
+      exceededChecks,
+      rounds: roundChecks,
+      targets: targetReductions
+    })
   }
 
-  void planePreset
   return {
     kind: 'tps',
     planeKnownPoints,
     heightBenchmarks,
     planeObservations,
     heightObservations,
-    tpsStationChecks: []
+    tpsStationChecks
   }
 }
 
@@ -1931,6 +2134,7 @@ export async function ingestUniversalSurveyFiles(params: Readonly<{
       mergeBenchmarks(parsed.heightBenchmarks)
       bundle.planeObservations.push(...parsed.planeObservations)
       bundle.heightObservations.push(...parsed.heightObservations)
+      if (parsed.tpsStationChecks.length) bundle.tpsStationChecks.push(...parsed.tpsStationChecks)
       if (parsed.levelingQc) bundle.levelingFileChecks.push(parsed.levelingQc)
       addFormat(parsed.kind === 'leveling' ? 'Leica DNA03/LS15 数字水准 (.gsi)' : 'Leica 全站仪手簿 (.gsi)')
       continue

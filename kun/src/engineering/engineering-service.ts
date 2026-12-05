@@ -285,7 +285,17 @@ export class EngineeringService {
         request_hash TEXT NOT NULL,
         result_json TEXT NOT NULL,
         created_at TEXT NOT NULL
-      );`)
+      );
+      CREATE TABLE IF NOT EXISTS engineering_hsr_special_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        request_json TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS engineering_hsr_special_runs_project_idx
+        ON engineering_hsr_special_runs(project_id, mode, created_at);`)
     this.verificationAudit = new EngineeringVerificationAudit(this.db, this.nowIso)
     this.monitoringReplayAudit = new MonitoringReplayAudit(this.db, this.nowIso)
     this.db.exec(`CREATE TABLE IF NOT EXISTS engineering_monitoring_sources (
@@ -893,7 +903,7 @@ export class EngineeringService {
         const professionalReviews = adjustments.map(adjustment => this.reportProfessionalReview(project.id, adjustment))
         const monitoringReport = dataset ? buildMonitoringProfessionalReport({ project, dataset, analysis, generatedAt: this.nowIso() }) : undefined
         const hasProfessionalProjection = professionalReviews.length > 0 || deformations.length > 0 || segmentComparisons.length > 0 || segmentContinuity !== undefined || monitoringReport !== undefined
-        const professionalModel = hasProfessionalProjection ? buildProfessionalReportModel({ project, reviews: professionalReviews.map((review, index) => ({ review, adjustment: adjustments[index], source: surveySources.find(item => item.networkId === review.networkId) })), segmentComparisons, deformations, ...(segmentContinuity ? { segmentContinuity } : {}), ...(monitoringReport ? { monitoringReport } : {}), generatedAt: this.nowIso() }) : undefined
+        const professionalModel = hasProfessionalProjection ? buildProfessionalReportModel({ project, reviews: professionalReviews.map((review, index) => ({ review, adjustment: adjustments[index], source: surveySources.find(item => item.networkId === review.networkId) })), segmentComparisons, deformations, ...(segmentContinuity ? { segmentContinuity } : {}), ...(monitoringReport ? { monitoringReport } : {}), ...(dataset?.observations?.length ? { monitoringObservations: dataset.observations, monitoringThresholds: project.thresholds } : {}), generatedAt: this.nowIso() }) : undefined
         await stageOutput('report.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', professionalModel ? await makeProfessionalDocx(professionalModel) : await makeDocx(text))
         await stageOutput('report.pdf', 'application/pdf', professionalModel ? await makeProfessionalReportPdf(professionalModel) : await makeReportPdf(text))
         await stageOutput('evidence.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', await makeXlsx(project, dataset, analysis, req.citations, adjustments, deformations, surveySources, this.options.runtimeVersion ?? RUNTIME_VERSION))
@@ -1917,6 +1927,50 @@ export class EngineeringService {
     }
   }
 
+  private persistHsrSpecialRun(
+    projectId: string,
+    mode: string,
+    request: Record<string, unknown>,
+    result: Record<string, unknown>
+  ): Record<string, unknown> {
+    const id = `hsr_${randomUUID()}`
+    const createdAt = this.nowIso()
+    this.db
+      .prepare('INSERT INTO engineering_hsr_special_runs(id, project_id, mode, request_json, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, projectId, mode, JSON.stringify(request), JSON.stringify(result), createdAt)
+    return { ...result, runId: id, createdAt }
+  }
+
+  listHsrSpecialAnalysisRuns(projectId: string, mode?: string): {
+    runs: Array<{ id: string; projectId: string; mode: string; request: Record<string, unknown>; result: Record<string, unknown>; createdAt: string }>
+  } {
+    this.mustProject(projectId)
+    const rows = (mode
+      ? this.db
+          .prepare('SELECT id, project_id, mode, request_json, result_json, created_at FROM engineering_hsr_special_runs WHERE project_id = ? AND mode = ? ORDER BY created_at DESC, rowid DESC LIMIT 20')
+          .all(projectId, mode)
+      : this.db
+          .prepare('SELECT id, project_id, mode, request_json, result_json, created_at FROM engineering_hsr_special_runs WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 30')
+          .all(projectId)) as Array<{
+      id: string
+      project_id: string
+      mode: string
+      request_json: string
+      result_json: string
+      created_at: string
+    }>
+    return {
+      runs: rows.map((row) => ({
+        id: row.id,
+        projectId: row.project_id,
+        mode: row.mode,
+        request: JSON.parse(row.request_json) as Record<string, unknown>,
+        result: JSON.parse(row.result_json) as Record<string, unknown>,
+        createdAt: row.created_at
+      }))
+    }
+  }
+
   runHsrSpecialAnalysis(projectId: string, rawInput: unknown): Record<string, unknown> {
     const project = this.mustProject(projectId)
     const body = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>
@@ -1960,7 +2014,7 @@ export class EngineeringService {
               samples: dsmsSamples
             })
           : null
-      return { mode: 'tunnel-saa', saaResult, dsmsResult }
+      return this.persistHsrSpecialRun(project.id, 'tunnel-saa', body, { mode: 'tunnel-saa', saaResult, dsmsResult })
     }
 
     if (mode === 'slab-track') {
@@ -1979,7 +2033,10 @@ export class EngineeringService {
           alignmentDevMm: Number(r.alignmentDevMm ?? 0)
         }))
         .filter((r) => Number.isFinite(r.mileageM))
-      return { mode: 'slab-track', report: evaluateSlabTrackFineAdjustment(rows, { trackStandard }) }
+      return this.persistHsrSpecialRun(project.id, 'slab-track', body, {
+        mode: 'slab-track',
+        report: evaluateSlabTrackFineAdjustment(rows, { trackStandard })
+      })
     }
 
     // Default mode: 'settlement' (Subgrade/Bridge/Building Settlement Curve Fitting & Stability Assessment)
@@ -2056,7 +2113,7 @@ export class EngineeringService {
       ...(typeof body.differentialLimitMm === 'number' ? { differentialLimitMm: body.differentialLimitMm } : {}),
       pointSeries
     })
-    return { mode: 'settlement', report }
+    return this.persistHsrSpecialRun(project.id, 'settlement', body, { mode: 'settlement', report })
   }
 }
 
@@ -2069,6 +2126,8 @@ const ALIASES: Record<keyof zInferMapping, string[]> = {
   point: ['point', '测点', '测点编号', '点号', '测点名称', '点名', '监测点', '监测点号', '孔号', '断面点号', '断面/点号'],
   timestamp: ['timestamp', 'time', '时间', '日期', '观测时间', '观测日期', '测量日期', '测量时间', '采集时间', '本期日期', '测试日期', '监测日期', '监测时间'],
   value: ['value', '当前变化', '数值', '观测值', '本次变化', '本次变化量', '本期变化', '本期变化量', '单次变化', '单次变化量', '本次沉降', '单次沉降', '沉降量', '本期值', '当前值', '实测值', '收敛值', '位移量', '本次位移'],
+  periodDelta: ['periodDelta', '本次变化', '本次变化量', '本期变化', '本期变化量', '单次变化', '单次变化量', '本次沉降', '单次沉降', '本次位移'],
+  initialValue: ['initialValue', '初始值', '初测值', '初始高程', '初始读数', '基准值', '原测值'],
   unit: ['unit', '单位', '量纲'],
   cumulative: ['cumulative', '累计变化', '累计变化量', '累计沉降', '累计沉降量', '累计位移', '累计值', '总变化', '总变化量'],
   rate: ['rate', '速率', '变化速率', '本次速率', '沉降速率', '变形速率', '日变化速率', '速率(mm/d)'],
@@ -2078,7 +2137,7 @@ const ALIASES: Record<keyof zInferMapping, string[]> = {
   valid: ['valid', '有效性'],
   note: ['note', '备注', '说明']
 }
-type zInferMapping = { project?: string; period?: string; monitoringItem?: string; point?: string; timestamp?: string; value?: string; unit?: string; cumulative?: string; rate?: string; warningThreshold?: string; alarmThreshold?: string; controlThreshold?: string; valid?: string; note?: string }
+type zInferMapping = { project?: string; period?: string; monitoringItem?: string; point?: string; timestamp?: string; value?: string; periodDelta?: string; initialValue?: string; unit?: string; cumulative?: string; rate?: string; warningThreshold?: string; alarmThreshold?: string; controlThreshold?: string; valid?: string; note?: string }
 function stripHeaderUnit(header: string): string {
   return header.trim().replace(/\s*[(（[【][^()（）[【\]】]{1,20}[)）\]】]\s*$/, '').trim()
 }
@@ -2093,8 +2152,11 @@ function inferMapping(row: Row): FieldMappingV1 {
   const keys = Object.keys(row).filter(key => !key.startsWith('__'))
   const out: Record<string, string> = {}
   for (const [canonical, aliases] of Object.entries(ALIASES)) {
-    const exact = keys.find((key) => aliases.some((alias) => key.trim().toLowerCase() === alias.toLowerCase()))
-    const stripped = exact ?? keys.find((key) => {
+    const candidates = canonical === 'periodDelta' && out.value
+      ? keys.filter((key) => key !== out.value)
+      : keys
+    const exact = candidates.find((key) => aliases.some((alias) => key.trim().toLowerCase() === alias.toLowerCase()))
+    const stripped = exact ?? candidates.find((key) => {
       const base = stripHeaderUnit(key).toLowerCase()
       return Boolean(base) && aliases.some((alias) => base === alias.toLowerCase())
     })
@@ -2167,7 +2229,9 @@ function normalizeRows(rows: Row[], mapping: FieldMappingV1, project: RailwisePr
     const key = JSON.stringify([item, point, instant ?? timestamp]); if (seen.has(key)) findings.push(finding(`duplicate-${i}`, 'duplicate_observation', 'warning', sourceRow, '存在重复观测', '确认是否保留其中一条')); seen.add(key);
     if (value !== undefined && point && timestamp) {
       const publicFields = Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith('__') || k === '__worksheet'))
-      const obs = MonitoringObservationV1.parse({ schemaVersion: 1, id: `obs_${sourceHash.slice(0, 12)}_${i}`, projectId: project.id, datasetId: 'pending', monitoringItem: item || project.monitoringType, point, timestamp, value, unit: mapping.unit ? row[mapping.unit] : (headerUnit ?? project.unit), cumulative: mapping.cumulative ? parseMonitoringNumber(row[mapping.cumulative]) : undefined, rate: mapping.rate ? parseMonitoringNumber(row[mapping.rate]) : undefined, sourceRow, sourceFields: publicFields }); observations.push(obs)
+      const periodDelta = mapping.periodDelta ? parseMonitoringNumber(row[mapping.periodDelta]) : undefined
+      const initialValue = mapping.initialValue ? parseMonitoringNumber(row[mapping.initialValue]) : undefined
+      const obs = MonitoringObservationV1.parse({ schemaVersion: 1, id: `obs_${sourceHash.slice(0, 12)}_${i}`, projectId: project.id, datasetId: 'pending', monitoringItem: item || project.monitoringType, point, timestamp, value, unit: mapping.unit ? row[mapping.unit] : (headerUnit ?? project.unit), ...(periodDelta !== undefined ? { periodDelta } : {}), ...(initialValue !== undefined ? { initialValue } : {}), cumulative: mapping.cumulative ? parseMonitoringNumber(row[mapping.cumulative]) : undefined, rate: mapping.rate ? parseMonitoringNumber(row[mapping.rate]) : undefined, sourceRow, sourceFields: publicFields }); observations.push(obs)
       if (instant !== undefined && instant < firstInstant) { start = timestamp; firstInstant = instant }
       if (instant !== undefined && instant > lastInstant) { end = timestamp; lastInstant = instant }
     }

@@ -13,6 +13,8 @@ export type RemappableMonitoringDataset = {
     pointId?: string
     observedAt?: string
     value?: string
+    periodDelta?: string
+    initialValue?: string
     cumulative?: string
     rate?: string
     controlThreshold?: string
@@ -51,6 +53,8 @@ export function MonitoringFieldMappingBar({
   const [expanded, setExpanded] = useState(defaultExpanded || needsAttention)
   const [pointIdCol, setPointIdCol] = useState(dataset.fieldMapping.pointId ?? '')
   const [valueCol, setValueCol] = useState(dataset.fieldMapping.value ?? '')
+  const [periodDeltaCol, setPeriodDeltaCol] = useState(dataset.fieldMapping.periodDelta ?? '')
+  const [initialValueCol, setInitialValueCol] = useState(dataset.fieldMapping.initialValue ?? '')
   const [cumulativeCol, setCumulativeCol] = useState(dataset.fieldMapping.cumulative ?? '')
   const [rateCol, setRateCol] = useState(dataset.fieldMapping.rate ?? '')
   const [controlThresholdCol, setControlThresholdCol] = useState(dataset.fieldMapping.controlThreshold ?? '')
@@ -64,6 +68,8 @@ export function MonitoringFieldMappingBar({
   useEffect(() => {
     setPointIdCol(dataset.fieldMapping.pointId ?? '')
     setValueCol(dataset.fieldMapping.value ?? '')
+    setPeriodDeltaCol(dataset.fieldMapping.periodDelta ?? '')
+    setInitialValueCol(dataset.fieldMapping.initialValue ?? '')
     setCumulativeCol(dataset.fieldMapping.cumulative ?? '')
     setRateCol(dataset.fieldMapping.rate ?? '')
     setControlThresholdCol(dataset.fieldMapping.controlThreshold ?? '')
@@ -79,6 +85,8 @@ export function MonitoringFieldMappingBar({
       dataset.fieldMapping.pointId,
       dataset.fieldMapping.observedAt,
       dataset.fieldMapping.value,
+      dataset.fieldMapping.periodDelta,
+      dataset.fieldMapping.initialValue,
       dataset.fieldMapping.cumulative,
       dataset.fieldMapping.rate,
       dataset.fieldMapping.controlThreshold,
@@ -103,6 +111,8 @@ export function MonitoringFieldMappingBar({
           fieldMapping: {
             ...(pointIdCol ? { point: pointIdCol } : {}),
             ...(valueCol ? { value: valueCol } : {}),
+            ...(periodDeltaCol ? { periodDelta: periodDeltaCol } : {}),
+            ...(initialValueCol ? { initialValue: initialValueCol } : {}),
             ...(cumulativeCol ? { cumulative: cumulativeCol } : {}),
             ...(rateCol ? { rate: rateCol } : {}),
             ...(controlThresholdCol ? { controlThreshold: controlThresholdCol } : {}),
@@ -188,9 +198,41 @@ export function MonitoringFieldMappingBar({
                 </select>
               </label>
               <label className="space-y-1 text-[11px] text-ds-muted">
-                <span>{isZh ? '观测值 / 本次变化列 *' : 'Observed / Delta value column *'}</span>
+                <span>{isZh ? '观测值列 *' : 'Observed value column *'}</span>
                 <select value={valueCol} onChange={(e) => setValueCol(e.target.value)} className={selectClass}>
                   <option value="">{isZh ? '请选择列…' : 'Select…'}</option>
+                  {allColumns.map((col) => (
+                    <option key={col} value={col}>
+                      {col}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1 text-[11px] text-ds-muted">
+                <span>{isZh ? '本次变化量列（可选）' : 'Period delta column (optional)'}</span>
+                <select
+                  aria-label={isZh ? '本次变化量列' : 'Period delta column'}
+                  value={periodDeltaCol}
+                  onChange={(e) => setPeriodDeltaCol(e.target.value)}
+                  className={selectClass}
+                >
+                  <option value="">{isZh ? '由相邻两期自动差分' : 'Derive from adjacent epochs'}</option>
+                  {allColumns.map((col) => (
+                    <option key={col} value={col}>
+                      {col}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1 text-[11px] text-ds-muted">
+                <span>{isZh ? '初始值列（可选）' : 'Initial baseline column (optional)'}</span>
+                <select
+                  aria-label={isZh ? '初始值列' : 'Initial baseline column'}
+                  value={initialValueCol}
+                  onChange={(e) => setInitialValueCol(e.target.value)}
+                  className={selectClass}
+                >
+                  <option value="">{isZh ? '默认取首期观测值' : 'Default to first epoch'}</option>
                   {allColumns.map((col) => (
                     <option key={col} value={col}>
                       {col}

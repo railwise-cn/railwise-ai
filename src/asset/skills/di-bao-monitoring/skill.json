@@ -1,0 +1,29 @@
+{
+  "id": "di-bao-monitoring",
+  "name": "di-bao-monitoring",
+  "description": "用于轨道交通控制保护区/地铁保护区第三方监测成果编制：资料清单、方案、测点埋设验收、初始值、控制网联测、日报周报月报、穿越工况高频快报、预警报警消警与总结报告。",
+  "version": "1.0.0",
+  "entry": "SKILL.md",
+  "triggers": {
+    "commands": [
+      "/di-bao-monitoring"
+    ],
+    "promptPatterns": [
+      "地保监测",
+      "地铁保护区",
+      "第三方监测",
+      "穿越工况快报",
+      "静力水准快报"
+    ],
+    "fileTypes": [
+      ".xlsx",
+      ".csv"
+    ]
+  },
+  "allowedTools": [],
+  "assets": [
+    "references/crossing-high-frequency-reports.md",
+    "references/periodic-reports-and-alerts.md"
+  ],
+  "priority": 30
+}

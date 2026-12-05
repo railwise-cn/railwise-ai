@@ -1,7 +1,100 @@
-import { useCallback, useMemo, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
+import JSZip from 'jszip'
 import { Activity, CheckCircle2, Loader2, Play, Sparkles, TrendingDown } from 'lucide-react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { prepareEngineeringQuestion } from './engineering-conversation-drafts'
+
+async function readTabularUploadText(file: File): Promise<string> {
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    return file.text()
+  }
+  const zip = await JSZip.loadAsync(await file.arrayBuffer())
+  const sharedStringsXml = await zip.file('xl/sharedStrings.xml')?.async('text')
+  const sharedStrings: string[] = []
+  if (sharedStringsXml) {
+    const siMatches = sharedStringsXml.match(/<si\b[^>]*>[\s\S]*?<\/si>/g) ?? []
+    for (const si of siMatches) {
+      const texts = [...si.matchAll(/<t(?:\s+[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => m[1] ?? '')
+      sharedStrings.push(
+        texts
+          .join('')
+          .replaceAll('&amp;', '&')
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&apos;', "'")
+      )
+    }
+  }
+  const sheetFileName =
+    Object.keys(zip.files)
+      .filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(name))
+      .sort()[0] ?? ''
+  if (!sheetFileName) {
+    throw new Error('未在 Excel (.xlsx) 文件中找到有效工作表。')
+  }
+  const sheetXml = await zip.file(sheetFileName)!.async('text')
+  const colIndexOf = (ref: string): number => {
+    const letters = ref.replace(/[^A-Z]/gi, '').toUpperCase()
+    let idx = 0
+    for (let i = 0; i < letters.length; i += 1) {
+      idx = idx * 26 + (letters.charCodeAt(i) - 64)
+    }
+    return Math.max(0, idx - 1)
+  }
+  const lines: string[] = []
+  for (const rowMatch of sheetXml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    const cells: string[] = []
+    for (const cellMatch of rowMatch[1]!.matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
+      const attrs = cellMatch[1] ?? ''
+      const inner = cellMatch[2] ?? ''
+      const refMatch = /r="([A-Z]+\d+)"/i.exec(attrs)
+      const typeMatch = /t="([^"]+)"/.exec(attrs)
+      const colIdx = refMatch ? colIndexOf(refMatch[1]!) : cells.length
+      let val = ''
+      if (typeMatch?.[1] === 's') {
+        const vMatch = /<v>(\d+)<\/v>/.exec(inner)
+        val = vMatch ? (sharedStrings[Number(vMatch[1])] ?? '') : ''
+      } else if (typeMatch?.[1] === 'inlineStr') {
+        val = [...inner.matchAll(/<t(?:\s+[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => m[1] ?? '').join('')
+      } else {
+        const vMatch = /<v>([\s\S]*?)<\/v>/.exec(inner)
+        val = vMatch ? vMatch[1]!.trim() : ''
+      }
+      while (cells.length < colIdx) cells.push('')
+      cells[colIdx] = val
+    }
+    if (cells.some((c) => c.trim().length > 0)) {
+      lines.push(cells.join(','))
+    }
+  }
+  return lines.join('\n')
+}
+
+function parseSettlementTabularDraft(
+  text: string
+): Array<{ pointId: string; samples: Array<{ day: number; settlementMm: number; loadRatio?: number }> }> {
+  const byPt = new Map<string, Array<{ day: number; settlementMm: number; loadRatio?: number }>>()
+  for (const rawLine of text.trim().split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || /^(?:测点|点号|point|天|day|#)/i.test(line)) continue
+    const cols = line.split(/[,\t]+/).map((s) => s.trim())
+    if (cols.length >= 3 && Number.isFinite(Number(cols[1])) && Number.isFinite(Number(cols[2]))) {
+      const pt = cols[0] || 'P1'
+      const loadRatio = cols[3] !== undefined && cols[3] !== '' && Number.isFinite(Number(cols[3])) ? Number(cols[3]) : undefined
+      const arr = byPt.get(pt) ?? []
+      arr.push({ day: Number(cols[1]), settlementMm: Number(cols[2]), ...(loadRatio !== undefined ? { loadRatio } : {}) })
+      byPt.set(pt, arr)
+    } else if (cols.length >= 2 && Number.isFinite(Number(cols[0])) && Number.isFinite(Number(cols[1]))) {
+      const arr = byPt.get('实测点1') ?? []
+      arr.push({ day: Number(cols[0]), settlementMm: Number(cols[1]) })
+      byPt.set('实测点1', arr)
+    }
+  }
+  return [...byPt.entries()]
+    .map(([pointId, samples]) => ({ pointId, samples: samples.sort((a, b) => a.day - b.day) }))
+    .filter((entry) => entry.samples.length >= 3)
+}
 
 type SettlementModelId = 'auto-best' | 'load-time-exponential' | 'hyperbolic' | 'exponential' | 'hoshino'
 type HsrStructureType = 'bridge-pier' | 'subgrade' | 'tunnel' | 'transition-zone'
@@ -203,6 +296,7 @@ export function HsrSpecialAnalysisPanel({
   activeDatasetId,
   hasDataset,
   runtimeReady,
+  autoHydrate = false,
   onOpenAi
 }: {
   workspaceRoot: string
@@ -212,6 +306,7 @@ export function HsrSpecialAnalysisPanel({
   activeDatasetId?: string
   hasDataset: boolean
   runtimeReady: boolean
+  autoHydrate?: boolean
   onOpenAi: () => void
 }): ReactElement {
   const [subTab, setSubTab] = useState<'settlement' | 'tunnel-saa' | 'slab-track'>('settlement')
@@ -222,6 +317,8 @@ export function HsrSpecialAnalysisPanel({
   const [structureType, setStructureType] = useState<HsrStructureType>('bridge-pier')
   const [preferredModel, setPreferredModel] = useState<SettlementModelId>('auto-best')
   const [settlementReport, setSettlementReport] = useState<SettlementReportView | null>(null)
+  const [settlementCsvDraft, setSettlementCsvDraft] = useState('')
+  const [settlementIsDemo, setSettlementIsDemo] = useState(false)
   const [selectedSettlementPtIdx, setSelectedSettlementPtIdx] = useState(0)
 
   const [saaSectionName, setSaaSectionName] = useState('DK125+420 Ⅳ级围岩拱圈断面')
@@ -232,11 +329,44 @@ export function HsrSpecialAnalysisPanel({
   const [dsmsDraft, setDsmsDraft] = useState('')
   const [saaResult, setSaaResult] = useState<TunnelSaaResultView | null>(null)
   const [dsmsResult, setDsmsResult] = useState<DsmsResultView | null>(null)
+  const [tunnelIsDemo, setTunnelIsDemo] = useState(false)
 
   const [slabTrackCsvDraft, setSlabTrackCsvDraft] = useState('')
   const [slabReport, setSlabReport] = useState<SlabTrackReportView | null>(null)
+  const [slabIsDemo, setSlabIsDemo] = useState(false)
   const [savedNotice, setSavedNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const hydratePersistedRuns = useCallback(async (): Promise<void> => {
+    if (!runtimeReady || !projectId) return
+    try {
+      const res = await rendererRuntimeClient.runtimeRequest(
+        `/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`,
+        'GET'
+      )
+      if (!res?.ok || !res.body) return
+      const payload = JSON.parse(res.body) as {
+        runs?: Array<{ mode: string; result: Record<string, unknown> }>
+      }
+      const runs = Array.isArray(payload.runs) ? payload.runs : []
+      const latestSettlement = runs.find((r) => r.mode === 'settlement')?.result?.report as SettlementReportView | undefined
+      const latestTunnel = runs.find((r) => r.mode === 'tunnel-saa')?.result as { saaResult?: TunnelSaaResultView; dsmsResult?: DsmsResultView | null } | undefined
+      const latestSlab = runs.find((r) => r.mode === 'slab-track')?.result?.report as SlabTrackReportView | undefined
+      if (latestSettlement) setSettlementReport((prev) => prev ?? latestSettlement)
+      if (latestTunnel?.saaResult) {
+        setSaaResult((prev) => prev ?? latestTunnel.saaResult ?? null)
+        setDsmsResult((prev) => prev ?? latestTunnel.dsmsResult ?? null)
+      }
+      if (latestSlab) setSlabReport((prev) => prev ?? latestSlab)
+    } catch {
+      // Ignore hydration failures when backend endpoint is unavailable
+    }
+  }, [projectId, runtimeReady])
+
+  useEffect(() => {
+    if (!autoHydrate) return
+    void hydratePersistedRuns()
+  }, [autoHydrate, hydratePersistedRuns])
 
   const saveMarkdownToWorkspace = useCallback(
     async (fileName: string, content: string): Promise<void> => {
@@ -264,7 +394,18 @@ export function HsrSpecialAnalysisPanel({
       if (!runtimeReady) return
       setBusy(true)
       setErrorMsg(null)
+      setSavedNotice(null)
       try {
+        const uploadedSeries = !useDemoFallback && settlementCsvDraft.trim()
+          ? parseSettlementTabularDraft(settlementCsvDraft)
+          : []
+        if (!useDemoFallback && settlementCsvDraft.trim() && uploadedSeries.length === 0) {
+          throw new Error('沉降数据至少需要 1 个测点且不少于 3 期有效观测（每行：测点, 天数day, 沉降mm[, 荷载比]）。')
+        }
+        const usingDemo = useDemoFallback || (!hasDataset && uploadedSeries.length === 0)
+        if (!usingDemo && uploadedSeries.length === 0 && !activeDatasetId) {
+          throw new Error('当前监测台账尚未就绪，请先导入多期监测台账、上传沉降表或点击“载入示例数据”。')
+        }
         const res = await postHsrSpecialJson<{ mode: string; report: SettlementReportView }>(
           `/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`,
           {
@@ -272,12 +413,18 @@ export function HsrSpecialAnalysisPanel({
             settlementStandard,
             structureType,
             preferredModel,
-            ...(hasDataset && !useDemoFallback && activeDatasetId
-              ? { datasetId: activeDatasetId }
-              : { pointSeries: DEMO_SETTLEMENT_SERIES })
+            ...(uploadedSeries.length > 0
+              ? { pointSeries: uploadedSeries }
+              : usingDemo
+                ? { pointSeries: DEMO_SETTLEMENT_SERIES }
+                : { datasetId: activeDatasetId })
           }
         )
+        if (!usingDemo && res.report.pointEvaluations.length === 0) {
+          throw new Error('当前监测台账未找到不少于 3 期连续观测的沉降测点，未自动回退至示例数据；请补充多期台账或手动载入示例。')
+        }
         setSettlementReport(res.report)
+        setSettlementIsDemo(usingDemo)
         setSelectedSettlementPtIdx(0)
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err))
@@ -285,7 +432,7 @@ export function HsrSpecialAnalysisPanel({
         setBusy(false)
       }
     },
-    [activeDatasetId, hasDataset, preferredModel, projectId, runtimeReady, settlementStandard, structureType]
+    [activeDatasetId, hasDataset, preferredModel, projectId, runtimeReady, settlementCsvDraft, settlementStandard, structureType]
   )
 
   const loadDemoTunnelData = useCallback(() => {
@@ -313,6 +460,7 @@ export function HsrSpecialAnalysisPanel({
           }
         }
       }
+      let usedDemo = useDemo
       if (baseline.length < 4) {
         if (!useDemo && saaAnglesDraft.trim()) {
           throw new Error('SAA 节段倾角至少需要 4 行有效数据（每行格式：基准倾角deg, 本期倾角deg）。')
@@ -320,6 +468,7 @@ export function HsrSpecialAnalysisPanel({
         const demo = buildDemoArchAngles()
         baseline = demo.baseline
         current = demo.current
+        usedDemo = true
       }
       const parsedDsms: Array<{ day: number; chordLengthM: number }> = []
       if (!useDemo && dsmsDraft.trim()) {
@@ -359,6 +508,7 @@ export function HsrSpecialAnalysisPanel({
       })
       setSaaResult(res.saaResult)
       setDsmsResult(res.dsmsResult)
+      setTunnelIsDemo(usedDemo)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -366,13 +516,24 @@ export function HsrSpecialAnalysisPanel({
     }
   }, [dsmsDraft, projectId, runtimeReady, saaAnglesDraft, saaEpochLabel, saaSectionName, saaSegmentLengthM, saaUltimateMm, tunnelStandard])
 
-  const runSlabTrackEval = useCallback(async () => {
+  const loadDemoSlabTrackData = useCallback(() => {
+    const demo = buildDemoSlabTrackRows()
+    setSlabTrackCsvDraft(
+      demo
+        .map((r) => `${r.mileageM},${r.gaugeDevMm},${r.crossLevelDevMm},${r.profileDevMm},${r.alignmentDevMm}`)
+        .join('\n')
+    )
+  }, [])
+
+  const runSlabTrackEval = useCallback(async (useDemo = false) => {
     if (!runtimeReady) return
     setBusy(true)
     setErrorMsg(null)
+    setSavedNotice(null)
     try {
       let rows = buildDemoSlabTrackRows()
-      if (slabTrackCsvDraft.trim()) {
+      let usedDemo = useDemo || !slabTrackCsvDraft.trim()
+      if (!useDemo && slabTrackCsvDraft.trim()) {
         const parsed = slabTrackCsvDraft
           .trim()
           .split(/\r?\n/)
@@ -389,13 +550,18 @@ export function HsrSpecialAnalysisPanel({
             }
           })
           .filter((r) => Number.isFinite(r.mileageM))
-        if (parsed.length >= 3) rows = parsed
+        if (parsed.length < 3) {
+          throw new Error('轨检精调实测数据至少需要 3 行有效断面（每行：里程m, 轨距偏差mm, 水平偏差mm, 高低偏差mm, 轨向偏差mm）。')
+        }
+        rows = parsed
+        usedDemo = false
       }
       const res = await postHsrSpecialJson<{ mode: string; report: SlabTrackReportView }>(
         `/v1/engineering/projects/${encodeURIComponent(projectId)}/hsr-special-analysis`,
         { mode: 'slab-track', trackStandard, rows }
       )
       setSlabReport(res.report)
+      setSlabIsDemo(usedDemo)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -460,7 +626,16 @@ export function HsrSpecialAnalysisPanel({
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-slate-200/85 bg-slate-100/90 p-0.5 text-[11.5px] dark:border-white/10 dark:bg-white/[0.06]">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy || !runtimeReady}
+            onClick={() => void hydratePersistedRuns()}
+            className="inline-flex h-8 items-center rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
+          >
+            读取历史演算
+          </button>
+          <div className="inline-flex rounded-xl border border-slate-200/85 bg-slate-100/90 p-0.5 text-[11.5px] dark:border-white/10 dark:bg-white/[0.06]">
           {(
             [
               ['settlement', '沉降回归预测与稳定评估'],
@@ -481,6 +656,7 @@ export function HsrSpecialAnalysisPanel({
               {label}
             </button>
           ))}
+        </div>
         </div>
       </div>
 
@@ -529,14 +705,63 @@ export function HsrSpecialAnalysisPanel({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void runSettlementEval(!hasDataset)}
+                onClick={() => void runSettlementEval(!hasDataset && !settlementCsvDraft.trim())}
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-accent px-3.5 font-semibold text-white hover:brightness-105 disabled:opacity-50"
               >
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-                <span>{hasDataset ? '拟合当前台账并评估稳定性' : '运行多模型沉降回归示范'}</span>
+                <span>{hasDataset || settlementCsvDraft.trim() ? '拟合当前台账并评估稳定性' : '运行多模型沉降回归示范'}</span>
               </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runSettlementEval(true)}
+                className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+              >
+                <span>载入示例数据</span>
+              </button>
+              <label className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover">
+                <span>导入沉降表 (.csv/.xlsx)</span>
+                <input
+                  type="file"
+                  accept=".csv,.txt,.xlsx"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0]
+                    e.currentTarget.value = ''
+                    if (file) {
+                      void readTabularUploadText(file)
+                        .then((txt) => {
+                          setSettlementCsvDraft(txt)
+                          setSavedNotice(`已载入沉降数据文件：${file.name}`)
+                        })
+                        .catch((err) => setErrorMsg(err instanceof Error ? err.message : String(err)))
+                    }
+                  }}
+                />
+              </label>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2">
+            {settlementReport ? (
+              <button
+                type="button"
+                onClick={() =>
+                  void saveMarkdownToWorkspace(
+                    '沉降回归预测与稳定评估报告.md',
+                    [
+                      `# ${projectName} 沉降回归预测与稳定性评估报告`,
+                      '',
+                      settlementIsDemo ? '> ⚠️ 声明：本报告基于内置示例数据演算，仅用于方法演示，不得作为正式工程验收依据。' : '> 说明：本报告由确定性四模型回归引擎生成（AI 辅助审阅草稿，待专业工程师复核签认）。',
+                      '',
+                      settlementReport.summaryMarkdown
+                    ].join('\n')
+                  )
+                }
+                className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+              >
+                <span>保存报告 (.md)</span>
+              </button>
+            ) : null}
             {settlementReport ? (
               <button
                 type="button"
@@ -559,7 +784,19 @@ export function HsrSpecialAnalysisPanel({
                 <span>让 Survey AI 出具沉降稳定评估报告</span>
               </button>
             ) : null}
+            </div>
           </div>
+
+          {settlementIsDemo && settlementReport ? (
+            <div className="rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-1.5 text-[11.5px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              当前展示为内置示范数据（非本项目实测台账），请导入多期监测数据或上传 `.csv/.xlsx` 沉降表后再出正式评估结论。
+            </div>
+          ) : null}
+          {savedNotice ? (
+            <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11.5px] text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
+              {savedNotice}
+            </p>
+          ) : null}
 
           {settlementReport && settlementReport.pointEvaluations.length > 0 ? (
             <>
@@ -872,12 +1109,16 @@ export function HsrSpecialAnalysisPanel({
                 <span>实测 SAA 节段倾角数据（每行：基准倾角deg, 本期倾角deg；留空将使用内置示例）</span>
                 <input
                   type="file"
-                  accept=".csv,.txt"
+                  accept=".csv,.txt,.xlsx"
                   className="max-w-[140px] text-[10.5px]"
                   onChange={(e) => {
                     const file = e.currentTarget.files?.[0]
                     e.currentTarget.value = ''
-                    if (file) void file.text().then(setSaaAnglesDraft)
+                    if (file) {
+                      void readTabularUploadText(file)
+                        .then(setSaaAnglesDraft)
+                        .catch((err) => setErrorMsg(err instanceof Error ? err.message : String(err)))
+                    }
                   }}
                 />
               </span>
@@ -894,12 +1135,16 @@ export function HsrSpecialAnalysisPanel({
                 <span>实测 DSMS 弦长收敛数据（每行：观测天数day, 测线弦长m；可选）</span>
                 <input
                   type="file"
-                  accept=".csv,.txt"
+                  accept=".csv,.txt,.xlsx"
                   className="max-w-[140px] text-[10.5px]"
                   onChange={(e) => {
                     const file = e.currentTarget.files?.[0]
                     e.currentTarget.value = ''
-                    if (file) void file.text().then(setDsmsDraft)
+                    if (file) {
+                      void readTabularUploadText(file)
+                        .then(setDsmsDraft)
+                        .catch((err) => setErrorMsg(err instanceof Error ? err.message : String(err)))
+                    }
                   }}
                 />
               </span>
@@ -912,6 +1157,11 @@ export function HsrSpecialAnalysisPanel({
               />
             </label>
           </div>
+          {tunnelIsDemo && saaResult ? (
+            <div className="rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-1.5 text-[11.5px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              当前 SAA/DSMS 结果基于内置示例倾角演算；请粘贴或导入 `.csv/.txt/.xlsx` 实测节段倾角数据后再作为正式量测依据。
+            </div>
+          ) : null}
           {savedNotice ? (
             <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11.5px] text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
               {savedNotice}
@@ -1026,16 +1276,72 @@ export function HsrSpecialAnalysisPanel({
                 <option value="metro-gb50308">城市轨道交通整体道床（GB/T 50308：轨距±2.0mm / 10m弦≤2.0mm）</option>
               </select>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void runSlabTrackEval()}
+                onClick={() => void runSlabTrackEval(false)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white"
               >
                 <Activity className="h-3.5 w-3.5" />
                 <span>运行长短弦平顺性核算</span>
               </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={loadDemoSlabTrackData}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+              >
+                <span>填入示例数据</span>
+              </button>
+              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover">
+                <span>导入轨检表 (.csv/.xlsx)</span>
+                <input
+                  type="file"
+                  accept=".csv,.txt,.xlsx"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0]
+                    e.currentTarget.value = ''
+                    if (file) {
+                      void readTabularUploadText(file)
+                        .then((txt) => {
+                          setSlabTrackCsvDraft(txt)
+                          setSavedNotice(`已载入轨检数据文件：${file.name}`)
+                        })
+                        .catch((err) => setErrorMsg(err instanceof Error ? err.message : String(err)))
+                    }
+                  }}
+                />
+              </label>
+              {slabReport ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void saveMarkdownToWorkspace(
+                      '轨道精调几何平顺性核算报告.md',
+                      [
+                        `# ${projectName} 轨道与线路几何平顺性核算报告`,
+                        '',
+                        slabIsDemo ? '> ⚠️ 声明：本报告基于内置 360m 示例段演算，仅用于方法演示。' : '> 说明：本报告由确定性长短弦矢度核算引擎生成（待专业工程师复核签认）。',
+                        '',
+                        `- 适用规范：${slabReport.standardLabelZh ?? trackStandard}`,
+                        `- 核算全长：${slabReport.totalLengthM.toFixed(1)} m（${slabReport.sleeperCount} 处精调断面）`,
+                        `- 最大轨距偏差：±${slabReport.maxAbsGaugeDevMm.toFixed(2)} mm`,
+                        `- 最大水平/超高偏差：±${slabReport.maxAbsCrossLevelDevMm.toFixed(2)} mm`,
+                        `- 最大 3m 扭曲：${slabReport.maxAbsTwist3mMm.toFixed(2)} mm`,
+                        `- 最大 10m 短弦矢度（高低/轨向）：${slabReport.maxChord10mProfileMm.toFixed(2)} / ${slabReport.maxChord10mAlignMm.toFixed(2)} mm`,
+                        `- 最大 30m 中弦矢度（高低/轨向）：${slabReport.maxChord30mProfileMm.toFixed(2)} / ${slabReport.maxChord30mAlignMm.toFixed(2)} mm`,
+                        `- 最大 300m 长弦矢度（高低/轨向）：${slabReport.maxChord300mProfileMm.toFixed(2)} / ${slabReport.maxChord300mAlignMm.toFixed(2)} mm`,
+                        `- 超限断面数：${slabReport.exceededCount} 处（综合结论：${slabReport.passed ? '满足静态精调限差' : '存在超限断面，需模拟复调'}）`
+                      ].join('\n')
+                    )
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+                >
+                  <span>保存报告 (.md)</span>
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -1043,9 +1349,19 @@ export function HsrSpecialAnalysisPanel({
             rows={2}
             value={slabTrackCsvDraft}
             onChange={(e) => setSlabTrackCsvDraft(e.target.value)}
-            placeholder="可选粘贴轨检小车精调实测 CSV（每行：里程m, 轨距偏差mm, 水平偏差mm, 高低偏差mm, 轨向偏差mm）；留空则展示 360m 标准示范段…"
+            placeholder="可选粘贴或导入轨检小车精调实测 CSV/XLSX（每行：里程m, 轨距偏差mm, 水平偏差mm, 高低偏差mm, 轨向偏差mm）；留空则展示 360m 标准示范段…"
             className="w-full rounded-lg border border-ds-border-muted bg-slate-50/70 p-2 font-mono text-[11px] outline-none focus:border-accent dark:bg-white/[0.03]"
           />
+          {slabIsDemo && slabReport ? (
+            <div className="rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-1.5 text-[11.5px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              当前展示为 360m 标准示范段数据；请导入实测轨检 `.csv/.xlsx` 数据后再出正式精调报告。
+            </div>
+          ) : null}
+          {savedNotice ? (
+            <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11.5px] text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
+              {savedNotice}
+            </p>
+          ) : null}
 
           {slabReport ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">

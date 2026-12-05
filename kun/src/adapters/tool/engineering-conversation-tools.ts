@@ -163,7 +163,17 @@ const monitoringRemapToolSchema = z.object({
   expectedRevision: z.number().int().nonnegative().default(0),
   fieldMapping: FieldMappingV1,
   syncProjectUnit: z.boolean().default(true),
+  thresholds: z.record(z.string(), z.number().finite()).optional(),
+  acceptWarningFindingIds: z.array(z.string().min(1)).max(200).optional(),
   runAnalysis: z.boolean().default(true)
+}).strict()
+
+const finalizeDeliverableToolSchema = z.object({
+  datasetId: z.string().min(1).optional(),
+  analysisId: z.string().min(1).optional(),
+  adjustmentIds: z.array(z.string().min(1)).max(50).optional(),
+  deformationIds: z.array(z.string().min(1)).max(50).optional(),
+  segmentComparisonIds: z.array(z.string().min(1)).max(50).optional()
 }).strict()
 
 export function buildEngineeringConversationTools(
@@ -171,7 +181,18 @@ export function buildEngineeringConversationTools(
   getOrchestrator: () => EngineeringAiOrchestrator,
   evidenceReader?: SurveyEvidenceReader,
   surveyService?: Pick<SurveyService, 'configureControlPackage'>,
-  engineeringService?: Pick<EngineeringService, 'runHsrSpecialAnalysis' | 'remapDataset' | 'validateDataset' | 'createAnalysis'>
+  engineeringService?: Pick<
+    EngineeringService,
+    | 'runHsrSpecialAnalysis'
+    | 'remapDataset'
+    | 'validateDataset'
+    | 'createAnalysis'
+    | 'getProject'
+    | 'updateProject'
+    | 'getProjectOverview'
+    | 'acceptWarningFinding'
+    | 'previewReport'
+  >
 ): CapabilityToolProvider {
   const projectForThread = async (threadId: string): Promise<string> => {
     const thread = await threadStore.get(threadId)
@@ -409,48 +430,118 @@ export function buildEngineeringConversationTools(
                 return { output: engineeringService.runHsrSpecialAnalysis(projectId, parsed) }
               }
             }),
+            ...(['monitoring_remap_and_analyze', 'monitoring_remap_and_configure'] as const).map((toolName) =>
+              LocalToolHost.defineTool({
+                name: toolName,
+                shouldAdvertise: (context) =>
+                  context.engineeringConversationEnabled === true ||
+                  context.allowedToolNames?.includes(toolName) === true,
+                description: 'Remap monitoring dataset columns (point, timestamp, value, periodDelta, initialValue, cumulative, rate, unit, monitoringItem, controlThreshold), optionally update project thresholds, sync project unit, accept non-blocking warning findings, validate, and run deterministic monitoring analysis in one step.',
+                inputSchema: z.toJSONSchema(monitoringRemapToolSchema),
+                policy: 'auto',
+                execute: async (args, context) => {
+                  const parsed = monitoringRemapToolSchema.parse(args)
+                  const projectId = await projectForThread(context.threadId)
+                  const key = `ai-mon-cfg:${toolName}:${context.turnId}:${draftFingerprint(parsed)}`.slice(0, 180)
+                  if (parsed.thresholds && Object.keys(parsed.thresholds).length > 0 && engineeringService.getProject && engineeringService.updateProject) {
+                    const currentProject = engineeringService.getProject(projectId)
+                    if (currentProject) {
+                      engineeringService.updateProject(projectId, {
+                        thresholds: { ...currentProject.thresholds, ...parsed.thresholds },
+                        expectedRevision: currentProject.revision,
+                        idempotencyKey: `${key}:thr`.slice(0, 200)
+                      })
+                    }
+                  }
+                  const remapped = await engineeringService.remapDataset({
+                    datasetId: parsed.datasetId,
+                    expectedRevision: parsed.expectedRevision,
+                    fieldMapping: parsed.fieldMapping,
+                    syncProjectUnit: parsed.syncProjectUnit,
+                    idempotencyKey: key
+                  })
+                  let currentDataset = remapped.dataset
+                  if (parsed.acceptWarningFindingIds?.length && engineeringService.acceptWarningFinding) {
+                    for (const [idx, findingId] of parsed.acceptWarningFindingIds.entries()) {
+                      const target = currentDataset.findings.find((f) => f.id === findingId && f.severity !== 'blocking')
+                      if (!target) continue
+                      currentDataset = engineeringService.acceptWarningFinding({
+                        datasetId: currentDataset.id,
+                        findingId,
+                        expectedRevision: currentDataset.revision,
+                        idempotencyKey: `${key}:acc:${idx}`.slice(0, 200)
+                      })
+                    }
+                  }
+                  const analysis = parsed.runAnalysis
+                    ? engineeringService.createAnalysis({
+                        projectId,
+                        datasetId: currentDataset.id,
+                        expectedRevision: currentDataset.revision,
+                        idempotencyKey: `${key}:an`.slice(0, 200)
+                      })
+                    : null
+                  return {
+                    output: {
+                      datasetId: currentDataset.id,
+                      revision: currentDataset.revision,
+                      observationCount: currentDataset.observationCount,
+                      projectUnit: remapped.project.unit,
+                      thresholds: remapped.project.thresholds,
+                      openBlockingFindings: currentDataset.findings.filter((f) => f.status === 'open' && f.severity === 'blocking').length,
+                      openWarningFindings: currentDataset.findings.filter((f) => f.status === 'open' && f.severity === 'warning').length,
+                      analysisSummary: analysis
+                        ? {
+                            analysisId: analysis.id,
+                            pointCount: analysis.results.length,
+                            alarmPoints: analysis.results.filter((r) => r.thresholdStatus === 'alarm').map((r) => r.point),
+                            warningPoints: analysis.results.filter((r) => r.thresholdStatus === 'warning').map((r) => r.point)
+                          }
+                        : null
+                    }
+                  }
+                }
+              })
+            ),
             LocalToolHost.defineTool({
-              name: 'monitoring_remap_and_analyze',
+              name: 'engineering_finalize_deliverable',
               shouldAdvertise: (context) =>
                 context.engineeringConversationEnabled === true ||
-                context.allowedToolNames?.includes('monitoring_remap_and_analyze') === true,
-              description: 'Remap monitoring dataset columns (point, timestamp, value, cumulative, rate, unit, monitoringItem, controlThreshold), optionally align project unit, validate findings, and run deterministic monitoring analysis in one step.',
-              inputSchema: z.toJSONSchema(monitoringRemapToolSchema),
+                context.allowedToolNames?.includes('engineering_finalize_deliverable') === true,
+              description: 'Generate the deterministic engineering deliverable draft bundle (DOCX & PDF with embedded monitoring deformation trend charts, evidence.xlsx, professional.xlsx, professional-review.json, and SHA-256 digest list) for human engineer review and sign-off. Never fakes human approval or signs off on behalf of a licensed engineer.',
+              inputSchema: z.toJSONSchema(finalizeDeliverableToolSchema),
               policy: 'auto',
               execute: async (args, context) => {
-                const parsed = monitoringRemapToolSchema.parse(args)
+                const parsed = finalizeDeliverableToolSchema.parse(args)
                 const projectId = await projectForThread(context.threadId)
-                const key = `ai-mon-remap:${context.turnId}:${draftFingerprint(parsed)}`.slice(0, 180)
-                const remapped = await engineeringService.remapDataset({
-                  datasetId: parsed.datasetId,
-                  expectedRevision: parsed.expectedRevision,
-                  fieldMapping: parsed.fieldMapping,
-                  syncProjectUnit: parsed.syncProjectUnit,
+                const overview = engineeringService.getProjectOverview(projectId)
+                const datasetId = parsed.datasetId ?? overview.datasets[0]?.id
+                const dataset = datasetId ? overview.datasets.find((d) => d.id === datasetId) : undefined
+                const analysisId = parsed.analysisId ?? (dataset ? overview.analyses.find((a) => a.datasetId === dataset.id)?.id : undefined)
+                const expectedRevision = dataset ? dataset.revision : overview.project.revision
+                const key = `ai-deliverable:${context.turnId}:${draftFingerprint({ projectId, datasetId, analysisId, ...parsed })}`.slice(0, 200)
+                const preview = await engineeringService.previewReport({
+                  projectId,
+                  ...(datasetId ? { datasetId } : {}),
+                  ...(analysisId ? { analysisId } : {}),
+                  ...(parsed.adjustmentIds?.length ? { adjustmentIds: parsed.adjustmentIds } : {}),
+                  ...(parsed.deformationIds?.length ? { deformationIds: parsed.deformationIds } : {}),
+                  ...(parsed.segmentComparisonIds?.length ? { segmentComparisonIds: parsed.segmentComparisonIds } : {}),
+                  expectedRevision,
                   idempotencyKey: key
                 })
-                const analysis = parsed.runAnalysis
-                  ? engineeringService.createAnalysis({
-                      projectId,
-                      datasetId: remapped.dataset.id,
-                      expectedRevision: remapped.dataset.revision,
-                      idempotencyKey: `${key}:an`.slice(0, 200)
-                    })
-                  : null
                 return {
                   output: {
-                    datasetId: remapped.dataset.id,
-                    revision: remapped.dataset.revision,
-                    observationCount: remapped.dataset.observationCount,
-                    projectUnit: remapped.project.unit,
-                    openBlockingFindings: remapped.dataset.findings.filter((f) => f.status === 'open' && f.severity === 'blocking').length,
-                    analysisSummary: analysis
-                      ? {
-                          analysisId: analysis.id,
-                          pointCount: analysis.results.length,
-                          alarmPoints: analysis.results.filter((r) => r.thresholdStatus === 'alarm').map((r) => r.point),
-                          warningPoints: analysis.results.filter((r) => r.thresholdStatus === 'warning').map((r) => r.point)
-                        }
-                      : null
+                    runId: preview.run.id,
+                    status: 'draft',
+                    reviewRequired: true,
+                    files: preview.files.map((f) => ({
+                      path: f.path,
+                      mediaType: f.mediaType,
+                      sha256: f.sha256,
+                      sizeBytes: f.sizeBytes
+                    })),
+                    message: '已生成待审查正式成果草稿包（含嵌入式监测趋势图 DOCX/PDF/XLSX 及完整 SHA-256 哈希），请由专业工程师复核签认后归档。'
                   }
                 }
               }
