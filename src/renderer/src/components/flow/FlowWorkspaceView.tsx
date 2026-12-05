@@ -5,7 +5,7 @@ import {
   Background, Controls, Handle, MiniMap, Position, ReactFlow, addEdge, applyEdgeChanges,
   type Connection, type Edge, type EdgeChange, type Node, type NodeChange, type NodeProps, type ReactFlowInstance
 } from '@xyflow/react'
-import { AlertTriangle, Archive, CheckCircle2, ChevronRight, Download, History, Loader2, Play, Save, Send, Square, TestTube2, Trash2, Workflow } from 'lucide-react'
+import { AlertTriangle, Archive, CheckCircle2, ChevronRight, Download, History, Loader2, MoreHorizontal, Play, Plus, Save, Send, Square, TestTube2, Trash2, Workflow } from 'lucide-react'
 import { confirmDialog } from '../../lib/confirm-dialog'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import { flowMatchesFilter, type FlowListFilter } from './flow-filter'
@@ -111,7 +111,27 @@ export function FlowWorkspaceView({ leftSidebarCollapsed, onToggleLeftSidebar, f
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null); const [runDetails, setRunDetails] = useState<FlowRunDetails | null>(null)
   const [testNodeResult, setTestNodeResult] = useState<{ nodeId: string; output: unknown } | null>(null)
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<Node<FlowNodeData>, Edge> | null>(null)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const moreMenuRef = useRef<HTMLDivElement>(null)
   const zh = /^zh/i.test(i18n.resolvedLanguage ?? i18n.language)
+
+  useEffect(() => {
+    if (!moreMenuOpen) return
+    const handlePointerDown = (event: MouseEvent): void => {
+      if (moreMenuRef.current && event.target instanceof globalThis.Node && !moreMenuRef.current.contains(event.target)) {
+        setMoreMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMoreMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [moreMenuOpen])
   const savedActiveFlow = useMemo(() => flows.find((item) => item.id === activeId) ?? null, [activeId, flows])
   const isDirty = useMemo(() => {
     if (!draft || !savedActiveFlow) return false
@@ -361,69 +381,167 @@ export function FlowWorkspaceView({ leftSidebarCollapsed, onToggleLeftSidebar, f
   const exportRedacted = async () => { if (!draft) return; setBusy('export'); try { const result = await runtimeJson<{ flow: unknown }>(`/v1/flows/${draft.id}/export`); const json = `${JSON.stringify(result.flow, null, 2)}\n`; const saved = await window.workwise.saveWorkspaceFileAs({ suggestedName: `${safeFileName(draft.name)}.workwise-flow.json`, dataBase64: utf8Base64(json), mimeType: 'application/json' }); if (!saved.ok && !saved.canceled) throw new Error(saved.message) } catch (reason) { setError(flowViewError(reason)) } finally { setBusy(null) } }
   const runAction = async (action: 'resume' | 'retry' | 'approve' | 'reject', nodeId?: string) => { if (!selectedRunId) return; setBusy(action); try { if (action === 'approve' || action === 'reject') await runtimeJson('/v1/flow-runs/decision', 'POST', { runId: selectedRunId, nodeId, decision: action }); else await runtimeJson(`/v1/flow-runs/${selectedRunId}/${action}`, 'POST', action === 'retry' ? { nodeId } : {}); const details = await runtimeJson<FlowRunDetails>(`/v1/flow-runs/${selectedRunId}`); setRunDetails(details); setRuns((current) => current.map((item) => item.id === details.run.id ? details.run : item)) } catch (reason) { setError(flowViewError(reason)) } finally { setBusy(null) } }
 
-  if (draft && typeof draft.variables.surveyDraftId === 'string') return <div className="ds-opaque-work-surface flex h-full min-h-0 flex-col bg-ds-main text-ds-ink">
-    <header className={`ds-drag flex min-h-14 shrink-0 items-center gap-3 border-b border-ds-border bg-ds-card px-4 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`}>
-      {leftSidebarCollapsed ? <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar} title={t('surveyReviewFlowSidebar')} ariaLabel={t('surveyReviewFlowSidebar')} /> : null}
-      <Workflow className="h-5 w-5 text-accent" aria-hidden="true" /><h1 className="text-base font-semibold">{t('surveyReviewFlowTitle')}</h1>
+  if (draft && typeof draft.variables.surveyDraftId === 'string') return <div className="flow-workspace-shell ds-opaque-work-surface flex h-full min-h-0 flex-col bg-ds-main text-ds-ink">
+    <header className="ds-drag flex h-12 shrink-0 items-center gap-2 border-b border-ds-border-muted bg-ds-card px-3.5">
+      <div className={`flex min-w-0 flex-1 items-center gap-2 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`}>
+        {leftSidebarCollapsed ? <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar} title={t('surveyReviewFlowSidebar')} ariaLabel={t('surveyReviewFlowSidebar')} /> : null}
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+          <Workflow className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+        <h1 className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-ds-ink">{t('surveyReviewFlowTitle')}</h1>
+      </div>
     </header>
     <SurveyReviewFlowPanel key={`${draft.id}:${selectedRunId}`} name={draft.name} draftId={draft.variables.surveyDraftId} workspace={draft.workspace} details={runDetails} busy={busy !== null} error={error !== null}
       onAction={(action, nodeId) => void runAction(action, nodeId)} onCancel={() => void cancelRun()} onReturn={() => useChatStore.getState().openEngineering()}
       onAdvanced={() => runDetails ? <RunDetailsPanel details={runDetails} nodes={draft.nodes} onAction={(action, nodeId) => void runAction(action, nodeId)} busy={busy !== null} /> : <p className="pb-3 text-xs text-ds-muted">{t('surveyReviewFlowStatus.loading')}</p>} />
   </div>
 
-  return <div className="ds-opaque-work-surface flex h-full min-h-0 flex-col bg-ds-main text-ds-ink">
-    <header className={`ds-drag flex min-h-14 shrink-0 flex-wrap items-center gap-2.5 border-b border-ds-border bg-ds-card px-4 py-2 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`}>
-      {leftSidebarCollapsed ? <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar} title={t('sidebarExpand')} ariaLabel={t('sidebarExpand')} /> : null}
-      <Workflow className="h-5 w-5 shrink-0 text-accent" aria-hidden="true" />
-      <h1 className="text-[16px] font-semibold">{t(filter === 'scheduled' ? 'workflow.scheduledTitle' : 'flow')}</h1>
-      <select className="ds-no-drag min-w-0 max-w-[220px] rounded-lg border border-ds-border bg-ds-main px-3 py-1.5 text-[13px] text-ds-ink"
-        aria-label={t('workflow.select')} value={activeId ?? ''} onChange={(event) => {
-          const targetId = event.target.value
-          const proceed = async (): Promise<void> => {
-            if (isDirty) {
-              const ok = await confirmDialog(zh ? '当前流程有未保存的修改，确定切换并放弃这些改动吗？' : 'Discard unsaved changes to this flow?')
-              if (!ok) return
+  return <div className="flow-workspace-shell ds-opaque-work-surface flex h-full min-h-0 flex-col bg-ds-main text-ds-ink">
+    <header className="ds-drag relative flex h-12 shrink-0 items-center gap-2 border-b border-ds-border-muted bg-ds-card px-3.5">
+      <div className={`flex min-w-0 flex-1 items-center gap-2 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`}>
+        {leftSidebarCollapsed ? <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar} title={t('sidebarExpand')} ariaLabel={t('sidebarExpand')} /> : null}
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+          <Workflow className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+        <h1 className="min-w-0 truncate text-[13.5px] font-semibold tracking-[-0.01em] text-ds-ink">{t(filter === 'scheduled' ? 'workflow.scheduledTitle' : 'flow')}</h1>
+        <select className="ds-no-drag h-8 min-w-0 max-w-[180px] flex-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink outline-none focus:border-accent"
+          aria-label={t('workflow.select')} value={activeId ?? ''} onChange={(event) => {
+            const targetId = event.target.value
+            const proceed = async (): Promise<void> => {
+              if (isDirty) {
+                const ok = await confirmDialog(zh ? '当前流程有未保存的修改，确定切换并放弃这些改动吗？' : 'Discard unsaved changes to this flow?')
+                if (!ok) return
+              }
+              const flow = visibleFlows.find((item) => item.id === targetId) ?? null
+              activeIdRef.current = flow?.id ?? null
+              setActiveId(flow?.id ?? null)
+              setDraft(flow)
+              setSelectedNodeId(null)
+              setTestNodeResult(null)
             }
-            const flow = visibleFlows.find((item) => item.id === targetId) ?? null
-            activeIdRef.current = flow?.id ?? null
-            setActiveId(flow?.id ?? null)
-            setDraft(flow)
-            setSelectedNodeId(null)
-            setTestNodeResult(null)
-          }
-          void proceed()
-        }}>
-        <option value="">{t('workflow.select')}</option>{visibleFlows.map((flow) => <option key={flow.id} value={flow.id}>{flow.name}</option>)}
-      </select>
-      {draft ? (
-        <input
-          value={draft.name}
-          onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-          aria-label={zh ? '流程名称' : 'Flow name'}
-          className="ds-no-drag min-w-[140px] max-w-[220px] rounded-lg border border-transparent bg-transparent px-2 py-1 text-[13px] font-medium text-ds-ink hover:border-ds-border focus:border-accent focus:bg-ds-main focus:outline-none"
-        />
-      ) : null}
-      {isDirty ? <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-200">{zh ? '未保存' : 'Unsaved'}</span> : null}
-      <button className="ds-no-drag rounded-lg border border-ds-border bg-ds-main px-3 py-1.5 text-[13px] text-ds-ink hover:bg-ds-hover" onClick={() => void createFlow()}>{t('workflow.create')}</button>
-      <div className="ml-auto flex max-w-full flex-wrap gap-2">
-        {draft?.variables.taskSchedule ? <button disabled={busy !== null} className="ds-no-drag rounded-lg border border-ds-border px-3 py-1.5 text-[13px]" onClick={() => void setScheduleEnabled(draft.variables.enabled === false)}>{t(draft.variables.enabled === false ? 'workflow.enableSchedule' : 'workflow.pauseSchedule')}</button> : null}
-        {busy ? <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" /> : null}
-        <Action icon={<Save />} label={t('workflow.save')} disabled={busy !== null || !draft} onClick={() => void save()} />
-        <Action icon={<CheckCircle2 />} label={t('workflow.validate')} disabled={busy !== null || !draft} onClick={() => void validate()} />
-        <Action icon={<Download />} label={t('workflow.export')} disabled={busy !== null || !draft} onClick={() => void exportRedacted()} />
-        <Action icon={<Archive />} label={zh ? '归档' : 'Archive'} disabled={busy !== null || !draft} onClick={() => void archiveActiveFlow()} />
-        <Action icon={<Send />} label={t('workflow.publish')} disabled={busy !== null || !draft} primary onClick={() => void publish()} />
+            void proceed()
+          }}>
+          <option value="">{t('workflow.select')}</option>{visibleFlows.map((flow) => <option key={flow.id} value={flow.id}>{flow.name}</option>)}
+        </select>
+        {isDirty ? <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 text-[11.5px] font-medium text-amber-700 dark:text-amber-200">{zh ? '未保存' : 'Unsaved'}</span> : null}
+      </div>
+      <div className="ds-no-drag ml-auto flex shrink-0 items-center gap-1.5">
+        {busy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" aria-hidden="true" /> : null}
+        <Action icon={<Save />} label={t('workflow.save')} hideLabelOnNarrow disabled={busy !== null || !draft} onClick={() => void save()} />
+        <Action icon={<Send />} label={t('workflow.publish')} hideLabelOnNarrow disabled={busy !== null || !draft} accentOutline onClick={() => void publish()} />
         <Action icon={<Play />} label={t('workflow.run')} disabled={busy !== null || !draft} primary onClick={() => void run()} />
         {runs.some((item) => ['queued', 'running', 'waiting_approval', 'paused', 'interrupted'].includes(item.status))
           ? <Action icon={<Square />} label={t('cancel')} disabled={busy !== null || !draft} onClick={() => void cancelRun()} /> : null}
+        <div className="relative shrink-0" ref={moreMenuRef}>
+          <button
+            type="button"
+            onClick={() => setMoreMenuOpen((open) => !open)}
+            title={t('writeMoreActions')}
+            aria-label={t('writeMoreActions')}
+            aria-expanded={moreMenuOpen}
+            aria-haspopup="menu"
+            className={`ds-no-drag inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition ${
+              moreMenuOpen
+                ? 'border-accent/40 bg-accent/10 text-accent'
+                : 'border-ds-border bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+            }`}
+          >
+            <MoreHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </button>
+          <div
+            role="menu"
+            hidden={!moreMenuOpen}
+            className={`absolute right-0 top-full z-40 mt-1 w-56 rounded-xl border border-ds-border bg-ds-card p-1.5 shadow-xl ${moreMenuOpen ? 'block' : 'hidden'}`}
+          >
+            {draft ? (
+              <div className="mb-1 border-b border-ds-border-muted px-1.5 pb-2 pt-1">
+                <label className="block text-[11px] font-medium text-ds-muted">
+                  <span className="mb-1 block">{zh ? '流程名称' : 'Flow name'}</span>
+                  <input
+                    value={draft.name}
+                    onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                    aria-label={zh ? '流程名称' : 'Flow name'}
+                    className="h-8 w-full rounded-lg border border-ds-border bg-ds-main px-2 text-[12px] font-medium text-ds-ink outline-none focus:border-accent"
+                  />
+                </label>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              role="menuitem"
+              className="flex min-h-8 w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
+              onClick={() => {
+                setMoreMenuOpen(false)
+                void createFlow()
+              }}
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0 text-ds-muted" aria-hidden="true" />
+              {t('workflow.create')}
+            </button>
+            {draft?.variables.taskSchedule ? (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy !== null}
+                className="flex min-h-8 w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  void setScheduleEnabled(draft.variables.enabled === false)
+                }}
+              >
+                <Workflow className="h-3.5 w-3.5 shrink-0 text-ds-muted" aria-hidden="true" />
+                {t(draft.variables.enabled === false ? 'workflow.enableSchedule' : 'workflow.pauseSchedule')}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy !== null || !draft}
+              className="flex min-h-8 w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45"
+              onClick={() => {
+                setMoreMenuOpen(false)
+                void validate()
+              }}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-ds-muted" aria-hidden="true" />
+              {t('workflow.validate')}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy !== null || !draft}
+              className="flex min-h-8 w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45"
+              onClick={() => {
+                setMoreMenuOpen(false)
+                void exportRedacted()
+              }}
+            >
+              <Download className="h-3.5 w-3.5 shrink-0 text-ds-muted" aria-hidden="true" />
+              {t('workflow.export')}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy !== null || !draft}
+              className="flex min-h-8 w-full items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45"
+              onClick={() => {
+                setMoreMenuOpen(false)
+                void archiveActiveFlow()
+              }}
+            >
+              <Archive className="h-3.5 w-3.5 shrink-0 text-ds-muted" aria-hidden="true" />
+              {zh ? '归档' : 'Archive'}
+            </button>
+          </div>
+        </div>
       </div>
     </header>
     {error ? <div className="border-b border-ds-border bg-ds-card px-4 py-2 text-xs">
       <p role="alert" className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />{t(error.key)}</p>
       {error.detail ? <TechnicalDetails><pre className="whitespace-pre-wrap break-words">{error.detail}</pre></TechnicalDetails> : null}
     </div> : null}
-    <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(320px,1fr)_auto] lg:grid-cols-[220px_minmax(360px,1fr)_320px] lg:grid-rows-1">
-      <aside className="max-h-44 overflow-y-auto border-b border-r border-ds-border bg-ds-card p-3 lg:max-h-none">
+    <div className="flow-studio-grid min-h-0 flex-1">
+      <aside className="flow-studio-catalogue min-h-0 overflow-y-auto bg-ds-card p-3">
         <div className="mb-3 text-[12px] font-semibold text-ds-muted">{t('workflow.catalogue')}</div>
         {registry.length === 0 && busy === 'loading' ? <LoadingState label={t('workflow.catalogueLoading')} /> : groupRegistry(registry).map(([category, entries]) => <section key={category} className="mb-4">
           <h2 className="mb-1.5 text-[11px] font-medium text-ds-muted">{t(`workflow.category.${category}`, { defaultValue: t('workflow.category.other') })}</h2>
@@ -437,7 +555,7 @@ export function FlowWorkspaceView({ leftSidebarCollapsed, onToggleLeftSidebar, f
         </section>)}
       </aside>
       <main className="relative min-h-[320px] min-w-0 bg-[radial-gradient(circle,rgba(148,163,184,0.35)_1px,transparent_1px)] [background-size:20px_20px]">{busy === 'loading' && !draft ? <LoadingState label={t('workflow.loading')} /> : !draft ? <EmptyState onCreate={() => void createFlow()} /> : <ReactFlow key={draft.id} aria-label={t('workflow.canvas')} className="h-full w-full" style={{ width: '100%', height: '100%' }} nodes={nodes} edges={edges} nodeTypes={FLOW_NODE_TYPES} onInit={setFlowInstance} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={(_, node) => setSelectedNodeId(node.id)} fitView fitViewOptions={{ padding: 0.2, minZoom: 0.4, maxZoom: 1.2 }} deleteKeyCode={['Backspace', 'Delete']} selectionOnDrag multiSelectionKeyCode="Shift"><MiniMap pannable zoomable nodeColor="#2563eb" /><Controls /><Background gap={20} size={1} color="transparent" /></ReactFlow>}</main>
-      <aside className="min-h-0 overflow-y-auto border-l border-ds-border bg-ds-card p-4">
+      <aside className="flow-studio-inspector min-h-0 overflow-y-auto bg-ds-card p-4">
         {draft ? (
           <details className="mb-4 rounded-lg border border-ds-border bg-ds-main/40 p-2.5 text-xs">
             <summary className="cursor-pointer font-medium text-ds-ink">{zh ? '流程信息与全局变量' : 'Flow metadata & variables'}</summary>
@@ -477,8 +595,8 @@ export function FlowWorkspaceView({ leftSidebarCollapsed, onToggleLeftSidebar, f
           busy={busy === 'test'}
         />
         <div className="my-5 border-t border-ds-border" />
-        <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold"><History className="h-4 w-4" aria-hidden="true" />{t('workflow.history')}</div>
-        <div className="space-y-2">{runs.slice(0, 20).map((runItem) => <button type="button" onClick={() => setSelectedRunId(runItem.id)} key={runItem.id} className={`w-full rounded-lg border p-2 text-left text-[11px] ${selectedRunId === runItem.id ? 'border-accent bg-accent/10' : 'border-ds-border bg-ds-main/30'}`}><div className="flex items-center justify-between"><time dateTime={runItem.startedAt}>{new Date(runItem.startedAt).toLocaleString(i18n.language)}</time><Status value={runItem.status} /></div></button>)}</div>
+        <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold"><History className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">{t('workflow.history')}</span></div>
+        <div className="space-y-2">{runs.slice(0, 20).map((runItem) => <button type="button" onClick={() => setSelectedRunId(runItem.id)} key={runItem.id} className={`w-full rounded-lg border p-2 text-left text-[11px] ${selectedRunId === runItem.id ? 'border-accent bg-accent/10' : 'border-ds-border bg-ds-main/30'}`}><div className="flex min-w-0 items-center justify-between gap-2"><time className="min-w-0 truncate" dateTime={runItem.startedAt}>{new Date(runItem.startedAt).toLocaleString(i18n.language)}</time><Status value={runItem.status} /></div></button>)}</div>
         {runDetails ? <RunDetailsPanel details={runDetails} nodes={draft?.nodes} onAction={(action, nodeId) => void runAction(action, nodeId)} busy={busy !== null} /> : null}
         {issues.length ? <section className="mt-5 border-t border-ds-border pt-3"><p role="status" className="text-xs">{t('workflow.validationIssues', { count: issues.length })}</p><TechnicalDetails><ul>{issues.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}</ul></TechnicalDetails></section> : null}
       </aside>
@@ -504,13 +622,13 @@ function FlowNodeCard({ data, selected }: NodeProps<Node<FlowNodeData>>): ReactE
     <div className="flex min-h-8 justify-between gap-4 px-2 py-2">
       <div className="space-y-1">{data.registry?.inputs.map((port) => {
         const name = t(`workflow.port.${port.id}`, { defaultValue: port.label })
-        return <div key={port.id} className="relative flex min-h-4 items-center pl-1 text-[9.5px] text-ds-muted">
+        return <div key={port.id} className="relative flex min-h-4 items-center pl-1 text-[11px] text-ds-muted">
           <Handle id={port.id} type="target" position={Position.Left} aria-label={name} style={{ top: '50%', left: -12, background: PORT_COLORS[port.type] }} />{name}
         </div>
       })}</div>
       <div className="ml-auto space-y-1">{data.registry?.outputs.map((port) => {
         const name = t(`workflow.port.${port.id}`, { defaultValue: port.label })
-        return <div key={port.id} className="relative flex min-h-4 items-center justify-end pr-1 text-right text-[9.5px] text-ds-muted">{name}
+        return <div key={port.id} className="relative flex min-h-4 items-center justify-end pr-1 text-right text-[11px] text-ds-muted">{name}
           <Handle id={port.id} type="source" position={Position.Right} aria-label={name} style={{ top: '50%', right: -12, background: PORT_COLORS[port.type] }} />
         </div>
       })}</div>
@@ -599,26 +717,26 @@ export function FlowNodeInspector({ node, entry, allNodes, registry, variables, 
   const changeBinding = (portId: string, binding: FlowBinding) => onChange({ ...node, bindings: { ...node.bindings, [portId]: binding } })
   const portOptions = allNodes.filter((item) => item.id !== node.id).flatMap((item) => (registry.find((candidate) => candidate.type === item.type)?.outputs ?? []).map((port) => ({ value: `${item.id}:${port.id}`, label: `${item.label} · ${port.label}` })))
   return <div>
-    <div className="mb-3 flex items-center justify-between gap-2">
-      <span className="text-[13px] font-semibold">{t('workflow.stepSettings')}</span>
+    <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+      <span className="min-w-0 truncate text-[13px] font-semibold">{t('workflow.stepSettings')}</span>
       {onDelete ? (
         <button
           type="button"
           onClick={onDelete}
-          className="inline-flex items-center gap-1 rounded-md border border-ds-border px-2 py-1 text-[11px] text-ds-muted transition hover:border-red-300 hover:bg-red-500/10 hover:text-red-600"
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border px-2 py-1 text-[11px] text-ds-muted transition hover:border-red-300 hover:bg-red-500/10 hover:text-red-600"
           title={zh ? '删除节点' : 'Delete node'}
         >
-          <Trash2 className="h-3 w-3" />
+          <Trash2 className="h-3 w-3 shrink-0" />
           {zh ? '删除' : 'Delete'}
         </button>
       ) : null}
     </div>
     <Field label={t('workflow.stepName')}><input value={node.label} onChange={(event) => onChange({ ...node, label: event.target.value })} /></Field>
-    {entry?.inputs.length ? <section className="mt-4"><div className="text-[11px] font-semibold text-ds-muted">{zh ? '输入绑定' : 'Input bindings'}</div>{entry.inputs.map((port) => { const binding = bindings[port.id] ?? { kind: 'literal', value: '' }; return <div key={port.id} className="mt-2 rounded-lg border border-ds-border bg-ds-main/30 p-2"><div className="flex items-center justify-between text-[11px]"><span>{port.label}{port.required ? ' *' : ''}</span><span className="text-[9px] text-ds-faint">{port.type}</span></div><select className="mt-1 w-full rounded border border-ds-border bg-ds-main px-2 py-1 text-[11px] text-ds-ink" value={binding.kind} onChange={(event) => changeBinding(port.id, event.target.value === 'variable' ? { kind: 'variable', variable: Object.keys(variables)[0] ?? '' } : event.target.value === 'port' ? { kind: 'port', nodeId: '', portId: '' } : { kind: 'literal', value: '' })}><option value="literal">{zh ? '常量' : 'Literal'}</option><option value="variable">{zh ? '流程变量' : 'Variable'}</option><option value="port">{zh ? '节点输出' : 'Node output'}</option></select>{binding.kind === 'literal' ? <BufferedJsonTextarea className="mt-1" rows={2} value={binding.value} onCommit={(val) => changeBinding(port.id, { kind: 'literal', value: val })} /> : binding.kind === 'variable' ? <select className="mt-1 w-full rounded border border-ds-border bg-ds-main px-2 py-1 text-[11px] text-ds-ink" value={binding.variable} onChange={(event) => changeBinding(port.id, { kind: 'variable', variable: event.target.value })}><option value="">{zh ? '选择变量' : 'Select variable'}</option>{Object.keys(variables).map((key) => <option key={key}>{key}</option>)}</select> : <select className="mt-1 w-full rounded border border-ds-border bg-ds-main px-2 py-1 text-[11px] text-ds-ink" value={`${binding.nodeId}:${binding.portId}`} onChange={(event) => { const [nodeId, portId] = event.target.value.split(':'); changeBinding(port.id, { kind: 'port', nodeId: nodeId ?? '', portId: portId ?? '' }) }}><option value=":">{zh ? '选择节点输出' : 'Select node output'}</option>{portOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>}</div> })}</section> : null}
+    {entry?.inputs.length ? <section className="mt-4"><div className="text-[11.5px] font-semibold text-ds-muted">{zh ? '输入绑定' : 'Input bindings'}</div>{entry.inputs.map((port) => { const binding = bindings[port.id] ?? { kind: 'literal', value: '' }; return <div key={port.id} className="mt-2 rounded-lg border border-ds-border bg-ds-main/30 p-2"><div className="flex min-w-0 items-center justify-between gap-2 text-[11.5px]"><span className="min-w-0 truncate">{port.label}{port.required ? ' *' : ''}</span><span className="shrink-0 whitespace-nowrap text-[11px] text-ds-faint">{port.type}</span></div><select className="mt-1 w-full rounded-md border border-ds-border bg-ds-main px-2 py-1 text-[11.5px] text-ds-ink" value={binding.kind} onChange={(event) => changeBinding(port.id, event.target.value === 'variable' ? { kind: 'variable', variable: Object.keys(variables)[0] ?? '' } : event.target.value === 'port' ? { kind: 'port', nodeId: '', portId: '' } : { kind: 'literal', value: '' })}><option value="literal">{zh ? '常量' : 'Literal'}</option><option value="variable">{zh ? '流程变量' : 'Variable'}</option><option value="port">{zh ? '节点输出' : 'Node output'}</option></select>{binding.kind === 'literal' ? <BufferedJsonTextarea className="mt-1" rows={2} value={binding.value} onCommit={(val) => changeBinding(port.id, { kind: 'literal', value: val })} /> : binding.kind === 'variable' ? <select className="mt-1 w-full rounded-md border border-ds-border bg-ds-main px-2 py-1 text-[11.5px] text-ds-ink" value={binding.variable} onChange={(event) => changeBinding(port.id, { kind: 'variable', variable: event.target.value })}><option value="">{zh ? '选择变量' : 'Select variable'}</option>{Object.keys(variables).map((key) => <option key={key}>{key}</option>)}</select> : <select className="mt-1 w-full rounded-md border border-ds-border bg-ds-main px-2 py-1 text-[11.5px] text-ds-ink" value={`${binding.nodeId}:${binding.portId}`} onChange={(event) => { const [nodeId, portId] = event.target.value.split(':'); changeBinding(port.id, { kind: 'port', nodeId: nodeId ?? '', portId: portId ?? '' }) }}><option value=":">{zh ? '选择节点输出' : 'Select node output'}</option>{portOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>}</div> })}</section> : null}
     {MODEL_NODE_TYPES.has(node.type) ? <div className="grid grid-cols-2 gap-2"><Field label={zh ? '提供商' : 'Provider'}><input value={String(node.config.provider ?? '')} onChange={(event) => changeConfig('provider', event.target.value)} placeholder={zh ? '默认' : 'Default'} /></Field><Field label={zh ? '模型' : 'Model'}><input value={String(node.config.model ?? '')} onChange={(event) => changeConfig('model', event.target.value)} placeholder={zh ? '默认模型' : 'Default model'} /></Field></div> : null}
     {node.type === 'schedule_trigger' ? <><ScheduleConfigFields config={node.config} onChange={config => onChange({ ...node, config })} /><ScheduleAuthoritySummary value={variables.taskSchedule} /></> : null}
     {(NODE_CONFIG_FIELDS[node.type] ?? []).map((field) => <Field key={field.key} label={`${field.label}${field.required ? ' *' : ''}`}>{field.kind === 'boolean' ? <input type="checkbox" checked={node.config[field.key] === true} onChange={(event) => changeConfig(field.key, event.target.checked)} /> : field.kind === 'select' ? <select className="w-full rounded-lg border border-ds-border bg-ds-main px-2 py-1.5 text-[12px] text-ds-ink" value={String(node.config[field.key] ?? field.options?.[0] ?? '')} onChange={(event) => changeConfig(field.key, event.target.value)}>{(field.options ?? []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}</select> : field.kind === 'json' ? <BufferedJsonTextarea rows={3} value={node.config[field.key]} onCommit={(val) => changeConfig(field.key, val)} placeholder={field.placeholder} /> : <input type={field.kind === 'number' ? 'number' : 'text'} value={String(node.config[field.key] ?? '')} onChange={(event) => changeConfig(field.key, field.kind === 'number' ? Number(event.target.value) : event.target.value)} placeholder={field.placeholder} />}</Field>)}
-    <details className="mt-4 border-t border-ds-border pt-2"><summary className="cursor-pointer text-xs text-ds-muted">{t('workflow.advancedStepSettings')}</summary><div className="grid grid-cols-2 gap-2"><Field label="超时(ms)"><input type="number" min={100} max={3600000} value={policy.timeoutMs} onChange={(event) => changePolicy({ timeoutMs: Number(event.target.value) })} /></Field><Field label="重试次数"><input type="number" min={0} max={10} value={policy.retryAttempts} onChange={(event) => changePolicy({ retryAttempts: Number(event.target.value) })} /></Field><Field label="退避(ms)"><input type="number" min={0} max={300000} value={policy.retryBackoffMs} onChange={(event) => changePolicy({ retryBackoffMs: Number(event.target.value) })} /></Field><Field label="并发限制"><input type="number" min={1} max={64} value={policy.concurrencyLimit} onChange={(event) => changePolicy({ concurrencyLimit: Number(event.target.value) })} /></Field></div><Field label="错误处理"><select className="w-full rounded-lg border border-ds-border bg-ds-main px-2 py-1.5 text-ds-ink" value={policy.errorBehavior} onChange={(event) => changePolicy({ errorBehavior: event.target.value as NodePolicy['errorBehavior'] })}><option value="fail">失败并停止</option><option value="error_edge">错误分支</option><option value="continue">记录后继续</option></select></Field><label className="mt-2 flex items-center gap-2 text-[11px]"><input type="checkbox" checked={policy.resumable} onChange={(event) => changePolicy({ resumable: event.target.checked })} />可恢复</label><label className="mt-2 flex items-center gap-2 text-[11px]"><input type="checkbox" checked={policy.breakpoint} onChange={(event) => changePolicy({ breakpoint: event.target.checked })} />断点</label><Field label="测试数据（JSON）"><textarea rows={5} value={mockInput} onChange={(event) => onMockInput(event.target.value)} className="font-mono" /></Field><button onClick={onTest} disabled={busy} className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-accent/35 bg-accent/10 px-3 py-2 text-[12px] text-accent disabled:opacity-50"><TestTube2 className="h-4 w-4" />{zh ? '单节点测试' : 'Test node'}</button>{testOutput !== undefined ? <div className="mt-2 rounded-lg border border-emerald-300/60 bg-emerald-50/70 p-2 text-[11px] text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/35 dark:text-emerald-200"><div className="mb-1 font-semibold">{zh ? '测试输出' : 'Test output'}</div><pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">{JSON.stringify(testOutput, null, 2)}</pre></div> : null}</details></div>
+    <details className="mt-4 border-t border-ds-border pt-2"><summary className="cursor-pointer text-xs text-ds-muted">{t('workflow.advancedStepSettings')}</summary><div className="grid grid-cols-2 gap-2"><Field label="超时(ms)"><input type="number" min={100} max={3600000} value={policy.timeoutMs} onChange={(event) => changePolicy({ timeoutMs: Number(event.target.value) })} /></Field><Field label="重试次数"><input type="number" min={0} max={10} value={policy.retryAttempts} onChange={(event) => changePolicy({ retryAttempts: Number(event.target.value) })} /></Field><Field label="退避(ms)"><input type="number" min={0} max={300000} value={policy.retryBackoffMs} onChange={(event) => changePolicy({ retryBackoffMs: Number(event.target.value) })} /></Field><Field label="并发限制"><input type="number" min={1} max={64} value={policy.concurrencyLimit} onChange={(event) => changePolicy({ concurrencyLimit: Number(event.target.value) })} /></Field></div><Field label="错误处理"><select className="w-full rounded-lg border border-ds-border bg-ds-main px-2 py-1.5 text-ds-ink" value={policy.errorBehavior} onChange={(event) => changePolicy({ errorBehavior: event.target.value as NodePolicy['errorBehavior'] })}><option value="fail">失败并停止</option><option value="error_edge">错误分支</option><option value="continue">记录后继续</option></select></Field><label className="mt-2 flex items-center gap-2 text-[11px]"><input type="checkbox" checked={policy.resumable} onChange={(event) => changePolicy({ resumable: event.target.checked })} />可恢复</label><label className="mt-2 flex items-center gap-2 text-[11px]"><input type="checkbox" checked={policy.breakpoint} onChange={(event) => changePolicy({ breakpoint: event.target.checked })} />断点</label><Field label="测试数据（JSON）"><textarea rows={5} value={mockInput} onChange={(event) => onMockInput(event.target.value)} className="font-mono" /></Field><button onClick={onTest} disabled={busy} className="mt-2 flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-accent/35 bg-accent/10 px-3 py-2 text-[12px] text-accent disabled:opacity-50"><TestTube2 className="h-4 w-4 shrink-0" />{zh ? '单节点测试' : 'Test node'}</button>{testOutput !== undefined ? <div className="mt-2 rounded-lg border border-emerald-300/60 bg-emerald-50/70 p-2 text-[11px] text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/35 dark:text-emerald-200"><div className="mb-1 font-semibold">{zh ? '测试输出' : 'Test output'}</div><pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono">{JSON.stringify(testOutput, null, 2)}</pre></div> : null}</details></div>
 }
 export function ScheduleAuthoritySummary({ value }: { value: unknown }): ReactElement | null {
   const { t } = useTranslation('common')
@@ -674,22 +792,22 @@ export function RunDetailsPanel({ details, nodes = [], onAction, busy }: {
   const names = new Map(nodes.map((node) => [node.id, flowNodeDisplay(node, [], t).label]))
   const stepNumbers = new Map([...new Set(details.nodeRuns.map((nodeRun) => nodeRun.nodeId))].map((nodeId, index) => [nodeId, index + 1]))
   return <section className="mt-4 border-t border-ds-border pt-3">
-    <div className="mb-2 flex items-center justify-between text-xs font-semibold"><span>{t('workflow.runDetails')}</span><Status value={details.run.status} /></div>
-    {['interrupted', 'paused', 'failed'].includes(details.run.status) ? <button disabled={busy} onClick={() => onAction('resume')} className="mb-2 rounded bg-blue-50 px-2 py-1 text-xs text-blue-700 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950/70">{t('workflow.resume')}</button> : null}
+    <div className="mb-2 flex min-w-0 items-center justify-between gap-2 text-xs font-semibold"><span className="min-w-0 truncate">{t('workflow.runDetails')}</span><Status value={details.run.status} /></div>
+    {['interrupted', 'paused', 'failed'].includes(details.run.status) ? <button disabled={busy} onClick={() => onAction('resume')} className="mb-2 h-7 shrink-0 whitespace-nowrap rounded-md bg-accent/10 px-2.5 text-[12px] font-medium text-accent transition hover:bg-accent/15 disabled:opacity-50">{t('workflow.resume')}</button> : null}
     <div className="space-y-2">{details.nodeRuns.map((nodeRun) => <div key={nodeRun.id} className="rounded-lg border border-ds-border p-2 text-xs">
-      <div className="flex items-center justify-between gap-2"><span>{names.get(nodeRun.nodeId) ?? t('workflow.step', { number: stepNumbers.get(nodeRun.nodeId) })}</span><Status value={nodeRun.status} /></div>
+      <div className="flex min-w-0 items-center justify-between gap-2"><span className="min-w-0 truncate">{names.get(nodeRun.nodeId) ?? t('workflow.step', { number: stepNumbers.get(nodeRun.nodeId) })}</span><Status value={nodeRun.status} /></div>
       {nodeRun.status === 'waiting_approval' || nodeRun.input !== undefined || nodeRun.output !== undefined || nodeRun.error || nodeRun.attempt > 1
         ? <TechnicalDetails label={nodeRun.status === 'waiting_approval' ? t('workflow.approvalReview') : undefined}>
         {nodeRun.attempt > 1 ? <p>{t('workflow.stepAttempt', { number: nodeRun.attempt })}</p> : null}
         {nodeRun.input !== undefined ? <JsonBlock label={t('workflow.stepInput')} value={nodeRun.input} /> : null}
         {nodeRun.output !== undefined ? <JsonBlock label={t('workflow.stepOutput')} value={nodeRun.output} /> : null}
         {nodeRun.error ? <pre className="mt-2 whitespace-pre-wrap break-words">{nodeRun.error}</pre> : null}
-        {nodeRun.status === 'waiting_approval' ? <div className="mt-2 flex gap-2">
-          <button disabled={busy} onClick={() => onAction('approve', nodeRun.nodeId)} className="rounded border border-ds-border px-2 py-1 text-accent">{t('workflow.approve')}</button>
-          <button disabled={busy} onClick={() => onAction('reject', nodeRun.nodeId)} className="rounded border border-ds-border px-2 py-1">{t('approvalDeny')}</button>
+        {nodeRun.status === 'waiting_approval' ? <div className="mt-2 flex flex-wrap gap-2">
+          <button disabled={busy} onClick={() => onAction('approve', nodeRun.nodeId)} className="shrink-0 whitespace-nowrap rounded border border-ds-border px-2 py-1 text-accent">{t('workflow.approve')}</button>
+          <button disabled={busy} onClick={() => onAction('reject', nodeRun.nodeId)} className="shrink-0 whitespace-nowrap rounded border border-ds-border px-2 py-1">{t('approvalDeny')}</button>
         </div> : null}
       </TechnicalDetails> : null}
-      {nodeRun.status === 'failed' ? <button disabled={busy} onClick={() => onAction('retry', nodeRun.nodeId)} className="mt-2 rounded border border-ds-border px-2 py-1 text-accent">{t('workflow.retryStep')}</button> : null}
+      {nodeRun.status === 'failed' ? <button disabled={busy} onClick={() => onAction('retry', nodeRun.nodeId)} className="mt-2 shrink-0 whitespace-nowrap rounded border border-ds-border px-2 py-1 text-accent">{t('workflow.retryStep')}</button> : null}
     </div>)}</div>
     <TechnicalDetails label={t('workflow.eventRecord', { count: details.events.length })}>
       <pre className="whitespace-pre-wrap break-words">{JSON.stringify(details.events, null, 2)}</pre>
@@ -734,17 +852,26 @@ export function flowRegistryAvailabilityLabel(entry: RegistryEntry, t: FlowCopy)
   if (entry.type === 'archive') return t('workflow.unavailableArchive')
   return t(entry.configurationRoute?.startsWith('settings') ? 'workflow.needsConnection' : 'workflow.unavailable')
 }
-function Field({ label, children }: { label: string; children: ReactElement }): ReactElement { return <label className="mt-2 block text-[11px] text-ds-muted"><span className="mb-1 block">{label}</span><span className="[&>input]:w-full [&>input]:rounded-lg [&>input]:border [&>input]:border-ds-border [&>input]:bg-ds-main [&>input]:px-2 [&>input]:py-1.5 [&>input]:text-ds-ink [&>select]:w-full [&>select]:rounded-lg [&>select]:border [&>select]:border-ds-border [&>select]:bg-ds-main [&>select]:px-2 [&>select]:py-1.5 [&>select]:text-ds-ink [&>textarea]:w-full [&>textarea]:rounded-lg [&>textarea]:border [&>textarea]:border-ds-border [&>textarea]:bg-ds-main [&>textarea]:p-2 [&>textarea]:text-ds-ink">{children}</span></label> }
-function Action({ icon, label, onClick, primary, disabled }: { icon: ReactElement; label: string; onClick: () => void; primary?: boolean; disabled?: boolean }): ReactElement { return <button disabled={disabled} onClick={onClick} className={`ds-no-drag flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] disabled:opacity-45 ${primary ? 'bg-accent text-white hover:bg-accent/90' : 'border border-ds-border bg-ds-main text-ds-ink hover:bg-ds-hover'}`}>{<span className="[&>svg]:h-3.5 [&>svg]:w-3.5">{icon}</span>}{label}</button> }
+function Field({ label, children }: { label: string; children: ReactElement }): ReactElement { return <label className="mt-2 block text-[11.5px] text-ds-muted"><span className="mb-1 block">{label}</span><span className="[&>input]:w-full [&>input]:rounded-lg [&>input]:border [&>input]:border-ds-border [&>input]:bg-ds-main [&>input]:px-2 [&>input]:py-1.5 [&>input]:text-ds-ink [&>select]:w-full [&>select]:rounded-lg [&>select]:border [&>select]:border-ds-border [&>select]:bg-ds-main [&>select]:px-2 [&>select]:py-1.5 [&>select]:text-ds-ink [&>textarea]:w-full [&>textarea]:rounded-lg [&>textarea]:border [&>textarea]:border-ds-border [&>textarea]:bg-ds-main [&>textarea]:p-2 [&>textarea]:text-ds-ink">{children}</span></label> }
+function Action({ icon, label, onClick, primary, accentOutline, disabled, hideLabelOnNarrow }: { icon: ReactElement; label: string; onClick: () => void; primary?: boolean; accentOutline?: boolean; disabled?: boolean; hideLabelOnNarrow?: boolean }): ReactElement {
+  const tone = primary
+    ? 'bg-accent text-white hover:brightness-105'
+    : accentOutline
+      ? 'border border-accent/35 bg-accent/10 text-accent hover:bg-accent/15'
+      : 'border border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover'
+  return <button type="button" disabled={disabled} onClick={onClick} title={label} aria-label={label} className={`ds-no-drag ${hideLabelOnNarrow ? 'flow-header-action-btn ' : ''}inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition disabled:opacity-45 ${tone}`}>{<span className="shrink-0 [&>svg]:h-3.5 [&>svg]:w-3.5">{icon}</span>}{hideLabelOnNarrow ? <span className="flow-header-secondary-label">{label}</span> : label}</button>
+}
 export function flowStatusClass(value: string): string { if (value === 'succeeded') return 'bg-green-100 text-green-700 dark:bg-green-950/50 dark:text-green-200'; if (value === 'failed') return 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-200'; if (value === 'paused') return 'bg-yellow-100 text-yellow-700 dark:bg-yellow-950/50 dark:text-yellow-200'; if (value.includes('approval') || value === 'interrupted') return 'bg-orange-100 text-orange-700 dark:bg-orange-950/50 dark:text-orange-200'; if (value === 'cancelled' || value === 'skipped') return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'; return 'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-200' }
-function Status({ value }: { value: string }): ReactElement { const { t } = useTranslation('common'); return <span className={`rounded px-1.5 py-0.5 ${flowStatusClass(value)}`}>{t(`workflow.status.${value}`, { defaultValue: t('workflow.status.unknown') })}</span> }
-function LoadingState({ label }: { label: string }): ReactElement { return <div className="flex h-full min-h-24 items-center justify-center gap-2 text-[12px] text-blue-600"><Loader2 className="h-4 w-4 animate-spin" />{label}</div> }
+function Status({ value }: { value: string }): ReactElement { const { t } = useTranslation('common'); return <span className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 ${flowStatusClass(value)}`}>{t(`workflow.status.${value}`, { defaultValue: t('workflow.status.unknown') })}</span> }
+function LoadingState({ label }: { label: string }): ReactElement { return <div className="flex h-full min-h-24 items-center justify-center gap-2 text-[12px] text-accent"><Loader2 className="h-4 w-4 animate-spin" />{label}</div> }
 function EmptyState({ onCreate }: { onCreate: () => void }): ReactElement {
   const { t } = useTranslation('common')
   return <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-    <Workflow className="h-9 w-9 text-ds-muted" aria-hidden="true" />
-    <p className="text-sm font-semibold">{t('workflow.empty')}</p>
-    <button onClick={onCreate} className="rounded-lg bg-blue-600 px-3 py-2 text-xs text-white">{t('workflow.new')}</button>
+    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent/10 text-accent">
+      <Workflow className="h-5 w-5" aria-hidden="true" />
+    </span>
+    <p className="text-[15px] font-semibold text-ds-ink">{t('workflow.empty')}</p>
+    <button onClick={onCreate} className="inline-flex h-9 items-center justify-center rounded-lg bg-accent px-4 text-[13px] font-medium text-white transition hover:brightness-105">{t('workflow.new')}</button>
   </div>
 }
 async function runtimeJson<T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> { const response = await window.workwise.runtimeRequest(path, method, body === undefined ? undefined : JSON.stringify(body)); if (!response.ok) { let value: { message?: string } = {}; try { value = JSON.parse(response.body) } catch { /* empty */ } throw new FlowRequestError(value.message ?? `Runtime request failed (${response.status})`, response.status) } return JSON.parse(response.body) as T }

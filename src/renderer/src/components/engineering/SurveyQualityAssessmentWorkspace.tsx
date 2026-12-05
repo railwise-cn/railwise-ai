@@ -7,8 +7,8 @@ import {listSamplingRuns,readSamplingSamples,type SamplingRun} from '../../agent
 import {listQualityScorings,type QualityScoringSummary} from '../../agent/survey-quality-scoring-client'
 import {createAssessmentPlan,createAssessment,readAssessment,reverifyAssessment,listAssessments,assessmentPopulation,saveAssessmentExport,
  type AssessmentBinding,type AssessmentPlan,type AssessmentPlanInput,type AssessmentRecord,type AssessmentHistory} from '../../agent/survey-quality-assessment-client'
-const button='min-h-9 rounded border border-ds-border px-3 py-2 text-left disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
-const input='block w-full min-w-0 rounded border border-ds-border bg-ds-card px-2 py-2 text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
+const button='inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
+const input='block w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[12px] text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
 type Manifest={id:string;reviewStatus:string;outputs:Array<{path:string;sha256:string;sizeBytes:number;mediaType:string}>}
 type Props={binding:AssessmentBinding;runtimeReady:boolean;manifests:Manifest[]}
 const assessmentErrorCodes = new Set(['validation','not-found','stale','integrity','conflict','source-changed','unsupported-scope','limit','rate-limit','unavailable','replay-environment','invalid-response','request-failed'])

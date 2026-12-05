@@ -257,7 +257,7 @@ export function PlanPanel({
           <div className="min-w-0 flex-1 truncate rounded-full border border-ds-border-muted bg-ds-surface-subtle px-3 py-1.5 text-[11.5px] font-medium text-ds-muted dark:bg-white/6">
             {activePlan?.relativePath ?? t('planNoActiveFile')}
           </div>
-          <div className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-ds-border-muted bg-ds-card px-2.5 py-1.5 text-[11.5px] font-medium text-ds-muted">
+          <div className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ds-border-muted bg-ds-card px-2.5 py-1.5 text-[11.5px] font-medium text-ds-muted">
             {saveStatus === 'saving' || operationStatus === 'drafting' || operationStatus === 'refining' || operationStatus === 'building' ? (
               <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
             ) : (
@@ -268,7 +268,7 @@ export function PlanPanel({
         </div>
         {trace && trace.blocks.length > 0 ? (
           <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 pb-3">
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-1 text-[11.5px] font-semibold text-accent">
+            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-accent/10 px-2.5 py-1 text-[11.5px] font-semibold text-accent">
               {t('planCoverageLabel', { covered: traceCovered, total: trace.blocks.length })}
             </span>
             {trace.uncoveredIds.length > 0 ? (
@@ -284,7 +284,7 @@ export function PlanPanel({
                 type="button"
                 onClick={onVerifyPlan}
                 disabled={!canUseAgent}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-ds-border-muted bg-ds-card px-2.5 py-1 text-[11.5px] font-semibold text-ds-ink transition hover:border-accent/30 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ds-border-muted bg-ds-card px-2.5 py-1 text-[11.5px] font-semibold text-ds-ink transition hover:border-accent/30 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <ShieldCheck className="h-3 w-3" strokeWidth={2} />
                 {busy ? t('planVerifyRunning') : t('planVerify')}
@@ -301,7 +301,7 @@ export function PlanPanel({
                     type="button"
                     onClick={() => onReplanChanged(traceDriftIds)}
                     disabled={busy || readOnly}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 font-semibold transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <RefreshCw className="h-3 w-3" strokeWidth={2} />
                     {t('sddReplanButton')}

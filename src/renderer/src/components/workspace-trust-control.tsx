@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import type { WorkspaceTrustLevel, WorkspaceTrustV1 } from '@shared/agent-workbench'
+import { confirmDialog } from '../lib/confirm-dialog'
 import { SettingRow } from './settings-controls'
 
 const levels: WorkspaceTrustLevel[] = ['read-only', 'workspace-write', 'trusted', 'full-access']
@@ -22,7 +23,10 @@ export function WorkspaceTrustControl({ workspaceRoot, t }: {
   const update = async (level: WorkspaceTrustLevel): Promise<void> => {
     if (!trust || !workspaceRoot.trim()) return
     const raised = levels.indexOf(level) > levels.indexOf(trust.level)
-    if (raised && !window.confirm(t('workspaceTrustElevationConfirm', { level: t(`agentCenterTrust_${level}`), path: workspaceRoot }))) return
+    if (raised && level === 'full-access') {
+      const accepted = await confirmDialog(t('workspaceTrustElevationConfirm', { level: t(`agentCenterTrust_${level}`), path: workspaceRoot }))
+      if (!accepted) return
+    }
     setBusy(true)
     setError('')
     try {
@@ -41,10 +45,9 @@ export function WorkspaceTrustControl({ workspaceRoot, t }: {
   }
 
   return <SettingRow title={t('workspaceTrustTitle')} description={t('workspaceTrustDescription')} control={<div className="min-w-0">
-    <select className="w-full rounded-md border border-ds-border bg-ds-card px-3 py-2 text-[13px] text-ds-ink disabled:opacity-50" value={trust?.level ?? 'read-only'} disabled={!trust || busy} onChange={event => void update(event.target.value as WorkspaceTrustLevel)}>
+    <select className="w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13.5px] text-ds-ink shadow-sm disabled:opacity-50" value={trust?.level ?? 'workspace-write'} disabled={!trust || busy} onChange={event => void update(event.target.value as WorkspaceTrustLevel)}>
       {levels.map(level => <option key={level} value={level}>{t(`agentCenterTrust_${level}`)}</option>)}
     </select>
-    {trust ? <code className="mt-1 block break-all text-[10px] leading-4 text-ds-faint">{trust.canonicalRoot}</code> : null}
     {error ? <p role="alert" className="mt-1 break-words text-[12px] text-red-700 dark:text-red-300">{error}</p> : null}
   </div>} />
 }

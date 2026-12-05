@@ -149,17 +149,17 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
   const open = (id: NativeConnector, connect = false): void => { setAutoConnect(connect); setSelected(id) }
 
   return <section className="mx-auto w-full max-w-[1200px] px-5 py-5 md:px-7" aria-label={t('connectorHubTitle')}>
-    <div className="mb-5 flex items-start justify-between gap-4">
-      <div>
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0 flex-1">
         <h2 className="text-[15px] font-semibold">{t('connectorHubTitle')}</h2>
         <p className="mt-1 max-w-3xl text-[12px] leading-5 text-ds-muted">{t('connectorHubDescription')}</p>
       </div>
-      <button type="button" disabled={checking} onClick={() => void changed()} className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-ds-border bg-ds-card px-3 text-[12px] hover:bg-ds-hover disabled:opacity-50">
-        <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />{t('connectorHubCheckConnections')}
+      <button type="button" disabled={checking} onClick={() => void changed()} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium transition hover:bg-ds-hover disabled:opacity-50">
+        <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${checking ? 'animate-spin' : ''}`} />{t('connectorHubCheckConnections')}
       </button>
     </div>
     {!natives.length && !catalog.length ? <p className="py-12 text-center text-sm text-ds-muted">{t('connectorHubNoResults')}</p> : null}
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="connector-catalog-grid gap-3">
       {natives.map(id => <article key={id} className="flex min-h-[164px] flex-col rounded-xl border border-ds-border bg-ds-card p-4">
         <button type="button" onClick={() => open(id)} aria-label={t('connectorHubViewDetails', { name: nativeName(id) })} className="flex flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ds-subtle text-accent"><Link2 className="h-5 w-5" /></span>
@@ -167,7 +167,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
         </button>
         <div className="mt-4 flex items-center justify-between gap-3">
           <span className={`inline-flex min-w-0 break-words items-center gap-1 text-[11px] ${isAvailable(id) ? 'text-emerald-700 dark:text-emerald-300' : 'text-ds-muted'}`}>{isAvailable(id) ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : null}{nativeStatus(id)}</span>
-          <button type="button" onClick={() => open(id, !isAvailable(id))} className="inline-flex min-h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border px-3 text-[12px] font-medium hover:bg-ds-hover">{t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')}<ArrowRight className="h-3.5 w-3.5" /></button>
+          <button type="button" onClick={() => open(id, !isAvailable(id))} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')}<ArrowRight className="h-3.5 w-3.5" /></button>
         </div>
       </article>)}
       {catalog.map(entry => <article key={entry.key} className="flex min-h-[164px] flex-col rounded-xl border border-ds-border bg-ds-card p-4">
@@ -175,13 +175,13 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ds-subtle text-ds-muted"><PlugZap className="h-5 w-5" /></span>
           <span className="min-w-0"><span className="block text-[14px] font-semibold">{name(entry)}</span><span className="mt-1 line-clamp-2 block text-[12px] leading-5 text-ds-muted">{summary(entry)}</span></span>
         </button>
-        <div className="mt-4 flex items-center justify-between gap-3"><span className="min-w-0 break-words text-[11px] text-ds-muted">{status(entry)}</span><button type="button" onClick={() => details(entry)} className="inline-flex min-h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border px-3 text-[12px] font-medium hover:bg-ds-hover">{t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')}<ArrowRight className="h-3.5 w-3.5" /></button></div>
+        <div className="mt-4 flex items-center justify-between gap-3"><span className="min-w-0 break-words text-[11px] text-ds-muted">{status(entry)}</span><button type="button" onClick={() => details(entry)} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')}<ArrowRight className="h-3.5 w-3.5" /></button></div>
       </article>)}
     </div>
     {readonlyEntry ? <ReadonlyConnectorSetup entry={readonlyEntry} onClose={() => setReadonlyEntry(null)} onChanged={changed} onInstall={() => { const entry = readonlyEntry; setReadonlyEntry(null); if (onInstall) onInstall(entry); else onDetails(entry) }} /> : null}
     {selected ? <div className="ds-connector-overlay fixed inset-0 z-40 bg-black/30" onMouseDown={event => { if (event.currentTarget === event.target) setSelected(null) }}>
       <aside role="dialog" aria-modal="true" aria-labelledby="connector-hub-detail-title" className="absolute inset-y-0 right-0 flex w-full max-w-[640px] flex-col border-l border-ds-border bg-ds-card shadow-xl">
-        <header className="flex min-h-14 items-center justify-between gap-3 border-b border-ds-border px-5"><h2 id="connector-hub-detail-title" className="text-[16px] font-semibold">{nativeName(selected)}</h2><button ref={closeRef} type="button" aria-label={t('connectorHubClose')} onClick={() => setSelected(null)} className="rounded-md p-2 hover:bg-ds-hover"><X className="h-4 w-4" /></button></header>
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-4"><h2 id="connector-hub-detail-title" className="truncate text-[14px] font-semibold">{nativeName(selected)}</h2><button ref={closeRef} type="button" aria-label={t('connectorHubClose')} onClick={() => setSelected(null)} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"><X className="h-4 w-4" /></button></header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
           <p className="mt-5 text-sm leading-6 text-ds-muted">{nativeSummary(selected)}</p>
           {selected === 'dingtalk' ? <div className="mt-4"><ManagedDingTalkConnection onChanged={changed} autoConnect={autoConnect} /></div> : null}
@@ -194,7 +194,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
             {larkPackages.length ? <details className="mt-6">
               <summary className="cursor-pointer py-2 text-[12px] font-medium text-ds-muted">{t('connectorHubAdvancedPackages')}</summary>
               <p className="mt-1 text-[12px] leading-5 text-ds-muted">{t('connectorHubAdvancedPackagesDescription')}</p>
-              <div className="mt-2 space-y-2">{larkPackages.map(entry => <button key={entry.key} type="button" onClick={() => { setSelected(null); onDetails(entry) }} className="flex w-full items-center justify-between gap-3 rounded-md border border-ds-border px-3 py-2 text-left text-[12px] hover:bg-ds-hover"><span>{t('connectorHubManagePackage', { name: name(entry) })}</span><ArrowRight className="h-3.5 w-3.5 shrink-0" /></button>)}</div>
+              <div className="mt-2 space-y-2">{larkPackages.map(entry => <button key={entry.key} type="button" onClick={() => { setSelected(null); onDetails(entry) }} className="flex w-full items-center justify-between gap-3 rounded-lg border border-ds-border px-3 py-2 text-left text-[12px] transition hover:bg-ds-hover"><span>{t('connectorHubManagePackage', { name: name(entry) })}</span><ArrowRight className="h-3.5 w-3.5 shrink-0" /></button>)}</div>
             </details> : null}
           </> : selected === 'dingtalk' ? <><p className="mt-4 text-[12px] leading-5 text-ds-muted">{t('connectorHubDingTalkSetup')}</p><details className="mt-6"><summary className="cursor-pointer py-2 text-[12px] font-medium text-ds-muted">{t('connectorHubAdvancedDingTalk')}</summary><DingTalkConnectorSettingsCard /></details></> : null}
         </div>

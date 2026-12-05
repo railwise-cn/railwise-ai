@@ -2,6 +2,11 @@ import type { ReactElement } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Copy, Eye, EyeOff, Loader2, QrCode, RadioTower } from 'lucide-react'
 import { CLAW_MODEL_IDS, type ClawRunMode } from '@shared/app-settings'
+import {
+  OFFICIAL_DEEPSEEK_PROVIDER_ID,
+  isVisibleComposerModelIdForProvider,
+  normalizeComposerModelForProvider
+} from '@shared/default-composer-models'
 import { ClawProviderLogo } from './SidebarClaw'
 import {
   CLAW_AGENT_TABS,
@@ -69,10 +74,20 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
     ? ['weixin'] as const
     : ['feishu', 'lark'] as const
   const qrValueIsImage = typeof qrValue === 'string' && qrValue.startsWith('data:image/')
+  const visibleClawModels = CLAW_MODEL_IDS.filter((modelId) =>
+    isVisibleComposerModelIdForProvider(modelId, OFFICIAL_DEEPSEEK_PROVIDER_ID)
+  )
+  const normalizedChannelModel = normalizeComposerModelForProvider(
+    channelModel,
+    OFFICIAL_DEEPSEEK_PROVIDER_ID
+  )
+  const clawModelOptions: string[] = normalizedChannelModel && !visibleClawModels.includes(normalizedChannelModel as (typeof visibleClawModels)[number])
+    ? [...visibleClawModels, normalizedChannelModel]
+    : [...visibleClawModels]
 
   return activeStep === 'defaults' ? (
-                  <div className="mt-5 space-y-4">
-                    <div className="rounded-[24px] border border-ds-border-muted bg-ds-main/45 p-5">
+                  <div className="mt-4 space-y-4">
+                    <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-5">
                       <div className="text-[13px] font-semibold text-ds-ink">
                         {t('clawAddImProfileBasics')}
                       </div>
@@ -90,7 +105,7 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                             placeholder={t('clawAddImAgentNamePlaceholder', {
                               provider: clawInstallTargetLabel(t, officialInstallTarget)
                             })}
-                            className="mt-1.5 w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2.5 text-[13px] text-ds-ink outline-none transition focus:border-accent/60"
+                            className="mt-1.5 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink outline-none transition focus:border-accent/60"
                           />
                         </label>
                         <label className="block min-w-0">
@@ -101,7 +116,7 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                             value={agentProfile.description}
                             onChange={(event) => updateAgentProfile({ description: event.target.value })}
                             placeholder={t('clawAddImAgentDescriptionPlaceholder')}
-                            className="mt-1.5 w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2.5 text-[13px] text-ds-ink outline-none transition focus:border-accent/60"
+                            className="mt-1.5 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink outline-none transition focus:border-accent/60"
                           />
                         </label>
                       </div>
@@ -111,14 +126,11 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                             {t('clawModel')}
                           </span>
                           <select
-                            value={channelModel}
+                            value={normalizedChannelModel}
                             onChange={(event) => setChannelModel(event.target.value)}
-                            className="mt-1.5 w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2.5 text-[13px] text-ds-ink outline-none transition focus:border-accent/60"
+                            className="mt-1.5 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink outline-none transition focus:border-accent/60"
                           >
-                            {(CLAW_MODEL_IDS.includes(channelModel)
-                              ? CLAW_MODEL_IDS
-                              : [...CLAW_MODEL_IDS, channelModel]
-                            ).map((modelId) => (
+                            {clawModelOptions.map((modelId) => (
                               <option key={modelId} value={modelId}>{modelId}</option>
                             ))}
                           </select>
@@ -127,13 +139,13 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                           <span className="text-[12px] font-semibold text-ds-muted">
                             {t('clawImConnectionEnabled')}
                           </span>
-                          <div className="mt-1.5 flex min-h-[46px] items-center justify-between rounded-xl border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink">
+                          <div className="mt-1.5 flex h-9 items-center justify-between rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink">
                             <span>{channelEnabled ? t('clawImEnabled') : t('clawImDisabled')}</span>
                             <button
                               type="button"
                               onClick={() => setChannelEnabled((value: boolean) => !value)}
                               className={`relative h-6 w-11 rounded-full transition ${
-                                channelEnabled ? 'bg-accent/80' : 'bg-ds-border'
+                                channelEnabled ? 'bg-accent' : 'bg-ds-border'
                               }`}
                             >
                               <span
@@ -153,13 +165,13 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                           value={channelWorkspaceRoot}
                           onChange={(event) => setChannelWorkspaceRoot(event.target.value)}
                           placeholder={t('clawWorkspaceOverrideHint')}
-                          className="mt-1.5 w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2.5 text-[13px] text-ds-ink outline-none transition focus:border-accent/60"
+                          className="mt-1.5 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink outline-none transition focus:border-accent/60"
                         />
                         <span className="mt-1.5 block text-[12px] leading-5 text-ds-faint">
                           {t('clawWorkspaceOverrideDesc')}
                         </span>
                         <span
-                          className="mt-1 block break-all rounded-xl border border-ds-border-muted bg-ds-main/55 px-3 py-2 font-mono text-[11.5px] leading-5 text-ds-muted"
+                          className="mt-1 block break-all rounded-lg border border-ds-border-muted bg-ds-card px-3 py-2 font-mono text-[11.5px] leading-5 text-ds-muted"
                           title={defaultWorkspacePreview}
                         >
                           {defaultWorkspacePreview}
@@ -168,8 +180,8 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                     </div>
                   </div>
                 ) : activeStep === 'prompt' ? (
-                  <div className="mt-5 space-y-4">
-                    <div className="rounded-[24px] border border-ds-border-muted bg-ds-main/45 p-5">
+                  <div className="mt-4 space-y-4">
+                    <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-5">
                       <div className="text-[13px] font-semibold text-ds-ink">
                         {t('clawAddImPersonaTitle')}
                       </div>
@@ -197,9 +209,9 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-5 space-y-4">
+                  <div className="mt-4 space-y-4">
                     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-                      <div className="rounded-[24px] border border-ds-border-muted bg-ds-main/45 p-5">
+                      <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-5">
                         <div className="text-[13px] font-semibold text-ds-ink">
                           {t('clawAddImConnectionMethod')}
                         </div>
@@ -264,10 +276,10 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                         </div>
                       </div>
 
-                      <div className="flex flex-col items-center justify-center rounded-[24px] border border-dashed border-ds-border-muted bg-ds-main/45 p-5">
+                      <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-ds-border-muted bg-ds-subtle p-5">
                         {!requiresOfficialInstall ? (
                           <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 text-center">
-                            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-ds-subtle text-accent">
+                            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-ds-card text-accent">
                               <RadioTower className="h-5 w-5" strokeWidth={1.8} />
                             </span>
                             <div className="text-[13px] font-semibold text-ds-ink">
@@ -282,7 +294,7 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                           <button
                             type="button"
                             onClick={() => void startOfficialInstallQr()}
-                            className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-ds-userbubble px-4 py-2.5 text-[13px] font-semibold text-ds-userbubbleFg shadow-sm transition hover:opacity-90"
+                            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-semibold text-white shadow-sm transition hover:brightness-105"
                           >
                             <QrCode className="h-4 w-4" strokeWidth={1.9} />
                             {t('clawAddImGenerateOfficialQr')}
@@ -346,11 +358,11 @@ export function ClawStepContent({ ctx }: { ctx: Record<string, any> }): ReactEle
                       </div>
                     </div>
 
-                    <div className="rounded-[24px] border border-ds-border-muted bg-ds-main/45 p-5">
+                    <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-5">
                       <button
                         type="button"
                         onClick={() => setAdvancedSettingsOpen((value: boolean) => !value)}
-                        className="flex w-full items-center justify-between gap-3 rounded-2xl bg-ds-card/75 px-4 py-3 text-left transition hover:bg-ds-card"
+                        className="flex w-full items-center justify-between gap-3 rounded-xl bg-ds-card px-4 py-3 text-left transition hover:bg-ds-hover"
                       >
                         <span className="min-w-0">
                           <span className="block text-[13px] font-semibold text-ds-ink">

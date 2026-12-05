@@ -519,7 +519,7 @@ export function DesignCanvas(): ReactElement | null {
           )
         })()}
       </div>
-      <div className="ds-no-drag absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-lg border border-ds-border bg-ds-card/95 p-1 text-ds-muted shadow-sm backdrop-blur">
+      <div className="ds-no-drag absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-lg border border-ds-border bg-ds-card p-1 text-ds-muted shadow-sm">
         <button
           type="button"
           onClick={() => changeScale(-1)}

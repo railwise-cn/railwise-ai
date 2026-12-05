@@ -113,7 +113,7 @@ export function GuiUpdateControl({
 
   return (
     <div className="w-full min-w-0 md:max-w-md">
-      <div role={tone === 'error' ? 'alert' : undefined} className={`rounded-xl border px-3 py-2.5 shadow-sm ${panelClass}`}>
+      <div role={tone === 'error' ? 'alert' : undefined} className={`rounded-lg border px-3 py-2.5 shadow-sm ${panelClass}`}>
         <div className="flex items-start gap-2">
           {busy ? (
             <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" strokeWidth={2} />
@@ -136,7 +136,7 @@ export function GuiUpdateControl({
           type="button"
           onClick={() => void onCheck()}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} strokeWidth={1.75} />
           {t('guiUpdateCheck')}
@@ -146,7 +146,7 @@ export function GuiUpdateControl({
             type="button"
             onClick={() => void onDownload()}
             disabled={!canDownload || busy}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
           >
             {downloading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
@@ -161,7 +161,7 @@ export function GuiUpdateControl({
             type="button"
             onClick={() => void onInstall()}
             disabled={!canInstall || busy}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-ds-userbubble px-3 py-2 text-[13px] font-medium text-ds-userbubbleFg shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-medium text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-55"
           >
             {installing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
@@ -175,7 +175,7 @@ export function GuiUpdateControl({
           <button
             type="button"
             onClick={() => void window.workwise.openExternal(releaseUrl).catch(() => undefined)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-ds-userbubble px-3 py-2 text-[13px] font-medium text-ds-userbubbleFg shadow-sm transition hover:opacity-90"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-medium text-white shadow-sm transition hover:brightness-105"
           >
             {t('guiUpdateOpenRelease')}
           </button>

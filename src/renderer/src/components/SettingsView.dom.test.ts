@@ -91,7 +91,17 @@ describe('settings deep links without a model API key', () => {
     // A missing model key remains visible as a notice; it cannot replace a
     // connector, workspace, or Agent configuration route with Providers.
     expect(container.textContent).toContain('apiKeyRequiredTitle')
-    if (section !== 'providers') expect(container.querySelector('[data-settings-section="providers"]')).toBeNull()
+    if (section !== 'providers') {
+      expect(container.querySelector('[data-settings-section="providers"]')).toBeNull()
+      const jumpBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (btn) => btn.textContent?.trim() === 'apiKeyRequiredAction'
+      )
+      expect(jumpBtn).toBeTruthy()
+      await act(async () => {
+        jumpBtn!.click()
+      })
+      expect(container.querySelector('[data-settings-section="providers"]')).not.toBeNull()
+    }
   })
 
   it('blocks leaving Settings and displays an alert when an invalid port prevents saving pending edits', async () => {

@@ -39,7 +39,7 @@ function aciToHex(color: number): string {
     case 9:
       return '#64748b'
     default:
-      return '#1e293b'
+      return 'currentColor'
   }
 }
 
@@ -211,16 +211,16 @@ export function WorkspaceDxfPreview({
 
   if (mode === 'source' || scene.entities.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center justify-between border-b border-ds-border-muted bg-ds-subtle/70 px-3 py-1.5 text-xs">
-          <span className="text-ds-muted">
+      <div className="flex min-h-0 flex-1 flex-col bg-ds-main">
+        <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]">
+          <span className="min-w-0 truncate text-ds-muted">
             {scene.entities.length > 0 ? `DXF 源码视图（共 ${scene.entities.length} 个图元）` : 'ASCII DXF 文本视图'}
           </span>
           {scene.entities.length > 0 ? (
             <button
               type="button"
               onClick={() => setMode('cad')}
-              className="inline-flex items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2 py-0.5 text-[11px] font-medium text-ds-ink hover:bg-ds-hover"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
             >
               <Eye className="h-3.5 w-3.5" />
               返回 CAD 图形预览
@@ -257,10 +257,10 @@ export function WorkspaceDxfPreview({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-slate-50/70">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-white px-3 py-2 text-xs">
+    <div className="flex min-h-0 flex-1 flex-col bg-ds-main">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700">
+          <span className="shrink-0 whitespace-nowrap rounded bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
             CAD 矢量预览 · {scene.entities.length} 图元
           </span>
           {scene.layers.map((layer) => {
@@ -270,10 +270,10 @@ export function WorkspaceDxfPreview({
                 key={layer}
                 type="button"
                 onClick={() => toggleLayer(layer)}
-                className={`rounded border px-1.5 py-0.5 text-[10px] transition ${
+                className={`h-6 max-w-[140px] shrink-0 truncate whitespace-nowrap rounded-md border px-2 text-[11px] transition ${
                   hidden
-                    ? 'border-slate-200 bg-slate-100 text-slate-400 line-through'
-                    : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400'
+                    ? 'border-ds-border-muted bg-ds-subtle text-ds-faint line-through'
+                    : 'border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover'
                 }`}
                 title="点击显示/隐藏 CAD 图层"
               >
@@ -282,12 +282,12 @@ export function WorkspaceDxfPreview({
             )
           })}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-2">
           {rawSpanY > rawSpanX * 1.8 ? (
             <button
               type="button"
               onClick={() => setAutoRotateTall((v) => !v)}
-              className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
               title="切换狭长图幅横置适屏与原始北向"
             >
               {isRotated ? '横置适屏' : '原始北向'}
@@ -296,7 +296,7 @@ export function WorkspaceDxfPreview({
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.5, Number((z / 1.4).toFixed(2))))}
-            className="rounded border border-slate-200 bg-white p-1 text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-ds-border bg-ds-card text-ds-ink transition hover:bg-ds-hover"
             title="缩小"
           >
             <ZoomOut className="h-3.5 w-3.5" />
@@ -304,16 +304,16 @@ export function WorkspaceDxfPreview({
           <button
             type="button"
             onClick={() => setZoom(1)}
-            className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 font-mono text-[11.5px] text-ds-ink transition hover:bg-ds-hover"
             title="重置缩放"
           >
-            <RotateCcw className="mr-0.5 inline h-3 w-3" />
+            <RotateCcw className="h-3 w-3" />
             {Math.round(zoom * 100)}%
           </button>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(8, Number((z * 1.4).toFixed(2))))}
-            className="rounded border border-slate-200 bg-white p-1 text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-ds-border bg-ds-card text-ds-ink transition hover:bg-ds-hover"
             title="放大"
           >
             <ZoomIn className="h-3.5 w-3.5" />
@@ -321,7 +321,7 @@ export function WorkspaceDxfPreview({
           <button
             type="button"
             onClick={() => setMode('source')}
-            className="ml-1 inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            className="ml-1 inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
           >
             <FileCode2 className="h-3.5 w-3.5" />
             DXF 源码
@@ -332,7 +332,7 @@ export function WorkspaceDxfPreview({
       <div className="min-h-0 flex-1 overflow-auto p-3">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="h-full min-h-[420px] w-full rounded-xl border border-slate-200 bg-white shadow-xs"
+          className="h-full min-h-[420px] w-full rounded-xl border border-ds-border-muted bg-ds-card text-ds-ink shadow-xs"
         >
           {scene.entities.map((ent, idx) => {
             if (hiddenLayers.has(ent.layer)) return null

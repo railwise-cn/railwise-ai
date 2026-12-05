@@ -6,7 +6,7 @@ import {
   FileSliders,
   ImagePlus,
   Layers3,
-  LoaderCircle,
+  Loader2,
   PanelLeft,
   PanelRight,
   Save,
@@ -621,9 +621,13 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-ds-canvas" data-testid="pptx-editor-adapter">
-      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-ds-border bg-ds-card px-2 text-xs">
-        <div className="flex rounded border border-ds-border" role="tablist" aria-label={t('designPptxDisplayMode')}>
+    <div className="pptx-editor-adapter flex min-h-0 flex-1 flex-col bg-ds-canvas" data-testid="pptx-editor-adapter">
+      <div className="relative flex h-10 shrink-0 items-center gap-1 border-b border-ds-border-muted bg-ds-card px-3 text-xs">
+        <div
+          className="flex h-7 shrink-0 items-center gap-0.5 rounded-lg border border-ds-border bg-ds-card p-0.5"
+          role="tablist"
+          aria-label={t('designPptxDisplayMode')}
+        >
           {(['edit', 'reference', 'compare'] as const).map((mode) => (
             <button
               type="button"
@@ -631,11 +635,11 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
               role="tab"
               aria-selected={displayMode === mode}
               onClick={() => setDisplayMode(mode)}
-              className={`flex min-h-7 items-center gap-1 px-2 ${
-                displayMode === mode ? 'bg-accent/10 text-accent' : 'text-ds-ink'
+              className={`flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-[11.5px] transition ${
+                displayMode === mode ? 'bg-accent/15 font-medium text-accent' : 'text-ds-faint hover:text-ds-ink'
               }`}
             >
-              {mode === 'edit' ? <Layers3 className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+              {mode === 'edit' ? <Layers3 className="h-3 w-3 shrink-0" /> : <Eye className="h-3 w-3 shrink-0" />}
               {t(
                 mode === 'edit'
                   ? 'designPptxEditMode'
@@ -649,22 +653,22 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
         <button
           type="button"
           onClick={onToggleSlides}
-          className="min-h-7 rounded px-1.5 text-ds-ink hover:bg-ds-hover"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink"
           aria-pressed={slidesRailOpen}
           aria-label={t('designPptxToggleSlides')}
           title={t('designPptxToggleSlides')}
         >
-          <PanelLeft className="h-4 w-4" />
+          <PanelLeft className="h-4 w-4 shrink-0" />
         </button>
         <button
           type="button"
           onClick={onTogglePanels}
-          className="min-h-7 rounded px-1.5 text-ds-ink hover:bg-ds-hover"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink"
           aria-pressed={panelsOpen}
           aria-label={t('designPptxTogglePanels')}
           title={t('designPptxTogglePanels')}
         >
-          <PanelRight className="h-4 w-4" />
+          <PanelRight className="h-4 w-4 shrink-0" />
         </button>
         <button
           type="button"
@@ -677,26 +681,29 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
             if (typeof v.toggleNotes === 'function') v.toggleNotes()
             else v.setPanelVisible?.('notes', true)
           }}
-          className="flex min-h-7 items-center gap-1 rounded px-2 text-ds-ink hover:bg-ds-hover disabled:opacity-45"
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink disabled:opacity-45"
           title={t('designPptxNotes')}
+          aria-label={t('designPptxNotes')}
         >
-          <StickyNote className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">{t('designPptxNotes')}</span>
+          <StickyNote className="h-3.5 w-3.5 shrink-0" />
+          <span className="pptx-toolbar-label-secondary">{t('designPptxNotes')}</span>
         </button>
-        <div className="relative" ref={aiImagePopoverRef}>
+        <div className="shrink-0" ref={aiImagePopoverRef}>
           <button
             type="button"
             disabled={!ready}
             onClick={() => setAiImageOpen((open) => !open)}
-            className={`flex min-h-7 items-center gap-1 rounded px-2 hover:bg-ds-hover disabled:opacity-45 ${
-              aiImageOpen ? 'bg-accent/12 text-accent' : 'text-ds-ink'
+            title={t('designAiImageGenerate')}
+            aria-label={t('designAiImageGenerate')}
+            className={`flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 transition disabled:opacity-45 ${
+              aiImageOpen ? 'bg-accent/15 text-accent' : 'text-ds-faint hover:bg-ds-hover/60 hover:text-ds-ink'
             }`}
           >
-            <ImagePlus className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">{t('designAiImageGenerate')}</span>
+            <ImagePlus className="h-3.5 w-3.5 shrink-0" />
+            <span className="pptx-toolbar-label-secondary">{t('designAiImageGenerate')}</span>
           </button>
           {aiImageOpen ? (
-            <div className="absolute left-0 top-full z-40 mt-1 w-80 rounded-xl border border-ds-border bg-ds-card p-3 shadow-xl">
+            <div className="absolute right-0 top-full z-40 mt-1 w-80 max-w-[calc(100%-24px)] rounded-xl border border-ds-border bg-ds-card p-3 shadow-xl">
               <div className="mb-1.5 text-[12px] font-medium text-ds-ink">{t('designAiImageGenerate')}</div>
               <textarea
                 value={aiImagePrompt}
@@ -710,7 +717,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
                 <button
                   type="button"
                   onClick={() => setAiImageOpen(false)}
-                  className="rounded-lg px-2.5 py-1 text-[11.5px] text-ds-faint hover:bg-ds-hover"
+                  className="shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[11.5px] text-ds-faint hover:bg-ds-hover"
                 >
                   {t('cancel')}
                 </button>
@@ -718,12 +725,12 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
                   type="button"
                   disabled={aiImageBusy || !aiImagePrompt.trim()}
                   onClick={() => void handleGenerateAiImage()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1 text-[11.5px] font-medium text-white disabled:opacity-45"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-accent px-3 py-1 text-[11.5px] font-medium text-white disabled:opacity-45"
                 >
                   {aiImageBusy ? (
-                    <LoaderCircle className="h-3 w-3 animate-spin" />
+                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                   ) : (
-                    <Sparkles className="h-3 w-3" />
+                    <Sparkles className="h-3 w-3 shrink-0" />
                   )}
                   {aiImageBusy ? t('designAiImageGenerating') : t('designAiImageGenerate')}
                 </button>
@@ -734,38 +741,42 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
         <button
           type="button"
           onClick={() => setAssistantOpen((open) => !open)}
-          className={`flex min-h-7 items-center gap-1 rounded px-2 hover:bg-ds-hover ${
-            assistantOpen ? 'bg-accent/12 text-accent' : 'text-ds-ink'
+          className={`flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 transition ${
+            assistantOpen ? 'bg-accent/15 text-accent' : 'text-ds-faint hover:bg-ds-hover/60 hover:text-ds-ink'
           }`}
           aria-pressed={assistantOpen}
         >
-          <Sparkles className="h-3.5 w-3.5" />
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
           AI
         </button>
         <button
           type="button"
           disabled={!ready || saveState === 'saving'}
           onClick={() => void save()}
-          className="flex min-h-7 items-center gap-1 rounded border border-ds-border px-2 text-ds-ink hover:bg-ds-hover disabled:opacity-50"
+          title={t('designPptxNativeSave')}
+          aria-label={t('designPptxNativeSave')}
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-2 text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
         >
-          <Save className="h-3.5 w-3.5" />
-          {t('designPptxNativeSave')}
+          <Save className="h-3.5 w-3.5 shrink-0" />
+          <span className="pptx-toolbar-label-primary">{t('designPptxNativeSave')}</span>
         </button>
-        <div className="relative" ref={exportMenuRef}>
+        <div className="relative shrink-0" ref={exportMenuRef}>
           <button
             type="button"
             disabled={!ready}
             onClick={() => setExportMenuOpen((open) => !open)}
-            className="flex min-h-7 items-center gap-1 rounded border border-ds-border px-2 text-ds-ink hover:bg-ds-hover disabled:opacity-50"
+            title={t('designExport')}
+            aria-label={t('designExport')}
+            className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-2 text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
             aria-expanded={exportMenuOpen}
             aria-haspopup="menu"
           >
             {exportingPdf ? (
-              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             ) : (
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3.5 w-3.5 shrink-0" />
             )}
-            {t('designExport')}
+            <span className="pptx-toolbar-label-primary">{t('designExport')}</span>
           </button>
           {exportMenuOpen ? (
             <div
@@ -777,7 +788,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
                 role="menuitem"
                 disabled={!ready}
                 onClick={() => void exportPptx()}
-                className="min-h-8 w-full rounded px-2.5 text-left text-ds-ink hover:bg-ds-hover"
+                className="min-h-8 w-full whitespace-nowrap rounded-md px-2.5 text-left text-ds-ink hover:bg-ds-hover"
               >
                 {t('designPptxNativeExport')}
               </button>
@@ -786,7 +797,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
                 role="menuitem"
                 disabled={!ready || exportingPdf}
                 onClick={() => void exportPdf()}
-                className="min-h-8 w-full rounded px-2.5 text-left text-ds-ink hover:bg-ds-hover"
+                className="min-h-8 w-full whitespace-nowrap rounded-md px-2.5 text-left text-ds-ink hover:bg-ds-hover"
               >
                 {t('designExportPdf')}
               </button>
@@ -797,7 +808,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
                   key={format}
                   disabled={!ready}
                   onClick={() => void exportImage(format)}
-                  className="min-h-8 w-full rounded px-2.5 text-left text-ds-ink hover:bg-ds-hover"
+                  className="min-h-8 w-full whitespace-nowrap rounded-md px-2.5 text-left text-ds-ink hover:bg-ds-hover"
                 >
                   {format.toUpperCase()}
                 </button>
@@ -806,7 +817,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
           ) : null}
         </div>
         <span
-          className={`ml-auto text-[11px] ${
+          className={`ml-auto shrink-0 whitespace-nowrap text-[11px] ${
             saveState === 'error' ? 'text-red-600 dark:text-red-300' : 'text-ds-muted'
           }`}
           data-testid="pptx-native-save-state"
@@ -816,19 +827,23 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
         <button
           type="button"
           onClick={() => setDiagnosticsOpen((open) => !open)}
-          className="flex min-h-7 items-center gap-1 rounded px-2 text-ds-ink hover:bg-ds-hover"
+          title={t('designPptxDiagnostics', { count: warningCount })}
+          aria-label={t('designPptxDiagnostics', { count: warningCount })}
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink"
           aria-expanded={diagnosticsOpen}
         >
-          <ShieldAlert className="h-3.5 w-3.5" />
-          {t('designPptxDiagnostics', { count: warningCount })}
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+          <span className="pptx-toolbar-label-secondary">{t('designPptxDiagnostics', { count: warningCount })}</span>
         </button>
         <button
           type="button"
           onClick={onUseCanvas}
-          className="flex min-h-7 items-center gap-1 rounded border border-ds-border px-2 text-ds-ink hover:bg-ds-hover"
+          title={t('designNew')}
+          aria-label={t('designNew')}
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-2 text-ds-ink transition hover:bg-ds-hover"
         >
-          <FileSliders className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">{t('designNew')}</span>
+          <FileSliders className="h-3.5 w-3.5 shrink-0" />
+          <span className="pptx-toolbar-label-secondary">{t('designNew')}</span>
         </button>
       </div>
       {message ? (
@@ -873,7 +888,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
       <div className="relative flex min-h-0 flex-1 overflow-hidden" data-testid="pptx-editor-display">
         <div
           className={`relative min-h-0 min-w-0 flex-1 ${
-            displayMode === 'compare' ? 'grid grid-cols-1 lg:grid-cols-2' : ''
+            displayMode === 'compare' ? 'pptx-compare-grid' : ''
           }`}
         >
           <div
@@ -916,7 +931,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
                 data-testid={nativeState === 'loading' ? 'pptx-native-loading' : 'pptx-native-unavailable'}
               >
                 {nativeState === 'loading' ? (
-                  <LoaderCircle className="h-5 w-5 animate-spin" />
+                  <Loader2 className="h-5 w-5 animate-spin" />
                 ) : (
                   <AlertTriangle className="h-5 w-5 text-amber-600" />
                 )}
@@ -931,7 +946,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
               displayMode === 'edit'
                 ? 'pointer-events-none absolute inset-0 opacity-0'
                 : displayMode === 'compare'
-                  ? 'hidden min-h-0 border-l border-ds-border lg:block'
+                  ? 'pptx-compare-reference min-h-0 border-l border-ds-border'
                   : 'absolute inset-0'
             }
             data-pptx-display-mode="reference"
@@ -951,7 +966,7 @@ export function PptxEditorAdapter(props: PptxEditorAdapterProps): ReactElement {
             </div>
           </div>
           {displayMode === 'compare' ? (
-            <p className="absolute bottom-0 left-0 right-0 bg-ds-card p-2 text-center text-xs text-ds-ink lg:hidden">
+            <p className="pptx-compare-narrow-hint absolute bottom-0 left-0 right-0 bg-ds-card p-2 text-center text-xs text-ds-ink">
               {t('designPptxCompareNarrowHint')}
             </p>
           ) : null}

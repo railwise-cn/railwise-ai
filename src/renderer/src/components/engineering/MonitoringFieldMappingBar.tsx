@@ -155,14 +155,14 @@ export function MonitoringFieldMappingBar({
               : `Point: ${dataset.fieldMapping.pointId || 'unmapped'} · Value: ${dataset.fieldMapping.value || 'unmapped'} · Time: ${dataset.fieldMapping.observedAt || 'auto'}`}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {hasUnitConflict && pointIdCol && valueCol ? (
             <button
               type="button"
               disabled={disabled || submitting}
               onClick={() => void submitRemap(true)}
               data-testid="monitoring-quick-sync-unit"
-              className="inline-flex h-7 items-center gap-1 rounded-md bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
             >
               <CheckCircle2 className="h-3 w-3" />
               {isZh ? `一键对齐表格单位（当前项目: ${projectUnit}）` : `Sync project unit (currently ${projectUnit})`}
@@ -171,7 +171,7 @@ export function MonitoringFieldMappingBar({
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="rounded border border-ds-border bg-ds-card px-2.5 py-1 text-[11px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+            className="shrink-0 whitespace-nowrap rounded border border-ds-border bg-ds-card px-2.5 py-1 text-[11px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
           >
             {expanded ? (isZh ? '收起列设置' : 'Hide mapping') : isZh ? '调整列映射' : 'Edit mapping'}
           </button>
@@ -326,7 +326,7 @@ export function MonitoringFieldMappingBar({
               type="button"
               disabled={!canSubmit}
               onClick={() => void submitRemap()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[11.5px] font-semibold text-white hover:brightness-95 disabled:opacity-50"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-[11.5px] font-semibold text-white hover:brightness-95 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${submitting ? 'animate-spin' : ''}`} />
               {isZh ? '应用列映射并重新校核' : 'Apply Mapping & Revalidate'}

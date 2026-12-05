@@ -81,9 +81,9 @@ export function SddAssistantPanel({
 
   return (
     <aside
-      className={`sdd-assistant-panel ds-no-drag flex min-h-0 flex-col border-l border-ds-border-muted bg-white backdrop-blur-xl dark:bg-ds-canvas ${busy ? 'is-busy' : ''} ${className}`}
+      className={`sdd-assistant-panel ds-no-drag flex min-h-0 flex-col border-l border-ds-border-muted bg-ds-card ${busy ? 'is-busy' : ''} ${className}`}
     >
-      <div className="sdd-assistant-header shrink-0 border-b border-ds-border-muted bg-white/92 dark:bg-ds-card">
+      <div className="sdd-assistant-header shrink-0 border-b border-ds-border-muted bg-ds-card">
         <div className="flex h-12 min-w-0 items-center gap-2 px-4">
           <SidebarTitlebarToggleButton
             onClick={onCollapse}
@@ -134,7 +134,7 @@ export function SddAssistantPanel({
           </div>
         ) : (
           <div className="sdd-assistant-empty flex min-h-full flex-col justify-end px-5 py-5">
-            <div className="sdd-assistant-empty-card mb-auto rounded-[20px] border border-ds-border bg-ds-card/95 p-4 shadow-sm">
+            <div className="sdd-assistant-empty-card mb-auto rounded-[20px] border border-ds-border bg-ds-card p-4 shadow-sm">
               <div className="sdd-assistant-empty-icon flex h-11 w-11 items-center justify-center rounded-2xl bg-accent/10 text-accent">
                 <FileQuestion className="h-5 w-5" strokeWidth={1.9} />
               </div>
@@ -191,7 +191,7 @@ export function SddAssistantPanel({
         )}
       </div>
 
-      <div className="sdd-assistant-composer shrink-0 border-t border-ds-border-muted bg-white/92 px-4 pb-4 pt-3 dark:bg-ds-card">
+      <div className="sdd-assistant-composer shrink-0 border-t border-ds-border-muted bg-ds-card px-4 pb-4 pt-3">
         <FloatingComposer
           variant="compact"
           workspaceRootOverride={draft.workspaceRoot}

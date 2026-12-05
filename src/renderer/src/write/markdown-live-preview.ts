@@ -70,9 +70,9 @@ const markDeco = Decoration.mark({ class: 'cm-write-md-mark' })
 const codeBlockLineDeco = Decoration.line({ class: 'cm-write-md-codeblock-line' })
 
 const writeMarkdownHighlight = HighlightStyle.define([
-  { tag: tags.heading1, fontSize: '1.875em', fontWeight: '700', letterSpacing: '-0.02em' },
-  { tag: tags.heading2, fontSize: '1.5em', fontWeight: '650', letterSpacing: '-0.015em' },
-  { tag: tags.heading3, fontSize: '1.25em', fontWeight: '650' },
+  { tag: tags.heading1, fontSize: '1.65em', fontWeight: '680', letterSpacing: '-0.02em' },
+  { tag: tags.heading2, fontSize: '1.32em', fontWeight: '650', letterSpacing: '-0.015em' },
+  { tag: tags.heading3, fontSize: '1.14em', fontWeight: '620' },
   { tag: tags.heading4, fontSize: '1.06em', fontWeight: '650' },
   { tag: tags.heading5, fontSize: '1em', fontWeight: '650' },
   { tag: tags.heading6, fontSize: '0.95em', fontWeight: '650', color: 'var(--ds-text-muted)' },

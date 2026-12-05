@@ -14,7 +14,7 @@ import { confirmDialog } from '../lib/confirm-dialog'
 type LoadedSpreadsheet = Exclude<OpenSpreadsheetResult, { kind: 'error' }>
 type Workbook = ReturnType<ReturnType<typeof createUniver>['univerAPI']['createWorkbook']>
 type Props = { target: SheetFileTarget; displayName: string; onOpenSystem?: () => void }
-const buttonClass = 'rounded-md border border-ds-border px-2.5 py-1 hover:bg-ds-subtle disabled:opacity-50'
+const buttonClass = 'inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50'
 
 function previewData(name: string, preview: SpreadsheetPreview): Partial<IWorkbookData> {
   const entries = preview.sheets.map((sheet, index) => {
@@ -337,7 +337,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
 
   const editable = loaded?.kind === 'workbook'
   return <section className="ds-no-drag flex min-h-[260px] min-w-0 flex-1 flex-col overflow-hidden">
-    <div className="flex flex-wrap items-center gap-2 border-b border-ds-border px-3 py-2 text-xs">
+    <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]">
       {editable ? <>
         <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => void save()}>{label('保存表格', 'Save workbook')}</button>
         <button type="button" className={buttonClass} disabled={!ready || saving} onClick={() => setSaveAs(saveAs === null ? '' : null)}>{label('另存为', 'Save as')}</button>
@@ -357,7 +357,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
             {sheetEditMode ? (
               <button
                 type="button"
-                className="rounded-md bg-accent px-2.5 py-1 font-medium text-white hover:brightness-110 disabled:opacity-50"
+                className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md bg-accent px-2.5 text-[12px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
                 disabled={!ready || saving}
                 onClick={() => void saveSpreadsheet()}
               >
@@ -375,8 +375,8 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
         {onOpenSystem ? <button type="button" className={buttonClass} onClick={onOpenSystem}>{label('在系统应用打开', 'Open in system app')}</button> : null}
       </>}
     </div>
-    {saveAs !== null ? <form className="flex flex-wrap gap-2 px-3 py-2 text-xs" onSubmit={event => { event.preventDefault(); void save(saveAs) }}>
-      <input aria-label={label('新文件名', 'New file name')} value={saveAs} onChange={event => setSaveAs(event.target.value)} className="rounded-md border border-ds-border bg-ds-card px-2 py-1" />
+    {saveAs !== null ? <form className="flex min-h-9 flex-wrap items-center gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]" onSubmit={event => { event.preventDefault(); void save(saveAs) }}>
+      <input aria-label={label('新文件名', 'New file name')} value={saveAs} onChange={event => setSaveAs(event.target.value)} className="h-7 min-w-0 max-w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent" />
       <button type="submit" disabled={saving} className={buttonClass}>{label('保存副本', 'Save copy')}</button>
       <button type="button" onClick={() => setSaveAs(null)} className={buttonClass}>{label('取消', 'Cancel')}</button>
     </form> : null}
@@ -388,7 +388,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
             type="button"
             disabled={saving}
             onClick={() => void saveSpreadsheetAsCopy()}
-            className="rounded-md border border-accent/40 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent/20 disabled:opacity-50"
+            className="shrink-0 whitespace-nowrap rounded-md border border-accent/40 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent/20 disabled:opacity-50"
           >
             {label('另存为副本 (.xlsx)', 'Save as copy (.xlsx)')}
           </button>

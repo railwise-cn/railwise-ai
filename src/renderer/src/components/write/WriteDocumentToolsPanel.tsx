@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { diffLines } from 'diff'
 import { parseDocument, stringify } from 'yaml'
-import { FileSliders, History, Link2, MessageSquare, Sparkles, X } from 'lucide-react'
+import { ArrowUpRight, FileSliders, History, Link2, MessageSquare, Sparkles, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { DocumentComment, DocumentHistoryEntry, DocumentHistorySummary, DocumentSemantics, DocumentRevision } from '@shared/write-document'
 import type { WriteEditorSelectionState } from './WriteMarkdownEditor'
@@ -30,7 +30,7 @@ export function replaceDocumentFrontmatter(content: string, raw: string): string
   return raw.trim() ? `---\n${raw.trimEnd()}\n---\n${body}` : body
 }
 
-const buttonClass = 'rounded-lg border border-ds-border px-3 py-1.5 text-[12px] text-ds-ink transition hover:bg-ds-hover disabled:opacity-40'
+const buttonClass = 'whitespace-nowrap rounded-lg border border-ds-border px-3 py-1.5 text-[12px] text-ds-ink transition hover:bg-ds-hover disabled:opacity-40'
 const fieldClass = 'w-full rounded-lg border border-ds-border bg-ds-panel px-3 py-2 text-[12px] text-ds-ink outline-none focus:border-accent'
 
 export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selection, readOnly, saveRevision, onChange, onOpenFile, onReviewComment, aiEditBusy, aiActionsSlot, onBeforeRestore, onRestoreHistory }: Props): ReactElement {
@@ -137,21 +137,21 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
   }
 
   return (
-    <div className="flex h-full min-h-0 shrink-0 items-stretch border-l border-ds-border-muted bg-ds-card/95">
+    <div className="relative flex h-full min-h-0 shrink-0 items-stretch border-l border-ds-border-muted bg-ds-card">
       {tool ? (
         <aside
-          className="flex h-full min-h-0 w-[320px] max-w-[42vw] flex-col border-r border-ds-border-muted bg-ds-card px-4 py-3"
+          className="write-tools-drawer flex h-full min-h-0 w-[300px] max-w-full flex-col border-r border-ds-border-muted bg-ds-card px-4 py-3"
           role="complementary"
           aria-labelledby="write-document-tools-title"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 id="write-document-tools-title" className="text-[14px] font-semibold text-ds-ink">
+            <h2 id="write-document-tools-title" className="min-w-0 truncate text-[14px] font-semibold text-ds-ink">
               {tools.find((item) => item.id === tool)?.name}
             </h2>
             <button
               autoFocus
               type="button"
-              className="rounded-lg p-1.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+              className="shrink-0 rounded-lg p-1.5 text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
               aria-label={t('close', { defaultValue: label('关闭', 'Close') })}
               onClick={() => setTool(null)}
             >
@@ -183,7 +183,7 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
                   />
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  <select aria-label={label('文档模板', 'Document template')} className={buttonClass} defaultValue="" disabled={readOnly} onChange={(event) => {
+                  <select aria-label={label('文档模板', 'Document template')} className={`${buttonClass} min-w-0 max-w-full`} defaultValue="" disabled={readOnly} onChange={(event) => {
                     const template = event.target.value
                     if (!template) return
                     const title = content.match(/^#\s+(.+)$/m)?.[1] ?? label('未命名文档', 'Untitled')
@@ -192,7 +192,7 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
                     <option value="">{label('选择属性模板', 'Choose a property template')}</option>
                     <option value="article">{label('文章', 'Article')}</option><option value="technical-report">{label('工程报告', 'Technical report')}</option><option value="research-notes">{label('研究笔记', 'Research notes')}</option>
                   </select>
-                  <select aria-label={label('写作阶段', 'Writing stage')} className={buttonClass} defaultValue="" disabled={readOnly} onChange={(event) => {
+                  <select aria-label={label('写作阶段', 'Writing stage')} className={`${buttonClass} min-w-0 max-w-full`} defaultValue="" disabled={readOnly} onChange={(event) => {
                     if (!event.target.value) return
                     try { const data = parseDocument(raw).toJS({ maxAliasCount: 50 }) ?? {}; setRaw(stringify({ ...data, stage: event.target.value })) }
                     catch (cause) { setError(String(cause)) }
@@ -209,7 +209,7 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
                 <div className="space-y-5 text-[12px]">
                   <div><h3 className="mb-2 font-semibold text-ds-ink">{label('文档链接', 'Outgoing links')}</h3>{semantics.outgoing.length ? semantics.outgoing.map((link, index) => (
                     <button key={index} type="button" disabled={link.status !== 'valid' || !link.resolvedPath} onClick={() => { if (link.resolvedPath) { onOpenFile(link.resolvedPath); setTool(null) } }} className="mb-1 flex w-full items-center justify-between gap-2 rounded-lg border border-ds-border-muted px-3 py-2 text-left text-ds-ink hover:bg-ds-hover disabled:text-ds-faint">
-                      <span className="truncate">{link.label || link.target}<span className="ml-2 text-ds-faint">:{link.line}</span></span><span>{link.status === 'broken' ? label('断链', 'Missing') : link.status === 'unsafe' ? label('路径越界', 'Outside workspace') : '↗'}</span>
+                      <span className="truncate">{link.label || link.target}<span className="ml-2 text-ds-faint">:{link.line}</span></span><span>{link.status === 'broken' ? label('断链', 'Missing') : link.status === 'unsafe' ? label('路径越界', 'Outside workspace') : <ArrowUpRight className="inline h-3 w-3" />}</span>
                     </button>
                   )) : <p className="text-ds-faint">{label('此文档没有本地链接。', 'No local links in this document.')}</p>}</div>
                   <div><h3 className="mb-2 font-semibold text-ds-ink">{label('反向链接', 'Backlinks')}</h3>{semantics.backlinks.length ? semantics.backlinks.map((link, index) => (
@@ -224,11 +224,11 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
               {tool === 'history' ? (
                 <div className="space-y-3">
                   <p className="text-[12px] text-ds-muted">{label('每次保存保留本地快照。恢复会新增历史记录，后续版本仍保留。', 'Saves keep local snapshots. Restoring adds a history entry and preserves later versions.')}</p>
-                  <div className="max-h-40 space-y-1 overflow-auto">{history.length ? history.map((entry) => <button key={entry.id} type="button" disabled={busy} className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-[12px] ${selectedHistory?.id === entry.id ? 'border-accent text-accent' : 'border-ds-border-muted text-ds-ink hover:bg-ds-hover'}`} onClick={() => void run(async () => {
+                  <div className="max-h-40 space-y-1 overflow-auto">{history.length ? history.map((entry) => <button key={entry.id} type="button" disabled={busy} className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-[12px] ${selectedHistory?.id === entry.id ? 'border-accent text-accent' : 'border-ds-border-muted text-ds-ink hover:bg-ds-hover'}`} onClick={() => void run(async () => {
                     const epoch = panelEpoch.current
                     const selected = await window.workwise.getDocumentHistoryEntry({ workspaceRoot, path, id: entry.id })
                     if (epoch === panelEpoch.current && selected.path === path) setSelectedHistory(selected)
-                  })}><span>{new Date(entry.createdAt).toLocaleString()}</span><span className="text-ds-faint">{entry.source} · {entry.revision.size} B</span></button>) : <p className="py-4 text-[12px] text-ds-faint">{label('首次保存后即可查看历史。', 'History appears after your first save.')}</p>}</div>
+                  })}><span className="min-w-0 truncate">{new Date(entry.createdAt).toLocaleString()}</span><span className="shrink-0 whitespace-nowrap text-ds-faint">{entry.source} · {entry.revision.size} B</span></button>) : <p className="py-4 text-[12px] text-ds-faint">{label('首次保存后即可查看历史。', 'History appears after your first save.')}</p>}</div>
                   {historyTotal > history.length ? <p className="text-[11px] text-ds-faint">{label(`显示最近 ${history.length} 条，共 ${historyTotal} 条；全部记录均保留在本地。`, `Showing the latest ${history.length} of ${historyTotal} entries. All records remain on disk.`)}</p> : null}
                   {selectedHistory ? <>
                     <div className="max-h-60 overflow-auto rounded-xl border border-ds-border-muted p-3 font-mono text-[11px] leading-5">{diffLines(content, selectedHistory.content).map((part, index) => <pre key={index} className={`whitespace-pre-wrap break-words ${part.added ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-200' : part.removed ? 'bg-red-500/10 text-red-700 dark:text-red-200' : 'text-ds-muted'}`}>{part.added ? '+ ' : part.removed ? '− ' : '  '}{part.value}</pre>)}</div>
@@ -262,12 +262,12 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
           </div>
         </aside>
       ) : null}
-      <div className="flex w-10 shrink-0 flex-col items-center gap-1 py-2.5" role="toolbar" aria-label={label('文档检查器', 'Document inspector')}>
+      <div className="flex w-9 shrink-0 flex-col items-center gap-1 py-2" role="toolbar" aria-label={label('文档检查器', 'Document inspector')}>
         {tools.map(({ id, name, icon: Icon }) => (
           <button
             key={id}
             type="button"
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition hover:bg-ds-hover ${tool === id ? 'bg-accent/12 text-accent' : 'text-ds-muted'}`}
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:bg-ds-hover hover:text-ds-ink ${tool === id ? 'bg-accent/12 text-accent' : 'text-ds-faint'}`}
             title={name}
             aria-label={name}
             aria-expanded={tool === id}
@@ -276,7 +276,7 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
               setTool((current) => current === id ? null : id)
             }}
           >
-            <Icon className="h-4 w-4" />
+            <Icon className="h-3.5 w-3.5" strokeWidth={1.85} />
           </button>
         ))}
       </div>

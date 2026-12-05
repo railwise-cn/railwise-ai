@@ -63,9 +63,9 @@ export function ChangeInspector({
 
   return (
     <aside
-      className={`ds-no-drag ds-panel-ghost flex flex-col border-l border-ds-border-muted backdrop-blur-xl ${className ?? ''}`}
+      className={`ds-no-drag flex flex-col border-l border-ds-border-muted bg-ds-card ${className ?? ''}`}
     >
-      <div className="flex min-h-[58px] shrink-0 items-center gap-3 border-b border-ds-border-muted px-3 py-3">
+      <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-ds-border-muted bg-ds-card px-3.5">
         <button
           type="button"
           onClick={onCollapse}
@@ -75,11 +75,11 @@ export function ChangeInspector({
         >
           <PanelRightClose className="h-4 w-4" strokeWidth={1.85} />
         </button>
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-semibold tracking-wide text-ds-muted">
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <div className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-ds-ink">
             {t('inspectorTitle')}
           </div>
-          <div className="mt-1 truncate text-[11px] text-ds-faint">
+          <div className="min-w-0 truncate text-[11.5px] text-ds-faint">
             {fileChanges.length > 0
               ? t('inspectorSummaryFiles', { count: fileChanges.length })
               : t('inspectorEmpty')}
@@ -138,7 +138,7 @@ export function ChangeInspector({
                           ) : null}
                         </div>
                         {b.status === 'running' ? (
-                          <span className="rounded-full bg-amber-200/40 px-2 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-700/30 dark:text-amber-100">
+                          <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-200/40 px-2 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-700/30 dark:text-amber-100">
                             {t('inspectorStatusRunning')}
                           </span>
                         ) : null}

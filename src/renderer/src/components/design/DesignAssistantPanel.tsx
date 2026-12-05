@@ -416,7 +416,10 @@ export function DesignAssistantPanel({
           {selectedElements.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {selectedElements.map((element) => (
-                <span key={element.id} className="rounded-md bg-accent/10 px-2 py-1 text-[10.5px] text-accent">
+                <span
+                  key={element.id}
+                  className="max-w-full truncate rounded-md bg-accent/10 px-2 py-1 text-[10.5px] text-accent"
+                >
                   {element.name || element.type}
                 </span>
               ))}
@@ -449,8 +452,8 @@ export function DesignAssistantPanel({
           ))}
           {busy && requestLabel ? (
             <div className="flex items-center gap-2 px-1 py-2 text-[11.5px] text-ds-faint">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" strokeWidth={1.8} />
-              <span>{liveAssistant.trim() || t('designAssistantWorking')}</span>
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" strokeWidth={1.8} />
+              <span className="min-w-0 break-words">{liveAssistant.trim() || t('designAssistantWorking')}</span>
             </div>
           ) : null}
           {commandNotice ? (
@@ -496,15 +499,15 @@ export function DesignAssistantPanel({
           }
           className="w-full resize-none rounded-lg border border-ds-border bg-ds-main px-2.5 py-2 text-[12px] leading-5 text-ds-ink outline-none transition placeholder:text-ds-faint focus:border-accent disabled:cursor-not-allowed disabled:opacity-60"
         />
-        <div className="mt-1.5 flex items-center justify-between">
-          <span className="text-[10.5px] text-ds-faint">{t('designAssistantCanvasScope')}</span>
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate text-[10.5px] text-ds-faint">{t('designAssistantCanvasScope')}</span>
           {busy ? (
             <button
               type="button"
               onClick={handleInterrupt}
-              className="flex h-7 items-center gap-1 rounded-lg bg-red-600 px-2.5 text-[11.5px] font-medium text-white transition hover:bg-red-700"
+              className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-red-600 px-2.5 text-[11.5px] font-medium text-white transition hover:bg-red-700"
             >
-              <Square className="h-3 w-3 fill-current" strokeWidth={1.8} />
+              <Square className="h-3 w-3 shrink-0 fill-current" strokeWidth={1.8} />
               {t('designAssistantStop')}
             </button>
           ) : (
@@ -512,9 +515,9 @@ export function DesignAssistantPanel({
               type="button"
               onClick={() => void handleSubmit()}
               disabled={!prompt.trim() || !assistantThreadId || disabled || runtimeConnection !== 'ready'}
-              className="flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11.5px] font-medium text-white transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-accent px-2.5 text-[11.5px] font-medium text-white transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Send className="h-3.5 w-3.5" strokeWidth={1.8} />
+              <Send className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               {t('send')}
             </button>
           )}

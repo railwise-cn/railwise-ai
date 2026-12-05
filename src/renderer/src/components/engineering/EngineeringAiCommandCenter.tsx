@@ -516,7 +516,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     : sessionReadStatus === 'partial'
       ? sessionReadErrors.length ? t('engineeringSessionPartialError', { detail: sessionReadErrors.join('；') }) : t('engineeringSessionPartialLoading')
       : sessionReadStatus === 'error' ? t('engineeringSessionReadError', { detail: sessionReadErrors.join('；') }) : ''
-  const iconButton = 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-slate-100 hover:text-ds-ink disabled:opacity-50 dark:hover:bg-white/[0.06]'
+  const iconButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50'
 
   const resolvedScenario = useMemo(
     () =>
@@ -640,25 +640,25 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       ? liveViewState.activePreviewFilePath.split(/[\\/]/).pop() ?? liveViewState.activePreviewFilePath
       : null
 
-  return <section className="engineering-conversation-surface flex h-full min-h-0 min-w-0 flex-col bg-white dark:bg-[#16181d]" aria-label={t('engineeringSession')}>
-    <header className="flex min-h-[40px] shrink-0 items-center gap-1.5 border-b border-slate-200/75 px-3 py-2 dark:border-white/[0.07]">
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
+  return <section className="engineering-conversation-surface flex h-full min-h-0 min-w-0 flex-col bg-ds-card" aria-label={t('engineeringSession')}>
+    <header className="flex min-h-[44px] shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-ds-border-muted bg-ds-card px-3.5 py-1.5">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
         <Sparkles className="h-3.5 w-3.5" strokeWidth={1.9} />
       </span>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <h2 className="shrink-0 text-[12px] font-semibold tracking-[-0.01em] text-ds-ink">{isZh ? 'Survey AI' : t('engineeringSession')}</h2>
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+        <h2 className="truncate whitespace-nowrap text-[13px] font-semibold leading-tight tracking-[-0.01em] text-ds-ink">{isZh ? 'Survey AI' : t('engineeringSession')}</h2>
         {project ? (
           <span
             data-testid="survey-ai-bound-project-badge"
             title={project.name}
-            className="inline-flex min-w-0 max-w-[116px] items-center gap-1 rounded-md bg-accent/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-accent"
+            className="inline-flex w-fit max-w-full min-w-0 items-center gap-1 rounded-md bg-accent/10 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-accent"
           >
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
             <span className="truncate">{project.name}</span>
           </span>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-1">
         {project && typeof createEngineeringProjectThread === 'function' ? (
           <button
             type="button"
@@ -667,9 +667,9 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
             onClick={() => void handleStartFreshProjectThread()}
             title={isZh ? `为「${project.name}」开启新对话` : `New conversation for ${project.name}`}
             aria-label={isZh ? '新建项目对话' : 'New project conversation'}
-            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-slate-200/80 bg-slate-50 px-1.5 text-[10.5px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.05]"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border-muted bg-ds-subtle px-2 text-[11.5px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent disabled:opacity-50"
           >
-            {creatingNewThread ? <Loader2 className="h-3 w-3 animate-spin" /> : <MessageSquarePlus className="h-3 w-3" />}
+            {creatingNewThread ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MessageSquarePlus className="h-3.5 w-3.5" />}
             <span>{isZh ? '新对话' : 'New'}</span>
           </button>
         ) : null}
@@ -682,7 +682,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     {project && projectThreads.length > 1 ? (
       <div
         data-testid="engineering-project-thread-switcher"
-        className="flex shrink-0 items-center gap-2 border-b border-slate-200/75 bg-slate-50/75 px-3.5 py-1.5 text-[11px] dark:border-white/[0.07] dark:bg-white/[0.025]"
+        className="flex shrink-0 items-center gap-2 border-b border-ds-border-muted bg-ds-subtle px-3.5 py-1.5 text-[11.5px]"
       >
         <span className="shrink-0 text-ds-faint">{isZh ? `项目会话 (${projectThreads.length})` : `Chats (${projectThreads.length})`}</span>
         <select
@@ -690,7 +690,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           value={engineeringThreadActive && activeThreadId ? activeThreadId : ''}
           disabled={!connected || busy}
           onChange={(event) => void handleSwitchProjectThread(event.target.value)}
-          className="h-6 min-w-0 flex-1 truncate rounded-md border border-ds-border-muted bg-ds-card px-2 text-[11px] text-ds-ink outline-none focus:border-accent"
+          className="h-7 min-w-0 flex-1 truncate rounded-md border border-ds-border-muted bg-ds-card px-2 text-[11.5px] text-ds-ink outline-none focus:border-accent"
         >
           {projectThreads.map((thread, idx) => {
             const count = thread.messageCount ?? 0
@@ -738,7 +738,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
                   : ''}
             </span>
           </span>
-          <span className="shrink-0 text-[10px] text-indigo-700/85 dark:text-indigo-300/85">
+          <span className="shrink-0 text-[11px] text-indigo-700/85 dark:text-indigo-300/85">
             {controlPackage
               ? isZh
                 ? `${controlPackage.stationFiles.length}手簿${controlPackage.planeSolution ? ` · σ₀=±${controlPackage.planeSolution.sigma0.toFixed(3)}` : ''}`
@@ -753,7 +753,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           </span>
         </div>
         {activePreviewFileName ? (
-          <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-indigo-800/90 dark:text-indigo-200/90">
+          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-indigo-800/90 dark:text-indigo-200/90">
             <FileText className="h-3 w-3 shrink-0" />
             <span className="truncate">
               {isZh ? `当前预览文件已纳入上下文：${activePreviewFileName}` : `Preview file in context: ${activePreviewFileName}`}
@@ -767,7 +767,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
                 key={act.id}
                 type="button"
                 onClick={() => setGoal(act.prompt)}
-                className="rounded-md border border-indigo-200 bg-white px-2 py-0.5 font-medium text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-400/30 dark:bg-slate-900 dark:text-indigo-200"
+                className="rounded-md border border-indigo-200 bg-ds-card px-2 py-0.5 text-[11.5px] font-medium text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-400/30 dark:text-indigo-200 dark:hover:bg-indigo-500/20"
               >
                 {act.label}
               </button>
@@ -843,12 +843,12 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
         <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-5" data-testid="engineering-ai-empty-state">
           <div className="mx-auto w-full max-w-md">
             <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/85 bg-gradient-to-b from-white to-slate-50 text-accent shadow-2xs dark:border-white/10 dark:from-white/10 dark:to-white/[0.04]">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-ds-border-muted bg-ds-subtle text-accent shadow-2xs">
                 <Sparkles className="h-4 w-4" strokeWidth={1.85} />
               </span>
               <div className="min-w-0">
                 <h2 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-ds-ink">{project ? t('engineeringAiTitle') : t('engineeringNoProject')}</h2>
-                <p className="mt-0.5 truncate text-[11.5px] text-ds-muted">
+                <p className="mt-0.5 truncate text-[12px] text-ds-muted">
                   {project
                     ? (isZh
                         ? `已绑定「${project.name}」${resolvedScenario ? ` · ${resolvedScenario.shortBadgeZh}` : ''}，支持任意测量问答与工具执行`
@@ -858,7 +858,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
               </div>
             </div>
             {!project ? (
-              <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-zinc-900 px-3.5 text-[12px] font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button>
+              <button type="button" onClick={onCreateProject} disabled={!connected} className="mt-4 inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50"><Plus className="h-4 w-4" />{t('engineeringActionCreateProject')}</button>
             ) : (
               <div className="mt-4 grid w-full grid-cols-1 gap-1.5 text-left" data-testid="engineering-ai-scenario-cards">
                 {scenarioQuickCards.map((card) => (
@@ -866,7 +866,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
                     key={card.id}
                     type="button"
                     onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
-                    className="group flex items-start justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 px-3 py-2.5 text-left transition hover:border-slate-300 hover:bg-white hover:shadow-2xs dark:border-white/[0.07] dark:bg-white/[0.025] dark:hover:border-white/15 dark:hover:bg-white/[0.05]"
+                    className="group flex items-start justify-between gap-2.5 rounded-xl border border-ds-border-muted bg-ds-subtle px-3 py-2.5 text-left transition hover:border-ds-border hover:bg-ds-hover"
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block text-[12px] font-semibold text-ds-ink transition group-hover:text-accent">
@@ -888,7 +888,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     {engineeringThreadActive && sessionDeliverables.length > 0 ? (
       <div
         data-testid="engineering-deliverables-bar"
-        className="mx-3 mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/75 px-3 py-1.5 text-[11.5px] dark:border-white/[0.08] dark:bg-white/[0.03]"
+        className="mx-3 mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5 rounded-xl border border-ds-border-muted bg-ds-subtle px-3 py-1.5 text-[11.5px]"
       >
         {sessionDeliverables.slice(0, 4).map((target) => {
           const label = isSlideDeckTargetPath(target.path)
@@ -912,7 +912,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
     <EngineeringProjectSuggestions key={`${projectId}:${timelineThreadId}`} projectId={projectId} threadId={timelineThreadId} connected={connected} busy={busy} refreshKey={lastSeq} onRefresh={onRefresh} />
     {(planThreadId === timelineThreadId && planHistory.length > 1) || selectedPlanId ? <details className="shrink-0 border-t border-ds-border-muted px-3 py-2 text-[11px]"><summary className="cursor-pointer text-ds-muted">{t('engineeringPlanHistory')}</summary><label className="mt-2 flex items-center gap-2 text-[11px] text-ds-muted"><span className="sr-only">{t('engineeringPlanHistory')}</span><select aria-label={t('engineeringPlanHistory')} value={selectedPlanId} disabled={!connected || busy || planBusy} onChange={event => {
       setPlanSelection({ scope: actionScope, id: event.target.value }); setAiPlan(null); setTaskRun(null); setApprovedSteps([]); setNotice(null)
-    }} className="h-8 min-w-0 flex-1 rounded border border-ds-border bg-ds-card px-2 text-ds-ink"><option value="">{t('engineeringPlanLatest')}</option>{planHistory.map((plan, index) => <option key={plan.id} value={plan.id}>{t('engineeringPlanHistoryItem', { number: index + 1 })} · {engineeringProfessionalStepText(plan.goal, i18n.language).slice(0, 100)}</option>)}</select></label></details> : null}
+    }} className="h-8 min-w-0 flex-1 rounded-lg border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink"><option value="">{t('engineeringPlanLatest')}</option>{planHistory.map((plan, index) => <option key={plan.id} value={plan.id}>{t('engineeringPlanHistoryItem', { number: index + 1 })} · {engineeringProfessionalStepText(plan.goal, i18n.language).slice(0, 100)}</option>)}</select></label></details> : null}
     {scopedPlan ? <section className="max-h-[35%] shrink-0 overflow-y-auto border-t border-ds-border-muted" aria-label={t('engineeringTypedPlan')}>
       <button type="button" aria-expanded={showPlan} onClick={() => setExpandedPlanId(showPlan ? null : scopedPlanKey)} className="flex min-h-10 w-full items-center gap-2 px-3 text-left text-[12px]"><ClipboardList className="h-4 w-4 shrink-0 text-accent" /><span className="min-w-0 flex-1 truncate">{t('engineeringTypedPlan')}</span><span className="text-ds-muted">{phaseLabel(planStatus ?? scopedPlan.status, t)}</span><ChevronDown className={`h-4 w-4 ${showPlan ? 'rotate-180' : ''}`} /></button>
       {scopedPlan.steps.filter(step => step.tool === 'survey_network_reimport').map(step => <div key={step.id} data-testid="engineering-plan-source-preparation" className="border-t border-ds-border-muted px-3 py-2.5 text-[11px]">
@@ -951,21 +951,21 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       {parameterIssues.length ? <div role="status" data-testid="engineering-plan-parameter-issues" className="border-t border-ds-border-muted px-3 py-2.5 text-[11px] text-amber-700 dark:text-amber-300"><p>{t('engineeringPlanParametersBlocked')}</p><button type="button" data-testid="engineering-repair-plan" disabled={busy || !engineeringThreadActive} onClick={() => prepareEngineeringQuestion(workspaceRoot, projectId, t('engineeringPlanRepairQuestion', { id: '', goal: engineeringProfessionalText(scopedPlan.goal), issues: t('engineeringPlanParametersBlocked') }), { projectId, projectRevision: project?.revision, section: 'plan' })} className="mt-2 min-h-8 text-accent disabled:opacity-50">{t('engineeringPlanRepair')}</button></div> : null}
       {compact && needsApproval ? <div className="px-3 pb-2">{scopedPlan.steps.filter(requiresSeparateConfirmation).map(step => <label key={step.id} className="flex min-h-11 items-center gap-2 text-[12px] text-amber-800 dark:text-amber-200"><input type="checkbox" checked={approvedSteps.includes(step.id)} onChange={event => setApprovedSteps(current => event.target.checked ? [...current, step.id] : current.filter(id => id !== step.id))} />{t('engineeringPlanConfirmRisk', { action: engineeringProfessionalStepText(step.title, i18n.language) })}</label>)}</div> : null}
       <div className="flex flex-wrap gap-2 px-3 pb-3">
-        {planReviewComplete && (needsApproval || scopedPlan.status === 'approved') ? <button type="button" onClick={() => void approveAndStartPlan(false)} disabled={planBusy || busy || !connected || !engineeringThreadActive || (needsApproval && !riskConfirmed)} className="inline-flex h-8 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{t('engineeringApproveAndStart')}</button> : null}
+        {planReviewComplete && (needsApproval || scopedPlan.status === 'approved') ? <button type="button" onClick={() => void approveAndStartPlan(false)} disabled={planBusy || busy || !connected || !engineeringThreadActive || (needsApproval && !riskConfirmed)} className="inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{t('engineeringApproveAndStart')}</button> : null}
         {planReviewComplete && needsApproval && !riskConfirmed ? (
           <button
             type="button"
             data-testid="engineering-approve-all-and-start"
             onClick={() => void approveAndStartPlan(true)}
             disabled={planBusy || busy || !connected || !engineeringThreadActive}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-3 text-[12px] font-semibold text-accent hover:bg-accent/15 disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-accent/40 bg-accent/10 px-3 text-[12px] font-semibold text-accent hover:bg-accent/15 disabled:opacity-50"
           >
             {planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
             {isZh ? '一键确认全部并执行' : 'Confirm all & start'}
           </button>
         ) : null}
-        {canResumePlan ? <button type="button" data-testid="engineering-resume" onClick={() => void resumeExecutionPlan()} disabled={planBusy} className="inline-flex h-8 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{t('engineeringResumePlan')}</button> : null}
-        {canReplan ? <button type="button" data-testid="engineering-replan" onClick={() => void replanStalePlan()} disabled={planBusy || busy || !connected || !engineeringThreadActive} className="inline-flex h-8 items-center gap-2 rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}{planBusy ? t('engineeringReplanning') : t('engineeringReplan')}</button> : null}
+        {canResumePlan ? <button type="button" data-testid="engineering-resume" onClick={() => void resumeExecutionPlan()} disabled={planBusy} className="inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}{t('engineeringResumePlan')}</button> : null}
+        {canReplan ? <button type="button" data-testid="engineering-replan" onClick={() => void replanStalePlan()} disabled={planBusy || busy || !connected || !engineeringThreadActive} className="inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-md bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-50">{planBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}{planBusy ? t('engineeringReplanning') : t('engineeringReplan')}</button> : null}
       </div>
     </section> : null}
     {selectedEvidence ? <div className="shrink-0 border-t border-ds-border-muted px-3 py-1 text-[11px]"><span>{t('engineeringEvidenceLocated')}</span>{navigationButton(selectedTarget)}</div> : null}
@@ -981,9 +981,9 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
             type="button"
             title={isZh ? `${card.titleZh}：${card.descZh}` : `${card.titleEn}: ${card.descEn}`}
             onClick={() => setGoal(isZh ? card.promptZh : card.promptEn)}
-            className="inline-flex h-6 max-w-[168px] shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50/70 px-2 text-[10.5px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent dark:border-white/[0.08] dark:bg-white/[0.03]"
+            className="inline-flex h-7 max-w-[180px] shrink-0 items-center gap-1.5 rounded-md border border-ds-border-muted bg-ds-subtle px-2.5 text-[11.5px] font-medium text-ds-muted transition hover:border-accent/40 hover:bg-accent/5 hover:text-accent"
           >
-            <Sparkles className="h-2.5 w-2.5 shrink-0 text-accent" />
+            <Sparkles className="h-3 w-3 shrink-0 text-accent" />
             <span className="truncate">{isZh ? card.titleZh : card.titleEn}</span>
           </button>
         ))}

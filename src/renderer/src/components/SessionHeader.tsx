@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { useEffect, useState } from 'react'
-import { GitFork } from 'lucide-react'
+import { Folder, GitFork, MessageSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../store/chat-store'
 import { formatRelativeTime } from '../lib/format-relative-time'
@@ -74,29 +74,32 @@ export function SessionHeader({ compact = false, className = '' }: Props): React
   if (compact) {
     return (
       <div
-        className={`session-header-compact ds-no-drag flex min-h-0 min-w-0 flex-1 items-center gap-2 text-left ${className}`}
+        className={`session-header-compact ds-no-drag flex min-h-0 min-w-0 flex-1 items-center gap-2.5 text-left ${className}`}
       >
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+          {active ? <MessageSquare className="h-3.5 w-3.5" /> : <Folder className="h-3.5 w-3.5" />}
+        </span>
         {active ? (
           <div className="min-w-0 flex-1">
             <div
-              className="truncate text-[13px] font-semibold leading-[18px] tracking-[-0.01em] text-ds-ink opacity-95"
+              className="truncate text-[13.5px] font-semibold leading-[18px] tracking-[-0.01em] text-ds-ink"
               title={active.title}
             >
               {active.title}
             </div>
-            <div className="session-header-compact-meta flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] leading-[15px] text-ds-faint">
-              <span className="session-meta-workspace max-w-[min(42vw,240px)] truncate">{activeWorkspaceLabel}</span>
-              <span className="session-meta-workspace-separator opacity-70">·</span>
-              <span className="session-meta-mode shrink-0 capitalize">{active.mode}</span>
-              <span className="session-meta-mode-separator opacity-70">·</span>
-              <span className="session-meta-time shrink-0 tabular-nums">
+            <div className="session-header-compact-meta flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden text-[11.5px] leading-[16px] text-ds-faint">
+              <span className="session-meta-workspace min-w-0 max-w-[min(42vw,240px)] truncate">{activeWorkspaceLabel}</span>
+              <span className="session-meta-workspace-separator shrink-0 opacity-70">·</span>
+              <span className="session-meta-mode shrink-0 whitespace-nowrap capitalize">{active.mode}</span>
+              <span className="session-meta-mode-separator shrink-0 opacity-70">·</span>
+              <span className="session-meta-time shrink-0 whitespace-nowrap tabular-nums">
                 {formatRelativeTime(active.updatedAt, i18n.language)}
               </span>
               {active.forkedFromThreadId ? (
                 <>
-                  <span className="session-meta-fork-separator opacity-70">·</span>
+                  <span className="session-meta-fork-separator shrink-0 opacity-70">·</span>
                   <span
-                    className="session-meta-fork inline-flex min-w-0 max-w-[min(34vw,220px)] items-center gap-1 truncate"
+                    className="session-meta-fork inline-flex min-w-0 max-w-[min(34vw,220px)] shrink-0 items-center gap-1 truncate whitespace-nowrap"
                     title={forkLabel}
                   >
                     <GitFork className="h-3 w-3 shrink-0" strokeWidth={1.8} />
@@ -111,8 +114,8 @@ export function SessionHeader({ compact = false, className = '' }: Props): React
             </div>
           </div>
         ) : (
-          <div className="min-w-0 pt-0.5">
-            <div className="truncate text-[12.5px] font-medium text-ds-faint">{workspaceLabel}</div>
+          <div className="min-w-0">
+            <div className="truncate text-[13.5px] font-semibold text-ds-ink">{workspaceLabel}</div>
           </div>
         )}
       </div>
@@ -125,11 +128,11 @@ export function SessionHeader({ compact = false, className = '' }: Props): React
         <>
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex min-w-0 items-center gap-2 text-[12.5px] font-medium text-ds-faint">
-              <span>{activeWorkspaceLabel}</span>
-              <span>·</span>
-              <span className="capitalize">{active.mode}</span>
-              <span>·</span>
-              <span>{formatRelativeTime(active.updatedAt, i18n.language)}</span>
+              <span className="min-w-0 truncate">{activeWorkspaceLabel}</span>
+              <span className="shrink-0">·</span>
+              <span className="shrink-0 whitespace-nowrap capitalize">{active.mode}</span>
+              <span className="shrink-0">·</span>
+              <span className="shrink-0 whitespace-nowrap">{formatRelativeTime(active.updatedAt, i18n.language)}</span>
             </div>
             <div className="flex min-w-0 items-center gap-2.5">
               {editing ? (
@@ -163,17 +166,17 @@ export function SessionHeader({ compact = false, className = '' }: Props): React
               )}
             </div>
             <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 text-[12.5px] text-ds-faint">
-              <span className="inline-flex items-center rounded-full border border-ds-border bg-ds-subtle px-2.5 py-1 font-medium capitalize text-ds-muted">
+              <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-ds-border bg-ds-subtle px-2.5 py-1 font-medium capitalize text-ds-muted">
                 {active.mode}
               </span>
               {active.workspace ? (
-                <span className="truncate rounded-full border border-ds-border bg-ds-card/70 px-2.5 py-1">
+                <span className="max-w-full shrink-0 truncate whitespace-nowrap rounded-full border border-ds-border bg-ds-card/70 px-2.5 py-1">
                   {active.workspace.split(/[/\\]/).pop()}
                 </span>
               ) : null}
               {active.forkedFromThreadId ? (
                 <span
-                  className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-accent/18 bg-accent/8 px-2.5 py-1 font-medium text-accent"
+                  className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-accent/18 bg-accent/8 px-2.5 py-1 font-medium text-accent"
                   title={forkLabel}
                 >
                   <GitFork className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
@@ -183,20 +186,20 @@ export function SessionHeader({ compact = false, className = '' }: Props): React
               {threadUsage ? (
                 <>
                   <span
-                    className="inline-flex items-center rounded-full border border-ds-border bg-ds-subtle px-2.5 py-1 font-medium text-ds-muted"
+                    className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-ds-border bg-ds-subtle px-2.5 py-1 font-medium text-ds-muted"
                     title={t('sessionUsageTitle', { turns: threadUsage.turns })}
                   >
                     {t('sessionUsageTokens', {
                       tokens: formatCompactNumber(threadUsage.totalTokens)
                     })}
                   </span>
-                  <span className="inline-flex items-center rounded-full border border-ds-border bg-ds-card/70 px-2.5 py-1 font-medium text-ds-muted">
+                  <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-ds-border bg-ds-card/70 px-2.5 py-1 font-medium text-ds-muted">
                     {t('sessionUsageCost', {
                       cost: formatCost(threadUsage.costUsd, i18n.language, threadUsage.costCny)
                     })}
                   </span>
                   <span
-                    className="inline-flex items-center rounded-full border border-ds-border bg-ds-card/70 px-2.5 py-1 font-medium text-ds-muted"
+                    className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-ds-border bg-ds-card/70 px-2.5 py-1 font-medium text-ds-muted"
                     title={t('sessionUsageCacheTitle', {
                       cached: formatCompactNumber(threadUsage.cachedTokens),
                       miss: formatCompactNumber(threadUsage.cacheMissTokens)
@@ -221,7 +224,7 @@ export function SessionHeader({ compact = false, className = '' }: Props): React
         </div>
       )}
       {busy ? (
-        <span className="ml-auto shrink-0 rounded-full bg-amber-500/18 px-3 py-1.5 text-[12.5px] font-semibold text-amber-950 dark:text-amber-100">
+        <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-amber-500/18 px-3 py-1.5 text-[12.5px] font-semibold text-amber-950 dark:text-amber-100">
           {t('running')}
         </span>
       ) : null}

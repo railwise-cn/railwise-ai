@@ -25,10 +25,12 @@ afterEach(() => {
 })
 
 describe('thread usage formatting', () => {
-  it('uses RMB for Chinese locales and USD for English locales', () => {
+  it('uses RMB for Chinese locales, USD for English locales, and em dash when cost is unknown', () => {
     expect(formatCost(0.125, 'zh', 0.88)).toBe('￥0.8800')
     expect(formatCost(0.125, 'zh-CN', 0.88)).toBe('￥0.8800')
     expect(formatCost(0.125, 'en')).toBe('$0.1250')
+    expect(formatCost(0, 'zh', null, false)).toBe('—')
+    expect(formatCost(0, 'en', null, false)).toBe('—')
   })
 
   it('keeps cache hit rate unknown for cachedTokens-only thread usage buckets', async () => {
@@ -198,5 +200,47 @@ describe('thread usage formatting', () => {
       cacheHitRate: 0.4
     })
     expect(runtimeRequest).toHaveBeenCalledTimes(1)
+  })
+
+  it('propagates last_prompt_tokens, context_window_tokens, and cost_known defensively', async () => {
+    const runtimeRequest = vi.fn<RuntimeRequest>(async (path) => {
+      if (path === threadUsagePath('thr_custom_provider')) {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            buckets: [
+              {
+                thread_id: 'thr_custom_provider',
+                input_tokens: 18000,
+                output_tokens: 2000,
+                reasoning_tokens: 600,
+                last_prompt_tokens: 150000,
+                context_window_tokens: 200000,
+                cost_usd: 0,
+                cost_cny: null,
+                cost_known: false,
+                turns: 4
+              }
+            ]
+          })
+        }
+      }
+      throw new Error(`unexpected request: ${path}`)
+    })
+    setRuntimeRequest(runtimeRequest)
+
+    const usage = await loadThreadUsage('thr_custom_provider')
+
+    expect(usage).toMatchObject({
+      inputTokens: 18000,
+      outputTokens: 2000,
+      reasoningTokens: 600,
+      lastPromptTokens: 150000,
+      contextWindowTokens: 200000,
+      costKnown: false,
+      costCny: null,
+      turns: 4
+    })
   })
 })

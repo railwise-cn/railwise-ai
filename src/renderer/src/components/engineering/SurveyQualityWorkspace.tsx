@@ -12,7 +12,7 @@ type History = { kind: 'plans'; plans: QualityPlan[]; unavailable: QualityUnavai
   | { kind: 'records'; records: QualityRecordSummary[]; unavailable: QualityUnavailable; nextOffset: number | null; offset: number }
 type View = { plan?: QualityPlan; record?: QualityRecord; history?: History }
 type Operation = (stillCurrent: () => boolean) => Promise<View>
-const buttonClass = 'min-h-9 max-w-full rounded border border-ds-border px-3 py-2 text-left text-[11px] hover:bg-ds-hover disabled:opacity-50'
+const buttonClass = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50'
 const failureKeys: Record<string, string> = {
   stale: 'qualityWorkspaceStale', integrity: 'qualityWorkspaceIntegrity', conflict: 'qualityWorkspaceConflict',
   limit: 'qualityWorkspaceLimit', 'invalid-reference': 'qualityWorkspaceReference', unavailable: 'qualityWorkspaceUnavailable',

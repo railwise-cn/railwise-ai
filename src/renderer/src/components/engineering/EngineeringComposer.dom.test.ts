@@ -118,16 +118,16 @@ describe('Survey composer continuity', () => {
     expect(composer.input).toBe('')
   })
 
-  it('sends explicit off for Low and retains the selected effort after successful send', async () => {
+  it('sends explicit off for Off and retains the selected effort after successful send', async () => {
     await render()
     await act(async () => {
       composer.setInput('Explain without extended reasoning')
-      composer.onComposerReasoningEffortChange?.('low')
+      composer.onComposerReasoningEffortChange?.('off')
     })
     await act(async () => composer.onSend())
     expect(sendMessage).toHaveBeenCalledWith('Explain without extended reasoning', 'agent', expect.objectContaining({ reasoningEffort: 'off' }))
     expect(composer.input).toBe('')
-    expect(composer.composerReasoningEffort).toBe('low')
+    expect(composer.composerReasoningEffort).toBe('off')
   })
 
   it('passes provider identity to the shared picker even when model names match', async () => {

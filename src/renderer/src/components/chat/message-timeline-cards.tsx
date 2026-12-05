@@ -31,20 +31,20 @@ export function ReviewPlanCard({
   return (
     <div
       title={relativePath}
-      className="flex min-h-[64px] w-full items-center gap-3 rounded-[18px] border border-ds-border-muted bg-white/[0.78] px-4 py-3 shadow-[0_12px_34px_rgba(15,23,42,0.07)] backdrop-blur-xl dark:border-white/[0.09] dark:bg-white/[0.045]"
+      className="flex min-h-[60px] w-full items-center gap-3 rounded-xl border border-ds-border bg-ds-card px-4 py-3 shadow-sm"
     >
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-accent/20 bg-accent/10 text-accent">
-        <ListTodo className="h-5 w-5" strokeWidth={1.9} />
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent/10 text-accent">
+        <ListTodo className="h-4 w-4" strokeWidth={1.9} />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[14.5px] font-semibold text-ds-ink">{title}</div>
-        <div className="mt-0.5 truncate text-[12.5px] text-ds-muted">{t('reviewPlanCardHint')}</div>
+        <div className="truncate text-[14px] font-semibold text-ds-ink">{title}</div>
+        <div className="mt-0.5 truncate text-[12px] text-ds-muted">{t('reviewPlanCardHint')}</div>
       </div>
       {onOpen ? (
         <button
           type="button"
           onClick={onOpen}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink transition hover:bg-ds-hover"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12.5px] font-medium text-ds-ink transition hover:bg-ds-hover"
         >
           <FileEdit className="h-3.5 w-3.5" strokeWidth={1.9} />
           {t('reviewPlanOpen')}
@@ -55,7 +55,7 @@ export function ReviewPlanCard({
           type="button"
           onClick={onBuild}
           disabled={busy}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 text-[13px] font-semibold text-white shadow-[0_10px_24px_rgba(0,136,255,0.22)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12.5px] font-semibold text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Hammer className="h-3.5 w-3.5" strokeWidth={1.9} />
           {t('planBuild')}
@@ -88,14 +88,14 @@ export function ReviewSummaryCard({ review }: { review: ReviewBlock }): ReactEle
         : t('reviewCardFindings', { count: findings.length })
 
   return (
-    <section className="overflow-hidden rounded-[20px] border border-ds-border bg-ds-card/80 shadow-[0_16px_40px_rgba(86,103,136,0.08)] backdrop-blur-xl">
+    <section className="overflow-hidden rounded-xl border border-ds-border bg-ds-card shadow-sm">
       <button
         type="button"
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-3 px-5 py-4 text-left transition hover:bg-ds-hover/40"
+        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-ds-hover/50"
       >
-        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] ${
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
           failed || incorrect
             ? 'bg-red-500/10 text-red-600 dark:text-red-300'
             : running
@@ -105,10 +105,10 @@ export function ReviewSummaryCard({ review }: { review: ReviewBlock }): ReactEle
           {icon}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-semibold text-ds-ink">
+          <span className="block truncate text-[14px] font-semibold text-ds-ink">
             {review.title}
           </span>
-          <span className="mt-0.5 block truncate text-[12.5px] text-ds-muted">
+          <span className="mt-0.5 block truncate text-[12px] text-ds-muted">
             {statusText}
           </span>
         </span>
@@ -207,18 +207,18 @@ export function TurnChangeSummary({
   })
 
   return (
-    <section className="ds-card-strong overflow-hidden rounded-[24px] border border-ds-border shadow-[0_16px_40px_rgba(86,103,136,0.08)]">
+    <section className="overflow-hidden rounded-xl border border-ds-border bg-ds-card shadow-sm">
       <button
         type="button"
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-4 px-5 py-4 text-left transition hover:bg-ds-hover/40"
+        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-ds-hover/50"
       >
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-ds-card-muted text-ds-muted">
-          <FileEdit className="h-5 w-5" strokeWidth={1.85} />
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ds-subtle text-ds-muted">
+          <FileEdit className="h-4 w-4" strokeWidth={1.85} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[18px] font-semibold tracking-[-0.02em] text-ds-ink">
+          <span className="block text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">
             {title}
           </span>
           {totals ? (
@@ -375,7 +375,7 @@ export function WorkMetaRow({
       type="button"
       onClick={onToggle}
       aria-expanded={expanded}
-      className="group flex w-fit max-w-full items-center gap-1.5 rounded-md py-1 text-left text-[15px] font-medium text-ds-muted transition hover:opacity-85"
+      className="group flex w-fit max-w-full items-center gap-1.5 rounded-md py-1 text-left text-[13.5px] font-medium text-ds-muted transition hover:text-ds-ink"
     >
       <span>{t('taskEvidenceExecutionDetails')}</span>
       {typeof durationMs === 'number' ? (

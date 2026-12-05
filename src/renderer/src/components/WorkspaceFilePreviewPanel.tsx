@@ -587,7 +587,7 @@ export function WorkspaceFilePreviewPanel({
               <span
                 className={[
                   'truncate',
-                  index === breadcrumbSegments.length - 1 ? 'text-ds-ink' : 'text-ds-muted'
+                  index === breadcrumbSegments.length - 1 ? 'max-w-[65%] shrink-0 text-ds-ink' : 'min-w-0 text-ds-muted'
                 ].join(' ')}
                 title={segment}
               >
@@ -599,7 +599,7 @@ export function WorkspaceFilePreviewPanel({
           )}
         </div>
         {result?.ok || richResult ? (
-          <span className="shrink-0 font-mono text-[10px] text-ds-faint">
+          <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-ds-faint">
             {formatBytes(result?.ok ? result.size : richResult?.sizeBytes ?? 0)}
             {language ? ` · ${language}` : ''}
           </span>
@@ -688,8 +688,8 @@ export function WorkspaceFilePreviewPanel({
           </div>
         ) : canInlineEdit && markdownEditMode ? (
           <div className="flex min-h-0 flex-1 flex-col bg-ds-main">
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-2 text-xs">
-              <span className="truncate text-ds-muted">
+            <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 gap-y-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]">
+              <span className="min-w-0 truncate text-ds-muted">
                 {markdownSaveMessage || (hasUnsavedInlineEdit ? (zh ? '有未保存更改' : 'Unsaved changes') : (zh ? '原位编辑模式' : 'Inline edit mode'))}
               </span>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -702,7 +702,7 @@ export function WorkspaceFilePreviewPanel({
                       setMarkdownEditMode(false)
                     })()
                   }}
-                  className="rounded-md border border-ds-border px-2 py-1 text-xs text-ds-ink hover:bg-ds-hover"
+                  className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
                 >
                   {zh ? '返回预览' : 'Preview'}
                 </button>
@@ -710,7 +710,7 @@ export function WorkspaceFilePreviewPanel({
                   type="button"
                   disabled={markdownSaving}
                   onClick={() => void saveMarkdownEdit()}
-                  className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-accent px-2.5 text-[12px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
                   {markdownSaving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')}

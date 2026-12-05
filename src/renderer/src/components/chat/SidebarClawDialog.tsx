@@ -641,12 +641,15 @@ export function ClawAddImDialog({
 
   return (
     <div className="ds-no-drag fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[min(860px,calc(100vh-32px))] w-full max-w-[1080px] flex-col overflow-hidden rounded-[28px] border border-ds-border bg-ds-elevated shadow-2xl">
+      <div
+        style={{ maxHeight: 'min(860px, calc(100vh / var(--ds-ui-scale, 1) - 32px))' }}
+        className="flex w-full max-w-[1080px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-elevated shadow-2xl"
+      >
         <div className="flex items-start justify-between gap-4 border-b border-ds-border-muted/60 px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <QrCode className="h-4 w-4 text-accent" strokeWidth={1.9} />
-              <h2 className="truncate text-[17px] font-semibold text-ds-ink">
+              <h2 className="truncate text-[16px] font-semibold text-ds-ink">
                 {dialogTitle}
               </h2>
             </div>
@@ -657,7 +660,7 @@ export function ClawAddImDialog({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
             aria-label={t('clawAddImClose')}
             title={t('clawAddImClose')}
           >
@@ -668,7 +671,7 @@ export function ClawAddImDialog({
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 md:px-6">
           <div className="mx-auto w-full max-w-[900px]">
             {showEmptyState ? (
-              <div className="rounded-[24px] border border-dashed border-ds-border-muted bg-ds-main/35 p-8 text-center">
+              <div className="rounded-xl border border-dashed border-ds-border-muted bg-ds-subtle p-8 text-center">
                 <div className="text-[15px] font-semibold text-ds-ink">
                   {mode === 'edit' ? t('clawManageImEmptyTitle') : t('clawAddImEmptyTitle')}
                 </div>

@@ -13,8 +13,8 @@ import { qualityScoringExample, type ScoringProfile } from './survey-quality-sco
 import { parseQualityScoringJson } from '@shared/survey-quality-scoring'
 import { saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
 
-const buttonClass = 'min-h-9 max-w-full rounded border border-ds-border px-3 py-2 text-left text-[12px] hover:bg-ds-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50'
-const inputClass = 'block w-full min-w-0 rounded border border-ds-border bg-ds-card px-3 py-2 text-[12px] text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
+const buttonClass = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50'
+const inputClass = 'block w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[12px] text-ds-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
 const fileName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path
 const errorKeys: Record<string, string> = {
   stale: 'scoringStale', integrity: 'scoringIntegrity', conflict: 'scoringConflict', limit: 'scoringLimit',

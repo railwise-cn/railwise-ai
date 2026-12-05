@@ -112,26 +112,26 @@ export function inlineAgentPosition(
 }
 
 export function modeButtonClass(active: boolean): string {
-  return `inline-flex h-8 items-center justify-center rounded-lg px-2.5 text-[13px] transition ${
+  return `inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-[6px] px-2.5 text-[12px] font-medium transition ${
     active
-      ? 'bg-white text-ds-ink shadow-sm ring-1 ring-ds-border-muted dark:bg-white/10 dark:ring-white/10'
-      : 'text-ds-faint hover:bg-white/70 hover:text-ds-ink dark:hover:bg-white/8'
+      ? 'bg-ds-card text-ds-ink shadow-2xs ring-1 ring-ds-border-muted/80 dark:bg-white/12 dark:ring-white/10'
+      : 'text-ds-muted hover:text-ds-ink'
   }`
 }
 
 export function toolbarIconButtonClass(active = false): string {
-  return `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-faint transition ${
+  return `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition ${
     active
-      ? 'bg-accent/10 text-accent'
-      : 'hover:bg-white/70 hover:text-ds-ink dark:hover:bg-white/8'
+      ? 'bg-accent/12 text-accent'
+      : 'hover:bg-ds-hover hover:text-ds-ink'
   }`
 }
 
 export function toolbarMenuButtonClass(active = false): string {
-  return `inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[12.5px] font-medium text-ds-faint transition ${
+  return `inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium text-ds-muted transition ${
     active
-      ? 'bg-accent/10 text-accent'
-      : 'hover:bg-white/70 hover:text-ds-ink dark:hover:bg-white/8'
+      ? 'bg-accent/12 text-accent'
+      : 'hover:bg-ds-hover hover:text-ds-ink'
   }`
 }
 

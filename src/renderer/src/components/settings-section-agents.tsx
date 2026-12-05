@@ -19,9 +19,15 @@ import {
   isManagedRuntimeInsecure,
 } from '@shared/app-settings'
 import { isVisibleComposerModelIdForProvider } from '@shared/default-composer-models'
+import {
+  PERMISSION_PRESETS,
+  inferPermissionPreset,
+  permissionPresetSpec,
+  type PermissionPresetId
+} from '@shared/permission-presets'
 import type { GuiUpdateChannel } from '@shared/gui-update'
 import type { SkillRootId } from '../lib/skill-root-preference'
-import { Ban, CheckCircle2, ChevronDown, FolderOpen, Loader2, RefreshCw, Settings, Trash2 } from 'lucide-react'
+import { Ban, Check, CheckCircle2, ChevronDown, Eye, FolderOpen, Loader2, RefreshCw, Settings, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
 import { GuiUpdateControl } from './settings-gui-update'
 import { AgentProfileCenter } from './agent-profile-center'
 import {
@@ -96,7 +102,7 @@ function PptMasterPythonEnvSetting(): ReactElement {
             type="button"
             disabled={busy || !apiAvailable}
             onClick={() => void prepare()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-semibold text-ds-ink transition hover:border-blue-300 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-semibold text-ds-ink transition hover:border-accent/40 hover:text-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : status?.exists ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : null}
             {busy ? t('pptPythonEnvPreparing') : status?.exists ? t('pptPythonEnvReady') : t('pptPythonEnvPrepare')}
@@ -155,10 +161,17 @@ type ModelContextProfileSummary = {
   sourceLabelKey: string
 }
 
+type BuiltInModelContextProfile = {
+  modelLabel: string
+  contextWindowTokens: number
+  softThreshold: number
+  hardThreshold: number
+}
+
 const DEEPSEEK_V4_CONTEXT_PROFILE = {
   contextWindowTokens: 1_000_000,
-  softThreshold: 980_000,
-  hardThreshold: 990_000
+  softThreshold: 820_000,
+  hardThreshold: 920_000
 }
 
 function formatTokenNumber(value: number): string {
@@ -170,12 +183,47 @@ function normalizeModelId(model: string | undefined): string {
   return normalized === 'auto' ? '' : normalized
 }
 
-function knownModelContextProfile(input: string | undefined): { modelLabel: string } | null {
+function knownModelContextProfile(input: string | undefined): BuiltInModelContextProfile | null {
   const normalized = normalizeModelId(input)
   if (!normalized) return null
-  const match = ['deepseek-flash']
-    .find((modelId) => normalized === modelId || normalized.endsWith(`/${modelId}`))
-  return match ? { modelLabel: match } : null
+  const shortName = normalized.includes('/') ? normalized.slice(normalized.lastIndexOf('/') + 1) : normalized
+  const deepseekExact = [
+    'deepseek-flash',
+    'deepseek-pro',
+    'deepseek-v4-pro',
+    'deepseek-v4-flash',
+    'deepseek-v4-flash-vision-exp',
+    'deepseek-chat',
+    'deepseek-reasoner'
+  ].find((modelId) => shortName === modelId)
+  if (deepseekExact) {
+    return {
+      modelLabel: deepseekExact,
+      ...DEEPSEEK_V4_CONTEXT_PROFILE
+    }
+  }
+  const familyProfile = (contextWindowTokens: number): BuiltInModelContextProfile => ({
+    modelLabel: input?.trim() || shortName,
+    contextWindowTokens,
+    softThreshold: Math.floor(contextWindowTokens * 0.8),
+    hardThreshold: Math.floor(contextWindowTokens * 0.9)
+  })
+  if (/^claude-(?:3|4|sonnet|opus|haiku)/.test(shortName)) {
+    return familyProfile(200_000)
+  }
+  if (/^(?:gpt-4\.1|gpt-5)/.test(shortName)) {
+    return familyProfile(256_000)
+  }
+  if (/^(?:gpt-4o|o1|o3|o4)/.test(shortName)) {
+    return familyProfile(128_000)
+  }
+  if (/^gemini-(?:1\.5|2|3)/.test(shortName)) {
+    return familyProfile(1_000_000)
+  }
+  if (/^(?:mimo-|qwen|qwq|glm-4|glm-5|kimi|moonshot|minimax|doubao|step-)/.test(shortName)) {
+    return familyProfile(128_000)
+  }
+  return null
 }
 
 function modelContextProfileSummary(input: {
@@ -187,9 +235,9 @@ function modelContextProfileSummary(input: {
   if (known) {
     return {
       modelLabel: known.modelLabel,
-      contextWindowLabel: formatTokenNumber(DEEPSEEK_V4_CONTEXT_PROFILE.contextWindowTokens),
-      softThresholdLabel: formatTokenNumber(DEEPSEEK_V4_CONTEXT_PROFILE.softThreshold),
-      hardThresholdLabel: formatTokenNumber(DEEPSEEK_V4_CONTEXT_PROFILE.hardThreshold),
+      contextWindowLabel: formatTokenNumber(known.contextWindowTokens),
+      softThresholdLabel: formatTokenNumber(known.softThreshold),
+      hardThresholdLabel: formatTokenNumber(known.hardThreshold),
       sourceLabelKey: 'kunModelContextSourceBuiltIn'
     }
   }
@@ -557,7 +605,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                       <div className="w-full min-w-0 md:max-w-md">
                         <input
                           list="kun-model-options"
-                          className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                          className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                           value={kun.model}
                           onChange={(e) => updateKun({ model: e.target.value })}
                         />
@@ -584,7 +632,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                         value={form?.codePromptPrefix ?? ''}
                         onChange={(e) => update({ codePromptPrefix: e.target.value })}
                         placeholder={t('codePromptPrefixPlaceholder')}
-                        className="min-h-[110px] w-full resize-y rounded-xl border border-ds-border bg-ds-main/60 px-3 py-3 text-[14px] leading-6 text-ds-ink outline-none focus:border-accent/40 focus:ring-1 focus:ring-accent/25"
+                        className="min-h-[110px] w-full resize-y rounded-lg border border-ds-border bg-ds-subtle px-3 py-2.5 text-[13px] leading-6 text-ds-ink outline-none focus:border-accent/40 focus:ring-1 focus:ring-accent/25"
                       />
                     }
                   />
@@ -603,7 +651,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           type="number"
                           min={1}
                           max={65535}
-                          className={`w-28 rounded-xl border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:outline-none focus:ring-1 ${
+                          className={`h-9 w-28 rounded-lg border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:outline-none focus:ring-1 ${
                             portError
                               ? 'border-red-400 focus:ring-red-300'
                               : 'border-ds-border focus:border-accent/40 focus:ring-accent/30'
@@ -622,7 +670,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('kunBinaryDesc')}
                     control={
                       <input
-                        className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
+                        className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                         placeholder={t('kunBinaryPlaceholder')}
                         value={kun.binaryPath}
                         onChange={(e) => updateKun({ binaryPath: e.target.value })}
@@ -634,7 +682,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('kunDataDirDesc')}
                     control={
                       <input
-                        className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
+                        className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                         placeholder={DEFAULT_MANAGED_RUNTIME_DATA_DIR}
                         value={kun.dataDir}
                         onChange={(e) => updateKun({ dataDir: e.target.value })}
@@ -730,7 +778,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="number"
                             min={1}
                             max={100000}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={tokenEconomy.historyHygiene.maxToolResultLines}
                             onChange={(e) => updateHistoryHygiene({ maxToolResultLines: Number(e.target.value) })}
                           />
@@ -742,7 +790,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={512}
                             max={8388608}
                             step={1024}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={tokenEconomy.historyHygiene.maxToolResultBytes}
                             onChange={(e) => updateHistoryHygiene({ maxToolResultBytes: Number(e.target.value) })}
                           />
@@ -754,7 +802,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={128}
                             max={256000}
                             step={128}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={tokenEconomy.historyHygiene.maxToolResultTokens}
                             onChange={(e) => updateHistoryHygiene({ maxToolResultTokens: Number(e.target.value) })}
                           />
@@ -766,7 +814,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={512}
                             max={8388608}
                             step={1024}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={tokenEconomy.historyHygiene.maxToolArgumentStringBytes}
                             onChange={(e) =>
                               updateHistoryHygiene({ maxToolArgumentStringBytes: Number(e.target.value) })}
@@ -779,7 +827,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={128}
                             max={64000}
                             step={128}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={tokenEconomy.historyHygiene.maxToolArgumentStringTokens}
                             onChange={(e) =>
                               updateHistoryHygiene({ maxToolArgumentStringTokens: Number(e.target.value) })}
@@ -791,7 +839,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="number"
                             min={1}
                             max={10000}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={tokenEconomy.historyHygiene.maxArrayItems}
                             onChange={(e) => updateHistoryHygiene({ maxArrayItems: Number(e.target.value) })}
                           />
@@ -906,7 +954,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('kunStorageSqlitePathDesc')}
                     control={
                       <input
-                        className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
+                        className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                         value={storage.sqlitePath}
                         disabled={storage.backend !== 'hybrid'}
                         placeholder={t('kunStorageSqlitePathPlaceholder')}
@@ -926,7 +974,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="number"
                             min={1024}
                             step={1024}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={contextCompaction.defaultSoftThreshold}
                             onChange={(e) => updateContextCompaction({ defaultSoftThreshold: Number(e.target.value) })}
                           />
@@ -937,7 +985,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="number"
                             min={1024}
                             step={1024}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={contextCompaction.defaultHardThreshold}
                             onChange={(e) => updateContextCompaction({ defaultHardThreshold: Number(e.target.value) })}
                           />
@@ -969,7 +1017,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={1000}
                             max={120000}
                             step={1000}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={contextCompaction.summaryTimeoutMs}
                             onChange={(e) => updateContextCompaction({ summaryTimeoutMs: Number(e.target.value) })}
                           />
@@ -981,7 +1029,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={64}
                             max={16000}
                             step={64}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={contextCompaction.summaryMaxTokens}
                             onChange={(e) => updateContextCompaction({ summaryMaxTokens: Number(e.target.value) })}
                           />
@@ -993,7 +1041,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={1024}
                             max={8388608}
                             step={1024}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={contextCompaction.summaryInputMaxBytes}
                             onChange={(e) => updateContextCompaction({ summaryInputMaxBytes: Number(e.target.value) })}
                           />
@@ -1023,7 +1071,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="number"
                             min={1}
                             max={128}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={runtimeTuning.toolStorm.windowSize}
                             disabled={!runtimeTuning.toolStorm.enabled}
                             onChange={(e) => updateToolStorm({ windowSize: Number(e.target.value) })}
@@ -1035,7 +1083,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="number"
                             min={2}
                             max={128}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={runtimeTuning.toolStorm.threshold}
                             disabled={!runtimeTuning.toolStorm.enabled}
                             onChange={(e) => updateToolStorm({ threshold: Number(e.target.value) })}
@@ -1053,7 +1101,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                         min={1024}
                         max={16777216}
                         step={1024}
-                        className="w-40 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                        className="w-40 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                         value={runtimeTuning.toolArgumentRepair.maxStringBytes}
                         onChange={(e) => updateToolArgumentRepair({ maxStringBytes: Number(e.target.value) })}
                       />
@@ -1091,7 +1139,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           {t('kunVisionEvidenceEndpointLabel')}
                           <input
                             type="url"
-                            className="min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={visionEvidence.endpoint}
                             placeholder="http://127.0.0.1:4000/analyze"
                             onChange={(e) => updateVisionEvidence({ endpoint: e.target.value })}
@@ -1104,7 +1152,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={1000}
                             max={600000}
                             step={1000}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={visionEvidence.timeoutMs}
                             onChange={(e) => updateVisionEvidence({ timeoutMs: Number(e.target.value) })}
                           />
@@ -1143,7 +1191,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           ].map(([label, status]) => (
                             <span
                               key={label}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-semibold ${statusPill(status as string | undefined)}`}
+                              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1 text-[12px] font-semibold ${statusPill(status as string | undefined)}`}
                             >
                               {label}
                               <span className="font-mono text-[11px] opacity-75">{status || 'unknown'}</span>
@@ -1169,7 +1217,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="button"
                             onClick={() => void refreshKunDiagnostics()}
                             disabled={runtimeDiagnosticsBusy}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
                           >
                             <RefreshCw className={`h-3.5 w-3.5 ${runtimeDiagnosticsBusy ? 'animate-spin' : ''}`} strokeWidth={1.75} />
                             {t('kunDiagnosticsRefresh')}
@@ -1305,7 +1353,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                         }
                         spellCheck={false}
                         placeholder={selectedSkillRoot?.path || '~/.agents/skills'}
-                        className="min-h-24 w-full rounded-2xl border border-ds-border bg-ds-card px-4 py-3 font-mono text-[13px] leading-6 text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                        className="min-h-24 w-full rounded-lg border border-ds-border bg-ds-card px-3.5 py-2.5 font-mono text-[13px] leading-6 text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                       />
                     }
                   />
@@ -1319,7 +1367,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           <button
                             type="button"
                             onClick={() => void openSkillRoot()}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                           >
                             <FolderOpen className="h-4 w-4" />
                             {t('skillsOpenRoot')}
@@ -1327,7 +1375,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           <button
                             type="button"
                             onClick={() => openPlugins()}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-ds-userbubble px-3 py-2 text-[13px] font-medium text-ds-userbubbleFg shadow-sm transition hover:opacity-90"
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[13px] font-medium text-white shadow-sm transition hover:brightness-105"
                           >
                             <Settings className="h-4 w-4" />
                             {t('skillsOpenPlugins')}
@@ -1385,7 +1433,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           <input
                             type="number"
                             min={1}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={mcpSearch.autoThresholdToolCount}
                             disabled={!mcpSearch.enabled}
                             onChange={(e) => updateMcpSearch({ autoThresholdToolCount: Number(e.target.value) })}
@@ -1396,7 +1444,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           <input
                             type="number"
                             min={1}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={mcpSearch.topKDefault}
                             disabled={!mcpSearch.enabled}
                             onChange={(e) => updateMcpSearch({ topKDefault: Number(e.target.value) })}
@@ -1407,7 +1455,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           <input
                             type="number"
                             min={1}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={mcpSearch.topKMax}
                             disabled={!mcpSearch.enabled}
                             onChange={(e) => updateMcpSearch({ topKMax: Number(e.target.value) })}
@@ -1420,7 +1468,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             min={0}
                             max={1}
                             step={0.01}
-                            className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                            className="rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                             value={mcpSearch.minScore}
                             disabled={!mcpSearch.enabled}
                             onChange={(e) => updateMcpSearch({ minScore: Number(e.target.value) })}
@@ -1472,7 +1520,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           onChange={(e) => setMcpConfigText(e.target.value)}
                           spellCheck={false}
                           placeholder={mcpLoading ? t('loading') : ''}
-                          className="min-h-[320px] w-full rounded-2xl border border-ds-border bg-ds-card px-4 py-3 font-mono text-[13px] leading-6 text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                          className="min-h-[320px] w-full rounded-lg border border-ds-border bg-ds-card px-3.5 py-2.5 font-mono text-[13px] leading-6 text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                         />
                       </div>
                     }
@@ -1488,7 +1536,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="button"
                             onClick={() => void saveMcpConfig()}
                             disabled={mcpBusy || mcpLoading}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-ds-userbubble px-3 py-2 text-[13px] font-medium text-ds-userbubbleFg shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[13px] font-medium text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-55"
                           >
                             {mcpBusy ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
@@ -1499,7 +1547,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="button"
                             onClick={() => void loadMcpConfig()}
                             disabled={mcpBusy || mcpLoading}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
                           >
                             <RefreshCw className={`h-3.5 w-3.5 ${mcpLoading ? 'animate-spin' : ''}`} strokeWidth={1.75} />
                             {t('mcpReload')}
@@ -1507,7 +1555,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           <button
                             type="button"
                             onClick={() => void openMcpConfigDir()}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                           >
                             <FolderOpen className="h-4 w-4" />
                             {t('mcpOpenDir')}
@@ -1525,52 +1573,124 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
 
               <div ref={permissionsSectionRef} className="mt-6">
                 <SettingsCard title={t('permissions')}>
-                  <SettingRow
-                    title={t('approvalPolicy')}
-                    description={t('approvalPolicyDesc')}
-                    control={
-                      <select
-                        className={selectControlClass}
-                        value={kun.approvalPolicy}
-                        onChange={(e) =>
-                          updateKun({
-                            approvalPolicy: e.target.value as ApprovalPolicy
-                          })
-                        }
-                      >
-                        <option value="auto">{t('approvalAuto')}</option>
-                        <option value="on-request">{t('approvalOnRequest')}</option>
-                        <option value="untrusted">{t('approvalUntrusted')}</option>
-                        <option value="suggest">{t('approvalSuggest')}</option>
-                        <option value="never">{t('approvalNever')}</option>
-                      </select>
-                    }
-                  />
-                  <SettingRow
-                    title={t('sandboxMode')}
-                    description={t('sandboxModeDesc')}
-                    control={
-                      <select
-                        className={selectControlClass}
-                        value={kun.sandboxMode}
-                        onChange={(e) =>
-                          updateKun({
-                            sandboxMode: e.target.value as SandboxMode
-                          })
-                        }
-                      >
-                        <option value="workspace-write">{t('sandboxWorkspaceWrite')}</option>
-                        <option value="read-only">{t('sandboxReadOnly')}</option>
-                        <option value="danger-full-access">{t('sandboxFullAccess')}</option>
-                        <option value="external-sandbox">{t('sandboxExternal')}</option>
-                      </select>
-                    }
-                  />
-                  {kun.sandboxMode === 'danger-full-access' ? (
-                    <p className="mt-2 rounded-lg border border-orange-300/70 bg-orange-50 px-3 py-2 text-[12px] leading-5 text-orange-800 dark:border-orange-800/70 dark:bg-orange-950/30 dark:text-orange-200">
-                      {t('sandboxFullAccessWarning')}
+                  <div className="px-3 py-4">
+                    <div className="text-[14px] font-semibold text-ds-ink">
+                      {t('permissionModeTitle', { defaultValue: '权限模式' })}
+                    </div>
+                    <p className="mt-1 text-[13px] leading-5 text-ds-muted">
+                      {t('permissionModeDesc', { defaultValue: '选择 AI 执行文件修改和命令时的默认授权方式。推荐默认模式：工作区内正常读写，敏感操作在对话中逐步询问。' })}
                     </p>
-                  ) : null}
+                    <div className="mt-3 grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label={t('permissionModeTitle', { defaultValue: '权限模式' })}>
+                      {PERMISSION_PRESETS.map((preset) => {
+                        const activePreset = inferPermissionPreset(kun.approvalPolicy, kun.sandboxMode)
+                        const selected = activePreset === preset.id
+                        const Icon = preset.id === 'default' ? ShieldCheck : preset.id === 'full-access' ? Sparkles : Eye
+                        const labelKey = preset.id === 'default'
+                          ? 'permissionPresetDefault'
+                          : preset.id === 'full-access'
+                            ? 'permissionPresetFullAccess'
+                            : 'permissionPresetReadOnly'
+                        const descKey = `${labelKey}Desc`
+                        const applyPreset = (id: PermissionPresetId): void => {
+                          const spec = permissionPresetSpec(id)
+                          updateKun({
+                            approvalPolicy: spec.approvalPolicy,
+                            sandboxMode: spec.sandboxMode
+                          })
+                          const root = typeof form.workspaceRoot === 'string' ? form.workspaceRoot.trim() : ''
+                          if (root && typeof window !== 'undefined' && typeof window.workwise?.getWorkspaceTrust === 'function' && typeof window.workwise?.setWorkspaceTrust === 'function') {
+                            void window.workwise.getWorkspaceTrust(root).then((current) => {
+                              if (current.level === spec.workspaceTrust) return
+                              return window.workwise.setWorkspaceTrust({
+                                workspaceRoot: root,
+                                level: spec.workspaceTrust,
+                                expectedRevision: current.revision,
+                                confirmed: true,
+                                idempotencyKey: crypto.randomUUID()
+                              })
+                            }).catch(() => undefined)
+                          }
+                        }
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => applyPreset(preset.id)}
+                            className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                              selected
+                                ? 'border-accent bg-accent/[0.06] shadow-xs ring-1 ring-accent/20'
+                                : 'border-ds-border-muted bg-ds-card hover:border-ds-border hover:bg-ds-hover/50'
+                            }`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${selected ? 'bg-accent/15 text-accent' : 'bg-ds-hover text-ds-muted'}`}>
+                                <Icon className="h-4 w-4" strokeWidth={1.85} />
+                              </span>
+                              {selected ? <Check className="h-4 w-4 text-accent" strokeWidth={2.2} /> : null}
+                            </div>
+                            <div className="mt-2.5 text-[13.5px] font-semibold text-ds-ink">
+                              {t(labelKey)}
+                            </div>
+                            <p className="mt-1 text-[12px] leading-[1.45] text-ds-muted">
+                              {t(descKey)}
+                            </p>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <div className="px-3 py-4">
+                    <AdvancedSettingsDisclosure
+                      title={t('permissionAdvancedTitle', { defaultValue: '高级权限参数' })}
+                      description={t('permissionAdvancedDesc', { defaultValue: '按需微调底层审批策略与文件访问范围；常规使用直接选择上方模式即可。' })}
+                    >
+                      <div className="divide-y divide-ds-border-muted">
+                        <SettingRow
+                          title={t('approvalPolicy')}
+                          description={t('approvalPolicyDesc')}
+                          control={
+                            <select
+                              className={selectControlClass}
+                              value={kun.approvalPolicy}
+                              onChange={(e) =>
+                                updateKun({
+                                  approvalPolicy: e.target.value as ApprovalPolicy
+                                })
+                              }
+                            >
+                              <option value="auto">{t('approvalAuto')}</option>
+                              <option value="on-request">{t('approvalOnRequest')}</option>
+                              <option value="untrusted">{t('approvalUntrusted')}</option>
+                              <option value="suggest">{t('approvalSuggest')}</option>
+                              <option value="never">{t('approvalNever')}</option>
+                            </select>
+                          }
+                        />
+                        <SettingRow
+                          title={t('sandboxMode')}
+                          description={t('sandboxModeDesc')}
+                          control={
+                            <select
+                              className={selectControlClass}
+                              value={kun.sandboxMode}
+                              onChange={(e) =>
+                                updateKun({
+                                  sandboxMode: e.target.value as SandboxMode
+                                })
+                              }
+                            >
+                              <option value="workspace-write">{t('sandboxWorkspaceWrite')}</option>
+                              <option value="read-only">{t('sandboxReadOnly')}</option>
+                              <option value="danger-full-access">{t('sandboxFullAccess')}</option>
+                              <option value="external-sandbox">{t('sandboxExternal')}</option>
+                            </select>
+                          }
+                        />
+                      </div>
+                    </AdvancedSettingsDisclosure>
+                  </div>
                   <PptMasterPythonEnvSetting />
                 </SettingsCard>
               </div>

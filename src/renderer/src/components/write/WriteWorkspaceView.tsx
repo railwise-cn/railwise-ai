@@ -5,7 +5,8 @@ import {
   Columns2,
   Eye,
   FileCode2,
-  Type
+  Type,
+  X
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WriteExportFormat } from '@shared/write-export'
@@ -287,19 +288,27 @@ export function WriteWorkspaceView({
     setExportNotice(notice)
   }
 
-  const createDraftFile = async (brief = ''): Promise<string | null> => {
+  const createDraftFile = async (brief = '', fallbackTitle = ''): Promise<string | null> => {
     if (!workspaceReady) {
       await pickWriteWorkspace()
       return null
     }
     const root = rootDirectory || workspaceRoot
-    const firstLine = brief.split('\n').find((line) => line.trim())?.replace(/^[^:]+:\s*/, '').trim()
-    const title = firstLine ? firstLine.slice(0, 72) : t('writeUntitledDraft')
-    const baseName = (firstLine || (i18n.language.startsWith('zh') ? '未命名文档' : 'Untitled'))
+    const zh = i18n.language.startsWith('zh')
+    const defaultTitle = fallbackTitle.trim() || (zh ? '新文档草稿' : 'Untitled Draft')
+    const cleanedBrief = brief
+      .split('\n')
+      .find((line) => line.trim())
+      ?.replace(/^[^:：]+[:：]\s*/, '')
+      .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
+      .replace(/[。！？.!?]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim() ?? ''
+    const title = cleanedBrief ? cleanedBrief.slice(0, 32) : defaultTitle
+    const baseName = (cleanedBrief ? cleanedBrief.slice(0, 24) : defaultTitle)
       .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 48) || (i18n.language.startsWith('zh') ? '未命名文档' : 'Untitled')
+      .trim() || defaultTitle
     const existingNames = new Set(
       (useWriteWorkspaceStore.getState().entriesByDir[root] ?? []).map((entry) => entry.name.toLowerCase())
     )
@@ -308,8 +317,7 @@ export function WriteWorkspaceView({
       fileName = `${baseName}-${suffix}.md`
     }
     const path = writeJoinPath(root, fileName)
-    const context = brief.trim() ? `\n\n<!-- 写作任务\n${brief.trim()}\n-->` : ''
-    return createFile(workspaceRoot, path, `# ${title}\n${context}\n\n`)
+    return createFile(workspaceRoot, path, `# ${title}\n\n`)
   }
 
   const setAssistantPrompt = (prompt: string): void => {
@@ -317,12 +325,14 @@ export function WriteWorkspaceView({
     setInput(input.trim() ? `${input.trim()}\n\n${prompt}` : prompt)
   }
 
-  const startWritingTask = async (prompt: string, brief = ''): Promise<void> => {
+  const startWritingTask = async (prompt: string, brief = '', fallbackTitle = ''): Promise<void> => {
     if (startingTaskRef.current) return
     startingTaskRef.current = true
     setStartingTask(true)
     try {
-      const path = await createDraftFile(brief || prompt)
+      const zh = i18n.language.startsWith('zh')
+      const inferredTitle = fallbackTitle || (zh ? '写作草稿' : 'Draft')
+      const path = await createDraftFile(brief, inferredTitle)
       if (!path) return
       setAssistantOpen(true)
       const request = `${prompt}\n\n${t('writeStartSaveInstruction', { document: writeRelativeToWorkspace(workspaceRoot, path) })}`
@@ -1048,34 +1058,34 @@ export function WriteWorkspaceView({
       mode: 'live',
       label: t('writeModeLive'),
       shortLabel: t('writeModeLiveShort'),
-      icon: <Type className="h-4 w-4" strokeWidth={1.85} />,
+      icon: <Type className="h-3.5 w-3.5" strokeWidth={1.85} />,
       active: liveModeActive
     },
     {
       mode: 'split',
       label: t('writeModeSplit'),
-      shortLabel: t('writeModeSplit'),
-      icon: <Columns2 className="h-4 w-4" strokeWidth={1.85} />,
+      shortLabel: t('writeModeSplitShort', { defaultValue: t('writeModeSplit') }),
+      icon: <Columns2 className="h-3.5 w-3.5" strokeWidth={1.85} />,
       active: previewMode === 'split'
     },
     {
       mode: 'source',
       label: t('writeModeSource'),
-      shortLabel: t('writeModeSource'),
-      icon: <FileCode2 className="h-4 w-4" strokeWidth={1.85} />,
+      shortLabel: t('writeModeSourceShort', { defaultValue: t('writeModeSource') }),
+      icon: <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.85} />,
       active: previewMode === 'source' || ((previewMode === 'live' || previewMode === 'rich') && !renderSafety.livePreviewEnabled)
     },
     {
       mode: 'preview',
       label: t('writeModePreview'),
-      shortLabel: t('writeModePreview'),
-      icon: <Eye className="h-4 w-4" strokeWidth={1.85} />,
+      shortLabel: t('writeModePreviewShort', { defaultValue: t('writeModePreview') }),
+      icon: <Eye className="h-3.5 w-3.5" strokeWidth={1.85} />,
       active: previewMode === 'preview'
     }
   ]
 
   return (
-    <div className="write-workspace-view ds-no-drag flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-3 sm:px-4 md:px-6 lg:px-8">
+    <div className="write-workspace-view ds-no-drag flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ds-main/30">
       <SurveyDraftEditorNotice workspace={workspaceRoot} path={activeFilePath??undefined} save={()=>flushSave(workspaceRoot)} />
       <WriteWorkspaceToolbar
         activeFileIsImage={activeFileIsImage}
@@ -1134,15 +1144,6 @@ export function WriteWorkspaceView({
         }}
         onToggleLeftSidebar={onToggleLeftSidebar}
       />
-      <WriteDocumentTabs
-        tabs={tabs} activeTabId={activeTabId} workspaceRoot={workspaceRoot}
-        canRestore={recentlyClosedTabs.length > 0} recent={recentlyOpenedTabs}
-        dirty={saveStatus === 'dirty' || saveStatus === 'error'}
-        onSelect={(id) => void selectTab(workspaceRoot, id)}
-        onClose={requestCloseFile} onPin={toggleTabPinned}
-        onRestore={() => void restoreClosedFile(workspaceRoot)}
-        onOpenRecent={(path) => void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path)}
-      />
       {pendingClosePath ? (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/35 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingClosePath(null) }}>
           <section className="w-full max-w-[420px] rounded-2xl border border-ds-border bg-ds-card p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="write-close-dirty-title">
@@ -1170,9 +1171,18 @@ export function WriteWorkspaceView({
           </section>
         </div>
       ) : null}
-      <div className="flex min-h-0 min-w-0 flex-1 gap-0 overflow-hidden pb-3 pt-2">
-        <div className="ds-opaque-work-surface flex min-w-0 flex-1 flex-row overflow-hidden rounded-2xl border border-ds-border-muted bg-ds-card/92 shadow-[0_12px_32px_rgba(15,23,42,0.04)]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3 pt-2.5 sm:px-4 sm:pb-3.5">
+        <div className="ds-opaque-work-surface flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden rounded-2xl border border-ds-border-muted/85 bg-ds-card shadow-[0_1px_3px_rgba(15,23,42,0.03),0_10px_28px_rgba(15,23,42,0.03)]">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <WriteDocumentTabs
+              tabs={tabs} activeTabId={activeTabId} workspaceRoot={workspaceRoot}
+              canRestore={recentlyClosedTabs.length > 0} recent={recentlyOpenedTabs}
+              dirty={saveStatus === 'dirty' || saveStatus === 'error'}
+              onSelect={(id) => void selectTab(workspaceRoot, id)}
+              onClose={requestCloseFile} onPin={toggleTabPinned}
+              onRestore={() => void restoreClosedFile(workspaceRoot)}
+              onOpenRecent={(path) => void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path)}
+            />
       {documentConflict ? (
         <section className="m-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-50" role="alert">
           <div className="text-[13px] font-semibold">{uiLabel('文档在磁盘上发生了变化，当前草稿尚未覆盖磁盘内容。', 'The disk document changed. Your draft has been preserved without overwriting it.')}</div>
@@ -1229,8 +1239,8 @@ export function WriteWorkspaceView({
               label: writeRelativeToWorkspace(workspaceRoot, item.path)
             }))}
             onOpenRecent={(path) => void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path)}
-            onAskAssistant={(prompt) => void startWritingTask(prompt || t('writeStartAskAiPrompt'))}
-            onCreateDraft={(brief) => void startWritingTask(`${t('writeStartDraftPrompt')}\n\n${brief || ''}`, brief)}
+            onAskAssistant={(prompt) => void startWritingTask(prompt || t('writeStartAskAiPrompt'), '', uiLabel('写作大纲', 'Outline'))}
+            onCreateDraft={(brief) => void startWritingTask(`${t('writeStartDraftPrompt')}\n\n${brief || ''}`, brief ?? '', uiLabel('文档草稿', 'Draft'))}
             onCreatePresentation={(brief) => void preparePptMaster(brief)}
             onPickWorkspace={() => void pickWriteWorkspace()}
             onRefreshWorkspace={() => void refreshWorkspace(workspaceRoot)}
@@ -1378,9 +1388,9 @@ export function WriteWorkspaceView({
             type="button"
             aria-label={t('close', { defaultValue: '关闭' })}
             onClick={() => setFileError(null)}
-            className="shrink-0 rounded-full px-1.5 py-0.5 text-[12px] font-semibold hover:bg-red-200/50 dark:hover:bg-red-900/60"
+            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-red-200/50 dark:hover:bg-red-900/60"
           >
-            ×
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       ) : null}

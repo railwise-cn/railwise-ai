@@ -332,11 +332,11 @@ export function PptMasterConfirmPanel({ workspaceRoot }: { workspaceRoot: string
           {t('pptConfirmTitle')}
         </span>
         {pending.stage === 'stage1' ? (
-          <span className="shrink-0 rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
             Stage 1
           </span>
         ) : pending.stage === 'stage2' ? (
-          <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:bg-violet-400/15 dark:text-violet-300">
+          <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:bg-violet-400/15 dark:text-violet-300">
             Stage 2
           </span>
         ) : null}
@@ -382,10 +382,10 @@ export function PptMasterConfirmPanel({ workspaceRoot }: { workspaceRoot: string
           {error ? <p className="mt-2 text-[12px] font-medium text-red-600">{t('pptConfirmWriteFailed')}{error}</p> : null}
         </div>
       ) : null}
-      <div className="flex items-center justify-end gap-2 border-t border-blue-100 px-3 py-2 dark:border-blue-400/15">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-blue-100 px-3 py-2 dark:border-blue-400/15">
         {done ? (
-          <span className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="h-3.5 w-3.5" />
+          <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-emerald-700 dark:text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             {t('pptConfirmSuccess')}
           </span>
         ) : null}
@@ -393,9 +393,9 @@ export function PptMasterConfirmPanel({ workspaceRoot }: { workspaceRoot: string
           type="button"
           disabled={busy || fields.length === 0}
           onClick={() => void handleConfirm()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full bg-blue-600 px-3.5 text-[12.5px] font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[12.5px] font-semibold text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45"
         >
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+          {busy ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
           {t('pptConfirmButton')}
         </button>
       </div>

@@ -251,7 +251,7 @@ export function WorkspacePptxViewer({
   }
 
   const btnClass =
-    'inline-flex items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2 py-1 text-xs font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45'
+    'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45'
 
   return (
     <section
@@ -268,7 +268,7 @@ export function WorkspacePptxViewer({
         }
       }}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-2 text-xs">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -291,7 +291,7 @@ export function WorkspacePptxViewer({
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-          <span className="min-w-[44px] text-center font-mono text-[11px] text-ds-muted">
+          <span className="min-w-[44px] shrink-0 whitespace-nowrap text-center font-mono text-[11px] text-ds-muted">
             {slideCount > 0 ? `${slideIndex + 1} / ${slideCount}` : '—'}
           </span>
           <button
@@ -341,7 +341,7 @@ export function WorkspacePptxViewer({
           {mode === 'edit' ? (
             <button
               type="button"
-              className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white transition hover:brightness-110 disabled:opacity-45"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-accent px-2.5 text-[12px] font-medium text-white transition hover:brightness-105 disabled:opacity-45"
               disabled={saving || !dirty}
               onClick={() => void handleSave()}
             >

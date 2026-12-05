@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { ImagePlus, Loader2, WandSparkles, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { resolveKunImageGenerationSettings } from '@shared/app-settings'
 import {
-  AGNES_IMAGE_DEFAULT_MODEL,
   AGNES_IMAGE_PROMPT_TEMPLATES,
   AGNES_IMAGE_SIZES,
   fillAgnesImagePrompt,
@@ -44,8 +44,30 @@ export function WriteAgnesImageDialog({
   const [prompt, setPrompt] = useState(() =>
     fillAgnesImagePrompt(firstTemplate, variableDefaultsForTemplate(firstTemplate))
   )
-  const [model, setModel] = useState(AGNES_IMAGE_DEFAULT_MODEL)
+  const [model, setModel] = useState('')
   const [size, setSize] = useState<AgnesImageSize>(firstTemplate.size)
+  const modelEditedRef = useRef(false)
+
+  useEffect(() => {
+    if (!open) {
+      modelEditedRef.current = false
+      return
+    }
+    let cancelled = false
+    if (typeof window !== 'undefined' && typeof window.workwise?.getSettings === 'function') {
+      void window.workwise.getSettings()
+        .then((settings) => {
+          if (cancelled || modelEditedRef.current) return
+          const resolved = resolveKunImageGenerationSettings(settings)
+          const configuredModel = resolved.enabled ? resolved.model.trim() : ''
+          setModel(configuredModel)
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -75,7 +97,7 @@ export function WriteAgnesImageDialog({
     setPrompt(fillAgnesImagePrompt(activeTemplate, nextVariables))
   }
 
-  const canGenerate = !disabled && !generating && prompt.trim().length > 0 && model.trim().length > 0
+  const canGenerate = !disabled && !generating && prompt.trim().length > 0
 
   return (
     <div
@@ -167,7 +189,11 @@ export function WriteAgnesImageDialog({
                   <input
                     className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-main/45 px-3 py-2 text-[13.5px] font-normal text-ds-ink outline-none transition focus:border-accent/40 focus:ring-1 focus:ring-accent/25"
                     value={model}
-                    onChange={(event) => setModel(event.target.value)}
+                    placeholder={t('writeAgnesImageModelPlaceholder')}
+                    onChange={(event) => {
+                      modelEditedRef.current = true
+                      setModel(event.target.value)
+                    }}
                     disabled={generating}
                   />
                 </label>
@@ -214,7 +240,7 @@ export function WriteAgnesImageDialog({
           </div>
           <button
             type="button"
-            onClick={() => onGenerate({ prompt, model, size })}
+            onClick={() => onGenerate({ prompt, model: model.trim(), size })}
             disabled={!canGenerate}
             className="inline-flex h-10 items-center gap-2 rounded-xl bg-accent px-4 text-[13px] font-semibold text-white shadow-sm transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-45"
           >

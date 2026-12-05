@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { PptxElement } from 'pptx-vanilla-viewer'
@@ -302,18 +303,18 @@ export function NativePptxAssistant({
 
   return (
     <aside
-      className="absolute inset-y-0 right-0 z-30 flex w-80 max-w-full flex-col border-l border-ds-border bg-ds-card shadow-xl 2xl:static 2xl:shadow-none"
+      className="pptx-assistant-drawer absolute inset-y-0 right-0 z-30 flex w-80 max-w-full flex-col border-l border-ds-border-muted bg-ds-card shadow-xl"
       aria-label={t('designPptxAiAriaLabel')}
     >
-      <div className="flex shrink-0 items-center justify-between border-b border-ds-border px-3 py-2 text-sm font-medium text-ds-ink">
-        <span>{t('designPptxAiTitle')}</span>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ds-border-muted px-3 py-2 text-sm font-medium text-ds-ink">
+        <span className="min-w-0 truncate">{t('designPptxAiTitle')}</span>
         <button
           type="button"
           onClick={onClose}
-          className="min-h-8 min-w-8 rounded text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
           aria-label={t('designPptxAiClose')}
         >
-          ×
+          <X className="h-4 w-4 shrink-0" />
         </button>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs leading-5">
@@ -338,9 +339,9 @@ export function NativePptxAssistant({
             className="space-y-2 rounded-xl border border-accent/35 bg-accent/5 p-3"
             data-testid="pptx-ai-proposal"
           >
-            <div className="flex items-center justify-between gap-2">
-              <strong className="text-ds-ink">{t('designPptxAiPreviewTitle')}</strong>
-              <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10.5px] font-medium text-accent">
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <strong className="min-w-0 truncate text-ds-ink">{t('designPptxAiPreviewTitle')}</strong>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-[10.5px] font-medium text-accent">
                 {t('designPptxAiPreviewBadge', {
                   slide: proposal.snapshot.slideIndex + 1,
                   count: totalChanges
@@ -418,7 +419,7 @@ export function NativePptxAssistant({
             <div className="flex gap-2 pt-0.5">
               <button
                 type="button"
-                className="min-h-8 flex-1 rounded-lg bg-accent px-3 font-medium text-white hover:bg-accent/90"
+                className="min-h-8 min-w-0 flex-1 whitespace-nowrap rounded-lg bg-accent px-3 font-medium text-white hover:bg-accent/90"
                 onClick={() => {
                   void applyProposal(proposal)
                     .then(() => {
@@ -432,7 +433,7 @@ export function NativePptxAssistant({
               </button>
               <button
                 type="button"
-                className="min-h-8 rounded-lg border border-ds-border px-3 text-ds-ink hover:bg-ds-hover"
+                className="min-h-8 shrink-0 whitespace-nowrap rounded-lg border border-ds-border px-3 text-ds-ink hover:bg-ds-hover"
                 onClick={() => setProposal(null)}
               >
                 {t('designPptxAiDiscard')}
@@ -466,7 +467,7 @@ export function NativePptxAssistant({
         />
         <button
           type="button"
-          className="min-h-9 w-full rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
+          className="min-h-9 w-full whitespace-nowrap rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent/90 disabled:opacity-50"
           disabled={!busy && (!runtimeReady || !request.trim())}
           onClick={() => (busy ? cancel() : void generate())}
         >

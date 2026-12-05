@@ -55,18 +55,18 @@ export function ChatStarterGrid({
           key={starter.titleKey}
           type="button"
           onClick={() => onSelectSuggestion?.(t(starter.promptKey))}
-          className={`ds-empty-hero-card group flex min-h-[112px] items-center gap-4 rounded-[16px] border border-[rgba(15,23,42,0.1)] bg-[rgba(255,255,255,0.92)] px-5 py-4 text-left shadow-[0_16px_38px_rgba(86,103,136,0.08)] transition duration-200 hover:-translate-y-0.5 hover:border-[rgba(0,136,255,0.18)] hover:shadow-[0_22px_48px_rgba(86,103,136,0.13)] dark:border-white/10 dark:bg-[rgba(24,24,24,0.9)] dark:shadow-[0_18px_44px_rgba(0,0,0,0.22)] ${compact ? 'min-h-[92px]' : ''}`}
+          className={`ds-empty-hero-card group flex ${compact ? 'min-h-[84px]' : 'min-h-[96px]'} items-center gap-3.5 rounded-xl border border-ds-border bg-ds-card px-4 py-3.5 text-left shadow-sm transition duration-150 hover:border-accent/30 hover:bg-ds-hover/50`}
         >
           <span
-            className={`ds-empty-hero-card-icon flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] ${SUGGESTION_TONE[starter.tone]}`}
+            className={`ds-empty-hero-card-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${SUGGESTION_TONE[starter.tone]}`}
           >
             {starter.icon}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="ds-empty-hero-card-title block truncate text-[16px] font-semibold tracking-[0] text-ds-ink">
+            <span className="ds-empty-hero-card-title block truncate text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">
               {t(starter.titleKey)}
             </span>
-            <span className="ds-empty-hero-card-sub mt-1 block text-[13.5px] leading-5 text-ds-faint">
+            <span className="ds-empty-hero-card-sub mt-0.5 block text-[12.5px] leading-5 text-ds-muted">
               {t(starter.subKey)}
             </span>
           </span>

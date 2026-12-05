@@ -92,6 +92,7 @@ import {
   rememberPendingClawFeishuMirror,
   runtimeErrorDetail,
   runtimeStreamRecoveringMessage,
+  settingsSectionForError,
   shouldOpenSettingsForError,
   syncTurnCompletionPoll,
   watchTurnCompletionNotification
@@ -212,7 +213,7 @@ export function createThreadActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }
@@ -434,7 +435,7 @@ export function createThreadActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       if (state.busy) armBusyWatchdog(set, get)
@@ -512,7 +513,7 @@ export function createThreadActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }
@@ -887,7 +888,7 @@ export function createThreadActions(
           queuedMessages: previousQueuedMessages,
           error: formatRuntimeError(e),
           ...(shouldOpenSettingsForError(e)
-            ? { route: 'settings' as const, settingsSection: 'agents' as const }
+            ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
             : {})
         })
         return false
@@ -1054,7 +1055,7 @@ export function createThreadActions(
         currentTurnId: null,
         queuedMessages: previousQueuedMessages,
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       await get().refreshThreads()
@@ -1155,7 +1156,7 @@ export function createThreadActions(
         currentTurnId: null,
         currentTurnUserId: null,
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       await get().refreshThreads()

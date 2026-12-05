@@ -136,23 +136,27 @@ export function WorkbenchTopBar({
     <div className="chat-workbench-topbar ds-no-drag flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1">
       {onNewWorkbook ? <button
         type="button"
-        className="inline-flex shrink-0 items-center rounded-full border border-transparent px-2.5 py-1.5 text-ds-muted hover:bg-ds-subtle"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
         onClick={onNewWorkbook}
         aria-label={t('newWorkbook')}
         title={t('newWorkbook')}
       ><Sheet className="h-4 w-4" strokeWidth={1.8} /></button> : null}
       {onOpenWorkbook ? <button
         type="button"
-        className="inline-flex shrink-0 items-center rounded-full border border-transparent px-2.5 py-1.5 text-ds-muted hover:bg-ds-subtle"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
         onClick={onOpenWorkbook}
         aria-label={t('openWorkbook')}
         title={t('openWorkbook')}
       ><FolderOpen className="h-4 w-4" strokeWidth={1.8} /></button> : null}
-      <div ref={editorMenuRef} className="relative">
+      <div ref={editorMenuRef} className="relative shrink-0">
         <button
           type="button"
           onClick={() => setEditorMenuOpen((value) => !value)}
-          className="inline-flex items-center gap-1 rounded-full border border-transparent bg-white/38 px-2.5 py-1.5 text-ds-faint opacity-90 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] transition hover:border-ds-border-muted hover:bg-white/55 hover:text-ds-ink hover:opacity-100 dark:bg-white/4 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] dark:hover:bg-white/8"
+          className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition ${
+            editorMenuOpen
+              ? 'bg-ds-hover text-ds-ink'
+              : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+          }`}
           aria-label={t('editorPickerTitle')}
           aria-expanded={editorMenuOpen}
           title={
@@ -162,11 +166,11 @@ export function WorkbenchTopBar({
           }
         >
           {renderEditorIcon(selectedEditor, 'h-4 w-4')}
-          <ChevronDown className="h-3 w-3 opacity-60" strokeWidth={1.9} />
+          <ChevronDown className="h-3 w-3 shrink-0 opacity-60" strokeWidth={1.9} />
         </button>
 
         {editorMenuOpen ? (
-          <div className="ds-card-strong absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-[18px] border border-ds-border py-1.5 shadow-[0_18px_52px_rgba(15,23,42,0.18)] backdrop-blur-xl dark:shadow-[0_22px_58px_rgba(0,0,0,0.38)]">
+          <div className="absolute right-0 top-full z-50 mt-1.5 w-64 max-w-[calc(100vw-32px)] overflow-hidden rounded-xl border border-ds-border bg-ds-elevated py-1.5 shadow-panel">
             <div className="border-b border-ds-border-muted px-3 pb-2 pt-1.5 text-[11px] font-semibold text-ds-faint">
               {t('editorPickerMenuTitle')}
             </div>
@@ -177,7 +181,7 @@ export function WorkbenchTopBar({
                   key={editor.id}
                   type="button"
                   onClick={() => chooseEditor(editor)}
-                  className={`flex w-full items-center gap-3 px-3 py-2.5 text-left text-[14px] transition ${
+                  className={`flex w-full items-center gap-3 px-3 py-2 text-left text-[13px] transition ${
                     active
                       ? 'bg-ds-hover text-ds-ink'
                       : 'text-ds-muted hover:bg-ds-hover/70 hover:text-ds-ink'
@@ -203,10 +207,10 @@ export function WorkbenchTopBar({
           type="button"
           onClick={onOpenSideChat}
           disabled={!sideChatEnabled}
-          className={`relative rounded-full border px-2.5 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] transition disabled:cursor-not-allowed disabled:opacity-45 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] ${
+          className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition disabled:cursor-not-allowed disabled:opacity-45 ${
             sideChatOpen
-              ? 'border-ds-border-strong bg-white/70 text-ds-ink dark:bg-white/10'
-              : 'border-transparent bg-white/38 text-ds-faint opacity-90 hover:border-ds-border-muted hover:bg-white/55 hover:text-ds-ink hover:opacity-100 dark:bg-white/4 dark:hover:bg-white/8'
+              ? 'bg-ds-hover text-ds-ink'
+              : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
           }`}
           aria-label={t('sidePanelOpen')}
           aria-pressed={sideChatOpen}
@@ -232,10 +236,10 @@ export function WorkbenchTopBar({
             key={item.mode}
             type="button"
             onClick={() => onToggleRightPanelMode(item.mode)}
-            className={`relative rounded-full border px-2.5 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] transition dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] ${
+            className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
               active
-                ? 'border-ds-border-strong bg-white/70 text-ds-ink dark:bg-white/10'
-                : 'border-transparent bg-white/38 text-ds-faint opacity-90 hover:border-ds-border-muted hover:bg-white/55 hover:text-ds-ink hover:opacity-100 dark:bg-white/4 dark:hover:bg-white/8'
+                ? 'bg-ds-hover text-ds-ink'
+                : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
             }`}
             aria-label={item.label}
             aria-pressed={active}

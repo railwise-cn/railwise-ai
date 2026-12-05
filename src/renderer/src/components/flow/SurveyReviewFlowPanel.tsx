@@ -65,14 +65,14 @@ export function SurveyReviewFlowPanel({ name, draftId, workspace, details, busy,
         {error || status === 'failed' ? <p role="alert" className="mt-3 text-xs leading-5 text-amber-700 dark:text-amber-300">{t('surveyReviewFlowRecovery')}</p> : null}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {approval?.status === 'waiting_approval' && status === 'waiting_approval' ? <>
-            <button type="button" disabled={busy} onClick={() => onAction('approve', 'approval')} className="min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50">{t('surveyReviewFlowApprove')}</button>
-            <button type="button" disabled={busy} onClick={() => onAction('reject', 'approval')} className="min-h-11 rounded-md border border-ds-border px-3 text-sm text-ds-muted disabled:opacity-50">{t('surveyReviewFlowReject')}</button>
+            <button type="button" disabled={busy} onClick={() => onAction('approve', 'approval')} className="h-8 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{t('surveyReviewFlowApprove')}</button>
+            <button type="button" disabled={busy} onClick={() => onAction('reject', 'approval')} className="h-8 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50">{t('surveyReviewFlowReject')}</button>
           </> : null}
-          {['interrupted', 'paused'].includes(status) ? <button type="button" disabled={busy} onClick={() => onAction('resume')} className="min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50">{t('surveyReviewFlowContinue')}</button> : null}
-          {status === 'failed' && failed ? <button type="button" disabled={busy} onClick={() => onAction('retry', failed.nodeId)} className="min-h-11 rounded-md bg-accent px-4 text-sm font-semibold text-white disabled:opacity-50">{t('surveyReviewFlowRetry')}</button> : null}
-          {status === 'failed' || status === 'cancelled' ? <button type="button" disabled={busy} onClick={onReturn} className="min-h-11 rounded-md border border-ds-border px-3 text-sm text-ds-ink disabled:opacity-50">{t('surveyReviewFlowReplan')}</button> : null}
-          {active ? <button type="button" disabled={busy} onClick={onCancel} className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm text-ds-muted disabled:opacity-50"><Square className="h-3.5 w-3.5" aria-hidden="true" />{t('surveyReviewFlowCancel')}</button> : null}
-          <button type="button" onClick={onReturn} className="min-h-11 rounded-md px-3 text-sm text-accent">{t('surveyReviewFlowReturn')}</button>
+          {['interrupted', 'paused'].includes(status) ? <button type="button" disabled={busy} onClick={() => onAction('resume')} className="h-8 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{t('surveyReviewFlowContinue')}</button> : null}
+          {status === 'failed' && failed ? <button type="button" disabled={busy} onClick={() => onAction('retry', failed.nodeId)} className="h-8 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{t('surveyReviewFlowRetry')}</button> : null}
+          {status === 'failed' || status === 'cancelled' ? <button type="button" disabled={busy} onClick={onReturn} className="h-8 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50">{t('surveyReviewFlowReplan')}</button> : null}
+          {active ? <button type="button" disabled={busy} onClick={onCancel} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"><Square className="h-3.5 w-3.5" aria-hidden="true" />{t('surveyReviewFlowCancel')}</button> : null}
+          <button type="button" onClick={onReturn} className="h-8 rounded-lg px-3 text-[12px] font-medium text-accent transition hover:bg-accent/10">{t('surveyReviewFlowReturn')}</button>
         </div>
       </section>
       {receipt ? <section className="rounded-lg border border-ds-border bg-ds-card p-4 sm:p-5" aria-label={t('surveyReviewFlowFiles')}>
@@ -80,12 +80,12 @@ export function SurveyReviewFlowPanel({ name, draftId, workspace, details, busy,
         <p className="mt-2 text-xs leading-5 text-ds-muted">{t('surveyDraftUnsigned')}</p>
         <ul className="mt-3 divide-y divide-ds-border-muted">{receipt.files.map(file => <li key={file.path} className="flex flex-wrap items-center gap-2 py-2">
           <FileText className="h-4 w-4 text-accent" aria-hidden="true" /><span className="min-w-0 flex-1 text-sm text-ds-ink">{file.path.split('/').at(-1)}</span>
-          <button type="button" disabled={fileBusy} onClick={() => void fileAction(file.path, false)} className="min-h-11 rounded-md border border-ds-border px-3 text-xs text-ds-ink disabled:opacity-50">{t('surveyReviewFlowOpenFile')}</button>
-          <button type="button" disabled={fileBusy} onClick={() => void fileAction(file.path, true)} className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-xs text-accent disabled:opacity-50"><Download className="h-3.5 w-3.5" aria-hidden="true" />{t('surveyReviewFlowSaveFile')}</button>
+          <button type="button" disabled={fileBusy} onClick={() => void fileAction(file.path, false)} className="h-8 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50">{t('surveyReviewFlowOpenFile')}</button>
+          <button type="button" disabled={fileBusy} onClick={() => void fileAction(file.path, true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium text-accent transition hover:bg-accent/10 disabled:opacity-50"><Download className="h-3.5 w-3.5" aria-hidden="true" />{t('surveyReviewFlowSaveFile')}</button>
         </li>)}</ul>
         {fileError ? <p role="alert" className="mt-2 text-xs text-amber-700 dark:text-amber-300">{t('surveyReviewFlowFileUnavailable')}</p> : null}
       </section> : null}
-      <details className="rounded-lg border border-ds-border bg-ds-card px-4"><summary className="min-h-11 cursor-pointer py-3 text-xs font-medium text-ds-muted">{t('surveyReviewFlowAdvanced')}</summary>{onAdvanced()}</details>
+      <details className="rounded-lg border border-ds-border bg-ds-card px-4"><summary className="cursor-pointer py-3 text-xs font-medium text-ds-muted">{t('surveyReviewFlowAdvanced')}</summary>{onAdvanced()}</details>
     </div>
   </main>
 }

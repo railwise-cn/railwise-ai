@@ -60,7 +60,7 @@ export function WriteImagePreview({
   return (
     <div className="flex h-full min-h-0 flex-col bg-[radial-gradient(circle_at_top,rgba(0,136,255,0.08),transparent_34%),linear-gradient(180deg,rgba(255,255,255,0.82),rgba(247,250,255,0.68))] dark:bg-[radial-gradient(circle_at_top,rgba(96,165,250,0.13),transparent_36%),linear-gradient(180deg,rgba(255,255,255,0.06),rgba(255,255,255,0.025))]">
       <div className="flex min-h-[54px] shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-4 py-2.5 sm:px-5">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
             <ImageIcon className="h-[18px] w-[18px]" strokeWidth={1.9} />
           </span>
@@ -71,63 +71,65 @@ export function WriteImagePreview({
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1 rounded-xl border border-ds-border-muted bg-white/48 p-1 dark:bg-white/[0.035]">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 rounded-xl border border-ds-border-muted bg-white/48 p-1 dark:bg-white/[0.035]">
+            <button
+              type="button"
+              onClick={() => {
+                setFitMode('actual')
+                setZoom((value) => clampImageZoom(value - IMAGE_ZOOM_STEP))
+              }}
+              className={`${toolbarIconButtonClass()} shrink-0 whitespace-nowrap`}
+              title={t('writeImageZoomOut')}
+              aria-label={t('writeImageZoomOut')}
+            >
+              <ZoomOut className="h-4 w-4" strokeWidth={1.85} />
+            </button>
+            <input
+              type="range"
+              min={IMAGE_MIN_ZOOM}
+              max={IMAGE_MAX_ZOOM}
+              step={IMAGE_ZOOM_STEP}
+              value={zoom}
+              aria-label={t('writeImageZoom')}
+              className="write-image-zoom-slider h-8 w-24 accent-[var(--ds-accent)]"
+              onChange={(event) => {
+                setFitMode('actual')
+                setZoom(clampImageZoom(Number(event.target.value)))
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setFitMode('actual')
+                setZoom((value) => clampImageZoom(value + IMAGE_ZOOM_STEP))
+              }}
+              className={`${toolbarIconButtonClass()} shrink-0 whitespace-nowrap`}
+              title={t('writeImageZoomIn')}
+              aria-label={t('writeImageZoomIn')}
+            >
+              <ZoomIn className="h-4 w-4" strokeWidth={1.85} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setFitMode((mode) => mode === 'fit' ? 'actual' : 'fit')}
+              className={`${toolbarMenuButtonClass(fitMode === 'fit')} min-w-[52px] shrink-0 justify-center whitespace-nowrap`}
+              title={fitMode === 'fit' ? t('writeImageActualSize') : t('writeImageFit')}
+              aria-label={fitMode === 'fit' ? t('writeImageActualSize') : t('writeImageFit')}
+            >
+              {fitMode === 'fit' ? t('writeImageFitShort') : `${zoom}%`}
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => {
-              setFitMode('actual')
-              setZoom((value) => clampImageZoom(value - IMAGE_ZOOM_STEP))
-            }}
-            className={toolbarIconButtonClass()}
-            title={t('writeImageZoomOut')}
-            aria-label={t('writeImageZoomOut')}
+            onClick={openImage}
+            className={`${toolbarIconButtonClass()} shrink-0 whitespace-nowrap`}
+            title={t('writeImageOpenExternal')}
+            aria-label={t('writeImageOpenExternal')}
           >
-            <ZoomOut className="h-4 w-4" strokeWidth={1.85} />
-          </button>
-          <input
-            type="range"
-            min={IMAGE_MIN_ZOOM}
-            max={IMAGE_MAX_ZOOM}
-            step={IMAGE_ZOOM_STEP}
-            value={zoom}
-            aria-label={t('writeImageZoom')}
-            className="h-8 w-24 accent-[var(--ds-accent)]"
-            onChange={(event) => {
-              setFitMode('actual')
-              setZoom(clampImageZoom(Number(event.target.value)))
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setFitMode('actual')
-              setZoom((value) => clampImageZoom(value + IMAGE_ZOOM_STEP))
-            }}
-            className={toolbarIconButtonClass()}
-            title={t('writeImageZoomIn')}
-            aria-label={t('writeImageZoomIn')}
-          >
-            <ZoomIn className="h-4 w-4" strokeWidth={1.85} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setFitMode((mode) => mode === 'fit' ? 'actual' : 'fit')}
-            className={`${toolbarMenuButtonClass(fitMode === 'fit')} min-w-[52px] justify-center`}
-            title={fitMode === 'fit' ? t('writeImageActualSize') : t('writeImageFit')}
-            aria-label={fitMode === 'fit' ? t('writeImageActualSize') : t('writeImageFit')}
-          >
-            {fitMode === 'fit' ? t('writeImageFitShort') : `${zoom}%`}
+            <ExternalLink className="h-4 w-4" strokeWidth={1.85} />
           </button>
         </div>
-        <button
-          type="button"
-          onClick={openImage}
-          className={toolbarIconButtonClass()}
-          title={t('writeImageOpenExternal')}
-          aria-label={t('writeImageOpenExternal')}
-        >
-          <ExternalLink className="h-4 w-4" strokeWidth={1.85} />
-        </button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">

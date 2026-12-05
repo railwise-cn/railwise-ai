@@ -249,8 +249,8 @@ function HeatmapGrid({
                         onMouseEnter={() => onSelect(bucket)}
                         onFocus={() => onSelect(bucket)}
                         onClick={() => onSelect(bucket)}
-                        className={`aspect-square w-full rounded-[3px] border transition focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-ds-bg ${USAGE_HEATMAP_INTENSITY_CLASSES[usageHeatmapIntensityLevel(bucket, maxTokens, maxTurns)]} ${
-                          selected?.date === bucket.date ? 'ring-2 ring-accent ring-offset-2 ring-offset-ds-bg' : ''
+                        className={`aspect-square w-full rounded-[3px] border transition focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-ds-canvas ${USAGE_HEATMAP_INTENSITY_CLASSES[usageHeatmapIntensityLevel(bucket, maxTokens, maxTurns)]} ${
+                          selected?.date === bucket.date ? 'ring-2 ring-accent ring-offset-2 ring-offset-ds-canvas' : ''
                         }`}
                       />
                     ) : (
@@ -530,8 +530,8 @@ function ModelUsagePanel({
         <div className="relative min-w-0" onMouseLeave={() => setActiveDayIndex(null)}>
           {activeDay && activeBreakdown ? (
             <div
-              className={`pointer-events-none absolute top-0 z-20 w-[min(18rem,calc(100vw-4rem))] max-w-full rounded-[18px] border border-ds-border bg-ds-card/98 p-3 shadow-[0_18px_46px_rgba(15,23,42,0.12)] backdrop-blur-xl ${tooltipTransformClass}`}
-              style={{ left: `${tooltipAnchorPercent}%` }}
+              className={`pointer-events-none absolute top-0 z-20 max-w-full rounded-xl border border-ds-border bg-ds-elevated p-3 shadow-panel ${tooltipTransformClass}`}
+              style={{ left: `${tooltipAnchorPercent}%`, width: 'min(18rem, calc(100vw / var(--ds-ui-scale, 1) - 4rem))' }}
             >
               <div className="flex items-start justify-between gap-3">
                 <span className="text-[12.5px] font-semibold text-ds-ink">{activeDay.date}</span>
@@ -602,7 +602,7 @@ function ModelUsagePanel({
                   onMouseEnter={() => setActiveDayIndex(index)}
                   onFocus={() => setActiveDayIndex(index)}
                   onClick={() => setActiveDayIndex(index)}
-                  className="relative z-[1] flex min-h-[112px] items-end rounded-[10px] px-1 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-ds-bg"
+                  className="relative z-[1] flex min-h-[112px] items-end rounded-[10px] px-1 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-ds-canvas"
                 >
                   <span
                     className={`flex w-full flex-col-reverse overflow-hidden rounded-t-[6px] shadow-[inset_0_1px_0_rgba(255,255,255,0.36)] transition ${
@@ -686,7 +686,7 @@ function UsageHeroToggle({
   return (
     <button
       type="button"
-      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-accent/20 bg-[radial-gradient(circle_at_34%_26%,rgba(91,128,255,0.20),transparent_46%),rgba(255,255,255,0.82)] text-accent shadow-[0_12px_28px_rgba(88,105,150,0.16)] backdrop-blur transition hover:-translate-y-0.5 hover:border-accent/35 hover:bg-white hover:text-ds-ink focus:outline-none focus:ring-2 focus:ring-accent/35 focus:ring-offset-2 focus:ring-offset-ds-bg dark:bg-white/[0.08] dark:shadow-[0_16px_34px_rgba(0,0,0,0.28)]"
+      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-ds-border-muted bg-ds-card text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink focus:outline-none focus:ring-2 focus:ring-accent/35 focus:ring-offset-2 focus:ring-offset-ds-canvas"
       onClick={onToggle}
       aria-label={label}
       title={label}
@@ -712,10 +712,10 @@ function UsageHeroSection({
       </div>
       {showText ? (
         <>
-          <h1 className="max-w-[620px] text-[28px] font-semibold leading-tight tracking-[0] text-ds-ink sm:text-[32px]">
+          <h1 className="max-w-[620px] text-[22px] font-semibold leading-tight tracking-[-0.025em] text-ds-ink sm:text-[24px]">
             {title}
           </h1>
-          <p className="mt-3 max-w-[680px] text-[14.5px] leading-7 text-ds-muted">
+          <p className="mt-2.5 max-w-[640px] text-[13.5px] leading-6 text-ds-muted">
             {sub}
           </p>
         </>
@@ -734,7 +734,7 @@ function CollapsedCalendarCard({ onExpand }: { onExpand: () => void }): ReactEle
 
 function UsagePanelCard({ children }: { children: ReactElement }): ReactElement {
   return (
-    <div className="w-full min-w-0 rounded-[28px] border border-ds-border-muted bg-ds-card/82 p-4 shadow-[0_18px_48px_rgba(86,103,136,0.08)] dark:bg-white/[0.045] sm:p-5">
+    <div className="w-full min-w-0 rounded-2xl border border-ds-border-muted bg-ds-card p-4 shadow-sm sm:p-5">
       {children}
     </div>
   )
@@ -828,7 +828,10 @@ export function InitialSessionUsageHeatmapView({
   }, [])
 
   return (
-    <div className="ds-initial-usage-heatmap ds-no-drag mx-auto flex min-h-[min(620px,calc(100dvh-220px))] w-full items-center justify-center px-3 py-6 text-left sm:px-5 sm:py-8">
+    <div
+      style={{ minHeight: 'min(620px, calc(100dvh / var(--ds-ui-scale, 1) - 220px))' }}
+      className="ds-initial-usage-heatmap ds-no-drag mx-auto flex w-full items-center justify-center px-3 py-6 text-left sm:px-5 sm:py-8"
+    >
       <div className="flex w-full max-w-[980px] min-w-0 flex-col gap-5">
         <UsageHeroSection
           title={heroTitle}

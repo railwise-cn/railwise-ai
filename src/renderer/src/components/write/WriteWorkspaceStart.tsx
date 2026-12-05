@@ -116,19 +116,19 @@ export function WriteWorkspaceStart({
   }
   return (
     <div className="write-start-shell relative h-full min-h-[420px] overflow-auto rounded-[20px] bg-[linear-gradient(180deg,rgba(255,255,255,0.88),rgba(248,250,252,0.72))] px-5 py-6 dark:bg-[linear-gradient(180deg,rgba(255,255,255,0.05),rgba(255,255,255,0.02))] sm:px-8">
-      <div className="mx-auto grid w-full max-w-5xl gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(260px,0.85fr)]">
+      <div className="write-start-grid mx-auto grid w-full max-w-5xl gap-6">
         <section className="min-w-0 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 rounded-full border border-accent/15 bg-accent/10 px-3 py-1 text-[12px] font-semibold text-accent">
-              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.9} />
+            <div className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-accent/15 bg-accent/10 px-3 py-1 text-[12px] font-semibold text-accent">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
               <span>{t('writeStudio')}</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <button type="button" onClick={onRefreshWorkspace} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-card px-2.5 text-[12px] text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
-                <RefreshCw className="h-3.5 w-3.5" />{t('writeStartRefresh')}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" onClick={onRefreshWorkspace} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border-muted bg-ds-card px-2.5 text-[12px] text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />{t('writeStartRefresh')}
               </button>
-              <button type="button" onClick={onPickWorkspace} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-card px-2.5 text-[12px] text-ds-muted hover:bg-ds-hover hover:text-ds-ink" title={workspacePathLabel}>
-                <FolderOpen className="h-3.5 w-3.5" /><span className="max-w-[140px] truncate">{workspaceName}</span>
+              <button type="button" onClick={onPickWorkspace} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border-muted bg-ds-card px-2.5 text-[12px] text-ds-muted hover:bg-ds-hover hover:text-ds-ink" title={workspacePathLabel}>
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" /><span className="max-w-[140px] truncate">{workspaceName}</span>
               </button>
             </div>
           </div>
@@ -142,7 +142,7 @@ export function WriteWorkspaceStart({
             </p>
           </div>
 
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="write-start-templates-grid grid gap-2.5">
             {QUICK_TEMPLATES.map((tpl) => (
               <button
                 key={tpl.id}
@@ -170,7 +170,7 @@ export function WriteWorkspaceStart({
             <label className="grid gap-1">
               <span className="flex items-center gap-1.5 text-[12px] font-semibold text-ds-muted"><PackageOpen className="h-3.5 w-3.5 text-violet-500" />{t('writeStartMaterialsLabel')}</span>
               <textarea value={materials} onChange={(event) => setMaterials(event.target.value)} placeholder={t('writeStartMaterialsPlaceholder')} rows={2} className="resize-none rounded-xl border border-ds-border-muted bg-ds-main/70 px-3 py-2 text-[13px] leading-5 text-ds-ink outline-none transition focus:border-accent/50" />
-              <button type="button" onClick={() => void openMaterialPicker()} disabled={materialPickerBusy || !workspacePathLabel} className="inline-flex h-7 w-fit items-center gap-1.5 rounded-md border border-ds-border px-2.5 text-[11px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"><FileText className="h-3.5 w-3.5" />{t('writeStartChooseMaterials')}</button>
+              <button type="button" onClick={() => void openMaterialPicker()} disabled={materialPickerBusy || !workspacePathLabel} className="inline-flex h-7 w-fit shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-ds-border px-2.5 text-[11px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"><FileText className="h-3.5 w-3.5 shrink-0" />{t('writeStartChooseMaterials')}</button>
               {materialPickerOpen ? <div className="grid gap-2 border-t border-ds-border-muted pt-2">
                 {materialPickerBusy ? <span className="text-[12px] text-ds-muted">{t('writeStartLoadingMaterials')}</span> : null}
                 {materialPickerError ? <span role="alert" className="text-[12px] text-red-600">{materialPickerError}</span> : null}
@@ -182,17 +182,17 @@ export function WriteWorkspaceStart({
               </div> : null}
             </label>
             <div className="flex flex-wrap gap-2 pt-1">
-              <button type="button" disabled={busy} onClick={() => onAskAssistant(outlinePrompt)} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-[13px] font-semibold text-white transition hover:brightness-110 disabled:opacity-50">
-                <ListTodo className="h-4 w-4" strokeWidth={1.9} />{t('writeStartOutlineAction')}
+              <button type="button" disabled={busy} onClick={() => onAskAssistant(outlinePrompt)} className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-4 text-[13px] font-semibold text-white transition hover:brightness-110 disabled:opacity-50">
+                <ListTodo className="h-4 w-4 shrink-0" strokeWidth={1.9} />{t('writeStartOutlineAction')}
               </button>
-              <button type="button" disabled={busy || !materials.trim()} onClick={() => onAskAssistant(`${t('writeStartFromMaterialsPrompt')}\n\n${brief}`)} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-45">
-                <PackageOpen className="h-3.5 w-3.5" />{t('writeStartFromMaterialsAction')}
+              <button type="button" disabled={busy || !materials.trim()} onClick={() => onAskAssistant(`${t('writeStartFromMaterialsPrompt')}\n\n${brief}`)} className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-45">
+                <PackageOpen className="h-3.5 w-3.5 shrink-0" />{t('writeStartFromMaterialsAction')}
               </button>
-              <button type="button" disabled={busy} onClick={() => onCreateDraft(brief)} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50">
-                <FilePlus2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />{t('writeStartDraftAction')}
+              <button type="button" disabled={busy} onClick={() => onCreateDraft(brief)} className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50">
+                <FilePlus2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-300" />{t('writeStartDraftAction')}
               </button>
-              <button type="button" disabled={busy} onClick={() => onCreatePresentation(brief)} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50">
-                <Presentation className="h-3.5 w-3.5 text-violet-600 dark:text-violet-300" />
+              <button type="button" disabled={busy} onClick={() => onCreatePresentation(brief)} className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50">
+                <Presentation className="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
                 {t('writeGeneratePpt', { defaultValue: zh ? '生成 PPT' : 'Generate PPT' })}
               </button>
             </div>
@@ -202,11 +202,11 @@ export function WriteWorkspaceStart({
         <aside className="min-w-0 space-y-4">
           <div className="rounded-2xl border border-ds-border-muted bg-ds-card/85 p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ds-ink">
-                <Clock className="h-3.5 w-3.5 text-accent" />
-                {zh ? '最近文档' : 'Recent documents'}
+              <span className="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-semibold text-ds-ink">
+                <Clock className="h-3.5 w-3.5 shrink-0 text-accent" />
+                <span className="truncate">{zh ? '最近文档' : 'Recent documents'}</span>
               </span>
-              <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                 {t('writeStartReadyLabel')}
               </span>
             </div>

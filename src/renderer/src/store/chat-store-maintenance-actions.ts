@@ -83,6 +83,7 @@ import {
   rememberPendingClawFeishuMirror,
   runtimeErrorDetail,
   runtimeStreamRecoveringMessage,
+  settingsSectionForError,
   shouldOpenSettingsForError,
   syncTurnCompletionPoll,
   watchTurnCompletionNotification
@@ -182,7 +183,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }
@@ -234,7 +235,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }
@@ -264,7 +265,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }
@@ -311,7 +312,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }
@@ -349,7 +350,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return false
@@ -377,7 +378,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return false
@@ -407,7 +408,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return false
@@ -444,7 +445,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return false
@@ -471,7 +472,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return false
@@ -509,7 +510,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return false
@@ -537,7 +538,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return null
@@ -582,7 +583,7 @@ export function createMaintenanceActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }
@@ -701,7 +702,7 @@ export function createMaintenanceActions(
       set((s) => ({
         error: msg,
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {}),
         blocks: s.blocks.map((b) =>
           b.id === blockId && b.kind === 'approval'
@@ -834,7 +835,7 @@ export function createMaintenanceActions(
       set((s) => ({
         error: msg,
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {}),
         blocks: s.blocks.map((b) =>
           b.id === blockId && b.kind === 'user_input'
@@ -864,7 +865,7 @@ export function createMaintenanceActions(
       set({
         error: msg,
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }

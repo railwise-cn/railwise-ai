@@ -181,9 +181,9 @@ export function DesignSidebarContent({ workspaceRoot }: Props): ReactElement {
             return (
               <div
                 key={document.id}
-                className={`group flex min-h-[48px] w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 transition ${
+                className={`group flex min-h-[42px] w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 transition ${
                   active
-                    ? 'bg-[var(--ds-sidebar-field-focus)] text-ds-ink shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)]'
+                    ? 'bg-[var(--ds-sidebar-row-active)] text-ds-ink shadow-[inset_0_0_0_1px_var(--ds-sidebar-row-ring)]'
                     : 'text-ds-muted hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink'
                 }`}
               >
@@ -219,8 +219,8 @@ export function DesignSidebarContent({ workspaceRoot }: Props): ReactElement {
                       </span>
                     ) : (
                       <>
-                        <span className="block truncate text-[12px] font-medium">{document.name}</span>
-                        <span className="mt-0.5 block truncate text-[10.5px] text-ds-faint">
+                        <span className="block truncate text-[12.5px] font-medium">{document.name}</span>
+                        <span className="mt-0.5 block truncate text-[11px] text-ds-faint">
                           {isPptx ? 'PPTX' : 'Canvas'} · {t('designPageCount', { count: document.pageCount })}
                           {document.workspaceRelativePath ? ` · ${document.workspaceRelativePath}` : ''}
                         </span>

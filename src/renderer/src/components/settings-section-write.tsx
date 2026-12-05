@@ -41,6 +41,9 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
     providerSettings.providers[0]
   const writeInlineProviderInherited = form.write.inlineCompletion.inheritProvider !== false
   const writeInlineProviderModels = effectiveWriteProvider?.models ?? []
+  const isDeepSeekWriteProvider =
+    effectiveWriteProvider?.id === DEFAULT_MODEL_PROVIDER_ID ||
+    isOfficialDeepSeekBaseUrl(effectiveWriteProvider?.baseUrl ?? '')
   const [knowledgeStatus, setKnowledgeStatus] = useState<WriteKnowledgeBaseStatus | null>(null)
   const [knowledgeRefreshing, setKnowledgeRefreshing] = useState(false)
 
@@ -66,10 +69,10 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   title={t('writeWorkspaceRoot')}
                   description={t('writeWorkspaceRootDesc')}
                   control={
-                    <div className="w-full min-w-[200px] md:max-w-xl">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="w-full min-w-0 md:max-w-xl">
+                      <div className="flex flex-wrap items-center gap-2">
                         <input
-                          className="w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                          className="h-9 min-w-[180px] flex-1 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                           value={form.write.defaultWorkspaceRoot}
                           onChange={(e) =>
                             update({
@@ -85,14 +88,14 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                         <button
                           type="button"
                           onClick={resetWriteWorkspaceToDefault}
-                          className="shrink-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                          className="h-9 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                         >
                           {t('restoreWorkspaceDefault')}
                         </button>
                         <button
                           type="button"
                           onClick={() => void pickWriteWorkspace()}
-                          className="shrink-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                          className="h-9 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                         >
                           {t('browse')}
                         </button>
@@ -115,11 +118,30 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                         value={writeInlineProviderInherited ? '' : form.write.inlineCompletion.providerId}
                         onChange={(e) => {
                           const providerId = e.target.value
+                          const nextProviderId = providerId || (form.agents?.kun?.providerId?.trim() || DEFAULT_MODEL_PROVIDER_ID)
+                          const nextProvider = providerSettings.providers.find((item: { id: string }) => item.id === nextProviderId)
+                          const nextIsDeepSeek =
+                            nextProvider?.id === DEFAULT_MODEL_PROVIDER_ID ||
+                            isOfficialDeepSeekBaseUrl(nextProvider?.baseUrl ?? '')
+                          const nextModels: string[] = nextProvider?.models ?? []
+                          const currentModel = form.write.inlineCompletion.model?.trim() ?? ''
+                          const incompatibleDeepSeekModel =
+                            !nextIsDeepSeek &&
+                            Boolean(currentModel) &&
+                            (currentModel.toLowerCase().startsWith('deepseek') ||
+                              (WRITE_INLINE_COMPLETION_MODEL_IDS as readonly string[]).includes(currentModel)) &&
+                            !nextModels.includes(currentModel)
                           update({
                             write: {
                               inlineCompletion: {
                                 inheritProvider: !providerId,
-                                providerId
+                                providerId,
+                                ...(incompatibleDeepSeekModel
+                                  ? {
+                                      inheritModel: true,
+                                      model: nextModels[0] ?? ''
+                                    }
+                                  : {})
                               }
                             }
                           })
@@ -163,7 +185,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   title={t('writeKnowledgeBaseMode')}
                   description={t('writeKnowledgeBaseModeDesc')}
                   control={
-                    <span className="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <span className="inline-flex shrink-0 whitespace-nowrap rounded-lg bg-emerald-500/10 px-3 py-1.5 text-[12px] font-semibold text-emerald-700 dark:text-emerald-300">
                       {t('writeKnowledgeBaseHybrid')}
                     </span>
                   }
@@ -178,7 +200,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                           type="button"
                           onClick={() => void refreshKnowledgeBase()}
                           disabled={knowledgeRefreshing || !form.write.knowledgeBase.enabled}
-                          className="inline-flex items-center gap-2 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-50"
+                          className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <RefreshCw className={`h-4 w-4 ${knowledgeRefreshing ? 'animate-spin' : ''}`} strokeWidth={1.75} />
                           {t('writeKnowledgeBaseRefresh')}
@@ -186,7 +208,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                         <button
                           type="button"
                           onClick={() => void window.workwise.openExternal(form.write.knowledgeBase.publicBaseUrl)}
-                          className="inline-flex items-center gap-2 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                          className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                         >
                           <ExternalLink className="h-4 w-4" strokeWidth={1.75} />
                           kb.railwise.cn
@@ -237,7 +259,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                     <div className="w-full min-w-0 md:max-w-md">
                       <input
                         list="write-inline-completion-model-options"
-                        className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                        className="h-9 w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                         value={writeInlineModelInherited ? '' : form.write.inlineCompletion.model}
                         placeholder={t('writeInlineCompletionModelPlaceholder')}
                         onChange={(e) => {
@@ -246,7 +268,9 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                             write: {
                               inlineCompletion: {
                                 inheritModel: !value,
-                                model: value || DEFAULT_WRITE_INLINE_COMPLETION_MODEL
+                                model: value || (isDeepSeekWriteProvider
+                                  ? DEFAULT_WRITE_INLINE_COMPLETION_MODEL
+                                  : (writeInlineProviderModels[0] ?? ''))
                               }
                             }
                           })
@@ -254,15 +278,17 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                       />
                       <datalist id="write-inline-completion-model-options">
                         {[...new Set([
-                          ...writeInlineProviderModels.filter((model: string) => !isOfficialDeepSeekBaseUrl(effectiveWriteProvider?.baseUrl ?? '') || isVisibleComposerModelId(model)),
-                          ...WRITE_INLINE_COMPLETION_MODEL_IDS.filter(isVisibleComposerModelId)
+                          ...writeInlineProviderModels.filter((model: string) => !isDeepSeekWriteProvider || isVisibleComposerModelId(model)),
+                          ...(isDeepSeekWriteProvider
+                            ? WRITE_INLINE_COMPLETION_MODEL_IDS.filter(isVisibleComposerModelId)
+                            : [])
                         ])]
                           .map((model) => (
                           <option
                             key={model}
                             value={model}
                             label={
-                              model === DEFAULT_WRITE_INLINE_COMPLETION_MODEL
+                              isDeepSeekWriteProvider && model === DEFAULT_WRITE_INLINE_COMPLETION_MODEL
                                 ? t('writeInlineCompletionModelFlash')
                                 : model
                             }
@@ -322,7 +348,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                       min={16}
                       max={512}
                       step={8}
-                      className="w-32 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                      className="h-9 w-32 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                       value={form.write.inlineCompletion.maxTokens}
                       placeholder={String(DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS)}
                       onChange={(e) => update({
@@ -352,7 +378,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                       min={64}
                       max={1024}
                       step={16}
-                      className="w-32 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                      className="h-9 w-32 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                       value={form.write.inlineCompletion.longMaxTokens}
                       placeholder={String(DEFAULT_WRITE_INLINE_LONG_COMPLETION_MAX_TOKENS)}
                       onChange={(e) => update({
@@ -377,7 +403,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                         setWriteDebugModalOpen(true)
                         void loadWriteDebugEntries()
                       }}
-                      className="inline-flex items-center gap-2 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                      className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                     >
                       <PencilLine className="h-4 w-4" strokeWidth={1.75} />
                       {t('writeDebugLogOpenButton')}

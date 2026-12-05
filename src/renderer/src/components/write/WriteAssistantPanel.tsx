@@ -136,22 +136,22 @@ export function WriteAssistantPanel({
 
   return (
     <aside
-      className={`write-assistant-panel ds-no-drag flex min-h-0 w-full min-w-0 flex-col border-l border-ds-border-muted bg-white backdrop-blur-xl dark:bg-ds-canvas ${className}`}
+      className={`write-assistant-panel ds-no-drag flex min-h-0 w-full min-w-0 flex-col border-l border-ds-border-muted bg-ds-card ${className}`}
     >
-      <div className="shrink-0 border-b border-ds-border-muted bg-white/92 dark:bg-ds-card">
-        <div className="flex h-12 min-w-0 items-center gap-2 px-4">
-          <button
-            type="button"
-            onClick={onCollapse}
-            className="ds-sidebar-toggle-button shrink-0"
-            aria-label={t('rightPanelCollapse')}
-            title={t('rightPanelCollapse')}
-          >
-            <PanelRightClose className="h-4 w-4" strokeWidth={1.85} />
-          </button>
-          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-[12px] bg-ds-surface-subtle px-3 py-1.5 dark:bg-white/8">
-            <Sparkles className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.8} />
-            <span className="min-w-0 truncate text-[13px] font-medium text-ds-ink">
+      <div className="shrink-0 border-b border-ds-border-muted bg-ds-card">
+        <div className="flex h-12 min-w-0 items-center justify-between gap-2 px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={onCollapse}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+              aria-label={t('rightPanelCollapse')}
+              title={t('rightPanelCollapse')}
+            >
+              <PanelRightClose className="h-4 w-4" strokeWidth={1.8} />
+            </button>
+            <Sparkles className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.85} />
+            <span className="min-w-0 truncate text-[13.5px] font-semibold tracking-[-0.01em] text-ds-ink">
               {t('writeAssistant')}
             </span>
           </div>
@@ -159,18 +159,19 @@ export function WriteAssistantPanel({
             type="button"
             onClick={onNewConversation}
             disabled={!canCreateConversation}
-            className="ds-sidebar-toggle-button shrink-0 disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-45"
             aria-label={t('writeAssistantNewConversation')}
             title={t('writeAssistantNewConversation')}
           >
-            <Plus className="h-4 w-4" strokeWidth={2.1} />
+            <Plus className="h-4 w-4" strokeWidth={2} />
           </button>
         </div>
-        <div className="min-w-0 px-4 pb-3">
-          <div className="truncate rounded-full border border-ds-border-muted bg-ds-surface-subtle px-3 py-1.5 text-[11.5px] font-medium text-ds-muted dark:bg-white/6">
-            {activeFileLabel}
+        {activeFilePath ? (
+          <div className="flex min-w-0 items-center gap-1.5 border-t border-ds-border-muted/50 bg-ds-main/35 px-3.5 py-1.5 text-[11.5px] text-ds-faint">
+            <FileText className="h-3 w-3 shrink-0" strokeWidth={1.85} />
+            <span className="min-w-0 truncate" title={activeFileLabel}>{activeFileLabel}</span>
           </div>
-        </div>
+        ) : null}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-ds-main/45 dark:bg-transparent">
@@ -187,57 +188,57 @@ export function WriteAssistantPanel({
             onSelectSuggestion={(text) => setInput(text)}
           />
         ) : (
-          <div className="flex min-h-full flex-col justify-end gap-3 px-5 py-5">
-            <div className="rounded-[24px] border border-ds-border bg-ds-card/95 p-4 shadow-sm">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent/10 text-accent">
-                <Sparkles className="h-5 w-5" strokeWidth={1.9} />
+          <div className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-4 py-4">
+            <div className="min-w-0 rounded-2xl border border-ds-border bg-ds-card p-4 shadow-sm">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent/10 text-accent">
+                <Sparkles className="h-4.5 w-4.5" strokeWidth={1.9} />
               </div>
-              <h3 className="mt-4 text-[18px] font-semibold tracking-[-0.035em] text-ds-ink">
+              <h3 className="mt-3.5 text-[16px] font-semibold tracking-[-0.025em] text-ds-ink">
                 {t('writeAssistantEmptyTitle')}
               </h3>
-              <p className="mt-2 text-[13px] leading-6 text-ds-muted">
+              <p className="mt-1.5 text-[12.5px] leading-5 text-ds-muted">
                 {t('writeAssistantEmptySub')}
               </p>
             </div>
 
-            <div className="mt-3 grid gap-2">
+            <div className="flex min-w-0 flex-col gap-2">
               <button
                 type="button"
                 onClick={() => setAssistantPrompt(t('writeAssistantTenderPrompt'))}
-                className="flex items-center gap-3 rounded-2xl border border-ds-border bg-ds-card px-3 py-3 text-left transition hover:border-accent/25 hover:bg-ds-hover"
+                className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-ds-border bg-ds-card px-3 py-2.5 text-left transition hover:border-accent/25 hover:bg-ds-hover"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-300">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-300">
                   <FileText className="h-4 w-4" strokeWidth={1.9} />
                 </span>
-                <span className="min-w-0">
-                  <span className="block text-[13.5px] font-semibold text-ds-ink">{t('writeAssistantTender')}</span>
-                  <span className="mt-0.5 block truncate text-[12px] text-ds-faint">{t('writeAssistantTenderSub')}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-semibold text-ds-ink">{t('writeAssistantTender')}</span>
+                  <span className="mt-0.5 block truncate text-[11.5px] text-ds-faint">{t('writeAssistantTenderSub')}</span>
                 </span>
               </button>
               <button
                 type="button"
                 onClick={() => setAssistantPrompt(t('writeAssistantSummarizePrompt', { file: activeFileLabel }))}
-                className="flex items-center gap-3 rounded-2xl border border-ds-border bg-ds-card px-3 py-3 text-left transition hover:border-accent/25 hover:bg-ds-hover"
+                className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-ds-border bg-ds-card px-3 py-2.5 text-left transition hover:border-accent/25 hover:bg-ds-hover"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-300">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-300">
                   <FileText className="h-4 w-4" strokeWidth={1.9} />
                 </span>
-                <span className="min-w-0">
-                  <span className="block text-[13.5px] font-semibold text-ds-ink">{t('writeAssistantSummarize')}</span>
-                  <span className="mt-0.5 block truncate text-[12px] text-ds-faint">{t('writeAssistantSummarizeSub')}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-semibold text-ds-ink">{t('writeAssistantSummarize')}</span>
+                  <span className="mt-0.5 block truncate text-[11.5px] text-ds-faint">{t('writeAssistantSummarizeSub')}</span>
                 </span>
               </button>
               <button
                 type="button"
                 onClick={() => setAssistantPrompt(t('writeAssistantOutlinePrompt', { file: activeFileLabel }))}
-                className="flex items-center gap-3 rounded-2xl border border-ds-border bg-ds-card px-3 py-3 text-left transition hover:border-accent/25 hover:bg-ds-hover"
+                className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-ds-border bg-ds-card px-3 py-2.5 text-left transition hover:border-accent/25 hover:bg-ds-hover"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
                   <ListTodo className="h-4 w-4" strokeWidth={1.9} />
                 </span>
-                <span className="min-w-0">
-                  <span className="block text-[13.5px] font-semibold text-ds-ink">{t('writeAssistantOutline')}</span>
-                  <span className="mt-0.5 block truncate text-[12px] text-ds-faint">{t('writeAssistantOutlineSub')}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-semibold text-ds-ink">{t('writeAssistantOutline')}</span>
+                  <span className="mt-0.5 block truncate text-[11.5px] text-ds-faint">{t('writeAssistantOutlineSub')}</span>
                 </span>
               </button>
               <button
@@ -249,14 +250,14 @@ export function WriteAssistantPanel({
                     setAssistantPrompt(t('writeAssistantPolishSelectionPrompt'))
                   }
                 }}
-                className="flex items-center gap-3 rounded-2xl border border-ds-border bg-ds-card px-3 py-3 text-left transition hover:border-accent/25 hover:bg-ds-hover"
+                className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-ds-border bg-ds-card px-3 py-2.5 text-left transition hover:border-accent/25 hover:bg-ds-hover"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-300">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-300">
                   <MessageSquareQuote className="h-4 w-4" strokeWidth={1.9} />
                 </span>
-                <span className="min-w-0">
-                  <span className="block text-[13.5px] font-semibold text-ds-ink">{t('writeAssistantPolishSelection')}</span>
-                  <span className="mt-0.5 block truncate text-[12px] text-ds-faint">{t('writeAssistantPolishSelectionSub')}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-semibold text-ds-ink">{t('writeAssistantPolishSelection')}</span>
+                  <span className="mt-0.5 block truncate text-[11.5px] text-ds-faint">{t('writeAssistantPolishSelectionSub')}</span>
                 </span>
               </button>
             </div>
@@ -267,7 +268,7 @@ export function WriteAssistantPanel({
       <PptMasterConfirmPanel workspaceRoot={workspaceRoot} />
       <PptMasterDeliveryVerification workspaceRoot={workspaceRoot} />
 
-      <div className="shrink-0 border-t border-ds-border-muted bg-white/92 p-3 dark:bg-ds-card">
+      <div className="shrink-0 border-t border-ds-border-muted bg-ds-card p-3">
         {quotedSelections.length > 0 ? (
           <div className="mb-3 flex flex-col gap-1.5">
             {quotedSelections.map((quote) => (

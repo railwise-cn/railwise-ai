@@ -505,7 +505,12 @@ function goalTimelineText(goal: NonNullable<ChatState['activeThreadGoal']> | nul
 }
 
 export function shouldOpenSettingsForError(error: unknown): boolean {
-  return describeRuntimeError(error).settingsAction === 'agents'
+  const action = describeRuntimeError(error).settingsAction
+  return action === 'agents' || action === 'providers'
+}
+
+export function settingsSectionForError(error: unknown): 'agents' | 'providers' {
+  return describeRuntimeError(error).settingsAction ?? 'agents'
 }
 
 export function looksLikeActiveTurnError(error: unknown): boolean {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import i18n from '../i18n'
-import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode } from './format-runtime-error'
+import { describeRuntimeError, formatRuntimeError, getRuntimeErrorCode, resolveRuntimeBannerSettingsSection } from './format-runtime-error'
 
 describe('format runtime error', () => {
   it.each(['en', 'zh'])('explains typed engineering resume requirements from a conflict envelope in %s', async language => {
@@ -53,7 +53,7 @@ describe('format runtime error', () => {
   it.each(['en', 'zh'])('explains a removed provider with a settings recovery action in %s', async language => {
     await i18n.changeLanguage(language)
     for (const message of ['model_provider_unavailable: saved-provider', JSON.stringify({ code: 'model_provider_unavailable', message: 'saved-provider' })]) {
-      expect(describeRuntimeError(new Error(message))).toMatchObject({ code: 'model_provider_unavailable', settingsAction: 'agents', summary: i18n.t('common:runtimeModelProviderUnavailable') })
+      expect(describeRuntimeError(new Error(message))).toMatchObject({ code: 'model_provider_unavailable', settingsAction: 'providers', summary: i18n.t('common:runtimeModelProviderUnavailable') })
     }
   })
   beforeEach(async () => {
@@ -71,7 +71,7 @@ describe('format runtime error', () => {
 
     expect(view.summary).toBe(i18n.t('common:runtimeMissingApiKey'))
     expect(view.code).toBe('missing_api_key')
-    expect(view.settingsAction).toBe('agents')
+    expect(view.settingsAction).toBe('providers')
     expect(view.detail).toContain('<redacted>')
     expect(view.detail).not.toContain('sk-test')
     expect(view.detail).not.toContain('runtime-token')
@@ -106,5 +106,41 @@ describe('format runtime error', () => {
     expect(detailed.summary).toBe(i18n.t('common:taskPresentation_outcome_unknown'))
     expect(detailed.detail).toContain('~/project/out.mp4')
     expect(detailed.detail).not.toContain('/Users/alice')
+  })
+
+  it.each(['en', 'zh'])('provides actionable summaries and provider routing for upstream model errors in %s', async language => {
+    await i18n.changeLanguage(language)
+    const providerCases = [
+      ['http_401', 'runtimeHttp401'],
+      ['http_402', 'runtimeHttp402'],
+      ['http_403', 'runtimeHttp403'],
+      ['http_404', 'runtimeHttp404']
+    ] as const
+    for (const [code, key] of providerCases) {
+      const view = describeRuntimeError(new Error(JSON.stringify({ code, message: 'upstream error' })))
+      expect(view.code).toBe(code)
+      expect(view.summary).toBe(i18n.t(`common:${key}`))
+      expect(view.settingsAction).toBe('providers')
+    }
+
+    const nonRoutingCases = [
+      ['rate_limited', 'runtimeRateLimited'],
+      ['http_429', 'runtimeRateLimited'],
+      ['context_length_exceeded', 'runtimeContextLengthExceeded'],
+      ['deepseek_http_5xx', 'runtimeUpstream5xx'],
+      ['deepseek_unreachable', 'runtimeProviderUnreachable'],
+      ['stream_idle_timeout', 'runtimeStreamIdleTimeout'],
+      ['model_modality_unsupported', 'runtimeModelModalityUnsupported']
+    ] as const
+    for (const [code, key] of nonRoutingCases) {
+      const view = describeRuntimeError(new Error(JSON.stringify({ code, message: 'upstream error' })))
+      expect(view.code).toBe(code)
+      expect(view.summary).toBe(i18n.t(`common:${key}`))
+      expect(view.settingsAction).toBeUndefined()
+    }
+
+    expect(describeRuntimeError(new Error(JSON.stringify({ code: 'runtime_port_conflict', message: 'port busy' }))).settingsAction).toBe('agents')
+    expect(resolveRuntimeBannerSettingsSection('API Key 无效', 'Code: http_401')).toBe('providers')
+    expect(resolveRuntimeBannerSettingsSection('Local service offline', 'Code: runtime_offline')).toBe('agents')
   })
 })

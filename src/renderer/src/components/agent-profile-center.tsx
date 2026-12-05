@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useTranslation } from 'react-i18next'
 import type {
   AgentProfileSnapshotV1,
   AgentProfileV1,
   WorkspaceTrustLevel
 } from '@shared/agent-workbench'
 import { AlertTriangle, Bot, Copy, Loader2, RefreshCw, Save } from 'lucide-react'
+import { localizeAgentProfile } from '../lib/agent-profile-labels'
 
 type AgentProfileCenterProps = {
   workspaceRoot: string
@@ -29,11 +31,14 @@ function parseList(value: string): string[] {
   return [...new Set(value.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean))]
 }
 
-export function cloneAgentProfile(profile: AgentProfileV1): EditableAgentProfile {
+export function cloneAgentProfile(profile: AgentProfileV1, language?: string): EditableAgentProfile {
+  const localized = language ? localizeAgentProfile(profile, language) : null
+  const baseName = localized?.name ?? profile.name
+  const suffix = (language ?? '').toLowerCase().startsWith('zh') ? ' 副本' : ' Copy'
   return {
     id: `${profile.id}-custom`,
-    name: `${profile.name} Copy`,
-    role: profile.role,
+    name: `${baseName}${suffix}`,
+    role: localized?.role ?? profile.role,
     color: profile.color,
     systemPrompt: profile.systemPrompt,
     model: profile.model,
@@ -56,6 +61,8 @@ function randomKey(prefix: string): string {
 }
 
 export function AgentProfileCenter({ workspaceRoot, selectControlClass, t }: AgentProfileCenterProps): ReactElement {
+  const { i18n } = useTranslation('settings')
+  const lang = i18n?.resolvedLanguage ?? i18n?.language
   const [snapshot, setSnapshot] = useState<AgentProfileSnapshotV1 | null>(null)
   const [selectedId, setSelectedId] = useState('general')
   const [draft, setDraft] = useState<EditableAgentProfile | null>(null)
@@ -105,7 +112,7 @@ export function AgentProfileCenter({ workspaceRoot, selectControlClass, t }: Age
   const cloneSelected = (): void => {
     if (!selected) return
     setSelectedId('')
-    setDraft(cloneAgentProfile(selected))
+    setDraft(cloneAgentProfile(selected, lang))
     setScope(workspaceRoot ? 'workspace' : 'global')
     setNotice(null)
   }
@@ -139,6 +146,7 @@ export function AgentProfileCenter({ workspaceRoot, selectControlClass, t }: Age
   }
 
   const isReadOnly = selected?.builtIn === true && selected.id === draft?.id
+  const localizedSelected = selected ? localizeAgentProfile(selected, lang) : null
   const inputClass = 'w-full rounded-xl border border-ds-border bg-ds-main/50 px-3 py-2 text-[13px] text-ds-ink outline-none focus:border-accent/40 focus:ring-1 focus:ring-accent/25 disabled:cursor-not-allowed disabled:opacity-65'
 
   return (
@@ -155,23 +163,26 @@ export function AgentProfileCenter({ workspaceRoot, selectControlClass, t }: Age
       <div className="grid min-h-[430px] gap-0 lg:grid-cols-[230px_minmax(0,1fr)]">
         <div className="border-b border-ds-border-muted p-3 lg:border-b-0 lg:border-r">
           <div className="space-y-1.5">
-            {snapshot?.profiles.map((profile) => (
+            {snapshot?.profiles.map((profile) => {
+              const localized = localizeAgentProfile(profile, lang)
+              return (
               <button
                 key={`${profile.source}:${profile.id}`}
                 type="button"
                 onClick={() => selectProfile(profile)}
                 className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${selectedId === profile.id ? 'bg-accent/10 text-accent' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'}`}
               >
-                <span className="grid h-8 w-8 place-items-center rounded-lg" style={{ backgroundColor: `${profile.color}20`, color: profile.color }}>
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg" style={{ backgroundColor: `${profile.color}20`, color: profile.color }}>
                   <Bot className="h-4 w-4" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-semibold">{profile.name}</span>
-                  <span className="block truncate text-[11.5px] opacity-75">{profile.role}</span>
+                  <span className="block truncate text-[13px] font-semibold">{localized.name}</span>
+                  <span className="block truncate text-[11.5px] opacity-75">{localized.role ?? profile.role}</span>
                 </span>
-                <span className="text-[10px] opacity-65">{profile.builtIn ? t('agentCenterBuiltIn') : profile.source === 'workspace' ? t('agentCenterWorkspace') : t('agentCenterGlobal')}</span>
+                <span className="shrink-0 whitespace-nowrap text-[10px] opacity-65">{profile.builtIn ? t('agentCenterBuiltIn') : profile.source === 'workspace' ? t('agentCenterWorkspace') : t('agentCenterGlobal')}</span>
               </button>
-            ))}
+              )
+            })}
           </div>
           {snapshot?.diagnostics.length ? (
             <div className="mt-3 rounded-xl border border-amber-300/60 bg-amber-50 p-3 text-[11.5px] leading-5 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/20 dark:text-amber-200">
@@ -185,17 +196,17 @@ export function AgentProfileCenter({ workspaceRoot, selectControlClass, t }: Age
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-[13px] text-ds-muted">{isReadOnly ? t('agentCenterBuiltInReadOnly') : t('agentCenterEditable')}</div>
-                <div className="flex gap-2">
-                  {selected ? <button type="button" onClick={cloneSelected} className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border px-3 py-2 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"><Copy className="h-3.5 w-3.5" />{t('agentCenterClone')}</button> : null}
-                  <button type="button" disabled={isReadOnly || saving} onClick={() => void save()} className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-2 text-[12px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                <div className="flex flex-wrap gap-2">
+                  {selected ? <button type="button" onClick={cloneSelected} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-ds-border px-3 py-2 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"><Copy className="h-3.5 w-3.5" />{t('agentCenterClone')}</button> : null}
+                  <button type="button" disabled={isReadOnly || saving} onClick={() => void save()} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-3 py-2 text-[12px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
                     {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}{t('agentCenterSave')}
                   </button>
                 </div>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="text-[12px] text-ds-muted">{t('agentCenterId')}<input disabled={isReadOnly || draft.revision > 0} className={`${inputClass} mt-1`} value={draft.id} onChange={(event) => setDraft({ ...draft, id: event.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, '-') })} /></label>
-                <label className="text-[12px] text-ds-muted">{t('agentCenterName')}<input disabled={isReadOnly} className={`${inputClass} mt-1`} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
-                <label className="text-[12px] text-ds-muted">{t('agentCenterRole')}<input disabled={isReadOnly} className={`${inputClass} mt-1`} value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value })} /></label>
+                <label className="text-[12px] text-ds-muted">{t('agentCenterName')}<input disabled={isReadOnly} className={`${inputClass} mt-1`} value={isReadOnly && localizedSelected ? localizedSelected.name : draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+                <label className="text-[12px] text-ds-muted">{t('agentCenterRole')}<input disabled={isReadOnly} className={`${inputClass} mt-1`} value={isReadOnly && localizedSelected?.role ? localizedSelected.role : draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value })} /></label>
                 <label className="text-[12px] text-ds-muted">{t('agentCenterModel')}<input disabled={isReadOnly} className={`${inputClass} mt-1`} value={draft.model ?? ''} placeholder="auto" onChange={(event) => setDraft({ ...draft, model: event.target.value || undefined })} /></label>
                 <label className="text-[12px] text-ds-muted">{t('agentCenterScope')}<select disabled={isReadOnly} className={`${selectControlClass} mt-1`} value={scope} onChange={(event) => setScope(event.target.value as 'global' | 'workspace')}><option value="workspace">{t('agentCenterWorkspace')}</option><option value="global">{t('agentCenterGlobal')}</option></select></label>
                 <label className="text-[12px] text-ds-muted">{t('agentCenterTrust')}<select disabled={isReadOnly} className={`${selectControlClass} mt-1`} value={draft.trustLevel} onChange={(event) => setDraft({ ...draft, trustLevel: event.target.value as WorkspaceTrustLevel })}>{TRUST_LEVELS.map((level) => <option key={level} value={level}>{t(`agentCenterTrust_${level}`)}</option>)}</select></label>

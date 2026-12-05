@@ -363,17 +363,17 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted px-3 py-2 text-[11px] text-ds-muted">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px] text-ds-muted">
         <button type="button" className="ds-code-sidebar-icon-button" disabled={pageNumber <= 1} onClick={() => setPageNumber((page) => Math.max(1, page - 1))}><ChevronLeft className="h-3.5 w-3.5" /></button>
-        <span>{effectivePageCount > 0 ? `${pageNumber} / ${effectivePageCount}` : '0 / 0'}</span>
+        <span className="shrink-0 whitespace-nowrap font-mono text-[11px]">{effectivePageCount > 0 ? `${pageNumber} / ${effectivePageCount}` : '0 / 0'}</span>
         <button type="button" className="ds-code-sidebar-icon-button" disabled={pageNumber >= effectivePageCount} onClick={() => setPageNumber((page) => Math.min(effectivePageCount, page + 1))}><ChevronRight className="h-3.5 w-3.5" /></button>
         <button type="button" className="ds-code-sidebar-icon-button" onClick={() => setScale((value) => Math.max(0.6, value - 0.15))}><Minus className="h-3.5 w-3.5" /></button>
-        <span>{Math.round(scale * 100)}%</span>
+        <span className="shrink-0 whitespace-nowrap font-mono text-[11px]">{Math.round(scale * 100)}%</span>
         <button type="button" className="ds-code-sidebar-icon-button" onClick={() => setScale((value) => Math.min(2.5, value + 0.15))}><Plus className="h-3.5 w-3.5" /></button>
-        <div className="ml-auto flex min-w-[170px] items-center gap-0.5 rounded border border-ds-border-muted bg-ds-main px-2">
-          <Search className="h-3.5 w-3.5 shrink-0" />
+        <div className="ml-auto flex h-7 max-w-full min-w-[120px] flex-1 items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2 text-[12px]">
+          <Search className="h-3.5 w-3.5 shrink-0 text-ds-faint" />
           <input
-            className="min-w-0 flex-1 bg-transparent px-1.5 py-1 outline-none"
+            className="min-w-0 flex-1 bg-transparent px-1 text-ds-ink outline-none placeholder:text-ds-faint"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') search(event.shiftKey) }}
@@ -381,7 +381,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
           />
           {query ? (
             <>
-              <span className="shrink-0 tabular-nums">{matchingPages.length > 0 ? `${Math.min(matchCursor + 1, matchingPages.length)}/${matchingPages.length}` : '0'}</span>
+              <span className="shrink-0 text-[11px] tabular-nums">{matchingPages.length > 0 ? `${Math.min(matchCursor + 1, matchingPages.length)}/${matchingPages.length}` : '0'}</span>
               {matchingPages.length > 1 ? (
                 <>
                   <button type="button" className="rounded p-0.5 hover:bg-ds-hover" aria-label={zh ? '上一匹配页' : 'Previous match'} onClick={() => jumpToMatch(-1)}><ChevronUp className="h-3 w-3" /></button>
@@ -392,7 +392,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
           ) : null}
         </div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted px-3 py-1.5 text-[11px] text-ds-muted">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-2 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[11.5px] text-ds-muted">
         {result.document ? <>
           <span>{zh ? '当前引擎：' : 'Engine: '}{result.document.engine} {result.document.engineVersion}</span>
           <span>{zh ? '质量：' : 'Quality: '}{result.document.quality.status}</span>
@@ -406,7 +406,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
                   key={`${heading.page}:${heading.text}:${index}`}
                   type="button"
                   onClick={() => setPageNumber(heading.page)}
-                  className="max-w-[220px] truncate rounded border border-ds-border-muted px-1.5 py-0.5 text-left hover:bg-ds-hover"
+                  className="h-6 max-w-[220px] shrink-0 truncate whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2 text-left text-[11.5px] text-ds-ink transition hover:bg-ds-hover"
                   title={zh ? `转到第 ${heading.page} 页：${heading.text}` : `Go to page ${heading.page}: ${heading.text}`}
                 >
                   {heading.text} · {heading.page}
@@ -414,7 +414,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
               ))}
             </span>
           ) : null}
-          {referencePages.length > 0 ? <span className="flex items-center gap-1">{zh ? '引用页：' : 'References: '}{referencePages.map((page) => <button key={page} type="button" onClick={() => setPageNumber(page)} className="rounded border border-ds-border-muted px-1.5 py-0.5 hover:bg-ds-hover" title={zh ? `转到第 ${page} 页` : `Go to page ${page}`}>{page}</button>)}</span> : null}
+          {referencePages.length > 0 ? <span className="flex flex-wrap items-center gap-1">{zh ? '引用页：' : 'References: '}{referencePages.map((page) => <button key={page} type="button" onClick={() => setPageNumber(page)} className="h-6 shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2 text-[11.5px] text-ds-ink transition hover:bg-ds-hover" title={zh ? `转到第 ${page} 页` : `Go to page ${page}`}>{page}</button>)}</span> : null}
         </> : result.documentError ? (
           <span className="text-red-600 dark:text-red-300">
             {zh ? '解析失败' : 'Parse failed'} [{result.documentError.code}]: {result.documentError.message}
@@ -424,7 +424,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
           <span>{zh ? '切换原因：' : 'Reasons: '}{switchReasons.map((r) => documentQualityReasonLabel(r, zh)).join(zh ? '、' : ', ')}</span>
         ) : null}
         {onRequestAccuratePdf && (!result.document || result.document.route.requestedMode !== 'accurate') ? (
-          <button type="button" className="ml-auto inline-flex items-center gap-1 rounded border border-ds-border-muted px-2 py-1 text-ds-text-primary hover:bg-ds-hover" onClick={onRequestAccuratePdf}>
+          <button type="button" className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover" onClick={onRequestAccuratePdf}>
             <RefreshCw className="h-3 w-3" /> {zh ? '使用高精度解析' : 'Use high-accuracy parse'}
           </button>
         ) : null}

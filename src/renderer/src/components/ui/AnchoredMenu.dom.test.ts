@@ -131,9 +131,9 @@ describe('anchored selector interaction', () => {
     })))
     await act(async () => container.querySelector('button')!.click())
     const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
-    expect(rows).toHaveLength(9)
-    await act(async () => rows.find(row => row.textContent === 'sandboxWorkspaceWriteShort')!.click())
-    expect(change).toHaveBeenCalledExactlyOnceWith({ sandboxMode: 'workspace-write' })
+    expect(rows).toHaveLength(3)
+    await act(async () => rows[0]!.click())
+    expect(change).toHaveBeenCalledExactlyOnceWith({ approvalPolicy: 'on-request', sandboxMode: 'workspace-write' })
     expect(document.querySelector('[role="menu"]')).toBeNull()
   })
 })

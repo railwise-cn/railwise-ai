@@ -284,7 +284,7 @@ export function InteractiveMonitoringTrendChart({
 
         {/* Metric switcher */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-ds-border-muted bg-white/80 p-0.5 text-[11px] dark:bg-white/[0.04]" role="group" aria-label={isZh ? '曲线指标切换' : 'Metric mode'}>
+          <div className="inline-flex max-w-full flex-wrap rounded-lg border border-ds-border-muted bg-white/80 p-0.5 text-[11px] dark:bg-white/[0.04]" role="group" aria-label={isZh ? '曲线指标切换' : 'Metric mode'}>
             {(
               [
                 ['cumulative', isZh ? '累计变化' : 'Cumulative'],
@@ -297,7 +297,7 @@ export function InteractiveMonitoringTrendChart({
                 key={k}
                 type="button"
                 onClick={() => setMetric(k)}
-                className={`rounded-md px-2 py-0.5 font-medium transition ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 font-medium transition ${
                   metric === k
                     ? 'bg-accent text-white shadow-2xs'
                     : 'text-ds-muted hover:text-ds-ink'
@@ -309,7 +309,7 @@ export function InteractiveMonitoringTrendChart({
           </div>
 
           {activeItem.points.length > PAGE_SIZE ? (
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-ds-faint" />
                 <input
@@ -324,11 +324,11 @@ export function InteractiveMonitoringTrendChart({
                 disabled={safePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 aria-label={isZh ? '上一页测点' : 'Previous points page'}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-ds-border-muted bg-ds-card text-ds-ink hover:bg-ds-hover disabled:opacity-40"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-ds-border-muted bg-ds-card text-ds-ink hover:bg-ds-hover disabled:opacity-40"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[44px] text-center text-[11px] tabular-nums text-ds-muted">
+              <span className="min-w-[44px] shrink-0 whitespace-nowrap text-center text-[11px] tabular-nums text-ds-muted">
                 {safePage}/{totalPages}
               </span>
               <button
@@ -336,7 +336,7 @@ export function InteractiveMonitoringTrendChart({
                 disabled={safePage >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 aria-label={isZh ? '下一页测点' : 'Next points page'}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-ds-border-muted bg-ds-card text-ds-ink hover:bg-ds-hover disabled:opacity-40"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-ds-border-muted bg-ds-card text-ds-ink hover:bg-ds-hover disabled:opacity-40"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -346,8 +346,8 @@ export function InteractiveMonitoringTrendChart({
       </div>
 
       {/* Point Legend Chips (Top-N ranked by max absolute change) */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-ds-border-muted/70 px-4 py-2 text-[11px]">
-        <span className="mr-1 text-[10.5px] text-ds-faint">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-ds-border-muted/70 px-4 py-2 text-[11.5px]">
+        <span className="mr-1 text-[11px] text-ds-faint">
           {isZh ? `按风险排序 Top ${pagePoints.length}/${filteredPoints.length}：` : `Top ${pagePoints.length}/${filteredPoints.length} by magnitude:`}
         </span>
         {pagePoints.map((pt, idx) => {
@@ -365,10 +365,10 @@ export function InteractiveMonitoringTrendChart({
                   return next
                 })
               }
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition ${
                 hidden
                   ? 'border-ds-border-muted bg-transparent text-ds-faint line-through opacity-60'
-                  : 'border-ds-border-muted bg-slate-50/80 text-ds-ink hover:border-accent/40 dark:bg-white/[0.04]'
+                  : 'border-ds-border-muted bg-ds-subtle text-ds-ink hover:border-accent/40'
               }`}
             >
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
@@ -520,7 +520,7 @@ export function InteractiveMonitoringTrendChart({
 
         {/* Hover Tooltip Card */}
         {hoverSnapshot ? (
-          <div className="pointer-events-none absolute right-6 top-4 z-10 max-w-[240px] rounded-lg border border-ds-border bg-ds-card/95 px-3 py-2 text-[11px] shadow-md backdrop-blur-xs">
+          <div className="pointer-events-none absolute right-6 top-4 z-10 max-w-[240px] rounded-lg border border-ds-border bg-ds-card px-3 py-2 text-[11px] shadow-md">
             <p className="mb-1 font-semibold tabular-nums text-ds-ink">{hoverSnapshot.timestamp}</p>
             <div className="space-y-0.5">
               {hoverSnapshot.rows.slice(0, 8).map((row) => (

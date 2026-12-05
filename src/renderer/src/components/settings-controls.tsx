@@ -31,7 +31,7 @@ export function SecretInput({
 }): ReactElement {
   return (
     <div
-      className={`flex w-full min-w-0 items-stretch overflow-hidden rounded-xl bg-ds-card shadow-sm ${className} ${
+      className={`flex h-9 w-full min-w-0 items-stretch overflow-hidden rounded-lg bg-ds-card shadow-sm ${className} ${
         invalid
           ? 'border border-amber-300 focus-within:border-amber-400 focus-within:ring-1 focus-within:ring-amber-200'
           : 'border border-ds-border focus-within:border-accent/40 focus-within:ring-1 focus-within:ring-accent/30'
@@ -41,7 +41,7 @@ export function SecretInput({
         type={visible ? 'text' : 'password'}
         autoComplete={autoComplete}
         placeholder={placeholder}
-        className="min-w-0 flex-1 bg-transparent px-3 py-2 text-[14px] text-ds-ink focus:outline-none"
+        className="min-w-0 flex-1 bg-transparent px-3 text-[13px] text-ds-ink focus:outline-none"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -69,7 +69,7 @@ export function SectionJumpButton({
     <button
       type="button"
       onClick={onClick}
-      className="rounded-full border border-ds-border bg-ds-card px-3 py-1.5 text-[12px] font-medium text-ds-muted shadow-sm transition hover:bg-ds-hover hover:text-ds-ink"
+      className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-muted shadow-sm transition hover:bg-ds-hover hover:text-ds-ink"
     >
       {label}
     </button>
@@ -89,7 +89,7 @@ export function InlineNoticeView({
         : 'border-ds-border bg-ds-main/50 text-ds-muted'
 
   return (
-    <div className={`rounded-xl border px-3 py-2 text-[12.5px] leading-5 ${className}`}>
+    <div className={`rounded-lg border px-3 py-2 text-[12.5px] leading-5 ${className}`}>
       {notice.message}
     </div>
   )
@@ -106,10 +106,10 @@ export function SettingsCard({
 }): ReactElement {
   return (
     <section
-      className={`rounded-2xl border border-ds-border bg-ds-card/95 shadow-sm shadow-black/5 dark:shadow-black/25 ${className}`}
+      className={`rounded-xl border border-ds-border bg-ds-card shadow-sm ${className}`}
     >
       <div className="border-b border-ds-border-muted px-5 py-3">
-        <h2 className="text-[16px] font-semibold text-ds-ink">{title}</h2>
+        <h2 className="text-[15px] font-semibold text-ds-ink">{title}</h2>
       </div>
       <div className="divide-y divide-ds-border-muted px-2 py-1">{children}</div>
     </section>
@@ -167,13 +167,13 @@ export function Toggle({
       onClick={() => {
         if (!disabled) onChange(!checked)
       }}
-      className={`relative h-7 w-12 shrink-0 rounded-full transition ${
-        checked ? 'bg-emerald-500' : 'bg-ds-faint'
+      className={`relative h-6 w-11 shrink-0 rounded-full transition ${
+        checked ? 'bg-accent' : 'bg-ds-border-strong'
       } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
     >
       <span
-        className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition ${
-          checked ? 'left-6' : 'left-0.5'
+        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition ${
+          checked ? 'left-[22px]' : 'left-0.5'
         }`}
       />
     </button>

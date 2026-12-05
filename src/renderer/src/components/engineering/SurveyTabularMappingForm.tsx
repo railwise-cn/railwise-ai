@@ -103,7 +103,7 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
   const delimiter = probe.delimiter ?? ','
   const [unknownPoints, setUnknownPoints] = useState((profileMapping?.unknownPoints ?? []).map(point => [point.id, point.x, point.y, point.height].filter(value => value !== undefined).join(', ')).join('\n'))
   const [columns, setColumns] = useState<Record<Field, number>>(() => ({ ...emptyFields, ...Object.fromEntries(profileMapping?.bindings.map(binding => [binding.field, binding.columnIndex]) ?? []) }))
-  const control = 'min-h-11 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent'
+  const control = 'h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent'
   const selectedTable = useMemo(() => visibleTables.find(item => item.id === tableId) ?? table, [visibleTables, table, tableId])
   const previewPointIds = useMemo(() => {
     if (!selectedTable) return []
@@ -164,7 +164,7 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
     }
     onConfirm(mapping)
   }
-  return <form aria-label={t('surveyTabularMappingTitle')} className="mb-3 space-y-4 border border-accent/35 bg-ds-main p-4" onSubmit={event => { event.preventDefault(); submit() }}>
+  return <form aria-label={t('surveyTabularMappingTitle')} className="mb-3 space-y-4 rounded-xl border border-accent/35 bg-ds-main p-4" onSubmit={event => { event.preventDefault(); submit() }}>
     <div className="flex items-start gap-2"><FileSpreadsheet className="mt-0.5 h-4 w-4 text-accent" /><div><h4 className="text-[13px] font-semibold">{t('surveyTabularMappingTitle')}</h4><p className="mt-1 break-all text-[12px] text-ds-muted">{fileName} · {probe.formatId}</p></div></div>
     {selectedProfile ? <p className="text-[12px] text-amber-700 dark:text-amber-300">{t('surveyTabularTemplatePending')}</p> : null}
     {hiddenTables.length ? <p className="text-[12px] text-amber-700 dark:text-amber-300" role="status">{t('surveyTabularHiddenSheets', { sheets: hiddenTables.map(item => `${item.name} (${t(`surveyTabularVisibility.${item.visibility}`)})`).join('、') })}</p> : null}
@@ -179,16 +179,16 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
             <button
               type="button"
               onClick={() => setColumns(suggestColumnBindings(selectedTable.columns))}
-              className="inline-flex items-center gap-1 rounded border border-accent/35 bg-accent/5 px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent/10"
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-accent/35 bg-accent/5 px-2.5 text-[11.5px] font-medium text-accent hover:bg-accent/10"
             >
               <Sparkles className="h-3 w-3" />
               {isZh ? '智能匹配列名' : 'Auto-match columns'}
             </button>
           ) : null}
         </div>
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">{fieldKeys.map(field => <label key={field} className="space-y-1 text-[12px] text-ds-muted">{t(`surveyTabularField.${field}`)}<select className={control} value={columns[field]} onChange={event => setField(field, event.target.value)}><option value={-1}>{t('surveyTabularUnmapped')}</option>{(selectedTable?.columns ?? []).map((column, index) => <option key={`${column}-${index}`} value={index}>{index + 1}. {column}</option>)}</select></label>)}</div>
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">{fieldKeys.map(field => <label key={field} className="space-y-1 text-[11.5px] text-ds-muted">{t(`surveyTabularField.${field}`)}<select className={control} value={columns[field]} onChange={event => setField(field, event.target.value)}><option value={-1}>{t('surveyTabularUnmapped')}</option>{(selectedTable?.columns ?? []).map((column, index) => <option key={`${column}-${index}`} value={index}>{index + 1}. {column}</option>)}</select></label>)}</div>
       </div>
-      {selectedTable ? <div className="overflow-x-auto border border-ds-border-muted"><table className="min-w-full text-left text-[11px]"><thead className="bg-ds-subtle"><tr>{selectedTable.columns.map((column, index) => <th key={`${column}-${index}`} className="whitespace-nowrap px-2 py-1.5">{index + 1}. {column}</th>)}</tr></thead><tbody className="divide-y divide-ds-border-muted">{selectedTable.previewRows.slice(0, 3).map((row, rowIndex) => <tr key={rowIndex}>{selectedTable.columns.map((_, index) => <td key={index} className="whitespace-nowrap px-2 py-1.5 text-ds-muted">{row[index] ?? ''}</td>)}</tr>)}</tbody></table></div> : null}
+      {selectedTable ? <div className="overflow-x-auto rounded-lg border border-ds-border-muted"><table className="min-w-full text-left text-[12px]"><thead className="bg-ds-subtle text-[11.5px] text-ds-muted"><tr>{selectedTable.columns.map((column, index) => <th key={`${column}-${index}`} className="whitespace-nowrap px-2.5 py-2 font-medium">{index + 1}. {column}</th>)}</tr></thead><tbody className="divide-y divide-ds-border-muted">{selectedTable.previewRows.slice(0, 3).map((row, rowIndex) => <tr key={rowIndex}>{selectedTable.columns.map((_, index) => <td key={index} className="whitespace-nowrap px-2.5 py-1.5 text-ds-muted">{row[index] ?? ''}</td>)}</tr>)}</tbody></table></div> : null}
       <div className="grid gap-3 sm:grid-cols-3"><label className="space-y-1 text-[12px]">{t('surveyTabularLinearUnit')}<select className={control} value={linearUnit} onChange={event => setLinearUnit(event.target.value as typeof linearUnit)}><option value="m">m</option><option value="mm">mm</option><option value="cm">cm</option><option value="km">km</option></select></label><label className="space-y-1 text-[12px]">{t('surveyTabularAngularUnit')}<select className={control} value={angularUnit} onChange={event => setAngularUnit(event.target.value as typeof angularUnit)}><option value="degree-decimal">{t('surveyTabularDegree')}</option><option value="gon">gon</option><option value="rad">rad</option></select></label><label className="space-y-1 text-[12px]">{t('surveyTabularRouteUnit')}<select className={control} value={routeLengthUnit} onChange={event => setRouteLengthUnit(event.target.value as typeof routeLengthUnit)}><option value="m">m</option><option value="km">km</option></select></label></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
@@ -207,7 +207,7 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
                 key={chip}
                 type="button"
                 onClick={() => setCoordinateSystem(chip)}
-                className="rounded border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[10.5px] text-ds-muted hover:border-accent/40 hover:text-accent"
+                className="rounded-md border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[11px] text-ds-muted hover:border-accent/40 hover:text-accent"
               >
                 {chip}
               </button>
@@ -230,7 +230,7 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
                 key={chip}
                 type="button"
                 onClick={() => setVerticalDatum(chip)}
-                className="rounded border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[10.5px] text-ds-muted hover:border-accent/40 hover:text-accent"
+                className="rounded-md border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[11px] text-ds-muted hover:border-accent/40 hover:text-accent"
               >
                 {chip}
               </button>
@@ -241,16 +241,16 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
       {networkType === 'plane-control' ? <div className="grid gap-3 sm:grid-cols-2"><label className="space-y-1 text-[12px]">{t('surveyProfessionalProjection')}<input className={control} value={projection} onChange={event => setProjection(event.target.value)} /></label><label className="space-y-1 text-[12px]">{t('surveyProfessionalEllipsoid')}<input className={control} value={ellipsoid} onChange={event => setEllipsoid(event.target.value)} /></label></div> : null}
       {probe.formatId === 'delimited-text' ? <label className="block max-w-xs space-y-1 text-[12px]">{t('surveyMappingDelimiter')}<select className={control} value={delimiter} disabled={disabled || !onDelimiterChange} onChange={event => onDelimiterChange?.(event.target.value as typeof delimiter)}><option value=",">{t('surveyMappingComma')}</option><option value=";">{t('surveyTabularSemicolon')}</option><option value={'\t'}>{t('surveyTabularTab')}</option></select></label> : null}
       <div className="space-y-1.5">
-        <label className="block space-y-1 text-[12px]">{t('surveyKnownPoints')}<textarea className={`${control} min-h-20`} value={knownPoints} onChange={event => setKnownPoints(event.target.value)} placeholder={t(networkType === 'leveling' ? 'surveyTabularKnownPointsHeightHint' : 'surveyTabularKnownPointsPlaneHint')} /></label>
+        <label className="block space-y-1 text-[12px]">{t('surveyKnownPoints')}<textarea className={`${control} min-h-20 py-2`} value={knownPoints} onChange={event => setKnownPoints(event.target.value)} placeholder={t(networkType === 'leveling' ? 'surveyTabularKnownPointsHeightHint' : 'surveyTabularKnownPointsPlaneHint')} /></label>
         {previewPointIds.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+          <div className="flex flex-wrap items-center gap-1 text-[11px]">
             <span className="text-ds-faint">{isZh ? '点选填入已知点：' : 'Pick known point:'}</span>
             {previewPointIds.map(id => (
               <button
                 key={id}
                 type="button"
                 onClick={() => appendSamplePoint(id)}
-                className="rounded border border-ds-border-muted bg-ds-card px-1.5 py-0.5 font-mono text-ds-muted hover:border-accent/40 hover:text-accent"
+                className="rounded-md border border-ds-border-muted bg-ds-card px-1.5 py-0.5 font-mono text-ds-muted hover:border-accent/40 hover:text-accent"
               >
                 + {id}
               </button>
@@ -258,10 +258,10 @@ export function SurveyTabularMappingForm({ fileName, probe, disabled, onConfirm,
           </div>
         ) : null}
       </div>
-      {networkType === 'plane-control' ? <label className="block space-y-1 text-[12px]">{t('surveyTabularApproximatePoints')}<textarea className={`${control} min-h-20`} value={unknownPoints} onChange={event => setUnknownPoints(event.target.value)} placeholder={t('surveyTabularKnownPointsPlaneHint')} /></label> : null}
-      <label className="flex min-h-11 items-center gap-2 text-[12px]"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />{t('surveyTabularRemember')}</label>
+      {networkType === 'plane-control' ? <label className="block space-y-1 text-[12px]">{t('surveyTabularApproximatePoints')}<textarea className={`${control} min-h-20 py-2`} value={unknownPoints} onChange={event => setUnknownPoints(event.target.value)} placeholder={t('surveyTabularKnownPointsPlaneHint')} /></label> : null}
+      <label className="flex min-h-8 items-center gap-2 text-[12px]"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />{t('surveyTabularRemember')}</label>
     </fieldset>
     {!valid ? <p role="alert" className="text-[12px] text-red-700 dark:text-red-300">{t('surveyTabularMappingRequired')}</p> : <p className="text-[12px] text-ds-muted">{t('surveyTabularConfirmHint')}</p>}
-    <div className="flex justify-end gap-2"><button type="button" disabled={disabled} onClick={onCancel} className="min-h-11 border border-ds-border px-3 text-[12px] disabled:opacity-50">{t('surveyMappingCancel')}</button><button type="submit" disabled={disabled || !valid} className="min-h-11 bg-accent px-4 text-[12px] font-semibold text-white disabled:opacity-50">{t('surveyTabularConfirm')}</button></div>
+    <div className="flex justify-end gap-2"><button type="button" disabled={disabled} onClick={onCancel} className="inline-flex h-8 items-center rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50">{t('surveyMappingCancel')}</button><button type="submit" disabled={disabled || !valid} className="inline-flex h-8 items-center rounded-lg bg-accent px-4 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{t('surveyTabularConfirm')}</button></div>
   </form>
 }

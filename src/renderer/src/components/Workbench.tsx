@@ -5,6 +5,7 @@ import { findTaskOriginConversation } from '../lib/task-conversation-navigation'
 import { listenToForegroundTask, useTaskArtifactPreview } from '../lib/use-task-artifact-preview'
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { ApprovalPolicy, ConversationViewMode, SandboxMode } from '@shared/app-settings'
@@ -92,7 +93,7 @@ import { useWorkbenchPlanController } from './workbench-plan-controller'
 import { prepareImageAttachmentUpload } from '../lib/image-attachment-upload'
 import { isChatAttachmentUploadEnabled } from '../lib/attachment-upload-availability'
 import { normalizeWorkspaceRoot } from '../lib/workspace-path'
-import { formatRuntimeError } from '../lib/format-runtime-error'
+import { formatRuntimeError, resolveRuntimeBannerSettingsSection } from '../lib/format-runtime-error'
 import { useKeyboardShortcutSettings } from '../lib/keyboard-shortcut-settings'
 import { collectComposerChangeSummary } from '../lib/composer-change-summary'
 import { attachmentImportErrorKey, isChatDocumentAttachment, selectFilesForAvailableAttachmentSlots } from '../lib/attachment-selection'
@@ -2347,24 +2348,27 @@ export function Workbench(): ReactElement {
     void createWriteThread(writeWorkspaceRoot, writeState.activeFilePath)
   }
 
-  const renderRuntimeBanner = (message: string, detail?: string | null, inConversation = false): ReactElement => (
-    <RuntimeBanner
-      message={message}
-      detail={detail}
-      logPath={runtimeLogPath || null}
-      runtimeReady={runtimeConnection === 'ready'}
-      stageInsetClass={inConversation ? 'px-3.5' : stageInsetClass}
-      inConversation={inConversation}
-      t={t}
-      onOpenLogDir={
-        typeof window !== 'undefined' && typeof window.workwise?.openLogDir === 'function'
-          ? () => window.workwise.openLogDir()
-          : undefined
-      }
-      onOpenSettings={() => openSettings('agents')}
-      onRetryConnection={() => void probeRuntime('user')}
-    />
-  )
+  const renderRuntimeBanner = (message: string, detail?: string | null, inConversation = false): ReactElement => {
+    const targetSettingsSection = resolveRuntimeBannerSettingsSection(message, detail)
+    return (
+      <RuntimeBanner
+        message={message}
+        detail={detail}
+        logPath={runtimeLogPath || null}
+        runtimeReady={runtimeConnection === 'ready'}
+        stageInsetClass={inConversation ? 'px-3.5' : stageInsetClass}
+        inConversation={inConversation}
+        t={t}
+        onOpenLogDir={
+          typeof window !== 'undefined' && typeof window.workwise?.openLogDir === 'function'
+            ? () => window.workwise.openLogDir()
+            : undefined
+        }
+        onOpenSettings={() => openSettings(targetSettingsSection)}
+        onRetryConnection={() => void probeRuntime('user')}
+      />
+    )
+  }
   const showConversationError = chatOwnsTaskControls && Boolean(activeThreadId) &&
     runtimeConnection === 'ready' && !activeSddDraft
 
@@ -2588,18 +2592,7 @@ export function Workbench(): ReactElement {
   const workbenchViewRenderers: Record<string, (module: unknown) => ReactElement | null> = {
     plugins: (module) => {
       const View = (module as typeof import('./PluginMarketplaceView')).PluginMarketplaceView
-      return (
-        <>
-          <div className={`ds-no-drag shrink-0 px-4 pt-4 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`}>
-            <SidebarTitlebarToggleButton
-              onClick={toggleLeftSidebar}
-              title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-              ariaLabel={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
-            />
-          </div>
-          <View />
-        </>
-      )
+      return <View leftSidebarCollapsed={leftSidebarCollapsed} onToggleLeftSidebar={toggleLeftSidebar} />
     },
     flow: (module) => {
       const View = (module as typeof import('./flow/FlowWorkspaceView')).FlowWorkspaceView
@@ -2771,7 +2764,7 @@ export function Workbench(): ReactElement {
         {error && !showConversationError && !(runtimeConnection !== 'ready' && !activeThreadId) ? renderRuntimeBanner(error, runtimeErrorDetail) : null}
 
         <div className="flex min-h-0 flex-1">
-          <div className={`flex min-h-0 min-w-0 flex-1 ${activeSddDraft ? '' : stageInsetClass}`}>
+          <div className="flex min-h-0 min-w-0 flex-1">
           {activeSddDraft ? (
             <SddDraftEditorView
               leftSidebarCollapsed={leftSidebarCollapsed}
@@ -2784,10 +2777,10 @@ export function Workbench(): ReactElement {
             />
           ) : (
             <section className="ds-chat-stage ds-drag flex min-h-0 min-w-0 flex-1 flex-col">
-            <header className="chat-topbar ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full shrink-0 items-stretch overflow-visible rounded-[24px]">
-              <div className="chat-topbar-grid grid w-full min-w-0 items-start gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
+            <header className="chat-topbar relative z-10 flex min-h-12 w-full shrink-0 items-center overflow-visible border-b border-ds-border-muted bg-ds-card px-3.5">
+              <div className="chat-topbar-grid grid w-full min-w-0 !items-center gap-2.5 !py-0">
                 <div
-                  className={`chat-topbar-session flex min-w-0 items-center gap-2.5 ${
+                  className={`chat-topbar-session flex min-w-0 !self-center items-center gap-2.5 ${
                     leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
                   }`}
                 >
@@ -2800,9 +2793,9 @@ export function Workbench(): ReactElement {
                   ) : null}
                   <SessionHeader compact className="min-w-0 flex-1" />
                 </div>
-                <div className="chat-topbar-actions flex min-w-0 flex-wrap items-center justify-end gap-2 self-start">
+                <div className="chat-topbar-actions flex min-w-0 !self-center flex-nowrap items-center justify-end gap-1.5">
                   {busy ? (
-                    <span className="inline-flex shrink-0 rounded-full bg-amber-500/16 px-2.5 py-1 text-[11.5px] font-semibold text-amber-950 dark:text-amber-100">
+                    <span className="inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded-md bg-amber-500/15 px-2 text-[11.5px] font-semibold text-amber-950 dark:text-amber-100">
                       {t('running')}
                     </span>
                   ) : null}
@@ -2888,7 +2881,7 @@ export function Workbench(): ReactElement {
                   <button
                     type="button"
                     onClick={openPendingDeliverableNotice}
-                    className="ml-auto shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-white hover:brightness-110"
+                    className="ml-auto shrink-0 whitespace-nowrap rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-white hover:brightness-110"
                   >
                     {locale.startsWith('zh') ? '查看成果' : 'Preview'}
                   </button>
@@ -2896,9 +2889,9 @@ export function Workbench(): ReactElement {
                     type="button"
                     onClick={dismissPendingDeliverableNotice}
                     aria-label={t('close')}
-                    className="shrink-0 rounded-md px-1.5 py-1 text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
                   >
-                    ×
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>

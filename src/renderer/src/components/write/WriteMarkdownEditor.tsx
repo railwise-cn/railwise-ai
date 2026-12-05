@@ -290,16 +290,16 @@ function buildEditorTheme(appearance: 'source' | 'live'): Extension {
       fontFamily: sourceMode
         ? 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace'
         : "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif",
-      fontSize: sourceMode ? '14px' : '16px'
+      fontSize: sourceMode ? '13.5px' : '15px'
     },
     '.cm-scroller': {
       overflow: 'auto',
-      lineHeight: '1.75',
+      lineHeight: '1.78',
       backgroundColor: 'transparent'
     },
     '.cm-content': {
       minHeight: '100%',
-      padding: sourceMode ? '26px 24px 56px' : 'clamp(40px, 7vh, 72px) 24px 120px',
+      padding: sourceMode ? '24px 24px 56px' : 'clamp(32px, 5.5vh, 56px) 24px 120px',
       caretColor: 'var(--ds-text)'
     },
     '.cm-cursor, .cm-dropCursor': {
@@ -1005,19 +1005,19 @@ export function WriteMarkdownEditor({
               }
             }}
             placeholder={isZh ? '查找…' : 'Find…'}
-            className="h-7 w-44 rounded-md border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink outline-none focus:border-accent"
+            className="h-7 min-w-[110px] max-w-[180px] flex-1 rounded-md border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink outline-none focus:border-accent"
           />
-          <span className="min-w-[44px] text-center text-[11px] tabular-nums text-ds-faint">
+          <span className="min-w-[44px] shrink-0 whitespace-nowrap text-center text-[11px] tabular-nums text-ds-faint">
             {findMatches.length > 0 ? `${Math.min(findActiveIndex + 1, findMatches.length)}/${findMatches.length}` : '0/0'}
           </span>
-          <button type="button" onClick={() => jumpToMatch(findActiveIndex - 1)} disabled={findMatches.length === 0} aria-label={isZh ? '上一个匹配' : 'Previous match'} className="rounded p-1 text-ds-muted hover:bg-ds-hover disabled:opacity-40"><ChevronUp className="h-3.5 w-3.5" /></button>
-          <button type="button" onClick={() => jumpToMatch(findActiveIndex + 1)} disabled={findMatches.length === 0} aria-label={isZh ? '下一个匹配' : 'Next match'} className="rounded p-1 text-ds-muted hover:bg-ds-hover disabled:opacity-40"><ChevronDown className="h-3.5 w-3.5" /></button>
+          <button type="button" onClick={() => jumpToMatch(findActiveIndex - 1)} disabled={findMatches.length === 0} aria-label={isZh ? '上一个匹配' : 'Previous match'} className="shrink-0 whitespace-nowrap rounded p-1 text-ds-muted hover:bg-ds-hover disabled:opacity-40"><ChevronUp className="h-3.5 w-3.5" /></button>
+          <button type="button" onClick={() => jumpToMatch(findActiveIndex + 1)} disabled={findMatches.length === 0} aria-label={isZh ? '下一个匹配' : 'Next match'} className="shrink-0 whitespace-nowrap rounded p-1 text-ds-muted hover:bg-ds-hover disabled:opacity-40"><ChevronDown className="h-3.5 w-3.5" /></button>
           <button
             type="button"
             onClick={() => setFindCaseSensitive((v) => !v)}
             aria-pressed={findCaseSensitive}
             title={isZh ? '区分大小写' : 'Match case'}
-            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${findCaseSensitive ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
+            className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold ${findCaseSensitive ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
           >
             Aa
           </button>
@@ -1026,7 +1026,7 @@ export function WriteMarkdownEditor({
             onClick={() => setFindWholeWord((v) => !v)}
             aria-pressed={findWholeWord}
             title={isZh ? '全词匹配' : 'Match whole word'}
-            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${findWholeWord ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
+            className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold ${findWholeWord ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
           >
             \b
           </button>
@@ -1035,7 +1035,7 @@ export function WriteMarkdownEditor({
             onClick={() => setFindRegex((v) => !v)}
             aria-pressed={findRegex}
             title={isZh ? '正则表达式' : 'Regular expression'}
-            className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${findRegex ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
+            className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${findRegex ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
           >
             .*
           </button>
@@ -1045,7 +1045,7 @@ export function WriteMarkdownEditor({
               onClick={() => setReplaceOpen((v) => !v)}
               aria-pressed={replaceOpen}
               title={isZh ? '替换' : 'Replace'}
-              className={`rounded p-1 ${replaceOpen ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
+              className={`shrink-0 whitespace-nowrap rounded p-1 ${replaceOpen ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
             >
               <Replace className="h-3.5 w-3.5" />
             </button>
@@ -1057,13 +1057,13 @@ export function WriteMarkdownEditor({
                 value={replaceText}
                 onChange={(e) => setReplaceText(e.target.value)}
                 placeholder={isZh ? '替换为…' : 'Replace with…'}
-                className="h-7 w-40 rounded-md border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink outline-none focus:border-accent"
+                className="h-7 min-w-[110px] max-w-[180px] flex-1 rounded-md border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink outline-none focus:border-accent"
               />
-              <button type="button" onClick={replaceCurrentMatch} disabled={findMatches.length === 0} className="rounded-md border border-ds-border px-2 py-0.5 text-[11px] text-ds-ink hover:bg-ds-hover disabled:opacity-40">{isZh ? '替换' : 'Replace'}</button>
-              <button type="button" onClick={replaceAllMatches} disabled={findMatches.length === 0} className="rounded-md border border-ds-border px-2 py-0.5 text-[11px] text-ds-ink hover:bg-ds-hover disabled:opacity-40">{isZh ? '全部替换' : 'All'}</button>
+              <button type="button" onClick={replaceCurrentMatch} disabled={findMatches.length === 0} className="shrink-0 whitespace-nowrap rounded-md border border-ds-border px-2 py-0.5 text-[11px] text-ds-ink hover:bg-ds-hover disabled:opacity-40">{isZh ? '替换' : 'Replace'}</button>
+              <button type="button" onClick={replaceAllMatches} disabled={findMatches.length === 0} className="shrink-0 whitespace-nowrap rounded-md border border-ds-border px-2 py-0.5 text-[11px] text-ds-ink hover:bg-ds-hover disabled:opacity-40">{isZh ? '全部替换' : 'All'}</button>
             </>
           ) : null}
-          <button type="button" onClick={() => { setFindOpen(false); viewRef.current?.focus() }} aria-label={isZh ? '关闭查找' : 'Close find'} className="ml-auto rounded p-1 text-ds-faint hover:bg-ds-hover hover:text-ds-ink"><X className="h-3.5 w-3.5" /></button>
+          <button type="button" onClick={() => { setFindOpen(false); viewRef.current?.focus() }} aria-label={isZh ? '关闭查找' : 'Close find'} className="ml-auto shrink-0 whitespace-nowrap rounded p-1 text-ds-faint hover:bg-ds-hover hover:text-ds-ink"><X className="h-3.5 w-3.5" /></button>
         </div>
       ) : null}
       <div ref={hostRef} className="write-codemirror-host relative flex min-h-0 w-full min-w-0 flex-1">

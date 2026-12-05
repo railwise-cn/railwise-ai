@@ -180,18 +180,18 @@ summary,
 
 .write-markdown-preview h1 {
   margin-top: 0;
-  font-size: 2rem;
+  font-size: 1.65rem;
   letter-spacing: -0.02em;
-  line-height: 1.25;
+  line-height: 1.28;
 }
 
 .write-markdown-preview h2 {
-  font-size: 1.5rem;
+  font-size: 1.32rem;
   letter-spacing: -0.015em;
 }
 
 .write-markdown-preview h3 {
-  font-size: 1.25rem;
+  font-size: 1.14rem;
 }
 
 .write-markdown-preview h4,

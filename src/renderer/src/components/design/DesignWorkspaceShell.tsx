@@ -5,9 +5,12 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Layers,
   Loader2,
   Palette,
   Plus,
+  Shapes,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   X
@@ -138,6 +141,7 @@ export function DesignWorkspaceShell({
   const [operationNotice, setOperationNotice] = useState<DesignNotice | null>(null)
   const [nativeDirty, setNativeDirty] = useState(false)
   const [sidebarTab, setSidebarTab] = useState<'assistant' | 'properties' | 'layers' | 'shapes'>('assistant')
+  const [canvasInspectorOpen, setCanvasInspectorOpen] = useState(() => window.innerWidth >= 900)
   const [pptxSlidesRailOpen, setPptxSlidesRailOpen] = useState(() => window.innerWidth >= 900)
   const [pptxPanelsOpen, setPptxPanelsOpen] = useState(false)
 
@@ -493,7 +497,7 @@ export function DesignWorkspaceShell({
   ])
 
   return (
-    <div className="ds-opaque-work-surface ds-no-drag flex h-full min-h-0 flex-col bg-ds-main">
+    <div className="design-workspace-shell ds-opaque-work-surface ds-no-drag relative flex h-full min-h-0 flex-col bg-ds-main">
       <SurveyDraftEditorNotice workspace={workspaceRoot} documentId={document?.id} save={flushDesignSave} />
       <DesignHeaderBar
         leftSidebarCollapsed={leftSidebarCollapsed}
@@ -530,23 +534,25 @@ export function DesignWorkspaceShell({
             </div>
             <h2 className="mb-2 text-lg font-semibold text-ds-ink">{t('designEmptyTitle')}</h2>
             <p className="mb-6 text-[13px] leading-relaxed text-ds-faint">{t('designEmptyHint')}</p>
-            <button
-              type="button"
-              onClick={() => setNewDocDialogOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-[13px] font-semibold text-white transition hover:bg-accent/90"
-            >
-              <Plus className="h-4 w-4" strokeWidth={1.9} />
-              {t('designNewDocument')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleImportPptx()}
-              disabled={importing}
-              className="ml-2 inline-flex min-h-10 items-center gap-2 rounded-lg border border-ds-border px-4 py-2 text-[13px] text-ds-ink hover:bg-ds-hover"
-            >
-              <Upload className="h-4 w-4" />
-              {importing ? t('designImporting') : t('designImportPptx')}
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setNewDocDialogOpen(true)}
+                className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-[13px] font-semibold text-white transition hover:brightness-105"
+              >
+                <Plus className="h-4 w-4 shrink-0" strokeWidth={1.9} />
+                {t('designNewDocument')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleImportPptx()}
+                disabled={importing}
+                className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-4 text-[13px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+              >
+                <Upload className="h-4 w-4 shrink-0" />
+                {importing ? t('designImporting') : t('designImportPptx')}
+              </button>
+            </div>
           </div>
         </div>
       ) : (
@@ -556,6 +562,7 @@ export function DesignWorkspaceShell({
               activeTool={activeTool}
               activePage={activePage}
               sidebarTab={sidebarTab}
+              inspectorOpen={canvasInspectorOpen}
               selectedElementCount={selectedElementIds.length}
               hasGroupSelection={hasGroupSelection}
               historyUndoCount={historyUndoCount}
@@ -571,7 +578,9 @@ export function DesignWorkspaceShell({
               onOpenShapes={() => {
                 void loadPresetShapes()
                 setSidebarTab('shapes')
+                setCanvasInspectorOpen(true)
               }}
+              onToggleInspector={() => setCanvasInspectorOpen((open) => !open)}
               onGroup={groupSelectedElements}
               onUngroup={ungroupSelectedElements}
               onDuplicate={duplicateSelectedElements}
@@ -644,8 +653,8 @@ export function DesignWorkspaceShell({
           ) : null}
 
           {exportArtifact ? (
-            <div className="flex min-h-11 shrink-0 items-center gap-3 border-b border-ds-border-muted bg-ds-card px-3 py-2">
-              <div className="min-w-0 flex-1">
+            <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-ds-border-muted bg-ds-card px-3 py-2">
+              <div className="min-w-[160px] flex-1">
                 <div className="text-[10.5px] text-ds-faint">{t('generatedFilesTitle')}</div>
                 <div className="truncate text-[12px] font-medium text-ds-ink">{exportArtifact.name}</div>
                 {artifactActionError ? (
@@ -654,37 +663,39 @@ export function DesignWorkspaceShell({
                   </div>
                 ) : null}
               </div>
-              <button
-                type="button"
-                onClick={() => void handleArtifactAction('open')}
-                disabled={artifactAction !== null}
-                className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink disabled:opacity-40"
-              >
-                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
-                {t('generatedFileOpen')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleArtifactAction('save')}
-                disabled={artifactAction !== null}
-                className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink disabled:opacity-40"
-              >
-                {artifactAction === 'save' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
-                ) : (
-                  <Download className="h-3.5 w-3.5" strokeWidth={1.8} />
-                )}
-                {t('generatedFileDownload')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleArtifactAction('reveal')}
-                disabled={artifactAction !== null}
-                className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink disabled:opacity-40"
-              >
-                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
-                {t('generatedFileReveal')}
-              </button>
+              <div className="flex shrink-0 flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleArtifactAction('open')}
+                  disabled={artifactAction !== null}
+                  className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink disabled:opacity-40"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+                  {t('generatedFileOpen')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleArtifactAction('save')}
+                  disabled={artifactAction !== null}
+                  className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink disabled:opacity-40"
+                >
+                  {artifactAction === 'save' ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={1.8} />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+                  )}
+                  {t('generatedFileDownload')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleArtifactAction('reveal')}
+                  disabled={artifactAction !== null}
+                  className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11.5px] text-ds-faint transition hover:bg-ds-hover/60 hover:text-ds-ink disabled:opacity-40"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+                  {t('generatedFileReveal')}
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -706,22 +717,22 @@ export function DesignWorkspaceShell({
                 type="button"
                 disabled={aiImageGenerating || !aiImagePrompt.trim()}
                 onClick={() => void handleGenerateCanvasAiImage()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-45"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[12px] font-medium text-white disabled:opacity-45"
               >
                 {aiImageGenerating ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                 ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
                 )}
                 {aiImageGenerating ? t('designAiImageGenerating') : t('designAiImageGenerate')}
               </button>
               <button
                 type="button"
                 onClick={() => setAiImageOpen(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-ds-faint hover:bg-ds-hover hover:text-ds-ink"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ds-faint hover:bg-ds-hover hover:text-ds-ink"
                 aria-label={t('close')}
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5 shrink-0" />
               </button>
             </div>
           ) : null}
@@ -746,7 +757,7 @@ export function DesignWorkspaceShell({
             </div>
           ) : null}
 
-          <div className="flex min-h-0 flex-1">
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
             {editorMode === 'pptx' && persistedRevision === null ? (
               <div className="flex flex-1 items-center justify-center gap-2 text-sm text-ds-muted">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -796,8 +807,8 @@ export function DesignWorkspaceShell({
             ) : (
               <DesignCanvas />
             )}
-            {editorMode !== 'pptx' ? (
-              <div className="flex w-72 shrink-0 flex-col border-l border-ds-border-muted bg-ds-card/95">
+            {editorMode !== 'pptx' && canvasInspectorOpen ? (
+              <div className="design-canvas-inspector flex w-72 shrink-0 flex-col border-l border-ds-border-muted bg-ds-card">
                 <DesignSidebarTabs
                   sidebarTab={sidebarTab}
                   onTabChange={setSidebarTab}
@@ -835,11 +846,18 @@ export function DesignWorkspaceShell({
         onClose={() => setNewDocDialogOpen(false)}
         onCreate={(options: DesignNewDocumentOptions) => {
           void (async () => {
-            if (!(await flushDesignSave())) {
+            if (workspaceRoot.trim() && !(await flushDesignSave())) {
               setOperationNotice({ tone: 'error', message: t('designSaveFailed') })
               return
             }
             if (options.kind === 'pptx' && typeof window.workwise?.createDesignPptxDocument === 'function') {
+              if (!workspaceRoot.trim()) {
+                setOperationNotice({
+                  tone: 'error',
+                  message: t('selectWorkspacePrompt', { defaultValue: '请先选择工作目录后再创建演示文稿。' })
+                })
+                return
+              }
               const created = await window.workwise.createDesignPptxDocument({
                 workspaceRoot,
                 name: options.name,
@@ -911,36 +929,41 @@ function DesignSidebarTabs({
         <button
           type="button"
           onClick={() => onTabChange('assistant')}
-          className={`flex flex-1 items-center justify-center gap-1 py-2 text-[12px] font-medium transition ${
+          title={t('designAssistant')}
+          className={`flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap px-1.5 py-2 text-[11.5px] font-medium transition ${
             sidebarTab === 'assistant'
               ? 'border-b-2 border-accent text-accent'
               : 'text-ds-faint hover:text-ds-ink'
           }`}
         >
-          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.8} />
-          {t('designAssistant')}
+          <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+          <span className="truncate">{t('designAssistant')}</span>
         </button>
         <button
           type="button"
           onClick={() => onTabChange('properties')}
-          className={`flex-1 py-2 text-[12px] font-medium transition ${
+          title={t('designProperties')}
+          className={`flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap px-1.5 py-2 text-[11.5px] font-medium transition ${
             sidebarTab === 'properties'
               ? 'border-b-2 border-accent text-accent'
               : 'text-ds-faint hover:text-ds-ink'
           }`}
         >
-          {t('designProperties')}
+          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+          <span className="truncate">{t('designProperties')}</span>
         </button>
         <button
           type="button"
           onClick={() => onTabChange('layers')}
-          className={`flex-1 py-2 text-[12px] font-medium transition ${
+          title={t('designLayers')}
+          className={`flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap px-1.5 py-2 text-[11.5px] font-medium transition ${
             sidebarTab === 'layers'
               ? 'border-b-2 border-accent text-accent'
               : 'text-ds-faint hover:text-ds-ink'
           }`}
         >
-          {t('designLayers')}
+          <Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+          <span className="truncate">{t('designLayers')}</span>
         </button>
         <button
           type="button"
@@ -948,13 +971,15 @@ function DesignSidebarTabs({
             void onLoadPresets()
             onTabChange('shapes')
           }}
-          className={`flex-1 py-2 text-[12px] font-medium transition ${
+          title={t('designShapeLibraryTab')}
+          className={`flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap px-1.5 py-2 text-[11.5px] font-medium transition ${
             sidebarTab === 'shapes'
               ? 'border-b-2 border-accent text-accent'
               : 'text-ds-faint hover:text-ds-ink'
           }`}
         >
-          {t('designShapeLibraryTab')}
+          <Shapes className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+          <span className="truncate">{t('designShapeLibraryTab')}</span>
         </button>
       </div>
       <div className="min-h-0 flex-1">

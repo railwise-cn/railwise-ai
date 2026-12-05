@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, ChevronRight, Copy, Download, File, FileEdit, FolderSearch, ImageIcon, Loader2, MessageSquareQuote, PencilLine, Terminal, Video, Wrench } from 'lucide-react'
+import { AlertCircle, Check, ChevronDown, ChevronRight, Copy, Download, File, FileEdit, FolderSearch, ImageIcon, Loader2, MessageSquareQuote, PencilLine, Terminal, Video, Wrench } from 'lucide-react'
 import type { AttachmentReference, ChatBlock, GeneratedFileReference, RuntimeDisclosureMetadata, ToolBlock, UserInputAnswer, UserInputQuestion } from '../../agent/types'
 import { extractUnifiedDiffText } from '../../lib/diff-stats'
 import { useChatStore } from '../../store/chat-store'
@@ -1233,9 +1233,7 @@ function UserInputBubble({
     ) : tone === 'success' ? (
       <Check className="h-3.5 w-3.5" strokeWidth={2} />
     ) : tone === 'error' ? (
-      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none">
-        !
-      </span>
+      <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
     ) : (
       <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />
     )
@@ -1444,7 +1442,7 @@ function UserInputBubble({
           <button
             type="button"
             disabled={!canSubmit}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-[9px] bg-ds-ink px-3 py-1.5 text-[13px] font-semibold text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 dark:text-black"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-[13px] font-semibold text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45"
             onClick={submit}
           >
             <Check className="h-3.5 w-3.5" strokeWidth={2} />
@@ -1452,7 +1450,7 @@ function UserInputBubble({
           </button>
           <button
             type="button"
-            className="min-h-8 rounded-[9px] border border-ds-border-muted bg-ds-card/80 px-3 py-1.5 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            className="min-h-8 rounded-lg border border-ds-border-muted bg-ds-card px-3 py-1.5 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
             onClick={cancel}
           >
             {t('userInputCancel')}

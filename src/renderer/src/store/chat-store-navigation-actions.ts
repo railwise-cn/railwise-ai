@@ -88,6 +88,7 @@ import {
   rememberPendingClawFeishuMirror,
   runtimeErrorDetail,
   runtimeStreamRecoveringMessage,
+  settingsSectionForError,
   shouldOpenSettingsForError,
   syncTurnCompletionPoll,
   watchTurnCompletionNotification
@@ -157,7 +158,7 @@ export function createNavigationActions(
           error: msg,
           runtimeErrorDetail: detail,
           ...(needsSettings
-            ? { route: 'settings' as const, settingsSection: 'agents' as const }
+            ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
             : {})
         })
       } else if (prev === 'ready') {
@@ -168,7 +169,7 @@ export function createNavigationActions(
           error: msg,
           runtimeErrorDetail: detail,
           ...(needsSettings
-            ? { route: 'settings' as const, settingsSection: 'agents' as const }
+            ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
             : {})
         })
       }
@@ -338,7 +339,7 @@ export function createNavigationActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       return null
@@ -441,7 +442,7 @@ export function createNavigationActions(
           initialSetupOpen: false,
           initialSetupMode: 'required',
           ...(shouldOpenSettingsForError(e)
-            ? { route: 'settings' as const, settingsSection: 'agents' as const }
+            ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
             : {})
         })
       }
@@ -623,7 +624,7 @@ export function createNavigationActions(
       set({
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
       await get().refreshThreads()
@@ -762,7 +763,7 @@ export function createNavigationActions(
         runtimeConnection: 'offline',
         error: formatRuntimeError(e),
         ...(shouldOpenSettingsForError(e)
-          ? { route: 'settings' as const, settingsSection: 'agents' as const }
+          ? { route: 'settings' as const, settingsSection: settingsSectionForError(e) }
           : {})
       })
     }

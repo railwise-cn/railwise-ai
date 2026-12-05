@@ -18,6 +18,10 @@ const releaseHighlights = {
   '0.5.12': {
     zh: '工程测量内业新增三大层级 12 类通用场景、双网严密平差与五级成果归档；Survey AI 全面绑定项目上下文并接入统一智能体引擎。',
     en: 'Survey workbench adds 3-tier universal engineering scenarios, dual plane/leveling adjustment, 5-folder archive, and unified project-bound Survey AI.'
+  },
+  '0.6.0': {
+    zh: '写作与设计/PPTX 工作区全面重设计并加固持久化，监测报告内置时程趋势图，专项核算支持历史存档，安全与多模型上下文体验全面升级。',
+    en: 'Redesigned Writing and Design/PPTX studios with hardened persistence, embedded monitoring trend charts in reports, saved special-analysis runs, and upgraded security & multi-model context.'
   }
 } satisfies Record<string, { zh: string; en: string }>
 
@@ -61,15 +65,15 @@ export function ReleaseHighlights() {
     setReleaseVersion(undefined)
   }
   return (
-    <section aria-label={title} className="ds-no-drag mx-3 mt-3 flex shrink-0 items-start gap-3 rounded-lg border border-ds-border bg-ds-card px-3 py-2.5 text-sm text-ds-ink">
-      <ArrowUpCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ds-muted" />
-      <div className="min-w-0 flex-1">
-        <p className="font-medium">{title} · {releaseVersion}</p>
-        <p className="mt-0.5 text-ds-muted">{description}</p>
-        <button type="button" className="mt-1 underline underline-offset-2" onClick={() => void window.workwise.openExternal(detailsUrl)}>{details}</button>
-      </div>
-      <button type="button" className="shrink-0 rounded-md p-1 text-ds-muted hover:bg-ds-main focus-visible:ring-2" aria-label={dismiss} onClick={dismissHighlights}>
-        <X aria-hidden="true" className="size-4" />
+    <section aria-label={title} className="ds-no-drag flex min-h-[40px] shrink-0 items-center gap-2.5 border-b border-ds-border-muted bg-accent/5 px-3.5 py-1.5 text-[12px] text-ds-ink">
+      <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent/12 px-2 py-0.5 text-[11px] font-semibold text-accent">
+        <ArrowUpCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+        <span>{title} · {releaseVersion}</span>
+      </span>
+      <p className="min-w-0 flex-1 truncate text-ds-muted" title={description}>{description}</p>
+      <button type="button" className="shrink-0 whitespace-nowrap font-medium text-accent transition hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 rounded" onClick={() => void window.workwise.openExternal(detailsUrl)}>{details}</button>
+      <button type="button" className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40" aria-label={dismiss} onClick={dismissHighlights}>
+        <X aria-hidden="true" className="h-3.5 w-3.5" />
       </button>
     </section>
   )

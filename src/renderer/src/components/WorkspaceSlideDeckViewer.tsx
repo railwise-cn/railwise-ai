@@ -181,11 +181,11 @@ export function WorkspaceSlideDeckViewer({
   }, [slides.length])
 
   const btnClass =
-    'inline-flex items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2 py-1 text-xs font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45'
+    'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-45'
 
   return (
     <section
-      className="ds-no-drag flex min-h-0 flex-1 flex-col overflow-hidden bg-ds-main outline-none"
+      className="slide-deck-viewer ds-no-drag flex min-h-0 flex-1 flex-col overflow-hidden bg-ds-main outline-none"
       tabIndex={0}
       onKeyDown={(event) => {
         if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
@@ -197,7 +197,7 @@ export function WorkspaceSlideDeckViewer({
         }
       }}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-2 text-xs">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border-muted bg-ds-sidebar px-3 py-1.5 text-[12px]">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -219,7 +219,7 @@ export function WorkspaceSlideDeckViewer({
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-          <span className="min-w-[46px] text-center font-mono text-[11px] text-ds-muted">
+          <span className="min-w-[46px] shrink-0 whitespace-nowrap text-center font-mono text-[11px] text-ds-muted">
             {slides.length > 0 ? `${activeIndex + 1} / ${slides.length}` : '—'}
           </span>
           <button
@@ -234,7 +234,7 @@ export function WorkspaceSlideDeckViewer({
           </button>
         </div>
 
-        <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
           {label(`实时预览 · ${slides.length} 页`, `Live preview · ${slides.length} slides`)}
         </span>
 
@@ -242,7 +242,7 @@ export function WorkspaceSlideDeckViewer({
           {siblingPptx && onSelectPptx ? (
             <button
               type="button"
-              className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white transition hover:brightness-110"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-accent px-2.5 text-[12px] font-medium text-white transition hover:brightness-105"
               onClick={() => onSelectPptx(siblingPptx)}
             >
               <Presentation className="h-3.5 w-3.5" />
@@ -288,7 +288,7 @@ export function WorkspaceSlideDeckViewer({
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {thumbnailsOpen ? (
             <div
-              className="w-[116px] shrink-0 overflow-y-auto border-r border-ds-border-muted bg-ds-sidebar/70 p-2"
+              className="slide-deck-thumbnails w-[116px] shrink-0 overflow-y-auto border-r border-ds-border-muted bg-ds-sidebar/70 p-2"
               aria-label={label('幻灯片缩略图列表', 'Slide thumbnails')}
             >
               <div className="flex flex-col gap-2">
@@ -314,7 +314,7 @@ export function WorkspaceSlideDeckViewer({
                         />
                       </div>
                       <span
-                        className={`px-0.5 font-mono text-[10px] ${
+                        className={`px-0.5 font-mono text-[11px] ${
                           selected ? 'font-semibold text-accent' : 'text-ds-faint'
                         }`}
                       >

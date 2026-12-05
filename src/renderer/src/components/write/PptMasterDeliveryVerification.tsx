@@ -211,7 +211,7 @@ export function PptMasterDeliveryVerification({
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <div className="font-semibold">
+            <div className="min-w-0 truncate font-semibold">
               {busy
                 ? t('pptVerifyRunning')
                 : result?.ok
@@ -225,12 +225,12 @@ export function PptMasterDeliveryVerification({
                 type="button"
                 disabled={openingDesign}
                 onClick={() => void handleOpenInDesign()}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-current/25 bg-white/70 px-2 py-0.5 text-[11px] font-medium transition hover:bg-white dark:bg-white/10 dark:hover:bg-white/15 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-current/25 bg-white/70 px-2 py-0.5 text-[11px] font-medium transition hover:bg-white dark:bg-white/10 dark:hover:bg-white/15 disabled:opacity-50"
               >
                 {openingDesign ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                 ) : (
-                  <ExternalLink className="h-3 w-3" strokeWidth={1.8} />
+                  <ExternalLink className="h-3 w-3 shrink-0" strokeWidth={1.8} />
                 )}
                 {zh ? '在设计中打开' : 'Open in Design'}
               </button>

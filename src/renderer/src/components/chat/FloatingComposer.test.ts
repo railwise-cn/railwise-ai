@@ -169,9 +169,31 @@ describe('FloatingComposer file references', () => {
 })
 
 describe('FloatingComposer model controls', () => {
-  it('maps the low reasoning chip to disabled thinking for faster turns', () => {
-    expect(composerReasoningEffortRequestValue('low')).toBe('off')
+  it('maps each reasoning effort directly without collapsing low to off', () => {
+    expect(composerReasoningEffortRequestValue('off')).toBe('off')
+    expect(composerReasoningEffortRequestValue('low')).toBe('low')
+    expect(composerReasoningEffortRequestValue('medium')).toBe('medium')
+    expect(composerReasoningEffortRequestValue('high')).toBe('high')
     expect(composerReasoningEffortRequestValue('max')).toBe('max')
+  })
+
+  it('hides reasoning controls for non-reasoning plain models such as gpt-4.1 and qwen-turbo', () => {
+    for (const model of ['gpt-4.1', 'qwen-turbo']) {
+      const html = renderToStaticMarkup(
+        createElement(FloatingComposerModelPicker, {
+          compact: false,
+          mode: 'select',
+          composerModel: model,
+          composerPickList: [model],
+          composerReasoningEffort: 'high',
+          canChangeModel: true,
+          onComposerModelChange: () => undefined,
+          onComposerReasoningEffortChange: () => undefined
+        })
+      )
+      expect(html).toContain(model)
+      expect(html).not.toContain('>High<')
+    }
   })
 
   it('keeps the reasoning strength visible in the model control', () => {
@@ -225,9 +247,9 @@ describe('FloatingComposer model controls', () => {
     )
 
     expect(html).toContain('aria-label="Switch agent"')
-    expect(html).toContain('title="Current agent: 招投标编制专家"')
+    expect(html).toContain('title="Current agent: Tender Specialist"')
     expect(html).not.toContain('<select')
-    expect(html).toContain('招投标编制专家')
+    expect(html).toContain('Tender Specialist')
   })
 
   it('disables both Agent switching and sending while an Agent change is being applied', () => {

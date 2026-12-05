@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
+  Check,
   CheckCircle2,
   CircleStop,
   Loader2,
@@ -10,7 +11,8 @@ import {
   QrCode,
   RefreshCw,
   Settings,
-  ShieldCheck
+  ShieldCheck,
+  X
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type {
@@ -674,7 +676,7 @@ export function ConnectPhoneSidebarPanel({
   return (
     <div className="ds-no-drag flex min-h-0 flex-1 flex-col px-2 pt-2">
       <div className="px-1 pb-3">
-        <div className="flex items-center gap-2 text-[12px] font-normal text-[#9aa5b5] dark:text-white/35">
+        <div className="flex items-center gap-2 text-[12px] font-medium text-ds-faint">
           <ClawProviderLogo provider={targetProvider} className="h-4 w-4" />
           <span>{t('claw')}</span>
         </div>
@@ -703,9 +705,9 @@ export function ConnectPhoneSidebarPanel({
       </div>
 
       {connectedChannel && !allowReauthorization ? (
-        <div className="mx-1 rounded-[12px] border border-ds-border bg-ds-card px-3 py-3 shadow-sm">
+        <div className="mx-1 rounded-xl border border-ds-border bg-ds-card px-3 py-3 shadow-sm">
           <div className="flex items-start gap-2.5">
-            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-emerald-500/12 text-emerald-600 dark:text-emerald-300">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-300">
               <CheckCircle2 className="h-4 w-4" strokeWidth={1.9} />
             </span>
             <span className="min-w-0 flex-1">
@@ -736,7 +738,7 @@ export function ConnectPhoneSidebarPanel({
               type="button"
               onClick={() => void runImLifecycle(imHealth?.status === 'stopped' ? 'start' : 'reconnect')}
               disabled={Boolean(imAction)}
-              className="inline-flex min-h-[30px] items-center justify-center gap-1.5 rounded-[8px] border border-ds-border bg-ds-main/55 px-2 py-1.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex min-h-[30px] items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-subtle px-2 py-1.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-60"
             >
               {imAction === 'start' || imAction === 'reconnect' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
@@ -749,7 +751,7 @@ export function ConnectPhoneSidebarPanel({
               type="button"
               onClick={() => void runImLifecycle('stop')}
               disabled={Boolean(imAction) || imHealth?.status === 'stopped'}
-              className="inline-flex min-h-[30px] items-center justify-center gap-1.5 rounded-[8px] border border-ds-border bg-ds-main/55 px-2 py-1.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex min-h-[30px] items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-subtle px-2 py-1.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-60"
             >
               {imAction === 'stop' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
@@ -762,7 +764,7 @@ export function ConnectPhoneSidebarPanel({
               type="button"
               onClick={() => void runImSelfCheck()}
               disabled={Boolean(imAction)}
-              className="col-span-2 inline-flex min-h-[30px] items-center justify-center gap-1.5 rounded-[8px] border border-ds-border bg-ds-main/55 px-2.5 py-1.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-60"
+              className="col-span-2 inline-flex min-h-[30px] items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-subtle px-2.5 py-1.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-60"
             >
               {imAction === 'self-check' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
@@ -773,12 +775,12 @@ export function ConnectPhoneSidebarPanel({
             </button>
           </div>
           {imActionError ? (
-            <div className="mt-2 rounded-[8px] bg-red-500/10 px-2.5 py-2 text-[12px] leading-relaxed text-red-600 dark:text-red-300">
+            <div className="mt-2 rounded-lg bg-red-500/10 px-2.5 py-2 text-[12px] leading-relaxed text-red-600 dark:text-red-300">
               {imActionError}
             </div>
           ) : null}
           {imSelfCheck ? (
-            <div className={`mt-2 rounded-[8px] px-2.5 py-2 text-[11.5px] leading-5 ${
+            <div className={`mt-2 rounded-lg px-2.5 py-2 text-[11.5px] leading-5 ${
               imSelfCheck.overall === 'PASS'
                 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-200'
                 : 'bg-amber-500/10 text-amber-800 dark:text-amber-100'
@@ -787,7 +789,14 @@ export function ConnectPhoneSidebarPanel({
                 {imSelfCheck.overall === 'PASS' ? t('connectPhoneSelfCheckPass') : t('connectPhoneSelfCheckFail')}
               </div>
               {imSelfCheck.checks.map((check) => (
-                <div key={check.id}>{check.pass ? '✓' : '×'} {check.summary}</div>
+                <div key={check.id} className="mt-1 flex items-start gap-1.5">
+                  {check.pass ? (
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <X className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>{check.summary}</span>
+                </div>
               ))}
               {imDiagnostics ? (
                 <div className="mt-1 border-t border-current/15 pt-1">
@@ -810,7 +819,7 @@ export function ConnectPhoneSidebarPanel({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="inline-flex min-h-[30px] w-full items-center justify-center gap-1.5 rounded-[8px] border border-ds-border bg-ds-main/55 px-2.5 py-1.5 text-[12.5px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+              className="inline-flex min-h-[30px] w-full items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-subtle px-2.5 py-1.5 text-[12.5px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
             >
               <Settings className="h-3.5 w-3.5" strokeWidth={1.8} />
               {t('clawSettings')}
@@ -819,7 +828,7 @@ export function ConnectPhoneSidebarPanel({
               type="button"
               onClick={() => void disconnectChannel()}
               disabled={disconnecting}
-              className="inline-flex min-h-[30px] w-full items-center justify-center gap-1.5 rounded-[8px] border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[12.5px] font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/15"
+              className="inline-flex min-h-[30px] w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[12.5px] font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/15"
             >
               {disconnecting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
@@ -830,29 +839,29 @@ export function ConnectPhoneSidebarPanel({
             </button>
           </div>
           {disconnectError ? (
-            <div className="mt-2 rounded-[8px] bg-red-500/10 px-2.5 py-2 text-[12px] leading-relaxed text-red-600 dark:text-red-300">
+            <div className="mt-2 rounded-lg bg-red-500/10 px-2.5 py-2 text-[12px] leading-relaxed text-red-600 dark:text-red-300">
               {disconnectError}
             </div>
           ) : null}
         </div>
       ) : (
-        <div className="mx-1 flex flex-col items-center rounded-[12px] border border-ds-border bg-ds-card px-3 py-4 shadow-sm">
+        <div className="mx-1 flex flex-col items-center rounded-xl border border-ds-border bg-ds-card px-3 py-4 shadow-sm">
           {allowReauthorization ? (
-            <div className="mb-3 w-full rounded-[9px] border border-amber-300/70 bg-amber-50 px-2.5 py-2 text-[12px] leading-5 text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-100">
+            <div className="mb-3 w-full rounded-lg border border-amber-300/70 bg-amber-50 px-2.5 py-2 text-[12px] leading-5 text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-100">
               <div className="font-semibold">{t('connectPhoneReauthorizationRequired')}</div>
               <div className="mt-0.5">{t('connectPhoneReauthorizationHint')}</div>
             </div>
           ) : null}
-          <div className="flex h-[168px] w-full items-center justify-center rounded-[10px] border border-[#ececea] bg-white p-2">
+          <div className="flex h-[168px] w-full items-center justify-center rounded-xl border border-ds-border-muted bg-ds-subtle p-2">
             {installQr.status === 'idle' ? (
               <div className="grid justify-items-center gap-3">
-                <div className="flex h-14 w-14 items-center justify-center rounded-[14px] bg-[#f3f4f2] text-[#9aa2ad]">
-                  <QrCode className="h-7 w-7" strokeWidth={1.7} />
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-ds-border-muted bg-ds-card text-ds-faint">
+                  <QrCode className="h-6 w-6" strokeWidth={1.7} />
                 </div>
                 <button
                   type="button"
                   onClick={() => void startOfficialInstallQr()}
-                  className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-[8px] bg-[#222323] px-3 py-1.5 text-[12px] font-semibold text-white shadow-sm transition hover:bg-black dark:bg-white dark:text-black"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white shadow-sm transition hover:brightness-105"
                 >
                   {allowReauthorization ? t('connectPhoneReauthorize') : t('connectPhoneGenerateQr')}
                 </button>
@@ -867,21 +876,23 @@ export function ConnectPhoneSidebarPanel({
             ) : null}
 
             {installQr.url && installQr.status !== 'loading' ? (
-              installQrIsImage ? (
-                <img
-                  src={installQr.url}
-                  alt={t('connectPhoneGenerateQr')}
-                  className="h-[148px] w-[148px] object-contain"
-                />
-              ) : (
-                <QRCodeSVG value={installQr.url} size={148} marginSize={1} />
-              )
+              <div className="rounded-lg bg-white p-1.5">
+                {installQrIsImage ? (
+                  <img
+                    src={installQr.url}
+                    alt={t('connectPhoneGenerateQr')}
+                    className="h-[140px] w-[140px] object-contain"
+                  />
+                ) : (
+                  <QRCodeSVG value={installQr.url} size={140} marginSize={1} />
+                )}
+              </div>
             ) : null}
           </div>
 
           {installQr.status === 'showing' ? (
             <>
-              <div className="mt-3 text-center text-[12px] text-[#8d95a1]">
+              <div className="mt-3 text-center text-[12px] text-ds-faint">
                 {t('clawAddImOfficialQrTimeLeft', { seconds: installQr.timeLeft })}
               </div>
               {installQr.error ? (
@@ -917,8 +928,8 @@ export function ConnectPhoneSidebarPanel({
             </div>
           ) : null}
 
-          <div className="mt-4 text-center text-[12px] leading-5 text-[#8d95a1]">
-            <div className="inline-flex items-center justify-center gap-1.5 font-medium text-[#68707c] dark:text-white/55">
+          <div className="mt-4 text-center text-[12px] leading-5 text-ds-faint">
+            <div className="inline-flex items-center justify-center gap-1.5 font-medium text-ds-muted">
               <ClawProviderLogo provider={targetProvider} className="h-4 w-4" />
               {clawInstallTargetLabel(t, target)}
             </div>

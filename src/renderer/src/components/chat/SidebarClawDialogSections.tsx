@@ -7,7 +7,7 @@ export function ClawManageSelection({ ctx }: { ctx: Record<string, any> }): Reac
   const { busy, editableChannels, enterManageConfigure, handleDeleteChannel, loadingConfig, mode, onDeleteChannel, providerListTitle, selectedChannelId, t } = ctx
 
   return (
-                  <div className="rounded-[24px] border border-ds-border-muted bg-ds-main/45 p-5">
+                  <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-5">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-ds-faint">
@@ -175,9 +175,9 @@ export function ClawConfigureOverview({ ctx }: { ctx: Record<string, any> }): Re
                       )
                     })}
                   </div>
-                </div>
+                  </div>
 
-                <div className="rounded-[24px] border border-ds-border-muted bg-ds-main/45 p-5">
+                <div className="mt-4 rounded-xl border border-ds-border-muted bg-ds-subtle p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <span
@@ -264,7 +264,7 @@ export function ClawConfigureOverview({ ctx }: { ctx: Record<string, any> }): Re
                 </div>
 
                 {error ? (
-                  <div className="mt-5 flex items-start gap-2 rounded-[20px] bg-red-500/10 px-4 py-3 text-[12.5px] leading-5 text-red-600 dark:text-red-300">
+                  <div className="mt-4 flex items-start gap-2 rounded-xl bg-red-500/10 px-4 py-3 text-[12.5px] leading-5 text-red-600 dark:text-red-300">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.9} />
                     <span>{error}</span>
                   </div>
@@ -292,7 +292,7 @@ export function ClawDialogFooter({ ctx }: { ctx: Record<string, any> }): ReactEl
                 type="button"
                 onClick={() => void handleDeleteChannel(existingChannel)}
                 disabled={busy}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-2 text-[13px] font-medium text-red-600 shadow-sm transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-3.5 text-[13px] font-medium text-red-600 shadow-sm transition hover:bg-red-500/15 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300"
               >
                 <Trash2 className="h-4 w-4" strokeWidth={1.9} />
                 {t('clawDeleteIm')}
@@ -301,7 +301,7 @@ export function ClawDialogFooter({ ctx }: { ctx: Record<string, any> }): ReactEl
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-ds-border bg-ds-card px-4 py-2 text-[13px] font-medium text-ds-muted shadow-sm transition hover:bg-ds-hover hover:text-ds-ink"
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-muted shadow-sm transition hover:bg-ds-hover hover:text-ds-ink"
             >
               {t('clawAddImCancel')}
             </button>
@@ -310,7 +310,7 @@ export function ClawDialogFooter({ ctx }: { ctx: Record<string, any> }): ReactEl
                 type="button"
                 onClick={goToPreviousStep}
                 disabled={busy}
-                className="rounded-xl border border-ds-border bg-ds-card px-4 py-2 text-[13px] font-medium text-ds-muted shadow-sm transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center rounded-lg border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-muted shadow-sm transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {t('clawAddImPrevStep')}
               </button>
@@ -319,7 +319,7 @@ export function ClawDialogFooter({ ctx }: { ctx: Record<string, any> }): ReactEl
               type="button"
               disabled={isManageSelection ? busy || noEditableChannel || !selectedChannelId : atLastStep ? submitDisabled : navigationDisabled}
               onClick={() => void handlePrimaryAction()}
-              className="inline-flex min-w-[126px] items-center justify-center gap-2 rounded-xl bg-ds-userbubble px-4 py-2 text-[13px] font-medium text-ds-userbubbleFg shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 min-w-[120px] items-center justify-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-medium text-white shadow-sm transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} /> : null}
               {primaryActionLabel}

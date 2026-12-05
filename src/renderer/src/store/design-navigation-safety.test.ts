@@ -88,4 +88,13 @@ describe('Design navigation save fence', () => {
     expect(state.route).toBe('design')
     expect(flush).not.toHaveBeenCalled()
   })
+
+  it('allows leaving Design when no workspaceRoot is selected so a scratch canvas never traps navigation', () => {
+    const flush = vi.fn(async () => false)
+    unregister = registerDesignSaveSession({ flush, isNativeDirty: () => false, isBusy: () => false })
+    state = { ...state, workspaceRoot: '' }
+    set({ route: 'settings', settingsReturnRoute: 'design' })
+    expect(state.route).toBe('settings')
+    expect(flush).not.toHaveBeenCalled()
+  })
 })

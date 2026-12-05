@@ -37,7 +37,7 @@ const profileFields: Array<{
 ]
 
 function textInputClass(extra = ''): string {
-  return `w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 ${extra}`
+  return `h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 ${extra}`
 }
 
 function updateChannels(
@@ -127,10 +127,10 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
           title={t('clawDefaultWorkspace')}
           description={t('clawDefaultWorkspaceDesc')}
           control={
-            <div className="w-full min-w-[200px] md:max-w-xl">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="w-full min-w-0 md:max-w-xl">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
-                  className={textInputClass()}
+                  className={textInputClass('min-w-[180px] flex-1')}
                   value={workspaceRootDraft}
                   onChange={(e) => setWorkspaceRootDraft(e.target.value)}
                   onBlur={commitWorkspaceRoot}
@@ -142,14 +142,14 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
                 <button
                   type="button"
                   onClick={resetClawWorkspaceToDefault}
-                  className="shrink-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                  className="h-9 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                 >
                   {t('clawDefaultWorkspaceReset')}
                 </button>
                 <button
                   type="button"
                   onClick={() => void pickClawWorkspace()}
-                  className="shrink-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
+                  className="h-9 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover"
                 >
                   {t('browse')}
                 </button>
@@ -186,7 +186,7 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <span className="text-[12px] font-medium text-ds-muted">
+                    <span className="whitespace-nowrap text-[12px] font-medium text-ds-muted">
                       {channel.enabled ? t('clawManageAgentEnabled') : t('clawManageAgentDisabled')}
                     </span>
                     <Toggle
@@ -247,7 +247,7 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
                         {t(field.labelKey)}
                       </span>
                       <textarea
-                        className={textInputClass('resize-y leading-5')}
+                        className={textInputClass('!h-auto py-2 resize-y leading-5')}
                         rows={field.rows}
                         value={channel.agentProfile[field.key]}
                         onChange={(e) => updateChannelProfile(form, update, channel, { [field.key]: e.target.value })}

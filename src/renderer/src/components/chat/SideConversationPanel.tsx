@@ -62,8 +62,15 @@ function compactSideTitle(value: string): string {
 
 function overlayStyle(rightOffset = 24): CSSProperties {
   const offset = Math.max(12, Math.round(rightOffset))
+  if (typeof window !== 'undefined' && typeof document !== 'undefined' && window.innerWidth > 0) {
+    const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1
+    const viewportWidth = window.innerWidth / zoom
+    return {
+      right: `${Math.min(offset, 12 + Math.max(0, Math.round(viewportWidth - 760)))}px`
+    }
+  }
   return {
-    right: `min(${offset}px, calc(12px + max(0px, 100vw - 760px)))`
+    right: `min(${offset}px, calc(12px + max(0px, 100vw / var(--ds-ui-scale, 1) - 760px)))`
   }
 }
 
@@ -245,6 +252,14 @@ export function SideConversationPanel({
   const showDraft = shouldRender && !activeSide
   const rightStyle = overlayStyle(rightOffset)
 
+  const [, setViewportTick] = useState(0)
+  useEffect(() => {
+    if (!shouldRender) return
+    const onResize = (): void => setViewportTick((value) => value + 1)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [shouldRender])
+
   useEffect(() => {
     if (sideData.panel.open && !prevOpenRef.current) {
       setMinimized(false)
@@ -349,8 +364,12 @@ export function SideConversationPanel({
 
   return (
     <aside
-      className={`ds-side-chat ds-no-drag fixed bottom-[112px] z-40 flex max-h-[min(520px,calc(100vh-180px))] w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden rounded-[14px] border border-ds-border bg-ds-card/96 text-ds-ink shadow-[0_22px_64px_rgba(15,23,42,0.2)] backdrop-blur-xl dark:bg-ds-card/96 dark:shadow-[0_24px_72px_rgba(0,0,0,0.46)] ${className ?? ''}`}
-      style={rightStyle}
+      className={`ds-side-chat ds-no-drag fixed bottom-[112px] z-40 flex flex-col overflow-hidden rounded-xl border border-ds-border bg-ds-card text-ds-ink shadow-panel ${className ?? ''}`}
+      style={{
+        ...rightStyle,
+        maxHeight: 'min(520px, calc(100vh / var(--ds-ui-scale, 1) - 180px))',
+        width: 'min(360px, calc(100vw / var(--ds-ui-scale, 1) - 24px))'
+      }}
       aria-label={t('sidePanelTitle')}
     >
       <header className="flex shrink-0 items-start gap-2 border-b border-ds-border-muted px-3 py-2.5">
@@ -374,7 +393,7 @@ export function SideConversationPanel({
           </div>
 
           {switchMenuOpen ? (
-            <div className="absolute left-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-[12px] border border-ds-border bg-ds-card/98 p-1 shadow-[0_18px_46px_rgba(15,23,42,0.18)] backdrop-blur-xl">
+            <div className="absolute left-0 top-full z-50 mt-2 w-64 max-w-[calc(100vw-48px)] overflow-hidden rounded-[12px] border border-ds-border bg-ds-card/98 p-1 shadow-[0_18px_46px_rgba(15,23,42,0.18)] backdrop-blur-xl">
               {currentSides.map((side) => {
                 const selected = side.threadId === activeSide?.threadId
                 return (

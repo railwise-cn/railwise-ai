@@ -93,17 +93,17 @@ export function ScheduleDefaultsDialog({
 
   return (
     <div
-      className="ds-no-drag fixed inset-0 z-[95] flex items-center justify-center bg-black/58 px-4"
+      className="ds-no-drag fixed inset-0 z-[95] flex items-center justify-center bg-black/40 px-4 backdrop-blur-sm"
       onMouseDown={() => { if (!saving) onClose() }}
     >
       <div
         role="dialog"
         aria-modal="true"
         onMouseDown={(event) => event.stopPropagation()}
-        className="max-h-[calc(100vh-4rem)] w-full max-w-[620px] overflow-y-auto rounded-[24px] bg-ds-card p-6 shadow-[0_28px_90px_rgba(0,0,0,0.28)]"
+        className="max-h-[calc(100vh-4rem)] w-full max-w-[620px] overflow-y-auto rounded-2xl border border-ds-border bg-ds-card p-6 shadow-[0_28px_90px_rgba(0,0,0,0.28)]"
       >
-        <div className="flex items-start justify-between gap-4">
-          <h2 className="text-[16px] font-semibold text-ds-ink">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-[15px] font-semibold text-ds-ink">
             {t('scheduleDefaultsTitle')}
           </h2>
           <button
@@ -127,7 +127,7 @@ export function ScheduleDefaultsDialog({
               onChange={(event) => update({ enabled: event.target.checked })}
               className="sr-only"
             />
-            <span className={`relative h-5 w-9 rounded-full transition ${draft.enabled ? 'bg-ds-ink' : 'bg-ds-border-strong'}`}>
+            <span className={`relative h-5 w-9 rounded-full transition ${draft.enabled ? 'bg-accent' : 'bg-ds-border'}`}>
               <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition ${draft.enabled ? 'left-[18px]' : 'left-0.5'}`} />
             </span>
           </label>
@@ -211,7 +211,7 @@ export function ScheduleDefaultsDialog({
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="rounded-xl border border-ds-border bg-ds-card px-4 py-2 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-45"
+            className="h-9 rounded-lg border border-ds-border bg-ds-card px-4 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-45"
           >
             {t('cancel')}
           </button>
@@ -219,7 +219,7 @@ export function ScheduleDefaultsDialog({
             type="button"
             onClick={() => void save()}
             disabled={saving}
-            className="rounded-xl bg-ds-userbubble px-4 py-2 text-[13px] font-semibold text-ds-userbubbleFg transition hover:opacity-90 disabled:opacity-45"
+            className="h-9 rounded-lg bg-accent px-4 text-[13px] font-semibold text-white transition hover:brightness-105 disabled:opacity-45"
           >
             {t('confirm')}
           </button>

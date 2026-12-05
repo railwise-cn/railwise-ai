@@ -706,84 +706,86 @@ export function ScheduleTasksView({
   }
 
   return (
-    <div className="ds-opaque-work-surface ds-drag flex h-full min-h-0 flex-col bg-ds-main">
-      <div className="ds-stage-inset shrink-0">
-        <header className="ds-topbar-surface relative z-10 mt-3 flex min-h-[46px] w-full items-stretch overflow-visible rounded-[24px]">
-          <div className="grid w-full min-w-0 items-center gap-2.5 px-3 py-2 sm:px-4 md:pl-5 md:pr-2">
-            <div
-              className={`flex min-w-0 items-center gap-2.5 ${
-                leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
-              }`}
+    <div className="schedule-tasks-shell ds-opaque-work-surface flex h-full min-h-0 flex-col bg-ds-main">
+      <header className="ds-drag flex h-12 shrink-0 items-center gap-2 border-b border-ds-border-muted bg-ds-card px-3.5">
+        <div
+          className={`flex min-w-0 flex-1 items-center gap-2 ${
+            leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''
+          }`}
+        >
+          {leftSidebarCollapsed ? (
+            <SidebarTitlebarToggleButton
+              onClick={onToggleLeftSidebar}
+              title={t('sidebarExpand')}
+              ariaLabel={t('sidebarExpand')}
+            />
+          ) : null}
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+            <Clock3 className="h-3.5 w-3.5" strokeWidth={1.85} />
+          </span>
+          <h1 className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-ds-ink">
+            {t('schedule')}
+          </h1>
+        </div>
+
+        <div className="ds-no-drag ml-auto flex shrink-0 items-center gap-1.5">
+          {onOpenFlow ? (
+            <button
+              type="button"
+              onClick={onOpenFlow}
+              title={t('scheduleOpenFlow')}
+              aria-label={t('scheduleOpenFlow')}
+              className="schedule-flow-btn inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
             >
-              {leftSidebarCollapsed ? (
-                <SidebarTitlebarToggleButton
-                  onClick={onToggleLeftSidebar}
-                  title={t('sidebarExpand')}
-                  ariaLabel={t('sidebarExpand')}
-                />
-              ) : null}
-              <h1 className="min-w-0 flex-1 truncate text-[15px] font-medium text-ds-muted">
-                {t('schedule')}
-              </h1>
-            </div>
-          </div>
-        </header>
-      </div>
+              <Workflow className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+              <span className="schedule-flow-btn-label">{t('scheduleOpenFlow')}</span>
+            </button>
+          ) : null}
+          <select
+            value={filter}
+            onChange={(event) => setFilter(event.target.value as TaskFilter)}
+            className="h-8 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent"
+          >
+            {SCHEDULE_FILTERS.map((item) => (
+              <option key={item} value={item}>{t(`scheduleFilter_${item}`)}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => setSettingsDialogOpen(true)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-ds-border bg-ds-card text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            title={t('scheduleDefaultsTitle')}
+            aria-label={t('scheduleDefaultsTitle')}
+          >
+            <MoreHorizontal className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            onClick={openCreateDialog}
+            title={t('scheduleNewTask')}
+            aria-label={t('scheduleNewTask')}
+            className="schedule-new-btn inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105"
+          >
+            <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+            <span className="schedule-new-btn-label">{t('scheduleNewTask')}</span>
+          </button>
+        </div>
+      </header>
 
-      <main className="ds-no-drag min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-8">
-        <div className="mx-auto flex w-full max-w-[880px] flex-col gap-8">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-[14px] leading-6 text-ds-faint">
-              {t('scheduleSubtitle')}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              {onOpenFlow ? (
-                <button
-                  type="button"
-                  onClick={onOpenFlow}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] text-ds-muted shadow-sm transition hover:border-accent/30 hover:text-accent"
-                >
-                  <Workflow className="h-4 w-4" strokeWidth={1.8} />
-                  {t('scheduleOpenFlow')}
-                </button>
-              ) : null}
-              <select
-                value={filter}
-                onChange={(event) => setFilter(event.target.value as TaskFilter)}
-                className="rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] text-ds-ink shadow-sm outline-none focus:border-accent/40 focus:ring-1 focus:ring-accent/25"
-              >
-                {SCHEDULE_FILTERS.map((item) => (
-                  <option key={item} value={item}>{t(`scheduleFilter_${item}`)}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => setSettingsDialogOpen(true)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-ds-border bg-ds-card text-ds-muted shadow-sm transition hover:bg-ds-hover hover:text-ds-ink"
-                title={t('scheduleDefaultsTitle')}
-                aria-label={t('scheduleDefaultsTitle')}
-              >
-                <MoreHorizontal className="h-4 w-4" strokeWidth={1.8} />
-              </button>
-              <button
-                type="button"
-                onClick={openCreateDialog}
-                className="inline-flex items-center gap-2 rounded-xl bg-ds-userbubble px-4 py-2 text-[13px] font-semibold text-ds-userbubbleFg shadow-sm transition hover:opacity-90"
-              >
-                <Plus className="h-4 w-4" strokeWidth={2} />
-                {t('scheduleNewTask')}
-              </button>
-            </div>
-          </div>
+      <main className="ds-no-drag min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-6">
+        <div className="mx-auto flex w-full max-w-[880px] flex-col gap-6">
+          <p className="text-[13px] leading-6 text-ds-faint">
+            {t('scheduleSubtitle')}
+          </p>
 
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-ds-border bg-ds-card px-4 py-3">
-            <div className="flex min-w-0 items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ds-border bg-ds-card px-4 py-3">
+            <div className="flex min-w-[200px] flex-1 items-center gap-3">
               <Clock3 className="h-4 w-4 shrink-0 text-ds-muted" strokeWidth={1.75} />
-              <span className="min-w-0 text-[14px] text-ds-ink">
+              <span className="min-w-0 text-[13.5px] text-ds-ink">
                 {t('scheduleAwakeNotice')}
               </span>
             </div>
-            <label className="flex shrink-0 items-center gap-2 text-[13px] font-medium text-ds-muted">
+            <label className="flex shrink-0 items-center gap-2 whitespace-nowrap text-[13px] font-medium text-ds-muted">
               {t('scheduleKeepAwake')}
               <input
                 type="checkbox"
@@ -791,7 +793,7 @@ export function ScheduleTasksView({
                 onChange={(event) => void toggleKeepAwake(event.target.checked)}
                 className="sr-only"
               />
-              <span className={`relative h-5 w-9 rounded-full transition ${schedule?.keepAwake ? 'bg-ds-ink' : 'bg-ds-border-strong'}`}>
+              <span className={`relative h-5 w-9 rounded-full transition ${schedule?.keepAwake ? 'bg-accent' : 'bg-ds-border'}`}>
                 <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition ${schedule?.keepAwake ? 'left-[18px]' : 'left-0.5'}`} />
               </span>
             </label>
@@ -805,7 +807,7 @@ export function ScheduleTasksView({
           {conversationPlansUnavailable ? (
             <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ds-border bg-ds-card px-4 py-3 text-[13px] text-ds-muted">
               <span>{t('scheduleManagedUnavailable')}</span>
-              <button type="button" onClick={() => void load()} className="rounded-md px-2 py-1 font-medium hover:bg-ds-hover">
+              <button type="button" onClick={() => void load()} className="shrink-0 whitespace-nowrap rounded-md px-2 py-1 font-medium hover:bg-ds-hover">
                 {t('scheduleRefreshList')}
               </button>
             </div>
@@ -813,8 +815,26 @@ export function ScheduleTasksView({
           {loading ? (
             <div className="py-20 text-center text-[14px] text-ds-faint">{t('loading')}</div>
           ) : visibleTasks.length === 0 && visibleConversationPlans.length === 0 && visibleFlowSchedules.length === 0 && !conversationPlansUnavailable ? (
-            <div className="flex min-h-[340px] items-center justify-center text-[13px] text-ds-faint">
-              {tasks.length === 0 && conversationPlans.length === 0 && flowSchedules.length === 0 ? t('scheduleEmpty') : t('scheduleFilterEmpty')}
+            <div className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border border-dashed border-ds-border bg-ds-card/60 px-6 py-12 text-center">
+              <span className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl bg-accent/10 text-accent">
+                <Clock3 className="h-5 w-5" />
+              </span>
+              <p className="text-[15px] font-semibold text-ds-ink">
+                {tasks.length === 0 && conversationPlans.length === 0 && flowSchedules.length === 0 ? t('scheduleEmpty') : t('scheduleFilterEmpty')}
+              </p>
+              <p className="mt-1.5 max-w-sm text-[12.5px] leading-5 text-ds-muted">
+                {t('scheduleSubtitle')}
+              </p>
+              {tasks.length === 0 && conversationPlans.length === 0 && flowSchedules.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={openCreateDialog}
+                  className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[13px] font-medium text-white transition hover:brightness-105"
+                >
+                  <Plus className="h-4 w-4" />
+                  {t('scheduleNewTask')}
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="flex flex-col gap-3">
@@ -824,7 +844,7 @@ export function ScheduleTasksView({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="break-words text-[15px] font-semibold text-ds-ink">{plan.title || t('scheduleUntitled')}</h2>
-                        <span className="shrink-0 rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10.5px] font-medium text-indigo-700 dark:text-indigo-200">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-indigo-500/12 px-2 py-0.5 text-[11.5px] font-medium text-indigo-700 dark:text-indigo-200">
                           {zh ? '对话计划' : 'Conversation'}
                         </span>
                       </div>
@@ -847,8 +867,8 @@ export function ScheduleTasksView({
                     <div className="flex flex-wrap items-center gap-1">
                       {plan.originThreadId && onOpenThread ? (
                         <button type="button" onClick={() => onOpenThread(plan.originThreadId!)}
-                          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
-                          <MessageSquare className="h-4 w-4" strokeWidth={1.8} />
+                          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] text-ds-muted hover:bg-ds-hover hover:text-ds-ink">
+                          <MessageSquare className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                           {t('scheduleManagedOpenConversation')}
                         </button>
                       ) : null}
@@ -856,11 +876,11 @@ export function ScheduleTasksView({
                         type="button"
                         onClick={() => void runConversationPlanNow(plan)}
                         disabled={savingPlanIds.includes(plan.id)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-45"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-45"
                         title={t('scheduleRunNow')}
                         aria-label={t('scheduleRunNow')}
                       >
-                        <Play className="h-4 w-4" strokeWidth={1.8} />
+                        <Play className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                       </button>
                       <button
                         type="button"
@@ -871,25 +891,25 @@ export function ScheduleTasksView({
                           timezone: plan.timezone || 'Asia/Shanghai'
                         })}
                         disabled={savingPlanIds.includes(plan.id)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-45"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-45"
                         title={t('scheduleEditTask')}
                         aria-label={t('scheduleEditTask')}
                       >
-                        <PencilLine className="h-4 w-4" strokeWidth={1.8} />
+                        <PencilLine className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                       </button>
                       <button
                         type="button"
                         onClick={() => void deleteConversationPlan(plan)}
                         disabled={savingPlanIds.includes(plan.id)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-red-500/10 hover:text-red-600 disabled:opacity-45"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-red-500/10 hover:text-red-600 disabled:opacity-45"
                         title={t('scheduleDeleteTask')}
                         aria-label={t('scheduleDeleteTask')}
                       >
-                        <Trash2 className="h-4 w-4" strokeWidth={1.8} />
+                        <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                       </button>
                       <button type="button" onClick={() => void toggleConversationPlan(plan)}
                         disabled={savingPlanIds.includes(plan.id) || (!plan.enabled && !plan.times?.length)}
-                        className="rounded-lg border border-ds-border px-2 py-1.5 text-[13px] text-ds-muted hover:bg-ds-hover disabled:opacity-45">
+                        className="shrink-0 whitespace-nowrap rounded-lg border border-ds-border px-2 py-1.5 text-[13px] text-ds-muted hover:bg-ds-hover disabled:opacity-45">
                         {t(plan.enabled ? 'scheduleManagedPause' : 'scheduleManagedResume')}
                       </button>
                     </div>
@@ -902,10 +922,10 @@ export function ScheduleTasksView({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-[15px] font-semibold text-ds-ink">{flow.name}</h2>
-                        <span className="shrink-0 rounded-full bg-teal-500/12 px-2 py-0.5 text-[10.5px] font-medium text-teal-700 dark:text-teal-200">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-teal-500/12 px-2 py-0.5 text-[11.5px] font-medium text-teal-700 dark:text-teal-200">
                           {zh ? '流程编排' : 'Flow'}
                         </span>
-                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${flow.enabled ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-200' : 'bg-ds-subtle text-ds-muted'}`}>
+                        <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-medium ${flow.enabled ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-200' : 'bg-ds-subtle text-ds-muted'}`}>
                           {flow.enabled ? (zh ? '已启用' : 'Active') : (flow.published ? (zh ? '已暂停' : 'Paused') : (zh ? '未发布' : 'Draft'))}
                         </span>
                       </div>
@@ -915,9 +935,9 @@ export function ScheduleTasksView({
                       <button
                         type="button"
                         onClick={onOpenFlow}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-ds-border px-2.5 py-1.5 text-[12.5px] text-ds-muted transition hover:border-accent/35 hover:text-accent"
+                        className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border px-2.5 py-1.5 text-[12.5px] text-ds-muted transition hover:border-accent/35 hover:text-accent"
                       >
-                        <Workflow className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        <Workflow className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
                         {zh ? '前往流程管理' : 'Manage in Flow'}
                       </button>
                     ) : null}
@@ -934,14 +954,14 @@ export function ScheduleTasksView({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <h2 className="truncate text-[15px] font-semibold text-ds-ink">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <h2 className="min-w-0 truncate text-[15px] font-semibold text-ds-ink">
                             {task.title || t('scheduleUntitled')}
                           </h2>
-                          <span className="shrink-0 rounded-full bg-ds-subtle px-2 py-0.5 text-[10.5px] font-medium text-ds-muted">
+                          <span className="shrink-0 whitespace-nowrap rounded-full bg-ds-subtle px-2 py-0.5 text-[11.5px] font-medium text-ds-muted">
                             {zh ? '本地定时' : 'Local'}
                           </span>
-                          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${statusTone(task.lastStatus)}`}>
+                          <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-medium ${statusTone(task.lastStatus)}`}>
                             {running ? t('scheduleStatus_running') : t(`scheduleStatus_${task.lastStatus}`)}
                           </span>
                         </div>
@@ -957,42 +977,42 @@ export function ScheduleTasksView({
                           <button
                             type="button"
                             onClick={() => onOpenThread?.(lastThreadId)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
                             title={t('scheduleOpenLastThread')}
                             aria-label={t('scheduleOpenLastThread')}
                           >
-                            <MessageSquare className="h-4 w-4" strokeWidth={1.8} />
+                            <MessageSquare className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                           </button>
                         ) : null}
                         <button
                           type="button"
                           onClick={() => task.lastStatus === 'waiting_user' && lastThreadId ? onOpenThread?.(lastThreadId) : void runTask(task.id)}
                           disabled={running}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-45"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-45"
                           title={t(task.lastStatus === 'waiting_user' ? 'scheduleContinueInConversation' : 'scheduleRunNow')}
                           aria-label={t(task.lastStatus === 'waiting_user' ? 'scheduleContinueInConversation' : 'scheduleRunNow')}
                         >
-                          <Play className="h-4 w-4" strokeWidth={1.8} />
+                          <Play className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                         </button>
                         <button
                           type="button"
                           onClick={() => openEditDialog(task)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
                           title={t('scheduleEditTask')}
                           aria-label={t('scheduleEditTask')}
                         >
-                          <PencilLine className="h-4 w-4" strokeWidth={1.8} />
+                          <PencilLine className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                         </button>
                         <button
                           type="button"
                           onClick={() => void deleteTask(task.id)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-red-500/10 hover:text-red-600"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-red-500/10 hover:text-red-600"
                           title={t('scheduleDeleteTask')}
                           aria-label={t('scheduleDeleteTask')}
                         >
-                          <Trash2 className="h-4 w-4" strokeWidth={1.8} />
+                          <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                         </button>
-                        <label className="ml-1 inline-flex items-center">
+                        <label className="ml-1 inline-flex shrink-0 items-center">
                           <input
                             type="checkbox"
                             checked={task.enabled}
@@ -1000,7 +1020,7 @@ export function ScheduleTasksView({
                             onChange={(event) => void updateTask(task.id, event.target.checked)}
                             className="sr-only"
                           />
-                          <span className={`relative h-5 w-9 rounded-full transition ${task.enabled ? 'bg-ds-ink' : 'bg-ds-border-strong'}`}>
+                          <span className={`relative h-5 w-9 rounded-full transition ${task.enabled ? 'bg-accent' : 'bg-ds-border'}`}>
                             <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition ${task.enabled ? 'left-[18px]' : 'left-0.5'}`} />
                           </span>
                         </label>
@@ -1020,13 +1040,13 @@ export function ScheduleTasksView({
                             <button
                               type="button"
                               onClick={() => toggleResultPreview(task.id)}
-                              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
                               aria-expanded={expandedResultTaskIds.has(task.id)}
                             >
                               {expandedResultTaskIds.has(task.id) ? (
-                                <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.8} />
+                                <ChevronUp className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
                               ) : (
-                                <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.8} />
+                                <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
                               )}
                               {expandedResultTaskIds.has(task.id) ? t('scheduleCollapseResult') : t('scheduleExpandResult')}
                             </button>
@@ -1067,18 +1087,18 @@ export function ScheduleTasksView({
 
       {planEditDialog ? (
         <div
-          className="ds-no-drag fixed inset-0 z-[92] flex items-center justify-center bg-black/58 px-4"
+          className="ds-no-drag fixed inset-0 z-[92] flex items-center justify-center bg-black/40 px-4 backdrop-blur-sm"
           onMouseDown={() => { setPlanEditError(null); setPlanEditDialog(null) }}
         >
           <div
             role="dialog"
             aria-modal="true"
             onMouseDown={(event) => event.stopPropagation()}
-            className="w-full max-w-[460px] rounded-[20px] border border-ds-border bg-ds-card p-5 shadow-2xl"
+            className="w-full max-w-[460px] rounded-2xl border border-ds-border bg-ds-card p-5 shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[15px] font-semibold text-ds-ink">{zh ? '编辑对话定时计划' : 'Edit Conversation Schedule'}</h3>
-              <button type="button" onClick={() => { setPlanEditError(null); setPlanEditDialog(null) }} className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover">
+              <button type="button" onClick={() => { setPlanEditError(null); setPlanEditDialog(null) }} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -1088,7 +1108,7 @@ export function ScheduleTasksView({
                 <input
                   value={planEditDialog.title}
                   onChange={(e) => setPlanEditDialog((cur) => cur ? { ...cur, title: e.target.value } : cur)}
-                  className="mt-1 h-9 w-full rounded-xl border border-ds-border bg-ds-main px-3 text-[13px] text-ds-ink outline-none focus:border-accent"
+                  className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-main px-3 text-[13px] text-ds-ink outline-none focus:border-accent"
                 />
               </label>
               <div>
@@ -1098,7 +1118,14 @@ export function ScheduleTasksView({
                     <span key={tm} className="inline-flex items-center gap-1 rounded-lg bg-accent/12 px-2 py-1 text-[12px] font-medium text-accent">
                       {tm}
                       {planEditDialog.times.length > 1 ? (
-                        <button type="button" onClick={() => setPlanEditDialog((cur) => cur ? { ...cur, times: cur.times.filter((v) => v !== tm) } : cur)} className="hover:opacity-70">×</button>
+                        <button
+                          type="button"
+                          onClick={() => setPlanEditDialog((cur) => cur ? { ...cur, times: cur.times.filter((v) => v !== tm) } : cur)}
+                          className="inline-flex items-center justify-center hover:opacity-70"
+                          aria-label={`Remove ${tm}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
                       ) : null}
                     </span>
                   ))}
@@ -1108,7 +1135,7 @@ export function ScheduleTasksView({
                     type="time"
                     defaultValue="18:00"
                     id="plan-add-time-input"
-                    className="h-9 rounded-xl border border-ds-border bg-ds-main px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent"
+                    className="h-9 rounded-lg border border-ds-border bg-ds-main px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent"
                   />
                   <button
                     type="button"
@@ -1119,9 +1146,10 @@ export function ScheduleTasksView({
                         setPlanEditDialog((cur) => cur ? { ...cur, times: [...new Set([...cur.times, val])].sort() } : cur)
                       }
                     }}
-                    className="h-9 rounded-xl border border-ds-border px-3 text-[12.5px] font-medium text-ds-ink hover:bg-ds-hover"
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-ds-border px-3 text-[12.5px] font-medium text-ds-ink transition hover:bg-ds-hover"
                   >
-                    + {zh ? '添加时间点' : 'Add time'}
+                    <Plus className="h-3.5 w-3.5" />
+                    {zh ? '添加时间点' : 'Add time'}
                   </button>
                 </div>
               </div>
@@ -1130,7 +1158,7 @@ export function ScheduleTasksView({
                 <select
                   value={planEditDialog.timezone}
                   onChange={(e) => setPlanEditDialog((cur) => cur ? { ...cur, timezone: e.target.value } : cur)}
-                  className="mt-1 h-9 w-full rounded-xl border border-ds-border bg-ds-main px-3 text-[13px] text-ds-ink outline-none focus:border-accent"
+                  className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-main px-3 text-[13px] text-ds-ink outline-none focus:border-accent"
                 >
                   {TIMEZONE_OPTIONS.filter((opt) => opt.value).map((opt) => (
                     <option key={opt.value} value={opt.value}>{zh ? opt.labelZh : opt.labelEn}</option>
@@ -1144,8 +1172,8 @@ export function ScheduleTasksView({
               </p>
             ) : null}
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => { setPlanEditError(null); setPlanEditDialog(null) }} className="h-8 rounded-xl border border-ds-border px-3.5 text-[12.5px] text-ds-muted hover:bg-ds-hover">{t('cancel')}</button>
-              <button type="button" onClick={() => void savePlanEdit()} className="h-8 rounded-xl bg-ds-userbubble px-4 text-[12.5px] font-semibold text-ds-userbubbleFg hover:opacity-90">{t('confirm')}</button>
+              <button type="button" onClick={() => { setPlanEditError(null); setPlanEditDialog(null) }} className="h-9 rounded-lg border border-ds-border bg-ds-card px-4 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink">{t('cancel')}</button>
+              <button type="button" onClick={() => void savePlanEdit()} className="h-9 rounded-lg bg-accent px-4 text-[13px] font-semibold text-white transition hover:brightness-105">{t('confirm')}</button>
             </div>
           </div>
         </div>
@@ -1201,7 +1229,7 @@ function ScheduleTaskDialog({
 
   return (
     <div
-      className="ds-no-drag fixed inset-0 z-[90] flex items-center justify-center bg-black/58 px-4 py-2"
+      className="ds-no-drag fixed inset-0 z-[90] flex items-center justify-center bg-black/40 px-4 py-2 backdrop-blur-sm"
       onMouseDown={onClose}
     >
       <form
@@ -1213,11 +1241,11 @@ function ScheduleTaskDialog({
           onSubmit()
         }}
         onMouseDown={(event) => event.stopPropagation()}
-        className="flex max-h-[calc(100vh-1rem)] w-full max-w-[760px] flex-col overflow-hidden rounded-[22px] border border-white/55 bg-ds-card shadow-[0_30px_90px_rgba(15,23,42,0.28)] dark:border-white/10"
+        className="flex max-h-[calc(100vh-1rem)] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_30px_90px_rgba(15,23,42,0.28)]"
       >
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-ds-border-muted px-6 py-3">
           <div className="min-w-0">
-            <h2 id="schedule-task-dialog-title" className="truncate text-[17px] font-semibold text-ds-ink">
+            <h2 id="schedule-task-dialog-title" className="truncate text-[15px] font-semibold text-ds-ink">
               {title}
             </h2>
           </div>
@@ -1348,10 +1376,10 @@ function ScheduleTaskDialog({
                                 const remaining = (draft.schedule.times ?? [draft.schedule.timeOfDay]).filter((item) => item !== tm)
                                 updateSchedule({ timeOfDay: remaining[0] ?? '09:00', times: remaining })
                               }}
-                              className="hover:opacity-70"
+                              className="inline-flex items-center justify-center hover:opacity-70"
                               aria-label={`Remove ${tm}`}
                             >
-                              ×
+                              <X className="h-3.5 w-3.5" />
                             </button>
                           ) : null}
                         </span>
@@ -1364,9 +1392,10 @@ function ScheduleTaskDialog({
                           const nextTime = candidates.find((c) => !existing.includes(c))
                           if (nextTime) updateSchedule({ times: [...existing, nextTime].sort() })
                         }}
-                        className="rounded-lg border border-ds-border px-2 py-0.5 text-[11px] text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                        aria-label="Add time"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-ds-border text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
                       >
-                        +
+                        <Plus className="h-3.5 w-3.5" />
                       </button>
                     </div>
                     <select
@@ -1449,7 +1478,7 @@ function ScheduleTaskDialog({
                       <Power className="h-4 w-4 shrink-0" strokeWidth={1.8} />
                       <span className="truncate">{t('scheduleTaskEnabled')}</span>
                     </span>
-                    <span className={`relative h-5 w-9 shrink-0 rounded-full transition ${draft.enabled ? 'bg-ds-ink' : 'bg-ds-border-strong'}`}>
+                    <span className={`relative h-5 w-9 shrink-0 rounded-full transition ${draft.enabled ? 'bg-accent' : 'bg-ds-border'}`}>
                       <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition ${draft.enabled ? 'left-[18px]' : 'left-0.5'}`} />
                     </span>
                   </button>
@@ -1469,7 +1498,7 @@ function ScheduleTaskDialog({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="inline-flex h-8 items-center gap-2 rounded-xl px-3 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            className="inline-flex h-9 items-center gap-2 rounded-lg px-3 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
           >
             <MoreHorizontal className="h-4 w-4" strokeWidth={1.8} />
             {t('scheduleAdvancedSettings')}
@@ -1478,13 +1507,13 @@ function ScheduleTaskDialog({
             <button
               type="button"
               onClick={onClose}
-              className="h-8 rounded-xl border border-ds-border bg-ds-card px-4 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+              className="h-9 rounded-lg border border-ds-border bg-ds-card px-4 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
             >
               {t('cancel')}
             </button>
             <button
               type="submit"
-              className="h-8 rounded-xl bg-ds-userbubble px-5 text-[13px] font-semibold text-ds-userbubbleFg transition hover:opacity-90"
+              className="h-9 rounded-lg bg-accent px-5 text-[13px] font-semibold text-white transition hover:brightness-105"
             >
               {t('confirm')}
             </button>

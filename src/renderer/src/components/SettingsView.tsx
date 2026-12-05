@@ -1,3 +1,4 @@
+import { KeyRound } from 'lucide-react'
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -618,7 +619,7 @@ export function SettingsView(): ReactElement {
         <p className="max-w-md text-sm text-red-700 dark:text-red-300">{msg}</p>
         <button
           type="button"
-          className="rounded-xl bg-ds-userbubble px-4 py-2 text-sm font-medium text-ds-userbubbleFg"
+          className="inline-flex h-9 items-center rounded-lg bg-accent px-4 text-[13px] font-medium text-white shadow-sm transition hover:brightness-105"
           onClick={goBack}
         >
           {t('back')}
@@ -766,7 +767,7 @@ export function SettingsView(): ReactElement {
   }
 
   const selectControlClass =
-    'w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30'
+    'h-9 w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30'
 
   const settingsSectionContext = {
     t,
@@ -858,37 +859,53 @@ export function SettingsView(): ReactElement {
       <div className="ds-settings-layout flex h-full min-h-0 min-w-0">
       <SettingsSidebar category={category} setCategory={setCategory} goBack={goBack} t={t} />
 
-      <div className="ds-settings-content ds-opaque-work-surface ds-no-drag min-h-0 min-w-0 flex-1 overflow-y-auto px-10 py-10">
+      <div className="ds-settings-content ds-opaque-work-surface ds-no-drag min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-7">
         <div className="ds-settings-content-body mx-auto min-w-0 max-w-3xl">
           {!activeApiKey.trim() ? (
-            <div className="mb-6 rounded-2xl border border-amber-300/80 bg-amber-50/95 px-5 py-4 text-amber-950 shadow-sm dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-100">
-              <div className="text-[15px] font-semibold">{t('apiKeyRequiredTitle')}</div>
-              <p className="mt-1 text-[13px] leading-6 text-amber-900/90 dark:text-amber-100/90">
-                {t('apiKeyRequiredBody')}
-              </p>
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/8 px-4 py-3 text-ds-ink">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                  <KeyRound className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-semibold text-ds-ink">{t('apiKeyRequiredTitle')}</div>
+                  <p className="mt-0.5 text-[12.5px] leading-5 text-ds-muted">
+                    {t('apiKeyRequiredBody')}
+                  </p>
+                </div>
+              </div>
+              {category !== 'providers' ? (
+                <button
+                  type="button"
+                  onClick={() => setCategory('providers')}
+                  className="inline-flex h-8 shrink-0 items-center rounded-lg border border-amber-500/35 bg-amber-500/12 px-3 text-[12.5px] font-semibold text-amber-800 transition hover:bg-amber-500/20 dark:text-amber-200"
+                >
+                  {t('apiKeyRequiredAction')}
+                </button>
+              ) : null}
             </div>
           ) : null}
 
           {portError && saveStatus === 'error' ? (
             <div
               role="alert"
-              className="mb-6 rounded-2xl border border-red-300/80 bg-red-50/95 px-5 py-4 text-red-900 shadow-sm dark:border-red-700/60 dark:bg-red-950/35 dark:text-red-100"
+              className="mb-5 rounded-xl border border-red-500/25 bg-red-500/8 px-4 py-3 text-red-900 dark:text-red-100"
             >
-              <div className="text-[14px] font-semibold">{t('autoApplyBlocked')}</div>
-              <p className="mt-1 text-[13px] leading-6 text-red-800/90 dark:text-red-100/90">
+              <div className="text-[13.5px] font-semibold">{t('autoApplyBlocked')}</div>
+              <p className="mt-0.5 text-[12.5px] leading-5 opacity-90">
                 {portError}
               </p>
             </div>
           ) : null}
 
-          <div className="ds-settings-header mb-8 flex min-w-0 flex-wrap items-start justify-between gap-4">
+          <div className="ds-settings-header mb-6 flex min-w-0 flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
-              <h1 className="text-2xl font-semibold tracking-tight text-ds-ink">{t('title')}</h1>
-              <p className="mt-1 text-[14px] text-ds-muted">{t('subtitle')}</p>
+              <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-ds-ink">{t('title')}</h1>
+              <p className="mt-1 text-[13px] text-ds-muted">{t('subtitle')}</p>
             </div>
             <span
               title={saveStatus === 'error' && saveError ? saveError : undefined}
-              className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-medium ${
+              className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium ${
                 portError
                   ? 'bg-amber-500/15 text-amber-700 dark:text-amber-200'
                   : saveStatus === 'saved'

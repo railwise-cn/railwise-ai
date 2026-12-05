@@ -100,29 +100,31 @@ export function ReadonlyConnectorSetup({ entry, onClose, onInstall, onChanged }:
 
   const checkEvidence = currentMcpConnectionCheck(server)
   return <div className="ds-connector-overlay fixed inset-0 z-40 bg-black/30" onMouseDown={event => { if (event.currentTarget === event.target) onClose() }}>
-    <aside role="dialog" aria-modal="true" aria-label={entry.package.name} className="absolute inset-y-0 right-0 w-full max-w-[600px] overflow-y-auto border-l border-ds-border bg-ds-card p-5 shadow-xl">
-      <header className="flex items-center justify-between"><h2 className="text-base font-semibold">{entry.package.name}</h2><button ref={closeRef} type="button" onClick={onClose} aria-label={t('readonlyConnectorCloseLabel', '关闭连接详情')} className="rounded p-2 hover:bg-ds-hover"><X className="h-4 w-4" /></button></header>
-      <p className="mt-5 text-sm leading-6 text-ds-muted">{entry.package.summary}</p>
-      {amap ? <>
-        <button type="button" onClick={() => void window.workwise.openExternal('https://console.amap.com/dev/key/app').catch(() => setMessage(t('readonlyConnectorOpenAmapConsoleFailed', '无法打开高德控制台，请检查默认浏览器。')))} className="mt-4 inline-flex items-center gap-2 text-sm text-accent">{t('readonlyConnectorGetAmapKey', '获取高德 Web 服务 Key')}<ExternalLink className="h-3.5 w-3.5" /></button>
-        <label className="mt-4 block text-sm">{t('readonlyConnectorAmapKeyLabel', 'Web 服务 Key')}<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder={server?.credentialRef ? t('readonlyConnectorAmapKeyPlaceholderExisting', '已保存，可填写新的 Key') : t('readonlyConnectorAmapKeyPlaceholderNew', '在高德控制台创建的 Key')} className="mt-2 h-10 w-full rounded-md border border-ds-border bg-ds-page px-3" /></label>
-      </> : <>
-        <p className="mt-4 text-sm leading-6">{t('readonlyConnectorZoteroSetup', '打开 Zotero，在“设置 → 高级”中允许本机应用连接。此连接器仅访问本机已同步文献。')}</p>
-        <p className="mt-3 text-xs leading-5 text-ds-muted">{t('readonlyConnectorZoteroLicense', '固定版本 0.17.0，采用 MIT AND AGPL-3.0-or-later，由用户独立从上游安装。保留完整许可证，仅启用本机只读工具。semantic、PDF 扩展和写入授权保持关闭。')}</p>
-        {!server ? <button type="button" onClick={onInstall} className="mt-4 rounded-md border border-ds-border px-4 py-2 text-sm hover:bg-ds-hover">{t('readonlyConnectorReviewInstall', '审阅并安装')}</button> : null}
-      </>}
-      <div className="mt-5 flex flex-wrap gap-3">
-        <button type="button" disabled={busy || (!amap && !server)} onClick={() => void check()} className="inline-flex items-center gap-2 rounded-md border border-ds-border px-4 py-2 text-sm hover:bg-ds-hover disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{amap && key ? t('readonlyConnectorSaveAndCheck', '保存并检查') : t('readonlyConnectorCheck', '检查连接')}</button>
-        {server ? <button type="button" disabled={busy || (!server.enabled && !connected)} onClick={() => void toggle()} className="rounded-md border border-ds-border px-4 py-2 text-sm hover:bg-ds-hover disabled:opacity-50">{server.enabled ? t('readonlyConnectorDisable', '停用') : t('readonlyConnectorEnable', '启用只读工具')}</button> : null}
+    <aside role="dialog" aria-modal="true" aria-label={entry.package.name} className="absolute inset-y-0 right-0 flex w-full max-w-[600px] flex-col border-l border-ds-border bg-ds-card shadow-xl">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-ds-border-muted px-4"><h2 className="truncate text-[14px] font-semibold">{entry.package.name}</h2><button ref={closeRef} type="button" onClick={onClose} aria-label={t('readonlyConnectorCloseLabel', '关闭连接详情')} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"><X className="h-4 w-4" /></button></header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
+        <p className="mt-5 text-sm leading-6 text-ds-muted">{entry.package.summary}</p>
+        {amap ? <>
+          <button type="button" onClick={() => void window.workwise.openExternal('https://console.amap.com/dev/key/app').catch(() => setMessage(t('readonlyConnectorOpenAmapConsoleFailed', '无法打开高德控制台，请检查默认浏览器。')))} className="mt-4 inline-flex items-center gap-2 text-sm text-accent hover:underline">{t('readonlyConnectorGetAmapKey', '获取高德 Web 服务 Key')}<ExternalLink className="h-3.5 w-3.5" /></button>
+          <label className="mt-4 block text-sm">{t('readonlyConnectorAmapKeyLabel', 'Web 服务 Key')}<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder={server?.credentialRef ? t('readonlyConnectorAmapKeyPlaceholderExisting', '已保存，可填写新的 Key') : t('readonlyConnectorAmapKeyPlaceholderNew', '在高德控制台创建的 Key')} className="mt-2 h-9 w-full rounded-lg border border-ds-border bg-ds-main px-3 text-[13px]" /></label>
+        </> : <>
+          <p className="mt-4 text-sm leading-6">{t('readonlyConnectorZoteroSetup', '打开 Zotero，在“设置 → 高级”中允许本机应用连接。此连接器仅访问本机已同步文献。')}</p>
+          <p className="mt-3 text-xs leading-5 text-ds-muted">{t('readonlyConnectorZoteroLicense', '固定版本 0.17.0，采用 MIT AND AGPL-3.0-or-later，由用户独立从上游安装。保留完整许可证，仅启用本机只读工具。semantic、PDF 扩展和写入授权保持关闭。')}</p>
+          {!server ? <button type="button" onClick={onInstall} className="mt-4 h-9 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium transition hover:bg-ds-hover">{t('readonlyConnectorReviewInstall', '审阅并安装')}</button> : null}
+        </>}
+        <div className="mt-5 flex flex-wrap gap-2.5">
+          <button type="button" disabled={busy || (!amap && !server)} onClick={() => void check()} className="inline-flex h-9 items-center gap-2 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium transition hover:bg-ds-hover disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{amap && key ? t('readonlyConnectorSaveAndCheck', '保存并检查') : t('readonlyConnectorCheck', '检查连接')}</button>
+          {server ? <button type="button" disabled={busy || (!server.enabled && !connected)} onClick={() => void toggle()} className={`h-9 rounded-lg px-3.5 text-[13px] font-semibold transition disabled:opacity-50 ${server.enabled ? 'border border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover' : 'bg-accent text-white hover:brightness-105'}`}>{server.enabled ? t('readonlyConnectorDisable', '停用') : t('readonlyConnectorEnable', '启用只读工具')}</button> : null}
+        </div>
+        <p className="mt-3 text-xs leading-5 text-ds-muted">{t('readonlyConnectorEnableHint', '检查连接后启用工具，再从原任务选择继续。')}</p>
+        {checkEvidence ? <div className="mt-4 rounded-lg border border-ds-border p-3 text-sm leading-6">
+          <p role="status">{mcpToolDiscoveryPassed(server) ? t('readonlyConnectorCheckPassed', { count: checkEvidence.toolCount, defaultValue: '连接检查通过（{{count}} 项工具）' }) : t('readonlyConnectorCheckFailed', '连接检查未通过')}</p>
+          <time dateTime={checkEvidence.checkedAt} className="text-xs text-ds-muted">{new Date(checkEvidence.checkedAt).toLocaleString()}</time>
+          <p className="text-xs text-ds-muted">{t('readonlyConnectorReceiptHint', '业务调用结果见任务详情中的操作回执。')}</p>
+        </div> : null}
+        {message ? <p role="status" className="mt-4 rounded-lg border border-ds-border p-3 text-sm leading-6">{message}</p> : null}
+        <TechnicalDetails detail={detail} />
       </div>
-      <p className="mt-3 text-xs leading-5 text-ds-muted">{t('readonlyConnectorEnableHint', '检查连接后启用工具，再从原任务选择继续。')}</p>
-      {checkEvidence ? <div className="mt-4 rounded-lg border border-ds-border p-3 text-sm leading-6">
-        <p role="status">{mcpToolDiscoveryPassed(server) ? t('readonlyConnectorCheckPassed', { count: checkEvidence.toolCount, defaultValue: '连接检查通过（{{count}} 项工具）' }) : t('readonlyConnectorCheckFailed', '连接检查未通过')}</p>
-        <time dateTime={checkEvidence.checkedAt} className="text-xs text-ds-muted">{new Date(checkEvidence.checkedAt).toLocaleString()}</time>
-        <p className="text-xs text-ds-muted">{t('readonlyConnectorReceiptHint', '业务调用结果见任务详情中的操作回执。')}</p>
-      </div> : null}
-      {message ? <p role="status" className="mt-4 rounded-lg border border-ds-border p-3 text-sm leading-6">{message}</p> : null}
-      <TechnicalDetails detail={detail} />
     </aside>
   </div>
 }

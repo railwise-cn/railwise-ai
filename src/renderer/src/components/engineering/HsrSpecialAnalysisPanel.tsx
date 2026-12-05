@@ -611,10 +611,10 @@ export function HsrSpecialAnalysisPanel({
       className="engineering-studio-card mt-4 overflow-hidden"
       data-testid="hsr-special-analysis-panel"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-gradient-to-r from-blue-50/60 via-white to-indigo-50/45 px-5 py-3.5 dark:border-white/10 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-border-muted bg-ds-subtle px-5 py-3.5">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="rounded bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
               工程专项核算与预测工作台
             </span>
             <h3 className="text-[14px] font-semibold text-ds-ink">
@@ -631,11 +631,11 @@ export function HsrSpecialAnalysisPanel({
             type="button"
             disabled={busy || !runtimeReady}
             onClick={() => void hydratePersistedRuns()}
-            className="inline-flex h-8 items-center rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"
           >
             读取历史演算
           </button>
-          <div className="inline-flex rounded-xl border border-slate-200/85 bg-slate-100/90 p-0.5 text-[11.5px] dark:border-white/10 dark:bg-white/[0.06]">
+          <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-ds-border-muted bg-ds-card p-1 text-[12px]">
           {(
             [
               ['settlement', '沉降回归预测与稳定评估'],
@@ -647,9 +647,9 @@ export function HsrSpecialAnalysisPanel({
               key={id}
               type="button"
               onClick={() => setSubTab(id)}
-              className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+              className={`h-7 shrink-0 whitespace-nowrap rounded-[6px] px-3 font-medium transition ${
                 subTab === id
-                  ? 'bg-white text-slate-950 shadow-2xs dark:bg-white/15 dark:text-white'
+                  ? 'bg-accent text-white shadow-2xs hover:brightness-105'
                   : 'text-ds-muted hover:text-ds-ink'
               }`}
             >
@@ -674,7 +674,7 @@ export function HsrSpecialAnalysisPanel({
                 aria-label="选择适用行业规范标准"
                 value={settlementStandard}
                 onChange={(e) => setSettlementStandard(e.target.value as typeof settlementStandard)}
-                className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
               >
                 <option value="building-jgj8">建筑与市政地基沉降（JGJ 8-2016 稳定速率标准）</option>
                 <option value="pit-gb50497">深基坑与周边构筑物沉降（GB 50497-2019）</option>
@@ -684,7 +684,7 @@ export function HsrSpecialAnalysisPanel({
               <select
                 value={structureType}
                 onChange={(e) => setStructureType(e.target.value as HsrStructureType)}
-                className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
               >
                 <option value="bridge-pier">桥梁墩台 / 建筑基础（工后 ≤15mm · 差异 ≤5mm）</option>
                 <option value="subgrade">路基 / 场平断面（工后沉降 ≤15mm）</option>
@@ -694,7 +694,7 @@ export function HsrSpecialAnalysisPanel({
               <select
                 value={preferredModel}
                 onChange={(e) => setPreferredModel(e.target.value as SettlementModelId)}
-                className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
               >
                 <option value="auto-best">自动优选 R 最高回归模型</option>
                 <option value="load-time-exponential">荷载-时间指数曲线法（通用加载固结模型）</option>
@@ -706,7 +706,7 @@ export function HsrSpecialAnalysisPanel({
                 type="button"
                 disabled={busy}
                 onClick={() => void runSettlementEval(!hasDataset && !settlementCsvDraft.trim())}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-accent px-3.5 font-semibold text-white hover:brightness-105 disabled:opacity-50"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3.5 font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
               >
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
                 <span>{hasDataset || settlementCsvDraft.trim() ? '拟合当前台账并评估稳定性' : '运行多模型沉降回归示范'}</span>
@@ -715,11 +715,11 @@ export function HsrSpecialAnalysisPanel({
                 type="button"
                 disabled={busy}
                 onClick={() => void runSettlementEval(true)}
-                className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
               >
                 <span>载入示例数据</span>
               </button>
-              <label className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover">
+              <label className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover">
                 <span>导入沉降表 (.csv/.xlsx)</span>
                 <input
                   type="file"
@@ -751,13 +751,13 @@ export function HsrSpecialAnalysisPanel({
                     [
                       `# ${projectName} 沉降回归预测与稳定性评估报告`,
                       '',
-                      settlementIsDemo ? '> ⚠️ 声明：本报告基于内置示例数据演算，仅用于方法演示，不得作为正式工程验收依据。' : '> 说明：本报告由确定性四模型回归引擎生成（AI 辅助审阅草稿，待专业工程师复核签认）。',
+                      settlementIsDemo ? '> 声明：本报告基于内置示例数据演算，仅用于方法演示，不得作为正式工程验收依据。' : '> 说明：本报告由确定性四模型回归引擎生成（AI 辅助审阅草稿，待专业工程师复核签认）。',
                       '',
                       settlementReport.summaryMarkdown
                     ].join('\n')
                   )
                 }
-                className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"
               >
                 <span>保存报告 (.md)</span>
               </button>
@@ -778,7 +778,7 @@ export function HsrSpecialAnalysisPanel({
                     }），审阅「${projectName}」的四模型沉降回归预测与稳定性评估结果：\n${settlementReport.summaryMarkdown}\n请重点核查相关系数 R、近期沉降速率、工后剩余沉降及相邻差异沉降，出具评估咨询意见草稿。`
                   )
                 }
-                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>让 Survey AI 出具沉降稳定评估报告</span>
@@ -806,9 +806,9 @@ export function HsrSpecialAnalysisPanel({
                     key={pe.pointId}
                     type="button"
                     onClick={() => setSelectedSettlementPtIdx(idx)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                    className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-semibold transition ${
                       idx === selectedSettlementPtIdx
-                        ? 'border-blue-600 bg-blue-600 text-white'
+                        ? 'border-accent bg-accent text-white hover:brightness-105'
                         : 'border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover'
                     }`}
                   >
@@ -938,7 +938,7 @@ export function HsrSpecialAnalysisPanel({
               {activeSettlementPt ? (
                 <div className="overflow-x-auto rounded-xl border border-ds-border-muted">
                   <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3.5 py-2">预测回归模型</th>
                         <th className="whitespace-nowrap px-3.5 py-2">相关系数 R (规范 ≥{(activeSettlementPt.correlationLimitR ?? 0.92).toFixed(2)})</th>
@@ -961,7 +961,7 @@ export function HsrSpecialAnalysisPanel({
                           <td className="px-3.5 py-2 font-medium text-ds-ink">
                             {m.modelLabelZh}
                             {m.modelId === activeSettlementPt.selectedModel.modelId ? (
-                              <span className="ml-2 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              <span className="ml-2 rounded-md bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-white">
                                 当前选用
                               </span>
                             ) : null}
@@ -1002,7 +1002,7 @@ export function HsrSpecialAnalysisPanel({
                 aria-label="选择隧道监控量测行业规范"
                 value={tunnelStandard}
                 onChange={(e) => setTunnelStandard(e.target.value as typeof tunnelStandard)}
-                className="h-8.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
               >
                 <option value="highway-jtg">公路/市政山岭隧道（JTG / GB 50026）</option>
                 <option value="metro-gb50308">地铁盾构与暗挖区间（GB/T 50308）</option>
@@ -1011,14 +1011,14 @@ export function HsrSpecialAnalysisPanel({
               <input
                 value={saaSectionName}
                 onChange={(e) => setSaaSectionName(e.target.value)}
-                className="h-8.5 w-60 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
+                className="h-8 w-60 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
               />
               <label className="flex items-center gap-1.5 text-[11.5px] text-ds-muted">
                 <span>期次</span>
                 <input
                   value={saaEpochLabel}
                   onChange={(e) => setSaaEpochLabel(e.target.value)}
-                  className="h-8.5 w-28 rounded-lg border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink"
+                  className="h-8 w-28 rounded-lg border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink"
                 />
               </label>
               <label className="flex items-center gap-1.5 text-[11.5px] text-ds-muted">
@@ -1026,7 +1026,7 @@ export function HsrSpecialAnalysisPanel({
                 <input
                   value={saaSegmentLengthM}
                   onChange={(e) => setSaaSegmentLengthM(e.target.value)}
-                  className="h-8.5 w-16 rounded-lg border border-ds-border bg-ds-card px-2 font-mono text-[12px] text-ds-ink"
+                  className="h-8 w-16 rounded-lg border border-ds-border bg-ds-card px-2 font-mono text-[12px] text-ds-ink"
                 />
               </label>
               <label className="flex items-center gap-1.5 text-[11.5px] text-ds-muted">
@@ -1034,14 +1034,14 @@ export function HsrSpecialAnalysisPanel({
                 <input
                   value={saaUltimateMm}
                   onChange={(e) => setSaaUltimateMm(e.target.value)}
-                  className="h-8.5 w-20 rounded-lg border border-ds-border bg-ds-card px-2 font-mono text-[12px] text-ds-ink"
+                  className="h-8 w-20 rounded-lg border border-ds-border bg-ds-card px-2 font-mono text-[12px] text-ds-ink"
                 />
               </label>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void runTunnelSaaEval(false)}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
               >
                 <TrendingDown className="h-3.5 w-3.5" />
                 <span>重构 SAA 全断面轮廓与收敛场</span>
@@ -1050,12 +1050,12 @@ export function HsrSpecialAnalysisPanel({
                 type="button"
                 disabled={busy}
                 onClick={loadDemoTunnelData}
-                className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
               >
                 <span>填入示例数据</span>
               </button>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {saaResult ? (
                 <button
                   type="button"
@@ -1076,7 +1076,7 @@ export function HsrSpecialAnalysisPanel({
                       ].join('\n')
                     )
                   }
-                  className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"
                 >
                   <span>保存报告 (.md)</span>
                 </button>
@@ -1095,7 +1095,7 @@ export function HsrSpecialAnalysisPanel({
                     }），审查以下隧道信息化量测成果：\n1. SAA全断面重构：${saaResult.summaryZh}\n2. DSMS激光收敛：${dsmsResult?.adviceZh ?? '—'}\n给出围岩稳定性研判与支护施工建议。`
                   )
                 }
-                className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Survey AI 围岩稳定性研判</span>
@@ -1105,12 +1105,12 @@ export function HsrSpecialAnalysisPanel({
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             <label className="block space-y-1 text-[11.5px] text-ds-muted">
-              <span className="flex items-center justify-between">
+              <span className="flex flex-wrap items-center justify-between gap-2">
                 <span>实测 SAA 节段倾角数据（每行：基准倾角deg, 本期倾角deg；留空将使用内置示例）</span>
                 <input
                   type="file"
                   accept=".csv,.txt,.xlsx"
-                  className="max-w-[140px] text-[10.5px]"
+                  className="max-w-[140px] text-[11px]"
                   onChange={(e) => {
                     const file = e.currentTarget.files?.[0]
                     e.currentTarget.value = ''
@@ -1131,12 +1131,12 @@ export function HsrSpecialAnalysisPanel({
               />
             </label>
             <label className="block space-y-1 text-[11.5px] text-ds-muted">
-              <span className="flex items-center justify-between">
+              <span className="flex flex-wrap items-center justify-between gap-2">
                 <span>实测 DSMS 弦长收敛数据（每行：观测天数day, 测线弦长m；可选）</span>
                 <input
                   type="file"
                   accept=".csv,.txt,.xlsx"
-                  className="max-w-[140px] text-[10.5px]"
+                  className="max-w-[140px] text-[11px]"
                   onChange={(e) => {
                     const file = e.currentTarget.files?.[0]
                     e.currentTarget.value = ''
@@ -1216,16 +1216,16 @@ export function HsrSpecialAnalysisPanel({
                 <div className="rounded-xl border border-ds-border-muted bg-ds-card p-3.5 text-[12px]">
                   <div className="font-semibold text-ds-ink">SAA 全断面三维/断面积分指标</div>
                   <div className="mt-2 grid grid-cols-3 gap-2 font-mono">
-                    <div className="rounded-lg bg-slate-50 p-2 dark:bg-white/5">
-                      <div className="font-sans text-[10.5px] text-ds-muted">拱顶下沉 ΔZ</div>
+                    <div className="rounded-lg bg-ds-subtle p-2">
+                      <div className="font-sans text-[11px] text-ds-muted">拱顶下沉 ΔZ</div>
                       <div className="mt-0.5 text-[15px] font-bold text-ds-ink">{saaResult.crownSettlementMm.toFixed(2)} mm</div>
                     </div>
-                    <div className="rounded-lg bg-slate-50 p-2 dark:bg-white/5">
-                      <div className="font-sans text-[10.5px] text-ds-muted">拱腰水平收敛</div>
+                    <div className="rounded-lg bg-ds-subtle p-2">
+                      <div className="font-sans text-[11px] text-ds-muted">拱腰水平收敛</div>
                       <div className="mt-0.5 text-[15px] font-bold text-ds-ink">{saaResult.waistConvergenceMm.toFixed(2)} mm</div>
                     </div>
-                    <div className="rounded-lg bg-slate-50 p-2 dark:bg-white/5">
-                      <div className="font-sans text-[10.5px] text-ds-muted">最大径向位移</div>
+                    <div className="rounded-lg bg-ds-subtle p-2">
+                      <div className="font-sans text-[11px] text-ds-muted">最大径向位移</div>
                       <div className="mt-0.5 text-[15px] font-bold text-ds-ink">{saaResult.maxRadialInwardMm.toFixed(2)} mm</div>
                     </div>
                   </div>
@@ -1270,7 +1270,7 @@ export function HsrSpecialAnalysisPanel({
                 aria-label="选择轨道精调行业规范"
                 value={trackStandard}
                 onChange={(e) => setTrackStandard(e.target.value as 'hsr-tb10601' | 'metro-gb50308')}
-                className="h-8 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] text-ds-ink outline-none focus:border-accent"
+                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] text-ds-ink outline-none focus:border-accent"
               >
                 <option value="hsr-tb10601">高速铁路无砟轨道（TB 10601：轨距±1.0mm / 10m弦≤1.5mm）</option>
                 <option value="metro-gb50308">城市轨道交通整体道床（GB/T 50308：轨距±2.0mm / 10m弦≤2.0mm）</option>
@@ -1281,7 +1281,7 @@ export function HsrSpecialAnalysisPanel({
                 type="button"
                 disabled={busy}
                 onClick={() => void runSlabTrackEval(false)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
               >
                 <Activity className="h-3.5 w-3.5" />
                 <span>运行长短弦平顺性核算</span>
@@ -1290,11 +1290,11 @@ export function HsrSpecialAnalysisPanel({
                 type="button"
                 disabled={busy}
                 onClick={loadDemoSlabTrackData}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
               >
                 <span>填入示例数据</span>
               </button>
-              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover">
+              <label className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover">
                 <span>导入轨检表 (.csv/.xlsx)</span>
                 <input
                   type="file"
@@ -1323,7 +1323,7 @@ export function HsrSpecialAnalysisPanel({
                       [
                         `# ${projectName} 轨道与线路几何平顺性核算报告`,
                         '',
-                        slabIsDemo ? '> ⚠️ 声明：本报告基于内置 360m 示例段演算，仅用于方法演示。' : '> 说明：本报告由确定性长短弦矢度核算引擎生成（待专业工程师复核签认）。',
+                        slabIsDemo ? '> 声明：本报告基于内置 360m 示例段演算，仅用于方法演示。' : '> 说明：本报告由确定性长短弦矢度核算引擎生成（待专业工程师复核签认）。',
                         '',
                         `- 适用规范：${slabReport.standardLabelZh ?? trackStandard}`,
                         `- 核算全长：${slabReport.totalLengthM.toFixed(1)} m（${slabReport.sleeperCount} 处精调断面）`,
@@ -1337,7 +1337,7 @@ export function HsrSpecialAnalysisPanel({
                       ].join('\n')
                     )
                   }
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
                 >
                   <span>保存报告 (.md)</span>
                 </button>
@@ -1364,29 +1364,29 @@ export function HsrSpecialAnalysisPanel({
           ) : null}
 
           {slabReport ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
-              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">轨距偏差 (≤{(slabReport.limits?.gaugeMm ?? 1.0).toFixed(1)}mm)</div>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(124px,1fr))] gap-3">
+              <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-2.5">
+                <div className="text-[11px] text-ds-muted">轨距偏差 (≤{(slabReport.limits?.gaugeMm ?? 1.0).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">±{slabReport.maxAbsGaugeDevMm.toFixed(2)}</div>
               </div>
-              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">水平/超高 (≤{(slabReport.limits?.crossLevelMm ?? 1.0).toFixed(1)}mm)</div>
+              <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-2.5">
+                <div className="text-[11px] text-ds-muted">水平/超高 (≤{(slabReport.limits?.crossLevelMm ?? 1.0).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">±{slabReport.maxAbsCrossLevelDevMm.toFixed(2)}</div>
               </div>
-              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">3m扭曲 (≤{(slabReport.limits?.twist3mMm ?? 1.5).toFixed(1)}mm)</div>
+              <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-2.5">
+                <div className="text-[11px] text-ds-muted">3m扭曲 (≤{(slabReport.limits?.twist3mMm ?? 1.5).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxAbsTwist3mMm.toFixed(2)}</div>
               </div>
-              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">10m短弦矢度 (≤{(slabReport.limits?.chord10mMm ?? 1.5).toFixed(1)}mm)</div>
+              <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-2.5">
+                <div className="text-[11px] text-ds-muted">10m短弦矢度 (≤{(slabReport.limits?.chord10mMm ?? 1.5).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxChord10mProfileMm.toFixed(2)}</div>
               </div>
-              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">30m中弦矢度 (≤{(slabReport.limits?.chord30mMm ?? 2.0).toFixed(1)}mm)</div>
+              <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-2.5">
+                <div className="text-[11px] text-ds-muted">30m中弦矢度 (≤{(slabReport.limits?.chord30mMm ?? 2.0).toFixed(1)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-ds-ink">{slabReport.maxChord30mProfileMm.toFixed(2)}</div>
               </div>
-              <div className="rounded-xl border border-ds-border-muted bg-slate-50/70 p-2.5 dark:bg-white/[0.02]">
-                <div className="text-[10.5px] text-ds-muted">300m长弦矢度 (≤{(slabReport.limits?.chord300mMm ?? 10.0).toFixed(0)}mm)</div>
+              <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-2.5">
+                <div className="text-[11px] text-ds-muted">300m长弦矢度 (≤{(slabReport.limits?.chord300mMm ?? 10.0).toFixed(0)}mm)</div>
                 <div className="mt-1 font-mono text-[16px] font-bold text-emerald-700 dark:text-emerald-300">
                   {slabReport.maxChord300mProfileMm.toFixed(2)}
                 </div>

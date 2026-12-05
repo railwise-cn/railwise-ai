@@ -6,6 +6,10 @@ import {
   resolveKunImageGenerationSettings
 } from '@shared/app-settings'
 import { SecretInput, SettingsCard, SettingRow, Toggle } from './settings-controls'
+import {
+  formatProviderConnectionMessage,
+  getProviderConnectionTester
+} from '../lib/provider-connection'
 
 const DEFAULT_IMAGE_GENERATION = {
   enabled: false,
@@ -130,31 +134,58 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
       const baseUrl = (resolved.baseUrl || '').trim().replace(/\/+$/, '')
       const apiKey = (resolved.apiKey || '').trim()
       const model = (modelDraft.trim() || resolved.model || '').trim()
+      const locale = typeof form?.locale === 'string' ? form.locale : 'zh'
       if (!baseUrl || !apiKey || !model) {
         const missing = [
           !baseUrl ? 'Base URL' : '',
           !apiKey ? 'API Key' : '',
           !model ? 'Model' : ''
         ].filter(Boolean)
-        setConnectionStatus({ ok: false, message: `配置不完整，缺少：${missing.join('、')}` })
+        setConnectionStatus({
+          ok: false,
+          message: locale === 'en'
+            ? `Incomplete settings, missing: ${missing.join(', ')}`
+            : `配置不完整，缺少：${missing.join('、')}`
+        })
         return
       }
-      const probeUrl = resolved.protocol === 'minimax-image'
+      const tester = getProviderConnectionTester()
+      if (!tester) {
+        setConnectionStatus({
+          ok: false,
+          message: locale === 'en'
+            ? 'Connection test is unavailable in this build.'
+            : '当前环境暂不支持主进程连接检测。'
+        })
+        return
+      }
+      const probeBaseUrl = resolved.protocol === 'minimax-image'
         ? baseUrl
-        : `${baseUrl.replace(/\/images\/(?:generations|edits)$/i, '')}/models`
-      const started = Date.now()
-      const res = await fetch(probeUrl, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(10_000)
+        : baseUrl.replace(/\/images\/(?:generations|edits)$/i, '')
+      const result = await tester({
+        baseUrl: probeBaseUrl,
+        apiKey,
+        model,
+        apiFormat: resolved.protocol === 'minimax-image' ? 'minimax-image' : 'chat_completions',
+        timeoutMs: 12_000
       })
-      const ms = Date.now() - started
-      if (res.ok) {
-        setConnectionStatus({ ok: true, message: `连接成功（HTTP ${res.status}，${ms}ms，模型：${model}）` })
-      } else if (res.status === 404 || res.status === 405) {
-        setConnectionStatus({ ok: true, message: `端点可达（HTTP ${res.status}，${ms}ms；接口不支持 GET 探测，凭据配置已就绪）` })
+      if (result.ok) {
+        setConnectionStatus({
+          ok: true,
+          message: `${formatProviderConnectionMessage(result, locale)} · ${model}`
+        })
+      } else if (result.status === 405) {
+        setConnectionStatus({
+          ok: true,
+          message: locale === 'en'
+            ? `Endpoint reachable (HTTP 405, ${result.latencyMs}ms; GET probe unsupported, credentials ready)`
+            : `端点可达（HTTP 405，${result.latencyMs}ms；接口不支持 GET 探测，凭据配置已就绪）`
+        })
       } else {
-        setConnectionStatus({ ok: false, message: `连接失败（HTTP ${res.status}，${ms}ms）` })
+        setConnectionStatus({
+          ok: false,
+          message: formatProviderConnectionMessage(result, locale)
+        })
       }
     } catch (error) {
       setConnectionStatus({
@@ -241,7 +272,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                 description={t('imageGenBaseUrlDesc')}
                 control={
                   <input
-                    className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
+                    className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                     value={imageGeneration.baseUrl}
                     placeholder={t('imageGenBaseUrlPlaceholder')}
                     onChange={(e) => updateImageGeneration({ baseUrl: e.target.value })}
@@ -273,7 +304,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
               <div className="w-full min-w-0 md:max-w-md">
                 <input
                   list="image-generation-model-options"
-                  className="w-full min-w-0 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                  className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                   value={modelDraft}
                   placeholder={t('imageGenModelPlaceholder')}
                   onChange={(e) => setModelDraft(e.target.value)}
@@ -296,7 +327,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             control={
               <div className="grid gap-1">
                 <input
-                  className="w-40 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                  className="w-40 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                   value={defaultSizeDraft}
                   placeholder="1024x1024"
                   onChange={(e) => {
@@ -323,7 +354,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                 min={10000}
                 max={600000}
                 step={10000}
-                className="w-32 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[14px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+                className="w-32 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                 value={timeoutDraft}
                 onChange={(e) => setTimeoutDraft(e.target.value)}
                 onBlur={commitTimeoutDraft}
@@ -342,7 +373,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                   type="button"
                   disabled={testingConnection}
                   onClick={() => void handleTestConnection()}
-                  className="inline-flex h-9 w-fit items-center gap-2 rounded-xl border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
+                  className="inline-flex h-9 w-fit items-center gap-2 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"
                 >
                   {testingConnection ? t('testing', { defaultValue: '测试中…' }) : t('testConnection', { defaultValue: '测试连接' })}
                 </button>

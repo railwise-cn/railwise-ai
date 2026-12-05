@@ -1215,14 +1215,14 @@ export function PlaneNetworkDiagram({
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 pb-2 text-[11px] dark:border-white/10">
         <div className="flex flex-wrap items-center gap-1.5">
           {geometry.isFreeStationCpiii ? (
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-white/10 dark:bg-white/5">
+            <div className="inline-flex max-w-full flex-wrap rounded-lg border border-ds-border-muted bg-ds-subtle p-0.5">
               <button
                 type="button"
                 onClick={() => setViewModeChoice('cpiii-schematic')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                   effectiveMode === 'cpiii-schematic'
-                    ? 'bg-blue-600 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                    ? 'bg-accent text-white shadow-2xs hover:brightness-105'
+                    : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >
                 标准 CPIII 边角交会网形图
@@ -1230,10 +1230,10 @@ export function PlaneNetworkDiagram({
               <button
                 type="button"
                 onClick={() => setViewModeChoice('unfolded')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                   effectiveMode === 'unfolded'
-                    ? 'bg-blue-600 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                    ? 'bg-accent text-white shadow-2xs hover:brightness-105'
+                    : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >
                 真实轨距展开图
@@ -1241,24 +1241,24 @@ export function PlaneNetworkDiagram({
               <button
                 type="button"
                 onClick={() => setViewModeChoice('true-plan')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                   effectiveMode === 'true-plan'
-                    ? 'bg-blue-600 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                    ? 'bg-accent text-white shadow-2xs hover:brightness-105'
+                    : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >
                 1:1 真实坐标曲线图
               </button>
             </div>
           ) : geometry.isCorridor ? (
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-white/10 dark:bg-white/5">
+            <div className="inline-flex max-w-full flex-wrap rounded-lg border border-ds-border-muted bg-ds-subtle p-0.5">
               <button
                 type="button"
                 onClick={() => setViewModeChoice('unfolded')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                   effectiveMode === 'unfolded'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                    ? 'bg-accent text-white hover:brightness-105'
+                    : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >
                 沿线路中心线展开图
@@ -1266,17 +1266,17 @@ export function PlaneNetworkDiagram({
               <button
                 type="button"
                 onClick={() => setViewModeChoice('true-plan')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
                   effectiveMode === 'true-plan'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                    ? 'bg-accent text-white hover:brightness-105'
+                    : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >
                 1:1 真实坐标曲线图
               </button>
             </div>
           ) : (
-            <span className="rounded-md bg-blue-50 px-2 py-0.5 font-semibold text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
               1:1 等比例工程平面控制网图
             </span>
           )}
@@ -1285,27 +1285,27 @@ export function PlaneNetworkDiagram({
             <button
               type="button"
               onClick={() => setShowSingleStationFan((v) => !v)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+              className={`shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition ${
                 showSingleStationFan
-                  ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-400/30 dark:bg-blue-500/15 dark:text-blue-200'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-white/5 dark:text-slate-300'
+                  ? 'border-accent/35 bg-accent/10 text-accent'
+                  : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
               }`}
             >
               {showSingleStationFan ? '单站交会扇面示意：开' : '单站交会扇面示意：关'}
             </button>
           ) : null}
 
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-300">
+          <div className="inline-flex items-center gap-1 rounded-lg border border-ds-border-muted bg-ds-card px-1.5 py-0.5 text-[11px] text-ds-muted">
             <span>横向比例:</span>
             {[1, 2, 3].map((z) => (
               <button
                 key={z}
                 type="button"
                 onClick={() => setPlanZoom(z)}
-                className={`rounded px-1.5 py-0.5 font-mono font-semibold ${
+                className={`rounded px-1.5 py-0.5 font-mono font-semibold transition ${
                   planZoom === z
-                    ? 'bg-slate-800 text-white dark:bg-blue-600'
-                    : 'hover:bg-slate-100 dark:hover:bg-white/10'
+                    ? 'bg-accent text-white hover:brightness-105'
+                    : 'hover:bg-ds-hover hover:text-ds-ink'
                 }`}
               >
                 {z}x
@@ -1313,7 +1313,7 @@ export function PlaneNetworkDiagram({
             ))}
           </div>
 
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-300">
+          <div className="inline-flex items-center gap-1 rounded-lg border border-ds-border-muted bg-ds-card px-1.5 py-0.5 text-[11px] text-ds-muted">
             <button
               type="button"
               onClick={() => setViewZoom((z) => Math.max(0.6, Number((z / 1.25).toFixed(2))))}
@@ -1377,23 +1377,23 @@ export function PlaneNetworkDiagram({
           return (
             <div
               data-testid="plane-edge-inspection-popover"
-              className="absolute right-3 top-3 z-20 w-[290px] rounded-lg border border-slate-200 bg-white/96 p-2.5 text-[11px] shadow-lg backdrop-blur-xs dark:border-white/15 dark:bg-slate-900/96"
+              className="absolute right-3 top-3 z-20 w-[290px] rounded-lg border border-ds-border bg-ds-card p-2.5 text-[11.5px] shadow-lg"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200/75 pb-1.5 dark:border-white/10">
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
+              <div className="flex items-center justify-between gap-2 border-b border-ds-border-muted pb-1.5">
+                <span className="font-semibold text-ds-ink">
                   观测边检视：{selectedEdgeKey.from} → {selectedEdgeKey.to}
                 </span>
                 <button
                   type="button"
                   onClick={() => setSelectedEdgeKey(null)}
-                  className="rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-slate-200"
+                  className="rounded px-1 text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
                   aria-label="关闭边检视"
                 >
                   ×
                 </button>
               </div>
               {distM !== null ? (
-                <p className="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                <p className="mt-1 text-[11px] text-ds-muted">
                   几何边长：{distM.toFixed(3)} m
                 </p>
               ) : null}
@@ -1405,18 +1405,18 @@ export function PlaneNetworkDiagram({
                       className={`rounded-md border px-2 py-1 ${
                         obs.outlier
                           ? 'border-rose-300 bg-rose-50/75 dark:border-rose-500/40 dark:bg-rose-500/10'
-                          : 'border-slate-200/80 bg-slate-50/75 dark:border-white/10 dark:bg-white/[0.03]'
+                          : 'border-ds-border-muted bg-ds-subtle'
                       }`}
                     >
-                      <div className="flex items-center justify-between font-medium text-slate-800 dark:text-slate-200">
+                      <div className="flex items-center justify-between font-medium text-ds-ink">
                         <span>{obs.type === 'distance' ? '边长观测' : obs.type === 'direction' ? '方向观测' : obs.type}</span>
                         {obs.outlier ? (
-                          <span className="rounded bg-rose-600 px-1 py-0.5 text-[9.5px] font-bold text-white">Baarda 粗差</span>
+                          <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[11px] font-bold text-white">Baarda 粗差</span>
                         ) : (
-                          <span className="text-[10px] text-emerald-700 dark:text-emerald-300">合格</span>
+                          <span className="text-[11px] text-emerald-700 dark:text-emerald-300">合格</span>
                         )}
                       </div>
-                      <div className="mt-0.5 grid grid-cols-3 gap-1 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                      <div className="mt-0.5 grid grid-cols-3 gap-1 font-mono text-[11px] text-ds-muted">
                         <span>v={obs.residual >= 0 ? '+' : ''}{obs.residual.toFixed(2)}{obs.unit === 'arcsec' ? '″' : 'mm'}</span>
                         <span>|w|={Math.abs(obs.baardaW).toFixed(2)}</span>
                         <span>r={obs.redundancy.toFixed(2)}</span>
@@ -1425,7 +1425,7 @@ export function PlaneNetworkDiagram({
                   ))}
                 </div>
               ) : (
-                <p className="mt-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                <p className="mt-1.5 text-[11px] text-ds-muted">
                   完成严密平差后可在此查看方向/边长残差 v 与 Baarda w 检验值。
                 </p>
               )}
@@ -1803,7 +1803,7 @@ export function PlaneNetworkDiagram({
             ) : null}
           </div>
         </div>
-        <div className="text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
+        <div className="text-[11px] leading-4 text-ds-muted">
           {isHsrCpiii
             ? '网形规范说明：参照铁路设计院 CPIII 处理软件（TB 10601）标准样式绘制，仅绘制真实全站仪多测回方向+距离交会观测边（●──○），不虚构轨排连线；区间内部每个 CPIII 空心圆点 ○ 均由连续 3～4 个自由设站实测交会形成多重菱形边角网。'
             : '网形说明：按当前工程实际外业方向与边长观测拓扑绘制（GB 50026），空心圆 ○ 表示待定控制点、实心圆 ● 表示自由测站、三角 ▲ 表示起算/联测控制点，可点击或悬停任一点位高亮关联观测边。'}
@@ -1943,9 +1943,9 @@ export function LevelingNetworkDiagram({
 
   return (
     <div className="relative overflow-hidden rounded-xl border border-slate-200/85 bg-[#f8fafc] p-3 dark:border-white/10 dark:bg-slate-950/60">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/75 pb-1.5 text-[10.5px] text-slate-600 dark:border-white/10 dark:text-slate-300">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted pb-1.5 text-[11px] text-ds-muted">
         <span>滚轮缩放 · 拖拽平移 · 点击水准测段可检视残差 v 与 Baarda |w|</span>
-        <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-0.5 dark:border-white/10 dark:bg-white/5">
+        <div className="inline-flex items-center gap-1 rounded-lg border border-ds-border-muted bg-ds-card px-1.5 py-0.5">
           <button
             type="button"
             onClick={() => setViewZoom((z) => Math.max(0.6, Number((z / 1.25).toFixed(2))))}
@@ -1976,22 +1976,22 @@ export function LevelingNetworkDiagram({
       {selectedObs ? (
         <div
           data-testid="leveling-edge-inspection-popover"
-          className="absolute right-4 top-12 z-20 w-[270px] rounded-lg border border-slate-200 bg-white/96 p-2.5 text-[11px] shadow-lg backdrop-blur-xs dark:border-white/15 dark:bg-slate-900/96"
+          className="absolute right-4 top-12 z-20 w-[270px] rounded-lg border border-ds-border bg-ds-card p-2.5 text-[11.5px] shadow-lg"
         >
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200/75 pb-1 dark:border-white/10">
-            <span className="font-semibold text-slate-900 dark:text-slate-100">
+          <div className="flex items-center justify-between gap-2 border-b border-ds-border-muted pb-1">
+            <span className="font-semibold text-ds-ink">
               水准测段：{selectedObs.from} → {selectedObs.to}
             </span>
             <button
               type="button"
               onClick={() => setSelectedObsId(null)}
-              className="rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-slate-200"
+              className="rounded px-1 text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
               aria-label="关闭水准测段检视"
             >
               ×
             </button>
           </div>
-          <dl className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 font-mono text-[10.5px]">
+          <dl className="mt-1.5 grid grid-cols-2 gap-x-2 gap-y-1 font-mono text-[11px]">
             <dt className="text-slate-500">观测高差</dt>
             <dd className="text-right text-slate-900 dark:text-slate-100">{selectedObs.observedDhM >= 0 ? '+' : ''}{selectedObs.observedDhM.toFixed(5)} m</dd>
             {selectedObs.adjustedDhM !== undefined ? (
@@ -2220,7 +2220,7 @@ export function RelativePrecisionProfileChart({
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded bg-blue-600/10 px-2 py-0.5 text-[10.5px] font-bold text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
+          <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
             {isHsrCpiii ? '铁三院 TSDI_HRSADJ 标准图式' : '工程控制网相对精度分布图式'}
           </span>
           <span className="font-semibold text-ds-ink">相邻控制点相对点位精度 M_ΔP 沿线分布曲线图</span>
@@ -2436,19 +2436,19 @@ export function StandardReportCenterCard({
 
   return (
     <div
-      className="rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/55 via-white to-slate-50/70 p-4 shadow-2xs dark:border-blue-400/20 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900"
+      className="rounded-xl border border-ds-border bg-ds-card p-4 shadow-2xs"
       data-testid="standard-report-center-card"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/75 pb-3 dark:border-white/10">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ds-border-muted pb-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-md bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+            <span className="shrink-0 whitespace-nowrap rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
               {isHsrCpiii ? '铁路/城轨规范报告引擎' : '工程测量规范报告引擎'}
             </span>
             <h4 className="text-[14px] font-semibold text-ds-ink">
               标准控制网平差技术总结与第三方独立评估报告中心
             </h4>
-            <span className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${verdictTone}`}>
+            <span className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-bold ${verdictTone}`}>
               当前综合结论：{verdict}
             </span>
           </div>
@@ -2465,7 +2465,7 @@ export function StandardReportCenterCard({
           <button
             type="button"
             onClick={() => setShowMetaFields((v) => !v)}
-            className="rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+            className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
           >
             {showMetaFields ? '收起封面与仪器参数' : '填写单位/区间/棱镜常数'}
           </button>
@@ -2479,7 +2479,7 @@ export function StandardReportCenterCard({
                 openPreviewFormat: 'md'
               })
             }
-            className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-[12px] font-semibold text-white shadow-2xs transition hover:bg-blue-700 disabled:opacity-50"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
           >
             <span>生成标准报告并在侧栏打开预览</span>
           </button>
@@ -2488,8 +2488,8 @@ export function StandardReportCenterCard({
 
       {/* 2x2 Stage & Role Selector */}
       <div className="mt-3 grid gap-3 md:grid-cols-2">
-        <div className="rounded-lg border border-slate-200/80 bg-white/90 p-2.5 dark:border-white/10 dark:bg-white/[0.03]">
-          <div className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+        <div className="rounded-lg border border-ds-border-muted bg-ds-subtle p-2.5">
+          <div className="mb-1.5 text-[11.5px] font-semibold text-ds-muted">
             1. 选择测量阶段性质（建网初测 vs 定期复测）
           </div>
           <div className="grid grid-cols-2 gap-1.5">
@@ -2498,30 +2498,30 @@ export function StandardReportCenterCard({
               onClick={() => setSurveyStage('initial-build')}
               className={`rounded-lg border px-2.5 py-2 text-left transition ${
                 surveyStage === 'initial-build'
-                  ? 'border-blue-500 bg-blue-50/90 text-blue-900 dark:bg-blue-500/20 dark:text-blue-100'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300'
+                  ? 'border-accent/40 bg-accent/10 text-ds-ink'
+                  : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
               }`}
             >
-              <div className="text-[12px] font-bold">建网测量（初测）</div>
-              <div className="mt-0.5 text-[10.5px] opacity-80">首期控制网建立、自由网与约束网精度评定</div>
+              <div className="text-[12px] font-semibold">建网测量（初测）</div>
+              <div className="mt-0.5 text-[11px] opacity-85">首期控制网建立、自由网与约束网精度评定</div>
             </button>
             <button
               type="button"
               onClick={() => setSurveyStage('re-measurement')}
               className={`rounded-lg border px-2.5 py-2 text-left transition ${
                 surveyStage === 're-measurement'
-                  ? 'border-blue-500 bg-blue-50/90 text-blue-900 dark:bg-blue-500/20 dark:text-blue-100'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300'
+                  ? 'border-accent/40 bg-accent/10 text-ds-ink'
+                  : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
               }`}
             >
-              <div className="text-[12px] font-bold">复测测量（定期复测）</div>
-              <div className="mt-0.5 text-[10.5px] opacity-80">含原测 ΔX/ΔY/ΔH 与相邻相对变形稳定性评定</div>
+              <div className="text-[12px] font-semibold">复测测量（定期复测）</div>
+              <div className="mt-0.5 text-[11px] opacity-85">含原测 ΔX/ΔY/ΔH 与相邻相对变形稳定性评定</div>
             </button>
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200/80 bg-white/90 p-2.5 dark:border-white/10 dark:bg-white/[0.03]">
-          <div className="mb-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+        <div className="rounded-lg border border-ds-border-muted bg-ds-subtle p-2.5">
+          <div className="mb-1.5 text-[11.5px] font-semibold text-ds-muted">
             2. 选择报告出具角色（测量单位 vs 评估单位）
           </div>
           <div className="grid grid-cols-2 gap-1.5">
@@ -2530,24 +2530,24 @@ export function StandardReportCenterCard({
               onClick={() => setReportRole('survey-unit')}
               className={`rounded-lg border px-2.5 py-2 text-left transition ${
                 reportRole === 'survey-unit'
-                  ? 'border-indigo-500 bg-indigo-50/90 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-100'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300'
+                  ? 'border-accent/40 bg-accent/10 text-ds-ink'
+                  : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
               }`}
             >
-              <div className="text-[12px] font-bold">测量单位（施测方）</div>
-              <div className="mt-0.5 text-[10.5px] opacity-80">输出《测量技术总结报告》与三部分交付清单</div>
+              <div className="text-[12px] font-semibold">测量单位（施测方）</div>
+              <div className="mt-0.5 text-[11px] opacity-85">输出《测量技术总结报告》与三部分交付清单</div>
             </button>
             <button
               type="button"
               onClick={() => setReportRole('assessment-unit')}
               className={`rounded-lg border px-2.5 py-2 text-left transition ${
                 reportRole === 'assessment-unit'
-                  ? 'border-indigo-500 bg-indigo-50/90 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-100'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300'
+                  ? 'border-accent/40 bg-accent/10 text-ds-ink'
+                  : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
               }`}
             >
-              <div className="text-[12px] font-bold">评估单位（第三方评估）</div>
-              <div className="mt-0.5 text-[10.5px] opacity-80">输出《第三方独立评估报告》及报送成果复算比对</div>
+              <div className="text-[12px] font-semibold">评估单位（第三方评估）</div>
+              <div className="mt-0.5 text-[11px] opacity-85">输出《第三方独立评估报告》及报送成果复算比对</div>
             </button>
           </div>
         </div>
@@ -2686,7 +2686,7 @@ export function StandardReportCenterCard({
               <select
                 value={comparisonTolerancePreset}
                 onChange={(e) => setComparisonTolerancePreset(e.target.value as SurveyComparisonTolerancePresetView)}
-                className="h-7.5 rounded-md border border-ds-border bg-ds-card px-2 text-[11px] text-ds-ink"
+                className="h-7 max-w-full min-w-0 rounded-md border border-ds-border bg-ds-card px-2 text-[11.5px] text-ds-ink"
               >
                 <option value="cpiii-tb10601">高铁 CPIII 复测限差（TB 10601：|ΔX|,|ΔY|≤3mm · 相邻≤2mm · |ΔH|≤3mm · 高差≤2mm）</option>
                 <option value="cpii-traverse-tb10601">高铁 CPII 三等导线复测限差（TB 10601：水平角3.6″ · 坐标≤15mm · 相对≤1/80000）</option>
@@ -2711,7 +2711,7 @@ export function StandardReportCenterCard({
               <button
                 type="button"
                 onClick={() => refFileInputRef.current?.click()}
-                className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-200 dark:hover:bg-blue-500/25"
+                className="shrink-0 whitespace-nowrap rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-200 dark:hover:bg-blue-500/25"
               >
                 导入 .cor / .our / .csv 成果文件
               </button>
@@ -2727,7 +2727,7 @@ export function StandardReportCenterCard({
                       clearReferenceComparison: true
                     })
                   }}
-                  className="rounded-md border border-ds-border px-2 py-1 text-[11px] text-ds-muted hover:text-rose-600"
+                  className="shrink-0 whitespace-nowrap rounded-md border border-ds-border px-2 py-1 text-[11px] text-ds-muted hover:text-rose-600"
                 >
                   清空对比基准
                 </button>
@@ -2762,9 +2762,9 @@ export function StandardReportCenterCard({
                     </span>
                   ) : null}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+                    className={`shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-bold ${
                       cmp.passed
                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
                         : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
@@ -2775,7 +2775,7 @@ export function StandardReportCenterCard({
                   <button
                     type="button"
                     onClick={() => setShowComparisonRows((v) => !v)}
-                    className="text-[11px] font-semibold text-blue-600 hover:underline"
+                    className="shrink-0 whitespace-nowrap text-[11px] font-semibold text-blue-600 hover:underline"
                   >
                     {showComparisonRows ? '收起逐点较差表' : `展开逐点较差表 (${cmp.pointRows.length})`}
                   </button>
@@ -2795,7 +2795,7 @@ export function StandardReportCenterCard({
                         applyHomogeneousRemeasureUpdate: true
                       })
                     }
-                    className="shrink-0 rounded-md bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    className="shrink-0 whitespace-nowrap rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
                   >
                     一键执行同精度内插更新平差
                   </button>
@@ -2803,9 +2803,9 @@ export function StandardReportCenterCard({
               ) : null}
 
               {showComparisonRows ? (
-                <div className="max-h-56 overflow-auto rounded-md border border-ds-border-muted bg-ds-card">
-                  <table className="min-w-full text-left text-[11px]">
-                    <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-100/95 text-[10.5px] text-ds-muted dark:bg-slate-900">
+                <div className="max-h-56 overflow-auto rounded-lg border border-ds-border-muted bg-ds-card">
+                  <table className="min-w-full text-left text-[12px]">
+                    <thead className="sticky top-0 border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-2.5 py-1.5">点号</th>
                         <th className="whitespace-nowrap px-2.5 py-1.5">基准 X(m)</th>
@@ -2851,7 +2851,7 @@ export function StandardReportCenterCard({
             <button
               type="button"
               onClick={() => onPreviewArchiveFile(reportMdFile.relativePath)}
-              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               预览标准报告 (.md)
             </button>
@@ -2860,7 +2860,7 @@ export function StandardReportCenterCard({
             <button
               type="button"
               onClick={() => onPreviewArchiveFile(reportDocxFile.relativePath)}
-              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               预览正式 Word (.docx)
             </button>
@@ -2869,7 +2869,7 @@ export function StandardReportCenterCard({
             <button
               type="button"
               onClick={() => onPreviewArchiveFile(reportPdfFile.relativePath)}
-              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               预览签审版 (.pdf)
             </button>
@@ -2878,7 +2878,7 @@ export function StandardReportCenterCard({
             <button
               type="button"
               onClick={() => onPreviewArchiveFile(netPngFile.relativePath)}
-              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               {isHsrCpiii ? '预览标准 CPIII 网形图 (.png)' : '预览控制网网形图 (.png)'}
             </button>
@@ -2887,7 +2887,7 @@ export function StandardReportCenterCard({
             <button
               type="button"
               onClick={() => onPreviewArchiveFile(levelingLoopPngFile.relativePath)}
-              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               {isHsrCpiii ? '预览矩形环水准图 (.png)' : '预览高程闭合环图 (.png)'}
             </button>
@@ -2900,7 +2900,7 @@ export function StandardReportCenterCard({
                   pkg.archiveFiles.find((f) => f.fileName === '相邻点相对点位精度分布图.png')!.relativePath
                 )
               }
-              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               预览相邻相对精度曲线 (.png)
             </button>
@@ -2913,7 +2913,7 @@ export function StandardReportCenterCard({
                   pkg.archiveFiles.find((f) => f.fileName === 'CPIII测量成果独立评估送审核查表.md')!.relativePath
                 )
               }
-              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               预览评估送审核查表 (.md)
             </button>
@@ -2926,7 +2926,7 @@ export function StandardReportCenterCard({
                   pkg.archiveFiles.find((f) => f.fileName === 'CPIII测点信息表.csv')!.relativePath
                 )
               }
-              className="rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
+              className="shrink-0 whitespace-nowrap rounded-md border border-ds-border bg-white px-2.5 py-1 text-[11px] font-semibold text-ds-ink hover:border-blue-400 hover:text-blue-700 dark:bg-white/5"
             >
               预览CPIII测点信息表 (.csv)
             </button>

@@ -44,8 +44,8 @@ export function DesignPageBar({
       >
         <Plus className="h-4 w-4" strokeWidth={1.85} />
       </button>
-      <label className="flex h-7 w-28 shrink-0 items-center gap-1 rounded-md border border-ds-border bg-ds-main px-2 text-ds-faint">
-        <Search className="h-3.5 w-3.5" strokeWidth={1.8} />
+      <label className="design-pagebar-search flex h-7 w-28 shrink-0 items-center gap-1 rounded-md border border-ds-border bg-ds-main px-2 text-ds-faint">
+        <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -54,7 +54,7 @@ export function DesignPageBar({
           className="min-w-0 flex-1 bg-transparent text-[11px] text-ds-ink outline-none placeholder:text-ds-faint"
         />
       </label>
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {visiblePages.map((page) => {
           const index = allPages.findIndex((item) => item.id === page.id)
           const reference = page.fidelityImageAssetId ? assetDataUrls[page.fidelityImageAssetId] : undefined
@@ -71,14 +71,14 @@ export function DesignPageBar({
                 if (draggedIndex !== null && draggedIndex !== index) onMovePage(draggedIndex, index)
                 setDraggedIndex(null)
               }}
-              className={`flex h-11 min-w-[74px] shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] transition ${
+              className={`flex h-11 min-w-[84px] shrink-0 items-center gap-2 rounded-lg border px-2 text-[11.5px] transition ${
                 page.id === activePageId
-                  ? 'border-accent/50 bg-accent/10 text-accent'
-                  : 'border-transparent text-ds-faint hover:border-ds-border hover:bg-ds-hover/50 hover:text-ds-ink'
+                  ? 'border-accent/50 bg-accent/10 text-ds-ink'
+                  : 'border-transparent text-ds-muted hover:border-ds-border hover:bg-ds-hover hover:text-ds-ink'
               }`}
               title={page.name}
             >
-              <span className="flex h-8 w-12 shrink-0 items-center justify-center overflow-hidden rounded border border-ds-border-muted bg-white">
+              <span className="flex h-7 w-11 shrink-0 items-center justify-center overflow-hidden rounded border border-ds-border-muted bg-white shadow-2xs">
                 {reference ? (
                   <img src={reference} alt="" className="h-full w-full object-contain" draggable={false} />
                 ) : (
@@ -90,9 +90,9 @@ export function DesignPageBar({
                   />
                 )}
               </span>
-              <span className="min-w-0 text-left">
-                <span className="block font-mono opacity-60">{index + 1}</span>
-                <span className="block max-w-[54px] truncate">{page.name}</span>
+              <span className="min-w-0 text-left leading-tight">
+                <span className={`block font-mono text-[10.5px] ${page.id === activePageId ? 'font-semibold text-accent' : 'text-ds-faint'}`}>{index + 1}</span>
+                <span className="block max-w-[60px] truncate font-medium">{page.name}</span>
               </span>
             </button>
           )

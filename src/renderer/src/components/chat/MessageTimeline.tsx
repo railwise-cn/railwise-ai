@@ -502,7 +502,7 @@ function MessageTurn({
         <div
           role="status"
           data-testid="turn-interruption-notice"
-          className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50/85 px-2.5 py-1 text-[12px] text-ds-muted dark:border-white/[0.08] dark:bg-white/[0.03]"
+          className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-subtle px-2.5 py-1 text-[12px] text-ds-muted"
         >
           <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>{t(interruptionKind === 'budget' ? 'turnInterruptedBudgetNotice' : 'turnInterruptedGenericNotice')}</span>

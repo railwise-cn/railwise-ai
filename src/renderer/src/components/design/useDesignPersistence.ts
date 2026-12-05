@@ -189,7 +189,9 @@ export function useDesignPersistence(options: {
     if (closingDocument) return
     setClosingDocument(true)
     try {
-      const saved = await flushDesignSave()
+      const saved = workspaceRoot.trim()
+        ? await flushDesignSave()
+        : !nativeControllerRef.current?.isDirty()
       if (!saved) {
         setOperationNotice({ tone: 'error', message: t('designCloseSaveFailed') })
         return
@@ -203,7 +205,7 @@ export function useDesignPersistence(options: {
     } finally {
       setClosingDocument(false)
     }
-  }, [closeDocument, closingDocument, flushDesignSave, onDocumentClosed, setOperationNotice, t, workspaceRoot])
+  }, [closeDocument, closingDocument, flushDesignSave, nativeControllerRef, onDocumentClosed, setOperationNotice, t, workspaceRoot])
 
   useEffect(
     () =>

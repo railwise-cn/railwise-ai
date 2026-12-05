@@ -993,7 +993,7 @@ export function ControlNetworkGuidedWorkbench({
             type="button"
             disabled={!runtimeReady || busy}
             onClick={() => void mergeUnmergedStations()}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-amber-600 px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:bg-amber-700 disabled:opacity-50"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-600 px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:bg-amber-700 disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
             <span>一键合并全部 {unmergedStationFileCount} 个测站组网</span>
@@ -1010,7 +1010,7 @@ export function ControlNetworkGuidedWorkbench({
             </span>
             <div className="min-w-0">
               {editingName ? (
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <input
                     value={nameDraft}
                     onChange={(e) => setNameDraft(e.target.value)}
@@ -1018,13 +1018,13 @@ export function ControlNetworkGuidedWorkbench({
                       if (e.key === 'Enter') void saveRenamedProject()
                       if (e.key === 'Escape') setEditingName(false)
                     }}
-                    className="h-8 w-64 rounded-lg border border-accent bg-ds-card px-2.5 text-[13.5px] font-semibold text-ds-ink outline-none"
+                    className="h-8 w-64 max-w-full min-w-0 rounded-lg border border-accent bg-ds-card px-2.5 text-[13.5px] font-semibold text-ds-ink outline-none"
                     autoFocus
                   />
                   <button
                     type="button"
                     onClick={() => void saveRenamedProject()}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11.5px] font-semibold text-white"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-accent px-2.5 text-[11.5px] font-semibold text-white"
                   >
                     <Save className="h-3 w-3" /> 保存名称
                   </button>
@@ -1035,12 +1035,12 @@ export function ControlNetworkGuidedWorkbench({
                   <button
                     type="button"
                     onClick={() => setEditingName(true)}
-                    className="rounded-md border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[11px] text-ds-muted transition hover:text-ds-ink"
+                    className="shrink-0 whitespace-nowrap rounded-md border border-ds-border-muted bg-ds-card px-2 py-0.5 text-[11px] text-ds-muted transition hover:text-ds-ink"
                   >
                     修改工程名
                   </button>
                   {(pkg?.detectedFormats ?? []).length > 0 ? (
-                    <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
+                    <span className="shrink-0 whitespace-nowrap rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
                       {(pkg?.detectedFormats ?? []).join(' · ')}
                     </span>
                   ) : null}
@@ -1057,7 +1057,7 @@ export function ControlNetworkGuidedWorkbench({
           <div className="flex flex-wrap items-center gap-2">
             {/* Dual-Network Switcher: Plane 2D vs Height/Leveling 1D */}
             <div
-              className="inline-flex items-center rounded-xl border border-slate-200/90 bg-white p-0.5 text-[11.5px] shadow-2xs dark:border-white/10 dark:bg-slate-900"
+              className="inline-flex min-h-8 max-w-full flex-wrap items-center rounded-lg border border-ds-border-muted bg-ds-subtle p-0.5 text-[12px]"
               role="tablist"
               aria-label="控制网平差类型切换"
             >
@@ -1067,9 +1067,9 @@ export function ControlNetworkGuidedWorkbench({
                 aria-selected={domain === 'plane'}
                 data-testid="dual-domain-plane"
                 onClick={() => setDomain('plane')}
-                className={`rounded-lg px-3 py-1 font-semibold transition ${
+                className={`h-7 shrink-0 whitespace-nowrap rounded-[6px] px-3 font-semibold transition ${
                   domain === 'plane'
-                    ? 'bg-accent text-white shadow-2xs'
+                    ? 'bg-accent text-white shadow-2xs hover:brightness-105'
                     : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >
@@ -1081,9 +1081,9 @@ export function ControlNetworkGuidedWorkbench({
                 aria-selected={domain === 'height'}
                 data-testid="dual-domain-height"
                 onClick={() => setDomain('height')}
-                className={`rounded-lg px-3 py-1 font-semibold transition ${
+                className={`h-7 shrink-0 whitespace-nowrap rounded-[6px] px-3 font-semibold transition ${
                   domain === 'height'
-                    ? 'bg-teal-600 text-white shadow-2xs'
+                    ? 'bg-accent text-white shadow-2xs hover:brightness-105'
                     : 'text-ds-muted hover:text-ds-ink'
                 }`}
               >
@@ -1095,7 +1095,7 @@ export function ControlNetworkGuidedWorkbench({
               <button
                 type="button"
                 onClick={onSwitchLegacySingleView}
-                className="rounded-lg border border-ds-border-muted bg-ds-card px-2.5 py-1.5 text-[11.5px] text-ds-muted transition hover:text-ds-ink"
+                className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-ds-border-muted bg-ds-card px-2.5 text-[12px] text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
               >
                 单文件底层检视
               </button>
@@ -1104,7 +1104,7 @@ export function ControlNetworkGuidedWorkbench({
         </div>
 
         {/* 5-Step Guided Stepper */}
-        <div className="grid grid-cols-2 gap-px bg-slate-200/70 sm:grid-cols-5 dark:bg-white/[0.06]">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(145px,1fr))] gap-px bg-ds-border-muted">
           {(
             [
               {
@@ -1173,12 +1173,12 @@ export function ControlNetworkGuidedWorkbench({
                 title={item.title}
                 className={`flex min-w-0 flex-col items-start px-3 py-2.5 text-left transition ${
                   active
-                    ? 'bg-white ring-2 ring-inset ring-accent dark:bg-[#1d212a]'
-                    : 'bg-white/90 hover:bg-slate-50 dark:bg-[#171a20] dark:hover:bg-white/[0.04]'
+                    ? 'bg-ds-card ring-2 ring-inset ring-accent'
+                    : 'bg-ds-card hover:bg-ds-hover'
                 }`}
               >
                 <div className="flex w-full items-center justify-between gap-1">
-                  <span className={`text-[10.5px] font-bold tracking-wider ${active ? 'text-accent' : 'text-ds-faint'}`}>
+                  <span className={`text-[11px] font-bold tracking-wider ${active ? 'text-accent' : 'text-ds-faint'}`}>
                     STEP {item.num}
                   </span>
                   {item.done ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" /> : null}
@@ -1228,7 +1228,7 @@ export function ControlNetworkGuidedWorkbench({
                 disabled={!runtimeReady || busy}
                 onClick={onChooseFolder}
                 data-testid="cpiii-import-folder-btn"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
               >
                 <FolderOpen className="h-4 w-4" />
                 <span>选择测量工程文件夹导入</span>
@@ -1237,7 +1237,7 @@ export function ControlNetworkGuidedWorkbench({
                 type="button"
                 disabled={!runtimeReady || busy}
                 onClick={onChooseFiles}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
               >
                 <Upload className="h-3.5 w-3.5" />
                 <span>选择手簿/平差文件导入</span>
@@ -1246,7 +1246,7 @@ export function ControlNetworkGuidedWorkbench({
                 type="button"
                 data-testid="manual-fieldbook-toggle"
                 onClick={() => setManualOpen((v) => !v)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-medium text-accent transition hover:bg-accent/5"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-medium text-accent transition hover:bg-accent/5"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" />
                 <span>{manualOpen ? '收起交互式手簿录入' : '平差易式交互手簿录入'}</span>
@@ -1268,7 +1268,7 @@ export function ControlNetworkGuidedWorkbench({
                     无需外部文件即可直接建网平差；也可在上方切换「平面控制网 / 高程水准网」并前往第三步配置起算点。
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -1284,7 +1284,7 @@ export function ControlNetworkGuidedWorkbench({
                         ])
                       }
                     }}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink"
                   >
                     <Plus className="h-3.5 w-3.5" /> 新增观测行
                   </button>
@@ -1292,7 +1292,7 @@ export function ControlNetworkGuidedWorkbench({
                     type="button"
                     disabled={!runtimeReady || busy}
                     onClick={() => void handleSaveManualFieldbook()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs disabled:opacity-50"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs disabled:opacity-50"
                   >
                     <Play className="h-3.5 w-3.5" /> 保存观测手簿并解算
                   </button>
@@ -1302,7 +1302,7 @@ export function ControlNetworkGuidedWorkbench({
               {domain === 'plane' ? (
                 <div className="overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card">
                   <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3 py-2">测站点号</th>
                         <th className="whitespace-nowrap px-3 py-2">观测类型</th>
@@ -1386,7 +1386,7 @@ export function ControlNetworkGuidedWorkbench({
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card">
                   <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-white/[0.03]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3 py-2">后视起点</th>
                         <th className="whitespace-nowrap px-3 py-2">前视终点</th>
@@ -1475,14 +1475,14 @@ export function ControlNetworkGuidedWorkbench({
                       setEditingName(true)
                       setNameDraft(project.name)
                     }}
-                    className="inline-flex h-7 items-center rounded-lg bg-indigo-600 px-3 text-[11.5px] font-semibold text-white hover:bg-indigo-700"
+                    className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white transition hover:brightness-105"
                   >
                     立即规范工程名称
                   </button>
                 </div>
               ) : null}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ds-border-muted bg-slate-50/70 px-4 py-2.5 text-[12px] dark:bg-white/[0.03]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ds-border-muted bg-ds-subtle px-4 py-2.5 text-[12px]">
                 <span>
                   归档根目录：
                   <strong className="ml-1 font-mono text-ds-ink">{pkg.archiveRootRelativePath || project.name}</strong>
@@ -1499,7 +1499,7 @@ export function ControlNetworkGuidedWorkbench({
                         'step1-import-check'
                       )
                     }
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 text-[11.5px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 text-[11.5px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     <span>Survey AI 核查入库资料</span>
@@ -1507,7 +1507,7 @@ export function ControlNetworkGuidedWorkbench({
                   <button
                     type="button"
                     onClick={() => setStep(2)}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105"
                   >
                     <span>进入外业与闭合差检核</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -1518,7 +1518,7 @@ export function ControlNetworkGuidedWorkbench({
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3.5 py-2 font-medium">序号</th>
                         <th className="whitespace-nowrap px-3.5 py-2 font-medium">原始文件名</th>
@@ -1553,7 +1553,7 @@ export function ControlNetworkGuidedWorkbench({
                                 <button
                                   type="button"
                                   onClick={() => previewWorkspaceFile({ workspaceRoot, path: archiveEntry.relativePath })}
-                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-accent hover:bg-accent/5"
+                                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-accent hover:bg-accent/5"
                                 >
                                   <Eye className="h-3 w-3" /> 预览手簿
                                 </button>
@@ -1572,7 +1572,9 @@ export function ControlNetworkGuidedWorkbench({
               onClick={onChooseFolder}
               className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-accent/35 bg-accent/[0.03] px-6 py-10 text-center transition hover:border-accent hover:bg-accent/[0.06]"
             >
-              <FolderTree className="h-9 w-9 text-accent" strokeWidth={1.6} />
+              <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-accent/10 text-accent">
+                <FolderTree className="h-5 w-5" strokeWidth={1.75} />
+              </span>
               <p className="mt-3 text-[14px] font-semibold text-ds-ink">
                 点击选择外业项目文件夹，或将包含 .in2 / .in1 / .suc / .dat / .gsi / .xlsx 的文件夹拖入窗口
               </p>
@@ -1611,7 +1613,7 @@ export function ControlNetworkGuidedWorkbench({
                       `已切换平面规范等级至「${PLANE_GRADE_OPTIONS.find((o) => o.id === next)?.label ?? next}」并更新限差。`
                     )
                   }}
-                  className="h-9 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"
+                  className="h-9 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"
                 >
                   {GRADE_OPTION_GROUPS.map((grp) => {
                     const items = PLANE_GRADE_OPTIONS.filter((opt) => opt.group === grp.id)
@@ -1639,7 +1641,7 @@ export function ControlNetworkGuidedWorkbench({
                       `已切换高程规范等级至「${HEIGHT_GRADE_OPTIONS.find((o) => o.id === next)?.label ?? next}」并更新限差。`
                     )
                   }}
-                  className="h-9 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"
+                  className="h-9 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none"
                 >
                   {GRADE_OPTION_GROUPS.map((grp) => {
                     const items = HEIGHT_GRADE_OPTIONS.filter((opt) => opt.group === grp.id)
@@ -1659,7 +1661,7 @@ export function ControlNetworkGuidedWorkbench({
               <button
                 type="button"
                 onClick={() => setStep(3)}
-                className="inline-flex h-9 items-center gap-1 rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs"
+                className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white shadow-2xs"
               >
                 <span>下一步：起算基准与网形</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -1692,7 +1694,7 @@ export function ControlNetworkGuidedWorkbench({
                         const firstFailed = pkg.stationChecks.find((s) => !s.passed)
                         if (firstFailed) setExpandedStationId(firstFailed.sha256)
                       }}
-                      className="inline-flex h-8 items-center rounded-lg border border-amber-400/70 bg-white px-2.5 text-[11.5px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-100 dark:hover:bg-amber-500/25"
+                      className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-amber-400/70 bg-white px-2.5 text-[11.5px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-100 dark:hover:bg-amber-500/25"
                     >
                       展开超限测站明细
                     </button>
@@ -1711,7 +1713,7 @@ export function ControlNetworkGuidedWorkbench({
                           'step2-station-qc'
                         )
                       }}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-[11.5px] font-semibold text-white hover:bg-indigo-700"
+                      className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white transition hover:brightness-105"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>Survey AI 诊断超限测站</span>
@@ -1748,7 +1750,7 @@ export function ControlNetworkGuidedWorkbench({
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                 <div className="overflow-x-auto">
                   <table className="min-w-[820px] w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="w-8 whitespace-nowrap px-3 py-2.5" />
                         <th className="whitespace-nowrap px-3 py-2.5 font-medium">测站号</th>
@@ -1788,7 +1790,7 @@ export function ControlNetworkGuidedWorkbench({
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                 <div className="overflow-x-auto">
                   <table className="min-w-[740px] w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3.5 py-2">手簿文件</th>
                         <th className="whitespace-nowrap px-3.5 py-2">仪器型号</th>
@@ -1841,7 +1843,7 @@ export function ControlNetworkGuidedWorkbench({
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                 <div className="overflow-x-auto">
                   <table className="min-w-[740px] w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/90 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3.5 py-2">所属网络</th>
                         <th className="whitespace-nowrap px-3.5 py-2">闭合环 / 附合路线</th>
@@ -1924,7 +1926,7 @@ export function ControlNetworkGuidedWorkbench({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-blue-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+                  <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
                     {pkg.hsrLayoutAudit ? '高铁精测专项检核' : '平差前几何检核'}
                   </span>
                   <h4 className="text-[13px] font-semibold text-ds-ink">
@@ -1948,13 +1950,13 @@ export function ControlNetworkGuidedWorkbench({
 
               <div className="grid gap-2.5 sm:grid-cols-3">
                 {pkg.thirdSideCheck ? (
-                  <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
+                  <div className="rounded-lg border border-ds-border-muted bg-ds-card px-3 py-2.5 text-[11.5px]">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-ds-ink">
                         {pkg.hsrLayoutAudit ? 'CPIII 第三边余弦较差检核' : '多站共视隐含边余弦检核'}
                       </span>
                       <span
-                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-bold ${
                           pkg.thirdSideCheck.passed
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
                             : 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
@@ -1973,11 +1975,11 @@ export function ControlNetworkGuidedWorkbench({
                 ) : null}
 
                 {pkg.reciprocalDistanceCheck ? (
-                  <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
+                  <div className="rounded-lg border border-ds-border-muted bg-ds-card px-3 py-2.5 text-[11.5px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-ds-ink">对向观测边距离较差检核</span>
                       <span
-                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-bold ${
                           pkg.reciprocalDistanceCheck.passed
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
                             : 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
@@ -1999,11 +2001,11 @@ export function ControlNetworkGuidedWorkbench({
                 ) : null}
 
                 {pkg.hsrLayoutAudit ? (
-                  <div className="rounded-lg border border-slate-200/80 bg-white px-3 py-2.5 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
+                  <div className="rounded-lg border border-ds-border-muted bg-ds-card px-3 py-2.5 text-[11.5px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-ds-ink">TB 10601 布网与联测审查</span>
                       <span
-                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-bold ${
+                        className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-bold ${
                           pkg.hsrLayoutAudit.overallPassed
                             ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
                             : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
@@ -2048,8 +2050,8 @@ export function ControlNetworkGuidedWorkbench({
 
               {showThirdSideDetail && pkg.thirdSideCheck ? (
                 <div className="max-h-52 overflow-auto rounded-lg border border-ds-border-muted bg-ds-card">
-                  <table className="min-w-[680px] w-full text-left text-[11px]">
-                    <thead className="sticky top-0 border-b border-ds-border-muted bg-slate-100 text-[10.5px] text-ds-muted dark:bg-[#1c1f26]">
+                  <table className="min-w-[680px] w-full text-left text-[12px]">
+                    <thead className="sticky top-0 border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3 py-1.5">共视点对 (A—B)</th>
                         <th className="whitespace-nowrap px-3 py-1.5">共视测站数</th>
@@ -2090,7 +2092,7 @@ export function ControlNetworkGuidedWorkbench({
               ) : null}
 
               {/* Collapsible Meteorology & Bridge Elevation Transfer Tool */}
-              <details className="rounded-lg border border-slate-200/85 bg-white px-3.5 py-2 text-[11.5px] dark:border-white/10 dark:bg-slate-900">
+              <details className="rounded-lg border border-ds-border-muted bg-ds-card px-3.5 py-2 text-[11.5px]">
                 <summary className="cursor-pointer font-semibold text-ds-ink">
                   预处理扩展工具：全站仪温压气象 (T/P) PPM 距离改正 ＆ 二等水准上桥中间设站三角高程传递计算
                 </summary>
@@ -2102,19 +2104,19 @@ export function ControlNetworkGuidedWorkbench({
                         value={meteoStationDraft}
                         onChange={(e) => setMeteoStationDraft(e.target.value)}
                         placeholder={pkg.stationChecks[0]?.stationId ?? '测站号'}
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11.5px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={meteoTempDraft}
                         onChange={(e) => setMeteoTempDraft(e.target.value)}
                         placeholder="温度 ℃"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11.5px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={meteoPressDraft}
                         onChange={(e) => setMeteoPressDraft(e.target.value)}
                         placeholder="气压 hPa"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11.5px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                     </div>
                     <button
@@ -2147,49 +2149,49 @@ export function ControlNetworkGuidedWorkbench({
                         value={trigFromDraft}
                         onChange={(e) => setTrigFromDraft(e.target.value)}
                         placeholder="桥下点 BM01"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={trigToDraft}
                         onChange={(e) => setTrigToDraft(e.target.value)}
                         placeholder="桥上点 CPII01"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={trigBsDistDraft}
                         onChange={(e) => setTrigBsDistDraft(e.target.value)}
                         placeholder="后视斜距(m)"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={trigBsZenDraft}
                         onChange={(e) => setTrigBsZenDraft(e.target.value)}
                         placeholder="后视天顶距(°)"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={trigBsPrismDraft}
                         onChange={(e) => setTrigBsPrismDraft(e.target.value)}
                         placeholder="后视镜高(m)"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={trigFsDistDraft}
                         onChange={(e) => setTrigFsDistDraft(e.target.value)}
                         placeholder="前视斜距(m)"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={trigFsZenDraft}
                         onChange={(e) => setTrigFsZenDraft(e.target.value)}
                         placeholder="前视天顶距(°)"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                       <input
                         value={trigFsPrismDraft}
                         onChange={(e) => setTrigFsPrismDraft(e.target.value)}
                         placeholder="前视镜高(m)"
-                        className="h-7.5 rounded border border-ds-border px-2 font-mono text-[11px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 font-mono text-[11.5px]"
                       />
                     </div>
                     <button
@@ -2241,7 +2243,7 @@ export function ControlNetworkGuidedWorkbench({
                           2
                         )
                       }}
-                      className="rounded-md bg-teal-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-teal-800"
+                      className="rounded-lg bg-accent px-3 py-1.5 text-[11.5px] font-semibold text-white transition hover:brightness-105"
                     >
                       计算上桥高差并并入高程网平差
                     </button>
@@ -2269,7 +2271,7 @@ export function ControlNetworkGuidedWorkbench({
                   : '支持按测段路线长度 P=1/L(km) 或测站数 P=1/n 严密定权，自动输出每公里高差全中误差 μ 与水准点高程中误差。'}
               </p>
             </div>
-            <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/[0.06] px-3.5 text-[12px] font-semibold text-accent transition hover:bg-accent/12">
+            <label className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-accent/40 bg-accent/[0.06] px-3.5 text-[12px] font-semibold text-accent transition hover:bg-accent/12">
               <FileSpreadsheet className="h-3.5 w-3.5" />
               <span>导入已知点/水准点表 (.dat / .txt / .csv)</span>
               <input
@@ -2339,7 +2341,7 @@ export function ControlNetworkGuidedWorkbench({
                             setKnownRows((prev) => [...prev, { rowKey: `add-${cid}-${Date.now()}`, id: cid, x: '', y: '', height: '' }])
                           }
                         }}
-                        className="rounded-md border border-emerald-400/50 bg-white px-2 py-0.5 font-mono text-[11.5px] font-semibold text-emerald-800 shadow-2xs hover:bg-emerald-100 dark:bg-slate-900 dark:text-emerald-300"
+                        className="rounded-md border border-emerald-400/50 bg-ds-card px-2 py-0.5 font-mono text-[11.5px] font-semibold text-emerald-800 shadow-2xs hover:bg-emerald-100 dark:text-emerald-300"
                       >
                         + {cid}
                       </button>
@@ -2449,13 +2451,13 @@ export function ControlNetworkGuidedWorkbench({
                     : '区段搭接与投影换带专项（可选）：相邻测段重叠点检核衔接约束平差 ＆ 双投影带两套坐标解算'}
                 </summary>
                 <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                  <div className="space-y-2 rounded-lg border border-ds-border-muted bg-white p-3 dark:bg-slate-900">
-                    <div className="flex items-center justify-between">
+                  <div className="space-y-2 rounded-lg border border-ds-border-muted bg-ds-card p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-ds-ink">1. 相邻前序测段重叠点检核与衔接约束平差</span>
                       <select
                         value={overlapTiePairs}
                         onChange={(e) => setOverlapTiePairs(Number(e.target.value))}
-                        className="h-7 rounded border border-ds-border bg-ds-card px-2 text-[11px]"
+                        className="h-7 max-w-full min-w-0 rounded-md border border-ds-border bg-ds-card px-2 text-[11.5px]"
                       >
                         <option value={1}>选取前段 1 对(2点) 衔接约束</option>
                         <option value={2}>选取前段 2 对(4点) 衔接约束(推荐)</option>
@@ -2467,10 +2469,10 @@ export function ControlNetworkGuidedWorkbench({
                       value={overlapTextDraft}
                       onChange={(e) => setOverlapTextDraft(e.target.value)}
                       placeholder="粘贴前一相邻测段重叠 CPIII 平差坐标/高程成果（.cor / .our / 点号,X,Y,H），自动检核是否满足 ≥6对(12点) 且 |ΔX|,|ΔY|≤3mm、|ΔH|≤2mm…"
-                      className="w-full rounded border border-ds-border-muted bg-slate-50/70 p-2 font-mono text-[11px] dark:bg-white/[0.03]"
+                      className="w-full rounded-lg border border-ds-border-muted bg-ds-subtle p-2 font-mono text-[11.5px]"
                     />
                     {pkg?.sectionOverlapSummary ? (
-                      <p className="rounded bg-slate-100/90 p-2 text-[11px] leading-5 text-ds-ink dark:bg-white/5">
+                      <p className="rounded-lg bg-ds-subtle p-2 text-[11.5px] leading-5 text-ds-ink">
                         {pkg.sectionOverlapSummary.conclusionZh}
                       </p>
                     ) : null}
@@ -2490,7 +2492,7 @@ export function ControlNetworkGuidedWorkbench({
                             3
                           )
                         }
-                        className="rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                        className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-[11.5px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
                       >
                         先检核重叠点差值
                       </button>
@@ -2509,27 +2511,27 @@ export function ControlNetworkGuidedWorkbench({
                             4
                           )
                         }
-                        className="rounded-md bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                        className="rounded-lg bg-accent px-3 py-1 text-[11.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
                       >
                         执行后一区段衔接约束平差 →
                       </button>
                     </div>
                   </div>
 
-                  <div className="space-y-2 rounded-lg border border-ds-border-muted bg-white p-3 dark:bg-slate-900">
+                  <div className="space-y-2 rounded-lg border border-ds-border-muted bg-ds-card p-3">
                     <div className="font-semibold text-ds-ink">2. 投影换带重叠区（≥800m）双投影带两套坐标同步输出</div>
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         value={dualZone1Label}
                         onChange={(e) => setDualZone1Label(e.target.value)}
                         placeholder="第一投影带名称"
-                        className="h-7.5 rounded border border-ds-border px-2 text-[11.5px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 text-[11.5px]"
                       />
                       <input
                         value={dualZone2Label}
                         onChange={(e) => setDualZone2Label(e.target.value)}
                         placeholder="第二投影带名称"
-                        className="h-7.5 rounded border border-ds-border px-2 text-[11.5px]"
+                        className="h-7 rounded-md border border-ds-border bg-ds-card px-2 text-[11.5px]"
                       />
                     </div>
                     <textarea
@@ -2537,10 +2539,10 @@ export function ControlNetworkGuidedWorkbench({
                       value={dualZone2KnownText}
                       onChange={(e) => setDualZone2KnownText(e.target.value)}
                       placeholder="粘贴第二投影带下的联测已知点坐标（点号,X,Y），点击下方按钮同步解算并归档两套投影带 CPIII 坐标表…"
-                      className="w-full rounded border border-ds-border-muted bg-slate-50/70 p-2 font-mono text-[11px] dark:bg-white/[0.03]"
+                      className="w-full rounded-lg border border-ds-border-muted bg-ds-subtle p-2 font-mono text-[11.5px]"
                     />
                     {pkg?.dualProjectionZoneSummary ? (
-                      <p className="rounded bg-emerald-50/90 p-2 text-[11px] text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100">
+                      <p className="rounded-lg bg-emerald-50/90 p-2 text-[11.5px] text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100">
                         {pkg.dualProjectionZoneSummary.summaryZh}
                       </p>
                     ) : null}
@@ -2562,7 +2564,7 @@ export function ControlNetworkGuidedWorkbench({
                           5
                         )
                       }
-                      className="rounded-md bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                      className="rounded-lg bg-accent px-3 py-1 text-[11.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
                     >
                       同步解算双投影带两套坐标成果
                     </button>
@@ -2572,7 +2574,7 @@ export function ControlNetworkGuidedWorkbench({
 
               {/* Plane Known Points Table */}
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                <div className="flex items-center justify-between border-b border-ds-border-muted bg-slate-50/80 px-4 py-2.5 dark:bg-white/[0.03]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-slate-50/80 px-4 py-2.5 dark:bg-white/[0.03]">
                   <span className="text-[12.5px] font-semibold text-ds-ink">
                     平面起算控制点坐标表（严格遵循国内测量规范：X = 北坐标 Northing，Y = 东坐标 Easting，单位 m）
                   </span>
@@ -2581,14 +2583,14 @@ export function ControlNetworkGuidedWorkbench({
                     onClick={() =>
                       setKnownRows((prev) => [...prev, { rowKey: `manual-${Date.now()}`, id: '', x: '', y: '', height: '' }])
                     }
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
                   >
                     <Plus className="h-3.5 w-3.5" /> 添加已知点
                   </button>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="min-w-[660px] w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/80 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3.5 py-2 font-medium">控制点号</th>
                         <th className="whitespace-nowrap px-3.5 py-2 font-medium">X 北坐标 (m)</th>
@@ -2689,21 +2691,21 @@ export function ControlNetworkGuidedWorkbench({
               </div>
 
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
-                <div className="flex items-center justify-between border-b border-ds-border-muted bg-slate-50/80 px-4 py-2.5 dark:bg-white/[0.03]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-slate-50/80 px-4 py-2.5 dark:bg-white/[0.03]">
                   <span className="text-[12.5px] font-semibold text-ds-ink">已知水准基点高程表（单位 m，支持 0.01 mm 级精度）</span>
                   <button
                     type="button"
                     onClick={() =>
                       setBenchmarkRows((prev) => [...prev, { rowKey: `bm-add-${Date.now()}`, id: '', height: '' }])
                     }
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink"
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink"
                   >
                     <Plus className="h-3.5 w-3.5" /> 添加已知水准点
                   </button>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="min-w-[480px] w-full text-left text-[12px]">
-                    <thead className="border-b border-ds-border-muted bg-slate-50/80 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                    <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
                         <th className="whitespace-nowrap px-3.5 py-2">水准点号 (BM)</th>
                         <th className="whitespace-nowrap px-3.5 py-2">已知高程 H (m)</th>
@@ -2759,9 +2761,9 @@ export function ControlNetworkGuidedWorkbench({
                 disabled={!runtimeReady || busy}
                 onClick={() => void handleRunRigorousAdjustment('assumed-minimal')}
                 data-testid="cpiii-run-assumed-trial"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+                className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 py-1.5 text-left text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
               >
-                <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                 <span>无外部已知点？一键运行最小约束内符合平差</span>
               </button>
               <button
@@ -2772,9 +2774,9 @@ export function ControlNetworkGuidedWorkbench({
                     'step3-datum-assistant'
                   )
                 }
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/80 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/80 px-3 py-1.5 text-left text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
                 <span>让 Survey AI 协助录入/核查起算基准</span>
               </button>
             </div>
@@ -2784,9 +2786,9 @@ export function ControlNetworkGuidedWorkbench({
               disabled={!runtimeReady || busy}
               onClick={() => void handleRunRigorousAdjustment()}
               data-testid="dual-run-rigorous-adjust"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-5 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
+              className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg bg-accent px-5 py-1.5 text-left text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
             >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              {busy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Play className="h-4 w-4 shrink-0" />}
               <span>保存基准参数并执行严密平差解算</span>
             </button>
           </div>
@@ -2804,13 +2806,13 @@ export function ControlNetworkGuidedWorkbench({
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
-                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
                     <Sparkles className="h-3.5 w-3.5" />
                   </span>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h4 className="text-[13.5px] font-semibold text-ds-ink">AI 测量总工智能诊断中心</h4>
-                      <span className="rounded-md border border-indigo-300/70 bg-white/80 px-2 py-0.5 text-[10.5px] font-medium text-indigo-800 dark:bg-slate-900 dark:text-indigo-200">
+                      <span className="rounded-md border border-indigo-300/70 bg-ds-card px-2 py-0.5 text-[11px] font-medium text-indigo-800 dark:text-indigo-200">
                         100% 确定性数值仿真驱动 · 辅助复核草稿
                       </span>
                     </div>
@@ -2821,7 +2823,7 @@ export function ControlNetworkGuidedWorkbench({
                   type="button"
                   data-testid="ai-send-to-survey-ai"
                   onClick={handleSendDiagnosticsToAi}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-[11.5px] font-semibold text-white shadow-2xs transition hover:bg-indigo-700"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white shadow-2xs transition hover:brightness-105"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>发送至 Survey AI 出具专业诊断意见</span>
@@ -2839,7 +2841,7 @@ export function ControlNetworkGuidedWorkbench({
                     .map((cand) => (
                       <div
                         key={cand.observationId}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200/90 bg-white px-3.5 py-2.5 text-[12px] shadow-2xs dark:border-rose-500/30 dark:bg-slate-900"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200/90 bg-ds-card px-3.5 py-2.5 text-[12px] shadow-2xs dark:border-rose-500/30"
                       >
                         <div className="min-w-0 flex-1">
                           <p className="font-semibold text-ds-ink">{cand.actionSummaryZh}</p>
@@ -2853,7 +2855,7 @@ export function ControlNetworkGuidedWorkbench({
                           disabled={busy}
                           data-testid={`ai-strip-outlier-${cand.observationId}`}
                           onClick={() => void handleToggleDisableObservation(cand.observationId, true)}
-                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-3 text-[11.5px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-rose-600 px-3 text-[11.5px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
                         >
                           <span>一键剥离该粗差并重算</span>
                         </button>
@@ -2892,7 +2894,7 @@ export function ControlNetworkGuidedWorkbench({
                     .map((item) => (
                       <div
                         key={`${item.networkDomain}-${item.pointId}`}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300/80 bg-white px-3.5 py-2.5 text-[12px] dark:bg-slate-900"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300/80 bg-ds-card px-3.5 py-2.5 text-[12px]"
                       >
                         <div className="min-w-0 flex-1">
                           <span className="mr-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
@@ -2906,7 +2908,7 @@ export function ControlNetworkGuidedWorkbench({
                           disabled={busy}
                           data-testid={`ai-relax-datum-${item.pointId}`}
                           onClick={() => void handleToggleRelaxPoint(item.pointId, true)}
-                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-3 text-[11.5px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-amber-600 px-3 text-[11.5px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
                         >
                           <span>转为待定点松弛重算</span>
                         </button>
@@ -2919,7 +2921,7 @@ export function ControlNetworkGuidedWorkbench({
               {pkg.smartDiagnostics.weakZones.length > 0 ? (
                 <div className="grid gap-2 sm:grid-cols-2">
                   {pkg.smartDiagnostics.weakZones.map((wz, idx) => (
-                    <div key={idx} className="rounded-lg border border-slate-200/80 bg-white/90 px-3 py-2 text-[11.5px] dark:border-white/10 dark:bg-slate-900/80">
+                    <div key={idx} className="rounded-lg border border-ds-border-muted bg-ds-card px-3 py-2 text-[11.5px]">
                       <p className="font-semibold text-ds-ink">网形强度提示：{wz.targetLabel}</p>
                       <p className="mt-0.5 text-ds-muted">{wz.detailZh}</p>
                       <p className="mt-0.5 text-indigo-700 dark:text-indigo-300">{wz.optimizationSuggestionZh}</p>
@@ -2947,7 +2949,7 @@ export function ControlNetworkGuidedWorkbench({
                   <button
                     type="button"
                     onClick={() => setStep(3)}
-                    className="inline-flex h-7 shrink-0 items-center rounded-lg border border-sky-300 bg-white px-2.5 text-[11.5px] font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-400/40 dark:bg-sky-500/20 dark:text-sky-100 dark:hover:bg-sky-500/30"
+                    className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg border border-sky-300 bg-white px-2.5 text-[11.5px] font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-400/40 dark:bg-sky-500/20 dark:text-sky-100 dark:hover:bg-sky-500/30"
                   >
                     去补充外部已知点 →
                   </button>
@@ -2977,27 +2979,27 @@ export function ControlNetworkGuidedWorkbench({
                 <button
                   type="button"
                   onClick={() => setStep(5)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-[12px] font-semibold text-white shadow-2xs hover:bg-emerald-700"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>查看 CAD 网图 (.dxf) 与五级归档成果</span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(145px,1fr))] gap-3">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">验后单位权中误差 σ₀</span>
                   <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">±{solvedPlane.sigma0.toFixed(4)}</p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">迭代 {solvedPlane.iterations} 次收敛</span>
+                  <span className="block truncate text-[11px] text-ds-faint">迭代 {solvedPlane.iterations} 次收敛</span>
                 </div>
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">多余观测数 (自由度 f)</span>
                   <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">{solvedPlane.degreesOfFreedom}</p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">
+                  <span className="block truncate text-[11px] text-ds-faint">
                     n={solvedPlane.observationCount} / u={solvedPlane.unknownParameterCount}
                   </span>
                 </div>
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">最弱点点位中误差 Mp</span>
                   <p
                     className={`mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums xl:text-[18px] ${
@@ -3006,9 +3008,9 @@ export function ControlNetworkGuidedWorkbench({
                   >
                     ±{solvedPlane.weakestPoint?.mpMm.toFixed(2) ?? '0.00'} mm
                   </p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">点号：{solvedPlane.weakestPoint?.id ?? '—'}</span>
+                  <span className="block truncate text-[11px] text-ds-faint">点号：{solvedPlane.weakestPoint?.id ?? '—'}</span>
                 </div>
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">最弱边相对中误差</span>
                   <p
                     className={`mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums xl:text-[18px] ${
@@ -3017,18 +3019,18 @@ export function ControlNetworkGuidedWorkbench({
                   >
                     1 : {solvedPlane.weakestRelativeEdge?.denom ?? '—'}
                   </p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">
+                  <span className="block truncate text-[11px] text-ds-faint">
                     {solvedPlane.weakestRelativeEdge
                       ? `${solvedPlane.weakestRelativeEdge.from}—${solvedPlane.weakestRelativeEdge.to}`
                       : '边长相对精度'}
                   </span>
                 </div>
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">相邻点最大相对中误差</span>
                   <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">
                     ±{solvedPlane.weakestAdjacentPair?.mdpMm.toFixed(2) ?? '0.00'} mm
                   </p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">
+                  <span className="block truncate text-[11px] text-ds-faint">
                     Baarda 超限：{solvedPlane.outlierCount} 条
                   </span>
                 </div>
@@ -3082,7 +3084,7 @@ export function ControlNetworkGuidedWorkbench({
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
                     <table className="min-w-[820px] w-full text-left text-[12px]">
-                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                         <tr>
                           <th className="whitespace-nowrap px-3.5 py-2.5">点号</th>
                           <th className="whitespace-nowrap px-3.5 py-2.5">属性</th>
@@ -3143,7 +3145,7 @@ export function ControlNetworkGuidedWorkbench({
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
                     <table className="min-w-[780px] w-full text-left text-[12px]">
-                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                         <tr>
                           <th className="whitespace-nowrap px-3.5 py-2.5">起点</th>
                           <th className="whitespace-nowrap px-3.5 py-2.5">终点</th>
@@ -3178,7 +3180,7 @@ export function ControlNetworkGuidedWorkbench({
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
                     <table className="min-w-[520px] w-full text-left text-[12px]">
-                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                         <tr>
                           <th className="whitespace-nowrap px-3.5 py-2.5">测站号</th>
                           <th className="whitespace-nowrap px-3.5 py-2.5">定向角平差值 Z₀</th>
@@ -3203,7 +3205,7 @@ export function ControlNetworkGuidedWorkbench({
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
                     <table className="min-w-[840px] w-full text-left text-[12px]">
-                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                         <tr>
                           <th className="whitespace-nowrap px-3 py-2.5">测站</th>
                           <th className="whitespace-nowrap px-3 py-2.5">目标</th>
@@ -3231,7 +3233,7 @@ export function ControlNetworkGuidedWorkbench({
                               {obs.residual.toFixed(2)} {obs.unit === 'mm' ? 'mm' : '″'}
                               {obs.residualLimit !== undefined ? (
                                 <span
-                                  className={`ml-1.5 inline-flex whitespace-nowrap rounded px-1 py-0.5 text-[10px] ${
+                                  className={`ml-1.5 inline-flex whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] ${
                                     obs.residualPassed !== false
                                       ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                       : 'bg-rose-500/15 font-bold text-rose-700 dark:text-rose-300'
@@ -3286,7 +3288,7 @@ export function ControlNetworkGuidedWorkbench({
                 <button
                   type="button"
                   onClick={() => setStep(5)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-[12px] font-semibold text-white shadow-2xs hover:bg-emerald-700"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>查看科傻 .ou1 / DXF 网图与五级成果包</span>
@@ -3294,21 +3296,21 @@ export function ControlNetworkGuidedWorkbench({
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">每公里高差全中误差 μ</span>
-                  <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-teal-700 dark:text-teal-300 xl:text-[18px]">
+                  <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-accent xl:text-[18px]">
                     ±{solvedHeight.unitWeightMuMm.toFixed(3)} {solvedHeight.unitWeightLabel}
                   </p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">自由度 f = {solvedHeight.degreesOfFreedom}</span>
+                  <span className="block truncate text-[11px] text-ds-faint">自由度 f = {solvedHeight.degreesOfFreedom}</span>
                 </div>
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">往返每公里偶然中误差 M_Δ</span>
                   <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">
                     {solvedHeight.accidentalPerKmMm !== null ? `±${solvedHeight.accidentalPerKmMm.toFixed(3)} mm/√km` : '单程闭合网'}
                   </p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">共 {solvedHeight.observationCount} 个测段</span>
+                  <span className="block truncate text-[11px] text-ds-faint">共 {solvedHeight.observationCount} 个测段</span>
                 </div>
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">最弱点高程中误差 M_H</span>
                   <p
                     className={`mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums xl:text-[18px] ${
@@ -3317,14 +3319,14 @@ export function ControlNetworkGuidedWorkbench({
                   >
                     ±{solvedHeight.weakestPoint?.mhMm.toFixed(2) ?? '0.00'} mm
                   </p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">点号：{solvedHeight.weakestPoint?.id ?? '—'}</span>
+                  <span className="block truncate text-[11px] text-ds-faint">点号：{solvedHeight.weakestPoint?.id ?? '—'}</span>
                 </div>
-                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-slate-50/70 px-3.5 py-2.5 dark:bg-white/[0.02]">
+                <div className="min-w-0 rounded-xl border border-ds-border-muted bg-ds-subtle px-3.5 py-2.5">
                   <span className="block truncate text-[11px] text-ds-muted">水准路线总长 / 闭合环</span>
                   <p className="mt-1 whitespace-nowrap text-[17px] font-semibold tabular-nums text-ds-ink xl:text-[18px]">
                     {solvedHeight.totalRouteLengthKm.toFixed(3)} km
                   </p>
-                  <span className="block truncate text-[10.5px] text-ds-faint">检核 {solvedHeight.closures.length} 条路线/闭合环</span>
+                  <span className="block truncate text-[11px] text-ds-faint">检核 {solvedHeight.closures.length} 条路线/闭合环</span>
                 </div>
               </div>
 
@@ -3344,7 +3346,7 @@ export function ControlNetworkGuidedWorkbench({
                     onClick={() => setHeightResultTab(tk)}
                     className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition ${
                       heightResultTab === tk
-                        ? 'bg-teal-700 text-white shadow-2xs'
+                        ? 'bg-accent text-white shadow-2xs hover:brightness-105'
                         : 'border border-ds-border-muted bg-ds-card text-ds-muted hover:text-ds-ink'
                     }`}
                   >
@@ -3357,7 +3359,7 @@ export function ControlNetworkGuidedWorkbench({
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
                     <table className="min-w-[680px] w-full text-left text-[12px]">
-                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                         <tr>
                           <th className="whitespace-nowrap px-3.5 py-2.5">点号</th>
                           <th className="whitespace-nowrap px-3.5 py-2.5">点位属性</th>
@@ -3400,7 +3402,7 @@ export function ControlNetworkGuidedWorkbench({
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
                     <table className="min-w-[820px] w-full text-left text-[12px]">
-                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                         <tr>
                           <th className="whitespace-nowrap px-3 py-2.5">起点</th>
                           <th className="whitespace-nowrap px-3 py-2.5">终点</th>
@@ -3447,7 +3449,7 @@ export function ControlNetworkGuidedWorkbench({
                 <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                   <div className="overflow-x-auto">
                     <table className="min-w-[660px] w-full text-left text-[12px]">
-                      <thead className="border-b border-ds-border-muted bg-slate-50/95 text-[11px] text-ds-muted dark:bg-[#1c1f26]">
+                      <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                         <tr>
                           <th className="whitespace-nowrap px-3.5 py-2.5">水准路线 / 闭合环</th>
                           <th className="whitespace-nowrap px-3.5 py-2.5">长度 (km)</th>
@@ -3495,7 +3497,7 @@ export function ControlNetworkGuidedWorkbench({
               <button
                 type="button"
                 onClick={() => setStep(3)}
-                className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white"
+                className="mt-4 inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white"
               >
                 <span>前往配置基准并计算</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -3531,7 +3533,7 @@ export function ControlNetworkGuidedWorkbench({
                     'step5-tech-report'
                   )
                 }
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/85 px-3.5 text-[12px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50/85 px-3.5 text-[12px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>让 Survey AI 辅助审校报告</span>
@@ -3540,7 +3542,7 @@ export function ControlNetworkGuidedWorkbench({
                 <button
                   type="button"
                   onClick={() => void revealGeneratedWorkspaceFile({ workspaceRoot, path: pkg.archiveRootRelativePath! })}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3.5 text-[12px] font-semibold text-ds-ink transition hover:bg-ds-hover"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   <span>在访达中打开工程总目录</span>
@@ -3550,7 +3552,7 @@ export function ControlNetworkGuidedWorkbench({
                 type="button"
                 disabled={!runtimeReady || busy || !pkg}
                 onClick={() => void handleExportSync()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-[12px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
                 <span>同步刷新五级成果包</span>
@@ -3639,25 +3641,25 @@ export function ControlNetworkGuidedWorkbench({
                               ({formatByteSize(file.sizeBytes)})
                             </span>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => previewWorkspaceFile({ workspaceRoot, path: file.relativePath })}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-accent hover:bg-accent/5"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-accent hover:bg-accent/5"
                             >
                               <Eye className="h-3 w-3" /> 预览
                             </button>
                             <button
                               type="button"
                               onClick={() => void openGeneratedWorkspaceFile({ workspaceRoot, path: file.relativePath })}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-ds-ink hover:bg-ds-hover"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border-muted px-2 text-[11px] font-medium text-ds-ink hover:bg-ds-hover"
                             >
                               打开
                             </button>
                             <button
                               type="button"
                               onClick={() => void revealGeneratedWorkspaceFile({ workspaceRoot, path: file.relativePath })}
-                              className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted px-2 text-[11px] text-ds-muted hover:text-ds-ink"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-ds-border-muted px-2 text-[11px] text-ds-muted hover:text-ds-ink"
                             >
                               目录定位
                             </button>
@@ -3670,7 +3672,7 @@ export function ControlNetworkGuidedWorkbench({
                                   suggestedName: file.fileName
                                 })
                               }
-                              className="inline-flex h-7 items-center gap-1 rounded-md bg-slate-900 px-2.5 text-[11px] font-semibold text-white transition hover:bg-slate-800 dark:bg-white/14 dark:text-slate-100 dark:hover:bg-white/22"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-accent px-2.5 text-[11.5px] font-semibold text-white transition hover:brightness-105"
                             >
                               <Download className="h-3 w-3" /> 另存为
                             </button>
@@ -3708,7 +3710,7 @@ function StationCheckRowGroup({
         </td>
         <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-ds-ink">
           {station.stationId}
-          <span className="ml-1.5 font-sans text-[10.5px] font-normal text-ds-faint">({station.fileName})</span>
+          <span className="ml-1.5 font-sans text-[11px] font-normal text-ds-faint">({station.fileName})</span>
         </td>
         <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-ds-muted">
           {station.observedRounds} 测回 · {station.observedDirections} 方向
@@ -3738,8 +3740,8 @@ function StationCheckRowGroup({
         <tr className="bg-slate-50/70 dark:bg-white/[0.015]">
           <td colSpan={10} className="px-6 py-3">
             <div className="overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card">
-              <table className="min-w-[740px] w-full text-left text-[11.5px]">
-                <thead className="border-b border-ds-border-muted bg-slate-50/80 text-[10.5px] text-ds-muted dark:bg-[#1c1f26]">
+              <table className="min-w-[740px] w-full text-left text-[12px]">
+                <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                   <tr>
                     <th className="whitespace-nowrap px-3 py-1.5 font-medium">照准点号</th>
                     <th className="whitespace-nowrap px-3 py-1.5 font-medium">测回数</th>
@@ -3758,7 +3760,7 @@ function StationCheckRowGroup({
                       <td className="whitespace-nowrap px-3 py-1.5 font-mono font-semibold text-ds-ink">
                         {t.targetId}
                         {t.isZeroDirection ? (
-                          <span className="ml-1.5 inline-flex whitespace-nowrap rounded bg-accent/12 px-1.5 py-0.2 text-[10px] font-sans text-accent">
+                          <span className="ml-1.5 inline-flex whitespace-nowrap rounded bg-accent/12 px-1.5 py-0.5 text-[11px] font-sans text-accent">
                             零方向
                           </span>
                         ) : null}
