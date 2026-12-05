@@ -54,6 +54,8 @@ export type ClawRuntimeDeps = {
   ) => Promise<ScheduleTaskFromTextResult>
   /** Candidate mode may reserve this listener before runtime handoff. */
   webhookServer?: import('node:http').Server
+  /** Require webhook auth even when settings.claw.im.secret is empty (default true outside unit tests). */
+  requireSecretWhenEmpty?: boolean
 }
 
 export type ThreadRecordJson = {

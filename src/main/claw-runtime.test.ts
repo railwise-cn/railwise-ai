@@ -1279,7 +1279,7 @@ describe('ClawRuntime', () => {
     )
     expect(JSON.parse(String(createThreadCall?.[2]?.body ?? '{}'))).toMatchObject({
       approvalPolicy: 'auto',
-      sandboxMode: 'danger-full-access'
+      sandboxMode: 'workspace-write'
     })
     const turnCall = runtimeRequest.mock.calls.find(
       ([, path, init]) => path === '/v1/threads/thr_1/turns' && init?.method === 'POST'
@@ -1287,7 +1287,7 @@ describe('ClawRuntime', () => {
     expect(JSON.parse(String(turnCall?.[2]?.body ?? '{}'))).toMatchObject({
       disableUserInput: true,
       approvalPolicy: 'auto',
-      sandboxMode: 'danger-full-access'
+      sandboxMode: 'workspace-write'
     })
   })
 
@@ -3660,7 +3660,7 @@ describe('ClawRuntime', () => {
     expect(JSON.parse(String(turnCall?.[2]?.body ?? '{}'))).toMatchObject({
       disableUserInput: true,
       approvalPolicy: 'auto',
-      sandboxMode: 'danger-full-access',
+      sandboxMode: 'workspace-write',
       idempotencyKey: 'im:weixin:channel_weixin:7493584052974092000'
     })
   })

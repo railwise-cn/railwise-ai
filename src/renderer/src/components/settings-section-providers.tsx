@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import type {
   AppSettingsPatch,
   AppSettingsV1,
@@ -88,6 +88,18 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
     modelProviders.find((item) => item.id === selectedProviderId) ??
     modelProviders[0]
   const canEditActiveProviderId = Boolean(activeProvider && activeProvider.id !== DEFAULT_MODEL_PROVIDER_ID)
+  const activeProviderId = activeProvider?.id ?? ''
+  const activeProviderModelsText = (activeProvider?.models ?? []).join('\n')
+  const activeProviderImageModelsText = (activeProvider?.image?.models ?? []).join('\n')
+  const [providerIdDraft, setProviderIdDraft] = useState(activeProviderId)
+  const [modelsDraft, setModelsDraft] = useState(activeProviderModelsText)
+  const [imageModelsDraft, setImageModelsDraft] = useState(activeProviderImageModelsText)
+
+  useEffect(() => {
+    setProviderIdDraft(activeProviderId)
+    setModelsDraft(activeProviderModelsText)
+    setImageModelsDraft(activeProviderImageModelsText)
+  }, [activeProviderId, activeProviderModelsText, activeProviderImageModelsText])
 
   const updateModelProviders = (
     providers: ModelProviderProfileV1[],
@@ -128,12 +140,24 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
   const updateModelProviderId = (id: string, value: string): void => {
     if (id === DEFAULT_MODEL_PROVIDER_ID) return
     const nextId = normalizeModelProviderId(value)
-    if (!nextId || nextId === id) return
-    if (modelProviders.some((item) => item.id === nextId && item.id !== id)) return
+    if (!nextId || nextId === id) {
+      setProviderIdDraft(id)
+      return
+    }
+    if (modelProviders.some((item) => item.id === nextId && item.id !== id)) {
+      setProviderIdDraft(id)
+      return
+    }
     setSelectedProviderId(nextId)
+    setProviderIdDraft(nextId)
+    const kunPatch: Partial<AppSettingsV1['agents']['kun']> = {}
+    if (kun.providerId === id) kunPatch.providerId = nextId
+    if (kun.imageGeneration?.providerId === id) {
+      kunPatch.imageGeneration = { ...kun.imageGeneration, providerId: nextId }
+    }
     updateModelProviders(
       modelProviders.map((item) => item.id === id ? { ...item, id: nextId } : item),
-      kun.providerId === id ? { providerId: nextId } : undefined
+      Object.keys(kunPatch).length > 0 ? kunPatch : undefined
     )
   }
 
@@ -185,9 +209,14 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
     if (id === DEFAULT_MODEL_PROVIDER_ID) return
     const nextProviders = modelProviders.filter((item) => item.id !== id)
     setSelectedProviderId(DEFAULT_MODEL_PROVIDER_ID)
+    const kunPatch: Partial<AppSettingsV1['agents']['kun']> = {}
+    if (kun.providerId === id) kunPatch.providerId = DEFAULT_MODEL_PROVIDER_ID
+    if (kun.imageGeneration?.providerId === id) {
+      kunPatch.imageGeneration = { ...kun.imageGeneration, providerId: '' }
+    }
     updateModelProviders(
       nextProviders,
-      kun.providerId === id ? { providerId: DEFAULT_MODEL_PROVIDER_ID } : undefined
+      Object.keys(kunPatch).length > 0 ? kunPatch : undefined
     )
   }
 
@@ -265,10 +294,14 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
                           ? 'text-ds-ink focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30'
                           : 'text-ds-faint'
                       }`}
-                      value={activeProvider.id}
+                      value={providerIdDraft}
                       readOnly={!canEditActiveProviderId}
                       spellCheck={false}
-                      onChange={(e) => updateModelProviderId(activeProvider.id, e.target.value)}
+                      onChange={(e) => setProviderIdDraft(e.target.value)}
+                      onBlur={() => updateModelProviderId(activeProvider.id, providerIdDraft)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') updateModelProviderId(activeProvider.id, providerIdDraft)
+                      }}
                     />
                   </label>
                 </div>
@@ -314,10 +347,11 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
                   {t('modelProviderModels')}
                   <textarea
                     className="min-h-24 w-full min-w-0 resize-y rounded-xl border border-ds-border bg-ds-card px-3 py-2 font-mono text-[12.5px] font-normal text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
-                    value={activeProvider.models.join('\n')}
+                    value={modelsDraft}
                     placeholder="deepseek-flash"
-                    onChange={(e) => updateModelProvider(activeProvider.id, {
-                      models: e.target.value.split('\n').map((item) => item.trim()).filter(Boolean)
+                    onChange={(e) => setModelsDraft(e.target.value)}
+                    onBlur={() => updateModelProvider(activeProvider.id, {
+                      models: modelsDraft.split('\n').map((item) => item.trim()).filter(Boolean)
                     })}
                   />
                 </label>
@@ -377,10 +411,11 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
                         {t('imageGenModel')}
                         <textarea
                           className="min-h-20 w-full min-w-0 resize-y rounded-xl border border-ds-border bg-ds-card px-3 py-2 font-mono text-[12.5px] font-normal text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
-                          value={activeProvider.image.models.join('\n')}
+                          value={imageModelsDraft}
                           placeholder="image-01"
-                          onChange={(e) => updateModelProviderImage(activeProvider.id, {
-                            models: e.target.value.split('\n').map((item) => item.trim()).filter(Boolean)
+                          onChange={(e) => setImageModelsDraft(e.target.value)}
+                          onBlur={() => updateModelProviderImage(activeProvider.id, {
+                            models: imageModelsDraft.split('\n').map((item) => item.trim()).filter(Boolean)
                           })}
                         />
                       </label>

@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import {
   CLAW_MODEL_IDS,
   getManagedRuntimeSettings,
@@ -91,6 +91,25 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
     clawWorkspacePickerError
   } = ctx
 
+  const [workspaceRootDraft, setWorkspaceRootDraft] = useState(form.claw.im.workspaceRoot)
+
+  useEffect(() => {
+    setWorkspaceRootDraft(form.claw.im.workspaceRoot)
+  }, [form.claw.im.workspaceRoot])
+
+  const commitWorkspaceRoot = (): void => {
+    const trimmed = workspaceRootDraft.trim()
+    if (trimmed !== form.claw.im.workspaceRoot) {
+      update({
+        claw: {
+          im: {
+            workspaceRoot: trimmed
+          }
+        }
+      })
+    }
+  }
+
   return (
     <>
       <SettingsCard title={t('clawRuntime')}>
@@ -112,16 +131,12 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <input
                   className={textInputClass()}
-                  value={form.claw.im.workspaceRoot}
-                  onChange={(e) =>
-                    update({
-                      claw: {
-                        im: {
-                          workspaceRoot: e.target.value
-                        }
-                      }
-                    })
-                  }
+                  value={workspaceRootDraft}
+                  onChange={(e) => setWorkspaceRootDraft(e.target.value)}
+                  onBlur={commitWorkspaceRoot}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitWorkspaceRoot()
+                  }}
                   placeholder={t('clawDefaultWorkspacePlaceholder', { path: form.workspaceRoot })}
                 />
                 <button

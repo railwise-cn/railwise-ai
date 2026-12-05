@@ -81,7 +81,7 @@ import { configureLogger, logError, logWarn, pruneOnStartup } from './logger'
 import { createClawRuntime, type ClawRuntime } from './claw-runtime'
 import { shouldAutoRecoverFeishuHealth } from './im-health-recovery-policy'
 import { createScheduleRuntime, type ScheduleRuntime } from './schedule-runtime'
-import { migrateSchedulesToFlows } from './schedule-flow-migration'
+import { restoreScheduleRuntimeFromLegacyFlows } from './schedule-flow-migration'
 import { runClawScheduleMcpServerFromArgv } from './claw-schedule-mcp-server'
 import {
   clawScheduleMcpSettingsChanged,
@@ -92,6 +92,7 @@ import {
 } from './claw-schedule-mcp-config'
 import { registerAppIpcHandlers } from './ipc/register-app-ipc-handlers'
 import {
+  configureManagedWeixinBridgeSecretResolver,
   configureManagedWeixinBridgeUrlResolver,
   pollFeishuInstall,
   pollWeixinInstall,
@@ -118,6 +119,7 @@ import {
   ensureWeixinBridgeRpcUrl,
   getWeixinBridgeAccountStatuses,
   getWeixinBridgeAccountUserId,
+  getWeixinBridgeAdminSecret,
   isWeixinBridgeAccountConfigured,
   reconnectWeixinBridgeAccount,
   sendWeixinBridgeMessage,
@@ -1493,7 +1495,19 @@ app.whenReady().then(async () => {
     retentionDays: initial.log.retentionDays
   })
   traceStartup('logger configured')
-  initial = await migrateSchedulesToFlows({
+  // Ensure schedule.internal.secret and claw.im.secret are auto-generated on
+  // startup so localhost schedule & IM endpoints are never unauthenticated.
+  const startupSecretPatch: AppSettingsPatch = {}
+  if (!initial.schedule.internal.secret.trim()) {
+    startupSecretPatch.schedule = { internal: { secret: randomBytes(32).toString('hex') } }
+  }
+  if (!initial.claw.im.secret.trim()) {
+    startupSecretPatch.claw = { im: { secret: randomBytes(32).toString('hex') } }
+  }
+  if (startupSecretPatch.schedule || startupSecretPatch.claw) {
+    initial = await store.patch(startupSecretPatch)
+  }
+  initial = await restoreScheduleRuntimeFromLegacyFlows({
     settings: initial,
     request: (settings, path, init) => runtimeRequest(settings, path, init),
     patchSettings: (patch) => store!.patch(patch),
@@ -1624,6 +1638,7 @@ app.whenReady().then(async () => {
     }
   })
   configureManagedWeixinBridgeUrlResolver(ensureWeixinBridgeRpcUrl)
+  configureManagedWeixinBridgeSecretResolver(getWeixinBridgeAdminSecret)
   syncWeixinBridgeRuntime(initial)
   splashWindow?.update({
     progress: 0.58,

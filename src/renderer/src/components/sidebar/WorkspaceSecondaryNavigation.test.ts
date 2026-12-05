@@ -71,15 +71,15 @@ describe('WorkspaceSecondaryNavigation', () => {
     container.remove()
   })
 
-  it('keeps Plugins visible as a sibling of the collapsible Tools group', () => {
+  it('keeps Plugins visible as a sibling before the collapsible Tools group in DOM order', () => {
     const html = renderToStaticMarkup(createElement(WorkspaceSecondaryNavigation, props('plugins')))
     const toolsMenu = html.match(/<div id="workspace-tools-menu"[\s\S]*?<\/div>/)?.[0] ?? ''
     expect(toolsMenu).not.toContain('Skills &amp; connectors')
     expect(html).toContain('aria-current="page"')
-    expect(html.indexOf('id="workspace-tools-menu"')).toBeLessThan(html.indexOf('Skills &amp; connectors'))
+    expect(html.indexOf('Skills &amp; connectors')).toBeLessThan(html.indexOf('id="workspace-tools-menu"'))
   })
 
-  it('hides unknown and unavailable execution entries while keeping configuration discoverable', () => {
+  it('hides explicitly unavailable execution entries while keeping configuration discoverable', () => {
     const html = renderToStaticMarkup(createElement(WorkspaceSecondaryNavigation, {
       ...props('chat'), toolCapabilities: { flow: { enabled: true, available: false, status: 'unavailable' } }
     }))
@@ -88,10 +88,10 @@ describe('WorkspaceSecondaryNavigation', () => {
     expect(html).toContain('Write')
   })
 
-  it('preserves an unavailable deep-linked surface without advertising other tools', () => {
+  it('keeps Tools discoverable while runtime capabilities are not yet loaded (offline/starting)', () => {
     const html = renderToStaticMarkup(createElement(WorkspaceSecondaryNavigation, { ...props('flow'), toolCapabilities: undefined }))
     expect(html).toContain('Workflows')
-    expect(html).not.toContain('Scheduled tasks')
-    expect(html).not.toContain('>Design<')
+    expect(html).toContain('Scheduled tasks')
+    expect(html).toContain('>Design<')
   })
 })

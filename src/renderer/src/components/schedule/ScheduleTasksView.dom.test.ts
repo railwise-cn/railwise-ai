@@ -40,10 +40,21 @@ describe('scheduled task settings races', () => {
       id: 'schedule_task_chat', revision: 1, title: '每日网页报告', originThreadId: 'thr_chat',
       enabled: true, times: ['08:30', '16:30'], timezone: 'Asia/Shanghai', nextRunAt: '2026-11-21T00:30:00Z'
     }
-    const request = vi.fn()
-      .mockResolvedValueOnce({ ok: true, body: JSON.stringify({ schedules: [plan] }) })
-      .mockResolvedValueOnce({ ok: true, body: JSON.stringify({ schedule: { ...plan, enabled: false, revision: 2 } }) })
-      .mockResolvedValueOnce({ ok: true, body: JSON.stringify({ schedule: { ...plan, revision: 3 } }) })
+    let currentPlan = { ...plan }
+    const request = vi.fn(async (path: string, method = 'GET', body?: string) => {
+      if (path === '/v1/task-schedules' && method === 'GET') {
+        return { ok: true, body: JSON.stringify({ schedules: [currentPlan] }) }
+      }
+      if (path === '/v1/flows' && method === 'GET') {
+        return { ok: true, body: JSON.stringify({ flows: [] }) }
+      }
+      if (path === '/v1/task-schedules/schedule_task_chat' && method === 'PATCH') {
+        const parsed = JSON.parse(body ?? '{}') as { enabled?: boolean }
+        currentPlan = { ...currentPlan, enabled: parsed.enabled ?? currentPlan.enabled, revision: currentPlan.revision + 1 }
+        return { ok: true, body: JSON.stringify({ schedule: currentPlan }) }
+      }
+      return { ok: true, body: '{}' }
+    })
     const onOpenThread = vi.fn()
     vi.stubGlobal('workwise', { getSettings: async () => settings(1, [task('legacy')]), runtimeRequest: request })
     await act(() => root.render(createElement(ScheduleTasksView, {
@@ -59,11 +70,11 @@ describe('scheduled task settings races', () => {
     await act(() => button('scheduleManagedOpenConversation').click())
     expect(onOpenThread).toHaveBeenCalledWith('thr_chat')
     await act(() => button('scheduleManagedPause').click())
-    expect(request).toHaveBeenNthCalledWith(2, '/v1/task-schedules/schedule_task_chat', 'PATCH',
+    expect(request).toHaveBeenCalledWith('/v1/task-schedules/schedule_task_chat', 'PATCH',
       JSON.stringify({ enabled: false, expectedRevision: 1 }))
     expect(container.textContent).toContain(i18n.t('scheduleManagedPaused'))
     await act(() => button('scheduleManagedResume').click())
-    expect(request).toHaveBeenNthCalledWith(3, '/v1/task-schedules/schedule_task_chat', 'PATCH',
+    expect(request).toHaveBeenCalledWith('/v1/task-schedules/schedule_task_chat', 'PATCH',
       JSON.stringify({ enabled: true, expectedRevision: 2 }))
     expect(container.textContent).toContain(i18n.t('scheduleManagedEnabled'))
   })

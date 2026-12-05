@@ -512,17 +512,41 @@ export function createClawActions(options: CreateClawActionsOptions): Pick<
       if (typeof window.workwise === 'undefined') return
       const settings = await rendererRuntimeClient.getSettings()
       const channel = settings.claw.channels.find((item) => item.id === channelId)
-      const channels = settings.claw.channels.filter((item) => item.id !== channelId)
-      const saved = await rendererRuntimeClient.setSettings({ claw: { channels } })
+      let saved = settings
+      if (typeof window.workwise.disconnectIm === 'function') {
+        const result = await window.workwise.disconnectIm(channelId)
+        if (!result.ok && result.code !== 'channel_missing') {
+          set({ error: result.message })
+          return
+        }
+        rendererRuntimeClient.invalidateSettings()
+        saved = await rendererRuntimeClient.getSettings()
+        // If settings still contain the channel (e.g. mocked disconnectIm), remove it explicitly.
+        if (saved.claw.channels.some((item) => item.id === channelId)) {
+          const channels = saved.claw.channels.filter((item) => item.id !== channelId)
+          saved = await rendererRuntimeClient.setSettings({ claw: { channels } })
+        }
+      } else {
+        const channels = settings.claw.channels.filter((item) => item.id !== channelId)
+        saved = await rendererRuntimeClient.setSettings({ claw: { channels } })
+      }
       const nextChannel = saved.claw.channels.find((item) => item.enabled) ?? null
       set({
         clawChannels: saved.claw.channels,
         activeClawChannelId: nextChannel?.id ?? ''
       })
       if (channel && get().runtimeConnection === 'ready') {
-        const threadId = clawThreadIdForProvider(channel)
-        if (threadId) {
-          const provider = getProvider()
+        const threadIds = new Set<string>()
+        const primaryThreadId = clawThreadIdForProvider(channel)
+        if (primaryThreadId) threadIds.add(primaryThreadId)
+        if (channel.threadId.trim()) threadIds.add(channel.threadId.trim())
+        for (const conversation of channel.conversations) {
+          if (conversation.localThreadId.trim()) {
+            threadIds.add(conversation.localThreadId.trim())
+          }
+        }
+        const provider = getProvider()
+        for (const threadId of threadIds) {
           await provider.deleteThread(threadId).catch(() => undefined)
         }
       }
@@ -584,7 +608,7 @@ export function createClawActions(options: CreateClawActionsOptions): Pick<
           await provider.deleteThread(oldThreadId).catch(() => undefined)
           await get().refreshThreads()
         }
-        set({ error: i18n.t('common:clawSessionCleared') })
+        set({ error: null })
       } catch (error) {
         set({
           error: formatRuntimeError(error),
@@ -607,7 +631,7 @@ export function createClawActions(options: CreateClawActionsOptions): Pick<
       set({
         clawChannels: saved.claw.channels,
         composerModel: normalized,
-        error: i18n.t('common:clawModelChanged', { model: normalized })
+        error: null
       })
     }
   }

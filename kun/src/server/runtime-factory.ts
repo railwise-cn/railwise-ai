@@ -589,10 +589,16 @@ export async function createKunServeRuntime(
     activeToolRegistry?.replaceProvider('lark-cli', provider)
     activeChildToolRegistry?.replaceProvider('lark-cli', provider)
   })
+  const imageGenProviders = buildImageGenToolProviders(options.capabilities?.imageGen, {
+    attachmentStore,
+    nowIso
+  })
   let flowDelegationRuntime: DelegationRuntime | undefined
+  let flowServiceRef: FlowRuntimeService | undefined
   const flowAdapters = buildCoreFlowAdapters(surveyCollaborationService.adapters(flowRepository), {
       model: modelClient,
       defaultModel: options.model,
+      defaultWorkspace: options.dataDir,
       attachments: attachmentStore,
       runSubagent: async (input) => {
         if (!flowDelegationRuntime) throw new Error('subagent capability is unavailable')
@@ -603,15 +609,65 @@ export async function createKunServeRuntime(
     if (!runtimeRef) throw new Error('runtime is still starting')
     return runtimeRef
   })) flowAdapters.set(type, adapter)
+  flowAdapters.set('run_flow', async ({ run, node, input }) => {
+    if (!flowServiceRef) throw new Error('Flow Runtime is still starting')
+    const targetFlowId = typeof node.config.flowId === 'string' ? node.config.flowId.trim() : ''
+    if (!targetFlowId) throw new Error('run_flow requires config.flowId')
+    const childRun = await flowServiceRef.run(targetFlowId, input, run.invocationStack)
+    return { kind: 'output', output: { runId: childRun.id, flowId: targetFlowId, status: childRun.status } }
+  })
+  const imageGenTool = imageGenProviders.available
+    ? imageGenProviders.providers.flatMap((provider) => provider.tools).find((tool) => tool.name === 'generate_image')
+    : undefined
+  if (imageGenTool) {
+    flowAdapters.set('image_generation', async ({ run, definition, node, input, signal }) => {
+      const record = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {}
+      const prompt = (typeof node.config.prompt === 'string' && node.config.prompt.trim())
+        || (typeof record.prompt === 'string' && record.prompt.trim())
+        || (typeof input === 'string' ? input.trim() : '')
+      if (!prompt) throw new Error('image_generation requires a prompt')
+      const result = await imageGenTool.execute(
+        {
+          prompt,
+          ...(typeof node.config.size === 'string' ? { size: node.config.size } : {}),
+          ...(typeof node.config.quality === 'string' ? { quality: node.config.quality } : {})
+        },
+        {
+          threadId: run.id,
+          turnId: `${run.id}_${node.id}`,
+          workspace: definition.workspace || options.dataDir,
+          approvalPolicy: 'auto',
+          sandboxMode: 'workspace-write',
+          abortSignal: signal,
+          awaitApproval: async () => 'allow'
+        }
+      )
+      if (result.isError) {
+        const errObj = result.output && typeof result.output === 'object' ? result.output as Record<string, unknown> : {}
+        throw new Error(typeof errObj.error === 'string' ? errObj.error : 'Image generation failed')
+      }
+      return { kind: 'output', output: result.output }
+    })
+  }
   const flowService = new FlowRuntimeService(
     flowRepository,
-    buildFlowNodeRegistry({ railwise: { available: false, reason: '此历史流程尚未接入专业计算服务，请使用内业处理和草稿复核流程。' }, survey_drafts: { available: true } }),
+    buildFlowNodeRegistry(
+      {
+        railwise: { available: false, reason: '此历史流程尚未接入专业计算服务，请使用内业处理和草稿复核流程。' },
+        survey_drafts: { available: true },
+        image_generation: imageGenTool
+          ? { available: true }
+          : { available: false, reason: imageGenProviders.diagnostics[0]?.reason ?? '图像生成未配置', configurationRoute: 'settings/image-generation' }
+      },
+      new Set(flowAdapters.keys())
+    ),
     flowAdapters,
     nowIso,
     new FlowWebhookSecurity(flowRepository, flowSecretStore),
     options.defaultModelProviderId,
     backgroundTaskScheduling
   )
+  flowServiceRef = flowService
   flowService.setBackgroundDispatchEnabled(backgroundTaskScheduling)
   flowService.setSourceEventSink(event => taskContextRuntime.acceptFlowEvent(event))
   flowService.setAttentionSink(event => taskContextRuntime.acceptFlowAttention(event))
@@ -622,10 +678,6 @@ export async function createKunServeRuntime(
         nowIso
       })
     : undefined
-  const imageGenProviders = buildImageGenToolProviders(options.capabilities?.imageGen, {
-    attachmentStore,
-    nowIso
-  })
   const pptMasterProviders = buildPptMasterToolProviders({
     beforeMutation: (input) => gitCheckpointCoordinator.beforeMutation(input)
   })

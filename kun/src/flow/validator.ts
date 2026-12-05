@@ -34,7 +34,22 @@ export function validateFlowDefinition(definition: FlowDefinitionV1, registry: F
   for (const edge of definition.edges) {
     const source = nodes.get(edge.sourceNodeId); const target = nodes.get(edge.targetNodeId)
     if (!source || !target) { issue({ code: 'dangling_edge', severity: 'error', message: `Edge references a missing node: ${edge.id}`, edgeId: edge.id }); continue }
-    const sourcePort = entries.get(source.type)?.outputs.find((port) => port.id === edge.sourcePortId)
+    let sourcePort = entries.get(source.type)?.outputs.find((port) => port.id === edge.sourcePortId)
+    if (!sourcePort && source.type === 'switch') {
+      const configuredBranches = new Set<string>([
+        'output',
+        'default',
+        ...(typeof source.config.defaultBranch === 'string' && source.config.defaultBranch.trim() ? [source.config.defaultBranch.trim()] : []),
+        ...(Array.isArray(source.config.cases)
+          ? source.config.cases
+              .map((entry) => (entry && typeof entry === 'object' ? (entry as { branch?: unknown }).branch : undefined))
+              .filter((branch): branch is string => typeof branch === 'string' && branch.trim().length > 0)
+          : [])
+      ])
+      if (configuredBranches.has(edge.sourcePortId)) {
+        sourcePort = { id: edge.sourcePortId, label: edge.sourcePortId, type: 'json', required: false, multiple: false }
+      }
+    }
     const targetPort = entries.get(target.type)?.inputs.find((port) => port.id === edge.targetPortId)
     if (!sourcePort || !targetPort) { issue({ code: 'unknown_port', severity: 'error', message: 'Edge references an unknown port', edgeId: edge.id }); continue }
     if (!portsCompatible(sourcePort.type, targetPort.type, edge.conversionId)) issue({ code: 'incompatible_ports', severity: 'error', message: `${sourcePort.type} cannot connect to ${targetPort.type}`, edgeId: edge.id })

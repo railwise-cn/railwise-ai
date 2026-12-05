@@ -24,6 +24,7 @@ const FEISHU_INSTALL_REQUEST_TIMEOUT_MS = 10_000
 const FEISHU_INSTALL_POLL_TIMEOUT = 'IM_INSTALL_POLL_TIMEOUT'
 
 let managedWeixinBridgeUrlResolver: (() => Promise<string>) | null = null
+let managedWeixinBridgeSecretResolver: (() => string) | null = null
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -158,6 +159,12 @@ export function configureManagedWeixinBridgeUrlResolver(
   managedWeixinBridgeUrlResolver = resolver
 }
 
+export function configureManagedWeixinBridgeSecretResolver(
+  resolver: (() => string) | null
+): void {
+  managedWeixinBridgeSecretResolver = resolver
+}
+
 async function resolveWeixinBridgeUrl(configuredWeixinBridgeUrl?: string): Promise<string> {
   const configured = configuredWeixinBridgeUrl?.trim() ?? ''
   if (configured) return configured
@@ -191,9 +198,15 @@ async function requestWeixinBridge(
   if (!bridgeUrl) {
     throw new Error(WEIXIN_BRIDGE_MISSING_MESSAGE)
   }
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  const secret = managedWeixinBridgeSecretResolver?.().trim() ?? ''
+  if (secret) {
+    headers.Authorization = `Bearer ${secret}`
+    headers['x-workwise-bridge-secret'] = secret
+  }
   const res = await fetch(bridgeUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(jsonRpcPayload(method, params)),
     signal: AbortSignal.timeout(timeoutMs)
   })
@@ -366,14 +379,18 @@ export async function pollWeixinInstall(
   try {
     const data = await requestWeixinBridge(
       'web.login.wait',
-      { timeoutMs: 480_000, ...(sessionKey ? { accountId: sessionKey } : {}) },
-      490_000,
+      { timeoutMs: 8_000, chunked: true, ...(sessionKey ? { accountId: sessionKey } : {}) },
+      12_000,
       weixinBridgeUrl
     )
+    if (data.pending === true) {
+      return { done: false }
+    }
     const message = recordString(data, 'message')
     const alreadyConnected = data.alreadyConnected === true || isWeixinAlreadyConnectedMessage(message)
     const connected = data.connected === true || alreadyConnected
     if (!connected) {
+      weixinInstallSessions.delete(deviceCode)
       return { done: false, error: message || 'WeChat login was not completed.' }
     }
     const accountId = recordString(data, 'accountId') || sessionKey
@@ -384,6 +401,6 @@ export async function pollWeixinInstall(
     weixinInstallSessions.delete(deviceCode)
     return { done: true, kind: 'weixin', accountId, sessionKey }
   } catch (error) {
-    return { done: false, error: error instanceof Error ? error.message : String(error) }
+    return { done: false, error: error instanceof Error ? error.message : String(error), retryable: true }
   }
 }

@@ -575,11 +575,9 @@ export function ConnectPhoneView({
     // Poll once immediately. Returning from the phone app should not depend
     // on a background timer that Chromium may throttle while the QR is shown.
     void waitForInstall()
-    if (request.provider !== 'weixin') {
-      installPollTimerRef.current = setInterval(() => {
-        void waitForInstall()
-      }, Math.max(result.interval, 3) * 1000)
-    }
+    installPollTimerRef.current = setInterval(() => {
+      void waitForInstall()
+    }, Math.max(result.interval, 3) * 1000)
   }
 
   const hasDisabledChannels = hasExistingChannel && !hasEnabledClawPhoneChannel(channels, targetProvider)
@@ -591,7 +589,7 @@ export function ConnectPhoneView({
   return (
     <section className="ds-no-drag relative flex min-h-0 flex-1 overflow-hidden bg-transparent">
       {leftSidebarCollapsed ? (
-        <div className="absolute left-4 top-4 z-20">
+        <div className="ds-window-controls-safe-inset absolute left-4 top-4 z-20">
           <SidebarTitlebarToggleButton
             onClick={onToggleSidebar}
             title={t('sidebarExpand')}
@@ -1105,11 +1103,9 @@ export function ConnectPhoneSidebarPanel({
     // Poll once immediately. Returning from the phone app should not depend
     // on a background timer that Chromium may throttle while the QR is shown.
     void waitForInstall()
-    if (request.provider !== 'weixin') {
-      installPollTimerRef.current = setInterval(() => {
-        void waitForInstall()
-      }, Math.max(result.interval, 3) * 1000)
-    }
+    installPollTimerRef.current = setInterval(() => {
+      void waitForInstall()
+    }, Math.max(result.interval, 3) * 1000)
   }
 
   const disconnectChannel = async (): Promise<void> => {
@@ -1285,6 +1281,11 @@ export function ConnectPhoneSidebarPanel({
               {imAction === 'self-check' ? t('connectPhoneSelfChecking') : t('connectPhoneSelfCheck')}
             </button>
           </div>
+          {imActionError ? (
+            <div className="mt-2 rounded-[8px] bg-red-500/10 px-2.5 py-2 text-[12px] leading-relaxed text-red-600 dark:text-red-300">
+              {imActionError}
+            </div>
+          ) : null}
           {imSelfCheck ? (
             <div className={`mt-2 rounded-[8px] px-2.5 py-2 text-[11.5px] leading-5 ${
               imSelfCheck.overall === 'PASS'

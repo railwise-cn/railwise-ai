@@ -11,6 +11,7 @@ import { atomicWriteFile } from '../file/atomic-write.js'
 
 const GENERATED_IMAGE_DIR = '.workwise/images'
 const MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024
+const MAX_DOWNLOADED_IMAGE_BYTES = 25 * 1024 * 1024
 const REFERENCE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const ASPECT_RATIOS = new Set(['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'])
 const SIZE_TIERS: Record<string, number> = { '1K': 1024, '2K': 2048 }
@@ -121,11 +122,24 @@ export type ImageGenToolProviderBuildResult = {
 export function mapImageSize(
   aspectRatio: string | undefined,
   imageSize: string | undefined,
-  defaultSize: string | undefined
+  defaultSize: string | undefined,
+  model?: string
 ): string | undefined {
   if (!aspectRatio && !imageSize) return defaultSize
-  const tier = SIZE_TIERS[imageSize ?? ''] ?? SIZE_TIERS['1K']
   const parsed = parseRatio(aspectRatio)
+  const normalizedModel = model?.trim().toLowerCase() ?? ''
+  if (/^gpt-image/i.test(normalizedModel)) {
+    if (!parsed || parsed.w === parsed.h) return '1024x1024'
+    return parsed.w > parsed.h ? '1536x1024' : '1024x1536'
+  }
+  if (/^dall-e-3/i.test(normalizedModel)) {
+    if (!parsed || parsed.w === parsed.h) return '1024x1024'
+    return parsed.w > parsed.h ? '1792x1024' : '1024x1792'
+  }
+  if (/^dall-e-2/i.test(normalizedModel)) {
+    return '1024x1024'
+  }
+  const tier = SIZE_TIERS[imageSize ?? ''] ?? SIZE_TIERS['1K']
   if (!parsed) return `${tier}x${tier}`
   const { w, h } = parsed
   if (w === h) return `${tier}x${tier}`
@@ -203,7 +217,7 @@ export function buildImageGenToolProviders(
       const aspectRatio = pickString(args.aspect_ratio)
       const imageSize = pickString(args.image_size)
       const requestedOutputPath = pickString(args.output_path)
-      const size = mapImageSize(aspectRatio, imageSize, config.defaultSize)
+      const size = mapImageSize(aspectRatio, imageSize, config.defaultSize, model)
 
       const references = await collectReferenceImages(
         args.reference_image_paths,
@@ -421,6 +435,105 @@ export function createImageGenClient(config: {
   return new OpenAiCompatImageClient(config.baseUrl!, config.apiKey!)
 }
 
+export function openaiImageEndpointUrl(baseUrl: string, endpoint: 'generations' | 'edits'): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, '')
+  if (!normalized) return `/v1/images/${endpoint}`
+  const stripped = normalized.replace(/\/images\/(?:generations|edits)$/i, '')
+  return `${stripped}/images/${endpoint}`
+}
+
+function isDisallowedRemoteImageHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (!lower) return true
+  if (lower === '169.254.169.254' || lower === 'metadata.google.internal') return true
+  if (lower.startsWith('10.') || lower.startsWith('192.168.') || lower.startsWith('169.254.') || lower.startsWith('0.')) {
+    return true
+  }
+  const m172 = lower.match(/^172\.(\d+)\./)
+  if (m172) {
+    const second = Number(m172[1])
+    if (second >= 16 && second <= 31) return true
+  }
+  if (lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:')) return true
+  return false
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  return lower === '127.0.0.1' || lower === 'localhost' || lower === '::1'
+}
+
+export async function downloadRemoteGeneratedImage(
+  rawUrl: string,
+  signal: AbortSignal,
+  request: { timeoutMs: number },
+  fallbackMimeType: string
+): Promise<GeneratedImage> {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    throw new Error(`image provider returned invalid download URL: ${rawUrl}`)
+  }
+  const loopback = isLoopbackHost(parsed.hostname)
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
+    throw new Error(`refused insecure image download protocol: ${parsed.protocol}`)
+  }
+  if (!loopback && isDisallowedRemoteImageHost(parsed.hostname)) {
+    throw new Error(`refused image download from private or metadata host: ${parsed.hostname}`)
+  }
+  let download: Response
+  try {
+    download = await fetch(parsed.toString(), { signal, redirect: 'follow' })
+  } catch (error) {
+    throw imageFetchFailure(rawUrl, error, request)
+  }
+  if (download.url) {
+    try {
+      const finalUrl = new URL(download.url)
+      const finalLoopback = isLoopbackHost(finalUrl.hostname)
+      if (finalUrl.protocol !== 'https:' && !(finalUrl.protocol === 'http:' && finalLoopback)) {
+        throw new Error(`refused insecure redirected image URL protocol: ${finalUrl.protocol}`)
+      }
+      if (!finalLoopback && isDisallowedRemoteImageHost(finalUrl.hostname)) {
+        throw new Error(`refused redirected image download from private host: ${finalUrl.hostname}`)
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('refused')) throw error
+    }
+  }
+  if (!download.ok) throw new ImageGenHttpError(download.status, await download.text())
+  const declaredLength = Number(download.headers.get('content-length') ?? '0')
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_DOWNLOADED_IMAGE_BYTES) {
+    throw new Error(`downloaded image exceeds ${MAX_DOWNLOADED_IMAGE_BYTES} byte limit`)
+  }
+  let data: Buffer
+  if (download.body && typeof download.body.getReader === 'function') {
+    const reader = download.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > MAX_DOWNLOADED_IMAGE_BYTES) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error(`downloaded image exceeds ${MAX_DOWNLOADED_IMAGE_BYTES} byte limit`)
+      }
+      chunks.push(value)
+    }
+    data = Buffer.concat(chunks)
+  } else {
+    data = Buffer.from(await download.arrayBuffer())
+    if (data.byteLength > MAX_DOWNLOADED_IMAGE_BYTES) {
+      throw new Error(`downloaded image exceeds ${MAX_DOWNLOADED_IMAGE_BYTES} byte limit`)
+    }
+  }
+  const mimeType = download.headers.get('content-type')?.split(';')[0]?.trim() || fallbackMimeType
+  return { data, mimeType }
+}
+
 export class OpenAiCompatImageClient implements ImageGenClient {
   readonly id = 'openai-compat'
   private readonly baseUrl: string
@@ -442,7 +555,7 @@ export class OpenAiCompatImageClient implements ImageGenClient {
         ...(includeResponseFormat ? { response_format: 'b64_json' } : {})
       })
     return this.requestImage(
-      `${this.baseUrl}/images/generations`,
+      openaiImageEndpointUrl(this.baseUrl, 'generations'),
       (includeResponseFormat) => ({
         headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
         body: body(includeResponseFormat)
@@ -465,7 +578,7 @@ export class OpenAiCompatImageClient implements ImageGenClient {
       return form
     }
     return this.requestImage(
-      `${this.baseUrl}/images/edits`,
+      openaiImageEndpointUrl(this.baseUrl, 'edits'),
       (includeResponseFormat) => ({
         headers: { Authorization: `Bearer ${this.apiKey}` },
         body: buildForm(includeResponseFormat)
@@ -507,15 +620,7 @@ export class OpenAiCompatImageClient implements ImageGenClient {
       return { data: Buffer.from(entry.b64_json, 'base64'), mimeType: 'image/png' }
     }
     if (entry?.url) {
-      let download: Response
-      try {
-        download = await fetch(entry.url, { signal })
-      } catch (error) {
-        throw imageFetchFailure(entry.url, error, request)
-      }
-      if (!download.ok) throw new ImageGenHttpError(download.status, await download.text())
-      const mimeType = download.headers.get('content-type')?.split(';')[0] || 'image/png'
-      return { data: Buffer.from(await download.arrayBuffer()), mimeType }
+      return downloadRemoteGeneratedImage(entry.url, signal, request, 'image/png')
     }
     throw new Error('image provider returned no image data')
   }
@@ -585,7 +690,11 @@ export class MiniMaxImageClient implements ImageGenClient {
     }
     const statusCode = payload.base_resp?.status_code
     if (typeof statusCode === 'number' && statusCode !== 0) {
-      throw new Error(`MiniMax image provider failed (${statusCode}): ${payload.base_resp?.status_msg ?? 'unknown error'}`)
+      const msg = payload.base_resp?.status_msg ?? 'unknown error'
+      if ('subject_reference' in body && /subject_reference|not support|unsupported|invalid.*reference/i.test(msg)) {
+        throw new ImageGenHttpError(501, `MiniMax subject_reference unsupported (${statusCode}): ${msg}`)
+      }
+      throw new Error(`MiniMax image provider failed (${statusCode}): ${msg}`)
     }
     const b64 = payload.data?.image_base64?.[0]
     if (b64) {
@@ -593,15 +702,7 @@ export class MiniMaxImageClient implements ImageGenClient {
     }
     const imageUrl = payload.data?.image_urls?.[0]
     if (imageUrl) {
-      let download: Response
-      try {
-        download = await fetch(imageUrl, { signal })
-      } catch (error) {
-        throw imageFetchFailure(imageUrl, error, request)
-      }
-      if (!download.ok) throw new ImageGenHttpError(download.status, await download.text())
-      const mimeType = download.headers.get('content-type')?.split(';')[0] || 'image/jpeg'
-      return { data: Buffer.from(await download.arrayBuffer()), mimeType }
+      return downloadRemoteGeneratedImage(imageUrl, signal, request, 'image/jpeg')
     }
     throw new Error('MiniMax image provider returned no image data')
   }

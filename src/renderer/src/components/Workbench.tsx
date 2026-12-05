@@ -1,4 +1,5 @@
 import { refreshTaskState, registerNotificationFocusProvider, requestTaskDetail, takeRequestedTask, updateTaskNavigation, usePausedTaskQuestionRequestIds, useTaskState } from '../store/task-live-store'
+import { requestFlowDetail } from '../store/flow-navigation'
 import { extractSessionDeliverables } from '../lib/session-deliverables'
 import { findTaskOriginConversation } from '../lib/task-conversation-navigation'
 import { listenToForegroundTask, useTaskArtifactPreview } from '../lib/use-task-artifact-preview'
@@ -434,8 +435,21 @@ export function Workbench(): ReactElement {
   const [agentSelectionApplying, setAgentSelectionApplying] = useState(false)
   const [composerAttachments, setComposerAttachments] = useState<AttachmentReference[]>([])
   const [writeAttachments, setWriteAttachments] = useState<AttachmentReference[]>([])
-  const [composerFileReferences, setComposerFileReferences] = useState<ComposerWorkspaceReference[]>([])
-  const [composerLegacyInlineFallbackKeys, setComposerLegacyInlineFallbackKeys] = useState<string[]>([])
+  const [composerFileReferencesByThread, setComposerFileReferencesByThread] = useState<
+    Record<string, ComposerWorkspaceReference[]>
+  >({})
+  const [composerLegacyInlineFallbackKeysByThread, setComposerLegacyInlineFallbackKeysByThread] = useState<
+    Record<string, string[]>
+  >({})
+  const composerFileRefKey = activeThreadId ?? '__draft__'
+  const composerFileReferences = useMemo(
+    () => composerFileReferencesByThread[composerFileRefKey] ?? [],
+    [composerFileReferencesByThread, composerFileRefKey]
+  )
+  const composerLegacyInlineFallbackKeys = useMemo(
+    () => composerLegacyInlineFallbackKeysByThread[composerFileRefKey] ?? [],
+    [composerLegacyInlineFallbackKeysByThread, composerFileRefKey]
+  )
   const [composerExecutionSettings, setComposerExecutionSettings] =
     useState<ComposerExecutionSettings | null>(null)
   const [composerExecutionApplying, setComposerExecutionApplying] = useState(false)
@@ -446,6 +460,7 @@ export function Workbench(): ReactElement {
   const [writeAttachmentUploadBusy, setWriteAttachmentUploadBusy] = useState(false)
   const [writeAttachmentUploadError, setWriteAttachmentUploadError] = useState<string | null>(null)
   const pendingAttachmentScopes = useRef(new Set<AttachmentScope>())
+  const startNewChatRef = useRef<() => void>(() => undefined)
   const [connectPhoneSidebarOpen, setConnectPhoneSidebarOpen] = useState(false)
   const [focusModeEnabled, setFocusModeEnabled] = useState(readFocusModePreference)
   const [runtimeLogPath, setRuntimeLogPath] = useState('')
@@ -773,7 +788,7 @@ export function Workbench(): ReactElement {
         return
       }
       if (commandId === 'new-chat') {
-        void createThread()
+        startNewChatRef.current()
         return
       }
       if (commandId === 'choose-workspace') {
@@ -793,7 +808,6 @@ export function Workbench(): ReactElement {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [
     chooseWorkspace,
-    createThread,
     handleGuiPlanCommand,
     keyboardShortcutBindings,
     mode,
@@ -805,7 +819,7 @@ export function Workbench(): ReactElement {
     if (typeof window.workwise?.onApplicationMenuAction !== 'function') return
     return window.workwise.onApplicationMenuAction((action) => {
       if (action === 'new-chat') {
-        void createThread()
+        startNewChatRef.current()
         return
       }
       if (action === 'choose-workspace') {
@@ -827,7 +841,7 @@ export function Workbench(): ReactElement {
         }
       }
     })
-  }, [chooseWorkspace, createThread, openSettings])
+  }, [chooseWorkspace, openSettings])
 
   const showDevPreviewCard =
     route === 'chat' &&
@@ -1122,35 +1136,51 @@ export function Workbench(): ReactElement {
   }
 
   const clearComposerFileReferences = (): void => {
-    setComposerFileReferences([])
-    setComposerLegacyInlineFallbackKeys([])
+    setComposerFileReferencesByThread((current) => {
+      if (!(composerFileRefKey in current)) return current
+      const next = { ...current }
+      delete next[composerFileRefKey]
+      return next
+    })
+    setComposerLegacyInlineFallbackKeysByThread((current) => {
+      if (!(composerFileRefKey in current)) return current
+      const next = { ...current }
+      delete next[composerFileRefKey]
+      return next
+    })
   }
 
   const addComposerFileReference = (reference: ComposerFileReference): void => {
     const selected = selectComposerWorkspaceReference(reference)
-    setComposerFileReferences((current) => mergeComposerFileReferences(current, selected))
-    setComposerLegacyInlineFallbackKeys((current) => updateLegacyInlineFallbackKeys(current, {
-      type: 'add',
-      reference
+    setComposerFileReferencesByThread((current) => ({
+      ...current,
+      [composerFileRefKey]: mergeComposerFileReferences(current[composerFileRefKey] ?? [], selected)
+    }))
+    setComposerLegacyInlineFallbackKeysByThread((current) => ({
+      ...current,
+      [composerFileRefKey]: updateLegacyInlineFallbackKeys(current[composerFileRefKey] ?? [], {
+        type: 'add',
+        reference
+      })
     }))
   }
 
   const removeComposerFileReference = (relativePath: string): void => {
     const key = relativePath.trim().replaceAll('\\', '/').replace(/\/+/g, '/').toLowerCase()
-    setComposerFileReferences((current) =>
-      current.filter((reference) =>
+    setComposerFileReferencesByThread((current) => ({
+      ...current,
+      [composerFileRefKey]: (current[composerFileRefKey] ?? []).filter((reference) =>
         reference.relativePath.trim().replaceAll('\\', '/').replace(/\/+/g, '/').toLowerCase() !== key
       )
-    )
-    setComposerLegacyInlineFallbackKeys((current) => updateLegacyInlineFallbackKeys(current, {
-      type: 'remove',
-      relativePath
+    }))
+    setComposerLegacyInlineFallbackKeysByThread((current) => ({
+      ...current,
+      [composerFileRefKey]: updateLegacyInlineFallbackKeys(current[composerFileRefKey] ?? [], {
+        type: 'remove',
+        relativePath
+      })
     }))
   }
-
-  useEffect(() => {
-    if (route !== 'chat') clearComposerFileReferences()
-  }, [route])
 
   const handlePickAttachments = async (
     files: File[],
@@ -1931,6 +1961,55 @@ export function Workbench(): ReactElement {
         void mirrorClawCommand(v, replyText)
         return
       }
+      if (command?.kind === 'status') {
+        if (!activeClawChannelId || !activeClawChannel) {
+          setError(t('clawNoActiveIm'))
+          return
+        }
+        setInput('')
+        void (async () => {
+          const lines: string[] = []
+          const isZh = i18n.language.toLowerCase().startsWith('zh')
+          try {
+            if (activeClawChannel.provider === 'weixin') {
+              const accountId = activeClawChannel.platformCredential?.kind === 'weixin'
+                ? activeClawChannel.platformCredential.accountId
+                : ''
+              const statuses = accountId && typeof window.workwise?.getWeixinBridgeStatus === 'function'
+                ? await window.workwise.getWeixinBridgeStatus(accountId)
+                : []
+              const status = statuses.find((item) => item.accountId === accountId) ?? statuses[0]
+              if (status) {
+                lines.push(isZh
+                  ? `微信连接（${activeClawChannel.label}）：${status.status === 'connected' ? '已连接' : status.message || status.status}`
+                  : `WeChat (${activeClawChannel.label}): ${status.status === 'connected' ? 'connected' : status.message || status.status}`)
+                lines.push(isZh ? `状态：${status.status}` : `Status: ${status.status}`)
+              } else {
+                lines.push(isZh ? '尚未找到当前微信账号的连接状态。' : 'No WeChat bridge status found for this channel.')
+              }
+            } else if (typeof window.workwise?.getImHealth === 'function') {
+              const items = await window.workwise.getImHealth(activeClawChannelId)
+              const health = items.find((item) => item.channelId === activeClawChannelId) ?? items[0]
+              if (health) {
+                lines.push(isZh
+                  ? `飞书连接（${activeClawChannel.label}）：${health.message || health.status}`
+                  : `Feishu (${activeClawChannel.label}): ${health.message || health.status}`)
+                lines.push(isZh
+                  ? `状态：${health.status}（待处理 ${health.pendingMessages} / 处理中 ${health.processingMessages} / 待投递 ${health.deliveryMessages}）`
+                  : `Status: ${health.status} (pending ${health.pendingMessages} / processing ${health.processingMessages} / delivery ${health.deliveryMessages})`)
+              } else {
+                lines.push(isZh ? '当前连接尚无健康状态记录。' : 'No health record is available for this connection yet.')
+              }
+            }
+          } catch (error) {
+            lines.push(error instanceof Error ? error.message : String(error))
+          }
+          const replyText = lines.join('\n') || (isZh ? '无法获取当前连接状态。' : 'Unable to fetch current connection status.')
+          appendLocalClawTurn(v, replyText)
+          await mirrorClawCommand(v, replyText)
+        })()
+        return
+      }
       if (command?.kind === 'model') {
         if (!activeClawChannelId) {
           setError(t('clawNoActiveIm'))
@@ -2129,6 +2208,7 @@ export function Workbench(): ReactElement {
     setRoute('chat')
     void createThread()
   }
+  startNewChatRef.current = startNewChat
 
   const startNewChatInWorkspace = (workspaceRoot: string): void => {
     if (activeSddDraft) dismissActiveSddDraft({ closeAssistant: true })
@@ -2515,7 +2595,7 @@ export function Workbench(): ReactElement {
       const View = (module as typeof import('./PluginMarketplaceView')).PluginMarketplaceView
       return (
         <>
-          <div className="ds-no-drag shrink-0 px-4 pt-4">
+          <div className={`ds-no-drag shrink-0 px-4 pt-4 ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`}>
             <SidebarTitlebarToggleButton
               onClick={toggleLeftSidebar}
               title={leftSidebarCollapsed ? t('sidebarExpand') : t('sidebarCollapse')}
@@ -2740,7 +2820,7 @@ export function Workbench(): ReactElement {
                     sideChatRunningCount={currentSideRunningCount}
                     sideChatOpen={sidePanel.open}
                     sideChatEnabled={runtimeConnection === 'ready' && Boolean(activeThreadId)}
-                    onOpenSideChat={openSideChat}
+                    onOpenSideChat={route === 'chat' ? openSideChat : undefined}
                     onNewWorkbook={workspaceRoot ? () => void createLocalWorkbook() : undefined}
                     onOpenWorkbook={workspaceRoot ? () => void openLocalWorkbook() : undefined}
                   />
@@ -2930,4 +3010,3 @@ export function Workbench(): ReactElement {
     </div>
   )
 }
-import { requestFlowDetail } from '../store/flow-navigation'

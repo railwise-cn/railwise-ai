@@ -1,5 +1,6 @@
 import {
   DEFAULT_AGNES_BASE_URL,
+  DEFAULT_AGNES_IMAGE_MODEL,
   DEFAULT_AGNES_PROVIDER_ID,
   DEFAULT_AGNES_TEXT_MODEL,
   DEFAULT_DEEPSEEK_BASE_URL,
@@ -8,6 +9,7 @@ import {
   DEFAULT_MODEL_PROVIDER_ID,
   DEFAULT_MANAGED_RUNTIME_MODEL,
   CUSTOM_IMAGE_GENERATION_PROVIDER_ID,
+  FALLBACK_AGNES_IMAGE_MODEL,
   type AppSettingsV1,
   type ImageGenerationProtocol,
   type KunImageGenerationSettingsV1,
@@ -227,7 +229,12 @@ function defaultAgnesProviderProfile(): ModelProviderProfileV1 {
     apiKey: '',
     baseUrl: normalizeDeepseekBaseUrl(DEFAULT_AGNES_BASE_URL),
     endpointFormat: 'chat_completions',
-    models: [DEFAULT_AGNES_TEXT_MODEL]
+    models: [DEFAULT_AGNES_TEXT_MODEL],
+    image: {
+      protocol: DEFAULT_IMAGE_GENERATION_PROTOCOL,
+      baseUrl: normalizeDeepseekBaseUrl(DEFAULT_AGNES_BASE_URL),
+      models: [DEFAULT_AGNES_IMAGE_MODEL, FALLBACK_AGNES_IMAGE_MODEL]
+    }
   }
 }
 
@@ -245,7 +252,9 @@ function normalizeModelProviderProfile(
       ? normalizeDeepseekBaseUrl(input.baseUrl)
       : DEFAULT_DEEPSEEK_BASE_URL
   const models = normalizeProviderModels(input?.models)
-  const image = normalizeModelProviderImageCapability(input?.image)
+  const image = input && 'image' in input
+    ? normalizeModelProviderImageCapability(input.image)
+    : fallback?.image
   return {
     id,
     name,

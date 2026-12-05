@@ -1502,8 +1502,11 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   const resolveImHealth = (channelId?: string) => {
     const service = getImHealthService?.()
     if (!service) return []
-    const health = channelId ? service.get(channelId) : undefined
-    return health ? [health] : service.list()
+    if (channelId) {
+      const health = service.get(channelId)
+      return health ? [health] : []
+    }
+    return service.list()
   }
   const resolveImChannel = async (channelId?: string) => {
     const settings = await store.load()
@@ -1581,6 +1584,9 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       }
       if (kind === 'disconnect') {
         await clawRuntime.disconnectChannel(channel.id)
+        if (channel.credentialRef) {
+          await getImCredentialService?.()?.remove(channel.credentialRef).catch(() => undefined)
+        }
         const latest = await store.load()
         await applySettingsPatch({
           claw: { channels: latest.claw.channels.filter((item) => item.id !== channel.id) }

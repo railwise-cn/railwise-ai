@@ -294,7 +294,7 @@ export function ClawAddImDialog({
       }
     }
     if (existingChannel?.id) payload.channelId = existingChannel.id
-    if (secret) payload.secret = secret
+    if (secret) payload.secret = '<configured-webhook-secret>'
     return JSON.stringify(payload)
   }, [
     agentProfile.description,
@@ -383,7 +383,10 @@ export function ClawAddImDialog({
         return { ...current, timeLeft: current.timeLeft - 1 }
       })
     }, 1000)
+    let pollInFlight = false
     const waitForInstall = async (): Promise<void> => {
+      if (pollInFlight) return
+      pollInFlight = true
       try {
         const poll = await window.workwise.pollClawImInstall(officialInstallProvider, result.deviceCode)
         if (installAttempt !== installAttemptRef.current) return
@@ -410,6 +413,12 @@ export function ClawAddImDialog({
             timeLeft: 0
           }))
         } else if (poll.error) {
+          if (poll.retryable) {
+            setInstallQr((current) => current.status === 'showing'
+              ? { ...current, error: formatClawInstallError(poll.error ?? '', t) }
+              : current)
+            return
+          }
           installAttemptRef.current += 1
           clearInstallTimers()
           setInstallQr((current) => ({
@@ -417,6 +426,10 @@ export function ClawAddImDialog({
             status: 'error',
             error: formatClawInstallError(poll.error ?? t('clawAddImOfficialQrFailed'), t)
           }))
+        } else {
+          setInstallQr((current) => current.status === 'showing' && current.error
+            ? { ...current, error: '' }
+            : current)
         }
       } catch (e) {
         if (installAttempt !== installAttemptRef.current) return
@@ -427,15 +440,14 @@ export function ClawAddImDialog({
           status: 'error',
           error: formatClawInstallError(e instanceof Error ? e.message : String(e), t)
         }))
+      } finally {
+        pollInFlight = false
       }
     }
-    if (officialInstallProvider === 'weixin') {
+    void waitForInstall()
+    installPollTimerRef.current = window.setInterval(() => {
       void waitForInstall()
-    } else {
-      installPollTimerRef.current = window.setInterval(() => {
-        void waitForInstall()
-      }, Math.max(result.interval, 3) * 1000)
-    }
+    }, Math.max(result.interval, 3) * 1000)
   }
 
   const copyBindingPayload = async (): Promise<void> => {

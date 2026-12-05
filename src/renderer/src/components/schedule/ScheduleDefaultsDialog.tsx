@@ -1,12 +1,13 @@
 import type { ReactElement } from 'react'
-import { useState } from 'react'
-import { X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { FolderOpen, X } from 'lucide-react'
 import {
   mergeScheduleSettings,
   normalizeScheduleModelForProvider,
   scheduleModelOptionsForProvider,
   type ScheduleSettingsV1
 } from '@shared/app-settings'
+import { formatWorkspacePickerError } from '../../lib/format-workspace-picker-error'
 
 function splitLooseList(value: string): string[] {
   return value
@@ -36,33 +37,68 @@ export function ScheduleDefaultsDialog({
     defaultNames: schedule.skills.defaultNames.join(', '),
     extraDirs: schedule.skills.extraDirs.join('\n')
   })
+  const [saving, setSaving] = useState(false)
+  const [dialogError, setDialogError] = useState<string | null>(null)
   const selectedModel = normalizeScheduleModelForProvider(draft.model, providerId)
   const modelOptions = scheduleModelOptionsForProvider(selectedModel, providerId)
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !saving) onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose, saving])
 
   const update = (patch: Partial<typeof draft>): void => {
     setDraft((current) => ({ ...current, ...patch }))
   }
 
-  const save = async (): Promise<void> => {
-    await onSave({
-      enabled: draft.enabled,
-      defaultWorkspaceRoot: draft.defaultWorkspaceRoot,
-      model: draft.model,
-      mode: 'agent',
-      promptPrefix: draft.promptPrefix,
-      skills: {
-        defaultNames: splitLooseList(draft.defaultNames),
-        extraDirs: splitLooseList(draft.extraDirs)
+  const pickDefaultWorkspace = async (): Promise<void> => {
+    try {
+      if (typeof window.workwise?.pickWorkspaceDirectory !== 'function') {
+        throw new Error(t('workspacePickerUnavailable'))
       }
-    })
+      const picked = await window.workwise.pickWorkspaceDirectory(draft.defaultWorkspaceRoot.trim() || undefined)
+      if (picked.canceled || !picked.path) return
+      update({ defaultWorkspaceRoot: picked.path })
+      setDialogError(null)
+    } catch (error) {
+      setDialogError(formatWorkspacePickerError(error))
+    }
+  }
+
+  const save = async (): Promise<void> => {
+    if (saving) return
+    setSaving(true)
+    setDialogError(null)
+    try {
+      await onSave({
+        enabled: draft.enabled,
+        defaultWorkspaceRoot: draft.defaultWorkspaceRoot,
+        model: draft.model,
+        mode: 'agent',
+        promptPrefix: draft.promptPrefix,
+        skills: {
+          defaultNames: splitLooseList(draft.defaultNames),
+          extraDirs: splitLooseList(draft.extraDirs)
+        }
+      })
+    } catch (error) {
+      setDialogError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
     <div
       className="ds-no-drag fixed inset-0 z-[95] flex items-center justify-center bg-black/58 px-4"
-      onMouseDown={onClose}
+      onMouseDown={() => { if (!saving) onClose() }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         onMouseDown={(event) => event.stopPropagation()}
         className="max-h-[calc(100vh-4rem)] w-full max-w-[620px] overflow-y-auto rounded-[24px] bg-ds-card p-6 shadow-[0_28px_90px_rgba(0,0,0,0.28)]"
       >
@@ -73,7 +109,8 @@ export function ScheduleDefaultsDialog({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            disabled={saving}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-45"
             aria-label={t('close')}
             title={t('close')}
           >
@@ -111,15 +148,26 @@ export function ScheduleDefaultsDialog({
           </label>
         </div>
 
-        <label className="mt-4 flex flex-col gap-2 text-[13px] font-medium text-ds-ink">
-          {t('scheduleDefaultWorkspace')}
-          <input
-            value={draft.defaultWorkspaceRoot}
-            onChange={(event) => update({ defaultWorkspaceRoot: event.target.value })}
-            placeholder={t('scheduleWorkspacePlaceholder')}
-            className="w-full rounded-xl border border-ds-border bg-ds-main/60 px-3 py-2 text-[14px] text-ds-ink outline-none focus:border-accent/40 focus:ring-1 focus:ring-accent/25"
-          />
-        </label>
+        <div className="mt-4 flex flex-col gap-2 text-[13px] font-medium text-ds-ink">
+          <label htmlFor="schedule-defaults-workspace">{t('scheduleDefaultWorkspace')}</label>
+          <div className="flex gap-2">
+            <input
+              id="schedule-defaults-workspace"
+              value={draft.defaultWorkspaceRoot}
+              onChange={(event) => update({ defaultWorkspaceRoot: event.target.value })}
+              placeholder={t('scheduleWorkspacePlaceholder')}
+              className="min-w-0 flex-1 rounded-xl border border-ds-border bg-ds-main/60 px-3 py-2 text-[14px] text-ds-ink outline-none focus:border-accent/40 focus:ring-1 focus:ring-accent/25"
+            />
+            <button
+              type="button"
+              onClick={() => void pickDefaultWorkspace()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            >
+              <FolderOpen className="h-4 w-4" strokeWidth={1.75} />
+              {draft.defaultWorkspaceRoot.trim() ? t('changeWorkspace') : t('selectWorkspace')}
+            </button>
+          </div>
+        </div>
 
         <label className="mt-4 flex flex-col gap-2 text-[13px] font-medium text-ds-ink">
           {t('schedulePromptPrefix')}
@@ -152,18 +200,26 @@ export function ScheduleDefaultsDialog({
           </label>
         </div>
 
+        {dialogError ? (
+          <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+            {dialogError}
+          </div>
+        ) : null}
+
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-ds-border bg-ds-card px-4 py-2 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            disabled={saving}
+            className="rounded-xl border border-ds-border bg-ds-card px-4 py-2 text-[13px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-45"
           >
             {t('cancel')}
           </button>
           <button
             type="button"
             onClick={() => void save()}
-            className="rounded-xl bg-ds-userbubble px-4 py-2 text-[13px] font-semibold text-ds-userbubbleFg transition hover:opacity-90"
+            disabled={saving}
+            className="rounded-xl bg-ds-userbubble px-4 py-2 text-[13px] font-semibold text-ds-userbubbleFg transition hover:opacity-90 disabled:opacity-45"
           >
             {t('confirm')}
           </button>

@@ -18,7 +18,13 @@ const LegacyScheduleTask = z.object({
   createdAt: z.string(), updatedAt: z.string(), lastRunAt: z.string(), nextRunAt: z.string(), lastStatus: z.string(), lastMessage: z.string(), lastThreadId: z.string()
 }).strict()
 const LegacyScheduleMigration = z.object({ tasks: z.array(LegacyScheduleTask).max(512) }).strict()
-const TaskScheduleToggle = z.object({ enabled: z.boolean(), expectedRevision: z.number().int().nonnegative() }).strict()
+const TaskScheduleToggle = z.object({
+  enabled: z.boolean().optional(),
+  title: z.string().min(1).max(120).optional(),
+  times: z.array(z.string()).min(1).max(12).optional(),
+  timezone: z.string().min(1).max(80).optional(),
+  expectedRevision: z.number().int().nonnegative()
+}).strict()
 
 export const flowRoutes = {
   list(service?: FlowRuntimeService): JsonResponse { return service ? jsonResponse({ flows: service.list(), registry: service.registry }) : ERRORS.unavailable('Flow Runtime is unavailable') },
@@ -38,6 +44,7 @@ export const flowRoutes = {
   async provisionWebhook(service: FlowRuntimeService | undefined, flowId: string, request: Request): Promise<JsonResponse> { if (!service) return ERRORS.unavailable('Flow Runtime is unavailable'); return parseAndRun(request, WebhookProvisionInput, async (value) => jsonResponse({ webhook: await service.provisionWebhook(flowId, value.nodeId) }, 201)) },
   async webhook(service: FlowRuntimeService | undefined, triggerId: string, request: Request): Promise<JsonResponse> { if (!service) return ERRORS.unavailable('Flow Runtime is unavailable'); try { return jsonResponse({ run: await service.handleWebhook(triggerId, request) }, 202) } catch (error) { const code = (error as { code?: string }).code ?? ''; const message = error instanceof Error ? error.message : String(error); if (code === 'webhook_rate_limit') return ERRORS.resourceLimit(message); if (code === 'webhook_body_limit') return ERRORS.validation(message); return code.startsWith('webhook_') ? ERRORS.unauthorized(message) : flowError(error) } },
   async migrateSchedules(service: FlowRuntimeService | undefined, request: Request): Promise<JsonResponse> { if (!service) return ERRORS.unavailable('Flow Runtime is unavailable'); return parseAndRun(request, LegacyScheduleMigration, (value) => jsonResponse(service.migrateLegacySchedules(value.tasks))) },
+  rollbackScheduleMigration(service?: FlowRuntimeService): JsonResponse { if (!service) return ERRORS.unavailable('Flow Runtime is unavailable'); try { return jsonResponse(service.rollbackLegacyScheduleMigration()) } catch (error) { return flowError(error) } },
   listLegacySchedules(service?: FlowRuntimeService): JsonResponse { if (!service) return ERRORS.unavailable('Flow Runtime is unavailable'); try { return jsonResponse({ tasks: service.listLegacySchedules() }) } catch (error) { return flowError(error) } },
   async createLegacySchedule(service: FlowRuntimeService | undefined, request: Request): Promise<JsonResponse> { if (!service) return ERRORS.unavailable('Flow Runtime is unavailable'); return parseAndRun(request, LegacyScheduleTask, (value) => jsonResponse({ task: service.createLegacySchedule(value) }, 201)) },
   async updateLegacySchedule(service: FlowRuntimeService | undefined, id: string, request: Request): Promise<JsonResponse> { if (!service) return ERRORS.unavailable('Flow Runtime is unavailable'); return parseAndRun(request, LegacyScheduleTask, (value) => jsonResponse({ task: service.updateLegacySchedule(id, value) })) },
@@ -48,8 +55,31 @@ export const flowRoutes = {
   },
   async toggleTaskSchedule(service: TaskScheduleService | undefined, id: string, request: Request): Promise<JsonResponse> {
     if (!service) return ERRORS.unavailable('Task schedules are unavailable')
-    return parseAndRun(request, TaskScheduleToggle, async ({ enabled, expectedRevision }) =>
-      jsonResponse({ schedule: await service.setManagedPlanEnabled(id, enabled, expectedRevision) }))
+    return parseAndRun(request, TaskScheduleToggle, async ({ enabled, title, times, timezone, expectedRevision }) => {
+      if (title !== undefined || times !== undefined || timezone !== undefined) {
+        return jsonResponse({ schedule: await service.updateManagedPlan(id, { enabled, title, times, timezone }, expectedRevision) })
+      }
+      if (enabled === undefined) return ERRORS.validation('enabled or schedule fields are required')
+      return jsonResponse({ schedule: await service.setManagedPlanEnabled(id, enabled, expectedRevision) })
+    })
+  },
+  deleteTaskSchedule(service: TaskScheduleService | undefined, id: string, request: Request): JsonResponse {
+    if (!service) return ERRORS.unavailable('Task schedules are unavailable')
+    const revParam = new URL(request.url).searchParams.get('expectedRevision')
+    const expectedRevision = revParam !== null && /^\d+$/.test(revParam) ? Number(revParam) : undefined
+    try {
+      return jsonResponse(service.archiveManagedPlan(id, expectedRevision))
+    } catch (error) {
+      return flowError(error)
+    }
+  },
+  async runTaskScheduleNow(service: TaskScheduleService | undefined, id: string): Promise<JsonResponse> {
+    if (!service) return ERRORS.unavailable('Task schedules are unavailable')
+    try {
+      return jsonResponse(await service.runManagedPlanNow(id), 202)
+    } catch (error) {
+      return flowError(error)
+    }
   },
   export(service: FlowRuntimeService | undefined, id: string): JsonResponse { if (!service) return ERRORS.unavailable('Flow Runtime is unavailable'); try { return jsonResponse({ flow: service.exportRedacted(id) }) } catch (error) { return flowError(error) } }
 }
