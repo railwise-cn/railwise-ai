@@ -361,6 +361,23 @@ export type ModelProviderModelGroup = {
   modelIds: string[]
   /** Models confirmed by the active provider's latest successful /v1/models response. */
   discoveredModelIds?: string[]
+  /** True when the provider has a configured API key or targets a local loopback endpoint. */
+  configured?: boolean
+}
+export type ModelProviderConnectionTestPayload = {
+  baseUrl: string
+  apiKey?: string
+  model?: string
+  apiFormat?: 'chat_completions' | 'responses' | 'messages' | 'auto' | 'openai-images' | 'minimax-image'
+  timeoutMs?: number
+}
+export type ModelProviderConnectionTestResult = {
+  ok: boolean
+  status?: number
+  latencyMs: number
+  code?: 'ok' | 'invalid_url' | 'unauthorized' | 'payment_required' | 'not_found' | 'rate_limited' | 'server_error' | 'timeout' | 'network_error'
+  message: string
+  models?: string[]
 }
 export type ClawImInstallQrResult =
   | { ok: true; url: string; deviceCode: string; userCode: string; interval: number; expireIn: number }
@@ -462,6 +479,9 @@ export type WorkWiseApi = {
   listShellSessions: (taskId?: string) => Promise<ShellSessionV1[]>
   terminateShellSession: (sessionId: string, request: RevisionTaskAction) => Promise<ShellSessionV1>
   fetchUpstreamModels: () => Promise<UpstreamModelsResult>
+  testModelProviderConnection: (
+    payload: ModelProviderConnectionTestPayload
+  ) => Promise<ModelProviderConnectionTestResult>
   getClawStatus: () => Promise<ClawRuntimeStatus>
   runClawTask: (taskId: string) => Promise<ClawRunResult>
   getScheduleStatus: () => Promise<ScheduleRuntimeStatus>

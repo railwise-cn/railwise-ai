@@ -29,18 +29,46 @@ import { DEFAULT_COMPOSER_MODEL_IDS } from './default-composer-models'
 const DEFAULT_MODEL_PROVIDER_NAME = 'DeepSeek'
 const DEFAULT_AGNES_PROVIDER_NAME = 'Agnes AI'
 
+export type NormalizeModelProviderSettingsOptions = {
+  referencedProviderIds?: Iterable<string | null | undefined>
+}
+
 export function defaultModelProviderSettings(): ModelProviderSettingsV1 {
   const defaultProvider = defaultModelProviderProfile('', DEFAULT_DEEPSEEK_BASE_URL)
-  const agnesProvider = defaultAgnesProviderProfile()
   return {
     apiKey: defaultProvider.apiKey,
     baseUrl: defaultProvider.baseUrl,
-    providers: [defaultProvider, agnesProvider]
+    providers: [defaultProvider]
   }
 }
 
+export function collectReferencedModelProviderIds(source: {
+  agents?: {
+    kun?: {
+      providerId?: unknown
+      imageGeneration?: { providerId?: unknown }
+    }
+  }
+  write?: {
+    inlineCompletion?: { providerId?: unknown }
+  }
+} | undefined): string[] {
+  const ids = [
+    source?.agents?.kun?.providerId,
+    source?.agents?.kun?.imageGeneration?.providerId,
+    source?.write?.inlineCompletion?.providerId
+  ]
+  const normalized = new Set<string>()
+  for (const id of ids) {
+    const clean = normalizeModelProviderId(id)
+    if (clean) normalized.add(clean)
+  }
+  return [...normalized]
+}
+
 export function normalizeModelProviderSettings(
-  input: ModelProviderSettingsPatchV1 | undefined
+  input: ModelProviderSettingsPatchV1 | undefined,
+  options?: NormalizeModelProviderSettingsOptions
 ): ModelProviderSettingsV1 {
   const defaults = defaultModelProviderSettings()
   const apiKey = typeof input?.apiKey === 'string' ? input.apiKey.trim() : defaults.apiKey
@@ -49,6 +77,13 @@ export function normalizeModelProviderSettings(
       ? normalizeDeepseekBaseUrl(input.baseUrl)
       : defaults.baseUrl
   const rawProviders = Array.isArray(input?.providers) ? input.providers : []
+  const referencedIds = new Set<string>()
+  if (options?.referencedProviderIds) {
+    for (const id of options.referencedProviderIds) {
+      const normalized = normalizeModelProviderId(id)
+      if (normalized) referencedIds.add(normalized)
+    }
+  }
   const providersById = new Map<string, ModelProviderProfileV1>()
   const defaultProvider = defaultModelProviderProfile(apiKey, baseUrl)
   for (const builtInProvider of defaults.providers) {
@@ -58,7 +93,13 @@ export function normalizeModelProviderSettings(
     )
   }
   for (const rawProvider of rawProviders) {
-    const fallback = providersById.get(normalizeModelProviderId(rawProvider?.id))
+    const rawId = normalizeModelProviderId(rawProvider?.id)
+    if (rawId === DEFAULT_AGNES_PROVIDER_ID && isUntouchedAgnesProvider(rawProvider, referencedIds)) {
+      continue
+    }
+    const fallback =
+      providersById.get(rawId) ??
+      (rawId === DEFAULT_AGNES_PROVIDER_ID ? legacyAgnesProviderFallback() : undefined)
     const provider = normalizeModelProviderProfile(rawProvider, fallback)
     if (!provider) continue
     providersById.set(provider.id, provider.id === DEFAULT_MODEL_PROVIDER_ID
@@ -80,16 +121,20 @@ export function normalizeModelProviderSettings(
 
 export function mergeModelProviderSettings(
   current: ModelProviderSettingsV1,
-  patch: ModelProviderSettingsPatchV1 | undefined
+  patch: ModelProviderSettingsPatchV1 | undefined,
+  options?: NormalizeModelProviderSettingsOptions
 ): ModelProviderSettingsV1 {
   return normalizeModelProviderSettings({
     ...current,
     ...(patch ?? {})
-  })
+  }, options)
 }
 
 export function getModelProviderSettings(settings: AppSettingsV1): ModelProviderSettingsV1 {
-  return normalizeModelProviderSettings((settings as { provider?: ModelProviderSettingsPatchV1 }).provider)
+  return normalizeModelProviderSettings(
+    (settings as { provider?: ModelProviderSettingsPatchV1 }).provider,
+    { referencedProviderIds: collectReferencedModelProviderIds(settings) }
+  )
 }
 
 export function modelProviderSettingsPatch(
@@ -145,9 +190,9 @@ export function resolveKunImageGenerationSettings(settings: AppSettingsV1): KunI
       protocol: normalizeImageGenerationProtocol(imageGeneration.protocol)
     }
   }
-  const provider = getModelProviderProfile(settings, providerId)
-  const image = provider.image
-  if (!image) {
+  const provider = getModelProviderSettings(settings).providers.find((profile) => profile.id === providerId)
+  const image = provider?.image
+  if (!provider || !image) {
     return {
       ...imageGeneration,
       providerId,
@@ -222,7 +267,7 @@ function defaultModelProviderProfile(apiKey: string, baseUrl: string): ModelProv
   }
 }
 
-function defaultAgnesProviderProfile(): ModelProviderProfileV1 {
+function legacyAgnesProviderFallback(): ModelProviderProfileV1 {
   return {
     id: DEFAULT_AGNES_PROVIDER_ID,
     name: DEFAULT_AGNES_PROVIDER_NAME,
@@ -238,6 +283,51 @@ function defaultAgnesProviderProfile(): ModelProviderProfileV1 {
   }
 }
 
+function isDefaultAgnesBaseUrl(value: string | undefined): boolean {
+  const trimmed = typeof value === 'string' ? value.trim().replace(/\/+$/, '').toLowerCase() : ''
+  if (!trimmed) return true
+  return trimmed === DEFAULT_AGNES_BASE_URL.replace(/\/+$/, '').toLowerCase()
+}
+
+function hasCustomAgnesModels(models: unknown): boolean {
+  const normalized = normalizeProviderModels(models)
+  if (normalized.length === 0) return false
+  return !(normalized.length === 1 && normalized[0] === DEFAULT_AGNES_TEXT_MODEL)
+}
+
+function hasCustomAgnesImageConfig(image: ModelProviderImageCapabilityPatchV1 | null | undefined): boolean {
+  if (!image || typeof image !== 'object') return false
+  if (image.protocol && image.protocol !== DEFAULT_IMAGE_GENERATION_PROTOCOL) return true
+  if (typeof image.baseUrl === 'string' && image.baseUrl.trim() && !isDefaultAgnesBaseUrl(image.baseUrl)) {
+    return true
+  }
+  if (Array.isArray(image.models)) {
+    const normalized = normalizeProviderModels(image.models)
+    const defaults = normalizeProviderModels([DEFAULT_AGNES_IMAGE_MODEL, FALLBACK_AGNES_IMAGE_MODEL])
+    if (
+      normalized.length > 0 &&
+      (normalized.length !== defaults.length || normalized.some((id, index) => id !== defaults[index]))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function isUntouchedAgnesProvider(
+  rawProvider: ModelProviderProfilePatchV1 | undefined,
+  referencedIds: ReadonlySet<string>
+): boolean {
+  if (normalizeModelProviderId(rawProvider?.id) !== DEFAULT_AGNES_PROVIDER_ID) return false
+  if (referencedIds.has(DEFAULT_AGNES_PROVIDER_ID)) return false
+  const apiKey = typeof rawProvider?.apiKey === 'string' ? rawProvider.apiKey.trim() : ''
+  if (apiKey.length > 0) return false
+  if (!isDefaultAgnesBaseUrl(rawProvider?.baseUrl)) return false
+  if (hasCustomAgnesModels(rawProvider?.models)) return false
+  if (hasCustomAgnesImageConfig(rawProvider?.image)) return false
+  return true
+}
+
 function normalizeModelProviderProfile(
   input: ModelProviderProfilePatchV1 | undefined,
   fallback?: ModelProviderProfileV1
@@ -250,8 +340,10 @@ function normalizeModelProviderProfile(
   const baseUrl =
     typeof input?.baseUrl === 'string' && input.baseUrl.trim()
       ? normalizeDeepseekBaseUrl(input.baseUrl)
-      : DEFAULT_DEEPSEEK_BASE_URL
-  const models = normalizeProviderModels(input?.models)
+      : fallback?.baseUrl ?? DEFAULT_DEEPSEEK_BASE_URL
+  const models = Array.isArray(input?.models)
+    ? normalizeProviderModels(input.models)
+    : (fallback?.models ?? [])
   const image = input && 'image' in input
     ? normalizeModelProviderImageCapability(input.image)
     : fallback?.image
@@ -260,7 +352,7 @@ function normalizeModelProviderProfile(
     name,
     apiKey: typeof input?.apiKey === 'string' ? input.apiKey.trim() : fallback?.apiKey ?? '',
     baseUrl,
-    endpointFormat: normalizeModelEndpointFormat(input?.endpointFormat),
+    endpointFormat: normalizeModelEndpointFormat(input?.endpointFormat ?? fallback?.endpointFormat),
     models,
     ...(image ? { image } : {})
   }

@@ -5,9 +5,12 @@ import {
   DEFAULT_AGNES_BASE_URL,
   DEFAULT_AGNES_IMAGE_MODEL,
   DEFAULT_AGNES_PROVIDER_ID,
+  FALLBACK_AGNES_IMAGE_MODEL,
   type AppSettingsV1,
   type ImageGenerationProtocol,
-  getModelProviderProfile,
+  type ModelProviderProfileV1,
+  getModelProviderSettings,
+  normalizeModelProviderId,
   resolveKunImageGenerationSettings
 } from '../../shared/app-settings'
 import { createImageGenClient } from '../../../kun/src/adapters/tool/image-gen-tool-provider.js'
@@ -55,6 +58,41 @@ const IMAGE_EXTENSION_BY_MIME = new Map([
   ['image/gif', '.gif']
 ])
 
+function findExactModelProvider(
+  settings: AppSettingsV1,
+  providerId: string
+): ModelProviderProfileV1 | undefined {
+  const targetId = normalizeModelProviderId(providerId)
+  if (!targetId) return undefined
+  return getModelProviderSettings(settings).providers.find((provider) => provider.id === targetId)
+}
+
+function resolveImageEndpointUrl(baseUrl: string, protocol: ImageGenerationProtocol): string {
+  if (protocol === 'minimax-image') {
+    const normalized = baseUrl.trim().replace(/\/+$/, '')
+    const lower = normalized.toLowerCase()
+    if (!normalized) return '/v1/image_generation'
+    if (lower.endsWith('/v1/image_generation') || lower.endsWith('/image_generation')) return normalized
+    if (lower.endsWith('/v1')) return `${normalized}/image_generation`
+    return `${normalized}/v1/image_generation`
+  }
+  return upstreamOpenAiImagesGenerationsUrl(baseUrl)
+}
+
+function missingImageConfigMessage(locale: AppSettingsV1['locale']): string {
+  return locale === 'zh'
+    ? '未配置图片生成服务，请前往「设置 → 图片生成」或「供应商」完成配置。'
+    : 'Image generation is not configured. Go to Settings > Image Generation or Providers to complete setup.'
+}
+
+function defaultModelForImageProvider(provider: ModelProviderProfileV1): string {
+  const imageModels = provider.image?.models ?? []
+  if (provider.id === DEFAULT_AGNES_PROVIDER_ID && imageModels.includes(DEFAULT_AGNES_IMAGE_MODEL)) {
+    return DEFAULT_AGNES_IMAGE_MODEL
+  }
+  return imageModels[0]?.trim() || (provider.id === DEFAULT_AGNES_PROVIDER_ID ? DEFAULT_AGNES_IMAGE_MODEL : '')
+}
+
 function resolveAgnesImageClientRequest(
   settings: AppSettingsV1,
   payload: AgnesImageGenerationPayload
@@ -66,20 +104,73 @@ function resolveAgnesImageClientRequest(
   }
   const size = isAgnesImageSize(payload.size) ? payload.size : '1536x1024'
 
-  const explicitProviderId = payload.providerId?.trim()
-  const agnesProvider = getModelProviderProfile(
-    settings,
-    explicitProviderId || DEFAULT_AGNES_PROVIDER_ID
-  )
-  if (agnesProvider.apiKey.trim()) {
-    const baseUrl = agnesProvider.baseUrl.trim() || DEFAULT_AGNES_BASE_URL
-    const model = payload.model?.trim() || DEFAULT_AGNES_IMAGE_MODEL
-    const protocol: ImageGenerationProtocol = agnesProvider.image?.protocol ?? 'openai-images'
+  const explicitProviderId = normalizeModelProviderId(payload.providerId)
+  // 1. Honor an explicitly requested provider ID via exact ID match only (never fall back to providers[0] / DeepSeek).
+  if (explicitProviderId) {
+    const explicitProvider = findExactModelProvider(settings, explicitProviderId)
+    if (explicitProvider?.apiKey.trim()) {
+      const baseUrl =
+        explicitProvider.image?.baseUrl.trim() ||
+        explicitProvider.baseUrl.trim() ||
+        (explicitProvider.id === DEFAULT_AGNES_PROVIDER_ID ? DEFAULT_AGNES_BASE_URL : '')
+      if (baseUrl) {
+        const protocol: ImageGenerationProtocol = explicitProvider.image?.protocol ?? 'openai-images'
+        const defaultModel = defaultModelForImageProvider(explicitProvider)
+        const model = payload.model?.trim() || defaultModel || DEFAULT_AGNES_IMAGE_MODEL
+        return {
+          url: resolveImageEndpointUrl(baseUrl, protocol),
+          baseUrl,
+          protocol,
+          apiKey: explicitProvider.apiKey.trim(),
+          model,
+          prompt,
+          size,
+          timeoutMs: AGNES_IMAGE_TIMEOUT_MS
+        }
+      }
+    }
+    throw new Error(missingImageConfigMessage(settings.locale))
+  }
+
+  // 2. Prioritize unified image generation settings when enabled and configured.
+  const unified = resolveKunImageGenerationSettings(settings)
+  if (unified.enabled && unified.apiKey.trim() && unified.baseUrl.trim()) {
+    const requestedModel = payload.model?.trim()
+    const isLegacyAgnesModel =
+      requestedModel === DEFAULT_AGNES_IMAGE_MODEL || requestedModel === FALLBACK_AGNES_IMAGE_MODEL
+    const model = requestedModel && !isLegacyAgnesModel
+      ? requestedModel
+      : unified.model.trim() || requestedModel || DEFAULT_AGNES_IMAGE_MODEL
+    const baseUrl = unified.baseUrl.trim()
     return {
-      url: upstreamOpenAiImagesGenerationsUrl(baseUrl),
+      url: resolveImageEndpointUrl(baseUrl, unified.protocol),
+      baseUrl,
+      protocol: unified.protocol,
+      apiKey: unified.apiKey.trim(),
+      model,
+      prompt,
+      size,
+      timeoutMs: unified.timeoutMs || AGNES_IMAGE_TIMEOUT_MS
+    }
+  }
+
+  // 3. Migration compatibility fallback: use a saved legacy agnes-ai profile only if it exists by exact ID and has an API key.
+  const legacyAgnesProvider = findExactModelProvider(settings, DEFAULT_AGNES_PROVIDER_ID)
+  if (legacyAgnesProvider?.apiKey.trim()) {
+    const baseUrl =
+      legacyAgnesProvider.image?.baseUrl.trim() ||
+      legacyAgnesProvider.baseUrl.trim() ||
+      DEFAULT_AGNES_BASE_URL
+    const model =
+      payload.model?.trim() ||
+      defaultModelForImageProvider(legacyAgnesProvider) ||
+      DEFAULT_AGNES_IMAGE_MODEL
+    const protocol: ImageGenerationProtocol = legacyAgnesProvider.image?.protocol ?? 'openai-images'
+    return {
+      url: resolveImageEndpointUrl(baseUrl, protocol),
       baseUrl,
       protocol,
-      apiKey: agnesProvider.apiKey.trim(),
+      apiKey: legacyAgnesProvider.apiKey.trim(),
       model,
       prompt,
       size,
@@ -87,29 +178,7 @@ function resolveAgnesImageClientRequest(
     }
   }
 
-  // Fallback to unified image generation settings when Agnes API key is not configured
-  if (!explicitProviderId) {
-    const unified = resolveKunImageGenerationSettings(settings)
-    if (unified.enabled && unified.apiKey.trim() && unified.baseUrl.trim()) {
-      const requestedModel = payload.model?.trim()
-      const model = requestedModel && requestedModel !== DEFAULT_AGNES_IMAGE_MODEL
-        ? requestedModel
-        : unified.model.trim() || DEFAULT_AGNES_IMAGE_MODEL
-      const baseUrl = unified.baseUrl.trim()
-      return {
-        url: upstreamOpenAiImagesGenerationsUrl(baseUrl),
-        baseUrl,
-        protocol: unified.protocol,
-        apiKey: unified.apiKey.trim(),
-        model,
-        prompt,
-        size,
-        timeoutMs: unified.timeoutMs || AGNES_IMAGE_TIMEOUT_MS
-      }
-    }
-  }
-
-  throw new Error('Agnes AI API Key is missing. Add it in Settings > Agents > Model Provider (or configure unified Image Generation).')
+  throw new Error(missingImageConfigMessage(settings.locale))
 }
 
 export function buildAgnesImageRequest(
@@ -198,5 +267,5 @@ function buildGeneratedImageName(mimeType: string, now = new Date()): string {
   const iso = now.toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
   const extension = IMAGE_EXTENSION_BY_MIME.get(mimeType) ?? '.png'
   const safeExtension = /^\.[a-z0-9]+$/i.test(extension) ? extension : '.png'
-  return `agnes-image-${iso}-${randomUUID().slice(0, 8)}${safeExtension}`
+  return `write-image-${iso}-${randomUUID().slice(0, 8)}${safeExtension}`
 }

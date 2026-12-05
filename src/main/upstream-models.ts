@@ -11,7 +11,7 @@ import {
 } from '../shared/app-settings'
 import { DEFAULT_COMPOSER_MODEL_IDS, isVisibleComposerModelId } from '../shared/default-composer-models'
 import type { ModelProviderModelGroup } from '../shared/workwise-api'
-import { upstreamOpenAiModelsUrl } from '../shared/openai-compat-url'
+import { isLocalBaseUrl, upstreamOpenAiModelsUrl } from '../shared/openai-compat-url'
 
 export type FetchUpstreamModelsResult =
   | { ok: true; modelIds: string[]; modelGroups?: ModelProviderModelGroup[] }
@@ -88,7 +88,8 @@ export async function fetchUpstreamModelIds(
           providerId: activeProvider.id,
           label: activeProvider.name,
           modelIds: upstreamIds,
-          discoveredModelIds: upstreamIds
+          discoveredModelIds: upstreamIds,
+          configured: true
         }
       ])
     }
@@ -131,12 +132,19 @@ function modelListOrError(
 
 async function readConfiguredModelGroups(settings: AppSettingsV1): Promise<ModelProviderModelGroup[]> {
   const groups: ModelProviderModelGroup[] = []
+  const runtime = resolveManagedRuntimeSettings(settings)
+  const activeProvider = getModelProviderProfile(settings, runtime.providerId)
   for (const provider of getModelProviderSettings(settings).providers) {
     if (provider.models.length === 0) continue
+    const configured =
+      provider.apiKey.trim().length > 0 ||
+      isLocalBaseUrl(provider.baseUrl) ||
+      (provider.id === activeProvider.id && (runtime.apiKey.trim().length > 0 || isLocalBaseUrl(runtime.baseUrl)))
     groups.push({
       providerId: provider.id,
       label: provider.name,
-      modelIds: visibleProviderModelIds(provider.baseUrl, provider.models)
+      modelIds: visibleProviderModelIds(provider.baseUrl, provider.models),
+      configured
     })
   }
   return mergeModelGroups([
@@ -159,11 +167,17 @@ function mergeModelGroups(groups: readonly ModelProviderModelGroup[]): ModelProv
       ...(existing?.discoveredModelIds ?? []),
       ...(group.discoveredModelIds ?? [])
     ]).filter((id) => id !== 'auto')
+    const configured = existing?.configured === true || group.configured === true
+      ? true
+      : existing?.configured === false || group.configured === false
+        ? false
+        : undefined
     byProvider.set(providerId, {
       providerId,
       label: group.label.trim() || providerId,
       modelIds,
-      ...(discoveredModelIds.length > 0 ? { discoveredModelIds } : {})
+      ...(discoveredModelIds.length > 0 ? { discoveredModelIds } : {}),
+      ...(configured !== undefined ? { configured } : {})
     })
   }
   return [...byProvider.values()].filter((group) => group.modelIds.length > 0)

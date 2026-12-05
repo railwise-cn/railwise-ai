@@ -2183,3 +2183,18 @@ export const workspacePreviewPayloadSchema = z.object({
   retryReasons: z.array(z.enum(DOCUMENT_QUALITY_REASONS_V1)).max(32).optional(),
   idempotencyKey: trimmedString(MAX_ID_LENGTH)
 }).strict()
+
+export const providerConnectionTestPayloadSchema = z.object({
+  baseUrl: z.string().max(MAX_URL_LENGTH),
+  apiKey: z.string().max(MAX_BODY_BYTES).optional(),
+  model: z.string().trim().max(128).optional(),
+  apiFormat: z.enum([
+    'chat_completions',
+    'responses',
+    'messages',
+    'auto',
+    'openai-images',
+    'minimax-image'
+  ]).optional(),
+  timeoutMs: z.number().int().min(500).max(30_000).optional()
+}).strict()

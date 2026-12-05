@@ -152,6 +152,7 @@ const api = {
   terminateShellSession: (sessionId, request) =>
     runtimeJson(runtimeShellSessionTerminatePath(sessionId), 'POST', request),
   fetchUpstreamModels: () => ipcRenderer.invoke('upstream:models'),
+  testModelProviderConnection: (payload) => ipcRenderer.invoke('provider:test-connection', payload),
   getClawStatus: () => ipcRenderer.invoke('claw:status'),
   runClawTask: (taskId) =>
     ipcRenderer.invoke('claw:task:run', taskId),

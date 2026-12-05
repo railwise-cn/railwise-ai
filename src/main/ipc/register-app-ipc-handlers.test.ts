@@ -2018,4 +2018,41 @@ describe('registerAppIpcHandlers', () => {
     expect(mainWindow.maximize).toHaveBeenCalledTimes(1)
     expect(mainWindow.close).toHaveBeenCalledTimes(1)
   })
+
+  it('registers provider:test-connection and validates payload and SSRF safety', async () => {
+    const { registerAppIpcHandlers } = await import('./register-app-ipc-handlers')
+    registerAppIpcHandlers(registerOptions())
+
+    const handler = handlers.get('provider:test-connection')
+    expect(handler).toBeTypeOf('function')
+
+    const ssrfResult = await handler?.({}, {
+      baseUrl: 'http://169.254.169.254/v1',
+      apiFormat: 'chat_completions'
+    })
+    expect(ssrfResult).toMatchObject({
+      ok: false,
+      code: 'invalid_url'
+    })
+
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({
+      data: [{ id: 'gpt-5.4' }]
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch
+    try {
+      const okResult = await handler?.({}, {
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-test',
+        apiFormat: 'chat_completions'
+      })
+      expect(okResult).toMatchObject({
+        ok: true,
+        status: 200,
+        code: 'ok',
+        models: ['gpt-5.4']
+      })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
 })

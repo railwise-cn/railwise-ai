@@ -5,7 +5,17 @@ import type {
   ModelProviderProfileV1
 } from './app-settings-types'
 
-export type ModelProviderPresetId = 'xiaomi' | 'minimax'
+export type ModelProviderPresetId =
+  | 'openai'
+  | 'anthropic'
+  | 'openrouter'
+  | 'ollama'
+  | 'moonshot'
+  | 'zhipu'
+  | 'dashscope'
+  | 'siliconflow'
+  | 'xiaomi'
+  | 'minimax'
 
 export type ModelProviderPreset = {
   id: ModelProviderPresetId
@@ -23,6 +33,117 @@ export type ModelProviderPreset = {
 }
 
 export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    endpointFormat: 'chat_completions',
+    models: [
+      'gpt-5.4',
+      'gpt-5.4-mini',
+      'gpt-4.1'
+    ],
+    image: {
+      protocol: 'openai-images',
+      baseUrl: 'https://api.openai.com/v1',
+      models: ['gpt-image-1']
+    },
+    docsUrl: 'https://platform.openai.com/docs/api-reference',
+    apiKeyUrl: 'https://platform.openai.com/api-keys'
+  },
+  {
+    id: 'anthropic',
+    name: 'Anthropic Claude',
+    baseUrl: 'https://api.anthropic.com',
+    endpointFormat: 'messages',
+    models: [
+      'claude-sonnet-4-6',
+      'claude-opus-4-6',
+      'claude-haiku-4-5'
+    ],
+    docsUrl: 'https://docs.anthropic.com/en/api/messages',
+    apiKeyUrl: 'https://console.anthropic.com/settings/keys'
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    endpointFormat: 'chat_completions',
+    models: [
+      'deepseek/deepseek-chat',
+      'anthropic/claude-sonnet-4-6',
+      'openai/gpt-5.4'
+    ],
+    docsUrl: 'https://openrouter.ai/docs/quickstart',
+    apiKeyUrl: 'https://openrouter.ai/settings/keys'
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama 本地模型',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    endpointFormat: 'chat_completions',
+    models: [
+      'qwen3:14b',
+      'deepseek-r1:14b',
+      'llama3.3'
+    ],
+    docsUrl: 'https://docs.ollama.com/api/openai-compatibility',
+    apiKeyUrl: ''
+  },
+  {
+    id: 'moonshot',
+    name: 'Moonshot / Kimi',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    endpointFormat: 'chat_completions',
+    models: [
+      'kimi-k2-0905-preview',
+      'moonshot-v1-auto'
+    ],
+    docsUrl: 'https://platform.moonshot.cn/docs/overview',
+    apiKeyUrl: 'https://platform.moonshot.cn/console/api-keys'
+  },
+  {
+    id: 'zhipu',
+    name: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    endpointFormat: 'chat_completions',
+    models: [
+      'glm-4.7',
+      'glm-4.5-air'
+    ],
+    docsUrl: 'https://docs.bigmodel.cn/cn/guide/start/model-overview',
+    apiKeyUrl: 'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys'
+  },
+  {
+    id: 'dashscope',
+    name: '通义千问 Qwen',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    endpointFormat: 'chat_completions',
+    models: [
+      'qwen3-max',
+      'qwen-plus',
+      'qwen-turbo'
+    ],
+    docsUrl: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope',
+    apiKeyUrl: 'https://bailian.console.aliyun.com/?tab=model#/api-key'
+  },
+  {
+    id: 'siliconflow',
+    name: '硅基流动 SiliconFlow',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    endpointFormat: 'chat_completions',
+    models: [
+      'deepseek-ai/DeepSeek-V3',
+      'Qwen/Qwen3-32B'
+    ],
+    image: {
+      protocol: 'openai-images',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      models: ['Kwai-Kolors/Kolors']
+    },
+    docsUrl: 'https://docs.siliconflow.cn/cn/userguide/quickstart',
+    apiKeyUrl: 'https://cloud.siliconflow.cn/account/ak'
+  },
   {
     id: 'xiaomi',
     name: 'Xiaomi',

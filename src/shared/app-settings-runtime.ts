@@ -26,6 +26,7 @@ import {
   type SandboxMode
 } from './app-settings-types'
 import {
+  collectReferencedModelProviderIds,
   normalizeModelProviderSettings,
   resolveKunRuntimeSettings
 } from './app-settings-provider'
@@ -142,9 +143,9 @@ export function defaultKunVisionEvidenceSettings(): KunVisionEvidenceSettingsV1 
 
 export function defaultKunMcpSearchSettings(): KunMcpSearchSettingsV1 {
   return {
-    enabled: false,
+    enabled: true,
     mode: 'auto',
-    autoThresholdToolCount: 24,
+    autoThresholdToolCount: 12,
     topKDefault: 5,
     topKMax: 10,
     minScore: 0.15
@@ -381,7 +382,7 @@ function normalizeKunMcpSearchSettings(
   const topKMax = positiveInt(input?.topKMax, defaults.topKMax)
   const topKDefault = Math.min(positiveInt(input?.topKDefault, defaults.topKDefault), topKMax)
   return {
-    enabled: input?.enabled === true,
+    enabled: typeof input?.enabled === 'boolean' ? input.enabled : defaults.enabled,
     mode: input?.mode === 'direct' || input?.mode === 'search' || input?.mode === 'auto'
       ? input.mode
       : defaults.mode,
@@ -588,6 +589,8 @@ export function migrateLegacyAppSettings(parsed: LegacyAppSettingsShape): Partia
       ? parsed.provider?.baseUrl
       : nonEmptyStringOrFallback(explicitKun.baseUrl, legacySeed.baseUrl),
     providers: parsed.provider?.providers
+  }, {
+    referencedProviderIds: collectReferencedModelProviderIds(parsed)
   })
   const kun = {
     ...kunDefaults,

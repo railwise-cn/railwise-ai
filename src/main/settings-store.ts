@@ -10,6 +10,7 @@ import {
 } from './services/durable-file'
 import {
   applyManagedRuntimePatch,
+  collectReferencedModelProviderIds,
   kunSettingsEnvelope,
   DEFAULT_WORKSPACE_ROOT,
   DEFAULT_GUI_UPDATE_CHANNEL,
@@ -316,10 +317,16 @@ function buildMergedSettings(parsed: Partial<AppSettingsV1>, workwiseHome: strin
     migrated.agents?.kun
   )
   const providerId = runtime.providerId || undefined
+  const write = mergeWriteSettings(defaults.write, migrated.write)
   return normalizeStoredSettings({
     ...defaults,
     ...migrated,
-    provider: mergeModelProviderSettings(defaults.provider, migrated.provider),
+    provider: mergeModelProviderSettings(defaults.provider, migrated.provider, {
+      referencedProviderIds: collectReferencedModelProviderIds({
+        agents: { kun: runtime },
+        write
+      })
+    }),
     agents: kunSettingsEnvelope(runtime),
     log: { ...defaults.log, ...migrated.log },
     notifications: mergeNotificationSettings(defaults.notifications, migrated.notifications),
@@ -328,7 +335,7 @@ function buildMergedSettings(parsed: Partial<AppSettingsV1>, workwiseHome: strin
       ...migrated.appBehavior
     }),
     keyboardShortcuts: normalizeKeyboardShortcuts(migrated.keyboardShortcuts),
-    write: mergeWriteSettings(defaults.write, migrated.write),
+    write,
     claw: mergeClawSettings(defaults.claw, migrated.claw, providerId),
     schedule: mergeScheduleSettings(defaults.schedule, migrated.schedule, providerId),
     guiUpdate: { ...defaults.guiUpdate, ...migrated.guiUpdate },
@@ -611,13 +618,19 @@ export class JsonSettingsStore {
         agentsPatch?.kun
       )
       const providerId = runtime.providerId || undefined
+      const nextWrite = mergeWriteSettings(cur.write, partial.write)
       const next = normalizeStoredSettings({
         ...applyManagedRuntimePatch(cur, agentsPatch?.kun),
         ...restPatch,
         schema: 'workwise.settings',
         version: 2,
         revision: cur.revision + 1,
-        provider: mergeModelProviderSettings(cur.provider, providerPatch),
+        provider: mergeModelProviderSettings(cur.provider, providerPatch, {
+          referencedProviderIds: collectReferencedModelProviderIds({
+            agents: { kun: runtime },
+            write: nextWrite
+          })
+        }),
         log: { ...cur.log, ...(partial.log ?? {}) },
         notifications: mergeNotificationSettings(cur.notifications, partial.notifications),
         appBehavior: normalizeAppBehaviorSettings({
@@ -630,7 +643,7 @@ export class JsonSettingsStore {
             ...(partial.keyboardShortcuts?.bindings ?? {})
           }
         }),
-        write: mergeWriteSettings(cur.write, partial.write),
+        write: nextWrite,
         claw: mergeClawSettings(cur.claw, partial.claw, providerId),
         schedule: mergeScheduleSettings(cur.schedule, partial.schedule, providerId),
         guiUpdate: { ...cur.guiUpdate, ...(partial.guiUpdate ?? {}) },

@@ -117,7 +117,7 @@ RailWise AI 使用一个内置的 本机任务执行服务。Code、Write 和连
 4. 选择默认工作区。工作区是项目文件、会话和可审查任务的边界。
 5. 打开 **设置 → 通用 → 软件更新**，执行一次手动检查。
 
-默认 DeepSeek 配置使用官方地址 `https://api.deepseek.com`。当前默认模型是 `deepseek-flash`；已经保存的显式模型选择会保留。Agnes AI 通过模型供应商配置接入，账号、额度、计费和可用模型以服务商规则为准。
+默认 DeepSeek 配置使用官方地址 `https://api.deepseek.com`。当前默认模型是 `deepseek-flash`；已经保存的显式模型选择会保留。如需接入 OpenAI、Anthropic Claude、OpenRouter、Ollama、Moonshot / Kimi、智谱 GLM、通义千问 Qwen、硅基流动 SiliconFlow、Xiaomi 或 MiniMax 等第三方或本地模型，可在 **设置 → 供应商** 中通过内置预设或自定义配置添加，账号、额度、计费和可用模型以对应服务商规则为准。
 
 没有 API Key 时，仍然可以使用本地 Markdown 编辑、预览、历史、批注、部分导入和导出能力；需要模型的对话、AI 写作和 AI 解释会提示配置模型。
 

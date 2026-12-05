@@ -120,6 +120,7 @@ import {
   documentCommentUpdatePayloadSchema,
   documentSemanticsPayloadSchema,
   workspacePreviewPayloadSchema,
+  providerConnectionTestPayloadSchema,
   workspaceTrustGetPayloadSchema,
   workspaceTrustSetPayloadSchema,
   workspaceMigrationImportPayloadSchema,
@@ -226,6 +227,7 @@ import {
 } from '../services/design-document-service'
 import { normalizeDesignDocument } from '../../shared/design-document'
 import { generateAgnesImage } from '../services/write-agnes-image-service'
+import { testModelProviderConnection } from '../services/provider-connection-test'
 import { resolveKunImageGenerationSettings } from '../../shared/app-settings'
 import { createImageGenClient } from '../../../kun/src/adapters/tool/image-gen-tool-provider.js'
 import {
@@ -1413,6 +1415,11 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
 
   ipcMain.handle('upstream:models', async () => fetchUpstreamModels())
+  ipcMain.handle('provider:test-connection', async (_, payload: unknown) =>
+    testModelProviderConnection(
+      parseIpcPayload('provider:test-connection', providerConnectionTestPayloadSchema, payload)
+    )
+  )
 
   ipcMain.handle('claw:status', async (): Promise<ClawRuntimeStatus> =>
     getClawRuntime()?.status() ?? {
@@ -1759,9 +1766,28 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const result = mainWindow
       ? await dialog.showOpenDialog(mainWindow, options)
       : await dialog.showOpenDialog(options)
+    const pickedPath = result.canceled ? null : (result.filePaths[0] ?? null)
+    if (pickedPath) {
+      // Explicitly choosing a folder through the native OS picker authorizes
+      // normal workspace read/write unless the user previously saved a stricter rule.
+      try {
+        const currentTrust = await workspaceTrustService.get(pickedPath)
+        if (currentTrust.revision === 0 && currentTrust.level === 'read-only') {
+          await workspaceTrustService.set({
+            workspaceRoot: pickedPath,
+            level: 'workspace-write',
+            expectedRevision: 0,
+            confirmed: true,
+            source: 'user'
+          })
+        }
+      } catch {
+        // Keep picker result even if the trust manifest cannot be updated.
+      }
+    }
     return {
       canceled: result.canceled,
-      path: result.canceled ? null : (result.filePaths[0] ?? null)
+      path: pickedPath
     }
   })
 

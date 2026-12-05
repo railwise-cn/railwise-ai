@@ -19,7 +19,10 @@ import {
   mergeManagedRuntimeSettings,
   migrateLegacyAppSettings
 } from './app-settings-runtime'
-import { normalizeModelProviderSettings } from './app-settings-provider'
+import {
+  collectReferencedModelProviderIds,
+  normalizeModelProviderSettings
+} from './app-settings-provider'
 import { normalizeDeepseekBaseUrl } from './app-settings-normalizers'
 import { normalizeClawSettings } from './app-settings-claw'
 import { normalizeScheduleSettings } from './app-settings-schedule'
@@ -59,7 +62,9 @@ export function normalizeAppSettings(settings: AppSettingsV1): AppSettingsV1 {
       maybeSettings.uiFontScale === 'large'
         ? maybeSettings.uiFontScale
         : 'small',
-    provider: normalizeModelProviderSettings(maybeSettings.provider),
+    provider: normalizeModelProviderSettings(maybeSettings.provider, {
+      referencedProviderIds: collectReferencedModelProviderIds(maybeSettings)
+    }),
     agents: kunSettingsEnvelope(mergeManagedRuntimeSettings(defaultManagedRuntimeSettings(), {
       ...runtime,
       baseUrl: runtime.baseUrl.trim() ? normalizeDeepseekBaseUrl(runtime.baseUrl) : ''
