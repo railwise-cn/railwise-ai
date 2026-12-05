@@ -209,12 +209,29 @@ export class DeepseekCompatModelClient implements ModelClient {
     const stream = request.stream ?? !this.config.nonStreaming
     const body = this.buildRequestBody(request, stream)
     const headers = this.buildHeaders(stream, endpointFormat)
-    const result = await this.postChatCompletion(url, headers, body, request.abortSignal)
+    let result = await this.postChatCompletion(url, headers, body, request.abortSignal)
     if (result.kind === 'error') {
       yield { kind: 'error', message: result.message }
       return
     }
     let response = result.response
+    const maxTransientRetries = 2
+    for (let attempt = 0; attempt < maxTransientRetries && !response.ok; attempt += 1) {
+      if (!isTransientHttpRetryStatus(response.status) || request.abortSignal.aborted) break
+      const delayMs = transientRetryDelayMs(response.headers.get('retry-after'), attempt)
+      await response.text().catch(() => '')
+      const waited = await abortableDelay(delayMs, request.abortSignal)
+      if (!waited) {
+        yield { kind: 'error', message: 'request was aborted during retry backoff' }
+        return
+      }
+      result = await this.postChatCompletion(url, headers, body, request.abortSignal)
+      if (result.kind === 'error') {
+        yield { kind: 'error', message: result.message }
+        return
+      }
+      response = result.response
+    }
     if (!response.ok) {
       const text = await response.text()
       if (endpointFormat === 'chat_completions' && shouldRetryWithoutStreamUsage(response.status, text, body)) {
@@ -313,6 +330,15 @@ export class DeepseekCompatModelClient implements ModelClient {
 
   private async classifyHttpError(status: number, text: string): Promise<{ message: string; code: string }> {
     const body = text.slice(0, 500)
+    if (
+      (status === 400 || status === 413) &&
+      /context_length_exceeded|maximum context length|prompt is too long|too many tokens|context window|input length.*exceed/i.test(text)
+    ) {
+      return {
+        message: `model context length exceeded (HTTP ${status}): ${body}`,
+        code: 'context_length_exceeded'
+      }
+    }
     if (status === 429) {
       return {
         message: `model request was rate limited (HTTP 429): ${body}`,
@@ -2287,4 +2313,33 @@ function limitHistoryPreservingCompaction(history: TurnItem[], windowSize: numbe
     return windowSize <= 1 ? [item] : [item, ...history.slice(-(windowSize - 1))]
   }
   return limited
+}
+
+function isTransientHttpRetryStatus(status: number): boolean {
+  return status === 429 || status === 502 || status === 503 || status === 504
+}
+
+function transientRetryDelayMs(retryAfterHeader: string | null, attempt: number): number {
+  if (retryAfterHeader) {
+    const parsedSeconds = Number(retryAfterHeader.trim())
+    if (Number.isFinite(parsedSeconds) && parsedSeconds > 0) {
+      return Math.min(3_000, Math.max(50, Math.round(parsedSeconds * 1_000)))
+    }
+  }
+  return Math.min(2_000, 250 * Math.pow(3, attempt))
+}
+
+function abortableDelay(delayMs: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, delayMs)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }

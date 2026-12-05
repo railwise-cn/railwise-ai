@@ -137,8 +137,26 @@ export class ContextCompactor {
         replacedTokens: 0
       }
     }
-    const head = keepRecent === 0 ? history : history.slice(0, history.length - keepRecent)
-    const tail = keepRecent === 0 ? [] : history.slice(-keepRecent)
+    let splitIndex = keepRecent === 0 ? history.length : history.length - keepRecent
+    if (splitIndex > 0 && splitIndex < history.length) {
+      splitIndex = alignCompactionSplitToToolPairs(history, splitIndex)
+    }
+    if (splitIndex <= 0) {
+      return {
+        next: [...frozen, ...history],
+        summaryItem: makeCompactionItem({
+          id: `compaction_${input.turnId}_noop`,
+          turnId: input.turnId,
+          threadId: input.threadId,
+          summary: 'no compaction needed',
+          replacedTokens: 0,
+          pinnedConstraints: input.prefix.pinnedConstraints
+        }),
+        replacedTokens: 0
+      }
+    }
+    const head = history.slice(0, splitIndex)
+    const tail = history.slice(splitIndex)
     const replacedTokens = this.estimator.estimateItems(head)
     const sourceDigest = computeShortHash(compactedItemsDigestSource(head))
     const digestMarker = createToolDigestMarker(sourceDigest)
@@ -177,6 +195,37 @@ export class ContextCompactor {
       hardThreshold: this.hardThreshold
     }, this.modelProfiles)
   }
+}
+
+export function alignCompactionSplitToToolPairs(history: TurnItem[], splitIndex: number): number {
+  let idx = Math.max(0, Math.min(history.length, splitIndex))
+  const callIndexById = new Map<string, number>()
+  for (let i = 0; i < history.length; i += 1) {
+    const item = history[i]
+    if (item?.kind === 'tool_call') callIndexById.set(item.callId, i)
+  }
+  // Ensure no tool_result in tail is separated from its matching tool_call in head.
+  let changed = true
+  while (changed && idx > 0 && idx < history.length) {
+    changed = false
+    for (let i = idx; i < history.length; i += 1) {
+      const item = history[i]
+      if (item?.kind !== 'tool_result') continue
+      const callIdx = callIndexById.get(item.callId)
+      if (callIdx !== undefined && callIdx < idx) {
+        if (callIdx > 0) {
+          idx = callIdx
+          changed = true
+          break
+        }
+        // Moving back to 0 would make head empty; instead advance past the split tool_result.
+        idx = i + 1
+        changed = true
+        break
+      }
+    }
+  }
+  return idx
 }
 
 export function trimTrailingToolCalls(history: TurnItem[]): TurnItem[] {
@@ -244,11 +293,11 @@ function buildCompactionSummary(input: {
   }
   lines.push('')
   lines.push(
-    `Summarized ${input.history.length} item(s); ${input.tail.length} recent item(s) are also kept verbatim for the current request.`
+    `Summarized ${input.head.length} item(s); ${input.tail.length} recent item(s) are also kept verbatim for the current request.`
   )
   lines.push('Conversation and work summary:')
   const summaryLines = fitLinesToBudget(
-    selectSummaryLines(input.history.map(summarizeItem).filter((line) => line.length > 0)),
+    selectSummaryLines(input.head.map(summarizeItem).filter((line) => line.length > 0)),
     contentBudget
   )
   if (summaryLines.length === 0) {

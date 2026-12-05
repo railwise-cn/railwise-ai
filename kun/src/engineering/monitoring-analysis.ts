@@ -102,15 +102,20 @@ export function calculateMonitoringAnalysisV2(
 
     const controlLimit =
       rowControl ??
+      project.thresholds[`${itemKey}:control`] ??
+      project.thresholds.control
+    const alarmLimit =
       rowAlarm ??
       project.thresholds[itemKey] ??
-      project.thresholds[`${itemKey}:control`] ??
       project.thresholds[`${itemKey}:alarm`] ??
+      project.thresholds.alarm ??
       project.thresholds.default
+    const primaryUpperLimit = alarmLimit ?? controlLimit
     const warningLimit =
       rowWarning ??
       project.thresholds[`${itemKey}:warning`] ??
-      (controlLimit !== undefined ? controlLimit * 0.8 : undefined)
+      project.thresholds.warning ??
+      (primaryUpperLimit !== undefined ? primaryUpperLimit * 0.8 : undefined)
     const rateLimit =
       project.thresholds[`${itemKey}:rate`] ??
       project.thresholds.rate
@@ -120,23 +125,31 @@ export function calculateMonitoringAnalysisV2(
       Math.abs(cumulativeChange ?? 0)
     )
     const rateMagnitude = rate !== undefined ? Math.abs(rate) : 0
-    const hasAnyLimit = controlLimit !== undefined || rateLimit !== undefined
+    const hasAnyLimit =
+      controlLimit !== undefined ||
+      alarmLimit !== undefined ||
+      warningLimit !== undefined ||
+      rateLimit !== undefined
 
-    let thresholdStatus: 'normal' | 'warning' | 'alarm' | 'unresolved' = 'unresolved'
+    let thresholdStatus: 'normal' | 'warning' | 'alarm' | 'control' | 'unresolved' = 'unresolved'
     if (safeForThreshold && hasAnyLimit) {
-      const valueAlarm = controlLimit !== undefined && effectiveMagnitude >= controlLimit
+      const valueControl = controlLimit !== undefined && effectiveMagnitude >= controlLimit
+      const valueAlarm = alarmLimit !== undefined && effectiveMagnitude >= alarmLimit
       const rateAlarm = rateLimit !== undefined && rateMagnitude >= rateLimit
       const valueWarning = warningLimit !== undefined && effectiveMagnitude >= warningLimit
       const rateWarning = rateLimit !== undefined && rateMagnitude >= rateLimit * 0.8
-      thresholdStatus = valueAlarm || rateAlarm
-        ? 'alarm'
-        : valueWarning || rateWarning
-          ? 'warning'
-          : 'normal'
+      thresholdStatus = valueControl
+        ? 'control'
+        : valueAlarm || rateAlarm
+          ? 'alarm'
+          : valueWarning || rateWarning
+            ? 'warning'
+            : 'normal'
     }
 
+    const anomalyLimit = alarmLimit ?? controlLimit
     const anomaly = safeForThreshold && (
-      (controlLimit !== undefined && Math.abs(cumulativeChange ?? 0) > controlLimit) ||
+      (anomalyLimit !== undefined && Math.abs(cumulativeChange ?? 0) > anomalyLimit) ||
       (rateLimit !== undefined && rateMagnitude > rateLimit)
     )
 

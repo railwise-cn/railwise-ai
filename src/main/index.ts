@@ -308,7 +308,11 @@ if (candidateRuntimePaths) {
     flowSecretStoreKey
   })
 } else {
-  configureManagedRuntimeStartOptions({ allowStart: allowManagedRuntimeStart })
+  const sessionRuntimeToken = randomBytes(32).toString('base64url')
+  configureManagedRuntimeStartOptions({
+    allowStart: allowManagedRuntimeStart,
+    runtimeToken: sessionRuntimeToken
+  })
 }
 
 function clawScheduleMcpConfigPaths(): { mcpJsonPath?: string } {
@@ -696,14 +700,28 @@ function installDevPreviewWebviewGuards(): void {
     })
 
     contents.on('will-navigate', (event, navigationUrl) => {
-      if (contents.getType() !== 'webview') return
+      if (contents.getType() !== 'webview') {
+        const devUrl = devServerHintUrl()
+        if (devUrl) {
+          try {
+            if (new URL(navigationUrl).origin === new URL(devUrl).origin) return
+          } catch {
+            // Fall through and block invalid URLs.
+          }
+        }
+        if (navigationUrl.startsWith('file://') && navigationUrl.includes('/renderer/index.html')) {
+          return
+        }
+        event.preventDefault()
+        return
+      }
       const artifactScope = taskArtifactPreviewScope(contents.getURL())
       if (artifactScope && taskArtifactPreviewScope(navigationUrl) !== artifactScope) { event.preventDefault(); return }
       if (!isAllowedDevPreviewUrl(navigationUrl)) event.preventDefault()
     })
 
     contents.setWindowOpenHandler(({ url }) => {
-      if (contents.getType() !== 'webview') return { action: 'allow' }
+      if (contents.getType() !== 'webview') return { action: 'deny' }
       if (taskArtifactPreviewScope(contents.getURL())) return { action: 'deny' }
       return isAllowedDevPreviewUrl(url) ? { action: 'allow' } : { action: 'deny' }
     })

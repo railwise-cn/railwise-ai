@@ -16,7 +16,15 @@ export class ContextEstimator {
 
   estimateItem(item: TurnItem): number {
     const text = this.collectText(item)
-    return Math.max(1, Math.ceil(text.length / this.charsPerToken))
+    if (!text) return 1
+    let nonAsciiCount = 0
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charCodeAt(i) > 0x7f) nonAsciiCount += 1
+    }
+    const asciiCount = text.length - nonAsciiCount
+    const cjkCharsPerToken = Math.min(this.charsPerToken, 1.5)
+    const estimated = asciiCount / this.charsPerToken + nonAsciiCount / cjkCharsPerToken
+    return Math.max(1, Math.ceil(estimated))
   }
 
   estimateItems(items: TurnItem[]): number {

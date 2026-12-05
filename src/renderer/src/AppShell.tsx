@@ -47,10 +47,22 @@ export default function AppShell(): React.ReactElement {
   return (
     <div className={hasDesktopTitleBar ? 'ds-app-frame ds-windows-app-frame flex h-full min-h-0 flex-col' : 'ds-app-frame flex h-full min-h-0 flex-col bg-transparent'}>
       {hasDesktopTitleBar ? <WindowsTitleBar platform={platform} /> : null}
-      <div className="flex min-h-0 flex-1 flex-col">
-        <Suspense fallback={<RouteFallback />}>
-          {route === 'settings' ? <SettingsView /> : <Workbench />}
-        </Suspense>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          className={route === 'settings' ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}
+          aria-hidden={route === 'settings' || undefined}
+        >
+          <Suspense fallback={<RouteFallback />}>
+            <Workbench />
+          </Suspense>
+        </div>
+        {route === 'settings' ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <Suspense fallback={<RouteFallback />}>
+              <SettingsView />
+            </Suspense>
+          </div>
+        ) : null}
       </div>
       {initialSetupOpen && initialSetupMode === 'preview' ? (
         <Suspense fallback={null}>

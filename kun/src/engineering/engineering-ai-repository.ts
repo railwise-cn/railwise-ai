@@ -28,6 +28,8 @@ export class EngineeringAiRepository {
     mkdirSync(resolve(options.rootDir), { recursive: true })
     this.db = new Database(resolve(options.rootDir, 'engineering-ai.sqlite3'))
     this.db.pragma('journal_mode = WAL')
+    this.db.pragma('busy_timeout = 5000')
+    this.db.pragma('foreign_keys = ON')
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS engineering_ai_plans (
         id TEXT PRIMARY KEY,

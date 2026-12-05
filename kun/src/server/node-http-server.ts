@@ -23,7 +23,7 @@ export async function startNodeHttpServer(input: {
     return () => { eventStreams.delete(cancel) }
   }
   const server = createServer((request, response) => {
-    void handleNodeRequest(input.router, request, response, watchEventStream)
+    void handleNodeRequest(input.router, request, response, watchEventStream, input.host)
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
@@ -52,27 +52,70 @@ export async function startNodeHttpServer(input: {
   }
 }
 
+function isAllowedLoopbackHost(hostHeader: string | undefined, boundHost: string): boolean {
+  if (!hostHeader) return true
+  const trimmed = hostHeader.trim().toLowerCase()
+  if (!trimmed) return false
+  // Strip optional :port (handling IPv6 bracketed hosts like [::1]:18789)
+  let hostname = trimmed
+  if (hostname.startsWith('[')) {
+    const close = hostname.indexOf(']')
+    if (close < 0) return false
+    hostname = hostname.slice(1, close)
+  } else {
+    const colon = hostname.lastIndexOf(':')
+    if (colon >= 0) hostname = hostname.slice(0, colon)
+  }
+  const normalizedBound = boundHost.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (hostname === normalizedBound) return true
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1'
+}
+
 async function handleNodeRequest(
   router: Router,
   incoming: IncomingMessage,
   outgoing: ServerResponse,
-  watchEventStream: (cancel: () => void) => () => void
+  watchEventStream: (cancel: () => void) => () => void,
+  boundHost: string
 ): Promise<void> {
+  if (
+    (boundHost === '127.0.0.1' || boundHost === 'localhost' || boundHost === '::1') &&
+    !isAllowedLoopbackHost(incoming.headers.host, boundHost)
+  ) {
+    outgoing.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
+    outgoing.end(JSON.stringify({ code: 'forbidden_host', message: 'Host header is not permitted for loopback runtime' }))
+    return
+  }
+  const abortController = new AbortController()
+  const onDisconnect = (): void => {
+    if (!outgoing.writableEnded && !abortController.signal.aborted) {
+      abortController.abort()
+    }
+  }
+  incoming.once('aborted', onDisconnect)
+  outgoing.once('close', onDisconnect)
   try {
-    const request = toFetchRequest(incoming)
+    const request = toFetchRequest(incoming, abortController.signal)
     const response = await dispatchRequest(router, request)
     await writeFetchResponse(outgoing, response, watchEventStream)
   } catch (error) {
+    if (outgoing.headersSent || outgoing.writableEnded) {
+      if (!outgoing.writableEnded) outgoing.end()
+      return
+    }
     const body = JSON.stringify({
       code: 'internal_error',
       message: error instanceof Error ? error.message : String(error)
     })
     outgoing.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
     outgoing.end(body)
+  } finally {
+    incoming.off('aborted', onDisconnect)
+    outgoing.off('close', onDisconnect)
   }
 }
 
-function toFetchRequest(incoming: IncomingMessage): Request {
+function toFetchRequest(incoming: IncomingMessage, signal: AbortSignal): Request {
   const method = incoming.method ?? 'GET'
   const host = incoming.headers.host ?? '127.0.0.1'
   const url = `http://${host}${incoming.url ?? '/'}`
@@ -96,7 +139,8 @@ function toFetchRequest(incoming: IncomingMessage): Request {
   )
   const init: RequestInit & { duplex?: 'half' } = {
     method,
-    headers
+    headers,
+    signal
   }
   if (hasBody) {
     init.body = Readable.toWeb(incoming) as ReadableStream<Uint8Array>

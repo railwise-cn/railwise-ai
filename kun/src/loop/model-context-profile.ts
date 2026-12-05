@@ -95,15 +95,54 @@ export const MODEL_CONTEXT_PROFILES: readonly ModelContextProfile[] = [
   deepseekV4VisionProfile('deepseek-v4-flash-vision-exp')
 ]
 
+function familyProfileForUnknownModel(normalized: string): ModelContextProfile | null {
+  const shortName = normalized.includes('/') ? normalized.slice(normalized.lastIndexOf('/') + 1) : normalized
+  const make = (
+    canonicalModel: string,
+    contextWindowTokens: number,
+    maxOutputTokens: number,
+    vision: boolean
+  ): ModelContextProfile => ({
+    canonicalModel,
+    modelIds: [normalized],
+    contextWindowTokens,
+    maxOutputTokens,
+    softThreshold: Math.floor(contextWindowTokens * 0.8),
+    hardThreshold: Math.floor(contextWindowTokens * 0.9),
+    inputModalities: vision ? ['text', 'image'] : ['text'],
+    outputModalities: ['text'],
+    supportsToolCalling: true,
+    messageParts: vision ? ['text', 'image_url'] : ['text']
+  })
+
+  if (/^claude-(?:3|4|sonnet|opus|haiku)/.test(shortName)) {
+    return make(shortName, 200_000, 16_384, true)
+  }
+  if (/^(?:gpt-4o|gpt-4\.1|gpt-5|o1|o3|o4)/.test(shortName)) {
+    const windowTokens = /^(?:gpt-4\.1|gpt-5)/.test(shortName) ? 256_000 : 128_000
+    return make(shortName, windowTokens, 16_384, true)
+  }
+  if (/^gemini-(?:1\.5|2|3)/.test(shortName)) {
+    return make(shortName, 1_000_000, 65_536, true)
+  }
+  if (/^(?:qwen|qwq|glm-4|glm-5|kimi|moonshot|minimax|doubao|step-)/.test(shortName)) {
+    const vision = /(?:vl|vision|omni|4v)/i.test(shortName)
+    return make(shortName, 128_000, 16_384, vision)
+  }
+  return null
+}
+
 export function resolveModelContextProfile(
   model: string | undefined,
   profiles: readonly ModelContextProfile[] = MODEL_CONTEXT_PROFILES
 ): ModelContextProfile | null {
   const normalized = normalizeModelId(model)
   if (!normalized) return null
-  return profiles.find((profile) =>
+  const exact = profiles.find((profile) =>
     profile.modelIds.some((modelId) => normalized === modelId || normalized.endsWith(`/${modelId}`))
-  ) ?? null
+  )
+  if (exact) return exact
+  return familyProfileForUnknownModel(normalized)
 }
 
 export function contextThresholdsForModel(

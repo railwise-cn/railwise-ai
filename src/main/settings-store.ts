@@ -368,7 +368,7 @@ async function writeInvalidSettingsBackup(path: string, raw: string): Promise<st
     `${basename(path, '.json')}.invalid-${stamp}.json`
   )
   try {
-    await writeFile(backupPath, raw, 'utf8')
+    await writeFile(backupPath, raw, { encoding: 'utf8', mode: 0o600 })
     return backupPath
   } catch {
     return null

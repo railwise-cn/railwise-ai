@@ -81,7 +81,13 @@ export function getRuntimeBaseUrlForSettings(settings: AppSettingsV1): string {
 export function runtimeAuthHeaders(settings: AppSettingsV1): Headers {
   const runtime = getManagedRuntimeSettings(settings)
   const headers = new Headers()
-  const runtimeToken = managedRuntimeStartOptions.runtimeToken?.trim() || runtime.runtimeToken.trim()
+  const candidateToken = managedRuntimeStartOptions.runtimeToken?.trim() || ''
+  const configuredToken = runtime.runtimeToken.trim()
+  const runtimeToken = managedRuntimeStartOptions.candidateRoot
+    ? (candidateToken || configuredToken)
+    : runtime.insecure
+      ? configuredToken
+      : (configuredToken || candidateToken)
   if (runtimeToken) {
     headers.set('Authorization', `Bearer ${runtimeToken}`)
   }

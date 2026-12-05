@@ -12,6 +12,7 @@ import { HsrSpecialAnalysisPanel } from './HsrSpecialAnalysisPanel'
 import { SURVEY_FILE_ACCEPT } from './survey-file-selection'
 import { openGeneratedWorkspaceFile, saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
+import { sanitizeWriteMermaidSvg } from '@shared/write-mermaid-policy'
 import { MonitoringFieldMappingBar } from './MonitoringFieldMappingBar'
 import { SurveyQualityAssessmentWorkspace } from './SurveyQualityAssessmentWorkspace'
 import { SurveyQualityScoringWorkspace } from './SurveyQualityScoringWorkspace'
@@ -1567,7 +1568,11 @@ export function EngineeringWorkspaceView({
       .then((fileData) => {
         if (cancelled) return
         if (fileData?.ok && fileData.content.includes('<svg')) {
-          setInlineChartSvg(fileData.content)
+          try {
+            setInlineChartSvg(sanitizeWriteMermaidSvg(fileData.content))
+          } catch {
+            setInlineChartSvg(null)
+          }
         } else {
           setInlineChartSvg(null)
         }

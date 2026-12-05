@@ -592,6 +592,21 @@ function upsertRuntimeErrorBlock(blocks: ChatBlock[], block: Extract<ChatBlock, 
   return next
 }
 
+let lastWatchdogHeartbeatAt = 0
+const WATCHDOG_HEARTBEAT_MIN_INTERVAL_MS = 5_000
+
+function touchBusyWatchdog(
+  set: (partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)) => void,
+  get: () => ChatState
+): void {
+  const state = get()
+  if (!state.busy || hasPendingHumanControl(state.blocks)) return
+  const now = Date.now()
+  if (now - lastWatchdogHeartbeatAt < WATCHDOG_HEARTBEAT_MIN_INTERVAL_MS) return
+  lastWatchdogHeartbeatAt = now
+  armBusyWatchdog(set, get)
+}
+
 export function armBusyWatchdog(
   set: (partial: Partial<ChatState> | ((state: ChatState) => Partial<ChatState>)) => void,
   get: () => ChatState
@@ -603,6 +618,7 @@ export function armBusyWatchdog(
     clearBusyWatchdog()
     return
   }
+  lastWatchdogHeartbeatAt = Date.now()
   armBusyWatchdogImpl(set, get, {
     timeoutMs: BUSY_WATCHDOG_MS,
     maxAttempts: MAX_BUSY_RECOVERY_ATTEMPTS,
@@ -733,6 +749,7 @@ export function buildThreadEventSink(
     onSeq: (seq) => {
       if (!isCurrentStream()) return
       resetBusyRecoveryAttempts()
+      touchBusyWatchdog(set, get)
       // Monotonic: heartbeats and replays must never rewind the cursor —
       // a rewound lastSeq becomes the next subscription's since_seq and
       // replays history.
@@ -814,6 +831,8 @@ export function buildThreadEventSink(
         if (!s.busy) {
           base.busy = true
           armBusyWatchdog(set, get)
+        } else {
+          touchBusyWatchdog(set, get)
         }
         let liveReasoning = s.liveReasoning
         let liveAssistant = s.liveAssistant
@@ -872,6 +891,8 @@ export function buildThreadEventSink(
         if (!s.busy) {
           base.busy = true
           armBusyWatchdog(set, get)
+        } else {
+          touchBusyWatchdog(set, get)
         }
         const idx = s.blocks.findIndex((b) => b.kind === 'tool' && b.id === ev.itemId)
         if (idx >= 0) {
@@ -1107,9 +1128,6 @@ export function buildThreadEventSink(
     onUserInputStatus: (ev) => {
       if (!isCurrentStream()) return
       resetBusyRecoveryAttempts()
-      if (ev.status === 'submitted' && get().busy) {
-        armBusyWatchdog(set, get)
-      }
       set((s) => ({
         error: clearRuntimeStreamRecoveringError(s.error),
         blocks: s.blocks.map((b) =>
@@ -1125,6 +1143,10 @@ export function buildThreadEventSink(
             : b
         )
       }))
+      const current = get()
+      if (ev.status === 'submitted' && current.busy && !hasPendingHumanControl(current.blocks)) {
+        armBusyWatchdog(set, get)
+      }
     },
     onRuntimeStatus: (ev) => {
       if (!isCurrentStream()) return
@@ -1134,6 +1156,8 @@ export function buildThreadEventSink(
         if (!s.busy) {
           base.busy = true
           armBusyWatchdog(set, get)
+        } else {
+          touchBusyWatchdog(set, get)
         }
         const flushed = flushLiveBlocks(s)
         const baseBlocks = flushed.blocks ?? s.blocks
@@ -1347,7 +1371,7 @@ export function buildThreadEventSink(
         const wasBusy = s.busy
         const shouldSettleTurn = terminal || !wasBusy || interrupted
         const out = flushLiveBlocks(s, {
-          ...finalizeTurnTiming(s),
+          ...(shouldSettleTurn ? finalizeTurnTiming(s) : {}),
           error: interrupted ? null : message,
           runtimeErrorDetail: interrupted ? null : detail || null
         })

@@ -417,15 +417,20 @@ export function resolveManagedRuntimeForStart(
   runtimeToken?: string
 ): ManagedRuntimeSettingsV1 {
   const runtime = resolveManagedRuntimeSettings(settings)
-  return candidateMode
-    ? {
-        ...runtime,
-        approvalPolicy: 'on-request',
-        sandboxMode: 'workspace-write',
-        insecure: false,
-        runtimeToken: runtimeToken?.trim() || runtime.runtimeToken
-      }
-    : runtime
+  if (candidateMode) {
+    return {
+      ...runtime,
+      approvalPolicy: 'on-request',
+      sandboxMode: 'workspace-write',
+      insecure: false,
+      runtimeToken: runtimeToken?.trim() || runtime.runtimeToken
+    }
+  }
+  if (runtime.insecure) return runtime
+  return {
+    ...runtime,
+    runtimeToken: runtime.runtimeToken.trim() || runtimeToken?.trim() || ''
+  }
 }
 
 export async function startManagedRuntimeChild(

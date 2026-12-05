@@ -86,7 +86,15 @@ export function buildMonitoringProfessionalReport(input: {
           : undefined)
       : undefined
     const thresholdCompatible = !unitConflict && currentUnit === input.project.unit.trim()
-    const threshold = thresholdCompatible ? input.project.thresholds[current.monitoringItem] ?? input.project.thresholds.default : undefined
+    const threshold = thresholdCompatible
+      ? (input.project.thresholds[current.monitoringItem]
+        ?? input.project.thresholds[`${current.monitoringItem}:control`]
+        ?? input.project.thresholds[`${current.monitoringItem}:alarm`]
+        ?? input.project.thresholds.alarm
+        ?? input.project.thresholds.control
+        ?? input.project.thresholds.warning
+        ?? input.project.thresholds.default)
+      : undefined
     rows.push(MonitoringProfessionalDailyRowV1.parse({
       schemaVersion: 1, projectId: input.project.id, datasetId: input.dataset.id,
       monitoringItem: current.monitoringItem, point: current.point,

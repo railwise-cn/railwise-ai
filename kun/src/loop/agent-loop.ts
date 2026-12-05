@@ -613,6 +613,7 @@ export class AgentLoop {
   private readonly incompleteCompletionRecoveriesByTurn = new Map<string, number>()
   private readonly hallucinatedToolRecordRecoveriesByTurn = new Map<string, number>()
   private readonly browserSuppressionRecoveriesByTurn = new Map<string, { count: number; toolNames: string[] }>()
+  private readonly contextOverflowRecoveriesByTurn = new Map<string, number>()
   private readonly turnTimers = new Map<string, PausableTurnTimer>()
   /**
    * Execution-private tool arguments for the active turn. Persisted history
@@ -903,6 +904,7 @@ export class AgentLoop {
       this.shellFailureCountsByTurn.delete(turnId)
       this.lastNoToolTextByTurn.delete(turnId)
       this.incompleteCompletionRecoveriesByTurn.delete(turnId)
+      this.contextOverflowRecoveriesByTurn.delete(turnId)
       this.hallucinatedToolRecordRecoveriesByTurn.delete(turnId)
       this.browserSuppressionRecoveriesByTurn.delete(turnId)
       this.ephemeralToolArgumentsByTurn.delete(turnId)
@@ -1833,7 +1835,18 @@ export class AgentLoop {
       await this.opts.events.record({ kind: 'error', threadId, turnId, code: 'response_interrupted', message })
       return { kind: 'response_interrupted', message }
     }
-    if (stopReason === 'error') return 'failed'
+    if (stopReason === 'error') {
+      if (
+        modelErrorCode === 'context_length_exceeded' &&
+        !hasModelOutput() &&
+        (this.contextOverflowRecoveriesByTurn.get(turnId) ?? 0) < 1
+      ) {
+        this.contextOverflowRecoveriesByTurn.set(turnId, (this.contextOverflowRecoveriesByTurn.get(turnId) ?? 0) + 1)
+        const compacted = await this.forceCompactForOverflow(items, model, signal, { threadId, turnId })
+        if (compacted) return 'continue'
+      }
+      return 'failed'
+    }
     if (stopReason === 'length') return 'max_tokens'
     if (completedToolCalls.length === 0) {
       // A paused typed execution must reach TaskController's waiting-user gate,
@@ -2870,6 +2883,37 @@ export class AgentLoop {
     }
     this.opts.userInputGate.resolve(input.id, { status: 'cancelled' })
     throw new Error('cancelled while awaiting user input')
+  }
+
+  private async forceCompactForOverflow(
+    items: TurnItem[],
+    model: string,
+    signal: AbortSignal,
+    context: { threadId: string; turnId: string }
+  ): Promise<boolean> {
+    if (signal.aborted || items.length <= 2) return false
+    const result = this.opts.compactor.compact({
+      threadId: context.threadId,
+      turnId: context.turnId,
+      history: items,
+      prefix: this.opts.prefix,
+      reason: 'context_length_exceeded',
+      mode: 'aggressive',
+      keepRecent: 2
+    })
+    if (result.replacedTokens <= 0) return false
+    this.opts.toolHost.clearReadTracker?.(context.threadId)
+    await this.opts.sessionStore.appendItem(context.threadId, result.summaryItem)
+    await this.opts.events.record({
+      kind: 'compaction_completed',
+      threadId: context.threadId,
+      turnId: context.turnId,
+      itemId: result.summaryItem.id,
+      summary: result.summaryItem.kind === 'compaction' ? result.summaryItem.summary : '',
+      replacedTokens: result.replacedTokens,
+      pinnedConstraints: this.opts.prefix.pinnedConstraints
+    })
+    return true
   }
 
   private async compactIfNeeded(
