@@ -626,7 +626,10 @@ describe('DocumentEngineService', () => {
   it('ignores an invalid optional Unlimited-OCR URL on MarkItDown-only routes', async () => {
     const { root } = await fixture()
     const bridge = runner()
-    const service = new DocumentEngineService({ runner: bridge })
+    const service = new DocumentEngineService({
+      runner: bridge,
+      mineruInstaller: { isInstalled: async () => false } as never
+    })
 
     await service.parse({
       workspaceRoot: root,
@@ -1198,17 +1201,20 @@ describe('DocumentEngineService', () => {
     expect(presentationResult.sourceStructure).toEqual({ slideCount: 2 })
   })
 
-  it('keeps low-quality auto parsing on MarkItDown and recommends an explicit high-accuracy retry', async () => {
+  it('keeps low-quality auto parsing on MarkItDown when no accurate engine is installed, and auto-upgrades when MinerU is available', async () => {
     const { root } = await fixture()
-    const bridge = runner('tiny')
-    const service = new DocumentEngineService({ runner: bridge })
-    const automatic = await service.parse({
+    const bridgeNoOcr = runner('tiny')
+    const serviceNoOcr = new DocumentEngineService({
+      runner: bridgeNoOcr,
+      mineruInstaller: { isInstalled: async () => false } as never
+    })
+    const automaticNoOcr = await serviceNoOcr.parse({
       workspaceRoot: root,
       relativePath: 'source.pdf',
       mode: 'auto',
-      idempotencyKey: 'auto-route'
+      idempotencyKey: 'auto-route-no-ocr'
     })
-    expect(automatic).toMatchObject({
+    expect(automaticNoOcr).toMatchObject({
       engine: 'markitdown',
       quality: { status: 'degraded', reasons: expect.arrayContaining(['low_text_density', 'scanned_document']) },
       route: {
@@ -1217,8 +1223,19 @@ describe('DocumentEngineService', () => {
         switchReason: expect.arrayContaining(['low_text_density', 'scanned_document'])
       }
     })
-    expect(automatic.warnings.join(' ')).toContain('choose high-accuracy parsing')
-    expect(bridge.mock.calls.map(([input]) => input.engine)).toEqual(['markitdown'])
+    expect(automaticNoOcr.warnings.join(' ')).toContain('choose high-accuracy parsing')
+    expect(bridgeNoOcr.mock.calls.map(([input]) => input.engine)).toEqual(['markitdown'])
+
+    const bridgeWithOcr = runner('tiny')
+    const serviceWithOcr = new DocumentEngineService({ runner: bridgeWithOcr })
+    const automaticWithOcr = await serviceWithOcr.parse({
+      workspaceRoot: root,
+      relativePath: 'source.pdf',
+      mode: 'auto',
+      idempotencyKey: 'auto-route-with-ocr'
+    })
+    expect(automaticWithOcr.engine).toBe('mineru-local')
+    expect(bridgeWithOcr.mock.calls.map(([input]) => input.engine)).toEqual(['markitdown', 'mineru-local'])
 
     const fastBridge = runner('tiny')
     const fast = new DocumentEngineService({ runner: fastBridge })

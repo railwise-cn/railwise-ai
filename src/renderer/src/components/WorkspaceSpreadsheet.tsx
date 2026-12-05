@@ -64,6 +64,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
   const [ready, setReady] = useState(false)
   const [saveAs, setSaveAs] = useState<string | null>(null)
   const [sheetEditMode, setSheetEditMode] = useState(false)
+  const [fallbackCopySheets, setFallbackCopySheets] = useState<SpreadsheetPreview['sheets'] | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const workbookRef = useRef<Workbook | null>(null)
@@ -83,6 +84,7 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
     setStatus('')
     setSaveAs(null)
     setSheetEditMode(false)
+    setFallbackCopySheets(null)
     saveLocation.current = null
     const request: SheetFileTarget | null = taskId && artifactId ? { taskId, artifactId }
       : workspaceRoot && path ? { workspaceRoot, path } : null
@@ -267,8 +269,12 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       })
       if (!result.ok) {
         setStatus(result.message)
+        if (/\.xlsx$/i.test(previous.path)) {
+          setFallbackCopySheets(savedSheets)
+        }
         return
       }
+      setFallbackCopySheets(null)
       saveLocation.current = { path: result.path, sha256: result.sha256 }
       // Update in-place refs WITHOUT calling setLoaded(), so Univer stays mounted
       // and preserves active sheet, scroll position, and undo stack after saving.
@@ -277,6 +283,37 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       }
       baselineSnapshotRef.current = JSON.stringify(snap)
       setStatus(`${label('已保存', 'Saved')} · ${previous.path.split(/[/\\]/).at(-1)}`)
+    } catch (error) {
+      setStatus(messageFrom(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function saveSpreadsheetAsCopy(): Promise<void> {
+    const previous = saveLocation.current
+    if (!workspaceRoot || !previous || !fallbackCopySheets || saving || typeof window.workwise?.saveSpreadsheetFile !== 'function') return
+    setSaving(true)
+    setStatus('')
+    try {
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
+      const copyPath = previous.path.replace(/(\.xlsx)$/i, `-copy-${stamp}$1`)
+      const result = await window.workwise.saveSpreadsheetFile({
+        workspaceRoot,
+        path: copyPath,
+        sheets: fallbackCopySheets,
+        expectedSha256: null
+      })
+      if (!result.ok) {
+        setStatus(result.message)
+        return
+      }
+      saveLocation.current = { path: result.path, sha256: result.sha256 }
+      setFallbackCopySheets(null)
+      if (latestPreviewRef.current) {
+        latestPreviewRef.current = { ...latestPreviewRef.current, sheets: fallbackCopySheets }
+      }
+      setStatus(`${label('已另存为副本', 'Saved copy')} · ${result.path.split(/[/\\]/).at(-1)}`)
     } catch (error) {
       setStatus(messageFrom(error))
     } finally {
@@ -343,7 +380,21 @@ export function WorkspaceSpreadsheet({ target, displayName, onOpenSystem }: Prop
       <button type="submit" disabled={saving} className={buttonClass}>{label('保存副本', 'Save copy')}</button>
       <button type="button" onClick={() => setSaveAs(null)} className={buttonClass}>{label('取消', 'Cancel')}</button>
     </form> : null}
-    {status ? <p role="status" className="px-3 py-2 text-xs text-ds-muted">{status}</p> : null}
+    {status ? (
+      <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs text-ds-muted">
+        <span>{status}</span>
+        {fallbackCopySheets ? (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void saveSpreadsheetAsCopy()}
+            className="rounded-md border border-accent/40 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent/20 disabled:opacity-50"
+          >
+            {label('另存为副本 (.xlsx)', 'Save as copy (.xlsx)')}
+          </button>
+        ) : null}
+      </div>
+    ) : null}
     {loadError ? <p role="alert" className="px-3 py-2 text-xs text-ds-muted">{loadError}</p> : null}
     {!ready && !loadError ? <p role="status" className="px-3 py-2 text-xs text-ds-muted">{label('正在加载表格…', 'Loading spreadsheet…')}</p> : null}
     <div ref={container} className={`min-h-0 flex-1 overflow-hidden ${ready ? '' : 'invisible'}`} />

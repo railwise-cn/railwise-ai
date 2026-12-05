@@ -2,7 +2,7 @@ import { claimTaskNotification } from '../services/task-notification-service'
 import { openDingTalkDesktop } from '../services/dingtalk-desktop-service'
 import { reviewDocumentCandidate, decideDocumentCandidate } from '../services/document-candidate-service'
 import { redactSecretText } from '../../shared/secret-redaction'
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeImage, Notification, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import brand from '../../shared/product-brand.json'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -631,6 +631,51 @@ function runDesktopCommand(
   }
 }
 
+export function isTrustedRendererFrameUrl(url: string, devRendererUrl?: string | null): boolean {
+  if (!url) return false
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'file:' && parsed.pathname.replaceAll('\\', '/').includes('/renderer/index.html')) {
+      return true
+    }
+    if (devRendererUrl) {
+      const devParsed = new URL(devRendererUrl)
+      if (parsed.origin === devParsed.origin) return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+export function assertTrustedIpcSender(
+  event: IpcMainInvokeEvent | undefined,
+  getMainWindow: () => BrowserWindow | null
+): void {
+  const senderFrame = event?.senderFrame
+  if (!senderFrame) {
+    // Allow synthetic Vitest handler calls that invoke callbacks without an Electron WebFrameMain.
+    if (process.env.NODE_ENV === 'test' || process.env.VITEST) return
+    const mainWin = getMainWindow()
+    if (mainWin && !mainWin.isDestroyed()) {
+      throw new Error('Rejected IPC request without a verified senderFrame.')
+    }
+    return
+  }
+  const frameUrl = typeof senderFrame.url === 'string' ? senderFrame.url : ''
+  const devUrl = process.env.ELECTRON_RENDERER_URL?.trim() || null
+  if (!isTrustedRendererFrameUrl(frameUrl, devUrl)) {
+    throw new Error(`Rejected IPC request from untrusted senderFrame: ${frameUrl || 'unknown'}`)
+  }
+  const topFrame = senderFrame.top
+  if (topFrame && topFrame !== senderFrame) {
+    const topUrl = typeof topFrame.url === 'string' ? topFrame.url : ''
+    if (!isTrustedRendererFrameUrl(topUrl, devUrl)) {
+      throw new Error(`Rejected IPC request from untrusted top frame: ${topUrl || 'unknown'}`)
+    }
+  }
+}
+
 export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): void {
   const {
     store,
@@ -663,6 +708,17 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     resolveLogDirectory,
     logError
   } = options
+  const ipcMain = {
+    handle: (
+      channel: string,
+      listener: (event: IpcMainInvokeEvent, ...args: any[]) => unknown
+    ): void => {
+      electronIpcMain.handle(channel, (event, ...args) => {
+        assertTrustedIpcSender(event, getMainWindow)
+        return listener(event, ...args)
+      })
+    }
+  }
   const taskArtifactPreview = new TaskArtifactPreviewService(runtimeRequest)
   app.once('before-quit', () => { void taskArtifactPreview.dispose() })
   const workspaceFileWatchers = new Map<string, WorkspaceFileWatchRecord>()

@@ -1755,6 +1755,7 @@ export function EngineeringWorkspaceView({
       stageLabel,
       ...(isGuided ? { activeStep: guidedActiveStep, activeStepLabel: guidedStepLabels[guidedActiveStep] } : {}),
       activeDomain,
+      activeDatasetId: activeDataset?.id ?? null,
       activePreviewFilePath: activePreviewFilePath ?? null,
       summaryBadge
     }

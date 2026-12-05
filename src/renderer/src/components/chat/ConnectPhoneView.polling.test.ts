@@ -5,9 +5,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkWiseApi } from '@shared/workwise-api'
 import i18n from '../../i18n'
-import { ConnectPhoneView } from './ConnectPhoneView'
+import { ConnectPhoneSidebarPanel } from './ConnectPhoneView'
 
-describe('ConnectPhoneView install polling', () => {
+describe('ConnectPhoneSidebarPanel install polling', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -42,11 +42,11 @@ describe('ConnectPhoneView install polling', () => {
     })
 
     await act(async () => {
-      root.render(createElement(ConnectPhoneView, {
+      root.render(createElement(ConnectPhoneSidebarPanel, {
         channels: [],
         onAddProvider: async () => undefined,
-        leftSidebarCollapsed: false,
-        onToggleSidebar: () => undefined
+        onDisconnect: async () => undefined,
+        onOpenSettings: () => undefined
       }))
     })
 
@@ -88,11 +88,11 @@ describe('ConnectPhoneView install polling', () => {
     })
 
     await act(async () => {
-      root.render(createElement(ConnectPhoneView, {
+      root.render(createElement(ConnectPhoneSidebarPanel, {
         channels: [],
         onAddProvider: async () => undefined,
-        leftSidebarCollapsed: false,
-        onToggleSidebar: () => undefined
+        onDisconnect: async () => undefined,
+        onOpenSettings: () => undefined
       }))
     })
 

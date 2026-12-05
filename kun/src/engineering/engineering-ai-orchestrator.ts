@@ -376,8 +376,12 @@ export class EngineeringAiOrchestrator {
     const unifiedHarnessMode = !executable && !executionPaused
     const execution = executable && plan ? this.executionEvidence(plan) : null
     const verifiedReceipts = execution?.completedStepIds.map(stepId => ({ stepId, handles: this.deps.repository.stepEvidence(plan!.id, stepId)!.handles })) ?? []
+    const threadRecord = await this.deps.threadStore.get(threadId).catch(() => null)
+    const activeTurn = threadRecord?.turns.find((candidate) => candidate.id === turnId) ?? threadRecord?.turns.at(-1)
+    const activeDatasetMatch = activeTurn?.prompt ? /activeDatasetId="([^"]+)"/.exec(activeTurn.prompt) : null
+    const activeDatasetId = activeDatasetMatch?.[1] || undefined
     const liveProjectDigest =
-      (await this.deps.context.buildLiveProjectPromptDigest?.(projectId)) ??
+      (await this.deps.context.buildLiveProjectPromptDigest?.(projectId, activeDatasetId)) ??
       (await this.deps.context.controlPackagePromptDigest?.(projectId))
     const scenario =
       typeof this.deps.context.resolveProjectScenario === 'function'

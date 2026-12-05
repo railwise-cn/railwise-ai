@@ -108,10 +108,12 @@ export function GitHubConnectorSetup({ workspaceRoot, onClose, onChanged, onAdva
         }
         current = await window.workwise.setMcpServerCredential({ serverId: current.id, workspaceRoot: current.workspaceRoot,
           accessToken: enteredToken, expectedRevision: current.revision, idempotencyKey: crypto.randomUUID() })
-        setToken('')
         remember(current)
       }
       const result = await window.workwise.testMcpServer(current.id, current.workspaceRoot)
+      if (enteredToken && result.ok) {
+        setToken('')
+      }
       setCheck({ revision: current.revision, result })
       setMessage(result.message ?? t('githubConnectorCheckDone', '连接检查结束，请查看当前状态。'))
       setRuntime(await readRuntime(current.id).catch(() => undefined))

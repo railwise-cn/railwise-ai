@@ -372,6 +372,7 @@ export function ScheduleTasksView({
   const [startingTaskIds, setStartingTaskIds] = useState<Set<string>>(() => new Set())
   const pendingPlanActions = useRef(new Set<string>()).current
   const [planEditDialog, setPlanEditDialog] = useState<PlanEditDialogState | null>(null)
+  const [planEditError, setPlanEditError] = useState<string | null>(null)
   const [filter, setFilter] = useState<TaskFilter>('all')
   const [dialog, setDialog] = useState<TaskDialogState | null>(null)
   const [dialogError, setDialogError] = useState<string | null>(null)
@@ -627,6 +628,7 @@ export function ScheduleTasksView({
     if (pendingPlanActions.has(plan.id)) return
     pendingPlanActions.add(plan.id)
     setSavingPlanIds([...pendingPlanActions])
+    setPlanEditError(null)
     try {
       const response = await rendererRuntimeClient.runtimeRequest(
         runtimeTaskSchedulePath(plan.id),
@@ -639,17 +641,22 @@ export function ScheduleTasksView({
         })
       )
       if (!response.ok) {
-        setError(t(response.status === 409 ? 'scheduleManagedChanged' : 'scheduleManagedActionFailed'))
+        const message = t(response.status === 409 ? 'scheduleManagedChanged' : 'scheduleManagedActionFailed')
+        setPlanEditError(message)
+        setError(message)
       } else {
         const { schedule: saved } = JSON.parse(response.body) as { schedule: ConversationSchedule }
         if (saved?.id === plan.id) {
           setConversationPlans((current) => current.map((item) => (item.id === saved.id ? saved : item)))
         }
+        setPlanEditError(null)
         setPlanEditDialog(null)
         setError(null)
       }
     } catch {
-      setError(t('scheduleManagedActionFailed'))
+      const message = t('scheduleManagedActionFailed')
+      setPlanEditError(message)
+      setError(message)
     } finally {
       pendingPlanActions.delete(plan.id)
       setSavingPlanIds([...pendingPlanActions])
@@ -1061,7 +1068,7 @@ export function ScheduleTasksView({
       {planEditDialog ? (
         <div
           className="ds-no-drag fixed inset-0 z-[92] flex items-center justify-center bg-black/58 px-4"
-          onMouseDown={() => setPlanEditDialog(null)}
+          onMouseDown={() => { setPlanEditError(null); setPlanEditDialog(null) }}
         >
           <div
             role="dialog"
@@ -1071,7 +1078,7 @@ export function ScheduleTasksView({
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[15px] font-semibold text-ds-ink">{zh ? '编辑对话定时计划' : 'Edit Conversation Schedule'}</h3>
-              <button type="button" onClick={() => setPlanEditDialog(null)} className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover">
+              <button type="button" onClick={() => { setPlanEditError(null); setPlanEditDialog(null) }} className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ds-muted hover:bg-ds-hover">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -1131,8 +1138,13 @@ export function ScheduleTasksView({
                 </select>
               </label>
             </div>
+            {planEditError ? (
+              <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+                {planEditError}
+              </p>
+            ) : null}
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setPlanEditDialog(null)} className="h-8 rounded-xl border border-ds-border px-3.5 text-[12.5px] text-ds-muted hover:bg-ds-hover">{t('cancel')}</button>
+              <button type="button" onClick={() => { setPlanEditError(null); setPlanEditDialog(null) }} className="h-8 rounded-xl border border-ds-border px-3.5 text-[12.5px] text-ds-muted hover:bg-ds-hover">{t('cancel')}</button>
               <button type="button" onClick={() => void savePlanEdit()} className="h-8 rounded-xl bg-ds-userbubble px-4 text-[12.5px] font-semibold text-ds-userbubbleFg hover:opacity-90">{t('confirm')}</button>
             </div>
           </div>

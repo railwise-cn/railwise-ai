@@ -469,7 +469,6 @@
       "other": "其他"
     },
     "node": {
-      "railwise.task_delivery": "持续文档交付任务",
       "manual_trigger": "手动触发",
       "schedule_trigger": "定时触发",
       "webhook_trigger": "接收外部通知",
@@ -503,13 +502,16 @@
       "lark_cli": "飞书工具",
       "ego_browser": "Ego 浏览器",
       "run_flow": "运行另一流程",
-      "railwise.monitoring_data_first_check": "检查监测数据",
-      "railwise.deformation_rate": "分析变化趋势",
-      "railwise.chart_generator": "生成图表",
-      "railwise.report_export": "导出报告",
-      "railwise.archive": "归档成果",
-      "railwise.survey_draft_check": "检查成果与草稿",
-      "railwise.survey_draft_export": "导出专业审查稿",
+      "railwise": {
+        "task_delivery": "持续文档交付任务",
+        "monitoring_data_first_check": "检查监测数据",
+        "deformation_rate": "分析变化趋势",
+        "chart_generator": "生成图表",
+        "report_export": "导出报告",
+        "archive": "归档成果",
+        "survey_draft_check": "检查成果与草稿",
+        "survey_draft_export": "导出专业审查稿"
+      },
       "other": "流程步骤"
     },
     "port": {

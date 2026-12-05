@@ -40,7 +40,7 @@ export async function restoreScheduleRuntimeFromLegacyFlows<T extends AppSetting
   patchSettings: (patch: { schedule: { enabled: boolean; tasks?: ScheduledTaskV1[] } }) => Promise<T>
   logError: (scope: string, message: string, details?: Record<string, unknown>) => void
 }): Promise<T> {
-  if (options.settings.schedule.enabled !== false || !options.settings.schedule.tasks.length) {
+  if (options.settings.schedule.enabled !== false) {
     return options.settings
   }
   try {

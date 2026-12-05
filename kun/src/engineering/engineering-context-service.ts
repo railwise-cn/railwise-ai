@@ -191,7 +191,7 @@ export class EngineeringContextService {
     return lines.join('\n')
   }
 
-  async buildLiveProjectPromptDigest(projectId: string): Promise<string | null> {
+  async buildLiveProjectPromptDigest(projectId: string, activeDatasetId?: string): Promise<string | null> {
     const overview = this.engineering.getProjectOverview(projectId)
     const proj = overview.project
     const scenario = this.resolveProjectScenario(projectId)
@@ -207,7 +207,9 @@ export class EngineeringContextService {
     ]
 
     if (overview.datasets.length > 0) {
-      const ds = overview.datasets[0]!
+      const ds =
+        (activeDatasetId ? overview.datasets.find((candidate) => candidate.id === activeDatasetId) : undefined) ??
+        overview.datasets[0]!
       const blocking = ds.findings.filter((f) => f.status === 'open' && f.severity === 'blocking').length
       const warnings = ds.findings.filter((f) => f.status === 'open' && f.severity === 'warning').length
       lines.push(

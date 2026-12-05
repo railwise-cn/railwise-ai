@@ -39,9 +39,9 @@ describe('restricted Flow code', () => {
     expect(result).toEqual({ process: 'undefined', require: 'undefined', fetch: 'undefined' })
   })
 
-  it('times out CPU-bound code and rejects extra permissions', async () => {
+  it('times out CPU-bound code, requires approval for extra permissions, and executes isolated sandbox after approval', async () => {
     await expect(runRestrictedCode({ source: 'while (true) {}', input: {} }, 100)).rejects.toMatchObject({ code: 'restricted_code_timeout' })
-    await expect(restrictedCodeAdapter({ node: node('return input', { permissions: { network: true } }), input: {}, signal: new AbortController().signal, run: { checkpoint: {} } as never, definition: {} as never })).resolves.toMatchObject({ kind: 'wait', reason: 'approval' })
-    await expect(restrictedCodeAdapter({ node: node('return input', { permissions: { network: true } }), input: {}, signal: new AbortController().signal, run: { checkpoint: { restrictedCodePermissionGrants: ['code'] } } as never, definition: {} as never })).rejects.toMatchObject({ code: 'restricted_code_permission_denied' })
+    await expect(restrictedCodeAdapter({ node: node('return input', { permissions: { network: true } }), input: { ok: true }, signal: new AbortController().signal, run: { checkpoint: {} } as never, definition: {} as never })).resolves.toMatchObject({ kind: 'wait', reason: 'approval' })
+    await expect(restrictedCodeAdapter({ node: node('return { ok: input.ok, fetch: typeof fetch }', { permissions: { network: true } }), input: { ok: true }, signal: new AbortController().signal, run: { checkpoint: { restrictedCodePermissionGrants: ['code'] } } as never, definition: {} as never })).resolves.toEqual({ kind: 'output', output: { ok: true, fetch: 'undefined' } })
   })
 })

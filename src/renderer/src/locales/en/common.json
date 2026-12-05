@@ -469,7 +469,6 @@
       "other": "Other"
     },
     "node": {
-      "railwise.task_delivery": "Ongoing document delivery",
       "manual_trigger": "Start manually",
       "schedule_trigger": "Start on a schedule",
       "webhook_trigger": "Receive an external notification",
@@ -503,13 +502,16 @@
       "lark_cli": "Feishu tools",
       "ego_browser": "Ego browser",
       "run_flow": "Run another workflow",
-      "railwise.monitoring_data_first_check": "Check monitoring data",
-      "railwise.deformation_rate": "Analyze trends",
-      "railwise.chart_generator": "Create a chart",
-      "railwise.report_export": "Export a report",
-      "railwise.archive": "Archive results",
-      "railwise.survey_draft_check": "Check results and draft",
-      "railwise.survey_draft_export": "Export a review draft",
+      "railwise": {
+        "task_delivery": "Ongoing document delivery",
+        "monitoring_data_first_check": "Check monitoring data",
+        "deformation_rate": "Analyze trends",
+        "chart_generator": "Create a chart",
+        "report_export": "Export a report",
+        "archive": "Archive results",
+        "survey_draft_check": "Check results and draft",
+        "survey_draft_export": "Export a review draft"
+      },
       "other": "Workflow step"
     },
     "port": {

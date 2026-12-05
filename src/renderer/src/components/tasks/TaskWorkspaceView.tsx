@@ -91,7 +91,7 @@ export function TaskWorkspaceView({ workspaceRoot, runtimeReady, leftSidebarColl
   const openArtifact = async (task: TaskRunV1, artifact: TaskRunV1['artifacts'][number]): Promise<void> => {
     setArtifactOpenError('')
     try {
-      if (/\.xlsx$/i.test(artifact.relativePath) && artifact.absolutePath) {
+      if (/\.(?:xlsx|csv|rwsheet)$/i.test(artifact.relativePath) && artifact.absolutePath) {
         setSpreadsheet({ taskId: task.id, artifactId: artifact.id })
       } else if (/\.html?$/i.test(artifact.relativePath)) {
         await onOpenArtifact(task, artifact.relativePath, artifact.id)

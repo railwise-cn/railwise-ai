@@ -55,6 +55,7 @@ import {
 } from './live-usage-projection'
 
 const BUSY_WATCHDOG_MS = 180_000
+const MAX_ACTIVE_TURN_TICK_GAP_MS = 30_000
 const MAX_BUSY_RECOVERY_ATTEMPTS = 3
 const MAX_RUNTIME_EVENT_TIMER_AGE_MS = 30 * 60_000
 const CLOCK_SKEW_TOLERANCE_MS = 5_000
@@ -74,6 +75,19 @@ export type PendingClawFeishuMirror = {
 }
 
 const pendingClawFeishuMirrors = new Map<string, PendingClawFeishuMirror>()
+const turnActiveClocks = new Map<string, { lastHeartbeatAt: number; elapsedMs: number }>()
+
+function touchActiveTurnClock(userId: string | null | undefined, now = Date.now()): void {
+  if (!userId) return
+  const existing = turnActiveClocks.get(userId)
+  if (!existing) {
+    turnActiveClocks.set(userId, { lastHeartbeatAt: now, elapsedMs: 0 })
+    return
+  }
+  const delta = Math.max(0, now - existing.lastHeartbeatAt)
+  existing.elapsedMs += Math.min(delta, MAX_ACTIVE_TURN_TICK_GAP_MS)
+  existing.lastHeartbeatAt = now
+}
 
 function projectAttachmentEvidence(
   block: ChatBlock,
@@ -413,17 +427,29 @@ export function finalizeTurnTiming(state: ChatState): Partial<ChatState> {
   const userId = state.currentTurnUserId
   if (!userId) return {}
   const startedAt = state.turnStartedAtByUserId[userId]
+  const clock = turnActiveClocks.get(userId)
+  turnActiveClocks.delete(userId)
   if (typeof startedAt !== 'number') {
     return { currentTurnUserId: null }
   }
   const now = Date.now()
   const rawElapsed = Math.max(0, now - startedAt)
   const pausedMs = computeHumanPauseMsForTurn(state.blocks, userId, now)
+  const wallActiveMs = Math.max(0, rawElapsed - pausedMs)
+  let finalizedMs = wallActiveMs
+  if (clock) {
+    const tailDelta = Math.min(Math.max(0, now - clock.lastHeartbeatAt), MAX_ACTIVE_TURN_TICK_GAP_MS)
+    const sleepCappedMs = Math.max(0, clock.elapsedMs + tailDelta - pausedMs)
+    // Use the sleep-capped clock when wall clock jumped far past observed heartbeats (OS sleep).
+    if (wallActiveMs - sleepCappedMs > MAX_ACTIVE_TURN_TICK_GAP_MS) {
+      finalizedMs = sleepCappedMs
+    }
+  }
   return {
     currentTurnUserId: null,
     turnDurationByUserId: {
       ...state.turnDurationByUserId,
-      [userId]: Math.max(0, rawElapsed - pausedMs)
+      [userId]: finalizedMs
     }
   }
 }
@@ -604,6 +630,7 @@ function touchBusyWatchdog(
   const state = get()
   if (!state.busy || hasPendingHumanControl(state.blocks)) return
   const now = Date.now()
+  touchActiveTurnClock(state.currentTurnUserId, now)
   if (now - lastWatchdogHeartbeatAt < WATCHDOG_HEARTBEAT_MIN_INTERVAL_MS) return
   lastWatchdogHeartbeatAt = now
   armBusyWatchdog(set, get)

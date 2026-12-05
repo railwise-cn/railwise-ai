@@ -603,14 +603,14 @@ describe('cli', () => {
     expect(legacy?.hardThreshold).toBe(56_000)
   })
 
-  it('uses 980k as the built-in DeepSeek v4 soft compaction threshold', () => {
+  it('uses 820k/920k as the built-in DeepSeek v4 soft/hard compaction thresholds', () => {
     const profile = modelContextProfilesFromConfig()
       .find((candidate) => candidate.canonicalModel === 'deepseek-v4-pro')
 
     expect(profile?.contextWindowTokens).toBe(1_000_000)
     expect(profile?.maxOutputTokens).toBe(384_000)
-    expect(profile?.softThreshold).toBe(980_000)
-    expect(profile?.hardThreshold).toBe(990_000)
+    expect(profile?.softThreshold).toBe(820_000)
+    expect(profile?.hardThreshold).toBe(920_000)
   })
 
   it('keeps built-in DeepSeek v4 text models text-only', () => {

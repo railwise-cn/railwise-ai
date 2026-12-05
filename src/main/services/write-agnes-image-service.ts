@@ -6,9 +6,11 @@ import {
   DEFAULT_AGNES_IMAGE_MODEL,
   DEFAULT_AGNES_PROVIDER_ID,
   type AppSettingsV1,
+  type ImageGenerationProtocol,
   getModelProviderProfile,
   resolveKunImageGenerationSettings
 } from '../../shared/app-settings'
+import { createImageGenClient } from '../../../kun/src/adapters/tool/image-gen-tool-provider.js'
 import {
   AGNES_IMAGE_DIRECTORY,
   isAgnesImageSize,
@@ -23,7 +25,6 @@ import {
 } from './workspace-paths'
 
 const AGNES_IMAGE_TIMEOUT_MS = 120_000
-const AGNES_IMAGE_DOWNLOAD_TIMEOUT_MS = 120_000
 const MAX_AGNES_IMAGE_PROMPT_CHARS = 8_000
 const MAX_DOWNLOADED_IMAGE_BYTES = 25 * 1024 * 1024
 
@@ -35,10 +36,10 @@ type AgnesImageRequest = {
   size: string
 }
 
-type AgnesImageData = {
-  url?: string
-  b64_json?: string
-  revised_prompt?: string
+type ResolvedAgnesImageClientRequest = AgnesImageRequest & {
+  baseUrl: string
+  protocol: ImageGenerationProtocol
+  timeoutMs: number
 }
 
 type DownloadedImage = {
@@ -54,10 +55,10 @@ const IMAGE_EXTENSION_BY_MIME = new Map([
   ['image/gif', '.gif']
 ])
 
-export function buildAgnesImageRequest(
+function resolveAgnesImageClientRequest(
   settings: AppSettingsV1,
   payload: AgnesImageGenerationPayload
-): AgnesImageRequest {
+): ResolvedAgnesImageClientRequest {
   const prompt = payload.prompt.trim()
   if (!prompt) throw new Error('Image prompt is required.')
   if (prompt.length > MAX_AGNES_IMAGE_PROMPT_CHARS) {
@@ -73,12 +74,16 @@ export function buildAgnesImageRequest(
   if (agnesProvider.apiKey.trim()) {
     const baseUrl = agnesProvider.baseUrl.trim() || DEFAULT_AGNES_BASE_URL
     const model = payload.model?.trim() || DEFAULT_AGNES_IMAGE_MODEL
+    const protocol: ImageGenerationProtocol = agnesProvider.image?.protocol ?? 'openai-images'
     return {
       url: upstreamOpenAiImagesGenerationsUrl(baseUrl),
+      baseUrl,
+      protocol,
       apiKey: agnesProvider.apiKey.trim(),
       model,
       prompt,
-      size
+      size,
+      timeoutMs: AGNES_IMAGE_TIMEOUT_MS
     }
   }
 
@@ -90,12 +95,16 @@ export function buildAgnesImageRequest(
       const model = requestedModel && requestedModel !== DEFAULT_AGNES_IMAGE_MODEL
         ? requestedModel
         : unified.model.trim() || DEFAULT_AGNES_IMAGE_MODEL
+      const baseUrl = unified.baseUrl.trim()
       return {
-        url: upstreamOpenAiImagesGenerationsUrl(unified.baseUrl.trim()),
+        url: upstreamOpenAiImagesGenerationsUrl(baseUrl),
+        baseUrl,
+        protocol: unified.protocol,
         apiKey: unified.apiKey.trim(),
         model,
         prompt,
-        size
+        size,
+        timeoutMs: unified.timeoutMs || AGNES_IMAGE_TIMEOUT_MS
       }
     }
   }
@@ -103,59 +112,54 @@ export function buildAgnesImageRequest(
   throw new Error('Agnes AI API Key is missing. Add it in Settings > Agents > Model Provider (or configure unified Image Generation).')
 }
 
+export function buildAgnesImageRequest(
+  settings: AppSettingsV1,
+  payload: AgnesImageGenerationPayload
+): AgnesImageRequest {
+  const { url, apiKey, model, prompt, size } = resolveAgnesImageClientRequest(settings, payload)
+  return { url, apiKey, model, prompt, size }
+}
+
 export async function generateAgnesImage(
   settings: AppSettingsV1,
   payload: AgnesImageGenerationPayload
 ): Promise<AgnesImageGenerationResult> {
   try {
-    const request = buildAgnesImageRequest(settings, payload)
-    const response = await fetch(request.url, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${request.apiKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        model: request.model,
-        prompt: request.prompt,
-        size: request.size,
-        n: 1,
-        response_format: 'url'
-      }),
-      signal: AbortSignal.timeout(AGNES_IMAGE_TIMEOUT_MS)
+    const request = resolveAgnesImageClientRequest(settings, payload)
+    const client = createImageGenClient({
+      enabled: true,
+      protocol: request.protocol,
+      baseUrl: request.baseUrl,
+      apiKey: request.apiKey,
+      model: request.model,
+      defaultSize: request.size,
+      timeoutMs: request.timeoutMs
     })
-    const text = await response.text()
-    if (!response.ok) {
-      return {
-        ok: false,
-        message: `Agnes image request failed (${response.status}): ${text.slice(0, 500)}`
-      }
+    const generated = await client.generate({
+      prompt: request.prompt,
+      model: request.model,
+      size: request.size,
+      timeoutMs: request.timeoutMs,
+      signal: AbortSignal.timeout(request.timeoutMs)
+    })
+    const mimeType = normalizeImageMimeType(generated.mimeType)
+    if (generated.data.length > MAX_DOWNLOADED_IMAGE_BYTES) {
+      return { ok: false, message: 'Generated image exceeds the 25 MB size limit.' }
     }
-
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text) as unknown
-    } catch {
-      return { ok: false, message: 'Agnes image request returned a non-JSON body.' }
-    }
-    const imageData = firstAgnesImageData(parsed)
-    if (!imageData) {
-      return { ok: false, message: 'Agnes image response did not include data[0].url or data[0].b64_json.' }
-    }
-
-    const image = await imageBytesFromAgnesData(imageData, request.url)
-    const saved = await saveGeneratedWorkspaceImage(payload, image)
+    const saved = await saveGeneratedWorkspaceImage(payload, {
+      bytes: generated.data,
+      mimeType
+    })
     return {
       ok: true,
       path: saved.path,
       markdownPath: saved.markdownPath,
-      mimeType: image.mimeType,
-      size: image.bytes.length,
+      mimeType,
+      size: generated.data.length,
       model: request.model,
       prompt: request.prompt,
       createdAt: saved.createdAt,
-      ...(imageData.revised_prompt ? { revisedPrompt: imageData.revised_prompt } : {})
+      ...(generated.revisedPrompt ? { revisedPrompt: generated.revisedPrompt } : {})
     }
   } catch (error) {
     return {
@@ -163,112 +167,6 @@ export async function generateAgnesImage(
       message: error instanceof Error ? error.message : String(error)
     }
   }
-}
-
-function firstAgnesImageData(parsed: unknown): AgnesImageData | null {
-  if (!parsed || typeof parsed !== 'object') return null
-  const data = (parsed as { data?: unknown }).data
-  if (!Array.isArray(data)) return null
-  const first = data[0]
-  if (!first || typeof first !== 'object') return null
-  const url = typeof (first as { url?: unknown }).url === 'string'
-    ? (first as { url: string }).url.trim()
-    : ''
-  const b64 = typeof (first as { b64_json?: unknown }).b64_json === 'string'
-    ? (first as { b64_json: string }).b64_json.trim()
-    : ''
-  const revisedPrompt = typeof (first as { revised_prompt?: unknown }).revised_prompt === 'string'
-    ? (first as { revised_prompt: string }).revised_prompt.trim()
-    : ''
-  if (!url && !b64) return null
-  return {
-    ...(url ? { url } : {}),
-    ...(b64 ? { b64_json: b64 } : {}),
-    ...(revisedPrompt ? { revised_prompt: revisedPrompt } : {})
-  }
-}
-
-function isBlockedDownloadHost(hostname: string, allowedHost: string): boolean {
-  const normalized = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '')
-  if (!normalized) return true
-  if (normalized === allowedHost.trim().toLowerCase().replace(/^\[|\]$/g, '')) return false
-  if (normalized === 'localhost' || normalized.endsWith('.local') || normalized === '0.0.0.0') return true
-  if (normalized === '::1' || normalized.startsWith('fe80:') || normalized.startsWith('fc') || normalized.startsWith('fd')) return true
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(normalized)
-  if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
-    if (a === 127 || a === 10 || a === 0) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-  }
-  return false
-}
-
-async function imageBytesFromAgnesData(data: AgnesImageData, providerUrl?: string): Promise<DownloadedImage> {
-  if (data.b64_json) {
-    const bytes = Buffer.from(data.b64_json, 'base64')
-    if (bytes.length > MAX_DOWNLOADED_IMAGE_BYTES) {
-      throw new Error('Generated image exceeds the 25 MB size limit.')
-    }
-    return {
-      bytes,
-      mimeType: 'image/png'
-    }
-  }
-  if (!data.url) throw new Error('Agnes image response did not include an image URL.')
-  if (data.url.startsWith('data:')) return imageBytesFromDataUrl(data.url)
-
-  let parsedUrl: URL
-  try {
-    parsedUrl = new URL(data.url)
-  } catch {
-    throw new Error('Generated image URL is invalid.')
-  }
-  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-    throw new Error('Generated image URL must use http or https.')
-  }
-  let providerHost = ''
-  if (providerUrl) {
-    try { providerHost = new URL(providerUrl).hostname } catch { providerHost = '' }
-  }
-  if (isBlockedDownloadHost(parsedUrl.hostname, providerHost)) {
-    throw new Error('Refused to download generated image from a local or private network address.')
-  }
-
-  const response = await fetch(parsedUrl.toString(), {
-    method: 'GET',
-    headers: { Accept: 'image/*,*/*;q=0.8' },
-    signal: AbortSignal.timeout(AGNES_IMAGE_DOWNLOAD_TIMEOUT_MS)
-  })
-  if (!response.ok) {
-    throw new Error(`Generated image download failed (${response.status}).`)
-  }
-  const contentLength = Number(response.headers.get('content-length') ?? '')
-  if (Number.isFinite(contentLength) && contentLength > MAX_DOWNLOADED_IMAGE_BYTES) {
-    throw new Error('Generated image exceeds the 25 MB size limit.')
-  }
-  const bytes = Buffer.from(await response.arrayBuffer())
-  if (!bytes.length) throw new Error('Generated image download returned an empty file.')
-  if (bytes.length > MAX_DOWNLOADED_IMAGE_BYTES) {
-    throw new Error('Generated image exceeds the 25 MB size limit.')
-  }
-  return {
-    bytes,
-    mimeType: normalizeImageMimeType(response.headers.get('content-type'))
-  }
-}
-
-function imageBytesFromDataUrl(url: string): DownloadedImage {
-  const match = /^data:([^;,]+)?(;base64)?,(.*)$/i.exec(url)
-  if (!match) throw new Error('Agnes returned an invalid data URL.')
-  const mimeType = normalizeImageMimeType(match[1] || 'image/png')
-  const encoded = match[3] ?? ''
-  const bytes = match[2]
-    ? Buffer.from(encoded, 'base64')
-    : Buffer.from(decodeURIComponent(encoded), 'utf8')
-  if (!bytes.length) throw new Error('Agnes returned an empty data URL image.')
-  return { bytes, mimeType }
 }
 
 function normalizeImageMimeType(raw: string | null): string {

@@ -257,6 +257,8 @@ export class EngineeringService {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('busy_timeout = 5000')
     this.db.pragma('foreign_keys = ON')
+    const currentVersion = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    if (currentVersion < 1) this.db.pragma('user_version = 1')
     this.db.exec(`CREATE TABLE IF NOT EXISTS engineering_projects (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS engineering_datasets (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, revision INTEGER NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS engineering_analyses (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, dataset_id TEXT NOT NULL, data_json TEXT NOT NULL, created_at TEXT NOT NULL);

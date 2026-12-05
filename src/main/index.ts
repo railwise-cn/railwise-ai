@@ -723,7 +723,17 @@ function installDevPreviewWebviewGuards(): void {
     })
 
     contents.setWindowOpenHandler(({ url }) => {
-      if (contents.getType() !== 'webview') return { action: 'deny' }
+      if (contents.getType() !== 'webview') {
+        try {
+          const parsed = new URL(url)
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            void shell.openExternal(url).catch(() => undefined)
+          }
+        } catch {
+          // Ignore malformed URLs and deny popup creation.
+        }
+        return { action: 'deny' }
+      }
       if (taskArtifactPreviewScope(contents.getURL())) return { action: 'deny' }
       return isAllowedDevPreviewUrl(url) ? { action: 'allow' } : { action: 'deny' }
     })

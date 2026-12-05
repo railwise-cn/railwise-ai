@@ -108,6 +108,29 @@ async function decodeDataUrlBytes(dataUrl: string): Promise<Uint8Array> {
   }
 }
 
+function applyPdfTextLayerHighlights(container: HTMLElement, rawQuery: string): void {
+  const normalized = rawQuery.trim().toLowerCase()
+  const spans = container.querySelectorAll<HTMLElement>('span')
+  for (const span of spans) {
+    if (!normalized) {
+      span.style.backgroundColor = ''
+      span.style.borderRadius = ''
+      span.removeAttribute('data-pdf-match')
+      continue
+    }
+    const text = (span.textContent ?? '').toLowerCase()
+    if (text && text.includes(normalized)) {
+      span.style.backgroundColor = 'rgba(250, 204, 21, 0.45)'
+      span.style.borderRadius = '2px'
+      span.setAttribute('data-pdf-match', 'true')
+    } else {
+      span.style.backgroundColor = ''
+      span.style.borderRadius = ''
+      span.removeAttribute('data-pdf-match')
+    }
+  }
+}
+
 function PdfJsPreview({ result, onRequestAccuratePdf }: {
   result: Extract<WorkspacePreviewResultV1, { kind: 'pdf' }>
   onRequestAccuratePdf?: () => void
@@ -117,6 +140,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textLayerRef = useRef<HTMLDivElement>(null)
   const documentRef = useRef<PDFDocumentProxy | null>(null)
+  const queryRef = useRef('')
   const [pageNumber, setPageNumber] = useState(1)
   const [totalPages, setTotalPages] = useState(result.pageCount)
   const [scale, setScale] = useState(1.15)
@@ -294,6 +318,7 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
             })
             cancelTextLayer = () => layer.cancel()
             await layer.render()
+            applyPdfTextLayerHighlights(textContainer, queryRef.current)
           }
         } catch {
           // Canvas preview remains usable even if text layer rendering is cancelled.
@@ -311,6 +336,13 @@ function PdfJsPreview({ result, onRequestAccuratePdf }: {
       cancelTextLayer?.()
     }
   }, [loading, needsPassword, pageNumber, scale])
+
+  useEffect(() => {
+    queryRef.current = query
+    if (textLayerRef.current) {
+      applyPdfTextLayerHighlights(textLayerRef.current, query)
+    }
+  }, [query])
 
   const jumpToMatch = (direction: 1 | -1): void => {
     if (matchingPages.length === 0) return
