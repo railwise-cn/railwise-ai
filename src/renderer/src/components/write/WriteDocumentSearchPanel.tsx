@@ -6,7 +6,7 @@ import type { WorkspaceSearchResponse } from '@shared/write-document'
 
 type Props = {
   workspaceRoot: string
-  onOpenFile: (path: string) => void
+  onOpenFile: (path: string, line?: number) => void
 }
 
 export function WriteDocumentSearchPanel({ workspaceRoot, onOpenFile }: Props): ReactElement {
@@ -159,7 +159,7 @@ export function WriteDocumentSearchPanel({ workspaceRoot, onOpenFile }: Props): 
                     type="button"
                     className="block w-full rounded-xl px-3 py-2 text-left transition hover:bg-ds-hover"
                     onClick={() => {
-                      onOpenFile(result.path)
+                      onOpenFile(result.path, result.line)
                       setOpen(false)
                     }}
                   >

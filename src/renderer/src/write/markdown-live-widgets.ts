@@ -96,8 +96,9 @@ export class ListBulletWidget extends WidgetType {
 
   toDOM(view: EditorView): HTMLElement {
     const element = document.createElement('span')
-    element.className = 'cm-write-md-list-bullet'
-    element.textContent = this.marker
+    const ordered = /^\d+[.)]$/.test(this.marker.trim())
+    element.className = ordered ? 'cm-write-md-list-ordered' : 'cm-write-md-list-bullet'
+    if (ordered) element.textContent = this.marker
     element.dataset.marker = this.marker
     element.dataset.indent = String(this.indent)
     element.title = 'Click to edit list marker'

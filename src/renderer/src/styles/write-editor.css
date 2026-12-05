@@ -362,6 +362,53 @@ summary,
   cursor: text;
 }
 
+.cm-write-md-list-ordered {
+  display: inline-block;
+  min-width: 1.5em;
+  margin-right: 0.35em;
+  color: color-mix(in srgb, var(--ds-text-muted) 90%, transparent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  cursor: text;
+}
+
+.cm-write-find-match {
+  border-radius: 3px;
+  background: rgba(250, 204, 21, 0.38);
+}
+
+.cm-write-find-match-active {
+  border-radius: 3px;
+  background: rgba(249, 115, 22, 0.45);
+  outline: 1px solid rgba(234, 88, 12, 0.7);
+}
+
+.cm-write-sdd-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.cm-write-sdd-badge[data-status='done'] {
+  background: rgba(16, 185, 129, 0.15);
+  color: #047857;
+}
+
+.cm-write-sdd-badge[data-status='in_progress'] {
+  background: rgba(59, 130, 246, 0.15);
+  color: #1d4ed8;
+}
+
+.cm-write-sdd-badge[data-status='pending'] {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--ds-text-muted);
+}
+
 .cm-write-md-task {
   display: inline-flex;
   width: 1.42em;

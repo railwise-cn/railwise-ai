@@ -171,7 +171,12 @@ export function useSddTrace(input: {
         })
         if (written.ok) {
           setDiskRequirement(next)
-          if (draftIsActive) useSddDraftStore.getState().markSaved(next)
+          if (draftIsActive) {
+            const store = useSddDraftStore.getState()
+            if (store.saveStatus === 'saved' && store.content === store.lastSavedContent) {
+              store.syncFromDisk(next)
+            }
+          }
         }
       } finally {
         writebackBusyRef.current = false

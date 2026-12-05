@@ -12,7 +12,7 @@ import {
 } from '@shared/ppt-confirm-contract'
 import { useChatStore } from '../../store/chat-store'
 
-const POLL_MS = 2000
+const ACTIVE_RUN_POLL_MS = 10_000
 
 type Candidate = { id?: string; name?: string; label?: string; desc?: string; description?: string }
 
@@ -153,21 +153,7 @@ function FieldControl({
     )
   }
 
-  const json = typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value ?? '')
-  return (
-    <textarea
-      value={json}
-      onChange={(event) => {
-        try {
-          onChange(JSON.parse(event.target.value) as unknown)
-        } catch {
-          // keep previous value; the panel reports invalid JSON on confirm
-        }
-      }}
-      rows={4}
-      className="w-full resize-none rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 font-mono text-[11.5px] text-ds-ink outline-none focus:border-blue-400"
-    />
-  )
+  return <JsonFieldEditor value={value} onChange={onChange} />
 }
 
 function candidateId(value: unknown): string {
@@ -176,9 +162,58 @@ function candidateId(value: unknown): string {
   return String(record.id ?? record.name ?? record.label ?? '')
 }
 
+function JsonFieldEditor({
+  value,
+  onChange
+}: {
+  value: unknown
+  onChange: (next: unknown) => void
+}): ReactElement {
+  const serialized = typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value ?? '')
+  const [draft, setDraft] = useState(serialized)
+  const [invalidJson, setInvalidJson] = useState(false)
+  const lastCommittedRef = useRef(serialized)
+
+  useEffect(() => {
+    if (serialized !== lastCommittedRef.current) {
+      lastCommittedRef.current = serialized
+      setDraft(serialized)
+      setInvalidJson(false)
+    }
+  }, [serialized])
+
+  return (
+    <div>
+      <textarea
+        value={draft}
+        onChange={(event) => {
+          const nextText = event.target.value
+          setDraft(nextText)
+          try {
+            const parsed = JSON.parse(nextText) as unknown
+            lastCommittedRef.current = JSON.stringify(parsed, null, 2)
+            setInvalidJson(false)
+            onChange(parsed)
+          } catch {
+            setInvalidJson(true)
+          }
+        }}
+        rows={4}
+        className={`w-full resize-none rounded-lg border bg-ds-card px-2.5 py-1.5 font-mono text-[11.5px] text-ds-ink outline-none ${
+          invalidJson ? 'border-red-400 focus:border-red-500' : 'border-ds-border focus:border-blue-400'
+        }`}
+      />
+      {invalidJson ? (
+        <p className="mt-1 text-[11px] text-red-600 dark:text-red-300">JSON 格式无效，修改完整后自动生效</p>
+      ) : null}
+    </div>
+  )
+}
+
 export function PptMasterConfirmPanel({ workspaceRoot }: { workspaceRoot: string }): ReactElement | null {
   const { t } = useTranslation('common')
   const sendMessage = useChatStore((state) => state.sendMessage)
+  const chatBusy = useChatStore((state) => state.busy)
   const [pending, setPending] = useState<PptMasterPendingConfirmation | null>(null)
   const [edits, setEdits] = useState<PptMasterConfirmEdits>({})
   const [busy, setBusy] = useState(false)
@@ -186,47 +221,72 @@ export function PptMasterConfirmPanel({ workspaceRoot }: { workspaceRoot: string
   const [error, setError] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(false)
   const scanningRef = useRef(false)
+  const dismissedDirsRef = useRef<Set<string>>(new Set())
+  const pendingRef = useRef<PptMasterPendingConfirmation | null>(null)
+  const doneRef = useRef(false)
+  const prevBusyRef = useRef(chatBusy)
+
+  pendingRef.current = pending
+  doneRef.current = done
+
+  const scan = useCallback(async (): Promise<void> => {
+    if (!workspaceRoot.trim()) return
+    if (scanningRef.current || !window.workwise?.listWorkspaceDirectory || !window.workwise?.readWorkspaceFile) return
+    scanningRef.current = true
+    try {
+      const found = await findPptMasterPendingConfirmation(
+        workspaceRoot,
+        async (path) => {
+          const result = await window.workwise.listWorkspaceDirectory({ workspaceRoot, path })
+          return result.ok ? result.entries : []
+        },
+        async (path) => {
+          const result = await window.workwise.readWorkspaceFile({ path, workspaceRoot })
+          if (!result.ok) throw new Error(result.message)
+          return result.content
+        }
+      )
+      if (found) {
+        if (dismissedDirsRef.current.has(found.confirmDir)) return
+        setPending((current) => {
+          if (current && current.confirmDir === found.confirmDir) return current
+          setEdits({})
+          setDone(false)
+          setError(null)
+          return found
+        })
+      } else if (pendingRef.current !== null && !doneRef.current) {
+        setPending(null)
+        setEdits({})
+      }
+    } catch {
+      // transient scan errors are ignored; next event-driven refresh retries
+    } finally {
+      scanningRef.current = false
+    }
+  }, [workspaceRoot])
 
   useEffect(() => {
-    if (!workspaceRoot.trim()) return
-    const scan = async (): Promise<void> => {
-      if (scanningRef.current || !window.workwise?.listWorkspaceDirectory || !window.workwise?.readWorkspaceFile) return
-      scanningRef.current = true
-      try {
-        const found = await findPptMasterPendingConfirmation(
-          workspaceRoot,
-          async (path) => {
-            const result = await window.workwise.listWorkspaceDirectory({ workspaceRoot, path })
-            return result.ok ? result.entries : []
-          },
-          async (path) => {
-            const result = await window.workwise.readWorkspaceFile({ path, workspaceRoot })
-            if (!result.ok) throw new Error(result.message)
-            return result.content
-          }
-        )
-        if (found) {
-          setPending((current) => {
-            if (current && current.confirmDir === found.confirmDir) return current
-            setEdits({})
-            setDone(false)
-            setError(null)
-            return found
-          })
-        } else if (pending !== null && !done) {
-          setPending(null)
-          setEdits({})
-        }
-      } catch {
-        // transient scan errors are ignored; the next poll retries
-      } finally {
-        scanningRef.current = false
-      }
-    }
+    dismissedDirsRef.current.clear()
     void scan()
-    const timer = window.setInterval(() => void scan(), POLL_MS)
+    const onFocus = (): void => { void scan() }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [scan, workspaceRoot])
+
+  useEffect(() => {
+    const wasBusy = prevBusyRef.current
+    prevBusyRef.current = chatBusy
+    if (wasBusy && !chatBusy) {
+      void scan()
+      return
+    }
+    if (!chatBusy) return
+    const timer = window.setInterval(() => void scan(), ACTIVE_RUN_POLL_MS)
     return () => window.clearInterval(timer)
-  }, [done, pending, workspaceRoot])
+  }, [chatBusy, scan])
 
   const recommendations = pending?.recommendations
   const fields = useMemo(() => {
@@ -293,7 +353,11 @@ export function PptMasterConfirmPanel({ workspaceRoot }: { workspaceRoot: string
         </button>
         <button
           type="button"
-          onClick={() => { setPending(null); setEdits({}) }}
+          onClick={() => {
+            if (pending?.confirmDir) dismissedDirsRef.current.add(pending.confirmDir)
+            setPending(null)
+            setEdits({})
+          }}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-blue-100 hover:text-ds-ink dark:hover:bg-blue-400/10"
           aria-label={t('pptConfirmCollapse')}
         >

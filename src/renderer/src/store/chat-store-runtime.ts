@@ -544,11 +544,13 @@ function notifyWriteWorkspaceFileRefresh(
 
   void useWriteWorkspaceStore.getState().refreshWorkspace(workspaceRoot)
 
-  if (hasCandidate && candidatePath !== activeFilePath) return
+  // Only sync the open editor buffer on a confirmed file_change tool event for the active file,
+  // and NEVER with force:true — unsaved user edits or active conflict reviews must be preserved.
+  if (!event || !hasCandidate || candidatePath !== activeFilePath) return
   void useWriteWorkspaceStore.getState().syncActiveFileFromDisk(workspaceRoot, {
     path: activeFilePath,
     animate: true,
-    force: true
+    force: false
   })
 }
 

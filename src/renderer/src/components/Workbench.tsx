@@ -486,6 +486,7 @@ export function Workbench(): ReactElement {
   const sddUpgradeInFlightRef = useRef(false)
   const sddUpgradeTargetRef = useRef<PendingSddPlanTarget | null>(null)
   const writeContextGenerationRef = useRef(0)
+  const writeSendInFlightRef = useRef(false)
   const pendingNotificationThreadRef = useRef<string | null>(null)
   const [requestedTaskLink, setRequestedTaskLink] = useState<{ id: string } | null>(null)
   const [linkedTask, setLinkedTask] = useState<{ id: string; threadId: string } | null>(null)
@@ -498,13 +499,14 @@ export function Workbench(): ReactElement {
   }), [])
 
   useEffect(() => {
-    if (route !== 'write' || runtimeConnection !== 'ready' || busy) return
+    if (route !== 'write' || !writeAssistantOpen || runtimeConnection !== 'ready' || busy) return
     const targetWorkspace = activeWriteWorkspaceRoot || workspaceRoot
     if (!targetWorkspace) return
     const generation = ++writeContextGenerationRef.current
     void ensureWriteThreadForWorkspace(targetWorkspace, activeWriteFilePath).then(() => {
       if (writeContextGenerationRef.current === generation) return
       const latest = useWriteWorkspaceStore.getState()
+      if (!latest.assistantOpen) return
       void ensureWriteThreadForWorkspace(
         latest.workspaceRoot || workspaceRoot,
         latest.activeFilePath
@@ -517,7 +519,8 @@ export function Workbench(): ReactElement {
     ensureWriteThreadForWorkspace,
     route,
     runtimeConnection,
-    workspaceRoot
+    workspaceRoot,
+    writeAssistantOpen
   ])
   const timelineBlocks = blocks
   const chatOwnsTaskControls = route === 'chat' || route === 'claw'
@@ -1264,6 +1267,7 @@ export function Workbench(): ReactElement {
   }
 
   const sendWritePrompt = async (value: string): Promise<void> => {
+    if (writeSendInFlightRef.current) return
     const v = value.trim()
     const attachments = writeAttachments
     if (attachments.some((attachment) => attachment.state && !['ready', 'degraded'].includes(attachment.state))) {
@@ -1271,6 +1275,7 @@ export function Workbench(): ReactElement {
       return
     }
     if (!v && attachments.length === 0) return
+    writeSendInFlightRef.current = true
     const requestText = v || '请分析已添加的业务文档，先列出文件结构、关键要求和需要我确认的问题。'
     const initialWriteState = useWriteWorkspaceStore.getState()
     const writeWorkspaceRoot = initialWriteState.workspaceRoot || workspaceRoot
@@ -1278,61 +1283,65 @@ export function Workbench(): ReactElement {
     const quoteSnapshot = initialWriteState.quotedSelections.map((quote) => ({ ...quote }))
     const activeFileSnapshot = initialWriteState.activeFilePath
 
-    let savedCurrentRevision = false
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const saved = await useWriteWorkspaceStore.getState().flushSave(writeWorkspaceRoot)
-      const latest = useWriteWorkspaceStore.getState()
-      if (!saved) return
-      if (
-        latest.activeFilePath === activeFileSnapshot &&
-        (latest.activeFileKind !== 'text' || latest.saveStatus === 'saved')
-      ) {
-        savedCurrentRevision = true
-        break
+    try {
+      let savedCurrentRevision = false
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const saved = await useWriteWorkspaceStore.getState().flushSave(writeWorkspaceRoot)
+        const latest = useWriteWorkspaceStore.getState()
+        if (!saved) return
+        if (
+          latest.activeFilePath === activeFileSnapshot &&
+          (latest.activeFileKind !== 'text' || latest.saveStatus === 'saved')
+        ) {
+          savedCurrentRevision = true
+          break
+        }
       }
-    }
-    if (!savedCurrentRevision) {
-      useWriteWorkspaceStore.getState().setFileError(t('writeSaveBeforeSendFailed'))
-      return
-    }
+      if (!savedCurrentRevision) {
+        useWriteWorkspaceStore.getState().setFileError(t('writeSaveBeforeSendFailed'))
+        return
+      }
 
-    const savedState = useWriteWorkspaceStore.getState()
-    let knowledge: WriteKnowledgeSearchResult | undefined
-    if (savedState.knowledgeBase.enabled && typeof window.workwise?.searchWriteKnowledge === 'function') {
-      knowledge = await Promise.race([
-        window.workwise.searchWriteKnowledge(requestText).catch(() => undefined),
-        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 4_000))
-      ])
-    }
-    const prompt = composeWritePrompt(requestText, quoteSnapshot, {
-      workspaceRoot: writeWorkspaceRoot,
-      activeFilePath: savedState.activeFilePath,
-      contentHash: writeContentHash(savedState.fileContent),
-      saveRevision: savedState.saveRevision
-    }, knowledge)
-    const threadId = await ensureWriteThreadForWorkspace(writeWorkspaceRoot, savedState.activeFilePath)
-    if (!threadId) return
+      const savedState = useWriteWorkspaceStore.getState()
+      let knowledge: WriteKnowledgeSearchResult | undefined
+      if (savedState.knowledgeBase.enabled && typeof window.workwise?.searchWriteKnowledge === 'function') {
+        knowledge = await Promise.race([
+          window.workwise.searchWriteKnowledge(requestText).catch(() => undefined),
+          new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 1_800))
+        ])
+      }
+      const prompt = composeWritePrompt(requestText, quoteSnapshot, {
+        workspaceRoot: writeWorkspaceRoot,
+        activeFilePath: savedState.activeFilePath,
+        contentHash: writeContentHash(savedState.fileContent),
+        saveRevision: savedState.saveRevision
+      }, knowledge)
+      const threadId = await ensureWriteThreadForWorkspace(writeWorkspaceRoot, savedState.activeFilePath)
+      if (!threadId) return
 
-    inputRef.current = ''
-    setInput('')
-    const model = savedState.assistantModel.trim()
-    const reasoningEffort = composerReasoningEffortRequestValue(composerReasoningEffort)
-    const attachmentIds = attachments.map((attachment) => attachment.id)
-    const sent = await sendMessage(prompt, mode === 'plan' ? 'plan' : 'agent', {
-      ...(model ? { model } : {}),
-      providerId: savedState.assistantProviderId,
-      ...(reasoningEffort ? { reasoningEffort } : {}),
-      ...(attachmentIds.length ? { attachmentIds, attachments } : {})
-    })
-    if (!sent) {
-      if (!inputRef.current.trim()) setInput(inputSnapshot)
-      return
-    }
-    setWriteAttachments([])
-    setWriteAttachmentUploadError(null)
-    const currentQuoteIds = new Set(useWriteWorkspaceStore.getState().quotedSelections.map((quote) => quote.id))
-    for (const quote of quoteSnapshot) {
-      if (currentQuoteIds.has(quote.id)) useWriteWorkspaceStore.getState().removeQuotedSelection(quote.id)
+      inputRef.current = ''
+      setInput('')
+      const model = savedState.assistantModel.trim()
+      const reasoningEffort = composerReasoningEffortRequestValue(composerReasoningEffort)
+      const attachmentIds = attachments.map((attachment) => attachment.id)
+      const sent = await sendMessage(prompt, mode === 'plan' ? 'plan' : 'agent', {
+        ...(model ? { model } : {}),
+        providerId: savedState.assistantProviderId,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        ...(attachmentIds.length ? { attachmentIds, attachments } : {})
+      })
+      if (!sent) {
+        if (!inputRef.current.trim()) setInput(inputSnapshot)
+        return
+      }
+      setWriteAttachments([])
+      setWriteAttachmentUploadError(null)
+      const currentQuoteIds = new Set(useWriteWorkspaceStore.getState().quotedSelections.map((quote) => quote.id))
+      for (const quote of quoteSnapshot) {
+        if (currentQuoteIds.has(quote.id)) useWriteWorkspaceStore.getState().removeQuotedSelection(quote.id)
+      }
+    } finally {
+      writeSendInFlightRef.current = false
     }
   }
 
@@ -1423,8 +1432,9 @@ export function Workbench(): ReactElement {
     const draft = useSddDraftStore.getState().activeDraft
     if (draft) {
       dismissedSddDraftWorkspacesRef.current.add(normalizeWorkspaceRoot(draft.workspaceRoot))
-      void saveActiveSddDraftToDisk()
-      useSddDraftStore.getState().clearActiveDraft()
+      void saveActiveSddDraftToDisk().then((saved) => {
+        if (saved) useSddDraftStore.getState().clearActiveDraft()
+      })
     }
     if (options.closeAssistant && rightPanelMode === 'sdd-ai') setRightPanelMode(null)
   }
@@ -1452,16 +1462,21 @@ export function Workbench(): ReactElement {
       setError(t('workspaceRequiredToCreateThread'))
       return
     }
-    const restored = await restoreRememberedSddDraft({
-      workspaceRoot: targetWorkspace,
-      readWorkspaceFile: window.workwise.readWorkspaceFile
-    })
-    if (restored.kind === 'restored') {
-      await openSddRequirementDraft(restored.draft, restored.content, {
-        lastSavedContent: restored.lastSavedContent,
-        saveStatus: restored.saveStatus
+    if (useSddDraftStore.getState().activeDraft) {
+      const saved = await saveActiveSddDraftToDisk()
+      if (!saved) return
+    } else {
+      const restored = await restoreRememberedSddDraft({
+        workspaceRoot: targetWorkspace,
+        readWorkspaceFile: window.workwise.readWorkspaceFile
       })
-      return
+      if (restored.kind === 'restored' && !dismissedSddDraftWorkspacesRef.current.has(targetWorkspace)) {
+        await openSddRequirementDraft(restored.draft, restored.content, {
+          lastSavedContent: restored.lastSavedContent,
+          saveStatus: restored.saveStatus
+        })
+        return
+      }
     }
 
     const draftUuid = globalThis.crypto?.randomUUID?.() ?? `draft-${Date.now()}`

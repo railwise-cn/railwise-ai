@@ -105,7 +105,7 @@ export async function listWorkspaceDirectory(
   }
 }
 
-function decodeWorkspaceTextBuffer(bytes: Uint8Array): string | null {
+export function decodeWorkspaceTextBuffer(bytes: Uint8Array): string | null {
   if (bytes.length >= 2) {
     if (bytes[0] === 0xff && bytes[1] === 0xfe) {
       return new TextDecoder('utf-16le').decode(bytes.subarray(2))
@@ -264,9 +264,15 @@ export async function readWorkspaceImage(
   try {
     if (payload.workspaceRoot?.trim()) {
       // This IPC receives a filesystem path, while the shared image reader takes
-      // a Markdown URL. Encode the path first so literal %, # and ? stay literal.
-      const src = pathToFileURL(resolve(payload.workspaceRoot, payload.path)).href
-      const resource = await readWriteImageResource({ src, sourcePath: join(payload.workspaceRoot, '.railwise-image-source.md'), workspaceRoot: payload.workspaceRoot })
+      // a Markdown URL. Expand ~ first and encode the path so literal %, # and ? stay literal.
+      const expandedRoot = resolve(expandHomePath(payload.workspaceRoot))
+      const expandedTarget = resolve(expandedRoot, expandHomePath(payload.path))
+      const src = pathToFileURL(expandedTarget).href
+      const resource = await readWriteImageResource({
+        src,
+        sourcePath: join(expandedRoot, '.railwise-image-source.md'),
+        workspaceRoot: expandedRoot
+      })
       if (!resource) return { ok: false, message: 'This image cannot be previewed. Use a local workspace image without active SVG content or symbolic links.' }
       return { ok: true, path: resource.path, dataUrl: `data:${resource.mimeType};base64,${resource.data.toString('base64')}`, mimeType: resource.mimeType, size: resource.data.length }
     }

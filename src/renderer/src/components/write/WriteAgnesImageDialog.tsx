@@ -14,6 +14,7 @@ type Props = {
   open: boolean
   disabled?: boolean
   generating: boolean
+  error?: string | null
   onClose: () => void
   onGenerate: (payload: {
     prompt: string
@@ -26,6 +27,7 @@ export function WriteAgnesImageDialog({
   open,
   disabled = false,
   generating,
+  error = null,
   onClose,
   onGenerate
 }: Props): ReactElement | null {
@@ -53,6 +55,18 @@ export function WriteAgnesImageDialog({
     setSize(activeTemplate.size)
   }, [activeTemplate, open])
 
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !generating) {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [generating, onClose, open])
+
   if (!open) return null
 
   const updateVariable = (name: string, value: string): void => {
@@ -64,8 +78,17 @@ export function WriteAgnesImageDialog({
   const canGenerate = !disabled && !generating && prompt.trim().length > 0 && model.trim().length > 0
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/38 px-4 py-6 backdrop-blur-sm">
-      <div className="flex max-h-[88vh] w-full max-w-5xl min-w-0 flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_28px_80px_rgba(15,23,42,0.28)]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/38 px-4 py-6 backdrop-blur-sm"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !generating) onClose()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="flex max-h-[88vh] w-full max-w-5xl min-w-0 flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_28px_80px_rgba(15,23,42,0.28)]"
+      >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/12 text-accent">
@@ -172,6 +195,15 @@ export function WriteAgnesImageDialog({
                   disabled={generating}
                 />
               </label>
+
+              {error ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200/80 bg-red-50/90 px-3.5 py-2.5 text-[12.5px] leading-5 text-red-700 dark:border-red-900/60 dark:bg-red-950/70 dark:text-red-200"
+                >
+                  {error}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>

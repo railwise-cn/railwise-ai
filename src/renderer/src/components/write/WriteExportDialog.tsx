@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { ChevronDown, Download, FileText, Loader2, Save, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -60,9 +60,13 @@ export function WriteExportDialog({
   const [saving, setSaving] = useState(false)
   const [operationError, setOperationError] = useState('')
 
-  // 对话框打开时重置状态
+  const prevOpenRef = useRef(false)
+
+  // 仅在对话框从关闭变为打开时重置状态，避免「设为默认模板」更新 defaultTemplateId 时冲掉正在编辑的 styleOverride
   useEffect(() => {
-    if (open) {
+    const wasOpen = prevOpenRef.current
+    prevOpenRef.current = open
+    if (open && !wasOpen) {
       setSelectedTemplateId(defaultTemplateId)
       setStyleOverride({})
       setShowAdvanced(false)

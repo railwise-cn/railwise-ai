@@ -38,9 +38,11 @@ const DEFAULT_WRITE_ASSISTANT_MODEL = 'auto'
 
 export function readStoredPreviewMode(): WritePreviewMode {
   const raw = readBrowserStorageItem(WRITE_PREVIEW_MODE_KEY)
-  return raw === 'rich' || raw === 'source' || raw === 'live' || raw === 'split' || raw === 'preview'
+  // Migrate legacy 'rich' shim mode transparently to unified CodeMirror 6 'live' mode.
+  if (raw === 'rich') return 'live'
+  return raw === 'source' || raw === 'live' || raw === 'split' || raw === 'preview'
     ? raw
-    : 'rich'
+    : 'live'
 }
 
 export function readStoredAssistantOpen(): boolean {

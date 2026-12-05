@@ -1,13 +1,17 @@
-import { useEffect, useRef, type ReactElement } from 'react'
-import { Annotation, Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactElement } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Annotation, Compartment, EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { bracketMatching, indentOnInput } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { drawSelection, EditorView, highlightActiveLine, keymap, type ViewUpdate } from '@codemirror/view'
+import { Decoration, type DecorationSet, drawSelection, EditorView, highlightActiveLine, keymap, type ViewUpdate } from '@codemirror/view'
+import { ChevronDown, ChevronUp, Replace, X } from 'lucide-react'
 import { buildInlineCompletionExtension, buildInlineCompletionPayload } from '../../write/inline-completion'
-import { writeMarkdownLivePreviewExtensions } from '../../write/markdown-live-preview'
+import { writeMarkdownLivePreviewExtensions, writeMarkdownSourceExtensions } from '../../write/markdown-live-preview'
 import { createWriteRecentEdit, type WriteRecentEdit } from '../../write/recent-edits'
+import { sddRequirementBadgeExtension } from '../../write/sdd-requirement-plugin'
+import { filterWriteSlashCommands, type WriteSlashCommandItem } from '../../write/slash-commands'
 import { buildWriteTemplateShortcutExpansion } from '../../write/template-shortcuts'
 import {
   buildWriteCanonicalTermPropagationChanges,
@@ -15,6 +19,7 @@ import {
   type WriteTermReplacementSeed
 } from '../../write/term-propagation'
 import { writeSelectionStatesEqual } from '../../write/write-selection'
+import type { WriteRichEditorHandle } from '../../write/tiptap/WriteRichEditor'
 
 export type WriteSelectionAnchorRect = {
   left: number
@@ -65,11 +70,60 @@ type Props = {
   onSaveShortcut: () => void
   onImagePasteSaved?: () => void
   onImagePasteError?: (message: string) => void
+  requirementBadges?: boolean
+  scrollToLine?: { line: number; token: number } | null
+  handleRef?: MutableRefObject<WriteRichEditorHandle | null>
 }
 
 const externalValueSyncAnnotation = Annotation.define<boolean>()
 const termPropagationAnnotation = Annotation.define<boolean>()
 const RECENT_EDIT_CONTEXT_CHARS = 160
+
+type FindHighlightPayload = { matches: Array<{ from: number; to: number }>; activeIndex: number }
+const setFindHighlightsEffect = StateEffect.define<FindHighlightPayload>()
+const findMatchDeco = Decoration.mark({ class: 'cm-write-find-match' })
+const findActiveMatchDeco = Decoration.mark({ class: 'cm-write-find-match-active' })
+const findHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setFindHighlightsEffect)) {
+        const builder = new RangeSetBuilder<Decoration>()
+        effect.value.matches.forEach((m, index) => {
+          if (m.to > m.from) {
+            builder.add(m.from, m.to, index === effect.value.activeIndex ? findActiveMatchDeco : findMatchDeco)
+          }
+        })
+        return builder.finish()
+      }
+    }
+    return transaction.docChanged ? decorations.map(transaction.changes) : decorations
+  },
+  provide: (field) => EditorView.decorations.from(field)
+})
+
+function computeFindMatches(doc: string, query: string, caseSensitive: boolean): Array<{ from: number; to: number }> {
+  if (!query) return []
+  const hay = caseSensitive ? doc : doc.toLowerCase()
+  const needle = caseSensitive ? query : query.toLowerCase()
+  const matches: Array<{ from: number; to: number }> = []
+  let cursor = 0
+  while (cursor <= hay.length - needle.length && matches.length < 5000) {
+    const idx = hay.indexOf(needle, cursor)
+    if (idx < 0) break
+    matches.push({ from: idx, to: idx + needle.length })
+    cursor = idx + Math.max(1, needle.length)
+  }
+  return matches
+}
+
+type SlashTriggerState = {
+  from: number
+  to: number
+  query: string
+  left: number
+  top: number
+}
 
 function clampOffset(state: EditorState, offset = 0): number {
   const size = state.doc.length
@@ -319,8 +373,27 @@ export function WriteMarkdownEditor({
   onSelectionChange,
   onSaveShortcut,
   onImagePasteSaved,
-  onImagePasteError
+  onImagePasteError,
+  requirementBadges = false,
+  scrollToLine = null,
+  handleRef
 }: Props): ReactElement {
+  const { i18n } = useTranslation('common')
+  const isZh = i18n.language.startsWith('zh')
+  const [findOpen, setFindOpen] = useState(false)
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [replaceText, setReplaceText] = useState('')
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false)
+  const [findMatches, setFindMatches] = useState<Array<{ from: number; to: number }>>([])
+  const [findActiveIndex, setFindActiveIndex] = useState(0)
+  const findInputRef = useRef<HTMLInputElement | null>(null)
+  const [slashState, setSlashState] = useState<SlashTriggerState | null>(null)
+  const [slashSelectedIndex, setSlashSelectedIndex] = useState(0)
+  const slashStateRef = useRef<SlashTriggerState | null>(null)
+  const slashSelectedIndexRef = useRef(0)
+  const openFindBarRef = useRef<(withReplace: boolean, view: EditorView) => void>(() => {})
+  const updateSlashTriggerRef = useRef<(view: EditorView) => void>(() => {})
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const themeCompartmentRef = useRef<Compartment | null>(null)
@@ -427,8 +500,10 @@ export function WriteMarkdownEditor({
         livePreviewCompartment.of(
           appearanceRef.current === 'live' && livePreviewEnabledRef.current
             ? writeMarkdownLivePreviewExtensions(filePathRef.current, workspaceRootRef.current)
-            : []
+            : writeMarkdownSourceExtensions()
         ),
+        findHighlightField,
+        ...(requirementBadges ? [sddRequirementBadgeExtension()] : []),
         editableCompartment.of(buildInteractionExtensions(readOnlyRef.current, appearanceRef.current)),
         markdown({ base: markdownLanguage, codeLanguages: languages }),
         history(),
@@ -452,6 +527,20 @@ export function WriteMarkdownEditor({
             key: 'Mod-s',
             run: () => {
               onSaveShortcutRef.current()
+              return true
+            }
+          },
+          {
+            key: 'Mod-f',
+            run: (view) => {
+              openFindBarRef.current(false, view)
+              return true
+            }
+          },
+          {
+            key: 'Mod-h',
+            run: (view) => {
+              openFindBarRef.current(!readOnlyRef.current, view)
               return true
             }
           }
@@ -481,6 +570,9 @@ export function WriteMarkdownEditor({
               .then((result) => {
                 if (!result.ok) {
                   onImagePasteErrorRef.current?.(result.message)
+                  return
+                }
+                if (!viewRef.current || viewRef.current !== view || filePathRef.current.trim() !== nextFilePath) {
                   return
                 }
                 const selection = view.state.selection.main
@@ -541,8 +633,15 @@ export function WriteMarkdownEditor({
               lastSelectionRef.current = nextSelection
               onSelectionChangeRef.current(nextSelection)
             }
+            updateSlashTriggerRef.current(update.view)
           }
-          if (update.docChanged && !externalValueSync && !termPropagationSync) {
+          if (
+            update.docChanged &&
+            !externalValueSync &&
+            !termPropagationSync &&
+            typeof window !== 'undefined' &&
+            window.localStorage?.getItem('workwise.write.autoTermPropagation') === '1'
+          ) {
             const seed = termReplacementSeedFromUpdate(update)
             if (seed) {
               const content = docText()
@@ -619,7 +718,9 @@ export function WriteMarkdownEditor({
       effects: [
         themeCompartment.reconfigure(buildEditorTheme(appearance)),
         livePreviewCompartment.reconfigure(
-          appearance === 'live' && livePreviewEnabled ? writeMarkdownLivePreviewExtensions(filePath, workspaceRoot ?? undefined) : []
+          appearance === 'live' && livePreviewEnabled
+            ? writeMarkdownLivePreviewExtensions(filePath, workspaceRoot ?? undefined)
+            : writeMarkdownSourceExtensions()
         ),
         editableCompartment.reconfigure(buildInteractionExtensions(readOnly, appearance))
       ]
@@ -650,5 +751,281 @@ export function WriteMarkdownEditor({
     })
   }, [value])
 
-  return <div ref={hostRef} className="write-codemirror-host flex h-full min-h-0 w-full min-w-0" />
+  const slashItems = slashState ? filterWriteSlashCommands(slashState.query) : []
+  slashStateRef.current = slashState
+  slashSelectedIndexRef.current = slashSelectedIndex
+
+  const applySlashItem = useCallback((item: WriteSlashCommandItem) => {
+    const view = viewRef.current
+    const current = slashStateRef.current
+    if (!view || !current) return
+    const { text, cursorOffset } = item.insert(new Date())
+    const from = Math.min(current.from, view.state.doc.length)
+    const to = Math.min(current.to, view.state.doc.length)
+    view.dispatch({
+      changes: { from, to, insert: text },
+      selection: EditorSelection.cursor(from + cursorOffset),
+      scrollIntoView: true
+    })
+    setSlashState(null)
+    setSlashSelectedIndex(0)
+    view.focus()
+  }, [])
+
+  openFindBarRef.current = (withReplace: boolean, view: EditorView) => {
+    const sel = view.state.selection.main
+    if (!sel.empty && sel.to - sel.from <= 120) {
+      const selected = view.state.sliceDoc(sel.from, sel.to)
+      if (!selected.includes('\n')) setFindQuery(selected)
+    }
+    setFindOpen(true)
+    if (withReplace) setReplaceOpen(true)
+    window.requestAnimationFrame(() => {
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    })
+  }
+
+  updateSlashTriggerRef.current = (view: EditorView) => {
+    if (readOnlyRef.current) {
+      if (slashStateRef.current) setSlashState(null)
+      return
+    }
+    const sel = view.state.selection.main
+    if (!sel.empty) {
+      if (slashStateRef.current) setSlashState(null)
+      return
+    }
+    const line = view.state.doc.lineAt(sel.head)
+    const beforeCursor = line.text.slice(0, sel.head - line.from)
+    const match = beforeCursor.match(/(?:^|\s)\/([a-zA-Z0-9\u4e00-\u9fa5_-]{0,16})$/)
+    if (!match) {
+      if (slashStateRef.current) setSlashState(null)
+      return
+    }
+    const slashOffsetInBefore = beforeCursor.lastIndexOf('/')
+    const from = line.from + slashOffsetInBefore
+    const coords = view.coordsAtPos(sel.head)
+    const hostRect = hostRef.current?.getBoundingClientRect()
+    const left = coords && hostRect ? Math.max(8, Math.min(coords.left - hostRect.left, Math.max(8, hostRect.width - 260))) : 24
+    const top = coords && hostRect ? Math.max(8, coords.bottom - hostRect.top + 6) : 48
+    setSlashState({ from, to: sel.head, query: match[1] ?? '', left, top })
+    setSlashSelectedIndex(0)
+  }
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    if (!findOpen || !findQuery) {
+      setFindMatches([])
+      setFindActiveIndex(0)
+      view.dispatch({ effects: setFindHighlightsEffect.of({ matches: [], activeIndex: -1 }) })
+      return
+    }
+    const matches = computeFindMatches(view.state.doc.toString(), findQuery, findCaseSensitive)
+    setFindMatches(matches)
+    const nextIndex = matches.length === 0 ? 0 : Math.min(findActiveIndex, matches.length - 1)
+    setFindActiveIndex(nextIndex)
+    view.dispatch({ effects: setFindHighlightsEffect.of({ matches, activeIndex: matches.length > 0 ? nextIndex : -1 }) })
+  }, [findOpen, findQuery, findCaseSensitive, value])
+
+  const jumpToMatch = useCallback((nextIdx: number) => {
+    const view = viewRef.current
+    if (!view || findMatches.length === 0) return
+    const wrapped = ((nextIdx % findMatches.length) + findMatches.length) % findMatches.length
+    setFindActiveIndex(wrapped)
+    const match = findMatches[wrapped]
+    view.dispatch({
+      effects: setFindHighlightsEffect.of({ matches: findMatches, activeIndex: wrapped }),
+      selection: EditorSelection.range(match.from, match.to),
+      scrollIntoView: true
+    })
+  }, [findMatches])
+
+  const replaceCurrentMatch = useCallback(() => {
+    const view = viewRef.current
+    if (!view || readOnly || findMatches.length === 0) return
+    const match = findMatches[Math.min(findActiveIndex, findMatches.length - 1)]
+    if (!match) return
+    view.dispatch({
+      changes: { from: match.from, to: match.to, insert: replaceText },
+      selection: EditorSelection.cursor(match.from + replaceText.length),
+      scrollIntoView: true
+    })
+  }, [findMatches, findActiveIndex, replaceText, readOnly])
+
+  const replaceAllMatches = useCallback(() => {
+    const view = viewRef.current
+    if (!view || readOnly || findMatches.length === 0) return
+    view.dispatch({
+      changes: findMatches.map((m) => ({ from: m.from, to: m.to, insert: replaceText }))
+    })
+  }, [findMatches, replaceText, readOnly])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || !scrollToLine || scrollToLine.line < 1) return
+    const lineNum = Math.min(scrollToLine.line, view.state.doc.lines)
+    const line = view.state.doc.line(lineNum)
+    view.dispatch({
+      selection: EditorSelection.cursor(line.from),
+      scrollIntoView: true
+    })
+    view.focus()
+  }, [scrollToLine])
+
+  useEffect(() => {
+    if (!handleRef) return
+    handleRef.current = {
+      getProjectionText: (): string => viewRef.current?.state.doc.toString() ?? '',
+      applyProjectedReplacement: (
+        range: { from: number; to: number },
+        expected: string,
+        replacement: string
+      ): boolean => {
+        const view = viewRef.current
+        if (!view || readOnly) return false
+        const doc = view.state.doc.toString()
+        if (range.from < 0 || range.to > doc.length || range.to < range.from) return false
+        if (doc.slice(range.from, range.to) !== expected) return false
+        view.dispatch({
+          changes: { from: range.from, to: range.to, insert: replacement },
+          selection: EditorSelection.cursor(range.from + replacement.length),
+          scrollIntoView: true
+        })
+        return true
+      }
+    }
+    return () => {
+      if (handleRef) handleRef.current = null
+    }
+  }, [handleRef, readOnly])
+
+  useEffect(() => {
+    if (!slashState) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const items = filterWriteSlashCommands(slashState.query)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSlashState(null)
+        return
+      }
+      if (items.length === 0) return
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setSlashSelectedIndex((i) => (i + 1) % items.length)
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setSlashSelectedIndex((i) => (i - 1 + items.length) % items.length)
+      } else if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        const picked = items[Math.min(slashSelectedIndexRef.current, items.length - 1)]
+        if (picked) applySlashItem(picked)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [slashState, applySlashItem])
+
+  return (
+    <div className="relative flex h-full min-h-0 w-full min-w-0 flex-col">
+      {findOpen ? (
+        <div
+          role="search"
+          aria-label={isZh ? '文档内查找与替换' : 'Find and replace'}
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-ds-border bg-ds-subtle/90 px-3 py-1.5 text-[12px]"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setFindOpen(false)
+              viewRef.current?.focus()
+            }
+          }}
+        >
+          <input
+            ref={findInputRef}
+            type="text"
+            value={findQuery}
+            onChange={(e) => setFindQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                jumpToMatch(e.shiftKey ? findActiveIndex - 1 : findActiveIndex + 1)
+              }
+            }}
+            placeholder={isZh ? '查找…' : 'Find…'}
+            className="h-7 w-44 rounded-md border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink outline-none focus:border-accent"
+          />
+          <span className="min-w-[44px] text-center text-[11px] tabular-nums text-ds-faint">
+            {findMatches.length > 0 ? `${Math.min(findActiveIndex + 1, findMatches.length)}/${findMatches.length}` : '0/0'}
+          </span>
+          <button type="button" onClick={() => jumpToMatch(findActiveIndex - 1)} disabled={findMatches.length === 0} aria-label={isZh ? '上一个匹配' : 'Previous match'} className="rounded p-1 text-ds-muted hover:bg-ds-hover disabled:opacity-40"><ChevronUp className="h-3.5 w-3.5" /></button>
+          <button type="button" onClick={() => jumpToMatch(findActiveIndex + 1)} disabled={findMatches.length === 0} aria-label={isZh ? '下一个匹配' : 'Next match'} className="rounded p-1 text-ds-muted hover:bg-ds-hover disabled:opacity-40"><ChevronDown className="h-3.5 w-3.5" /></button>
+          <button
+            type="button"
+            onClick={() => setFindCaseSensitive((v) => !v)}
+            aria-pressed={findCaseSensitive}
+            title={isZh ? '区分大小写' : 'Match case'}
+            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${findCaseSensitive ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
+          >
+            Aa
+          </button>
+          {!readOnly ? (
+            <button
+              type="button"
+              onClick={() => setReplaceOpen((v) => !v)}
+              aria-pressed={replaceOpen}
+              title={isZh ? '替换' : 'Replace'}
+              className={`rounded p-1 ${replaceOpen ? 'bg-accent/15 text-accent' : 'text-ds-muted hover:bg-ds-hover'}`}
+            >
+              <Replace className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {replaceOpen && !readOnly ? (
+            <>
+              <input
+                type="text"
+                value={replaceText}
+                onChange={(e) => setReplaceText(e.target.value)}
+                placeholder={isZh ? '替换为…' : 'Replace with…'}
+                className="h-7 w-40 rounded-md border border-ds-border bg-ds-card px-2 text-[12px] text-ds-ink outline-none focus:border-accent"
+              />
+              <button type="button" onClick={replaceCurrentMatch} disabled={findMatches.length === 0} className="rounded-md border border-ds-border px-2 py-0.5 text-[11px] text-ds-ink hover:bg-ds-hover disabled:opacity-40">{isZh ? '替换' : 'Replace'}</button>
+              <button type="button" onClick={replaceAllMatches} disabled={findMatches.length === 0} className="rounded-md border border-ds-border px-2 py-0.5 text-[11px] text-ds-ink hover:bg-ds-hover disabled:opacity-40">{isZh ? '全部替换' : 'All'}</button>
+            </>
+          ) : null}
+          <button type="button" onClick={() => { setFindOpen(false); viewRef.current?.focus() }} aria-label={isZh ? '关闭查找' : 'Close find'} className="ml-auto rounded p-1 text-ds-faint hover:bg-ds-hover hover:text-ds-ink"><X className="h-3.5 w-3.5" /></button>
+        </div>
+      ) : null}
+      <div ref={hostRef} className="write-codemirror-host relative flex min-h-0 w-full min-w-0 flex-1">
+        {slashState && slashItems.length > 0 ? (
+          <div
+            role="listbox"
+            aria-label={isZh ? '斜杠快捷命令' : 'Slash commands'}
+            style={{ left: slashState.left, top: slashState.top }}
+            className="absolute z-40 max-h-64 w-64 overflow-y-auto rounded-xl border border-ds-border bg-ds-card p-1 shadow-xl"
+          >
+            {slashItems.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                role="option"
+                aria-selected={idx === slashSelectedIndex}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  applySlashItem(item)
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition ${
+                  idx === slashSelectedIndex ? 'bg-accent/12 text-accent' : 'text-ds-ink hover:bg-ds-hover'
+                }`}
+              >
+                <span className="font-medium">{isZh ? item.labelZh : item.labelEn}</span>
+                <span className="truncate text-[11px] text-ds-faint">{isZh ? item.descriptionZh : item.descriptionEn}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
 }

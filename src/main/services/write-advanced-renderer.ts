@@ -133,12 +133,84 @@ export async function renderWriteMathImage(source: string, display: boolean): Pr
   }
 }
 
+let cachedMermaidScript: Promise<string> | undefined
+
+function loadMermaidScript(): Promise<string> {
+  cachedMermaidScript ??= readFile(join(app.getAppPath(), 'out/markdown-rendering/mermaid.js'), 'utf8')
+    .catch((error) => {
+      cachedMermaidScript = undefined
+      throw error
+    })
+  return cachedMermaidScript
+}
+
+const MERMAID_POOL_IDLE_MS = 30_000
+let pooledMermaidWindow: BrowserWindow | null = null
+let pooledMermaidTheme: 'default' | 'dark' = 'default'
+let pooledMermaidIdleTimer: ReturnType<typeof setTimeout> | null = null
+let pooledMermaidQuitHooked = false
+
+function disposePooledMermaidWindow(): void {
+  if (pooledMermaidIdleTimer) {
+    clearTimeout(pooledMermaidIdleTimer)
+    pooledMermaidIdleTimer = null
+  }
+  if (pooledMermaidWindow && !pooledMermaidWindow.isDestroyed()) {
+    pooledMermaidWindow.destroy()
+  }
+  pooledMermaidWindow = null
+}
+
+function schedulePooledMermaidReap(): void {
+  if (pooledMermaidIdleTimer) clearTimeout(pooledMermaidIdleTimer)
+  pooledMermaidIdleTimer = setTimeout(() => {
+    disposePooledMermaidWindow()
+  }, MERMAID_POOL_IDLE_MS)
+  pooledMermaidIdleTimer.unref?.()
+}
+
+async function createMermaidWindow(script: string, theme: 'default' | 'dark'): Promise<BrowserWindow> {
+  const window = new BrowserWindow({
+    show: false,
+    width: 1_200,
+    height: 900,
+    backgroundColor: theme === 'dark' ? '#0f172a' : '#ffffff',
+    webPreferences: {
+      sandbox: true,
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: true,
+      backgroundThrottling: false,
+      partition: `workwise-diagram-export-${randomUUID()}`
+    }
+  })
+  const session = window.webContents.session
+  session.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (_details, callback) => callback({ cancel: true }))
+  session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  window.webContents.on('will-redirect', (event) => event.preventDefault())
+  const bg = theme === 'dark' ? '#0f172a' : 'white'
+  await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>html,body{margin:0;background:${bg};font-family:Arial,"PingFang SC",sans-serif}#diagram{display:inline-block;padding:12px}svg{display:block;max-width:none!important}</style></head><body><div id="diagram"></div></body></html>`))
+  await withRenderDeadline(window.webContents.executeJavaScript(`${script}\n;mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:${JSON.stringify(theme)},htmlLabels:false,maxTextSize:50000,maxEdges:500,suppressErrorRendering:true,fontFamily:'Arial, PingFang SC, sans-serif',flowchart:{htmlLabels:false,useMaxWidth:false},sequence:{useMaxWidth:false}});undefined`))
+  return window
+}
+
+export type RenderWriteMermaidOptions = {
+  pool?: boolean
+  capturePng?: boolean
+  theme?: 'default' | 'dark'
+}
+
 /**
  * Mermaid needs a real layout engine. It runs in a separate sandboxed Chromium
  * session with no Node, network, permissions, navigation or persistent storage.
  * The resulting SVG is sanitized again before it reaches an export or screenshot.
  */
-export async function renderWriteMermaidDiagrams(sources: readonly string[]): Promise<Map<string, WriteRenderedDiagram | null>> {
+export async function renderWriteMermaidDiagrams(
+  sources: readonly string[],
+  options: RenderWriteMermaidOptions = {}
+): Promise<Map<string, WriteRenderedDiagram | null>> {
   const unique = [...new Set(sources)]
   if (unique.length > MAX_DIAGRAMS) throw new Error(`A document can export at most ${MAX_DIAGRAMS} Mermaid diagrams.`)
   const results = new Map<string, WriteRenderedDiagram | null>()
@@ -149,32 +221,37 @@ export async function renderWriteMermaidDiagrams(sources: readonly string[]): Pr
   })
   if (!valid.length) return results
 
+  const theme = options.theme === 'dark' ? 'dark' : 'default'
+  const usePool = options.pool === true
+  const capturePng = options.capturePng !== false
+
   // Use the core ESM bundle built against our reviewed dependency tree. The
   // upstream UMD embeds older sanitizer/math copies independently of npm locks.
-  const script = (await readFile(join(app.getAppPath(), 'out/markdown-rendering/mermaid.js'))).toString('utf8')
-  const window = new BrowserWindow({
-    show: false,
-    width: 1_200,
-    height: 900,
-    backgroundColor: '#ffffff',
-    webPreferences: {
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-      webSecurity: true,
-      backgroundThrottling: false,
-      partition: `workwise-diagram-export-${randomUUID()}`
+  const script = await loadMermaidScript()
+  let window: BrowserWindow
+  if (usePool) {
+    if (!pooledMermaidQuitHooked && typeof app.on === 'function') {
+      pooledMermaidQuitHooked = true
+      app.on('before-quit', () => disposePooledMermaidWindow())
     }
-  })
+    if (pooledMermaidIdleTimer) {
+      clearTimeout(pooledMermaidIdleTimer)
+      pooledMermaidIdleTimer = null
+    }
+    if (pooledMermaidWindow && !pooledMermaidWindow.isDestroyed() && pooledMermaidTheme === theme) {
+      window = pooledMermaidWindow
+    } else {
+      disposePooledMermaidWindow()
+      window = await createMermaidWindow(script, theme)
+      pooledMermaidWindow = window
+      pooledMermaidTheme = theme
+    }
+  } else {
+    window = await createMermaidWindow(script, theme)
+  }
+
+  let fatalError = false
   try {
-    const session = window.webContents.session
-    session.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (_details, callback) => callback({ cancel: true }))
-    session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    window.webContents.on('will-navigate', (event) => event.preventDefault())
-    window.webContents.on('will-redirect', (event) => event.preventDefault())
-    await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'"><style>html,body{margin:0;background:white;font-family:Arial,"PingFang SC",sans-serif}#diagram{display:inline-block;padding:12px}svg{display:block;max-width:none!important}</style></head><body><div id="diagram"></div></body></html>'))
-    await withRenderDeadline(window.webContents.executeJavaScript(`${script}\n;mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'default',htmlLabels:false,maxTextSize:50000,maxEdges:500,suppressErrorRendering:true,fontFamily:'Arial, PingFang SC, sans-serif',flowchart:{htmlLabels:false,useMaxWidth:false},sequence:{useMaxWidth:false}});undefined`))
     for (const source of valid) {
       try {
         const raw = await withRenderDeadline(window.webContents.executeJavaScript(`mermaid.render(${JSON.stringify(`writeDiagram${randomUUID().replaceAll('-', '')}`)},${JSON.stringify(source)}).then(result=>result.svg)`)) as string
@@ -198,17 +275,29 @@ export async function renderWriteMermaidDiagrams(sources: readonly string[]): Pr
           results.set(source, null)
           continue
         }
-        window.setContentSize(size.width, size.height)
-        await withRenderDeadline(window.webContents.executeJavaScript('document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))'))
-        const image = await withRenderDeadline(window.webContents.capturePage({ x: 0, y: 0, width: size.width, height: size.height }))
-        results.set(source, { svg, png: image.toPNG(), ...size })
-      } catch {
+        if (capturePng) {
+          window.setContentSize(size.width, size.height)
+          await withRenderDeadline(window.webContents.executeJavaScript('document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))'))
+          const image = await withRenderDeadline(window.webContents.capturePage({ x: 0, y: 0, width: size.width, height: size.height }))
+          results.set(source, { svg, png: image.toPNG(), ...size })
+        } else {
+          results.set(source, { svg, png: Buffer.alloc(0), ...size })
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('timed out')) {
+          fatalError = true
+        }
         // Export retains a visible source/error fallback when rendering fails.
         results.set(source, null)
       }
     }
     return results
   } finally {
-    if (!window.isDestroyed()) window.destroy()
+    if (usePool && !fatalError && !window.isDestroyed()) {
+      schedulePooledMermaidReap()
+    } else {
+      if (usePool) disposePooledMermaidWindow()
+      else if (!window.isDestroyed()) window.destroy()
+    }
   }
 }

@@ -68,6 +68,10 @@ export function createWriteSettingsActions({ set, get }: WriteSettingsActionCont
       const token = beginRequest()
       const normalized = normalizePath(workspaceRoot)
       if (!normalized) return
+      const currentRoot = get().workspaceRoot
+      if (currentRoot && normalizePath(currentRoot) !== normalized) {
+        if (!await get().flushSave(currentRoot)) return
+      }
       const roots = compactWorkspaceRoots([normalized, ...get().workspaceRoots])
       set({ workspaceRoots: roots })
       try {
@@ -90,6 +94,10 @@ export function createWriteSettingsActions({ set, get }: WriteSettingsActionCont
       const token = beginRequest()
       const normalized = normalizePath(workspaceRoot)
       if (!normalized) return
+      const currentRoot = get().workspaceRoot
+      if (currentRoot && normalizePath(currentRoot) !== normalized) {
+        if (!await get().flushSave(currentRoot)) return
+      }
       const roots = compactWorkspaceRoots([normalized, ...get().workspaceRoots])
       try {
         const settings = await rendererRuntimeClient.setSettings({
@@ -122,6 +130,9 @@ export function createWriteSettingsActions({ set, get }: WriteSettingsActionCont
       const activeWorkspaceRoot = normalizePath(state.workspaceRoot) === normalized
         ? fallback
         : state.workspaceRoot
+      if (normalizePath(state.workspaceRoot) === normalized && state.workspaceRoot) {
+        if (!await get().flushSave(state.workspaceRoot)) return
+      }
       try {
         const settings = await rendererRuntimeClient.setSettings({
           write: {

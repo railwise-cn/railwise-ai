@@ -46,6 +46,7 @@ export type SddDraftState = {
   setContent: (content: string) => void
   setSaveStatus: (status: SddDraftSaveStatus, error?: string | null) => void
   markSaved: (content: string) => void
+  syncFromDisk: (content: string) => void
   setOperationStatus: (status: SddDraftOperationStatus, error?: string | null) => void
   clearActiveDraft: () => void
 }
@@ -268,17 +269,36 @@ export const useSddDraftStore = create<SddDraftState>((set) => ({
 
   setSaveStatus: (status, error = null) => set({ saveStatus: status, error }),
 
-  markSaved: (content) =>
+  markSaved: (savedContent) =>
+    set((state) => {
+      const activeDraft = state.activeDraft
+        ? { ...state.activeDraft, updatedAt: new Date().toISOString() }
+        : state.activeDraft
+      // Preserve any concurrent user typing that arrived while the disk save was in flight.
+      const stillMatches = state.content === savedContent
+      const nextContent = stillMatches ? savedContent : state.content
+      if (activeDraft) rememberSddDraft(activeDraft)
+      if (activeDraft) rememberSddDraftContent(activeDraft, nextContent, savedContent)
+      return {
+        activeDraft,
+        content: nextContent,
+        lastSavedContent: savedContent,
+        saveStatus: stillMatches ? 'saved' : 'dirty',
+        error: state.operationStatus === 'error' ? state.error : null
+      }
+    }),
+
+  syncFromDisk: (diskContent) =>
     set((state) => {
       const activeDraft = state.activeDraft
         ? { ...state.activeDraft, updatedAt: new Date().toISOString() }
         : state.activeDraft
       if (activeDraft) rememberSddDraft(activeDraft)
-      if (activeDraft) rememberSddDraftContent(activeDraft, content, content)
+      if (activeDraft) rememberSddDraftContent(activeDraft, diskContent, diskContent)
       return {
         activeDraft,
-        content,
-        lastSavedContent: content,
+        content: diskContent,
+        lastSavedContent: diskContent,
         saveStatus: 'saved',
         error: state.operationStatus === 'error' ? state.error : null
       }

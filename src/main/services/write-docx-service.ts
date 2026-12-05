@@ -142,6 +142,7 @@ type InlineState = {
 type ListState = {
   type: 'bullet' | 'ordered'
   level: number
+  reference: string
 }
 
 const md = createWriteMarkdownIt({
@@ -183,6 +184,8 @@ type WriteDocxRenderContext = {
   footnoteReferences: Set<number>
   headingBookmarks: Map<string, string>
   nextBookmarkId: ReturnType<typeof bookmarkUniqueNumericIdGen>
+  orderedListCounter: number
+  orderedListReferences: string[]
 }
 
 /**
@@ -255,6 +258,22 @@ async function loadImage(src: string, sourcePath: string): Promise<ImageInfo | n
     try {
       const rendered = await renderWriteSvgImage(resource.data.toString('utf8'))
       return rendered && safeImageSize(rendered.png) ? { data: rendered.png, width: rendered.width, height: rendered.height, extension: 'png' } : null
+    } catch { return null }
+  }
+  if (extension === 'webp') {
+    try {
+      const electron = await import('electron')
+      if (typeof electron.nativeImage?.createFromBuffer === 'function') {
+        const nativeImg = electron.nativeImage.createFromBuffer(resource.data)
+        if (!nativeImg.isEmpty()) {
+          const png = nativeImg.toPNG()
+          const size = safeImageSize(png)
+          if (size) {
+            return { data: png, width: size.width, height: size.height, extension: 'png' }
+          }
+        }
+      }
+      return null
     } catch { return null }
   }
   if (!['png', 'jpg', 'jpeg', 'gif', 'bmp'].includes(extension)) return null
@@ -331,17 +350,17 @@ async function parseInlineTokens(tokens: InlineToken[], sourcePath: string): Pro
   const flush = (): void => {
     if (!buffer) return
     // 普通文本：用当前 inline 元素上下文（正文='p'，表格内='table'）读取字体/字号/颜色。
-    // 注意：非链接时不传 color 字段（而非传 undefined），否则 ...options 展开时
-    // undefined 会覆盖 textRun 里从模板读取的 color 值。
+    // 注意：仅在显式加粗/斜体/删除线时传 true，不传 false 覆盖模板本身的 bold/italics 配置；
+    // 非链接时不传 color 字段，否则 ...options 会覆盖模板颜色。
     push(textRun(buffer, {
-      bold: state.bold,
-      italics: state.italics,
-      strike: state.strike,
-      underline: state.underline
-        ? { type: UnderlineType.SINGLE, color: '111827' }
+      ...(state.bold ? { bold: true } : {}),
+      ...(state.italics ? { italics: true } : {}),
+      ...(state.strike ? { strike: true } : {}),
+      ...(state.underline
+        ? { underline: { type: UnderlineType.SINGLE, color: '111827' } }
         : state.link
-          ? { type: UnderlineType.SINGLE, color: '0F62FE' }
-          : undefined,
+          ? { underline: { type: UnderlineType.SINGLE, color: '0F62FE' } }
+          : {}),
       // 链接强制蓝色；非链接不传 color，让模板颜色生效
       ...(state.link ? { color: '0F62FE' } : {})
     }, currentInlineElementType()))
@@ -609,9 +628,20 @@ async function parseTableInner(tokens: MarkdownToken[], startIndex: number, sour
     ? elementStyleToParagraphOptions(tableStyle)
     : undefined
   rowCells.forEach((cells) => {
+    const isHeaderRow = cells.length > 0 && cells.every((cell) => cell.header)
+    const paddedCells: TableCellSpec[] = cells.length < maxCellCount
+      ? [
+          ...cells,
+          ...Array.from({ length: maxCellCount - cells.length }, () => ({
+            header: isHeaderRow,
+            children: []
+          }))
+        ]
+      : cells
     rows.push(
       new TableRow({
-        children: cells.map((cell) => (
+        tableHeader: isHeaderRow,
+        children: paddedCells.map((cell) => (
           new TableCell({
             width: { size: cellWidth, type: WidthType.PERCENTAGE },
             shading: cell.header ? { type: ShadingType.CLEAR, fill: 'F3F6FA', color: 'auto' } : undefined,
@@ -711,6 +741,7 @@ export async function buildDocxFromMarkdown(options: {
   title?: string
   workspaceRoot?: string
   strictImages?: boolean
+  plainText?: boolean
   /**
    * 导出模板。若提供，标题/正文/表格/代码块的字体、字号、颜色、行距、缩进、
    * 对齐和页边距均由模板驱动；缺省时回退到 0.3.0 硬编码默认值（向后兼容）。
@@ -726,7 +757,9 @@ export async function buildDocxFromMarkdown(options: {
       diagrams: new Map(),
       footnoteReferences: new Set(),
       headingBookmarks: new Map(),
-      nextBookmarkId: bookmarkUniqueNumericIdGen()
+      nextBookmarkId: bookmarkUniqueNumericIdGen(),
+      orderedListCounter: 0,
+      orderedListReferences: []
     },
     () => buildDocxFromMarkdownInner(options)
   )
@@ -779,9 +812,27 @@ async function renderDocxBlocks(tokens: MarkdownToken[], sourcePath: string): Pr
     }
 
     if (token.type === 'bullet_list_open' || token.type === 'ordered_list_open') {
+      const isOrdered = token.type === 'ordered_list_open'
+      let reference = 'workwise-bullet'
+      if (isOrdered) {
+        const parentOrdered = [...listStack].reverse().find((item) => item.type === 'ordered')
+        if (parentOrdered) {
+          reference = parentOrdered.reference
+        } else {
+          const store = writeDocxRenderContext.getStore()
+          if (store) {
+            store.orderedListCounter += 1
+            reference = `workwise-ordered-${store.orderedListCounter}`
+            store.orderedListReferences.push(reference)
+          } else {
+            reference = 'workwise-ordered'
+          }
+        }
+      }
       listStack.push({
-        type: token.type === 'ordered_list_open' ? 'ordered' : 'bullet',
-        level: Math.min(listStack.length, 8)
+        type: isOrdered ? 'ordered' : 'bullet',
+        level: Math.min(listStack.length, 8),
+        reference
       })
       continue
     }
@@ -813,7 +864,7 @@ async function renderDocxBlocks(tokens: MarkdownToken[], sourcePath: string): Pr
         paragraph(runs, {
           numbering: currentList
             ? {
-                reference: currentList.type === 'ordered' ? 'workwise-ordered' : 'workwise-bullet',
+                reference: currentList.reference,
                 level: currentList.level
               }
             : undefined,
@@ -908,31 +959,77 @@ function normalizeNativeFootnoteBlocks(blocks: Array<Paragraph | Table>): Native
   return first instanceof Paragraph ? [first, ...rest] : [paragraph([], {}, 'p'), ...blocks]
 }
 
+function buildBulletLevels(): Array<{
+  level: number
+  format: (typeof LevelFormat)[keyof typeof LevelFormat]
+  text: string
+  alignment: (typeof AlignmentType)[keyof typeof AlignmentType]
+  style?: { paragraph: { indent: { left: number; hanging: number } } }
+}> {
+  const glyphs = ['\u2022', '\u25E6', '\u25AA']
+  return Array.from({ length: 9 }, (_, level) => ({
+    level,
+    format: LevelFormat.BULLET,
+    text: glyphs[level % glyphs.length],
+    alignment: AlignmentType.LEFT,
+    style: { paragraph: { indent: { left: 360 * (level + 1), hanging: 240 } } }
+  }))
+}
+
+function buildOrderedLevels(): Array<{
+  level: number
+  format: (typeof LevelFormat)[keyof typeof LevelFormat]
+  text: string
+  alignment: (typeof AlignmentType)[keyof typeof AlignmentType]
+  style?: { paragraph: { indent: { left: number; hanging: number } } }
+}> {
+  const formats = [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN]
+  return Array.from({ length: 9 }, (_, level) => ({
+    level,
+    format: formats[level % formats.length],
+    text: `%${level + 1}.`,
+    alignment: AlignmentType.LEFT,
+    style: { paragraph: { indent: { left: 360 * (level + 1), hanging: 240 } } }
+  }))
+}
+
 async function buildDocxFromMarkdownInner(options: {
   sourcePath: string
   content: string
   title?: string
+  plainText?: boolean
 }): Promise<Buffer> {
-  const parsed = parseMarkdownFrontmatter(options.content)
-  const tokens = md.parse(preprocessMarkdown(DOCUMENT_EXTENSIONS.has(extname(options.sourcePath).toLowerCase()) && parsed.endOffset ? parsed.body : options.content), {}) as MarkdownToken[]
-  const diagramSources = tokens.filter((token) => token.type === 'fence' && (token.info ?? '').trim().split(/\s+/)[0].toLowerCase() === 'mermaid').map((token) => token.content)
   const context = writeDocxRenderContext.getStore()!
-  context.headingBookmarks = new Map([...assignWriteExportHeadings(tokens)].map(([slug, heading]) => [slug, heading.bookmark]))
-  context.diagrams = await renderWriteMermaidDiagrams(diagramSources)
-  const footnoteStart = tokens.findIndex((token) => token.type === 'footnote_block_open')
-  const children = await renderDocxBlocks(footnoteStart === -1 ? tokens : tokens.slice(0, footnoteStart), options.sourcePath)
+  let children: Array<Paragraph | Table>
   const footnotes: Record<string, { children: NativeFootnoteBlocks }> = {}
-  if (footnoteStart !== -1) {
-    for (let index = footnoteStart + 1; index < tokens.length; index += 1) {
-      const token = tokens[index]
-      if (token.type !== 'footnote_open' || !Number.isInteger(token.meta?.id)) continue
-      const end = tokens.findIndex((candidate, cursor) => cursor > index && candidate.type === 'footnote_close')
-      if (end === -1) break
-      const body = tokens.slice(index + 1, end).filter((candidate) => candidate.type !== 'footnote_anchor')
-      footnotes[String(token.meta!.id! + 1)] = { children: normalizeNativeFootnoteBlocks(await renderDocxBlocks(body, options.sourcePath)) }
-      index = end
+
+  if (options.plainText) {
+    const lines = preprocessMarkdown(options.content).split('\n')
+    children = lines.map((line) => paragraph([textRun(line, {}, 'p')], {}, 'p'))
+  } else {
+    const parsed = parseMarkdownFrontmatter(options.content)
+    const tokens = md.parse(preprocessMarkdown(DOCUMENT_EXTENSIONS.has(extname(options.sourcePath).toLowerCase()) && parsed.endOffset ? parsed.body : options.content), {}) as MarkdownToken[]
+    const diagramSources = tokens.filter((token) => token.type === 'fence' && (token.info ?? '').trim().split(/\s+/)[0].toLowerCase() === 'mermaid').map((token) => token.content)
+    context.headingBookmarks = new Map([...assignWriteExportHeadings(tokens)].map(([slug, heading]) => [slug, heading.bookmark]))
+    context.diagrams = await renderWriteMermaidDiagrams(diagramSources)
+    const footnoteStart = tokens.findIndex((token) => token.type === 'footnote_block_open')
+    children = await renderDocxBlocks(footnoteStart === -1 ? tokens : tokens.slice(0, footnoteStart), options.sourcePath)
+    if (footnoteStart !== -1) {
+      for (let index = footnoteStart + 1; index < tokens.length; index += 1) {
+        const token = tokens[index]
+        if (token.type !== 'footnote_open' || !Number.isInteger(token.meta?.id)) continue
+        const end = tokens.findIndex((candidate, cursor) => cursor > index && candidate.type === 'footnote_close')
+        if (end === -1) break
+        const body = tokens.slice(index + 1, end).filter((candidate) => candidate.type !== 'footnote_anchor')
+        footnotes[String(token.meta!.id! + 1)] = { children: normalizeNativeFootnoteBlocks(await renderDocxBlocks(body, options.sourcePath)) }
+        index = end
+      }
     }
   }
+
+  const orderedRefs = context.orderedListReferences.length > 0
+    ? context.orderedListReferences
+    : ['workwise-ordered']
 
   const doc = new Document({
     creator: 'RailWise AI',
@@ -945,20 +1042,12 @@ async function buildDocxFromMarkdownInner(options: {
       config: [
         {
           reference: 'workwise-bullet',
-          levels: [
-            { level: 0, format: LevelFormat.BULLET, text: '\u2022', alignment: AlignmentType.LEFT },
-            { level: 1, format: LevelFormat.BULLET, text: '\u25E6', alignment: AlignmentType.LEFT },
-            { level: 2, format: LevelFormat.BULLET, text: '\u25AA', alignment: AlignmentType.LEFT }
-          ]
+          levels: buildBulletLevels()
         },
-        {
-          reference: 'workwise-ordered',
-          levels: [
-            { level: 0, format: LevelFormat.DECIMAL, text: '%1.', alignment: AlignmentType.LEFT },
-            { level: 1, format: LevelFormat.LOWER_LETTER, text: '%2.', alignment: AlignmentType.LEFT },
-            { level: 2, format: LevelFormat.LOWER_ROMAN, text: '%3.', alignment: AlignmentType.LEFT }
-          ]
-        }
+        ...orderedRefs.map((reference) => ({
+          reference,
+          levels: buildOrderedLevels()
+        }))
       ]
     },
     sections: [

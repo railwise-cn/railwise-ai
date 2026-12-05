@@ -99,6 +99,7 @@ export type WriteWorkspaceState = {
     }
   ) => Promise<boolean>
   syncActiveImageFromDisk: (workspaceRoot: string, path?: string) => Promise<boolean>
+  acceptDraftOverConflict: () => void
   flushSave: (workspaceRoot: string) => Promise<boolean>
   restoreHistoryEntry: (input: { workspaceRoot: string; path: string; id: string; content: string; historyContent: string }) => Promise<boolean>
   createFile: (workspaceRoot: string, path: string, content?: string) => Promise<string | null>

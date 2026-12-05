@@ -26,6 +26,7 @@ import type {
 import { atomicWriteFile, runSerialized } from './durable-file'
 import { expandHomePath } from './workspace-paths'
 import { canonicalizeContainmentRoot, recheckContainedParent, resolveContainedPath } from './canonical-containment'
+import { decodeWorkspaceTextBuffer } from './workspace-files'
 import { invalidateWriteDocumentIndex, loadWriteDocumentIndex, WRITE_DOCUMENT_INDEX_LIMITS } from './write-document-index'
 
 const MAX_SEARCH_RESULTS = 200
@@ -51,7 +52,8 @@ async function readRegularFile(path: string, maxBytes: number): Promise<{ conten
     const metadata = await handle.stat()
     if (!metadata.isFile()) throw new Error('Document target is not a regular file.')
     if (metadata.size > maxBytes) throw new Error(`Document exceeds the ${maxBytes} byte read limit.`)
-    const content = await handle.readFile('utf8')
+    const bytes = await handle.readFile()
+    const content = decodeWorkspaceTextBuffer(bytes) ?? bytes.toString('utf8')
     const size = Buffer.byteLength(content, 'utf8')
     if (size > maxBytes) throw new Error(`Document exceeds the ${maxBytes} byte read limit.`)
     return { content, size, modifiedAt: metadata.mtimeMs }
@@ -105,8 +107,13 @@ export async function writeDocumentChecked(input: CheckedDocumentWritePayload): 
         return { ok: false, conflict: conflictFor(target.path, input.expectedRevision, current, input.content) }
       }
       // A broken or unsafe history location must fail before any document mutation, including creation.
-      await sidecarDirectory(target.root, 'document-history', target.path, true)
-      if (current) await appendHistory(target.root, current, 'external')
+      const historyDir = (await sidecarDirectory(target.root, 'document-history', target.path, true))!
+      if (current) {
+        const latestFingerprint = await latestHistoryFingerprint(historyDir, target.path)
+        if (latestFingerprint !== current.revision.fingerprint) {
+          await appendHistory(target.root, current, 'external')
+        }
+      }
       await mkdir(dirname(target.path), { recursive: true })
       await atomicWriteFile(target.path, input.content, { beforeReplace: async () => {
         await recheckContainedParent(target.root, target.path)
@@ -116,7 +123,7 @@ export async function writeDocumentChecked(input: CheckedDocumentWritePayload): 
         }
       } })
       const snapshot = await readDocumentSnapshot(target.path, target.root)
-      invalidateWriteDocumentIndex(target.root)
+      invalidateWriteDocumentIndex(target.root, target.path)
       await appendHistory(target.root, snapshot, input.source ?? 'user')
       return { ok: true, snapshot }
     })
@@ -148,6 +155,39 @@ async function sidecarDirectory(root: string, kind: string, path: string, create
   return current
 }
 
+const MAX_HISTORY_ENTRIES_PER_DOCUMENT = 50
+
+async function latestHistoryFingerprint(directory: string, path: string): Promise<string | null> {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true })
+    const latest = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.json') && HISTORY_ID.test(entry.name.slice(0, -5)))
+      .sort((a, b) => b.name.localeCompare(a.name))[0]
+    if (!latest) return null
+    const file = await readRegularFile(resolve(directory, latest.name), MAX_SIDECAR_BYTES)
+    const parsed = validateHistoryEntry(JSON.parse(file.content), path)
+    return parsed.revision.fingerprint
+  } catch {
+    return null
+  }
+}
+
+async function pruneOldHistoryEntries(directory: string): Promise<void> {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true })
+    const sorted = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.json') && HISTORY_ID.test(entry.name.slice(0, -5)))
+      .sort((a, b) => b.name.localeCompare(a.name))
+    if (sorted.length <= MAX_HISTORY_ENTRIES_PER_DOCUMENT) return
+    const { unlink } = await import('node:fs/promises')
+    for (const stale of sorted.slice(MAX_HISTORY_ENTRIES_PER_DOCUMENT)) {
+      await unlink(resolve(directory, stale.name)).catch(() => undefined)
+    }
+  } catch {
+    // Non-fatal cleanup.
+  }
+}
+
 async function appendHistory(root: string, snapshot: DocumentSnapshot, source: DocumentHistoryEntry['source']): Promise<DocumentHistoryEntry> {
   const directory = (await sidecarDirectory(root, 'document-history', snapshot.path, true))!
   const entry: DocumentHistoryEntry = { ...snapshot, id: `${Date.now()}-${randomUUID()}`, createdAt: new Date().toISOString(), source }
@@ -157,6 +197,7 @@ async function appendHistory(root: string, snapshot: DocumentSnapshot, source: D
     await recheckContainedParent(root, target)
     await resolveContainedPath({ root, target, expect: 'file', rejectFinalLink: true })
   } })
+  await pruneOldHistoryEntries(directory)
   return entry
 }
 
@@ -203,9 +244,13 @@ export async function listDocumentHistory(input: DocumentReadPayload): Promise<D
   const result: DocumentHistoryListResult['entries'] = []
   const eligible = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.json') && HISTORY_ID.test(entry.name.slice(0, -5))).sort((a, b) => b.name.localeCompare(a.name))
   for (const entry of eligible.slice(0, 200)) {
-    const file = await readRegularFile(resolve(directory, entry.name), MAX_SIDECAR_BYTES)
-    const { content: _content, ...summary } = validateHistoryEntry(JSON.parse(file.content), target.path)
-    result.push(summary)
+    try {
+      const file = await readRegularFile(resolve(directory, entry.name), MAX_SIDECAR_BYTES)
+      const { content: _content, ...summary } = validateHistoryEntry(JSON.parse(file.content), target.path)
+      result.push(summary)
+    } catch {
+      // Skip corrupted sidecar entry so one bad JSON file never bricks the History panel.
+    }
   }
   return { entries: result, total: eligible.length, truncated: eligible.length > 200, limit: 200 }
 }
@@ -233,8 +278,12 @@ export async function listDocumentComments(input: DocumentReadPayload): Promise<
   const result: DocumentComment[] = []
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || !COMMENT_ID.test(entry.name.slice(0, -5))) continue
-    const file = await readRegularFile(resolve(directory, entry.name), MAX_SIDECAR_BYTES)
-    result.push(validateComment(JSON.parse(file.content), target.path))
+    try {
+      const file = await readRegularFile(resolve(directory, entry.name), MAX_SIDECAR_BYTES)
+      result.push(validateComment(JSON.parse(file.content), target.path))
+    } catch {
+      // Skip corrupted comment entry so the remaining comments stay accessible.
+    }
   }
   return result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }

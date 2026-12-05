@@ -1,5 +1,4 @@
 import { app, BrowserWindow, clipboard, dialog } from 'electron'
-import type { ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -31,7 +30,6 @@ import {
   legacyMarkdownConverterPath,
   legacyPandocPath
 } from '../compat/legacy-environment'
-import { safeSpawn } from './safe-spawn'
 import { atomicWriteFile as durableWriteFile } from './durable-file'
 
 const EXPORT_CSS = `
@@ -351,43 +349,6 @@ export function resolveBundledMarkdownConverter(): { pandocPath: string; md2docx
   }
 }
 
-function runCommand(
-  command: string,
-  args: string[],
-  options: { cwd?: string; timeoutMs?: number } = {}
-): Promise<void> {
-  return safeSpawn(command, args, {
-      cwd: options.cwd,
-      workspaceRoot: options.cwd,
-      stdio: ['ignore', 'ignore', 'pipe']
-    }).then((child: ChildProcess) => new Promise((resolve, reject) => {
-    let stderr = ''
-    const timer = options.timeoutMs
-      ? setTimeout(() => {
-          child.kill('SIGTERM')
-          reject(new Error(`Command timed out after ${options.timeoutMs}ms: ${command}`))
-        }, options.timeoutMs)
-      : null
-
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8')
-      if (stderr.length > 16_000) stderr = stderr.slice(-16_000)
-    })
-    child.on('error', (error) => {
-      if (timer) clearTimeout(timer)
-      reject(error)
-    })
-    child.on('close', (code) => {
-      if (timer) clearTimeout(timer)
-      if (code === 0) {
-        resolve()
-        return
-      }
-      reject(new Error(`${command} exited with code ${code ?? 'unknown'}${stderr ? `: ${stderr.trim()}` : ''}`))
-    })
-    }))
-}
-
 function ensureExportExtension(targetPath: string, format: WriteExportFormat): string {
   const extension = exportExtension(format)
   return extname(targetPath).trim() ? targetPath : `${targetPath}${extension}`
@@ -401,6 +362,7 @@ export async function inlineLocalImagesInHtml(html: string, sourcePath?: string,
   // React 19 emits eager image preload links during static rendering. The image src is
   // validated below; generated preload URLs must not bypass that same resource policy.
   html = html.replace(/<link\b[^>]*\brel="preload"[^>]*\bas="image"[^>]*\/?\s*>/gi, '')
+  const SAFE_RASTER_DATA_IMAGE_URL = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i
   const matches = [...html.matchAll(LOCAL_IMAGE_PATTERN)]
   if (matches.length === 0) return html
 
@@ -409,6 +371,10 @@ export async function inlineLocalImagesInHtml(html: string, sourcePath?: string,
     matches.map(async (match) => {
       const rawSrc = match[2]
       if (replacements.has(rawSrc)) return
+      if (SAFE_RASTER_DATA_IMAGE_URL.test(rawSrc.trim())) {
+        replacements.set(rawSrc, rawSrc.trim())
+        return
+      }
       const image = sourcePath ? await readWriteImageResource({ src: rawSrc.replaceAll('&amp;', '&'), sourcePath, workspaceRoot }) : null
       if (!image && strictImages) throw Object.assign(new Error('A document image could not be read within the authorized workspace.'), { code: 'write_export_image_unavailable' })
       replacements.set(rawSrc, image ? `data:${image.mimeType};base64,${image.data.toString('base64')}` : '')
@@ -462,10 +428,17 @@ async function renderMarkdownFragment(content: string, sourcePath: string, works
     }
   }
   await prepareLinks(tokens)
+  const SAFE_RASTER_DATA_IMAGE_URL = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i
   const image = markdown.renderer.rules.image!
   markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
-    const src = tokens[index].attrGet('src') ?? ''
-    tokens[index].attrSet('src', /^https?:\/\//i.test(src) || /^data:/i.test(src) ? '' : resolveWriteMarkdownResource(src, sourcePath) ?? '')
+    const src = (tokens[index].attrGet('src') ?? '').trim()
+    if (SAFE_RASTER_DATA_IMAGE_URL.test(src)) {
+      tokens[index].attrSet('src', src)
+    } else if (/^https?:\/\//i.test(src) || /^data:/i.test(src)) {
+      tokens[index].attrSet('src', '')
+    } else {
+      tokens[index].attrSet('src', resolveWriteMarkdownResource(src, sourcePath) ?? '')
+    }
     return image(tokens, index, options, env, renderer)
   }
   let fragment = markdown.renderer.render(tokens, markdown.options, env)
@@ -478,10 +451,55 @@ async function renderMarkdownFragment(content: string, sourcePath: string, works
       const replacement = diagram
         ? `<figure class="write-mermaid">${diagram.svg}</figure>`
         : `<figure class="write-mermaid"><p class="write-mermaid-error">Mermaid 图表未能绘制，保留原始代码。</p><pre><code class="language-mermaid">${escapeHtml(sources[index])}</code></pre></figure>`
-      fragment = fragment.replace(match[0], replacement)
+      fragment = fragment.replace(match[0], () => replacement)
     })
   }
   return fragment
+}
+
+const RICH_TEXT_INLINE_STYLES: Record<string, string> = {
+  h1: 'margin:1.35em 0 0.6em;font-size:1.85em;line-height:1.25;font-weight:700;color:#0f172a;border-bottom:1px solid #e5e7eb;padding-bottom:0.28em;',
+  h2: 'margin:1.3em 0 0.55em;font-size:1.45em;line-height:1.28;font-weight:700;color:#0f172a;border-bottom:1px solid #edf2f7;padding-bottom:0.22em;',
+  h3: 'margin:1.15em 0 0.5em;font-size:1.2em;line-height:1.32;font-weight:700;color:#0f172a;',
+  h4: 'margin:1em 0 0.45em;font-size:1.06em;line-height:1.35;font-weight:700;color:#0f172a;',
+  h5: 'margin:0.95em 0 0.4em;font-size:1em;line-height:1.35;font-weight:700;color:#0f172a;',
+  h6: 'margin:0.95em 0 0.4em;font-size:0.95em;line-height:1.35;font-weight:700;color:#475569;',
+  p: 'margin:0 0 0.9em;line-height:1.72;color:#111827;',
+  ul: 'margin:0 0 0.9em;padding-left:1.5em;line-height:1.72;color:#111827;',
+  ol: 'margin:0 0 0.9em;padding-left:1.5em;line-height:1.72;color:#111827;',
+  li: 'margin:0.25em 0;',
+  blockquote: 'margin:0 0 1em;padding:0.45em 0.95em;border-left:4px solid #3b82f6;background:#f8fafc;color:#475569;',
+  pre: 'margin:0 0 1em;padding:12px 14px;border-radius:8px;background:#f3f4f6;border:1px solid #e5e7eb;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.55;color:#111827;',
+  code: 'padding:0.15em 0.35em;border-radius:4px;background:#eef2f7;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.9em;color:#111827;',
+  table: 'width:100%;border-collapse:collapse;margin:0 0 1em;font-size:14px;',
+  th: 'border:1px solid #cbd5e1;padding:7px 10px;background:#f3f6fa;font-weight:600;text-align:left;color:#0f172a;',
+  td: 'border:1px solid #cbd5e1;padding:7px 10px;text-align:left;color:#111827;',
+  hr: 'border:none;border-top:1px solid #cbd5e1;margin:1.3em 0;',
+  img: 'max-width:100%;height:auto;border-radius:6px;'
+}
+
+/**
+ * Adds inline CSS styles onto semantic HTML tags so pasting into WeChat Official
+ * Account, Feishu, Notion, and Word retains headings, tables, blockquotes and code.
+ */
+export function inlineRichTextStyles(html: string): string {
+  // Strip inline-code background inside <pre><code> so code blocks stay clean.
+  const styled = html.replace(
+    /<(h[1-6]|p|ul|ol|li|blockquote|pre|code|table|th|td|hr|img)(\b[^>]*?)(\/?)>/gi,
+    (fullMatch, rawTag: string, attrs: string, selfClose: string) => {
+      const tag = rawTag.toLowerCase()
+      const rule = RICH_TEXT_INLINE_STYLES[tag]
+      if (!rule) return fullMatch
+      if (/\bstyle\s*=/i.test(attrs)) {
+        return `<${rawTag}${attrs.replace(/\bstyle=(["'])([\s\S]*?)\1/i, (_m, q: string, existing: string) => `style=${q}${rule}${existing}${q}`)}${selfClose}>`
+      }
+      return `<${rawTag}${attrs} style="${rule}"${selfClose}>`
+    }
+  )
+  return styled.replace(
+    /(<pre\b[^>]*>\s*<code\b[^>]*?)\s+style="[^"]*"/gi,
+    '$1 style="padding:0;background:transparent;font-family:inherit;font-size:inherit;color:inherit;"'
+  )
 }
 
 export async function buildWriteClipboardHtmlFragment(options: {
@@ -489,12 +507,14 @@ export async function buildWriteClipboardHtmlFragment(options: {
   content: string
   workspaceRoot?: string
   strictImages?: boolean
+  inlineStyles?: boolean
 }): Promise<string> {
   const frontmatter = parseMarkdownFrontmatter(options.content)
   const fragment = isMarkdownFile(options.sourcePath)
     ? await renderMarkdownFragment(frontmatter.endOffset ? frontmatter.body : options.content, options.sourcePath, options.workspaceRoot)
     : renderPlainTextFragment(options.content)
-  const body = await inlineLocalImagesInHtml(fragment, options.sourcePath, options.workspaceRoot, options.strictImages)
+  const inlinedImages = await inlineLocalImagesInHtml(fragment, options.sourcePath, options.workspaceRoot, options.strictImages)
+  const body = options.inlineStyles ? inlineRichTextStyles(inlinedImages) : inlinedImages
   const mathStyles = body.includes('class="katex"') ? `<style>${await loadWriteMathExportCss()}</style>` : ''
   return `<article class="markdown-body">${mathStyles}${body}</article>`
 }
@@ -559,7 +579,8 @@ export async function copyWriteDocumentAsRichText(
     const html = await buildWriteClipboardHtmlFragment({
       sourcePath: resolved.path,
       workspaceRoot: payload.workspaceRoot,
-      content: payload.content
+      content: payload.content,
+      inlineStyles: true
     })
 
     clipboard.write({
@@ -576,75 +597,6 @@ export async function copyWriteDocumentAsRichText(
       ok: false,
       message: error instanceof Error ? error.message : String(error)
     }
-  }
-}
-
-async function exportDocxWithPandoc(options: {
-  sourcePath: string
-  content: string
-  title: string
-  targetPath: string
-}): Promise<boolean> {
-  const pandoc = resolveBundledMarkdownConverter().pandocPath
-  if (!pandoc || !isMarkdownFile(options.sourcePath)) return false
-
-  const tempDir = await mkdtemp(join(tmpdir(), 'workwise-pandoc-'))
-  const tempMarkdownPath = join(tempDir, basename(options.sourcePath) || 'document.md')
-  try {
-    await writeFile(tempMarkdownPath, options.content, 'utf8')
-    await runCommand(
-      pandoc,
-      [
-        tempMarkdownPath,
-        '--from',
-        'gfm+yaml_metadata_block+tex_math_dollars+tex_math_single_backslash',
-        '--to',
-        'docx',
-        '--standalone',
-        '--resource-path',
-        dirname(options.sourcePath),
-        '--metadata',
-        `title=${options.title}`,
-        '--output',
-        options.targetPath
-      ],
-      {
-        cwd: dirname(options.sourcePath),
-        timeoutMs: 90_000
-      }
-    )
-    return true
-  } finally {
-    await rm(tempDir, { recursive: true, force: true })
-  }
-}
-
-async function exportDocxWithMd2docx(options: {
-  sourcePath: string
-  content: string
-  targetPath: string
-}): Promise<boolean> {
-  const md2docx = resolveBundledMarkdownConverter().md2docxPath
-  if (!md2docx || !isMarkdownFile(options.sourcePath)) return false
-
-  const tempDir = await mkdtemp(join(tmpdir(), 'workwise-md2docx-'))
-  const tempMarkdownPath = join(tempDir, basename(options.sourcePath) || 'document.md')
-  try {
-    await writeFile(tempMarkdownPath, options.content, 'utf8')
-    await runCommand(
-      md2docx,
-      [
-        tempMarkdownPath,
-        options.targetPath
-      ],
-      {
-        cwd: dirname(options.sourcePath),
-        timeoutMs: 45_000
-      }
-    )
-    return existsSync(options.targetPath)
-  } finally {
-    await rm(tempDir, { recursive: true, force: true })
   }
 }
 
@@ -793,6 +745,7 @@ export async function exportWriteDocument(
           workspaceRoot: payload.workspaceRoot,
           content: payload.content,
           title,
+          plainText: true,
           template: resolveExportTemplate(
             payload.templateId ?? options?.defaultExportTemplateId,
             options?.userExportTemplates,

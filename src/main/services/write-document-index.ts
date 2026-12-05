@@ -43,9 +43,17 @@ const inFlight = new Map<string, Promise<WriteDocumentIndex>>()
 let invalidationEpoch = 0
 
 /** Call after internal mutations; external edits are discovered during manifest refresh. */
-export function invalidateWriteDocumentIndex(workspaceRoot?: string): void {
+export function invalidateWriteDocumentIndex(workspaceRoot?: string, changedPath?: string): void {
   invalidationEpoch += 1
   if (!workspaceRoot) { caches.clear(); inFlight.clear(); return }
+  if (changedPath) {
+    for (const entry of caches.values()) {
+      entry.files.delete(changedPath)
+      entry.index = { ...entry.index, builtAt: 0 }
+    }
+    inFlight.clear()
+    return
+  }
   // The caller may use a lexical alias for the canonical root. Clearing all four
   // bounded caches avoids retaining stale source under an equivalent alias.
   caches.clear()

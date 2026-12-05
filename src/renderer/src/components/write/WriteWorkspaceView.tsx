@@ -193,6 +193,7 @@ export function WriteWorkspaceView({
   const exportNoticeTimerRef = useRef<number | null>(null)
   const inlineAgentTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const richHandleRef = useRef<WriteRichEditorHandle | null>(null)
+  const [scrollToLine, setScrollToLine] = useState<{ line: number; token: number } | null>(null)
   const [startingTask, setStartingTask] = useState(false)
   const startingTaskRef = useRef(false)
   const [inlineAgentValue, setInlineAgentValue] = useState('')
@@ -216,6 +217,7 @@ export function WriteWorkspaceView({
   const [exportNotice, setExportNotice] = useState<WriteNotice | null>(null)
   const [agnesImageDialogOpen, setAgnesImageDialogOpen] = useState(false)
   const [agnesImageGenerating, setAgnesImageGenerating] = useState(false)
+  const [agnesImageError, setAgnesImageError] = useState<string | null>(null)
   const workspaceReady = workspaceRoot.trim().length > 0
   const activeFileIsImage = activeFileKind === 'image'
   const activeFileIsText = activeFileKind === 'text'
@@ -260,13 +262,7 @@ export function WriteWorkspaceView({
       if (!adopted) return
       return
     }
-    useWriteWorkspaceStore.setState({
-      documentRevision: documentConflict.currentRevision,
-      documentBaselineKnown: true,
-      documentConflict: null,
-      fileError: null,
-      saveStatus: 'dirty'
-    })
+    useWriteWorkspaceStore.getState().acceptDraftOverConflict()
   }
 
   const requestCloseFile = (path: string): void => {
@@ -279,10 +275,10 @@ export function WriteWorkspaceView({
   }
 
   useWriteSplitScrollSync({
-    enabled: workspaceReady && previewMode === 'split' && activeFileIsText,
+    enabled: workspaceReady && previewMode === 'split' && activeFileIsText && !fileLoading,
     editorRootRef: editorPaneRef,
     previewRef: previewPaneRef,
-    rebindKey: activeFilePath ?? 'write-preview'
+    rebindKey: `${activeFilePath ?? 'write-preview'}:${fileLoading ? 'loading' : 'ready'}`
   })
 
   const showExportNotice = (notice: WriteNotice): void => {
@@ -812,6 +808,7 @@ export function WriteWorkspaceView({
       return
     }
 
+    setAgnesImageError(null)
     setAgnesImageGenerating(true)
     try {
       const result = await window.workwise.generateAgnesImage({
@@ -822,31 +819,31 @@ export function WriteWorkspaceView({
         size: payload.size
       })
       if (!result.ok) {
-        showExportNotice({
-          tone: 'error',
-          message: t('writeAgnesImageFailed', { message: result.message })
-        })
+        const message = t('writeAgnesImageFailed', { message: result.message })
+        setAgnesImageError(message)
+        showExportNotice({ tone: 'error', message })
         return
       }
       const latest = useWriteWorkspaceStore.getState()
       if (latest.activeFilePath !== activeFilePath || latest.activeFileKind !== 'text') {
         showExportNotice({ tone: 'success', message: t('writeAgnesImageSaved') })
         void refreshWorkspace(workspaceRoot)
+        setAgnesImageError(null)
         setAgnesImageDialogOpen(false)
         return
       }
       appendGeneratedImageMarkdown(result.markdownPath)
       setFileError(null)
+      setAgnesImageError(null)
       showExportNotice({ tone: 'success', message: t('writeAgnesImageInserted') })
       void refreshWorkspace(workspaceRoot)
       setAgnesImageDialogOpen(false)
     } catch (error) {
-      showExportNotice({
-        tone: 'error',
-        message: t('writeAgnesImageFailed', {
-          message: error instanceof Error ? error.message : String(error)
-        })
+      const message = t('writeAgnesImageFailed', {
+        message: error instanceof Error ? error.message : String(error)
       })
+      setAgnesImageError(message)
+      showExportNotice({ tone: 'error', message })
     } finally {
       setAgnesImageGenerating(false)
     }
@@ -1007,29 +1004,22 @@ export function WriteWorkspaceView({
   const previewWidth = previewMode === 'split'
     ? 'min-w-0 flex-1 basis-1/2'
     : 'min-w-0 flex-1'
-  const richModeActive =
-    previewMode === 'rich' && isMarkdown && renderSafety.livePreviewEnabled && activeFileIsText
-  const liveModeActive = previewMode === 'live' && renderSafety.livePreviewEnabled
+  const richModeActive = false
+  const liveModeActive =
+    (previewMode === 'live' || previewMode === 'rich') && renderSafety.livePreviewEnabled
   const sourceModeActive =
     previewMode === 'source' ||
-    ((previewMode === 'live' || previewMode === 'rich') && !renderSafety.livePreviewEnabled) ||
-    (previewMode === 'rich' && !richModeActive)
+    previewMode === 'split' ||
+    ((previewMode === 'live' || previewMode === 'rich') && !renderSafety.livePreviewEnabled)
   const editorAppearance = sourceModeActive ? 'source' : 'live'
 
   const modeMenuItems: Array<{ mode: WritePreviewMode; label: string; shortLabel: string; icon: ReactElement; active: boolean }> = [
     {
-      mode: 'rich',
-      label: t('writeModeRich'),
-      shortLabel: t('writeModeRich'),
+      mode: 'live',
+      label: t('writeModeLive'),
+      shortLabel: t('writeModeLiveShort'),
       icon: <Type className="h-4 w-4" strokeWidth={1.85} />,
-      active: richModeActive
-    },
-    {
-      mode: 'source',
-      label: t('writeModeSource'),
-      shortLabel: t('writeModeSource'),
-      icon: <FileCode2 className="h-4 w-4" strokeWidth={1.85} />,
-      active: sourceModeActive
+      active: liveModeActive
     },
     {
       mode: 'split',
@@ -1037,6 +1027,13 @@ export function WriteWorkspaceView({
       shortLabel: t('writeModeSplit'),
       icon: <Columns2 className="h-4 w-4" strokeWidth={1.85} />,
       active: previewMode === 'split'
+    },
+    {
+      mode: 'source',
+      label: t('writeModeSource'),
+      shortLabel: t('writeModeSource'),
+      icon: <FileCode2 className="h-4 w-4" strokeWidth={1.85} />,
+      active: previewMode === 'source' || ((previewMode === 'live' || previewMode === 'rich') && !renderSafety.livePreviewEnabled)
     },
     {
       mode: 'preview',
@@ -1106,7 +1103,16 @@ export function WriteWorkspaceView({
       />
       {workspaceReady ? (
         <div className="mt-2 flex shrink-0 flex-wrap items-center justify-between gap-1">
-          <WriteDocumentSearchPanel workspaceRoot={workspaceRoot} onOpenFile={(path) => void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path)} />
+          <WriteDocumentSearchPanel
+            workspaceRoot={workspaceRoot}
+            onOpenFile={(path, line) => {
+              void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path).then(() => {
+                if (typeof line === 'number' && line > 0) {
+                  setScrollToLine({ line, token: Date.now() })
+                }
+              })
+            }}
+          />
           {activeFilePath && (fileError || documentConflict) ? <button type="button" className="rounded-lg px-2 py-1.5 text-[12px] text-amber-700 hover:bg-ds-hover dark:text-amber-200" onClick={() => setRelocateOpen(true)}>{uiLabel('重新定位', 'Locate moved file')}</button> : null}
           {activeFilePath && activeFileIsText && isMarkdown ? (
             <div className="flex items-center gap-1">
@@ -1222,6 +1228,7 @@ export function WriteWorkspaceView({
             editorAppearance={editorAppearance}
             richModeActive={richModeActive}
             richHandleRef={richHandleRef}
+            scrollToLine={scrollToLine}
             debouncedPreviewContent={debouncedPreviewContent}
             isMarkdown={isMarkdown}
             inlineCompletion={inlineCompletion}
@@ -1282,7 +1289,11 @@ export function WriteWorkspaceView({
         open={agnesImageDialogOpen}
         disabled={!activeFilePath || !activeFileIsText || renderSafety.readOnly}
         generating={agnesImageGenerating}
-        onClose={() => setAgnesImageDialogOpen(false)}
+        error={agnesImageError}
+        onClose={() => {
+          setAgnesImageError(null)
+          setAgnesImageDialogOpen(false)
+        }}
         onGenerate={(payload) => void generateAgnesImage(payload)}
       />
 
@@ -1299,8 +1310,19 @@ export function WriteWorkspaceView({
       />
 
       {fileError ? (
-        <div className="pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-red-200/70 bg-red-50/92 px-4 py-2 text-[13px] text-red-700 shadow-[0_14px_32px_rgba(15,23,42,0.12)] dark:border-red-900/60 dark:bg-red-950/84 dark:text-red-200">
-          {fileError}
+        <div
+          role="alert"
+          className="fixed bottom-5 left-1/2 z-40 flex max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-full border border-red-200/70 bg-red-50/95 px-4 py-2 text-[13px] text-red-700 shadow-[0_14px_32px_rgba(15,23,42,0.12)] dark:border-red-900/60 dark:bg-red-950/90 dark:text-red-200"
+        >
+          <span className="truncate">{fileError}</span>
+          <button
+            type="button"
+            aria-label={t('close', { defaultValue: '关闭' })}
+            onClick={() => setFileError(null)}
+            className="shrink-0 rounded-full px-1.5 py-0.5 text-[12px] font-semibold hover:bg-red-200/50 dark:hover:bg-red-900/60"
+          >
+            ×
+          </button>
         </div>
       ) : null}
       {exportNotice ? (

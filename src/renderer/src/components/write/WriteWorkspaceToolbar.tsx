@@ -119,68 +119,26 @@ export function WriteWorkspaceToolbar({
 
           <div
             ref={modeMenuRef}
-            className="write-workspace-toolbar-modes relative flex min-w-0 items-center justify-start gap-1 rounded-xl border border-ds-border-muted bg-white/68 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)] dark:bg-white/[0.06] dark:shadow-none"
+            className="write-workspace-toolbar-modes relative flex min-w-0 items-center justify-start gap-0.5 rounded-xl border border-ds-border-muted bg-white/68 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)] dark:bg-white/[0.06] dark:shadow-none"
           >
-            <button
-              type="button"
-              onClick={() => setPreviewMode('live')}
-              disabled={!activeFileIsText}
-              className={`${modeButtonClass(liveModeActive)} gap-1.5 ${!activeFileIsText ? 'cursor-not-allowed opacity-45' : ''}`}
-              title={t('writeModeLive')}
-              aria-label={t('writeModeLive')}
-            >
-              <FileCode2 className="h-4 w-4" strokeWidth={1.85} />
-              <span className="hidden text-[12.5px] font-semibold sm:inline">{t('writeModeLiveShort')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setModeMenuOpen((open) => !open)}
-              disabled={!activeFileIsText}
-              className={`${modeButtonClass(modeMenuOpen || !liveModeActive)} px-2 ${!activeFileIsText ? 'cursor-not-allowed opacity-45' : ''}`}
-              title={t('writeModePreview')}
-              aria-label={t('writeModePreview')}
-              aria-haspopup="menu"
-              aria-expanded={modeMenuOpen}
-            >
-              <ChevronDown
-                className={`h-4 w-4 transition ${modeMenuOpen ? 'rotate-180' : ''}`}
-                strokeWidth={1.9}
-              />
-            </button>
-            {modeMenuOpen ? (
-              <div
-                role="menu"
-                className="absolute left-0 top-full z-30 mt-2 min-w-[188px] overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.12)] dark:border-white/10 dark:bg-[#131722]"
+            {modeMenuItems.map((item) => (
+              <button
+                key={item.mode}
+                type="button"
+                onClick={() => {
+                  setPreviewMode(item.mode)
+                  setModeMenuOpen(false)
+                }}
+                disabled={!activeFileIsText}
+                aria-pressed={item.active}
+                className={`${modeButtonClass(item.active)} gap-1.5 ${!activeFileIsText ? 'cursor-not-allowed opacity-45' : ''}`}
+                title={item.label}
+                aria-label={item.label}
               >
-                {modeMenuItems.map((item) => (
-                  <button
-                    key={item.mode}
-                    type="button"
-                    role="menuitem"
-                    disabled={!activeFileIsText}
-                    onClick={() => {
-                      setPreviewMode(item.mode)
-                      setModeMenuOpen(false)
-                    }}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[13px] transition ${
-                      item.active
-                        ? 'bg-accent/12 text-accent'
-                        : 'text-ds-ink hover:bg-slate-100'
-                    } ${!activeFileIsText ? 'cursor-not-allowed opacity-40' : ''}`}
-                  >
-                    <span className="flex items-center gap-2">
-                      {item.icon}
-                      <span>{item.shortLabel}</span>
-                    </span>
-                    {item.active ? (
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.08em]">
-                        ON
-                      </span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+                {item.icon}
+                <span className="hidden text-[12px] font-semibold sm:inline">{item.shortLabel}</span>
+              </button>
+            ))}
           </div>
 
           <div className="write-workspace-toolbar-actions flex min-w-0 items-center justify-start gap-1.5">

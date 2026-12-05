@@ -366,7 +366,7 @@ function addFencedCodeLineDecorations(
     ranges.push({ from: line.from, to: line.from, deco: codeBlockLineDeco })
   }
 
-  if (startLine.from < startLine.to) {
+  if (startLine.from < startLine.to && !activeLines.has(startLine.number)) {
     ranges.push({
       from: startLine.from,
       to: startLine.to,
@@ -374,7 +374,7 @@ function addFencedCodeLineDecorations(
     })
   }
 
-  if (endLine.number !== startLine.number && endLine.from < endLine.to) {
+  if (endLine.number !== startLine.number && endLine.from < endLine.to && !activeLines.has(endLine.number)) {
     ranges.push({
       from: endLine.from,
       to: endLine.to,
@@ -733,6 +733,10 @@ const markdownLivePreviewPlugin = ViewPlugin.fromClass(
     decorations: (plugin) => plugin.decorations
   }
 )
+
+export function writeMarkdownSourceExtensions(): Extension[] {
+  return [syntaxHighlighting(writeMarkdownHighlight)]
+}
 
 export function writeMarkdownLivePreviewExtensions(filePath?: string | null, workspaceRoot?: string): Extension[] {
   return [

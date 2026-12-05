@@ -128,7 +128,26 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       set({ fileError: options.message, saveStatus: 'error' })
       return false
     }
-    if (!force && (snapshot.saveStatus === 'dirty' || snapshot.saveStatus === 'saving')) return false
+    if (
+      !force &&
+      (snapshot.saveStatus === 'dirty' ||
+        snapshot.saveStatus === 'saving' ||
+        snapshot.saveStatus === 'error' ||
+        snapshot.documentConflict !== null)
+    ) {
+      return false
+    }
+    // Suppress self-triggered watch echoes when disk content already matches our clean buffer.
+    if (
+      !force &&
+      typeof options.content === 'string' &&
+      options.content === lastSavedContent &&
+      snapshot.fileContent === lastSavedContent &&
+      snapshot.saveStatus === 'saved' &&
+      snapshot.documentBaselineKnown
+    ) {
+      return true
+    }
 
     const request = ++externalReadRequest
     const epoch = baselineEpoch
@@ -164,7 +183,15 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
     const latest = get()
     if (request !== externalReadRequest || epoch !== baselineEpoch || latest.fileContent !== snapshot.fileContent) return false
     if (!latest.activeFilePath || !pathsEqual(latest.activeFilePath, resolvedPath)) return false
-    if (!force && (latest.saveStatus === 'dirty' || latest.saveStatus === 'saving')) return false
+    if (
+      !force &&
+      (latest.saveStatus === 'dirty' ||
+        latest.saveStatus === 'saving' ||
+        latest.saveStatus === 'error' ||
+        latest.documentConflict !== null)
+    ) {
+      return false
+    }
     baselineEpoch += 1
     if (
       latest.fileContent === content &&
@@ -239,6 +266,22 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
       }
       return false
     }
+  },
+
+  acceptDraftOverConflict: () => {
+    const state = get()
+    const conflict = state.documentConflict
+    if (!conflict) return
+    // Align lastSavedContent to the disk version so flushSave recognizes the
+    // user's kept draft differs from disk and reliably writes it out.
+    lastSavedContent = conflict.currentContent ?? ''
+    set({
+      documentRevision: conflict.currentRevision,
+      documentBaselineKnown: true,
+      documentConflict: null,
+      fileError: null,
+      saveStatus: 'dirty'
+    })
   },
 
   flushSave: async (workspaceRoot) => {

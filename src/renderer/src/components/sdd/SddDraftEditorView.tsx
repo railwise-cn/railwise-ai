@@ -10,7 +10,6 @@ import { saveActiveSddDraftToDisk, syncActiveSddDraftFromDisk } from '../../sdd/
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { startWriteWorkspaceFileWatch } from '../../write/write-file-watch'
 import { WriteMarkdownEditor } from '../write/WriteMarkdownEditor'
-import { WriteRichEditor } from '../../write/tiptap/WriteRichEditor'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 
 const SDD_AUTOSAVE_MS = 650
@@ -322,11 +321,13 @@ export function SddDraftEditorView({
           }`}
         >
           {upgrading ? <div className="sdd-editor-progress" /> : null}
-          <WriteRichEditor
+          <WriteMarkdownEditor
             value={content}
             workspaceRoot={activeDraft.workspaceRoot}
             filePath={activeDraft.absolutePath ?? activeDraft.relativePath}
             imageDirectory={SDD_IMAGE_RELATIVE_DIR}
+            appearance="live"
+            livePreviewEnabled
             readOnly={readOnly}
             requirementBadges
             completionModel={inlineCompletion.model}
@@ -347,44 +348,25 @@ export function SddDraftEditorView({
             onImagePasteSaved={() => {
               setOperationStatus('idle')
             }}
-            onImagePasteError={(message: string) => setOperationStatus('error', message)}
-            fallback={
-              <WriteMarkdownEditor
-                value={content}
-                workspaceRoot={activeDraft.workspaceRoot}
-                filePath={activeDraft.absolutePath ?? activeDraft.relativePath}
-                imageDirectory={SDD_IMAGE_RELATIVE_DIR}
-                appearance="live"
-                livePreviewEnabled
-                readOnly={readOnly}
-                completionModel={inlineCompletion.model}
-                completionEnabled={inlineCompletion.enabled && inlineCompletionApiReady}
-                completionDebounceMs={inlineCompletion.debounceMs}
-                completionMinAcceptScore={inlineCompletion.minAcceptScore}
-                completionLongEnabled={inlineCompletion.longCompletionEnabled}
-                completionLongDebounceMs={inlineCompletion.longDebounceMs}
-                completionLongMinAcceptScore={inlineCompletion.longMinAcceptScore}
-                recentEdits={recentEdits}
-                onChange={setContent}
-                onDocumentEdit={recordRecentEdits}
-                onSelectionChange={setSelection}
-                onSaveShortcut={() => {
-                  if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
-                  void saveActiveSddDraftToDisk()
-                }}
-                onImagePasteSaved={() => {
-                  setOperationStatus('idle')
-                }}
-                onImagePasteError={(message) => setOperationStatus('error', message)}
-              />
-            }
+            onImagePasteError={(message) => setOperationStatus('error', message)}
           />
         </div>
       </div>
 
       {error ? (
-        <div className="sdd-error-toast pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-red-200/70 bg-red-50/92 px-4 py-2 text-[13px] text-red-700 shadow-[0_14px_32px_rgba(15,23,42,0.12)] dark:border-red-900/60 dark:bg-red-950/84 dark:text-red-200">
-          {error}
+        <div
+          role="alert"
+          className="sdd-error-toast fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-red-200/70 bg-red-50/95 px-4 py-2 text-[13px] text-red-700 shadow-[0_14px_32px_rgba(15,23,42,0.12)] dark:border-red-900/60 dark:bg-red-950/90 dark:text-red-200"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            aria-label={t('close', { defaultValue: '关闭' })}
+            onClick={() => setOperationStatus('idle', null)}
+            className="rounded-full p-0.5 hover:bg-red-200/50 dark:hover:bg-red-900/60"
+          >
+            ×
+          </button>
         </div>
       ) : null}
     </section>

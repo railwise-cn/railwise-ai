@@ -31,7 +31,12 @@ export async function syncActiveSddDraftFromDisk(snapshot: SddDraftDiskSnapshot)
   const state = useSddDraftStore.getState()
   const draft = state.activeDraft
   if (!draft) return false
-  if (state.saveStatus === 'dirty' || state.saveStatus === 'saving') return false
+  if (
+    state.saveStatus === 'dirty' ||
+    state.saveStatus === 'saving' ||
+    state.saveStatus === 'error' ||
+    state.content !== state.lastSavedContent
+  ) return false
   if (snapshot.path && !snapshotMatchesActiveDraft(snapshot.path)) return false
 
   if (snapshot.message) {
@@ -54,39 +59,55 @@ export async function syncActiveSddDraftFromDisk(snapshot: SddDraftDiskSnapshot)
 
   const latest = useSddDraftStore.getState()
   if (latest.activeDraft?.id !== draft.id) return false
-  if (latest.saveStatus === 'dirty' || latest.saveStatus === 'saving') return false
+  if (
+    latest.saveStatus === 'dirty' ||
+    latest.saveStatus === 'saving' ||
+    latest.saveStatus === 'error' ||
+    latest.content !== latest.lastSavedContent
+  ) return false
 
-  latest.markSaved(content)
+  latest.syncFromDisk(content)
   return true
 }
 
+let pendingSddSave: Promise<boolean> | null = null
+
 export async function saveActiveSddDraftToDisk(): Promise<boolean> {
+  if (pendingSddSave) {
+    const prevOk = await pendingSddSave
+    return prevOk ? saveActiveSddDraftToDisk() : false
+  }
   const snapshot = useSddDraftStore.getState()
   const draft = snapshot.activeDraft
   if (!draft) return true
   if (snapshot.saveStatus === 'saved' && snapshot.content === snapshot.lastSavedContent) return true
 
+  const contentToSave = snapshot.content
   useSddDraftStore.getState().setSaveStatus('saving')
-  try {
-    const result = await window.workwise.writeWorkspaceFile({
-      workspaceRoot: draft.workspaceRoot,
-      path: draft.relativePath,
-      content: snapshot.content
-    })
-    if (!result.ok) {
-      useSddDraftStore.getState().setSaveStatus('error', result.message)
+  const task = (async (): Promise<boolean> => {
+    try {
+      const result = await window.workwise.writeWorkspaceFile({
+        workspaceRoot: draft.workspaceRoot,
+        path: draft.relativePath,
+        content: contentToSave
+      })
+      if (!result.ok) {
+        useSddDraftStore.getState().setSaveStatus('error', result.message)
+        return false
+      }
+      const latest = useSddDraftStore.getState()
+      if (latest.activeDraft?.id === draft.id) {
+        latest.markSaved(contentToSave)
+      }
+      return true
+    } catch (error) {
+      useSddDraftStore.getState().setSaveStatus(
+        'error',
+        error instanceof Error ? error.message : String(error)
+      )
       return false
     }
-    const latest = useSddDraftStore.getState()
-    if (latest.activeDraft?.id === draft.id) {
-      latest.markSaved(snapshot.content)
-    }
-    return true
-  } catch (error) {
-    useSddDraftStore.getState().setSaveStatus(
-      'error',
-      error instanceof Error ? error.message : String(error)
-    )
-    return false
-  }
+  })()
+  pendingSddSave = task
+  try { return await task } finally { if (pendingSddSave === task) pendingSddSave = null }
 }

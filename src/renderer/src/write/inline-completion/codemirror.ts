@@ -276,6 +276,7 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
     private sequence = 0
     private shortTimer: number | null = null
     private longTimer: number | null = null
+    private readonly retryTimers = new Map<WriteInlineCompletionMode, number>()
     private readonly inFlightModes = new Set<WriteInlineCompletionMode>()
     private readonly pendingAfterInFlight = new Set<WriteInlineCompletionMode>()
     private readonly lastRequestStartedAt = new Map<WriteInlineCompletionMode, number>()
@@ -295,6 +296,10 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
     private schedule(state: EditorState): void {
       this.sequence += 1
       this.clearTimers()
+      if (!this.view.hasFocus) {
+        clearInlineCompletion(this.view)
+        return
+      }
 
       const requestContext = buildRequestContext(state, config)
       const shouldRequestShort = shouldRequestInlineCompletion(requestContext, config.isEnabled)
@@ -324,6 +329,10 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
     }
 
     private async requestAndRender(mode: WriteInlineCompletionMode, requestId: number): Promise<void> {
+      if (!this.view.hasFocus) {
+        clearInlineCompletion(this.view)
+        return
+      }
       const latestState = this.view.state
       const latestContext = buildRequestContext(latestState, config)
       const shouldRequest = mode === 'long'
@@ -345,9 +354,15 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
       const minInterval = inlineCompletionMinRequestInterval(mode)
       const waitMs = minInterval - (now - lastStartedAt)
       if (waitMs > 0) {
-        window.setTimeout(() => {
-          if (requestId === this.sequence) void this.requestAndRender(mode, requestId)
+        const existingRetry = this.retryTimers.get(mode)
+        if (existingRetry !== undefined) window.clearTimeout(existingRetry)
+        const timerId = window.setTimeout(() => {
+          this.retryTimers.delete(mode)
+          if (requestId === this.sequence && this.view.hasFocus) {
+            void this.requestAndRender(mode, requestId)
+          }
         }, waitMs)
+        this.retryTimers.set(mode, timerId)
         return
       }
 
@@ -371,8 +386,13 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
         }
       }
 
-      if (requestId !== this.sequence) return
+      if (requestId !== this.sequence || !this.view.hasFocus) return
       if (this.view.state !== latestState) return
+      // Never let a slower long completion overwrite an already-visible short ghost suggestion.
+      const existingCompletion = this.view.state.field(inlineCompletionState)
+      if (mode === 'long' && existingCompletion?.action.kind === 'short' && existingCompletion.anchor === latestContext.head) {
+        return
+      }
 
       const decision = evaluateInlineCompletionCandidate(latestContext, suggestion, {
         minAcceptScore: mode === 'long'
@@ -403,6 +423,8 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
     private clearTimers(): void {
       if (this.shortTimer) window.clearTimeout(this.shortTimer)
       if (this.longTimer) window.clearTimeout(this.longTimer)
+      for (const timerId of this.retryTimers.values()) window.clearTimeout(timerId)
+      this.retryTimers.clear()
       this.shortTimer = null
       this.longTimer = null
     }

@@ -22,6 +22,9 @@ export function useWriteSplitScrollSync({
 
     const echo = { editor: 0, preview: 0 }
 
+    let editorFrame = 0
+    let previewFrame = 0
+
     const bindSync = (
       source: HTMLElement,
       target: HTMLElement,
@@ -38,7 +41,7 @@ export function useWriteSplitScrollSync({
         if (pending) return
 
         pending = true
-        window.requestAnimationFrame(() => {
+        const frameId = window.requestAnimationFrame(() => {
           pending = false
           const sourceRange = source.scrollHeight - source.clientHeight
           const targetRange = target.scrollHeight - target.clientHeight
@@ -51,6 +54,8 @@ export function useWriteSplitScrollSync({
           echo[targetKey] += 1
           target.scrollTop = nextTop
         })
+        if (sourceKey === 'editor') editorFrame = frameId
+        else previewFrame = frameId
       }
     }
 
@@ -61,6 +66,8 @@ export function useWriteSplitScrollSync({
     preview.addEventListener('scroll', onPreviewScroll, { passive: true })
 
     return () => {
+      if (editorFrame) window.cancelAnimationFrame(editorFrame)
+      if (previewFrame) window.cancelAnimationFrame(previewFrame)
       editor.removeEventListener('scroll', onEditorScroll)
       preview.removeEventListener('scroll', onPreviewScroll)
     }

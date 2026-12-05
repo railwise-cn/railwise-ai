@@ -347,14 +347,22 @@ export function createWriteFileActions({
       const index = state.tabs.findIndex((tab) => tab.id === targetId)
       const remaining = state.tabs.filter((tab) => tab.id !== targetId)
       if (state.activeTabId === targetId) {
-        const next = remaining[Math.max(0, Math.min(index - 1, remaining.length - 1))]
-        if (next) {
-          // Commit the close only once the replacement document has loaded.
-          if (!await open(workspaceRoot, next.path, intent === 'discard')) return false
-        } else {
-          const request = ++openRequest
-          if (intent === 'save' && !await get().flushSave(workspaceRoot)) return false
-          if (request !== openRequest || get().activeTabId !== targetId) return false
+        if (intent === 'save' && !await get().flushSave(workspaceRoot)) return false
+        let openedReplacement = false
+        const candidates = [
+          ...remaining.slice(Math.max(0, Math.min(index - 1, remaining.length - 1))),
+          ...remaining.slice(0, Math.max(0, Math.min(index - 1, remaining.length - 1))).reverse()
+        ]
+        for (const next of candidates) {
+          if (await open(workspaceRoot, next.path, true)) {
+            openedReplacement = true
+            break
+          }
+        }
+        if (!openedReplacement) {
+          if (remaining.length > 0 && state.saveStatus === 'dirty') {
+            return false
+          }
           clearActive()
         }
       }
@@ -466,17 +474,19 @@ export function createWriteFileActions({
         const nextActiveFileKind = keepActiveFile && nextActiveFilePath
           ? isWriteImageFilePath(nextActiveFilePath) ? 'image' : 'text'
           : null
-        const nextTabs = state.tabs.map((tab) => {
-          const normalizedTab = normalizePath(tab.path)
-          if (normalizedTab === normalizePath(result.previousPath)) {
-            return { ...tab, id: result.path, path: result.path }
-          }
-          if (normalizedTab.startsWith(previousPrefix)) {
-            const nextPath = `${result.path}/${normalizedTab.slice(previousPrefix.length)}`
-            return { ...tab, id: nextPath, path: nextPath }
-          }
-          return tab
-        })
+        const nextTabs = state.tabs
+          .map((tab) => {
+            const normalizedTab = normalizePath(tab.path)
+            if (normalizedTab === normalizePath(result.previousPath)) {
+              return { ...tab, id: tabIdForPath(result.path), path: result.path }
+            }
+            if (normalizedTab.startsWith(previousPrefix)) {
+              const nextPath = `${result.path}/${normalizedTab.slice(previousPrefix.length)}`
+              return { ...tab, id: tabIdForPath(nextPath), path: nextPath }
+            }
+            return tab
+          })
+          .filter((tab) => isWriteWorkspaceFilePath(tab.path))
         const expandedDirs = new Set<string>()
         for (const dirPath of state.expandedDirs) {
           if (dirPath === result.previousPath) {
@@ -501,6 +511,9 @@ export function createWriteFileActions({
           fileTruncated: keepActiveFile ? state.fileTruncated : false,
           saveStatus: keepActiveFile ? state.saveStatus : 'saved',
           saveRevision: keepActiveFile ? state.saveRevision : 0,
+          documentRevision: keepActiveFile ? state.documentRevision : null,
+          documentBaselineKnown: keepActiveFile ? state.documentBaselineKnown : false,
+          documentConflict: keepActiveFile ? state.documentConflict : null,
           selection: nextActiveFileKind === 'text' ? state.selection : emptySelection(),
           quotedSelections: nextActiveFileKind === 'text' ? state.quotedSelections : [],
           expandedDirs,
@@ -516,7 +529,9 @@ export function createWriteFileActions({
     deleteEntry: async (workspaceRoot, path) => {
       const initial = get()
       const affectsActive = initial.activeFilePath === path || initial.activeFilePath?.startsWith(`${normalizePath(path)}/`)
-      if (affectsActive && !await get().flushSave(workspaceRoot)) return false
+      if (affectsActive && initial.saveStatus === 'dirty' && !initial.documentConflict) {
+        await get().flushSave(workspaceRoot).catch(() => false)
+      }
       openRequest += 1
       cancelExternalSyncAnimation()
       const contentBeforeDelete = get().fileContent
