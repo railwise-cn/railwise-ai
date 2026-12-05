@@ -122,6 +122,8 @@ export type DesignPptxImportResult = {
   canceled?: boolean
   document?: DesignDocumentV1
   activePageId?: string
+  /** Disk revision when reusing an already-persisted bound workspace document; null for fresh imports. */
+  persistedRevision?: number | null
   warnings?: DesignFidelityWarning[]
   /** Also returned on quality-check failure; no partial document is committed. */
   importReport?: DesignImportReportV1
@@ -164,6 +166,7 @@ export type DesignPptxRevisionSaveResult = {
   revision?: DesignPptxRevisionMetadata
   code?: 'stale_request' | 'invalid_document' | 'invalid_pptx' | 'unsafe_path' | 'write_failed'
   currentSha256?: string
+  writeBackWarning?: string
   message?: string
 }
 

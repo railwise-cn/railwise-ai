@@ -60,6 +60,7 @@ import { YuanbaoWebSearchProvider } from '../adapters/tool/yuanbao-web-search-pr
 import { buildImageGenToolProviders } from '../adapters/tool/image-gen-tool-provider.js'
 import { buildPptMasterToolProviders } from '../adapters/tool/ppt-master-tool-provider.js'
 import { buildDesignToolProviders } from '../adapters/tool/design-tool-provider.js'
+import { buildPptxToolProviders } from '../adapters/tool/pptx-tool-provider.js'
 import { buildDocumentDeliveryToolProviders } from '../adapters/tool/document-delivery-tool-provider.js'
 import { buildManagedArtifactToolProviders } from '../adapters/tool/managed-artifact-tool-provider.js'
 import { buildExternalEffectScopeToolProviders } from '../adapters/tool/external-effect-scope-tool-provider.js'
@@ -685,6 +686,7 @@ export async function createKunServeRuntime(
     beforeMutation: (input: { absolutePath: string; relativePath: string; workspaceRoot: string; threadId: string }) =>
       gitCheckpointCoordinator.beforeMutation(input)
   })
+  const pptxNativeProviders = buildPptxToolProviders()
   const larkProvider = buildLarkCliToolProvider(larkRuntime.state())
   const dingtalkProvider = dwsRuntime.toolProvider()??dingtalkRuntime.toolProvider()
   const baseToolProviders = [
@@ -709,6 +711,7 @@ export async function createKunServeRuntime(
     ...imageGenProviders.providers,
     ...pptMasterProviders.providers,
     ...designProviders.providers,
+    ...pptxNativeProviders.providers,
     ...(larkProvider ? [larkProvider] : []),
     ...(dingtalkProvider ? [dingtalkProvider] : []),
     browserRuntime.provider(),

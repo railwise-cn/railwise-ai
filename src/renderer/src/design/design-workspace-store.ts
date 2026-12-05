@@ -101,6 +101,9 @@ export type DesignWorkspaceState = {
   groupSelectedElements: () => void
   ungroupSelectedElements: () => void
   duplicateSelectedElements: () => void
+  clipboardElements: DesignElement[]
+  copySelectedElements: () => void
+  pasteClipboardElements: () => void
   applyCanvasCommand: (
     command: DesignCanvasCommandV1,
     workspaceRoot: string
@@ -345,10 +348,12 @@ function duplicateSelection(
 
 function applyCanvasOperations(
   page: DesignPage,
-  operations: ReadonlyArray<DesignCanvasOperation>
+  operations: ReadonlyArray<DesignCanvasOperation>,
+  assets: ReadonlyArray<DesignAsset> = []
 ): { page: DesignPage; selectedIds: string[] } | null {
   let nextPage = structuredClone(page)
   let selectedIds: string[] = []
+  const validAssetIds = new Set(assets.map((asset) => asset.id))
   for (const operation of operations) {
     if (operation.kind === 'add') {
       const parsed = normalizeDesignElement(operation.element)
@@ -359,7 +364,7 @@ function applyCanvasOperations(
       if (
         !normalized ||
         nextPage.elements.some((element) => element.id === normalized.id) ||
-        normalized.type === 'image'
+        (normalized.type === 'image' && (!normalized.imageAssetId || !validAssetIds.has(normalized.imageAssetId)))
       ) {
         return null
       }
@@ -450,6 +455,7 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
     saveError: null,
     assetDataUrls: {},
     appliedCommandIds: [],
+    clipboardElements: [],
 
     createNewDocument: (options) => {
       const document = createDesignDocument(options)
@@ -809,6 +815,53 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
       commitBeforeChange()
       updateActivePage(() => result.page, result.selectedIds)
     },
+    copySelectedElements: () => {
+      const page = get().getActivePage()
+      if (!page || get().selectedElementIds.length === 0) return
+      const roots = topLevelSelection(page.elements, get().selectedElementIds)
+      if (roots.length === 0) return
+      const sourceIds = new Set(collectDesignDescendantIds(page.elements, roots))
+      const copied = page.elements
+        .filter((element) => sourceIds.has(element.id))
+        .map((element) => structuredClone(element))
+      if (copied.length > 0) set({ clipboardElements: copied })
+    },
+    pasteClipboardElements: () => {
+      const page = get().getActivePage()
+      const clipboard = get().clipboardElements
+      if (!page || clipboard.length === 0) return
+      const idMap = new Map(clipboard.map((element) => [element.id, generateDesignElementId()]))
+      const childIdsSet = new Set(
+        clipboard.flatMap((element) => (element.type === 'group' ? element.childIds ?? [] : []))
+      )
+      const rootIds = clipboard
+        .filter((element) => !childIdsSet.has(element.id))
+        .map((element) => idMap.get(element.id)!)
+      const maxZ = nextZIndex(page.elements)
+      const pasted = clipboard.map((element, index) => ({
+        ...structuredClone(element),
+        id: idMap.get(element.id)!,
+        x: element.x + 20,
+        y: element.y + 20,
+        zIndex: maxZ + index,
+        ...(element.type === 'group'
+          ? {
+              childIds: (element.childIds ?? [])
+                .map((id) => idMap.get(id))
+                .filter((id): id is string => Boolean(id))
+            }
+          : {})
+      }))
+      commitBeforeChange()
+      updateActivePage(
+        (currentPage) => ({
+          ...currentPage,
+          elements: recalculateGroupBounds([...currentPage.elements, ...pasted])
+        }),
+        rootIds
+      )
+      set({ clipboardElements: pasted.map((element) => structuredClone(element)) })
+    },
     applyCanvasCommand: (command, workspaceRoot) => {
       const { document, activePageId, appliedCommandIds } = get()
       const base = {
@@ -853,7 +906,7 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
       if (page.displayMode === 'fidelity') {
         return { ...base, ok: false, code: 'operation_failed', message: 'Reference mode is read-only. Switch to editing before applying a command.' }
       }
-      const applied = applyCanvasOperations(page, command.operations)
+      const applied = applyCanvasOperations(page, command.operations, document.assets)
       if (!applied) {
         return { ...base, ok: false, code: 'operation_failed', message: 'A Design operation could not be applied.' }
       }

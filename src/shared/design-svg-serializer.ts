@@ -139,6 +139,89 @@ export type DesignSvgSerializationOptions = {
  * - 整数像素坐标
  */
 
+/**
+ * Wrap text paragraphs into visual lines constrained by `maxWidth` so long text
+ * boxes wrap automatically into `<tspan>` lines on both live canvas and export.
+ */
+export function wrapDesignTextLines(
+  rawText: string,
+  maxWidth: number,
+  fontSize: number,
+  letterSpacing = 0
+): string[] {
+  const paragraphs = rawText.split(/\r?\n/)
+  const effectiveMaxWidth = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : Number.POSITIVE_INFINITY
+  if (!Number.isFinite(effectiveMaxWidth) || fontSize <= 0) {
+    return paragraphs
+  }
+  const spacing = Number.isFinite(letterSpacing) ? letterSpacing : 0
+  const charAdvance = (ch: string): number => {
+    const code = ch.codePointAt(0) ?? 0
+    const base =
+      ch === ' ' || ch === '\t'
+        ? fontSize * 0.32
+        : code > 0x2e7f // CJK, fullwidth punctuation, symbols
+          ? fontSize * 1.0
+          : /[WMQG@#%&]/.test(ch)
+            ? fontSize * 0.8
+            : /[ilI1.,;:'"|!()[\]]/.test(ch)
+              ? fontSize * 0.34
+              : fontSize * 0.58
+    return base + spacing
+  }
+  const measure = (text: string): number => {
+    let total = 0
+    for (const ch of text) total += charAdvance(ch)
+    return total
+  }
+
+  const wrapped: string[] = []
+  for (const para of paragraphs) {
+    if (!para || measure(para) <= effectiveMaxWidth) {
+      wrapped.push(para)
+      continue
+    }
+    let current = ''
+    let currentWidth = 0
+    // Tokenize into Latin words/spaces and individual CJK characters for natural wrapping
+    const tokens = para.match(/[A-Za-z0-9_.,;:!?'"-]+|\s+|./gu) ?? [para]
+    for (const token of tokens) {
+      const tokenWidth = measure(token)
+      if (current && currentWidth + tokenWidth > effectiveMaxWidth) {
+        if (/^\s+$/.test(token)) {
+          wrapped.push(current)
+          current = ''
+          currentWidth = 0
+          continue
+        }
+        wrapped.push(current.trimEnd())
+        current = ''
+        currentWidth = 0
+      }
+      if (!current && tokenWidth > effectiveMaxWidth && token.length > 1) {
+        // Hard-break an overlong single token across lines
+        for (const ch of token) {
+          const w = charAdvance(ch)
+          if (current && currentWidth + w > effectiveMaxWidth) {
+            wrapped.push(current)
+            current = ch
+            currentWidth = w
+          } else {
+            current += ch
+            currentWidth += w
+          }
+        }
+      } else {
+        if (!current && /^\s+$/.test(token)) continue
+        current += token
+        currentWidth += tokenWidth
+      }
+    }
+    if (current || paragraphs.length === 0) wrapped.push(current)
+  }
+  return wrapped
+}
+
 /** 单个元素 → SVG 节点字符串（不含外层 <svg>） */
 export function elementToSvgString(
   element: DesignElement,
@@ -185,8 +268,8 @@ export function elementToSvgString(
 
     case 'text': {
       const rawText = element.text ?? ''
-      const lines = rawText.split(/\r?\n/)
       const fontSize = element.fontSize ?? 24
+      const lines = wrapDesignTextLines(rawText, element.w, fontSize, element.letterSpacing ?? 0)
       const fontFamily = element.fontFamily ?? DEFAULT_DESIGN_FONT_FAMILY
       const fontWeight = element.fontWeight ?? 'normal'
       const lineStep = Math.round(fontSize * (element.lineHeight ?? 1.35))
@@ -194,7 +277,7 @@ export function elementToSvgString(
       const textAnchor = element.textAlign === 'center' ? 'middle' : element.textAlign === 'right' ? 'end' : 'start'
       const textX = element.textAlign === 'center' ? element.x + element.w / 2 : element.textAlign === 'right' ? element.x + element.w : element.x
       const inner = lines.length <= 1
-        ? escapeXml(rawText)
+        ? escapeXml(lines[0] ?? rawText)
         : lines.map((line, index) => `<tspan x="${textX}" dy="${index === 0 ? 0 : lineStep}">${escapeXml(line || ' ')}</tspan>`).join('')
       return `<text x="${textX}" y="${element.y + fontSize}" font-family="${escapeXmlAttribute(fontFamily)}" font-size="${fontSize}" font-weight="${escapeXmlAttribute(fontWeight)}"${letterSpacingAttr} text-anchor="${textAnchor}" fill="${fill}" ${styleStr} ${transform ? `transform="${transform}"` : ''}>${inner}</text>`
     }

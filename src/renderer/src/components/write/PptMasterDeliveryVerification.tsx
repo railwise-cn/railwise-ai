@@ -182,7 +182,7 @@ export function PptMasterDeliveryVerification({
       useDesignWorkspaceStore.setState({ workspaceRoot })
       useDesignWorkspaceStore.getState().loadDocument(imported.document, {
         activePageId: imported.activePageId,
-        persistedRevision: null
+        persistedRevision: imported.persistedRevision ?? null
       })
       useChatStore.getState().setRoute('design')
     } catch (cause) {

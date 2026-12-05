@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   documentToSvgStrings,
   elementToSvgString,
-  pageToSvgString
+  pageToSvgString,
+  wrapDesignTextLines
 } from './design-svg-serializer'
 import {
   createDesignDocument,
@@ -213,5 +214,20 @@ describe('documentToSvgStrings', () => {
     expect(svgs).toHaveLength(2)
     expect(svgs[0]).toContain('viewBox')
     expect(svgs[1]).toContain('viewBox')
+  })
+
+  it('automatically wraps wide text boxes into multiple <tspan> lines', () => {
+    const wrapped = wrapDesignTextLines('轨道交通长期沉降监测专项分析报告', 160, 24)
+    expect(wrapped.length).toBeGreaterThan(1)
+    const el = createDesignElement('text', {
+      x: 20,
+      y: 20,
+      w: 160,
+      h: 120,
+      text: '轨道交通长期沉降监测专项分析报告',
+      fontSize: 24
+    })
+    const svg = elementToSvgString(el)
+    expect(svg).toContain('<tspan')
   })
 })

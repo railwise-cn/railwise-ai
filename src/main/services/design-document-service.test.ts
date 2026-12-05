@@ -502,7 +502,7 @@ describe('Design document persistence', () => {
       bytes: editedBytes
     })
     if (!saved.ok || !saved.revision) throw new Error('Fixture save failed.')
-    const revisionDirectory = join(root, '.workwise', 'design', 'assets', documentId, 'revisions')
+    const revisionDirectory = join(root, '.workwise', 'design', 'backups', documentId)
     const pointerPath = join(revisionDirectory, 'current-revision.json')
     const priorPointer = await readFile(pointerPath, 'utf8')
 
@@ -534,9 +534,8 @@ describe('Design document persistence', () => {
       root,
       '.workwise',
       'design',
-      'assets',
+      'backups',
       documentId,
-      'revisions',
       `${saved.revision.sha256}.pptx`
     )
     await writeFile(revisionPath, Buffer.from('PK\x03\x04tampered'))

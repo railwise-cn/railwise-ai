@@ -472,6 +472,13 @@ export type SendTurnOptions = {
     pageId: string
     expectedRevision: number
   }
+  guiPptx?: {
+    workspaceRoot: string
+    documentId: string
+    slideId: string
+    slideIndex: number
+    revision: number
+  }
   attachmentIds?: string[]
   workspaceReferences?: Array<{ path: string; kind: 'file' | 'directory' }>
   capabilityReferences?: CallableCapabilityReference[]

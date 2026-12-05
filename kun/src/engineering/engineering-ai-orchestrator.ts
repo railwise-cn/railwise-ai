@@ -442,7 +442,7 @@ export class EngineeringAiOrchestrator {
             'delegate_task', 'memory_create', 'memory_update',
             'propose_document', 'read_delivery_sources', 'export_document', 'analyze_delivery_monitoring', 'read_task_context',
             'publish_artifact', 'read_artifact',
-            'ppt_master', 'ppt_master_env', 'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check',
+            'ppt_master_env', 'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check',
             'generate_image', 'schedule_task', 'list_schedules',
             'web_fetch', 'web_search'
           ]

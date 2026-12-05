@@ -557,6 +557,7 @@ export class TurnService {
       capabilityReferences: input.request.capabilityReferences,
       guiPlan: input.request.guiPlan,
       guiDesign: input.request.guiDesign,
+      guiPptx: input.request.guiPptx,
       mode: input.request.mode,
       disableUserInput: input.request.disableUserInput,
       idempotencyKey
@@ -1066,6 +1067,7 @@ function sameIdempotentTurnRequest(
     capabilityReferences?: unknown
     guiPlan?: unknown
     guiDesign?: unknown
+    guiPptx?: unknown
     mode?: string
     disableUserInput?: boolean
   },
@@ -1085,6 +1087,7 @@ function sameIdempotentTurnRequest(
     && JSON.stringify(existing.capabilityReferences ?? []) === JSON.stringify(request.capabilityReferences ?? [])
     && JSON.stringify(existing.guiPlan ?? null) === JSON.stringify(request.guiPlan ?? null)
     && JSON.stringify(existing.guiDesign ?? null) === JSON.stringify(request.guiDesign ?? null)
+    && JSON.stringify(existing.guiPptx ?? null) === JSON.stringify(request.guiPptx ?? null)
     && (existing.mode ?? '') === (request.mode ?? '')
     && Boolean(existing.disableUserInput) === Boolean(request.disableUserInput)
 }

@@ -2723,6 +2723,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
             ok: true,
             document: existingBound.document,
             activePageId: existingBound.activePageId,
+            persistedRevision: existingBound.document.revision,
             warnings: []
           }
         }

@@ -307,6 +307,15 @@ export class WorkWiseRuntimeProvider implements AgentProvider {
         expectedRevision: options.guiDesign.expectedRevision
       }
     }
+    if (options?.guiPptx) {
+      body.guiPptx = {
+        workspaceRoot: options.guiPptx.workspaceRoot,
+        documentId: options.guiPptx.documentId,
+        slideId: options.guiPptx.slideId,
+        slideIndex: options.guiPptx.slideIndex,
+        revision: options.guiPptx.revision
+      }
+    }
     if (options?.attachmentIds?.length) {
       body.attachmentIds = options.attachmentIds
     }

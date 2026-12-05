@@ -13,6 +13,7 @@ import type {
   ToolHostResult,
   GuiDesignContext,
   GuiPlanContext,
+  GuiPptxContext,
   ToolProviderKind
 } from '../ports/tool-host.js'
 import type { ModelCapabilityMetadata } from '../contracts/capabilities.js'
@@ -91,6 +92,10 @@ import { CREATE_PLAN_TOOL_NAME } from '../adapters/tool/create-plan-tool.js'
 import { GET_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_NAME } from '../adapters/tool/goal-tools.js'
 import { TODO_LIST_TOOL_NAME, TODO_WRITE_TOOL_NAME } from '../adapters/tool/todo-tools.js'
 import { DESIGN_APPLY_CANVAS_COMMANDS_TOOL_NAME } from '../adapters/tool/design-tool-provider.js'
+import {
+  PPTX_INSERT_IMAGE_TOOL_NAME,
+  PPTX_PROPOSE_OPERATIONS_TOOL_NAME
+} from '../adapters/tool/pptx-tool-provider.js'
 import { parseDshUiBlocks } from '../contracts/dsh-ui.js'
 import { shellRuntimeInstruction } from '../adapters/tool/builtin-tool-utils.js'
 import { RUNTIME_RESOURCE_LIMITS_V1 } from '../contracts/resource-limits.js'
@@ -483,7 +488,8 @@ function userInputUnavailableInstruction(): string {
 export function allowedToolNamesWithGuiStateTools(
   allowedToolNames: readonly string[] | undefined,
   activeGoal: boolean,
-  activeDesign: boolean
+  activeDesign: boolean,
+  activePptx = false
 ): readonly string[] | undefined {
   if (!allowedToolNames) return allowedToolNames
   const next = new Set(allowedToolNames)
@@ -494,6 +500,10 @@ export function allowedToolNamesWithGuiStateTools(
   next.add(TODO_LIST_TOOL_NAME)
   next.add(TODO_WRITE_TOOL_NAME)
   if (activeDesign) next.add(DESIGN_APPLY_CANVAS_COMMANDS_TOOL_NAME)
+  if (activePptx) {
+    next.add(PPTX_PROPOSE_OPERATIONS_TOOL_NAME)
+    next.add(PPTX_INSERT_IMAGE_TOOL_NAME)
+  }
   return [...next]
 }
 
@@ -1133,6 +1143,9 @@ export class AgentLoop {
     const activeDesignContext = turn?.guiDesign
       ? { ...turn.guiDesign, turnId }
       : undefined
+    const activePptxContext = turn?.guiPptx
+      ? { ...turn.guiPptx, turnId }
+      : undefined
     const budgetGate = await this.checkBudgetGate(thread, threadId, turnId)
     if (budgetGate === 'blocked') return 'blocked'
     const loadedItems = await this.opts.sessionStore.loadItems(threadId)
@@ -1315,7 +1328,8 @@ export class AgentLoop {
     const skillAllowedToolNames = allowedToolNamesWithGuiStateTools(
       skillResolution.allowedToolNames,
       activeGoalInstruction !== null,
-      activeDesignContext !== undefined
+      activeDesignContext !== undefined,
+      activePptxContext !== undefined
     )
     const generalAllowedToolNames = intersectAgentToolAllowlist(
       skillAllowedToolNames,
@@ -1339,6 +1353,7 @@ export class AgentLoop {
       threadMode: lockedEngineeringPlanTurn ? 'agent' : effectiveMode,
       ...(activePlanContext ? { guiPlan: activePlanContext } : {}),
       ...(activeDesignContext ? { guiDesign: activeDesignContext } : {}),
+      ...(activePptxContext ? { guiPptx: activePptxContext } : {}),
       model: modelCapabilities,
       activeSkillIds: skillResolution.activeSkillIds,
       activeSkillResources: skillResolution.activeSkillResources,
@@ -2077,6 +2092,7 @@ export class AgentLoop {
       threadMode: lockedEngineeringPlanTurn ? 'agent' : effectiveMode,
       activePlanContext: lockedEngineeringPlanTurn ? undefined : activePlanContext,
       activeDesignContext: lockedEngineeringPlanTurn ? undefined : activeDesignContext,
+      activePptxContext: lockedEngineeringPlanTurn ? undefined : activePptxContext,
       modelCapabilities,
       activeSkillIds: skillResolution.activeSkillIds,
       activeSkillResources: skillResolution.activeSkillResources,
@@ -2147,6 +2163,7 @@ export class AgentLoop {
     threadMode?: 'agent' | 'plan'
     activePlanContext?: GuiPlanContext
     activeDesignContext?: GuiDesignContext
+    activePptxContext?: GuiPptxContext
     modelCapabilities: ModelCapabilityMetadata
     activeSkillIds: readonly string[]
     activeSkillResources?: ToolHostContext['activeSkillResources']
@@ -2353,6 +2370,7 @@ export class AgentLoop {
     threadMode?: 'agent' | 'plan'
     activePlanContext?: GuiPlanContext
     activeDesignContext?: GuiDesignContext
+    activePptxContext?: GuiPptxContext
     modelCapabilities: ModelCapabilityMetadata
     activeSkillIds: readonly string[]
     activeSkillResources?: ToolHostContext['activeSkillResources']
@@ -2373,6 +2391,7 @@ export class AgentLoop {
       threadMode: input.threadMode,
       ...(input.activePlanContext ? { guiPlan: input.activePlanContext } : {}),
       ...(input.activeDesignContext ? { guiDesign: input.activeDesignContext } : {}),
+      ...(input.activePptxContext ? { guiPptx: input.activePptxContext } : {}),
       model: input.modelCapabilities,
       activeSkillIds: input.activeSkillIds,
       activeSkillResources: input.activeSkillResources,

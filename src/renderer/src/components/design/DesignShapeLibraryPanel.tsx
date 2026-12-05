@@ -7,16 +7,16 @@ type Props = {
   onInsertPreset: (presetName: string) => void | Promise<void>
 }
 
-/** 常用形状分类（中英双语标签 + 关键词） */
-const SHAPE_CATEGORIES: Array<{ id: string; labelZh: string; labelEn: string; keywords: string[] }> = [
-  { id: 'arrow', labelZh: '箭头', labelEn: 'Arrows', keywords: ['arrow', 'chevron', 'pentagon'] },
-  { id: 'flowchart', labelZh: '流程图', labelEn: 'Flowchart', keywords: ['flowchart', 'process', 'decision', 'merge', 'extract'] },
-  { id: 'star', labelZh: '星形', labelEn: 'Stars & Ribbons', keywords: ['star', 'ribbon', 'burst'] },
-  { id: 'callout', labelZh: '标注', labelEn: 'Callouts', keywords: ['callout'] },
-  { id: 'rect', labelZh: '矩形', labelEn: 'Rectangles', keywords: ['rect', 'round', 'snip'] },
-  { id: 'circle', labelZh: '圆形与弧', labelEn: 'Circles & Arcs', keywords: ['ellipse', 'pie', 'arc', 'chord', 'donut', 'moon'] },
-  { id: 'triangle', labelZh: '三角形与多边形', labelEn: 'Triangles & Polygons', keywords: ['triangle', 'diamond', 'hexagon', 'octagon', 'trapezoid'] },
-  { id: 'action', labelZh: '动作按钮', labelEn: 'Action Buttons', keywords: ['actionbutton'] }
+/** 常用形状分类（i18n 键 + 关键词） */
+const SHAPE_CATEGORIES: Array<{ id: string; labelKey: string; keywords: string[] }> = [
+  { id: 'arrow', labelKey: 'designShapeCategoryArrow', keywords: ['arrow', 'chevron', 'pentagon'] },
+  { id: 'flowchart', labelKey: 'designShapeCategoryFlowchart', keywords: ['flowchart', 'process', 'decision', 'merge', 'extract'] },
+  { id: 'star', labelKey: 'designShapeCategoryStar', keywords: ['star', 'ribbon', 'burst'] },
+  { id: 'callout', labelKey: 'designShapeCategoryCallout', keywords: ['callout'] },
+  { id: 'rect', labelKey: 'designShapeCategoryRect', keywords: ['rect', 'round', 'snip'] },
+  { id: 'circle', labelKey: 'designShapeCategoryCircle', keywords: ['ellipse', 'pie', 'arc', 'chord', 'donut', 'moon'] },
+  { id: 'triangle', labelKey: 'designShapeCategoryTriangle', keywords: ['triangle', 'diamond', 'hexagon', 'octagon', 'trapezoid'] },
+  { id: 'action', labelKey: 'designShapeCategoryAction', keywords: ['actionbutton'] }
 ]
 
 function shapeGlyphSvg(name: string): ReactElement {
@@ -69,8 +69,7 @@ function shapeGlyphSvg(name: string): ReactElement {
  * 负责搜索、分类、几何缩略图预览和一键插入。
  */
 export function DesignShapeLibraryPanel({ presetShapes, onInsertPreset }: Props): ReactElement {
-  const { t, i18n } = useTranslation('common')
-  const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language)
+  const { t } = useTranslation('common')
   const [query, setQuery] = useState('')
 
   const searchResults = useMemo(() => {
@@ -82,12 +81,12 @@ export function DesignShapeLibraryPanel({ presetShapes, onInsertPreset }: Props)
   const categorized = useMemo(() => {
     return SHAPE_CATEGORIES.map((cat) => ({
       id: cat.id,
-      label: zh ? cat.labelZh : cat.labelEn,
+      label: t(cat.labelKey),
       shapes: presetShapes.filter((name) =>
         cat.keywords.some((kw) => name.toLowerCase().includes(kw))
       ).slice(0, 8)
     })).filter((cat) => cat.shapes.length > 0)
-  }, [presetShapes, zh])
+  }, [presetShapes, t])
 
   return (
     <div className="flex h-full flex-col">

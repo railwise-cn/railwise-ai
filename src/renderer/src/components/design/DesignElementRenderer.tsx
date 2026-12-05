@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react'
 import { formatSvgColor, type DesignElement } from '@shared/design-document'
-import { computePathLocalTransform, DEFAULT_DESIGN_FONT_FAMILY } from '@shared/design-svg-serializer'
+import {
+  computePathLocalTransform,
+  DEFAULT_DESIGN_FONT_FAMILY,
+  wrapDesignTextLines
+} from '@shared/design-svg-serializer'
 
 /**
  * 把单个 DesignElement 渲染为对应的 SVG 子节点。
@@ -106,8 +110,8 @@ export function DesignElementRenderer({
 
     case 'text': {
       const rawText = element.text ?? ''
-      const lines = rawText.split(/\r?\n/)
       const fontSize = element.fontSize ?? 24
+      const lines = wrapDesignTextLines(rawText, element.w, fontSize, element.letterSpacing ?? 0)
       const lineStep = Math.round(fontSize * (element.lineHeight ?? 1.35))
       const textX = element.textAlign === 'center'
         ? element.x + element.w / 2
@@ -127,7 +131,7 @@ export function DesignElementRenderer({
           {...(transform ? { transform } : {})}
         >
           {lines.length <= 1
-            ? rawText
+            ? (lines[0] ?? rawText)
             : lines.map((line, index) => (
               <tspan key={`${element.id}-line-${index}`} x={textX} dy={index === 0 ? 0 : lineStep}>
                 {line || ' '}

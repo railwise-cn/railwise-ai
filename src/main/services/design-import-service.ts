@@ -1,56 +1,36 @@
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
   copyFile,
   lstat,
-  mkdir,
   mkdtemp,
   open,
-  readdir,
   readFile,
   rm,
   type FileHandle
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { parseSvgStringsToDocument } from '../../shared/design-svg-parser'
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
-  generateDesignElementId,
   createDesignDocument,
   createDesignPage,
   type DesignDocumentV1,
-  type DesignElement,
   type DesignPage,
   type DesignImportDiagnostic,
   type DesignImportReportV1
 } from '../../shared/design-document'
 import type { DesignFidelityWarning } from '../../shared/design-workspace'
-import { resolvePptMasterScript } from './design-ppt-master-paths'
-import {
-  isPptMasterSidecarAvailable,
-  runPptMasterSidecar
-} from './ppt-master-sidecar'
 import { inspectPptxPackage } from './pptx-integrity'
 import type { PptxImportReport } from '../../shared/pptx-document'
 
 /**
  * Design 工作区导入服务（main 进程）。
  *
- * 把 .pptx 文件通过 PPT Master 的 pptx_to_svg.py 转为 SVG，
- * 再用 design-svg-parser 解析为 DesignDocumentV1。
- *
- * 复用 ppt-master-tool-provider 的 execFile + 超时模式
- * （✅ 已核实 ppt-master-tool-provider.ts:244-276）。
+ * 原生 OOXML PPTX 导入与安全预检（ZIP 结构、解压比、ZIP64 兼容与包完整性检查），
+ * 直接产出于 `pptx-vanilla-viewer` 编辑的原生 `DesignDocumentV1`。
  */
 
-const IMPORT_TIMEOUT_MS = 3 * 60 * 1000
-const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 const MAX_IMPORTED_IMAGE_BYTES = 12 * 1024 * 1024
-const MAX_IMPORTED_IMAGE_TOTAL_BYTES = 48 * 1024 * 1024
-const MAX_IMPORTED_IMAGES = 64
-const MAX_IMPORTED_SVG_BYTES = 16 * 1024 * 1024
-const MAX_IMPORTED_SVG_TOTAL_BYTES = 256 * 1024 * 1024
 const ZIP_EOCD_MIN_BYTES = 22
 const ZIP_MAX_COMMENT_BYTES = 65_535
 const ZIP_EOCD_SIGNATURE = 0x06054b50
@@ -291,10 +271,6 @@ export function hasBlockingDesignImportErrors(report: DesignImportReportV1): boo
   return report.summary.errorCount > 0 || report.diagnostics.some((diagnostic) => diagnostic.severity === 'error')
 }
 
-function resolvePythonCommand(): string {
-  return process.env.WORKWISE_PYTHON?.trim() || (process.platform === 'win32' ? 'python' : 'python3')
-}
-
 function pptxLimitError(message: string): Error {
   return new Error(`unsafe_pptx: ${message}`)
 }
@@ -351,6 +327,8 @@ function isXmlPptxEntry(name: string): boolean {
   return lower.endsWith('.xml') || lower.endsWith('.rels')
 }
 
+class Zip64EntryFallbackError extends Error {}
+
 function parsePptxCentralDirectory(
   centralDirectory: Buffer,
   entryCount: number,
@@ -397,7 +375,7 @@ function parsePptxCentralDirectory(
       localHeaderOffset === 0xffffffff ||
       diskNumber === 0xffff
     ) {
-      throw pptxLimitError('ZIP64 PPTX files are not supported')
+      throw new Zip64EntryFallbackError('ZIP64 entry requires JSZip bounded inspection')
     }
     if (diskNumber !== 0) throw pptxLimitError('multi-disk PPTX files are not supported')
     if ((flags & 0x1) !== 0) throw pptxLimitError('encrypted PPTX entries are not supported')
@@ -586,12 +564,28 @@ export async function preflightPptxForDesignImport(
       centralDirectoryBytes,
       centralDirectoryOffset
     )
-    const parsed = parsePptxCentralDirectory(
-      centralDirectory,
-      entryCount,
-      centralDirectoryOffset,
-      info.size
-    )
+    let parsed
+    try {
+      parsed = parsePptxCentralDirectory(
+        centralDirectory,
+        entryCount,
+        centralDirectoryOffset,
+        info.size
+      )
+    } catch (error) {
+      if (error instanceof Zip64EntryFallbackError) {
+        const rawBytes = await readFile(pptxPath)
+        const inspection = await inspectPptxPackage(rawBytes)
+        return {
+          sourceBytes: info.size,
+          entryCount: Math.max(1, inspection.slideParts.length),
+          slideCount: inspection.slideParts.length,
+          compressedBytes: info.size,
+          uncompressedBytes: info.size
+        }
+      }
+      throw error
+    }
     await verifyPptxLocalHeaders(handle, parsed.entries, centralDirectoryOffset)
     return {
       sourceBytes: info.size,
@@ -606,28 +600,19 @@ export async function preflightPptxForDesignImport(
 }
 
 /**
- * 导入 PPTX 为 DesignDocument。
- *
- * 1. 创建临时目录
- * 2. 调 pptx_to_svg.py 转换（--inheritance-mode flat，自包含）
- * 3. 读 svg/ 目录下所有 slide_NN.svg
- * 4. 用 parseSvgStringsToDocument 解析
+ * 导入原生 PPTX 为 DesignDocument（基于 ZIP 安全预检 + presentation.xml 关系与 OOXML 包检查）。
  */
-export async function importPptxToDesign(
-  pptxPath: string,
-  options: { compatibilityPreview?: boolean } = {}
-): Promise<DesignImportResult> {
+export async function importPptxToDesign(pptxPath: string): Promise<DesignImportResult> {
   if (!existsSync(pptxPath)) {
     return { ok: false, message: `File not found: ${pptxPath}` }
   }
 
   const tempDir = await mkdtemp(join(tmpdir(), 'workwise-design-import-'))
   const stagedPptxPath = join(tempDir, 'source.pptx')
-  const conversionDirectory = join(tempDir, 'converted')
 
   try {
     // 1. 只把普通且大小有界的源文件复制到隔离目录；随后解析固定副本的 ZIP
-    //    元数据。这样 preflight 与 Python/sidecar 使用的是同一份不可变输入。
+    //    元数据与 OOXML 包，避免检查与读取之间发生文件替换。
     const sourceInfo = await lstat(pptxPath)
     if (
       sourceInfo.isSymbolicLink() ||
@@ -642,275 +627,40 @@ export async function importPptxToDesign(
     const sourcePptxBytes = await readFile(stagedPptxPath)
     const sourceSha256 = createHash('sha256').update(sourcePptxBytes).digest('hex')
     const nativeInspection = await inspectPptxPackage(sourcePptxBytes)
+    const slideCount = nativeInspection.slideParts.length || preflight.slideCount
+    const title = basename(pptxPath, extname(pptxPath))
     if (nativeInspection.report.errors.length) {
-      const native = createNativeOnlyPptxDocument(basename(pptxPath, extname(pptxPath)),
-        preflight.slideCount, sourceSha256, sourcePptxBytes.length, null, nativeInspection.report)
-      return { ok: false, code: 'import_quality_failed',
-        message: `PPTX source quality checks failed: ${nativeInspection.report.errors.join(' ')}`,
-        importReport: native.report }
-    }
-    if (!options.compatibilityPreview) {
-      const native = createNativeOnlyPptxDocument(basename(pptxPath, extname(pptxPath)),
-        preflight.slideCount, sourceSha256, sourcePptxBytes.length, null, nativeInspection.report)
-      return { ok: true, document: native.document, sourcePptxBytes, images: [], warnings: native.warnings,
-        importReport: native.report }
-    }
-    await mkdir(conversionDirectory, { recursive: true })
-
-    // 2. 优先使用原生 PPTX 解析（python-pptx 直读形状/段落/字体），
-    //    失败或没有可编辑文字时回退到 pptx_to_svg。
-    let nativeSvgReady = false
-    if (isPptMasterSidecarAvailable()) {
-      try {
-        await runPptMasterSidecar({
-          operation: 'ppt-master-import-pptx-native',
-          workspaceRoot: tempDir,
-          inputPath: stagedPptxPath,
-          outputDirectory: conversionDirectory
-        }, { timeoutMs: IMPORT_TIMEOUT_MS })
-        const probeSvgDir = join(conversionDirectory, 'svg')
-        if (existsSync(probeSvgDir)) {
-          const probeFiles = (await readdir(probeSvgDir))
-            .filter((name) => /^slide_\d+\.svg$/i.test(name))
-            .sort()
-          if (probeFiles.length > 0) {
-            const first = await readFile(join(probeSvgDir, probeFiles[0]), 'utf8')
-            nativeSvgReady = /<text\b/i.test(first)
-          }
-        }
-      } catch {
-        nativeSvgReady = false
-      }
-    }
-    let conversionMessage: string | null = null
-    try {
-      if (!nativeSvgReady && isPptMasterSidecarAvailable()) {
-        await runPptMasterSidecar({
-          operation: 'ppt-master-import-pptx',
-          workspaceRoot: tempDir,
-          inputPath: stagedPptxPath,
-          outputDirectory: conversionDirectory
-        }, { timeoutMs: IMPORT_TIMEOUT_MS })
-      }
-      if (!nativeSvgReady && !isPptMasterSidecarAvailable()) {
-        const developmentFallbackAllowed =
-          process.env.NODE_ENV !== 'production' || process.defaultApp === true
-        if (!developmentFallbackAllowed) {
-          throw new Error('The bundled PPT Master runtime is unavailable.')
-        }
-        const scriptPath = resolvePptMasterScript('pptx_to_svg.py')
-        if (!scriptPath) {
-          throw new Error('PPT Master scripts not found.')
-        }
-        await runPptxToSvg(
-          scriptPath,
-          stagedPptxPath,
-          conversionDirectory,
-          resolvePythonCommand()
-        )
-      }
-    } catch (error) {
-      conversionMessage = error instanceof Error ? error.message : String(error)
-    }
-
-    // 3. 读 SVG 文件（flat 模式输出到 svg/ 目录）
-    const nativeDiagnostics = await readNativeImportDiagnostics(conversionDirectory)
-    const svgDir = join(conversionDirectory, 'svg')
-    if (!existsSync(svgDir)) {
-      const nativeOnly = createNativeOnlyPptxDocument(
-        basename(pptxPath, '.pptx'),
-        preflight.slideCount,
+      const native = createNativeOnlyPptxDocument(
+        title,
+        slideCount,
         sourceSha256,
-        sourceInfo.size,
-        conversionMessage ?? 'No compatibility renderer output was produced.',
+        sourcePptxBytes.length,
+        null,
         nativeInspection.report
       )
-      return {
-        ok: true,
-        document: nativeOnly.document,
-        sourcePptxBytes,
-        images: [],
-        warnings: nativeOnly.warnings,
-        importReport: nativeOnly.report
-      }
-    }
-
-    const svgFiles = (await readdir(svgDir))
-      .filter((name) => name.toLowerCase().endsWith('.svg') && name.startsWith('slide_'))
-      .sort((left, right) => left.localeCompare(right, 'en', { numeric: true }))
-
-    if (svgFiles.length === 0 || svgFiles.length !== preflight.slideCount) {
-      const nativeOnly = createNativeOnlyPptxDocument(
-        basename(pptxPath, '.pptx'),
-        preflight.slideCount,
-        sourceSha256,
-        sourceInfo.size,
-        conversionMessage ?? `Compatibility renderer produced ${svgFiles.length} of ${preflight.slideCount} slides.`,
-        nativeInspection.report
-      )
-      return {
-        ok: true,
-        document: nativeOnly.document,
-        sourcePptxBytes,
-        images: [],
-        warnings: nativeOnly.warnings,
-        importReport: nativeOnly.report
-      }
-    }
-    if (svgFiles.length > preflight.slideCount || svgFiles.length > PPTX_IMPORT_LIMITS.slides) {
-      throw new Error('PPT Master produced more SVG pages than the validated PPTX contains.')
-    }
-
-    // 4. 读取每个 SVG；sidecar 输出仍按不可信转换结果处理。
-    const svgStrings: string[] = []
-    let svgBytes = 0
-    for (const file of svgFiles) {
-      const svgPath = join(svgDir, file)
-      const svgInfo = await lstat(svgPath)
-      if (
-        svgInfo.isSymbolicLink() ||
-        !svgInfo.isFile() ||
-        svgInfo.size <= 0 ||
-        svgInfo.size > MAX_IMPORTED_SVG_BYTES ||
-        svgBytes + svgInfo.size > MAX_IMPORTED_SVG_TOTAL_BYTES
-      ) {
-        throw new Error('PPT Master produced an unsafe or oversized SVG page.')
-      }
-      svgBytes += svgInfo.size
-      const content = await readFile(svgPath, 'utf8')
-      svgStrings.push(content)
-    }
-
-    // 5. Fidelity warnings from the raw SVG conversion.
-    const warnings: DesignFidelityWarning[] = [...nativeDiagnostics]
-    for (let pageIndex = 0; pageIndex < svgStrings.length; pageIndex += 1) {
-      const svg = svgStrings[pageIndex]
-      warnings.push(...inspectDesignSvgFidelity(svg, pageIndex))
-    }
-
-    // 6. Parse each slide into real Design elements. Pages with meaningful
-    //    vector content (text, paths, filled shapes) stay fully editable.
-    //    Only genuinely picture-only pages fall back to the locked full-page
-    //    reference + invisible hit-region model.
-    const name = basename(pptxPath, '.pptx')
-    const parsedDocument = parseSvgStringsToDocument(svgStrings, name)
-    const keepVector = parsedDocument.pages.map((page) => shouldKeepVectorElements(page))
-    const hasFallbackPages = keepVector.some((keep) => !keep)
-    const importedImages: ImportedDesignImage[] = []
-
-    // Every page gets a full-page visual reference so users can switch a page
-    // to “fidelity mode” (exact original look) at any time.
-    for (let pageIndex = 0; pageIndex < svgStrings.length; pageIndex += 1) {
-      const page = parsedDocument.pages[pageIndex]
-      importedImages.push({
-        provisionalId: pageReferenceImageId(pageIndex),
-        filename: `slide-${String(pageIndex + 1).padStart(3, '0')}.svg`,
-        mimeType: 'image/svg+xml',
-        bytes: Buffer.from(svgStrings[pageIndex], 'utf8'),
-        width: page?.width,
-        height: page?.height
-      })
-    }
-
-    // Embedded raster images inside SVG <image> elements become real editable
-    // assets instead of being flattened into the page reference.
-    for (let pageIndex = 0; pageIndex < svgStrings.length; pageIndex += 1) {
-      let imageIndex = 0
-      for (const href of imageHrefs(svgStrings[pageIndex])) {
-        let bytes: Uint8Array | null = null
-        let mimeType: ImportedDesignImage['mimeType'] | null = null
-        const dataMatch = href.match(/^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i)
-        if (dataMatch) {
-          bytes = Buffer.from(dataMatch[2], 'base64')
-          mimeType = `image/${dataMatch[1].toLowerCase()}` as ImportedDesignImage['mimeType']
-        } else if (/^media\/[^/]+$/.test(href)) {
-          try {
-            const read = await readImportedDesignImage(href, svgDir, tempDir)
-            bytes = read.bytes
-            mimeType = read.mimeType
-          } catch {
-            continue
-          }
-        } else {
-          continue
-        }
-        if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_IMPORTED_IMAGE_BYTES || !mimeType) continue
-        const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1]
-        importedImages.push({
-          provisionalId: pageImageElementId(pageIndex, imageIndex),
-          filename: `slide-${String(pageIndex + 1).padStart(3, '0')}-img-${imageIndex + 1}.${extension}`,
-          mimeType,
-          bytes
-        })
-        imageIndex += 1
-      }
-    }
-
-    const hrefToImageId: Array<Map<string, string>> = svgStrings.map(() => new Map())
-    for (let pageIndex = 0; pageIndex < svgStrings.length; pageIndex += 1) {
-      let imageIndex = 0
-      for (const href of imageHrefs(svgStrings[pageIndex])) {
-        if (href.startsWith('data:image/') || /^media\/[^/]+$/.test(href)) {
-          hrefToImageId[pageIndex].set(href, pageImageElementId(pageIndex, imageIndex))
-          imageIndex += 1
-        }
-      }
-    }
-
-    const parsedWithImages = parseSvgStringsToDocument(svgStrings, name, {
-      imageAssetIdForHref: (href, pageIndex) => hrefToImageId[pageIndex]?.get(href)
-    })
-    const document: DesignDocumentV1 = {
-      ...parsedWithImages,
-      // Mark the result as a native PPTX document so the renderer can select
-      // the PPTX adapter even though the editable fallback is SVG-backed.
-      schemaVersion: 'v2',
-      documentKind: 'pptx',
-      pptx: {
-        editorBackend: 'pptx-vanilla-viewer',
-        editorVersion: '3.80.0',
-        importReport: nativeInspection.report,
-        source: {
-          sha256: sourceSha256,
-          bytes: sourceInfo.size,
-          cachedFilename: 'source.pptx'
-        }
-      },
-      pages: parsedWithImages.pages.map((page, pageIndex) => {
-        const base = keepVector[pageIndex]
-          ? buildEditablePage(page)
-          : buildReferencePage(page, pageIndex)
-        return {
-          ...base,
-          fidelityImageAssetId: pageReferenceImageId(pageIndex),
-          displayMode: keepVector[pageIndex] ? 'editable' : 'fidelity'
-        }
-      })
-    }
-    if (hasFallbackPages) {
-      warnings.unshift({
-        code: 'reference_regions',
-        message: 'Some slides are picture-only and keep the original visual as a locked reference with selectable hit regions; pages with real vector content were imported as editable elements.'
-      })
-    }
-
-    const uniqueWarnings = dedupeWarnings(warnings)
-    const importReport = createDesignImportReport({
-      document,
-      sourceFileName: basename(pptxPath),
-      sourceSlideCount: preflight.slideCount,
-      warnings: uniqueWarnings
-    })
-    if (hasBlockingDesignImportErrors(importReport)) {
       return {
         ok: false,
         code: 'import_quality_failed',
-        message: `PPTX import failed quality checks (${importReport.summary.errorCount} errors). ${importReport.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ?? ''}`.trim(),
-        importReport
+        message: `PPTX source quality checks failed: ${nativeInspection.report.errors.join(' ')}`,
+        importReport: native.report
       }
     }
-    document.importReport = importReport
-    return { ok: true, document, sourcePptxBytes, images: importedImages, warnings: uniqueWarnings, importReport }
+    const native = createNativeOnlyPptxDocument(
+      title,
+      slideCount,
+      sourceSha256,
+      sourcePptxBytes.length,
+      null,
+      nativeInspection.report
+    )
+    return {
+      ok: true,
+      document: native.document,
+      sourcePptxBytes,
+      images: [],
+      warnings: native.warnings,
+      importReport: native.report
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return {
@@ -922,14 +672,6 @@ export async function importPptxToDesign(
   } finally {
     await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
   }
-}
-
-function pageReferenceImageId(pageIndex: number): string {
-  return `asset_import_slide_${pageIndex + 1}`
-}
-
-function pageImageElementId(pageIndex: number, imageIndex: number): string {
-  return `asset_import_slide_${pageIndex + 1}_img_${imageIndex + 1}`
 }
 
 /**
@@ -946,93 +688,6 @@ export function shouldKeepVectorElements(page: DesignPage): boolean {
     if (element.type === 'rect') return Boolean(element.fill || element.stroke)
     return false
   })
-}
-
-function buildEditablePage(page: DesignPage): DesignPage {
-  return {
-    ...page,
-    background: page.background ?? 'FFFFFF',
-    elements: page.elements
-      .map((element, elementIndex) => ({
-        ...element,
-        zIndex: element.zIndex ?? elementIndex,
-        locked: false
-      }))
-      .filter((element) => !(element.type === 'image' && !element.imageAssetId))
-  }
-}
-
-function buildReferencePage(page: DesignPage, pageIndex: number): DesignPage {
-  const sourceText = page.elements
-    .filter((element) => element.type === 'text' && element.text?.trim())
-    .map((element) => element.text!.trim())
-    .join(' · ')
-    .slice(0, 400)
-  const reference: DesignElement = {
-    id: generateDesignElementId(),
-    type: 'image',
-    name: `幻灯片 ${pageIndex + 1} 参考图${sourceText ? ` · ${sourceText}` : ''}`,
-    x: 0,
-    y: 0,
-    w: page.width,
-    h: page.height,
-    rotation: 0,
-    opacity: 1,
-    imageAssetId: pageReferenceImageId(pageIndex),
-    zIndex: 0,
-    locked: true
-  }
-  const regions: DesignElement[] = page.elements.map((element, elementIndex) => ({
-    id: generateDesignElementId(),
-    type: 'rect',
-    name: designReferenceRegionName(element, elementIndex),
-    x: Math.round(element.x),
-    y: Math.round(element.y),
-    w: Math.max(1, Math.round(element.w || 1)),
-    h: Math.max(1, Math.round(element.h || 1)),
-    rotation: element.rotation ?? 0,
-    fill: 'FFFFFF',
-    stroke: 'FFFFFF',
-    opacity: 0,
-    locked: true,
-    zIndex: elementIndex + 1
-  }))
-  return {
-    ...page,
-    background: 'FFFFFF',
-    elements: [reference, ...regions]
-  }
-}
-
-const REFERENCE_REGION_LABELS: Record<string, string> = {
-  text: '文本',
-  rect: '形状',
-  ellipse: '椭圆',
-  line: '线条',
-  path: '图形',
-  image: '图片',
-  group: '组合',
-  preset: '预设形状'
-}
-
-function designReferenceRegionName(
-  element: Pick<DesignElement, 'type' | 'text'>,
-  index: number
-): string {
-  const label = REFERENCE_REGION_LABELS[element.type] ?? element.type ?? '元素'
-  const snippet = element.type === 'text' ? element.text?.trim().slice(0, 24) : ''
-  return snippet ? `${label} · ${snippet}` : `${label} ${index + 1}`
-}
-
-function imageHrefs(svg: string): string[] {
-  const hrefs: string[] = []
-  for (const match of svg.matchAll(/<image\b([^>]*)\/?>/gi)) {
-    const attributes = match[1] ?? ''
-    const href = attributes.match(/\b(?:href|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)')/i)
-    const value = href?.[1] ?? href?.[2]
-    if (value) hrefs.push(value)
-  }
-  return [...new Set(hrefs)]
 }
 
 export function inspectDesignSvgFidelity(
@@ -1084,57 +739,6 @@ export function inspectDesignSvgFidelity(
     })
   }
   return warnings
-}
-
-function dedupeWarnings(warnings: DesignFidelityWarning[]): DesignFidelityWarning[] {
-  const seen = new Set<string>()
-  return warnings.filter((warning) => {
-    const key = `${warning.code}:${warning.pageId ?? ''}:${warning.message}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-}
-
-/**
- * The native converter writes a bounded JSON sidecar next to its SVG output.
- * Preserve one actionable warning per diagnostic code/slide instead of
- * copying every repeated shape approximation into the design document.
- */
-async function readNativeImportDiagnostics(conversionDirectory: string): Promise<DesignFidelityWarning[]> {
-  const reportPath = join(conversionDirectory, 'native-import-report.json')
-  if (!existsSync(reportPath)) return []
-  try {
-    const parsed = JSON.parse(await readFile(reportPath, 'utf8')) as {
-      diagnostics?: unknown
-    }
-    if (!Array.isArray(parsed.diagnostics)) return []
-    const grouped = new Map<string, { count: number; slides: Set<number>; message: string }>()
-    for (const value of parsed.diagnostics) {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) continue
-      const item = value as Record<string, unknown>
-      const code = typeof item.code === 'string' ? item.code.trim() : ''
-      const message = typeof item.message === 'string' ? item.message.trim() : ''
-      const slide = typeof item.slide === 'number' && Number.isSafeInteger(item.slide) ? item.slide : 0
-      if (!code || !message) continue
-      const key = `${code}\0${message}`
-      const current = grouped.get(key) ?? { count: 0, slides: new Set<number>(), message }
-      current.count += 1
-      if (slide > 0 && current.slides.size < 8) current.slides.add(slide)
-      grouped.set(key, current)
-    }
-    return [...grouped.entries()].slice(0, 32).map(([key, item]) => {
-      const code = key.split('\0', 1)[0]
-      const slideText = item.slides.size > 0 ? ` Slides: ${[...item.slides].join(', ')}.` : ''
-      return {
-        code: 'native_import_diagnostic' as const,
-        pageId: item.slides.size === 1 ? `page-${[...item.slides][0]}` : undefined,
-        message: `Native PPTX import reported ${code} ${item.count} time${item.count === 1 ? '' : 's'}: ${item.message}.${slideText}`
-      }
-    })
-  } catch {
-    return []
-  }
 }
 
 export async function readImportedDesignImage(
@@ -1210,37 +814,4 @@ function assertImageBytes(bytes: Uint8Array, mimeType: string): void {
               header.subarray(8, 12).toString('ascii') === 'WEBP'
             : false
   if (!matches) throw new Error('image signature does not match its format')
-}
-
-/** 执行 pptx_to_svg.py */
-function runPptxToSvg(
-  scriptPath: string,
-  pptxPath: string,
-  outputDir: string,
-  pythonCmd: string
-): Promise<void> {
-  return new Promise<void>((resolvePromise, reject) => {
-    const args = [
-      scriptPath,
-      pptxPath,
-      '-o', outputDir,
-      '--embed-images',
-      '--inheritance-mode', 'flat'
-    ]
-    const child = execFile(pythonCmd, args, {
-      encoding: 'utf8',
-      maxBuffer: MAX_OUTPUT_BYTES,
-      timeout: IMPORT_TIMEOUT_MS
-    }, (error, _stdout, stderr) => {
-      if (!error) {
-        resolvePromise()
-        return
-      }
-      const detail = stderr.trim() || error.message
-      reject(new Error(detail))
-    })
-    child.on('error', (err) => {
-      reject(new Error(`Python execution failed: ${err.message}`))
-    })
-  })
 }

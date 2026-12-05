@@ -339,10 +339,16 @@ function assertProtectedFingerprintsMatch(
   if (candidate.report.errors.length) {
     throw new Error(`PPTX semantic validation failed: ${candidate.report.errors.join(' ')}`)
   }
+  const candidateObjectDigests = new Set(
+    Object.entries(candidate.protectedFingerprints)
+      .filter(([k]) => k.startsWith('object:'))
+      .map(([, v]) => v)
+  )
   for (const [key, digest] of Object.entries(source.protectedFingerprints)) {
-    if (candidate.protectedFingerprints[key] !== digest) {
-      throw new Error(`PPTX protected content changed or disappeared: ${key}. The original and previous revision were preserved.`)
-    }
+    if (candidate.protectedFingerprints[key] === digest) continue
+    // Allow reordered/renumbered slides where a protected object keeps its exact canonical XML digest on another slide part.
+    if (key.startsWith('object:') && candidateObjectDigests.has(digest)) continue
+    throw new Error(`PPTX protected content changed or disappeared: ${key}. The original and previous revision were preserved.`)
   }
 }
 
@@ -418,19 +424,39 @@ export async function preserveAndValidatePptxBytes(
       throw new Error(`Protected OOXML content type changed: ${partName}.`)
     }
   }
+  const candidateSlideDocs = new Map<string, XmlDocument>()
+  for (const candPart of Object.keys(candidate.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))) {
+    candidateSlideDocs.set(candPart, await getCandXml(candPart))
+  }
   for (const part of source.slideParts) {
     const objects = source.report.objects.filter((object) => object.sourcePart === part && object.support === 'protected')
     if (!objects.length) continue
     const originalDoc = await getOrigXml(part)
-    const candidateFile = candidate.file(part)
+    let targetPartName = part
+    let candidateFile = candidate.file(targetPartName)
+    if (!candidateFile) {
+      // Support slide reorder/renumbering: locate the candidate slide that still hosts these protected object IDs.
+      const matched = [...candidateSlideDocs.entries()].find(([, doc]) => {
+        const tree = descendants(doc, 'spTree')[0]
+        if (!tree) return false
+        return objects.every((obj) =>
+          descendants(tree).some((node) => OBJECT_TAGS.has(node.localName ?? '') && descendants(node, 'cNvPr')[0]?.getAttribute('id') === obj.id)
+        )
+      })
+      if (matched) {
+        targetPartName = matched[0]
+        candidateFile = candidate.file(targetPartName)
+      }
+    }
     if (!candidateFile) throw new Error(`Protected slide ${part} was removed; explicit protected-page replacement is required.`)
-    const candidateDoc = await getCandXml(part)
+    const candidateDoc = await getCandXml(targetPartName)
     const originalTree = descendants(originalDoc, 'spTree')[0]
     const candidateTree = descendants(candidateDoc, 'spTree')[0]
-    if (!originalTree || !candidateTree) throw new Error(`Missing object tree in protected slide ${part}.`)
+    if (!originalTree || !candidateTree) throw new Error(`Missing object tree in protected slide ${targetPartName}.`)
     const relPath = relationshipPath(part)
+    const targetRelPath = relationshipPath(targetPartName)
     const originalRels = original.file(relPath) ? await getOrigXml(relPath) : undefined
-    let candidateRels = candidate.file(relPath) ? await getCandXml(relPath) : undefined
+    let candidateRels = candidate.file(targetRelPath) ? await getCandXml(targetRelPath) : undefined
     let slideChanged = false
     for (const object of objects) {
       const sourceNode = descendants(originalTree).find((node) => OBJECT_TAGS.has(node.localName ?? '') && descendants(node, 'cNvPr')[0]?.getAttribute('id') === object.id)
@@ -463,16 +489,16 @@ export async function preserveAndValidatePptxBytes(
         for (const attribute of Array.from(node.attributes).filter((attr) => attr.namespaceURI?.endsWith('/relationships') || attr.prefix === 'r')) {
           const sourceRel = originalRels && descendants(originalRels, 'Relationship').find((rel) => rel.getAttribute('Id') === attribute.value)
           if (!sourceRel) continue
-          if (!candidateRels) candidateRels = parseXml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>', relPath)
+          if (!candidateRels) candidateRels = parseXml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>', targetRelPath)
           const currentRel = descendants(candidateRels, 'Relationship').find((rel) => rel.getAttribute('Id') === attribute.value)
-          if (currentRel && canonical(currentRel) !== canonical(sourceRel)) throw new Error(`Protected relationship ${part}#${attribute.value} conflicts with an edited object.`)
+          if (currentRel && canonical(currentRel) !== canonical(sourceRel)) throw new Error(`Protected relationship ${targetPartName}#${attribute.value} conflicts with an edited object.`)
           if (!currentRel) { candidateRels.documentElement!.appendChild(candidateRels.importNode(sourceRel, true)); changed = true; slideChanged = true }
         }
       }
     }
     if (slideChanged) {
-      candidate.file(part, serializer.serializeToString(candidateDoc))
-      if (candidateRels) candidate.file(relPath, serializer.serializeToString(candidateRels))
+      candidate.file(targetPartName, serializer.serializeToString(candidateDoc))
+      if (candidateRels) candidate.file(targetRelPath, serializer.serializeToString(candidateRels))
     }
   }
 

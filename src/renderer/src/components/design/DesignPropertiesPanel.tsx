@@ -18,8 +18,7 @@ const FONT_FAMILY_OPTIONS = [
  * 属性面板：编辑选中元素或当前画页的属性。
  */
 export function DesignPropertiesPanel(): ReactElement {
-  const { t, i18n } = useTranslation('common')
-  const zh = /^zh/i.test(i18n.resolvedLanguage || i18n.language)
+  const { t } = useTranslation('common')
   const selectedElementIds = useDesignWorkspaceStore((s) => s.selectedElementIds)
   const activePage = useDesignWorkspaceStore((s) => s.getActivePage())
   const updateSelectedElements = useDesignWorkspaceStore((s) => s.updateSelectedElements)
@@ -41,12 +40,12 @@ export function DesignPropertiesPanel(): ReactElement {
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           {activePage ? (
             <>
-              <Section title={zh ? '页面画布' : 'Page Canvas'}>
+              <Section title={t('designPageCanvas')}>
                 <div className="mb-2 text-[11.5px] text-ds-muted">
                   {activePage.width} × {activePage.height} px
                 </div>
                 <ColorField
-                  label={zh ? '背景色' : 'Background'}
+                  label={t('designPageBackground')}
                   value={activePage.background ?? 'FFFFFF'}
                   onBeginTransient={beginTransientChange}
                   onEndTransient={endTransientChange}
@@ -122,7 +121,7 @@ export function DesignPropertiesPanel(): ReactElement {
               onChange={(v) => updateSelectedElements({ h: Math.max(1, v) })}
             />
             <NumberField
-              label={zh ? '旋转 (°)' : 'Rotation (°)'}
+              label={t('designRotationDeg')}
               value={sharedRotation}
               disabled={hasLockedSelection}
               onChange={(v) => updateSelectedElements({ rotation: ((v % 360) + 360) % 360 })}
@@ -169,7 +168,6 @@ export function DesignPropertiesPanel(): ReactElement {
             onBeginTransient={beginTransientChange}
             onEndTransient={endTransientChange}
             disabled={first.locked === true}
-            zh={zh}
           />
         ) : null}
       </div>
@@ -183,15 +181,13 @@ function TypeSpecificProps({
   onUpdate,
   onBeginTransient,
   onEndTransient,
-  disabled = false,
-  zh
+  disabled = false
 }: {
   element: DesignElement
   onUpdate: (patch: Partial<DesignElement>) => void
   onBeginTransient: () => void
   onEndTransient: () => void
   disabled?: boolean
-  zh: boolean
 }): ReactElement | null {
   const { t } = useTranslation('common')
 
@@ -212,7 +208,7 @@ function TypeSpecificProps({
         />
         <div className="mt-2 space-y-2">
           <SelectField
-            label={zh ? '字体' : 'Font Family'}
+            label={t('designFontFamily')}
             value={currentFont}
             disabled={disabled}
             onChange={(v) => onUpdate({ fontFamily: v })}
@@ -226,15 +222,15 @@ function TypeSpecificProps({
               onChange={(v) => onUpdate({ fontSize: Math.max(1, v) })}
             />
             <SelectField
-              label={zh ? '字重' : 'Weight'}
+              label={t('designFontWeight')}
               value={element.fontWeight ?? '400'}
               disabled={disabled}
               onChange={(v) => onUpdate({ fontWeight: v })}
               options={[
-                { value: '400', label: zh ? '常规 (400)' : 'Regular (400)' },
-                { value: '500', label: zh ? '中等 (500)' : 'Medium (500)' },
-                { value: '600', label: zh ? '半粗 (600)' : 'Semibold (600)' },
-                { value: '700', label: zh ? '粗体 (700)' : 'Bold (700)' }
+                { value: '400', label: t('designFontWeightRegular') },
+                { value: '500', label: t('designFontWeightMedium') },
+                { value: '600', label: t('designFontWeightSemibold') },
+                { value: '700', label: t('designFontWeightBold') }
               ]}
             />
             <SelectField
@@ -249,7 +245,7 @@ function TypeSpecificProps({
               ]}
             />
             <FloatNumberField
-              label={zh ? '行高' : 'Line Height'}
+              label={t('designLineHeight')}
               value={element.lineHeight ?? 1.35}
               step={0.1}
               min={0.8}
@@ -258,7 +254,7 @@ function TypeSpecificProps({
               onChange={(v) => onUpdate({ lineHeight: v })}
             />
             <FloatNumberField
-              label={zh ? '字间距' : 'Letter Spacing'}
+              label={t('designLetterSpacing')}
               value={element.letterSpacing ?? 0}
               step={0.5}
               min={-10}

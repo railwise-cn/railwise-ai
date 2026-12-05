@@ -986,6 +986,7 @@ type RecoveredTurnMetadata = {
   mode?: Turn['mode']
   guiPlan?: Turn['guiPlan']
   guiDesign?: Turn['guiDesign']
+  guiPptx?: Turn['guiPptx']
 }
 
 function collectTurnMetadata(entries: ThreadMetadataLine[], threadId: string): Map<string, RecoveredTurnMetadata> {
@@ -1005,6 +1006,11 @@ function collectTurnMetadata(entries: ThreadMetadataLine[], threadId: string): M
           ? { guiDesign: turn.guiDesign }
           : current.guiDesign
             ? { guiDesign: current.guiDesign }
+            : {}),
+        ...(turn.guiPptx
+          ? { guiPptx: turn.guiPptx }
+          : current.guiPptx
+            ? { guiPptx: current.guiPptx }
             : {})
       })
     }
@@ -1033,7 +1039,8 @@ function applyRecoveredTurnMetadata(turn: Turn, recovered: RecoveredTurnMetadata
     ...(turn.model || !recovered.model ? {} : { model: recovered.model }),
     ...(turn.mode || !recovered.mode ? {} : { mode: recovered.mode }),
     ...(turn.guiPlan || !recovered.guiPlan ? {} : { guiPlan: recovered.guiPlan }),
-    ...(turn.guiDesign || !recovered.guiDesign ? {} : { guiDesign: recovered.guiDesign })
+    ...(turn.guiDesign || !recovered.guiDesign ? {} : { guiDesign: recovered.guiDesign }),
+    ...(turn.guiPptx || !recovered.guiPptx ? {} : { guiPptx: recovered.guiPptx })
   }
 }
 

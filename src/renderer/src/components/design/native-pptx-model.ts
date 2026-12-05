@@ -10,7 +10,7 @@ export type NativePptxSnapshot = {
   preview: string
 }
 
-const PROTECTED_TYPES = new Set(['smartArt', 'unknown', 'ole', 'media', 'model3d', 'contentPart', 'zoom'])
+const PROTECTED_TYPES = new Set(['unknown', 'ole', 'media', 'model3d', 'contentPart', 'zoom'])
 const PATCH_KEYS = new Set([
   'name', 'x', 'y', 'width', 'height', 'rotation', 'flipHorizontal', 'flipVertical',
   'opacity', 'text', 'textStyle', 'textSegments', 'paragraphIndents', 'shapeStyle',
@@ -47,8 +47,7 @@ function normalizeTextPatch(element: PptxElement, patch: Record<string, unknown>
 }
 
 export function isProtectedNativeElement(element: PptxElement): boolean {
-  return PROTECTED_TYPES.has(element.type) || element.locks?.noSelect === true || element.railwiseProtected === true ||
-    element.textSegments?.some((segment: { fieldType?: string }) => Boolean(segment.fieldType)) === true
+  return PROTECTED_TYPES.has(element.type) || element.locks?.noSelect === true || element.railwiseProtected === true
 }
 
 export function nativeElementEntries(elements: readonly PptxElement[], ancestors: PptxElement[] = []): Array<{ element: PptxElement; ancestors: PptxElement[] }> {
@@ -72,7 +71,7 @@ export type NativePptxProposal = {
   snapshot: NativePptxSnapshot
 }
 
-const ADDITION_TYPES = new Set(['text', 'shape', 'line'])
+const ADDITION_TYPES = new Set(['text', 'shape', 'line', 'image'])
 
 function extractJsonObject(text: string): string {
   const trimmed = text.trim()
@@ -112,15 +111,16 @@ export function nativePptxPrompt(request: string, snapshot: NativePptxSnapshot):
   const entries = nativeElementEntries(snapshot.slide.elements)
   return [
     'You are proposing edits to the currently open RailWise AI native PPTX slide.',
-    'Return ONLY one JSON object: {"summary":"short description","updates":[{"elementId":"existing id","patch":{...}}],"additions":[...],"deletions":[...],"slideOps":[...]}.',
+    'Preferred: call the `pptx_propose_operations` tool (or `pptx_insert_image` to insert an image from workspace / generated image) with one atomic batch of changes.',
+    'Fallback (only if tools are unavailable): return ONLY one JSON object: {"summary":"short description","updates":[{"elementId":"existing id","patch":{...}}],"additions":[...],"deletions":[...],"slideOps":[...]}.',
     'Omit additions, deletions, or slideOps when not needed (updates alone is preferred for modifying existing elements).',
-    'Do not call tools, write files or execute commands. This is a proposal; the user reviews it before applying.',
-    'All updates must target existing objects on this slide, including objects nested in groups. A batch is one undo step.',
+    'Do not write files or execute commands to modify the slide directly. This is a proposal; the user reviews it before applying.',
+    'All updates must target existing objects on this slide, including objects nested in groups and SmartArt. A batch is one undo step.',
     `Allowed patch keys: ${[...PATCH_KEYS].join(', ')}. Nested properties replace the full property: retain existing unrelated values.`,
-    'Optional additions support type "text", "shape", or "line" with x, y, width, height and optional text/textStyle/shapeStyle/name.',
+    'Optional additions support type "text", "shape", "line", or "image" with x, y, width, height and optional text/textStyle/shapeStyle/name/src (base64 data:image/* for images).',
     'Optional deletions is an array of existing non-protected element ids on this slide.',
     'Optional slideOps entries support {"kind":"add","afterIndex":n}, {"kind":"delete","index":n}, or {"kind":"move","from":a,"to":b}.',
-    'Do not change locked/protected objects. No source, URLs, raw XML, relationship, lock or object identity changes.',
+    'Do not change locked/protected objects. No external URLs, raw XML, relationship, lock or object identity changes.',
     'When changing text, update textSegments as well so the rich-text runs agree with text.',
     'For table/chart edits preserve existing structure and change only requested cells or data.',
     `Context: ${JSON.stringify({
@@ -164,8 +164,13 @@ function patchNested(element: PptxElement, targetId: string, patch: Partial<Pptx
 function safeJson(value: unknown, depth = 0, property = ''): boolean {
   if (depth > 35) return false
   if (typeof value === 'number') return Number.isFinite(value)
-  if (typeof value === 'string') return !/(?:javascript:|<script|onerror\s*=)/i.test(value) &&
-    (['text', 'name', 'title', 'label'].includes(property) || !/(?:https?:|file:|data:|blob:)/i.test(value))
+  if (typeof value === 'string') {
+    if (/(?:javascript:|<script|onerror\s*=)/i.test(value)) return false
+    if (property === 'src' || property === 'dataUrl' || property === 'imageSrc') {
+      return /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(value.trim())
+    }
+    return ['text', 'name', 'title', 'label'].includes(property) || !/(?:https?:|file:|data:|blob:)/i.test(value)
+  }
   if (value === null || typeof value === 'boolean') return true
   if (Array.isArray(value)) return value.length <= 30_000 && value.every((item) => safeJson(item, depth + 1, property))
   if (typeof value !== 'object') return false
@@ -268,6 +273,21 @@ export function parseNativePptxProposal(text: string, snapshot: NativePptxSnapsh
     if (typeof added.text === 'string' && !('textSegments' in added)) {
       added.textSegments = [{ text: added.text, style: (added.textStyle && typeof added.textStyle === 'object' ? added.textStyle : {}) }]
     }
+    if (type === 'image') {
+      const dataUrl = typeof added.src === 'string'
+        ? added.src
+        : typeof added.dataUrl === 'string'
+          ? added.dataUrl
+          : typeof added.imageSrc === 'string'
+            ? added.imageSrc
+            : ''
+      if (!dataUrl || !/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(dataUrl.trim())) {
+        throw new Error('Image addition requires a valid base64 data:image/* src.')
+      }
+      added.src = dataUrl.trim()
+      delete added.imageSrc
+      delete added.dataUrl
+    }
     additions.push(added)
   }
 
@@ -324,6 +344,47 @@ export function parseNativePptxProposal(text: string, snapshot: NativePptxSnapsh
     ...(slideOps.length > 0 ? { slideOps } : {}),
     snapshot
   }
+}
+
+/**
+ * Extract and merge structured `pptxProposal` payloads emitted by
+ * `pptx_propose_operations` / `pptx_insert_image` tool blocks in the active turn.
+ */
+export function extractStructuredPptxProposalJson(
+  blocks: ReadonlyArray<{ kind: string; meta?: Record<string, unknown> }>,
+  snapshot: NativePptxSnapshot
+): string | null {
+  const summaries: string[] = []
+  const updates: unknown[] = []
+  const additions: unknown[] = []
+  const deletions: unknown[] = []
+  const slideOps: unknown[] = []
+  for (const block of blocks) {
+    if (block.kind !== 'tool') continue
+    const raw = block.meta?.pptxProposal
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const candidate = raw as Record<string, unknown>
+    if (candidate.schema !== 'workwise.pptx.proposal' || candidate.version !== 1) continue
+    if (candidate.documentId && candidate.documentId !== snapshot.documentId) continue
+    if (candidate.slideId && candidate.slideId !== snapshot.slideId) continue
+    if (typeof candidate.summary === 'string' && candidate.summary.trim()) {
+      summaries.push(candidate.summary.trim())
+    }
+    if (Array.isArray(candidate.updates)) updates.push(...candidate.updates)
+    if (Array.isArray(candidate.additions)) additions.push(...candidate.additions)
+    if (Array.isArray(candidate.deletions)) deletions.push(...candidate.deletions)
+    if (Array.isArray(candidate.slideOps)) slideOps.push(...candidate.slideOps)
+  }
+  if (updates.length + additions.length + deletions.length + slideOps.length === 0) {
+    return null
+  }
+  return JSON.stringify({
+    summary: summaries.join('；') || 'Proposed PPTX edits',
+    updates,
+    additions,
+    deletions,
+    slideOps
+  })
 }
 
 function elementSignature(element: PptxElement): unknown {

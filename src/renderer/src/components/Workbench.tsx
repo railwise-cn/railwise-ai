@@ -57,6 +57,7 @@ import { SideConversationPanel } from './chat/SideConversationPanel'
 import { SessionHeader } from './SessionHeader'
 import { WriteWorkspaceView } from './write/WriteWorkspaceView'
 import { WriteSidebar } from './write/WriteSidebar'
+import { PptMasterDeliveryVerification } from './write/PptMasterDeliveryVerification'
 import { SddDraftEditorView } from './sdd/SddDraftEditorView'
 import { SidebarTitlebarToggleButton } from './sidebar/SidebarPrimitives'
 import { SidebarUpdateControl } from './sidebar/SidebarUpdateControl'
@@ -2515,7 +2516,7 @@ export function Workbench(): ReactElement {
             useDesignWorkspaceStore.setState({ workspaceRoot: targetWorkspace })
             useDesignWorkspaceStore.getState().loadDocument(result.document, {
               activePageId: result.activePageId,
-              persistedRevision: null
+              persistedRevision: result.persistedRevision ?? null
             })
             if (typeof window.workwise.readDesignAsset === 'function') {
               await Promise.all(
@@ -2847,6 +2848,7 @@ export function Workbench(): ReactElement {
                   conversationActive={busy || hasLiveStream || timelineBlocks.some(hasPendingRuntimeWork)}
                   onOpenPlan={openGuiPlanPanel}
                 />
+                {workspaceRoot ? <PptMasterDeliveryVerification workspaceRoot={workspaceRoot} /> : null}
               </> : undefined}
               activeThreadId={activeThreadId}
               runtimeConnection={runtimeConnection}

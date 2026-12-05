@@ -1,6 +1,7 @@
 import type {
   GuiDesignContextJson,
   GuiPlanContextJson,
+  GuiPptxContextJson,
   Turn,
   TurnReasoningEffort,
   TurnStatus
@@ -30,6 +31,7 @@ export function createTurnRecord(input: {
   uiAction?: UiActionAudit
   guiPlan?: GuiPlanContextJson
   guiDesign?: GuiDesignContextJson
+  guiPptx?: GuiPptxContextJson
   mode?: ThreadMode
   disableUserInput?: boolean
   idempotencyKey?: string
@@ -61,6 +63,7 @@ export function createTurnRecord(input: {
     ...(reasoningEffort ? { reasoningEffort } : {}),
     ...(input.guiPlan ? { guiPlan: input.guiPlan } : {}),
     ...(input.guiDesign ? { guiDesign: input.guiDesign } : {}),
+    ...(input.guiPptx ? { guiPptx: input.guiPptx } : {}),
     ...(input.mode ? { mode: input.mode } : {}),
     ...(input.disableUserInput ? { disableUserInput: true } : {}),
     ...(input.idempotencyKey?.trim() ? { idempotencyKey: input.idempotencyKey.trim() } : {}),

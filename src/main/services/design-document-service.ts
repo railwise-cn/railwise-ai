@@ -40,9 +40,8 @@ import {
 } from './canonical-containment'
 import { atomicWriteFile, readRecoveredFile, recoverAtomicFile, runSerialized } from './durable-file'
 import { createBlankPptxBytes } from './blank-pptx-builder'
-import { preflightPptxForDesignImport } from './design-import-service'
-import { validateAndCommitPowerPoint, validateAndCommitPowerPointBytes } from './design-export-service'
-import { inspectPptxPackage } from './pptx-integrity'
+import { validateAndCommitPowerPointBytes } from './design-export-service'
+import { inspectPptxPackage, preserveAndValidatePptxBytes } from './pptx-integrity'
 
 const DESIGN_DIRECTORY = '.workwise/design'
 const DESIGN_INDEX_FILE = 'index.json'
@@ -714,11 +713,20 @@ export async function storeDesignSourcePptx(input: {
 
 function revisionDirectoryRelativePath(documentId: string): string {
   assertDocumentId(documentId)
+  return `${DESIGN_DIRECTORY}/backups/${documentId}`
+}
+
+function legacyRevisionDirectoryRelativePath(documentId: string): string {
+  assertDocumentId(documentId)
   return `${DESIGN_DIRECTORY}/assets/${documentId}/revisions`
 }
 
 function revisionPointerRelativePath(documentId: string): string {
   return `${revisionDirectoryRelativePath(documentId)}/current-revision.json`
+}
+
+function legacyRevisionPointerRelativePath(documentId: string): string {
+  return `${legacyRevisionDirectoryRelativePath(documentId)}/current-revision.json`
 }
 
 function parseRevisionPointer(value: unknown): PptxRevisionPointerV1 | null {
@@ -794,7 +802,8 @@ async function readCurrentPptxRevision(
     throw new DesignPptxRevisionError('corrupt', 'The PPTX source metadata is incomplete or invalid.')
   }
 
-  const pointerPath = await resolveContainedPath({
+  let activeRevisionDir = revisionDirectoryRelativePath(document.id)
+  let pointerPath = await resolveContainedPath({
     root: workspaceRoot,
     target: revisionPointerRelativePath(document.id),
     mustExist: false,
@@ -813,6 +822,25 @@ async function readCurrentPptxRevision(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
+  if (!pointerInfo && !sourceOnly) {
+    const legacyPointerPath = await resolveContainedPath({
+      root: workspaceRoot,
+      target: legacyRevisionPointerRelativePath(document.id),
+      mustExist: false,
+      expect: 'file',
+      rejectFinalLink: true
+    })
+    try {
+      await recheckContainedParent(workspaceRoot, legacyPointerPath)
+      await recoverAtomicFile(legacyPointerPath)
+      const legacyInfo = await lstat(legacyPointerPath)
+      pointerPath = legacyPointerPath
+      pointerInfo = legacyInfo
+      activeRevisionDir = legacyRevisionDirectoryRelativePath(document.id)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
   if (pointerInfo && !sourceOnly) {
     if (pointerInfo.isSymbolicLink() || !pointerInfo.isFile() || pointerInfo.size > MAX_REVISION_POINTER_BYTES) {
       throw new DesignPptxRevisionError('corrupt', 'The active PPTX revision pointer is not a safe bounded file.')
@@ -829,7 +857,7 @@ async function readCurrentPptxRevision(
     const pointer = parseRevisionPointer(rawPointer)
     if (!pointer) throw new DesignPptxRevisionError('corrupt', 'The active PPTX revision pointer has invalid metadata.')
 
-    const relativeRevisionPath = `${revisionDirectoryRelativePath(document.id)}/${pointer.sha256}.pptx`
+    const relativeRevisionPath = `${activeRevisionDir}/${pointer.sha256}.pptx`
     const revisionPath = await resolveContainedPath({
       root: workspaceRoot,
       target: relativeRevisionPath,
@@ -920,94 +948,85 @@ export async function saveDesignPptxRevision(
       }
 
       const revisionsRelative = revisionDirectoryRelativePath(document.id)
-      const candidateRelative = `${revisionsRelative}/.candidate-${randomUUID()}.pptx`
-      const candidatePath = await resolveContainedPath({
+      let validatedBytes: Buffer
+      let slideCount: number
+      try {
+        // Single-pass OOXML ZIP+XML preservation and semantic validation (avoids redundant preflight parse).
+        const checked = await preserveAndValidatePptxBytes(current.bytes, bytes)
+        validatedBytes = checked.bytes
+        slideCount = checked.inspection.slideParts.length
+      } catch (error) {
+        throw new DesignPptxRevisionError('invalid_pptx', error instanceof Error ? error.message : String(error))
+      }
+
+      const sha256 = createHash('sha256').update(validatedBytes).digest('hex')
+      const revisionRelative = `${revisionsRelative}/${sha256}.pptx`
+      const revisionPath = await resolveContainedPath({
         root: workspaceRoot,
-        target: candidateRelative,
+        target: revisionRelative,
         mustExist: false,
         expect: 'file',
         rejectFinalLink: true
       })
       try {
-        await atomicWriteFile(candidatePath, bytes, {
-          beforeReplace: () => recheckContainedParent(workspaceRoot, candidatePath)
-        })
-        let preflight
-        try {
-          preflight = await preflightPptxForDesignImport(candidatePath)
-          await recheckContainedParent(workspaceRoot, candidatePath)
-          await validateAndCommitPowerPoint(candidatePath, candidatePath, preflight.slideCount, current.bytes)
-        } catch (error) {
-          throw new DesignPptxRevisionError('invalid_pptx', error instanceof Error ? error.message : String(error))
+        const existingInfo = await lstat(revisionPath)
+        if (existingInfo.isSymbolicLink() || !existingInfo.isFile() || existingInfo.size !== validatedBytes.byteLength) {
+          throw new DesignPptxRevisionError('corrupt', 'An existing content-addressed PPTX revision is invalid.')
         }
-
-        const validatedBytes = await readFile(candidatePath)
-        const sha256 = createHash('sha256').update(validatedBytes).digest('hex')
-        const revisionRelative = `${revisionsRelative}/${sha256}.pptx`
-        const revisionPath = await resolveContainedPath({
-          root: workspaceRoot,
-          target: revisionRelative,
-          mustExist: false,
-          expect: 'file',
-          rejectFinalLink: true
+        const existingBytes = await readFile(revisionPath)
+        if (createHash('sha256').update(existingBytes).digest('hex') !== sha256) {
+          throw new DesignPptxRevisionError('corrupt', 'An existing content-addressed PPTX revision failed its integrity check.')
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        await atomicWriteFile(revisionPath, validatedBytes, {
+          beforeReplace: () => recheckContainedParent(workspaceRoot, revisionPath)
         })
+      }
+
+      const pointerPath = await resolveContainedPath({
+        root: workspaceRoot,
+        target: revisionPointerRelativePath(document.id),
+        mustExist: false,
+        expect: 'file',
+        rejectFinalLink: true
+      })
+      const pointer: PptxRevisionPointerV1 = {
+        schema: 'workwise.design.pptx-revision',
+        version: 1,
+        sha256,
+        byteSize: validatedBytes.byteLength,
+        slideCount,
+        updatedAt: Date.now()
+      }
+      await atomicWriteFile(pointerPath, `${JSON.stringify(pointer, null, 2)}\n`, {
+        beforeReplace: () => recheckContainedParent(workspaceRoot, pointerPath)
+      })
+      // Rolling retention: keep at most MAX_PPTX_REVISION_BACKUPS revisions in .workwise/design/backups/<docId>/
+      await pruneOldPptxRevisions(workspaceRoot, document.id, sha256).catch(() => undefined)
+      // If this document is bound to a workspace .pptx file, atomically write back and report any warning.
+      let writeBackWarning: string | undefined
+      const boundRelativePath = document.pptx?.source?.path?.trim()
+      if (boundRelativePath && /\.pptx$/i.test(boundRelativePath)) {
         try {
-          const existingInfo = await lstat(revisionPath)
-          if (existingInfo.isSymbolicLink() || !existingInfo.isFile() || existingInfo.size !== validatedBytes.byteLength) {
-            throw new DesignPptxRevisionError('corrupt', 'An existing content-addressed PPTX revision is invalid.')
-          }
-          const existingBytes = await readFile(revisionPath)
-          if (createHash('sha256').update(existingBytes).digest('hex') !== sha256) {
-            throw new DesignPptxRevisionError('corrupt', 'An existing content-addressed PPTX revision failed its integrity check.')
-          }
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          await atomicWriteFile(revisionPath, validatedBytes, {
-            beforeReplace: () => recheckContainedParent(workspaceRoot, revisionPath)
+          const boundTargetPath = await resolveContainedPath({
+            root: workspaceRoot,
+            target: boundRelativePath,
+            mustExist: false,
+            expect: 'file',
+            rejectFinalLink: true
           })
+          await atomicWriteFile(boundTargetPath, validatedBytes, {
+            beforeReplace: () => recheckContainedParent(workspaceRoot, boundTargetPath)
+          })
+        } catch (writeBackError) {
+          writeBackWarning = `Saved backup revision, but failed to write back to ${boundRelativePath}: ${writeBackError instanceof Error ? writeBackError.message : String(writeBackError)}`
         }
-
-        const pointerPath = await resolveContainedPath({
-          root: workspaceRoot,
-          target: revisionPointerRelativePath(document.id),
-          mustExist: false,
-          expect: 'file',
-          rejectFinalLink: true
-        })
-        const pointer: PptxRevisionPointerV1 = {
-          schema: 'workwise.design.pptx-revision',
-          version: 1,
-          sha256,
-          byteSize: validatedBytes.byteLength,
-          slideCount: preflight.slideCount,
-          updatedAt: Date.now()
-        }
-        await atomicWriteFile(pointerPath, `${JSON.stringify(pointer, null, 2)}\n`, {
-          beforeReplace: () => recheckContainedParent(workspaceRoot, pointerPath)
-        })
-        // Rolling retention: keep at most MAX_PPTX_REVISION_BACKUPS revisions on disk
-        await pruneOldPptxRevisions(workspaceRoot, document.id, sha256).catch(() => undefined)
-        // If this document is bound to a workspace .pptx file, atomically write back to it!
-        const boundRelativePath = document.pptx?.source?.path?.trim()
-        if (boundRelativePath && /\.pptx$/i.test(boundRelativePath)) {
-          try {
-            const boundTargetPath = await resolveContainedPath({
-              root: workspaceRoot,
-              target: boundRelativePath,
-              mustExist: false,
-              expect: 'file',
-              rejectFinalLink: true
-            })
-            await atomicWriteFile(boundTargetPath, validatedBytes, {
-              beforeReplace: () => recheckContainedParent(workspaceRoot, boundTargetPath)
-            })
-          } catch {
-            // Do not fail durable revision persistence if bound workspace file was moved/read-only.
-          }
-        }
-        return { ok: true, revision: { kind: 'edited', sha256, byteSize: validatedBytes.byteLength, slideCount: preflight.slideCount } }
-      } finally {
-        await rm(candidatePath, { force: true }).catch(() => undefined)
+      }
+      return {
+        ok: true,
+        revision: { kind: 'edited', sha256, byteSize: validatedBytes.byteLength, slideCount },
+        ...(writeBackWarning ? { writeBackWarning } : {})
       }
     })
   } catch (error) {

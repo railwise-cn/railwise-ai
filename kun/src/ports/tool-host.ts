@@ -61,6 +61,15 @@ export type GuiDesignContext = {
   turnId?: string
 }
 
+export type GuiPptxContext = {
+  workspaceRoot: string
+  documentId: string
+  slideId: string
+  slideIndex: number
+  revision: number
+  turnId?: string
+}
+
 /** Minted from the current server-owned Host operation, never model arguments. */
 export type CurrentToolOperation = {
   operationId: string
@@ -99,6 +108,8 @@ export type ToolHostContext = {
   guiPlan?: GuiPlanContext
   /** Exact active Design canvas that granted this turn canvas mutation access. */
   guiDesign?: GuiDesignContext
+  /** Exact active native PPTX slide that granted this turn structured proposal tools. */
+  guiPptx?: GuiPptxContext
   /** Active model capability metadata used by capability-aware providers. */
   model?: ModelCapabilityMetadata
   /** Runtime-owned stack for guarded Flow-to-Flow invocation. */
