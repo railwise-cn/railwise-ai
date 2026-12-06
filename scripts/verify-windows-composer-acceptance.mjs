@@ -247,7 +247,9 @@ export function reviewedPermissionDecisions(catalogPackage, preparedPackage) {
   const preparedPermissions = readPermissions(preparedPackage, 'Prepared package')
   const catalogIds = catalogPermissions.map(permission => permission.id)
   const preparedIds = preparedPermissions.map(permission => permission.id)
-  assert.deepEqual(preparedIds, catalogIds, 'Prepared package permissions must match the catalog package reviewed by the user')
+  if (preparedIds.length !== catalogIds.length || preparedIds.some((id, index) => id !== catalogIds[index])) {
+    throw new Error('Prepared package permissions must match the catalog package reviewed by the user')
+  }
   return preparedPermissions.map(permission => ({ permissionId: permission.id, decision: 'denied' }))
 }
 

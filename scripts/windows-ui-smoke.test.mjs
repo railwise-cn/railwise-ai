@@ -35,6 +35,17 @@ test('Video Shotcraft UI acceptance validates reviewed permission declarations b
     { id: 'video-shotcraft', permissions: [] },
     { id: 'video-shotcraft', permissions: [{ id: 'process.execute' }] }
   ), /must match the catalog package/)
+  // Must remain self-contained when serialized into the Electron renderer via .toString().
+  const evaluateInRenderer = new Function('catalogPackage', 'preparedPackage', `return (${reviewedPermissionDecisions.toString()})(catalogPackage, preparedPackage)`)
+  assert.deepEqual(evaluateInRenderer(noPermissions, noPermissions), [])
+  assert.deepEqual(evaluateInRenderer(
+    { id: 'video-shotcraft', permissions: [{ id: 'process.execute' }] },
+    { id: 'video-shotcraft', permissions: [{ id: 'process.execute' }] }
+  ), [{ permissionId: 'process.execute', decision: 'denied' }])
+  assert.throws(() => evaluateInRenderer(
+    { id: 'video-shotcraft', permissions: [] },
+    { id: 'video-shotcraft', permissions: [{ id: 'process.execute' }] }
+  ), /must match the catalog package/)
 })
 
 test('Docling marketplace acceptance requires real MCP PDF and DOCX conversion evidence', () => {

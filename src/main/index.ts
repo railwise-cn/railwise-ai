@@ -1515,7 +1515,9 @@ app.whenReady().then(async () => {
     startupSecretPatch.claw = { im: { secret: randomBytes(32).toString('hex') } }
   }
   if (startupSecretPatch.schedule || startupSecretPatch.claw) {
-    initial = await store.patch(startupSecretPatch)
+    // Preserve settings.revision so first-run detection (revision === 0)
+    // does not mistake automatic secret initialization for a saved user profile.
+    initial = await store.patch(startupSecretPatch, undefined, { preserveRevision: true })
   }
   initial = await restoreScheduleRuntimeFromLegacyFlows({
     settings: initial,

@@ -115,6 +115,39 @@ describe('JsonSettingsStore', () => {
     expect(current).toMatchObject({ revision: 2, locale: 'zh', theme: 'dark' })
   })
 
+  it('persists startup bootstrap patches with preserveRevision without breaking first-run revision 0', async () => {
+    const userDataDir = await mkdtemp(join(tmpdir(), 'workwise-settings-bootstrap-'))
+    const workwiseHome = join(userDataDir, '.workwise')
+    try {
+      const store = new JsonSettingsStore(userDataDir, { workwiseHome })
+      const initial = await store.load()
+      expect(initial.revision).toBe(0)
+
+      const bootstrapped = await store.patch(
+        {
+          schedule: { internal: { secret: 'a'.repeat(64) } },
+          claw: { im: { secret: 'b'.repeat(64) } }
+        },
+        undefined,
+        { preserveRevision: true }
+      )
+      expect(bootstrapped.revision).toBe(0)
+      expect(bootstrapped.schedule.internal.secret).toBe('a'.repeat(64))
+      expect(bootstrapped.claw.im.secret).toBe('b'.repeat(64))
+
+      const reloaded = await new JsonSettingsStore(userDataDir, { workwiseHome }).load()
+      expect(reloaded.revision).toBe(0)
+      expect(reloaded.schedule.internal.secret).toBe('a'.repeat(64))
+      expect(reloaded.claw.im.secret).toBe('b'.repeat(64))
+
+      const userSaved = await store.patch({ theme: 'dark' }, 0)
+      expect(userSaved.revision).toBe(1)
+      expect(userSaved.theme).toBe('dark')
+    } finally {
+      await rm(userDataDir, { recursive: true, force: true })
+    }
+  })
+
   it('preserves an explicitly cleared workspace across saves and application restarts', async () => {
     const userDataDir = await mkdtemp(join(tmpdir(), 'railwise-empty-workspace-'))
     const workwiseHome = join(userDataDir, '.workwise')
