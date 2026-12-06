@@ -591,14 +591,19 @@ export class JsonSettingsStore {
     return normalized
   }
 
-  async patch(partial: AppSettingsPatch, expectedRevision?: number): Promise<WorkWiseSettingsV2> {
-    return this.patchPrepared(() => partial, expectedRevision)
+  async patch(
+    partial: AppSettingsPatch,
+    expectedRevision?: number,
+    options?: { preserveRevision?: boolean }
+  ): Promise<WorkWiseSettingsV2> {
+    return this.patchPrepared(() => partial, expectedRevision, undefined, options)
   }
 
   async patchPrepared(
     prepare: (current: WorkWiseSettingsV2) => AppSettingsPatch | Promise<AppSettingsPatch>,
     expectedRevision?: number,
-    afterSave?: (previous: WorkWiseSettingsV2, saved: WorkWiseSettingsV2) => Promise<void> | void
+    afterSave?: (previous: WorkWiseSettingsV2, saved: WorkWiseSettingsV2) => Promise<void> | void,
+    options?: { preserveRevision?: boolean }
   ): Promise<WorkWiseSettingsV2> {
     return runSerialized(`settings:${this.path}`, async () => {
       const cur = await this.load()
@@ -624,7 +629,7 @@ export class JsonSettingsStore {
         ...restPatch,
         schema: 'workwise.settings',
         version: 2,
-        revision: cur.revision + 1,
+        revision: options?.preserveRevision ? cur.revision : cur.revision + 1,
         provider: mergeModelProviderSettings(cur.provider, providerPatch, {
           referencedProviderIds: collectReferencedModelProviderIds({
             agents: { kun: runtime },

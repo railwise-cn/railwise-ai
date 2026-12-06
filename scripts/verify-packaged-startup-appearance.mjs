@@ -182,7 +182,11 @@ async function observeNarrowWorkbench(cdp, { pid, env, scale, windowsOwnedWindow
     const state = (${observeComposerGeometry.toString()})();
     return state && Math.abs(state.viewport.width - ${narrowWindowBounds.width}) <= 24 && state;
   })()`, 'real composer at the minimum Windows workbench width', 15_000)
-  validateNarrowWorkbenchComposer(geometry, scale)
+  try {
+    validateNarrowWorkbenchComposer(geometry, scale)
+  } catch (error) {
+    throw Object.assign(error, { diagnostics: { resizeMethod, ...geometry } })
+  }
   return { resizeMethod, ...geometry }
 }
 
