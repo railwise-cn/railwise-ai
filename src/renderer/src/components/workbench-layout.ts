@@ -279,12 +279,8 @@ export function useWorkbenchLayout({
     if (dismissedPreviews.current.get(activeThreadId) === currentPreviewKey) return
     if (autoOpenedPreviewKeyRef.current === currentPreviewKey) return
     autoOpenedPreviewKeyRef.current = currentPreviewKey
-    if (rightSidebarOverlay) {
-      setPendingDeliverableNotice({ kind: 'browser', key: currentPreviewKey, url: latestAutoOpenDevPreviewUrl })
-      return
-    }
     setRightPanelMode('browser')
-  }, [activeThreadId, currentPreviewKey, latestAutoOpenDevPreviewUrl, rightSidebarOverlay, route])
+  }, [activeThreadId, currentPreviewKey, latestAutoOpenDevPreviewUrl, route])
 
   useEffect(() => {
     if (route !== 'write') return
