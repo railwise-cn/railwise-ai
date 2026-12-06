@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.6.0",
+  "sourceHead": "20135f4e2d04ad33db24d382fc650d56257dbc94",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "a4e5cfba338b25c2920e2337aa56797764ba4abd7d2450cc8733300340ba6cb5",
+  "installedAsarSha256": "3a288e8fc564c9f47b2dc989c3727475c816f2cad970293b4b149031d384f3c3",
+  "buildRunId": 47600446359,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "offline-spreadsheet",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-install-smoke.json records an offline formula, undo, conflict-safe save, Chinese CSV and read-only XLSX preview against the exact installed package.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "71b99cf83c702e017297ff0adffe5e5cbf7d675b3bab642904df38ee895e650c"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "20135f4e2d04ad33db24d382fc650d56257dbc94",
+    "runId": 47606020181,
+    "runAttempt": 1
+  }
+}

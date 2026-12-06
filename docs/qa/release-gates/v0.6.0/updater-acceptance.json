@@ -1,0 +1,142 @@
+{
+  "status": "passed",
+  "sourceHead": "20135f4e2d04ad33db24d382fc650d56257dbc94",
+  "version": "0.6.0",
+  "baseVersion": "0.5.12",
+  "arch": "arm64",
+  "updaterRun": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/release.yml",
+    "sourceHead": "20135f4e2d04ad33db24d382fc650d56257dbc94",
+    "headRef": "refs/heads/main",
+    "workflowRef": "railwise-cn/railwise-ai/.github/workflows/release.yml@refs/heads/main",
+    "workflowSha": "20135f4e2d04ad33db24d382fc650d56257dbc94",
+    "runId": 47600446359,
+    "runAttempt": 1,
+    "artifact": {
+      "name": "exact-package-updater-47600446359",
+      "id": 15969391453,
+      "digest": "sha256:d0ab4e7d087c3fc054bf6dc3743f971a29417feca6bb38a705aeebea7f53b8d9"
+    }
+  },
+  "installer": "RailWise-AI-0.6.0-mac-arm64.dmg",
+  "installedAsarSha256": "73cd1860b93c5f336fbd64166d5997d6208133989777ed2ae3b63a4012d061c3",
+  "dataReadback": {
+    "schemaVersion": 1,
+    "mode": "verify",
+    "status": "passed",
+    "projects": 1,
+    "networks": 1,
+    "adjustments": 1,
+    "monitoringDatasets": 1,
+    "sourceSha256": "4281cc7a10673570756867e8c8665f22f82611839bd34c396a5eba9dbb89d9f0",
+    "serviceSource": "target-package",
+    "serviceIdentity": {
+      "schemaVersion": 1,
+      "packageVersion": "0.6.0",
+      "packageSourceHead": "20135f4e2d04ad33db24d382fc650d56257dbc94",
+      "asarSha256": "73cd1860b93c5f336fbd64166d5997d6208133989777ed2ae3b63a4012d061c3",
+      "layout": "asar-unpacked",
+      "serviceSourceHead": "20135f4e2d04ad33db24d382fc650d56257dbc94",
+      "serviceTreeSha256": "6989ead6150d3269632490d95e79e6614666c5be5b1675689c5dab6d3c32b8d9",
+      "modules": [
+        {
+          "path": "dist/engineering/engineering-service.js",
+          "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+        },
+        {
+          "path": "dist/engineering/survey-service.js",
+          "sha256": "5e91e8dfefa222d40df561a45503ff3b2d038e0f98cc285bc56befe9f0036263"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "better-sqlite3",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/package.json",
+          "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+          "treeSha256": "42403ecde04c478aa4e6ae115b94c489f0b5c659242dd1a46286c955a0cd0e60"
+        },
+        {
+          "name": "jszip",
+          "path": "app.asar.unpacked/kun/node_modules/jszip/package.json",
+          "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+          "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+        },
+        {
+          "name": "pdfkit",
+          "path": "app.asar.unpacked/kun/node_modules/pdfkit/package.json",
+          "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+          "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+        },
+        {
+          "name": "zod",
+          "path": "app.asar.unpacked/kun/node_modules/zod/package.json",
+          "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+          "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+        },
+        {
+          "name": "better-sqlite3-native",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+          "sha256": "841c4b86cf8d3f3c11e63510d5201ba79e051df7d1e24c7a86ba683c18355681"
+        }
+      ]
+    },
+    "taskContinuity": {
+      "status": "passed",
+      "taskStates": [
+        "paused",
+        "waiting_user"
+      ],
+      "pendingInputs": 2,
+      "pendingQuestions": 1,
+      "drafts": 1,
+      "readableThreads": 2,
+      "preservedMessages": 2,
+      "draftSha256": "20b98f4c517d24ca720029805608e6823e3cc17d8e56dc8317d0cccca615ece2",
+      "baselineSha256": "3322d8c124e80ddbe36641deb5e4f1541c90d4fc86a396b8156ce046b4d90620",
+      "candidateReceiptStatus": "succeeded",
+      "scope": "Selected package TaskRunRepository and real document candidate tool, reopened in independent packaged Electron processes; no model request or external operation."
+    },
+    "scope": "Synthetic IN2 and CSV storage continuity. Seed uses frozen-source compatibility services with the official 0.5.12 Electron runtime and packaged SQLite ABI; both target readbacks use the frozen target services. This does not certify migration of arbitrary 0.5.12 schemas, field data, vendor interoperability, report/signature migration or live credential/plugin execution."
+  },
+  "configReferences": {
+    "status": "byte-preserved",
+    "kinds": [
+      "disabled MCP",
+      "plugin manifest reference",
+      "Skill text",
+      "inert credential reference"
+    ],
+    "scope": "Stored bytes only; updater acceptance exits before configuration activation. No real credential, plugin activation or complete catalog migration is certified."
+  },
+  "nativeStages": [
+    {
+      "name": "base_started",
+      "at": "2026-12-06T03:57:35.796Z"
+    },
+    {
+      "name": "update_available",
+      "at": "2026-12-06T03:57:37.629Z",
+      "detail": "0.6.0"
+    },
+    {
+      "name": "download_completed",
+      "at": "2026-12-06T03:58:10.681Z",
+      "detail": "1 artifact(s)"
+    },
+    {
+      "name": "install_requested",
+      "at": "2026-12-06T03:58:10.727Z"
+    },
+    {
+      "name": "target_relaunched",
+      "at": "2026-12-06T03:58:38.154Z",
+      "detail": "0.6.0"
+    },
+    {
+      "name": "user_data_preserved",
+      "at": "2026-12-06T03:58:38.157Z",
+      "detail": "0.5.12"
+    }
+  ]
+}
