@@ -83,13 +83,15 @@ test('Windows provenance keeps the actual workflow SHA and requires source evide
 
 test('Windows acceptance workflow downloads the original artifact and performs no packaging or publication', () => {
   const workflow = parse(readFileSync(new URL('../.github/workflows/windows-install-smoke.yml', import.meta.url), 'utf8'))
+  const dispatchInputs = workflow.on.workflow_dispatch.inputs
+  assert.ok(Object.keys(dispatchInputs).length <= 25, 'GitHub Actions limits workflow_dispatch to 25 inputs')
   const { run_published_gui_update: publishedUpdate, run_repaired_gui_update: repairedUpdate,
     published_gui_upgrade_scenario: publishedScenario, published_gui_verify_overlay: publishedOverlay,
-    run_frozen_gui_update: frozenUpdate, upgrade_058_to_candidate: currentUpgrade, upgrade_059_to_candidate: nextUpgrade, build_private_next: buildPrivateNext,
+    run_frozen_gui_update: frozenUpdate, build_private_next: buildPrivateNext,
     upgrade_0510_to_candidate: upgrade0510, upgrade_0511_to_candidate: upgrade0511, upgrade_0512_to_candidate: upgrade0512, overlay_057_to_candidate: overlay057, web_ppt_journey: webPptJourney,
     run_repaired_marketplace_install: marketplaceInstall, run_private_video_evaluation: privateVideoEvaluation,
     run_mac_startup_appearance: macStartup,
-    package_run_id: packageRun, ...inspectionInputs } = workflow.on.workflow_dispatch.inputs
+    package_run_id: packageRun, ...inspectionInputs } = dispatchInputs
   assert.equal(publishedUpdate.default, false)
   assert.equal(publishedScenario.default, 'released-056-to-057')
   assert.equal(publishedOverlay.default, false)
@@ -98,8 +100,6 @@ test('Windows acceptance workflow downloads the original artifact and performs n
   assert.equal(repairedUpdate.default, false)
   assert.equal(marketplaceInstall.default, false)
   assert.equal(frozenUpdate.default, false)
-  assert.equal(currentUpgrade.default, false)
-  assert.equal(nextUpgrade.default, false)
   assert.equal(upgrade0510.default, false)
   assert.equal(upgrade0511.default, false)
   assert.equal(upgrade0512.default, false)

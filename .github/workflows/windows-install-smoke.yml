@@ -90,16 +90,6 @@ on:
         type: boolean
         required: false
         default: false
-      upgrade_058_to_candidate:
-        description: 'Exercise both GUI paths from the released 0.5.8 to the same exact 0.5.9 candidate over private HTTPS.'
-        type: boolean
-        required: false
-        default: false
-      upgrade_059_to_candidate:
-        description: 'Exercise both GUI paths from the released 0.5.9 to the same exact 0.5.10 candidate over private HTTPS.'
-        type: boolean
-        required: false
-        default: false
       upgrade_0510_to_candidate:
         description: 'Exercise both GUI paths from the released 0.5.10 to the exact 0.5.11 candidate over private HTTPS.'
         type: boolean
@@ -306,14 +296,14 @@ jobs:
             ${{ runner.temp }}/windows-package-source.json
 
   windows-frozen-gui-update:
-    if: ${{ inputs.run_frozen_gui_update == true || inputs.upgrade_058_to_candidate == true || inputs.upgrade_059_to_candidate == true || inputs.upgrade_0510_to_candidate == true || inputs.upgrade_0511_to_candidate == true || inputs.upgrade_0512_to_candidate == true || inputs.overlay_057_to_candidate == true }}
-    name: ${{ matrix.entry == 'overlay' && 'Official 0.5.7 to exact candidate' || (inputs.upgrade_0512_to_candidate || inputs.upgrade_0511_to_candidate) && 'Official current Stable to exact candidate' || inputs.upgrade_0510_to_candidate && 'Official 0.5.10 to exact candidate' || inputs.upgrade_059_to_candidate && 'Official 0.5.9 to exact candidate' || inputs.upgrade_058_to_candidate && 'Official 0.5.8 to exact candidate' || 'Official 0.5.7 to exact frozen 0.5.8' }} (${{ matrix.entry }})
+    if: ${{ inputs.run_frozen_gui_update == true || inputs.upgrade_0510_to_candidate == true || inputs.upgrade_0511_to_candidate == true || inputs.upgrade_0512_to_candidate == true || inputs.overlay_057_to_candidate == true }}
+    name: ${{ matrix.entry == 'overlay' && 'Official 0.5.7 to exact candidate' || (inputs.upgrade_0512_to_candidate || inputs.upgrade_0511_to_candidate) && 'Official current Stable to exact candidate' || inputs.upgrade_0510_to_candidate && 'Official 0.5.10 to exact candidate' || 'Official 0.5.7 to exact frozen 0.5.8' }} (${{ matrix.entry }})
     runs-on: windows-2022
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        entry: ${{ fromJSON(inputs.overlay_057_to_candidate && (inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.upgrade_0512_to_candidate) && '["overlay","sidebar","settings"]' || inputs.overlay_057_to_candidate && '["overlay"]' || (inputs.upgrade_058_to_candidate || inputs.upgrade_059_to_candidate || inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.upgrade_0512_to_candidate) && '["sidebar","settings"]' || '["sidebar"]') }}
+        entry: ${{ fromJSON(inputs.overlay_057_to_candidate && (inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.upgrade_0512_to_candidate) && '["overlay","sidebar","settings"]' || inputs.overlay_057_to_candidate && '["overlay"]' || (inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.upgrade_0512_to_candidate) && '["sidebar","settings"]' || '["sidebar"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -324,14 +314,12 @@ jobs:
           PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
           OVERLAY_BASELINE: ${{ inputs.run_frozen_gui_update }}
           OVERLAY_0511: ${{ inputs.overlay_057_to_candidate }}
-          UPGRADE_058: ${{ inputs.upgrade_058_to_candidate }}
-          UPGRADE_059: ${{ inputs.upgrade_059_to_candidate }}
           UPGRADE_0510: ${{ inputs.upgrade_0510_to_candidate }}
           UPGRADE_0511: ${{ inputs.upgrade_0511_to_candidate }}
           UPGRADE_0512: ${{ inputs.upgrade_0512_to_candidate }}
           HAS_OTHER_CASE: ${{ inputs.run_composer_acceptance || inputs.run_published_gui_update || inputs.run_repaired_gui_update || inputs.run_repaired_marketplace_install || inputs.run_task_execution || inputs.run_browser_startup_diagnostic || inputs.run_browser_execution || inputs.run_mirror_acceptance || inputs.run_private_video_evaluation || contains(fromJSON('["controlled","live","browser-fallback"]'), inputs.web_ppt_journey) }}
         run: |
-          $selected = @(@($env:OVERLAY_BASELINE, $env:OVERLAY_0511, $env:UPGRADE_058, $env:UPGRADE_059, $env:UPGRADE_0510, $env:UPGRADE_0511, $env:UPGRADE_0512) | Where-Object { $_ -eq 'true' })
+          $selected = @(@($env:OVERLAY_BASELINE, $env:OVERLAY_0511, $env:UPGRADE_0510, $env:UPGRADE_0511, $env:UPGRADE_0512) | Where-Object { $_ -eq 'true' })
           $validSelection = $selected.Count -eq 1 -or ($selected.Count -eq 2 -and $env:OVERLAY_0511 -eq 'true' -and ($env:UPGRADE_0510 -eq 'true' -or $env:UPGRADE_0511 -eq 'true' -or $env:UPGRADE_0512 -eq 'true'))
           if (!$env:PACKAGE_RUN_ID -or !$validSelection -or $env:HAS_OTHER_CASE -eq 'true') {
             throw 'Select one original frozen package run and optional private next package run'
@@ -388,8 +376,8 @@ jobs:
       - name: Exercise native update or the exact overlay fallback and reopen the existing conversation
         env:
           INCLUDE_PRIVATE_NEXT: ${{ inputs.build_private_next && inputs.run_frozen_gui_update }}
-          CANDIDATE_UPGRADE_ENTRY: ${{ (inputs.upgrade_058_to_candidate || inputs.upgrade_059_to_candidate || inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.upgrade_0512_to_candidate || inputs.overlay_057_to_candidate) && matrix.entry || '' }}
-          CANDIDATE_UPGRADE_BASELINE: ${{ matrix.entry != 'overlay' && inputs.upgrade_0512_to_candidate && '0.5.12' || matrix.entry != 'overlay' && inputs.upgrade_0511_to_candidate && '0.5.11' || matrix.entry != 'overlay' && inputs.upgrade_0510_to_candidate && '0.5.10' || matrix.entry != 'overlay' && inputs.upgrade_059_to_candidate && '0.5.9' || '' }}
+          CANDIDATE_UPGRADE_ENTRY: ${{ (inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.upgrade_0512_to_candidate || inputs.overlay_057_to_candidate) && matrix.entry || '' }}
+          CANDIDATE_UPGRADE_BASELINE: ${{ matrix.entry != 'overlay' && inputs.upgrade_0512_to_candidate && '0.5.12' || matrix.entry != 'overlay' && inputs.upgrade_0511_to_candidate && '0.5.11' || matrix.entry != 'overlay' && inputs.upgrade_0510_to_candidate && '0.5.10' || '' }}
         run: |
           $arguments = @("$env:RUNNER_TEMP/frozen-windows", "$env:RUNNER_TEMP/frozen-windows-source.json", "$env:RUNNER_TEMP/frozen-windows-evidence")
           if ($env:CANDIDATE_UPGRADE_ENTRY) { $arguments += $env:CANDIDATE_UPGRADE_ENTRY }
@@ -408,7 +396,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: frozen-windows-gui-upgrade-${{ github.run_id }}${{ (inputs.upgrade_058_to_candidate || inputs.upgrade_059_to_candidate || inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.upgrade_0512_to_candidate || inputs.overlay_057_to_candidate) && format('-{0}', matrix.entry) || '' }}
+          name: frozen-windows-gui-upgrade-${{ github.run_id }}${{ (inputs.upgrade_0510_to_candidate || inputs.upgrade_0511_to_candidate || inputs.upgrade_0512_to_candidate || inputs.overlay_057_to_candidate) && format('-{0}', matrix.entry) || '' }}
           retention-days: 7
           if-no-files-found: warn
           path: ${{ runner.temp }}/frozen-windows-evidence/
