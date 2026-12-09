@@ -433,6 +433,10 @@ export class EngineeringAiOrchestrator {
         : executionPaused ? ['survey_read_context', 'survey_read_evidence']
           : [
             'survey_read_context', 'survey_read_evidence', 'survey_request_plan', 'survey_propose_project_change', 'survey_configure_control_package', 'survey_coord_transform',
+            'survey_query_standards', 'survey_verify_citation', 'survey_polar_stakeout', 'survey_chainage_offset',
+            'survey_shield_guidance', 'survey_cross_section_check', 'survey_inclinometer_check',
+            'survey_axial_force_check', 'survey_water_level_check', 'survey_scheme_consistency_check',
+            'survey_preestimate_network', 'survey_predict_breakthrough', 'survey_design_monitoring_scheme', 'survey_alignment_curve_calc',
             'engineering_run_special_analysis', 'monitoring_remap_and_analyze', 'monitoring_remap_and_configure', 'engineering_finalize_deliverable',
             'standard_query', 'tool_norm_cite',
             'list_attachment_sections', 'search_attachment', 'read_attachment_section',

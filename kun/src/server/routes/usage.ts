@@ -10,10 +10,13 @@ import {
 } from '../../services/usage-service.js'
 import {
   emptyUsageSnapshot,
+  type ThreadUsageBucket,
   type UsageSnapshot
 } from '../../contracts/usage.js'
 import type { UsageEvent } from '../../contracts/events.js'
+import type { RuntimeInfoResponse } from '../../contracts/runtime-info.js'
 import type { ThreadRecord, ThreadSummary } from '../../contracts/threads.js'
+import { resolveModelContextProfile } from '../../loop/model-context-profile.js'
 import type { ServerRuntime } from './server-runtime.js'
 import { jsonResponse, type JsonResponse } from '../response.js'
 
@@ -51,9 +54,15 @@ export async function usageJsonResponse(
   const query = queryRecord(request)
   const groupBy = stringParam(query, 'group_by') ?? 'runtime'
   if (groupBy === 'thread') {
-    return jsonResponse(buildThreadUsageResponse(await usageRecords(runtime, {
+    const records = await usageRecords(runtime, {
       threadId: stringParam(query, 'thread_id')
-    })))
+    })
+    const response = buildThreadUsageResponse(records)
+    const buckets = await enrichThreadUsageBucketsWithContextWindow(runtime, records, response.buckets)
+    return jsonResponse({
+      ...response,
+      buckets
+    })
   }
   if (groupBy === 'day') {
     try {
@@ -97,6 +106,97 @@ function queryRecord(request: Request): Record<string, string> {
 function stringParam(input: Record<string, unknown>, key: string): string | undefined {
   const value = input[key]
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+type ThreadUsageBucketWithContextWindow = ThreadUsageBucket & {
+  context_window_tokens?: number
+}
+
+function normalizeUsageModel(model: string | undefined): string | undefined {
+  const trimmed = model?.trim()
+  if (!trimmed) return undefined
+  const lowered = trimmed.toLowerCase()
+  if (lowered === 'unknown' || lowered === 'auto') return undefined
+  return trimmed
+}
+
+function resolveContextWindowTokens(
+  activeModel: string | undefined,
+  runtimeInfo: RuntimeInfoResponse | undefined
+): number | undefined {
+  const normalizedActive = normalizeUsageModel(activeModel)
+  const runtimeModelCap = runtimeInfo?.capabilities?.model
+  const runtimeWindow =
+    typeof runtimeModelCap?.contextWindowTokens === 'number' &&
+    Number.isFinite(runtimeModelCap.contextWindowTokens) &&
+    runtimeModelCap.contextWindowTokens > 0
+      ? Math.trunc(runtimeModelCap.contextWindowTokens)
+      : undefined
+  const runtimeModelIds = new Set(
+    [runtimeInfo?.model, runtimeModelCap?.id]
+      .map((id) => normalizeUsageModel(id)?.toLowerCase())
+      .filter((id): id is string => Boolean(id))
+  )
+
+  if (normalizedActive) {
+    if (runtimeWindow !== undefined && runtimeModelIds.has(normalizedActive.toLowerCase())) {
+      return runtimeWindow
+    }
+    const profile = resolveModelContextProfile(normalizedActive)
+    if (profile?.contextWindowTokens && profile.contextWindowTokens > 0) {
+      return Math.trunc(profile.contextWindowTokens)
+    }
+    return undefined
+  }
+
+  if (runtimeWindow !== undefined) {
+    return runtimeWindow
+  }
+  const fallbackModel = normalizeUsageModel(runtimeInfo?.model) ?? normalizeUsageModel(runtimeModelCap?.id)
+  const fallbackProfile = resolveModelContextProfile(fallbackModel)
+  return fallbackProfile?.contextWindowTokens && fallbackProfile.contextWindowTokens > 0
+    ? Math.trunc(fallbackProfile.contextWindowTokens)
+    : undefined
+}
+
+async function enrichThreadUsageBucketsWithContextWindow(
+  runtime: ServerRuntime,
+  records: readonly ThreadUsageRecord[],
+  buckets: readonly ThreadUsageBucket[]
+): Promise<ThreadUsageBucketWithContextWindow[]> {
+  if (buckets.length === 0) return []
+  let runtimeInfo: RuntimeInfoResponse | undefined
+  try {
+    runtimeInfo = typeof runtime.info === 'function' ? runtime.info() : undefined
+  } catch {
+    runtimeInfo = undefined
+  }
+
+  const latestModelByThread = new Map<string, { model: string; completedAt: string }>()
+  for (const record of records) {
+    const model = normalizeUsageModel(record.model)
+    if (!model) continue
+    const prev = latestModelByThread.get(record.threadId)
+    if (!prev || record.completedAt >= prev.completedAt) {
+      latestModelByThread.set(record.threadId, { model, completedAt: record.completedAt })
+    }
+  }
+
+  return Promise.all(
+    buckets.map(async (bucket) => {
+      let activeModel = latestModelByThread.get(bucket.thread_id)?.model
+      if (!activeModel) {
+        const thread = await runtime.threadService.get(bucket.thread_id)
+        if (thread) {
+          activeModel = normalizeUsageModel(usageRecordModel(thread))
+        }
+      }
+      const contextWindowTokens = resolveContextWindowTokens(activeModel, runtimeInfo)
+      return contextWindowTokens !== undefined
+        ? { ...bucket, context_window_tokens: contextWindowTokens }
+        : bucket
+    })
+  )
 }
 
 async function usageRecords(

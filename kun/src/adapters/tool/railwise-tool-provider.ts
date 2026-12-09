@@ -8,6 +8,15 @@ import { LocalToolHost } from './local-tool-host.js'
 import type { EngineeringAiOrchestrator } from '../../engineering/engineering-ai-orchestrator.js'
 import { surveyAiAdjustmentSemantics } from '../../engineering/survey-ai-adjustment-semantics.js'
 import { SurveyNetworkReimportRequest } from '../../contracts/survey.js'
+import {
+  SURVEY_STANDARDS_CATALOG_VERSION,
+  extractSectionFromCitation,
+  extractStandardCodesFromText,
+  listSurveyStandards,
+  querySurveyStandards,
+  verifyStandardCitation,
+  type SurveyStandardCategory
+} from '../../engineering/survey-standards-catalog.js'
 import { z } from 'zod'
 
 /**
@@ -242,8 +251,148 @@ export function buildRailwiseToolProviders(service: EngineeringService, survey?:
     make('railwise.report_export', 'RailWise namespaced alias for report_export.', reportSchema, report, { aliasOf: 'report_export' }),
     make('excel_export', 'Export the XLSX evidence package from a monitoring dataset or selected survey results.', reportSchema, report),
     make('railwise.excel_export', 'RailWise namespaced alias for excel_export.', reportSchema, report, { aliasOf: 'excel_export' }),
-    make('standard_query', 'Return a citation placeholder for a local standard or knowledge source.', { type: 'object', properties: { source: { type: 'string' } }, required: ['source'] }, async (args) => ({ output: { citation: { id: `cite_${Date.now()}`, sourceType: 'standard', source: String(args.source), locator: 'user-supplied' } } })),
-    make('tool_norm_cite', 'Normalize a RailWise citation without changing source content.', { type: 'object', properties: { source: { type: 'string' } }, required: ['source'] }, async (args) => ({ output: { citation: { id: `cite_${Date.now()}`, sourceType: 'other', source: String(args.source) } } })),
+    make(
+      'standard_query',
+      'Query the verified offline rail-transit and surveying standards catalog (TB 10601-2022, TB 10101-2018, GB/T 50308-2017, GB 50911-2013, CJJ/T 202-2013, GB 50026-2020, GB 50497-2019, GB/T 12897-2006, GB/T 12898-2009, JGJ 8-2016, GB/T 24356-2023). Flags superseded norms such as GB 50026-2007 and never fabricates unlisted clauses.',
+      {
+        type: 'object',
+        properties: {
+          source: { type: 'string', description: 'Standard code, citation text, or search query (backward-compatible).' },
+          query: { type: 'string', description: 'Keyword query in Chinese or English.' },
+          keywords: { type: 'array', items: { type: 'string' }, description: 'Optional keyword list.' },
+          code: { type: 'string', description: 'Optional standard code filter (e.g., TB 10601-2022, GB 50026-2020).' },
+          section: { type: 'string', description: 'Optional exact clause/section locator (e.g., 3.6.7).' },
+          category: { type: 'string', description: 'Optional standard category filter.' },
+          mandatoryOnly: { type: 'boolean', description: 'Return only mandatory clauses when true.' },
+          limit: { type: 'integer', minimum: 1, maximum: 20 }
+        }
+      },
+      async (args) => {
+        const rawSource = typeof args.source === 'string' ? args.source.trim() : ''
+        const rawQuery = typeof args.query === 'string' ? args.query.trim() : ''
+        const rawCode = typeof args.code === 'string' ? args.code.trim() : ''
+        const rawSection = typeof args.section === 'string' ? args.section.trim() : ''
+        const keywords = Array.isArray(args.keywords)
+          ? args.keywords.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          : undefined
+        const category = typeof args.category === 'string' ? (args.category.trim() as SurveyStandardCategory) : undefined
+        const mandatoryOnly = args.mandatoryOnly === true
+        const limit = typeof args.limit === 'number' && Number.isFinite(args.limit) ? args.limit : undefined
+
+        if (!rawSource && !rawQuery && !rawCode && !category && !keywords?.length && !mandatoryOnly) {
+          const catalog = listSurveyStandards()
+          return {
+            output: {
+              catalogVersion: catalog.catalogVersion,
+              status: 'listed',
+              catalog
+            }
+          }
+        }
+
+        const sourceCodes = extractStandardCodesFromText(rawSource || rawQuery)
+        const targetCode = rawCode || (sourceCodes.length === 1 ? sourceCodes[0] : '')
+        const targetSection = rawSection || extractSectionFromCitation(rawSource || rawQuery)
+        const verification = targetCode ? verifyStandardCitation({ code: targetCode, ...(targetSection ? { section: targetSection } : {}) }) : undefined
+
+        const searchResult = querySurveyStandards({
+          query: rawQuery || (rawSource && rawSource !== targetCode ? rawSource : undefined),
+          keywords,
+          code: targetCode || undefined,
+          category,
+          mandatoryOnly,
+          limit
+        })
+
+        const topMatch = searchResult.matches[0]
+        const status =
+          verification?.status === 'superseded'
+            ? 'superseded'
+            : verification?.status === 'active'
+              ? 'active'
+              : verification && targetSection && verification.status === 'not_found'
+                ? 'not_found'
+                : topMatch
+                  ? 'matched'
+                  : 'not_found'
+
+        const citeId = `cite_${createHash('sha256').update(JSON.stringify([rawSource, rawQuery, targetCode, targetSection, topMatch?.id ?? 'none'])).digest('hex').slice(0, 12)}`
+        const citation = {
+          id: citeId,
+          sourceType: 'standard' as const,
+          source: verification?.canonicalCitation ?? topMatch?.canonicalCitation ?? (rawSource || targetCode || rawQuery),
+          normalizedCode: verification?.normalizedCode ?? topMatch?.code,
+          locator: verification?.clause?.section ?? targetSection ?? topMatch?.section ?? (status === 'superseded' ? 'superseded-standard' : 'not-found-in-offline-catalog'),
+          status,
+          verified: status === 'active' || status === 'matched',
+          ...(verification?.supersededBy ? { supersededBy: verification.supersededBy } : {}),
+          ...(verification?.replacementSuggestion ? { replacementSuggestion: verification.replacementSuggestion } : {})
+        }
+
+        return {
+          output: {
+            catalogVersion: SURVEY_STANDARDS_CATALOG_VERSION,
+            status,
+            citation,
+            ...(verification ? { verification } : {}),
+            ...(searchResult.supersededWarning ? { supersededWarning: searchResult.supersededWarning } : {}),
+            totalMatches: searchResult.totalMatches,
+            matches: searchResult.matches
+          }
+        }
+      }
+    ),
+    make(
+      'tool_norm_cite',
+      'Verify and normalize a rail-transit or surveying standard citation against the offline standards catalog. Detects active vs superseded editions (e.g., GB 50026-2007 -> GB 50026-2020) and returns status=not_found without fabricating unverified clauses.',
+      {
+        type: 'object',
+        properties: {
+          source: { type: 'string', description: 'Citation text or standard code to verify and normalize.' },
+          code: { type: 'string', description: 'Optional explicit standard code.' },
+          section: { type: 'string', description: 'Optional explicit clause/section number.' }
+        }
+      },
+      async (args) => {
+        const rawSource = typeof args.source === 'string' ? args.source.trim() : ''
+        const rawCode = typeof args.code === 'string' ? args.code.trim() : ''
+        const rawSection = typeof args.section === 'string' ? args.section.trim() : ''
+        const extracted = extractStandardCodesFromText(rawSource)
+        const code = rawCode || extracted[0] || rawSource
+        const section = rawSection || extractSectionFromCitation(rawSource)
+        const verification = code
+          ? verifyStandardCitation({ code, ...(section ? { section } : {}) })
+          : {
+              catalogVersion: SURVEY_STANDARDS_CATALOG_VERSION,
+              queriedCode: '',
+              normalizedCode: '',
+              status: 'not_found' as const,
+              verified: false,
+              standardFound: false,
+              message: '未提供有效的规范编号或引用文本。'
+            }
+        const citeId = `cite_${createHash('sha256').update(JSON.stringify([rawSource, verification.normalizedCode, section ?? ''])).digest('hex').slice(0, 12)}`
+        return {
+          output: {
+            catalogVersion: verification.catalogVersion,
+            verification,
+            citation: {
+              id: citeId,
+              sourceType: verification.standardFound ? 'standard' : 'other',
+              source: rawSource || code,
+              normalizedCode: verification.normalizedCode,
+              canonicalCitation: verification.canonicalCitation ?? null,
+              ...(verification.queriedSection ? { section: verification.queriedSection } : {}),
+              status: verification.status,
+              verified: verification.verified,
+              ...(verification.clause ? { clauseSummary: verification.clause.summary, tolerances: verification.clause.tolerances } : {}),
+              ...(verification.supersededBy ? { supersededBy: verification.supersededBy } : {}),
+              ...(verification.replacementSuggestion ? { replacementSuggestion: verification.replacementSuggestion } : {})
+            }
+          }
+        }
+      }
+    ),
     make('survey_network_validate', 'Validate a bounded survey-network summary without running an adjustment or returning raw observations.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' } }, required: ['networkId'] }, validateSurveyNetwork),
     make('survey_adjustment_read', 'Read the latest bounded deterministic result for a survey network with current source-admission evidence. A historical-non-admissible result is readable evidence only and must not be used for a new calculation, deformation analysis, or formal delivery. Use recorded weightingSemantics and units: absolute prior models give dimensionless scales; relative leveling weights give m/m2 for the 1-m reference route. Missing legacy units remain unknown. Relative weights without redundancy provide no absolute point precision. Use statisticalSummary and each residualStatistic for method, scale, availability and scope. Screening threshold 3 is not a significance test or standards conformity. precision.passed is a legacy numerical flag only.', { type: 'object', properties: { networkId: { type: 'string' }, adjustmentId: { type: 'string' } }, required: ['networkId'] }, readSurveyAdjustment),
     make('survey_calculator', 'Adjust a leveling or height-control network deterministically. All observations must use one weighting basis: absolute prior sigma, relative route lengths, or an explicit equal-weight assumption when every route length is absent. Read recorded weightingSemantics and scale units; relative weights are not absolute prior precision and their normalized residuals are not sigma multiples.', { type: 'object', properties: { networkId: { type: 'string' }, expectedRevision: { type: 'integer' }, method: { type: 'string' } }, required: ['networkId'] }, adjustmentFor(surveyAdjustmentToolNetworks.survey_calculator)),
