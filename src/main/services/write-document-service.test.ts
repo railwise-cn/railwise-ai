@@ -2,16 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import JSZip from 'jszip'
 import {
   buildBacklinks,
   computeDocumentRevision,
   createDocumentComment,
+  exportReviewResponseTable,
   extractMarkdownLinks,
   getDocumentHistoryEntry,
   getDocumentSemantics,
+  importDocxComments,
   listDocumentComments,
   listDocumentHistory,
   parseMarkdownFrontmatter,
+  relocateCommentAnchor,
   resolveDocumentLink,
   readDocumentSnapshot,
   relocateDocumentSidecars,
@@ -233,5 +237,114 @@ describe('write document semantics', () => {
     expect(capped.indexedFiles).toBe(2)
     expect(capped.truncated).toBe(true)
     expect(capped.limits.maxResults).toBe(1)
+  })
+
+  it('stores extended expert review metadata and relocates Comment #2 cleanly after Comment #1 shifts offsets', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'railwise-doc-relocate-anchor-'))
+    const path = join(workspaceRoot, 'scheme.md')
+    const initial = [
+      '# 1 工程概况',
+      '',
+      '第一段原文：需要补充工程地质描述。',
+      '',
+      '## 1.2 控制限值',
+      '',
+      '第二段原文：累计沉降控制值为 10 mm，变化速率限值为 2 mm/d。'
+    ].join('\n')
+    await writeFile(path, initial, 'utf8')
+
+    const c1Text = '需要补充工程地质描述。'
+    const c1From = initial.indexOf(c1Text)
+    const c2Text = '累计沉降控制值为 10 mm'
+    const c2From = initial.indexOf(c2Text)
+
+    const c1 = await createDocumentComment({
+      path,
+      workspaceRoot,
+      text: '请补充软土层厚度和地下水位参数',
+      anchor: { from: c1From, to: c1From + c1Text.length, text: c1Text },
+      reviewer: '张高工',
+      reviewRound: 1,
+      severity: 'major'
+    })
+    const c2 = await createDocumentComment({
+      path,
+      workspaceRoot,
+      text: '核对与设计院保护区批复限值的一致性',
+      anchor: { from: c2From, to: c2From + c2Text.length, text: c2Text },
+      reviewer: '李总工',
+      reviewRound: 1,
+      severity: 'minor'
+    })
+
+    expect(c1.headingPath).toEqual(['1 工程概况'])
+    expect(c2.headingPath).toEqual(['1 工程概况', '1.2 控制限值'])
+    expect(c2.paragraphFingerprint).toBeTruthy()
+    expect(c2.prefixContext).toContain('第二段原文：')
+
+    // 接受批注 #1 修改（使后续字符偏移整体后移 +25 字符）
+    const edited = initial.replace(c1Text, '拟建基坑穿越淤泥质黏土层（厚 12.5 m，地下水位埋深 1.8 m）。')
+    expect(edited.slice(c2.anchor.from, c2.anchor.to)).not.toBe(c2Text)
+
+    // 批注 #2 通过 context 自动重定位成功，不会被破坏
+    const relocated = relocateCommentAnchor(edited, c2)
+    expect(relocated).not.toBeNull()
+    expect(relocated?.strategy).toBe('context')
+    expect(edited.slice(relocated!.from, relocated!.to)).toBe(c2Text)
+
+    // 模拟前后文被改动，但段落指纹不变 -> 通过 paragraph-fingerprint 定位
+    const relocatedByFp = relocateCommentAnchor(edited, {
+      ...c2,
+      prefixContext: '被改写的前文',
+      suffixContext: '被改写的后文'
+    })
+    expect(relocatedByFp?.strategy).toBe('paragraph-fingerprint')
+    expect(edited.slice(relocatedByFp!.from, relocatedByFp!.to)).toBe(c2Text)
+
+    // 文本被删除时返回 null
+    const deleted = edited.replace(c2Text, '已改写为其他指标')
+    expect(relocateCommentAnchor(deleted, c2)).toBeNull()
+
+    // 更新评审处置字段并导出评审意见回复表
+    const updatedC1 = await updateDocumentComment({
+      path,
+      workspaceRoot,
+      id: c1.id,
+      status: 'resolved',
+      disposition: 'accepted',
+      responseNote: '已在第 1 章补充软土层与水位参数',
+      revisedLocation: '1 工程概况 第 1 段'
+    })
+    expect(updatedC1.disposition).toBe('accepted')
+    expect(updatedC1.responseNote).toContain('补充软土层')
+
+    const table = exportReviewResponseTable([updatedC1, c2], '地铁保护区监测实施方案')
+    expect(table.stats).toMatchObject({ total: 2, accepted: 1, pending: 1, resolved: 1 })
+    expect(table.markdown).toContain('内审/专家评审意见回复表')
+    expect(table.markdown).toContain('张高工')
+    expect(table.markdown).toContain('已采纳')
+    expect(table.markdown).toContain('<!-- landscape:start -->')
+    expect(table.markdown).toContain('| 编制 / 修改人 |  |  |  |  |')
+  })
+
+  it('imports native Word comments from word/comments.xml and extracts quoted ranges', async () => {
+    const zip = new JSZip()
+    zip.file(
+      'word/comments.xml',
+      '<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1" w:author="王专家" w:date="2026-12-01T10:00:00Z"><w:p><w:r><w:t>此处应引用 GB 50026-2020。</w:t></w:r></w:p></w:comment></w:comments>'
+    )
+    zip.file(
+      'word/document.xml',
+      '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:commentRangeStart w:id="1"/><w:r><w:t>依据 GB 50026-2007 执行</w:t></w:r><w:commentRangeEnd w:id="1"/></w:p></w:body></w:document>'
+    )
+    const buffer = await zip.generateAsync({ type: 'nodebuffer' })
+    const imported = await importDocxComments(buffer)
+    expect(imported).toHaveLength(1)
+    expect(imported[0]).toMatchObject({
+      commentId: '1',
+      author: '王专家',
+      text: '此处应引用 GB 50026-2020。',
+      quotedText: '依据 GB 50026-2007 执行'
+    })
   })
 })

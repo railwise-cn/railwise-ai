@@ -590,7 +590,132 @@ export function professionalReportCellText(value: unknown, decimals?: number): s
 function cellText(value: unknown): string { return professionalReportCellText(value) }
 
 function wordRun(value: unknown, bold = false): string { return `<w:r>${bold ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${xml(cellText(value))}</w:t></w:r>` }
+function wordInlineRuns(text: string, defaultBold = false): string {
+  const runs: string[] = []
+  const pattern = /\*\*([^*]+)\*\*|`([^`]+)`/g
+  let lastIndex = 0
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index ?? 0
+    if (start > lastIndex) {
+      runs.push(wordRun(text.slice(lastIndex, start), defaultBold))
+    }
+    if (match[1] !== undefined) {
+      runs.push(wordRun(match[1], true))
+    } else if (match[2] !== undefined) {
+      runs.push(`<w:r><w:rPr><w:rFonts w:ascii="Consolas" w:eastAsia="Noto Sans SC"/><w:shd w:val="clear" w:fill="EEF2F7"/></w:rPr><w:t xml:space="preserve">${xml(match[2])}</w:t></w:r>`)
+    }
+    lastIndex = start + match[0].length
+  }
+  if (lastIndex < text.length) {
+    runs.push(wordRun(text.slice(lastIndex), defaultBold))
+  }
+  return runs.length ? runs.join('') : wordRun('', defaultBold)
+}
 function wordParagraph(value: unknown, style?: string): string { return `<w:p>${style ? `<w:pPr><w:pStyle w:val="${xml(style)}"/></w:pPr>` : ''}${wordRun(value)}</w:p>` }
+function wordMarkdownParagraph(text: string, options: { style?: string; indentLeft?: number; hanging?: number; bold?: boolean } = {}): string {
+  const pPrParts: string[] = []
+  if (options.style) pPrParts.push(`<w:pStyle w:val="${xml(options.style)}"/>`)
+  if (options.indentLeft) {
+    pPrParts.push(`<w:ind w:left="${options.indentLeft}"${options.hanging ? ` w:hanging="${options.hanging}"` : ''}/>`)
+  }
+  const pPr = pPrParts.length ? `<w:pPr>${pPrParts.join('')}</w:pPr>` : ''
+  return `<w:p>${pPr}${wordInlineRuns(text, options.bold === true)}</w:p>`
+}
+
+function splitMarkdownTableLine(line: string): string[] {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim())
+}
+
+function wordMarkdownTable(headers: string[], rows: string[][]): string {
+  const borders = '<w:tblBorders><w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders>'
+  const colCount = Math.max(headers.length, ...rows.map(r => r.length), 1)
+  const pad = (cells: string[]): string[] => cells.length >= colCount ? cells : [...cells, ...Array.from({ length: colCount - cells.length }, () => '')]
+  const headerXml = `<w:tr><w:trPr><w:tblHeader/></w:trPr>${pad(headers).map(cell => `<w:tc><w:tcPr><w:shd w:fill="D9EAF7"/></w:tcPr>${wordMarkdownParagraph(cell, { bold: true })}</w:tc>`).join('')}</w:tr>`
+  const bodyXml = rows.map(row => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${pad(row).map(cell => `<w:tc>${cell ? wordMarkdownParagraph(cell) : '<w:p/>'}</w:tc>`).join('')}</w:tr>`).join('')
+  return `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>${borders}<w:tblLayout w:type="autofit"/></w:tblPr>${headerXml}${bodyXml}</w:tbl>`
+}
+
+/**
+ * 将复核补充说明（支持 Markdown 标题、项目符号列表、加粗与表格）转为结构化 OOXML；
+ * 普通单行纯文本说明保持原有的 `说明：...` 输出格式以确保向后兼容。
+ */
+export function renderNoteToOoxml(note: string): string {
+  const normalized = note.replace(/\r\n?/g, '\n')
+  const hasMarkdown = /(?:^|\n)(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|\|.+\|\n\|[\s|:-]+\||---\n)|\*\*[^*]+\*\*/.test(normalized)
+  if (!hasMarkdown) {
+    return wordParagraph(`说明：${note}`)
+  }
+  // 剥离前导 YAML frontmatter，避免原始属性键直接泄漏进 Word 正文
+  const body = normalized.replace(/^---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/, '')
+  const lines = body.split('\n')
+  const blocks: string[] = []
+  let inFence = false
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i] ?? ''
+    const trimmed = rawLine.trim()
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) {
+      if (trimmed) blocks.push(wordParagraph(rawLine))
+      continue
+    }
+    if (!trimmed) continue
+
+    // Markdown 表格块
+    const nextTrimmed = (lines[i + 1] ?? '').trim()
+    if (trimmed.includes('|') && /^\|?[\s:-]+\|[\s|:-]*$/.test(nextTrimmed)) {
+      const headers = splitMarkdownTableLine(trimmed)
+      const tableRows: string[][] = []
+      i += 2
+      while (i < lines.length) {
+        const rowTrimmed = (lines[i] ?? '').trim()
+        if (!rowTrimmed || !rowTrimmed.includes('|')) {
+          i -= 1
+          break
+        }
+        tableRows.push(splitMarkdownTableLine(rowTrimmed))
+        i += 1
+      }
+      blocks.push(wordMarkdownTable(headers, tableRows))
+      continue
+    }
+
+    // Markdown 标题 (# / ## / ### / ####)
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
+    if (headingMatch) {
+      const level = headingMatch[1]!.length
+      const style = level === 1 ? 'Heading1' : level === 2 ? 'Heading2' : 'Heading3'
+      blocks.push(wordMarkdownParagraph(headingMatch[2]!.trim(), { style }))
+      continue
+    }
+
+    // Markdown 引用块 (> ...)
+    const quoteMatch = trimmed.match(/^>\s*(.+)$/)
+    if (quoteMatch) {
+      blocks.push(wordMarkdownParagraph(quoteMatch[1]!.trim(), { indentLeft: 360 }))
+      continue
+    }
+
+    // 无序列表项 (- / * / +)
+    const bulletMatch = trimmed.match(/^[-*+]\s+(.+)$/)
+    if (bulletMatch) {
+      blocks.push(wordMarkdownParagraph(`• ${bulletMatch[1]!.trim()}`, { indentLeft: 360, hanging: 180 }))
+      continue
+    }
+
+    // 有序列表项 (1. ...)
+    const orderedMatch = trimmed.match(/^(\d+[.)])\s+(.+)$/)
+    if (orderedMatch) {
+      blocks.push(wordMarkdownParagraph(`${orderedMatch[1]!} ${orderedMatch[2]!.trim()}`, { indentLeft: 360, hanging: 240 }))
+      continue
+    }
+
+    blocks.push(wordMarkdownParagraph(trimmed))
+  }
+  return blocks.join('')
+}
 function wordTable(table: ProfessionalReportTable): string {
   const borders = '<w:tblBorders><w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/><w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/></w:tblBorders>'
   const header = `<w:tr><w:trPr><w:tblHeader/></w:trPr>${table.columns.map(column => `<w:tc><w:tcPr><w:shd w:fill="D9EAF7"/></w:tcPr>${wordParagraph(column.unit ? `${column.label} (${column.unit})` : column.label)}</w:tc>`).join('')}</w:tr>`
@@ -630,7 +755,7 @@ export async function makeProfessionalDocx(model: ProfessionalReportModel): Prom
     : []
   const body = [
     wordParagraph(model.title, 'Title'), wordParagraph(`项目：${model.projectName}`), wordParagraph(`作业类型：${model.taskType}`), wordParagraph(`生成时间：${model.generatedAt}`), wordParagraph('状态：待审查草稿；签认状态：未签认'),
-    ...model.notes.map(note => wordParagraph(`说明：${note}`)),
+    ...model.notes.map(note => renderNoteToOoxml(note)),
     ...model.tables.flatMap(table => [wordParagraph(table.title, 'Heading1'), wordTable(table)]),
     ...chartBlocks,
     wordParagraph('签认栏', 'Heading1'), wordTable({ id: 'signoff', title: '', columns: [{ key: 'role', label: '角色' }, { key: 'name', label: '姓名' }, { key: 'date', label: '日期' }, { key: 'signature', label: '签名' }], rows: model.signoff }),
@@ -645,7 +770,7 @@ export async function makeProfessionalDocx(model: ProfessionalReportModel): Prom
   for (const chart of embeddedCharts) {
     zip.file(`word/media/${chart.fileName}`, chart.pngBytes)
   }
-  zip.file('word/styles.xml', '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Noto Sans SC"/><w:sz w:val="21"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="34"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="Heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style></w:styles>')
+  zip.file('word/styles.xml', '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:rFonts w:ascii="Aptos" w:eastAsia="Noto Sans SC"/><w:sz w:val="21"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="34"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="Heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="Heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="Heading 3"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style></w:styles>')
   zip.file('word/footer1.xml', '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>RailWise Survey · 待审查 · </w:t></w:r><w:fldSimple w:instr="PAGE"/><w:r><w:t> / </w:t></w:r><w:fldSimple w:instr="NUMPAGES"/></w:p></w:ftr>')
   zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="900" w:right="900" w:bottom="900" w:left="900"/></w:sectPr></w:body></w:document>`)
   return zip.generateAsync({ type: 'nodebuffer' })

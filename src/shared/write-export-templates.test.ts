@@ -384,4 +384,52 @@ describe('内置模板数据完整性', () => {
       expect(BUILTIN_TEMPLATE_IDS.has(template.id)).toBe(true)
     }
   })
+
+  it('包含 2 个轨交工程内置模板且保留原有 4 个通用模板', () => {
+    const ids = BUILTIN_EXPORT_TEMPLATES.map((t) => t.id)
+    expect(ids).toEqual(expect.arrayContaining([
+      'builtin-academic',
+      'builtin-government',
+      'builtin-business',
+      'builtin-technical',
+      'builtin-engineering-scheme',
+      'builtin-monitoring-report'
+    ]))
+    const scheme = BUILTIN_EXPORT_TEMPLATES.find((t) => t.id === 'builtin-engineering-scheme')!
+    expect(scheme.name).toBe('工程实施方案 / 技术设计书')
+    expect(scheme.includeCoverPage).toBe(true)
+    expect(scheme.includeToc).toBe(true)
+    expect(scheme.includeHeaderFooter).toBe(true)
+    expect(scheme.autoNumberCaptions).toBe(true)
+    expect(scheme.threeLineTable).toBe(true)
+    expect(scheme.h4Style).toBeDefined()
+
+    const report = BUILTIN_EXPORT_TEMPLATES.find((t) => t.id === 'builtin-monitoring-report')!
+    expect(report.name).toBe('轨交监测报告 / 评估报告')
+    expect(report.includeCoverPage).toBe(true)
+    expect(report.includeHeaderFooter).toBe(true)
+    expect(report.threeLineTable).toBe(true)
+  })
+
+  it('normalizeExportTemplate 保留可选工程开关、h4Style 与 referenceDocxPath', () => {
+    const normalized = normalizeExportTemplate({
+      ...makeUserTemplate('user-eng-custom', '自定义工程模板'),
+      includeCoverPage: true,
+      includeToc: true,
+      includeHeaderFooter: true,
+      autoNumberHeadings: true,
+      autoNumberCaptions: true,
+      threeLineTable: true,
+      referenceDocxPath: '/templates/corp-header.dotx',
+      h4Style: makeStyle({ fontSize: 11, bold: true })
+    })
+    expect(normalized.includeCoverPage).toBe(true)
+    expect(normalized.includeToc).toBe(true)
+    expect(normalized.includeHeaderFooter).toBe(true)
+    expect(normalized.autoNumberHeadings).toBe(true)
+    expect(normalized.autoNumberCaptions).toBe(true)
+    expect(normalized.threeLineTable).toBe(true)
+    expect(normalized.referenceDocxPath).toBe('/templates/corp-header.dotx')
+    expect(normalized.h4Style?.fontSize).toBe(11)
+  })
 })

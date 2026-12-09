@@ -1,7 +1,48 @@
 import { useState, type ReactElement } from 'react'
-import { Clock, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, PackageOpen, Presentation, RefreshCw, Sparkles, Target } from 'lucide-react'
+import { Clock, Compass, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, PackageOpen, Presentation, RefreshCw, ShieldCheck, Sparkles, Target, TrainTrack } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkspaceEntry } from '@shared/workspace-file'
+import type { EngineeringSchemeTemplateKind } from '@shared/engineering-project-profile'
+
+export const ENGINEERING_SCHEME_STARTER_PREFIX = '__RAILWISE_SCHEME__:'
+
+export const RAILWISE_SCHEME_STARTERS: ReadonlyArray<{
+  kind: EngineeringSchemeTemplateKind
+  titleZh: string
+  titleEn: string
+  descZh: string
+  descEn: string
+  badgeZh: string
+  badgeEn: string
+}> = [
+  {
+    kind: 'di-bao-scheme',
+    titleZh: '地铁保护区监测实施方案',
+    titleEn: 'Metro Protection Zone Monitoring Scheme',
+    descZh: '含保护等级、现行规范、测点统计、三级预警限值、公式与流程图',
+    descEn: 'Protection grade, current standards, point tables, thresholds, formulas & workflow',
+    badgeZh: '地保专项',
+    badgeEn: 'Protection'
+  },
+  {
+    kind: 'operational-scheme',
+    titleZh: '运营期长期监测实施方案',
+    titleEn: 'Operational Long-Term Monitoring Scheme',
+    descZh: '含基准网联测、监测Ⅱ级水准 aBFFB、净空收敛及工后限值表',
+    descEn: 'Datum check, Class II leveling aBFFB, convergence & operational limits',
+    badgeZh: '运营期',
+    badgeEn: 'Operational'
+  },
+  {
+    kind: 'control-design-book',
+    titleZh: '控制测量技术设计书',
+    titleEn: 'Control Survey Technical Design Book',
+    descZh: '含 CPI/CPII/精密水准布网、精度估算公式与外业平差流程',
+    descEn: 'CPI/CPII/precision leveling design, accuracy formulas & adjustment workflow',
+    badgeZh: '控制网',
+    badgeEn: 'Control Net'
+  }
+]
 
 const QUICK_TEMPLATES = [
   {
@@ -142,6 +183,46 @@ export function WriteWorkspaceStart({
             </p>
           </div>
 
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-ds-muted">
+                {zh ? 'RailWise 工程方案模板（含规范校验与空白签署栏）' : 'RailWise Engineering Scheme Starters'}
+              </span>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              {RAILWISE_SCHEME_STARTERS.map((scheme) => {
+                const SchemeIcon = scheme.kind === 'di-bao-scheme'
+                  ? ShieldCheck
+                  : scheme.kind === 'operational-scheme'
+                    ? TrainTrack
+                    : Compass
+                return (
+                  <button
+                    key={scheme.kind}
+                    type="button"
+                    disabled={busy}
+                    data-testid={`write-scheme-starter-${scheme.kind}`}
+                    onClick={() => onCreateDraft(`${ENGINEERING_SCHEME_STARTER_PREFIX}${scheme.kind}`)}
+                    className="group flex flex-col items-start rounded-xl border border-accent/25 bg-accent/[0.04] px-3.5 py-3 text-left transition hover:border-accent/60 hover:bg-accent/[0.08] disabled:opacity-50"
+                  >
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ds-ink group-hover:text-accent">
+                        <SchemeIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        {zh ? scheme.titleZh : scheme.titleEn}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-accent/12 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                        {zh ? scheme.badgeZh : scheme.badgeEn}
+                      </span>
+                    </span>
+                    <span className="mt-1.5 text-[11.5px] leading-4 text-ds-muted">
+                      {zh ? scheme.descZh : scheme.descEn}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
           <div className="write-start-templates-grid grid gap-2.5">
             {QUICK_TEMPLATES.map((tpl) => (
               <button
@@ -216,6 +297,7 @@ export function WriteWorkspaceStart({
                   <button
                     key={doc.path}
                     type="button"
+                    data-testid="write-file-item"
                     onClick={() => onOpenRecent(doc.path)}
                     title={doc.path}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover"

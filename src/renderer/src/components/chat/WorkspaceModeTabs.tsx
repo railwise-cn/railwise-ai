@@ -42,6 +42,7 @@ export function WorkspaceModeTabs({
     >
       <button
         type="button"
+        data-testid="nav-mode-chat"
         aria-current={activeRoute === 'chat' ? 'page' : undefined}
         onClick={onCodeOpen}
         className={tabClass(activeRoute === 'chat')}
@@ -53,6 +54,7 @@ export function WorkspaceModeTabs({
       </button>
       <button
         type="button"
+        data-testid="nav-mode-engineering"
         aria-current={activeRoute === 'engineering' ? 'page' : undefined}
         onClick={onEngineeringOpen}
         className={tabClass(activeRoute === 'engineering')}
@@ -75,6 +77,7 @@ export function WorkspaceModeTabs({
         role="switch"
         aria-checked={focusModeEnabled}
         aria-label={t('focusMode')}
+        data-testid="nav-focus-mode"
         onClick={onToggleFocusMode}
         className={`group flex min-h-[34px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] outline-none transition focus-visible:ring-2 focus-visible:ring-accent/35 ${
           focusModeEnabled

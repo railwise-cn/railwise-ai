@@ -4,6 +4,7 @@ import { link, mkdir, open, unlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { dirname, extname, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
+import type { ExportStyleTemplate } from '../../shared/write-export-templates'
 import { canonicalizeContainmentRoot, recheckContainedParent, resolveContainedPath } from './canonical-containment'
 import { atomicWriteFile, runSerialized } from './durable-file'
 
@@ -13,9 +14,14 @@ const requestSchema = z.object({
   targetPath: z.string().min(1).max(4096),
   format: z.enum(['docx', 'pdf', 'html']),
   expectedHash: z.string().regex(/^[a-f\d]{64}$/),
-  idempotencyKey: z.string().min(1).max(256)
+  idempotencyKey: z.string().min(1).max(256),
+  templateId: z.string().min(1).max(128).optional()
 }).strict()
 export type TaskDocumentExportRequest = z.infer<typeof requestSchema>
+export type TaskDocumentExportOptions = {
+  defaultExportTemplateId?: string
+  userExportTemplates?: ExportStyleTemplate[]
+}
 export type TaskDocumentExportResult = { ok: true; path: string; format: TaskDocumentExportRequest['format']; sha256: string; size: number }
 const lookupSchema = requestSchema.pick({ workspaceRoot: true, sourcePath: true, idempotencyKey: true })
 const hash = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex')
@@ -28,8 +34,62 @@ async function readSafe(path: string, root: string): Promise<Buffer> {
     return await handle.readFile()
   } finally { await handle.close() }
 }
+export async function inferTaskDocumentTemplateId(
+  markdownContent: string,
+  sourceRelative: string,
+  explicitTemplateId?: string,
+  userDefaultTemplateId?: string
+): Promise<string | undefined> {
+  if (explicitTemplateId?.trim()) return explicitTemplateId.trim()
+  const { parseMarkdownFrontmatter } = await import('./write-document-service')
+  const frontmatter = parseMarkdownFrontmatter(markdownContent)
+  if (typeof frontmatter.data.exportTemplateId === 'string' && frontmatter.data.exportTemplateId.trim()) {
+    return frontmatter.data.exportTemplateId.trim()
+  }
+  if (
+    typeof frontmatter.data.templateKind === 'string' &&
+    ['di-bao-scheme', 'operational-scheme', 'control-design-book'].includes(frontmatter.data.templateKind)
+  ) {
+    return 'builtin-engineering-scheme'
+  }
+  if (userDefaultTemplateId?.trim()) return userDefaultTemplateId.trim()
+  const sample = `${sourceRelative}\n${markdownContent.slice(0, 2000)}`
+  if (/实施方案|技术设计书|保护区.*监测方案|控制测量.*设计/.test(sample)) {
+    return 'builtin-engineering-scheme'
+  }
+  if (/监测报告|变形监测|沉降|收敛|平差|控制网|保护区|轨交|monitoring|survey/i.test(sample)) {
+    return 'builtin-monitoring-report'
+  }
+  return undefined
+}
+
+async function loadConfiguredTaskExportSettings(
+  options?: TaskDocumentExportOptions
+): Promise<TaskDocumentExportOptions> {
+  if (options?.defaultExportTemplateId !== undefined || options?.userExportTemplates !== undefined) {
+    return options
+  }
+  try {
+    const electron = await import('electron')
+    if (typeof electron.app?.getPath !== 'function') return {}
+    const { JsonSettingsStore } = await import('../settings-store')
+    const userDataPath = electron.app.getPath('userData')
+    if (!userDataPath) return {}
+    const settings = await new JsonSettingsStore(userDataPath).load()
+    return {
+      defaultExportTemplateId: settings.write.defaultExportTemplateId,
+      userExportTemplates: settings.write.exportTemplates
+    }
+  } catch {
+    return {}
+  }
+}
+
 /** Uses the same Markdown renderer as Write, with an explicit task-owned destination. */
-export async function exportTaskDocument(raw: TaskDocumentExportRequest): Promise<TaskDocumentExportResult> {
+export async function exportTaskDocument(
+  raw: TaskDocumentExportRequest,
+  exportOptions?: TaskDocumentExportOptions
+): Promise<TaskDocumentExportResult> {
   const input = requestSchema.parse(raw)
   const root = await canonicalizeContainmentRoot(input.workspaceRoot)
   const canonicalInput = (path: string): string => resolve(root, relative(resolve(input.workspaceRoot), resolve(input.workspaceRoot, path)))
@@ -49,7 +109,13 @@ export async function exportTaskDocument(raw: TaskDocumentExportRequest): Promis
   await mkdir(journalRoot, { recursive: true })
   await recheckContainedParent(root, resolve(journalRoot, 'entry.json'))
   const journalPath = resolve(journalRoot, `${operation}.json`)
-  const fingerprint = hash(JSON.stringify({ source, target, format: input.format, expectedHash: input.expectedHash }))
+  const fingerprint = hash(JSON.stringify({
+    source,
+    target,
+    format: input.format,
+    expectedHash: input.expectedHash,
+    ...(input.templateId ? { templateId: input.templateId } : {})
+  }))
   return runSerialized(`task-export:${target}`, async () => {
     let journal: { fingerprint: string; result: TaskDocumentExportResult; state: 'prepared' | 'done' } | undefined
     try { journal = JSON.parse((await readSafe(journalPath, root)).toString('utf8')) as typeof journal } catch (error) { if (!missing(error)) throw error }
@@ -62,13 +128,22 @@ export async function exportTaskDocument(raw: TaskDocumentExportRequest): Promis
       return journal.result
     }
     const { buildWriteExportHtmlDocument, renderWriteExportHtmlToPdf } = await import('./write-export-service')
+    const { resolveExportTemplate } = await import('./write-docx-styles')
+    const markdownText = content.toString('utf8')
+    const configured = await loadConfiguredTaskExportSettings(exportOptions)
+    const effectiveTemplateId = await inferTaskDocumentTemplateId(
+      markdownText,
+      sourceRelative,
+      input.templateId,
+      configured.defaultExportTemplateId
+    )
+    const template = resolveExportTemplate(effectiveTemplateId, configured.userExportTemplates)
     let output: Buffer
     if (input.format === 'docx') {
       const { buildDocxFromMarkdown } = await import('./write-docx-service')
-      const { resolveExportTemplate } = await import('./write-docx-styles')
-      output = await buildDocxFromMarkdown({ sourcePath: source, workspaceRoot: root, strictImages: true, content: content.toString('utf8'), title: source.split(sep).at(-1)!.replace(/\.[^.]+$/, ''), template: resolveExportTemplate(undefined) })
+      output = await buildDocxFromMarkdown({ sourcePath: source, workspaceRoot: root, strictImages: true, content: markdownText, title: source.split(sep).at(-1)!.replace(/\.[^.]+$/, ''), template })
     } else {
-      const html = await buildWriteExportHtmlDocument({ sourcePath: source, workspaceRoot: root, strictImages: true, content: content.toString('utf8'), title: source.split(sep).at(-1)! })
+      const html = await buildWriteExportHtmlDocument({ sourcePath: source, workspaceRoot: root, strictImages: true, content: markdownText, title: source.split(sep).at(-1)!, template })
       output = input.format === 'pdf' ? await renderWriteExportHtmlToPdf(html, { strictImages: true }) : Buffer.from(html)
     }
     await mkdir(dirname(target), { recursive: true })

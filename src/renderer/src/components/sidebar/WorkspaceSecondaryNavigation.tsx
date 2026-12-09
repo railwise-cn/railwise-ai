@@ -71,22 +71,34 @@ export function WorkspaceSecondaryNavigation({
 
   return (
     <nav aria-label={t('workspaceToolsNavigation')} className="flex flex-col gap-0.5">
-      <SidebarCommandRow icon={<ProductIcon name="write" className="h-4 w-4" strokeWidth={1.75} />} label={t('write')} onClick={onWriteOpen} active={activeRoute === 'write'} />
-      <SidebarCommandRow icon={<ProductIcon name="plugins" className="h-4 w-4" strokeWidth={1.75} />} label={t('connectorHubHeading')} onClick={onOpenPlugins} active={activeRoute === 'plugins'} />
-      {hasTools ? <details open={open} onToggle={(event) => handleToggleTools(event.currentTarget.open)}>
-        <summary className="group flex min-h-[34px] cursor-pointer list-none items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-normal text-ds-muted outline-none transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink focus-visible:ring-2 focus-visible:ring-accent/35">
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center text-ds-faint transition-colors group-hover:text-ds-ink">
-            <ProductIcon name="tools" className="h-4 w-4" strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1 truncate">{t('workspaceTools')}</span>
-          <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-ds-faint transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
-        </summary>
-      <div id="workspace-tools-menu" className="mt-0.5 space-y-0.5 border-l border-ds-border-muted pl-2.5">
-        {toolVisible('schedule') ? <SidebarCommandRow icon={<ProductIcon name="schedule" className="h-4 w-4" strokeWidth={1.75} />} label={t('schedule')} onClick={onScheduleOpen} active={activeRoute === 'schedule'} /> : null}
-        {toolVisible('flow') ? <SidebarCommandRow icon={<ProductIcon name="flow" className="h-4 w-4" strokeWidth={1.75} />} label={t('flow')} onClick={onFlowOpen} active={activeRoute === 'flow'} /> : null}
-        {toolVisible('design') ? <SidebarCommandRow icon={<ProductIcon name="design" className="h-4 w-4" strokeWidth={1.75} />} label={t('design')} onClick={onDesignOpen} active={activeRoute === 'design'} /> : null}
-      </div>
-      </details> : null}
+      <SidebarCommandRow testId="nav-write" icon={<ProductIcon name="write" className="h-4 w-4" strokeWidth={1.75} />} label={t('write')} onClick={onWriteOpen} active={activeRoute === 'write'} />
+      <SidebarCommandRow testId="nav-plugins" icon={<ProductIcon name="plugins" className="h-4 w-4" strokeWidth={1.75} />} label={t('connectorHubHeading')} onClick={onOpenPlugins} active={activeRoute === 'plugins'} />
+      {hasTools ? (
+        <div>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls="workspace-tools-menu"
+            aria-label={t('workspaceTools')}
+            data-testid="nav-tools-toggle"
+            onClick={() => handleToggleTools(!open)}
+            className="group flex min-h-[34px] w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-normal text-ds-muted outline-none transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink focus-visible:ring-2 focus-visible:ring-accent/35"
+          >
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-ds-faint transition-colors group-hover:text-ds-ink">
+              <ProductIcon name="tools" className="h-4 w-4" strokeWidth={1.75} />
+            </span>
+            <span className="min-w-0 flex-1 truncate">{t('workspaceTools')}</span>
+            <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-ds-faint transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+          </button>
+          {open ? (
+            <div id="workspace-tools-menu" className="mt-0.5 space-y-0.5 border-l border-ds-border-muted pl-2.5">
+              {toolVisible('schedule') ? <SidebarCommandRow testId="nav-schedule" icon={<ProductIcon name="schedule" className="h-4 w-4" strokeWidth={1.75} />} label={t('schedule')} onClick={onScheduleOpen} active={activeRoute === 'schedule'} /> : null}
+              {toolVisible('flow') ? <SidebarCommandRow testId="nav-flow" icon={<ProductIcon name="flow" className="h-4 w-4" strokeWidth={1.75} />} label={t('flow')} onClick={onFlowOpen} active={activeRoute === 'flow'} /> : null}
+              {toolVisible('design') ? <SidebarCommandRow testId="nav-design" icon={<ProductIcon name="design" className="h-4 w-4" strokeWidth={1.75} />} label={t('design')} onClick={onDesignOpen} active={activeRoute === 'design'} /> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </nav>
   )
 }

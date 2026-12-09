@@ -133,4 +133,8 @@ describe('production preload task API and main IPC contract', () => {
     await api.startTaskSse(12, 'stream_1')
     expect(bridge.invoke).toHaveBeenCalledWith('runtime:sse:start', { scope: 'tasks', sinceSeq: 12, streamId: 'stream_1' })
   })
+
+  it('does not expose cuaSetNextDialogPaths outside WORKWISE_CANDIDATE=1', () => {
+    expect((api as Record<string, unknown>).cuaSetNextDialogPaths).toBeUndefined()
+  })
 })

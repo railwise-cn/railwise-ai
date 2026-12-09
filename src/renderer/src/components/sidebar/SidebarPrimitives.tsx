@@ -97,6 +97,7 @@ type SidebarCommandRowProps = {
   active?: boolean
   activeSemantics?: 'current' | 'pressed'
   showChevron?: boolean
+  testId?: string
 }
 
 export function SidebarCommandRow({
@@ -110,7 +111,8 @@ export function SidebarCommandRow({
   trailing,
   active = false,
   activeSemantics = 'current',
-  showChevron = false
+  showChevron = false,
+  testId
 }: SidebarCommandRowProps): ReactElement {
   const accent = variant === 'accent'
   const footer = variant === 'footer'
@@ -122,6 +124,7 @@ export function SidebarCommandRow({
       onClick={onClick}
       aria-current={active && activeSemantics === 'current' ? 'page' : undefined}
       aria-pressed={activeSemantics === 'pressed' ? active : undefined}
+      data-testid={testId}
       className={cx(
         'group flex min-h-[34px] w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition',
         disabled
@@ -251,6 +254,7 @@ export function SidebarSearchField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
+        aria-label={placeholder}
         className="h-8 w-full rounded-lg border border-transparent bg-[var(--ds-sidebar-field-bg)] pl-7 pr-7 text-[13px] text-ds-ink outline-none transition placeholder:text-ds-faint focus:border-ds-border focus:bg-[var(--ds-sidebar-field-focus)]"
       />
       {value.trim() ? (

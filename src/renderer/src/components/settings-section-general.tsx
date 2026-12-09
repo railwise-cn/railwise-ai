@@ -29,6 +29,7 @@ import {
   SettingRow,
   Toggle
 } from './settings-controls'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 
 const TERMINAL_NOTIFICATION_OPTIONS: Array<{ value: TerminalNotificationKindV1; label: string }> = [
   { value: 'completed', label: 'turnTerminalKind_completed' },
@@ -128,29 +129,33 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   title={t('language')}
                   description={t('languageDesc')}
                   control={
-                    <select
-                      className={selectControlClass}
+                    <AccessibleSelect<'en' | 'zh'>
                       value={form.locale}
-                      onChange={(e) => update({ locale: e.target.value as 'en' | 'zh' })}
-                    >
-                      <option value="en">English</option>
-                      <option value="zh">简体中文</option>
-                    </select>
+                      ariaLabel={t('language')}
+                      testId="settings-select-locale"
+                      options={[
+                        { value: 'en', label: 'English' },
+                        { value: 'zh', label: '简体中文' }
+                      ]}
+                      onChange={(locale) => update({ locale })}
+                    />
                   }
                 />
                 <SettingRow
                   title={t('theme')}
                   description={t('themeDesc')}
                   control={
-                    <select
-                      className={selectControlClass}
+                    <AccessibleSelect<AppSettingsV1['theme']>
                       value={form.theme}
-                      onChange={(e) => update({ theme: e.target.value as AppSettingsV1['theme'] })}
-                    >
-                      <option value="system">{t('themeSystem')}</option>
-                      <option value="light">{t('themeLight')}</option>
-                      <option value="dark">{t('themeDark')}</option>
-                    </select>
+                      ariaLabel={t('theme')}
+                      testId="settings-select-theme"
+                      options={[
+                        { value: 'system', label: t('themeSystem') },
+                        { value: 'light', label: t('themeLight') },
+                        { value: 'dark', label: t('themeDark') }
+                      ]}
+                      onChange={(theme) => update({ theme })}
+                    />
                   }
                 />
                 <SettingRow
@@ -170,40 +175,34 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   title={t('fontScale')}
                   description={t('fontScaleDesc')}
                   control={
-                    <select
-                      className={selectControlClass}
+                    <AccessibleSelect<AppSettingsV1['uiFontScale']>
                       value={form.uiFontScale}
-                      onChange={(e) =>
-                        update({
-                          uiFontScale: e.target.value as AppSettingsV1['uiFontScale']
-                        })
-                      }
-                    >
-                      <option value="small">{t('fontScaleSmall')}</option>
-                      <option value="medium">{t('fontScaleMedium')}</option>
-                      <option value="large">{t('fontScaleLarge')}</option>
-                    </select>
+                      ariaLabel={t('fontScale')}
+                      testId="settings-select-font-scale"
+                      options={[
+                        { value: 'small', label: t('fontScaleSmall') },
+                        { value: 'medium', label: t('fontScaleMedium') },
+                        { value: 'large', label: t('fontScaleLarge') }
+                      ]}
+                      onChange={(uiFontScale) => update({ uiFontScale })}
+                    />
                   }
                 />
                 <SettingRow
                   title={t('conversationViewMode')}
                   description={t('conversationViewModeDesc')}
                   control={
-                    <select
-                      className={selectControlClass}
+                    <AccessibleSelect<ConversationViewMode>
                       value={form.conversation.viewMode}
-                      onChange={(e) =>
-                        update({
-                          conversation: {
-                            viewMode: e.target.value as ConversationViewMode
-                          }
-                        })
-                      }
-                    >
-                      <option value="concise">{t('conversationViewModeConcise')}</option>
-                      <option value="standard">{t('conversationViewModeStandard')}</option>
-                      <option value="developer">{t('conversationViewModeDeveloper')}</option>
-                    </select>
+                      ariaLabel={t('conversationViewMode')}
+                      testId="settings-select-conversation-view-mode"
+                      options={[
+                        { value: 'concise', label: t('conversationViewModeConcise') },
+                        { value: 'standard', label: t('conversationViewModeStandard') },
+                        { value: 'developer', label: t('conversationViewModeDeveloper') }
+                      ]}
+                      onChange={(viewMode) => update({ conversation: { viewMode } })}
+                    />
                   }
                 />
                 <SettingRow
@@ -214,7 +213,12 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-[12px] text-ds-muted">{t('turnTerminalEnabled')}</span>
-                        <Toggle checked={terminalNotifications.enabled} onChange={(enabled) => update({ notifications: { turnComplete: enabled, turnTerminal: { enabled } } })} />
+                        <Toggle
+                          ariaLabel={t('turnTerminalEnabled')}
+                          testId="settings-toggle-turn-terminal-enabled"
+                          checked={terminalNotifications.enabled}
+                          onChange={(enabled) => update({ notifications: { turnComplete: enabled, turnTerminal: { enabled } } })}
+                        />
                       </div>
                       <fieldset className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px] text-ds-muted">
                         <legend className="mb-1 text-[12px] text-ds-muted">{t('turnTerminalKinds')}</legend>
@@ -222,6 +226,7 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                           <label key={option.value} className="flex cursor-pointer items-center gap-2">
                             <input
                               type="checkbox"
+                              aria-label={t(option.label)}
                               className="h-3.5 w-3.5 rounded accent-accent"
                               checked={terminalNotifications.kinds.includes(option.value)}
                               onChange={(event) => updateTerminalNotifications({
@@ -236,15 +241,20 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                       </fieldset>
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-[12px] text-ds-muted">{t('turnTerminalSuppressActive')}</span>
-                        <Toggle checked={terminalNotifications.suppressActiveThread} onChange={(suppressActiveThread) => updateTerminalNotifications({ suppressActiveThread })} />
+                        <Toggle
+                          ariaLabel={t('turnTerminalSuppressActive')}
+                          testId="settings-toggle-turn-terminal-suppress-active"
+                          checked={terminalNotifications.suppressActiveThread}
+                          onChange={(suppressActiveThread) => updateTerminalNotifications({ suppressActiveThread })}
+                        />
                       </div>
                       <label className="block text-[12px] text-ds-muted">
                         <span className="mb-1 block">{t('turnTerminalInclude')}</span>
-                        <input className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30" value={terminalNotifications.include.join(', ')} onChange={(event) => updateTerminalNotifications({ include: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder={t('turnTerminalPatternPlaceholder')} />
+                        <input aria-label={t('turnTerminalInclude')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30" value={terminalNotifications.include.join(', ')} onChange={(event) => updateTerminalNotifications({ include: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder={t('turnTerminalPatternPlaceholder')} />
                       </label>
                       <label className="block text-[12px] text-ds-muted">
                         <span className="mb-1 block">{t('turnTerminalExclude')}</span>
-                        <input className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30" value={terminalNotifications.exclude.join(', ')} onChange={(event) => updateTerminalNotifications({ exclude: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder={t('turnTerminalPatternPlaceholder')} />
+                        <input aria-label={t('turnTerminalExclude')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30" value={terminalNotifications.exclude.join(', ')} onChange={(event) => updateTerminalNotifications({ exclude: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder={t('turnTerminalPatternPlaceholder')} />
                       </label>
                     </div>
                   }
@@ -256,6 +266,8 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                     <div className="w-full min-w-0 md:max-w-xl">
                       <div className="flex flex-wrap items-center gap-2">
                         <input
+                          aria-label={t('workspaceRoot')}
+                          data-testid="settings-input-workspace-root"
                           className="h-9 min-w-[180px] flex-1 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                           value={form.workspaceRoot}
                           onChange={(e) => update({ workspaceRoot: e.target.value })}
@@ -299,6 +311,8 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   }
                   control={
                     <Toggle
+                      ariaLabel={t('desktopOpenAtLogin')}
+                      testId="settings-toggle-open-at-login"
                       checked={desktopBehavior.openAtLogin}
                       disabled={!openAtLoginSupported}
                       onChange={(v) =>
@@ -321,6 +335,8 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   }
                   control={
                     <Toggle
+                      ariaLabel={t('desktopStartMinimized')}
+                      testId="settings-toggle-start-minimized"
                       checked={desktopBehavior.startMinimized}
                       disabled={!desktopBehavior.openAtLogin || !startMinimizedSupported}
                       onChange={(v) => update({ appBehavior: { startMinimized: v } })}
@@ -332,6 +348,8 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   description={t('desktopCloseToTrayDesc')}
                   control={
                     <Toggle
+                      ariaLabel={t('desktopCloseToTray')}
+                      testId="settings-toggle-close-to-tray"
                       checked={desktopBehavior.closeToTray}
                       onChange={(v) => update({ appBehavior: { closeToTray: v } })}
                     />
@@ -352,18 +370,16 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   title={t('guiUpdateChannel')}
                   description={t('guiUpdateChannelDesc')}
                   control={
-                    <select
-                      className={selectControlClass}
+                    <AccessibleSelect<GuiUpdateChannel>
                       value={form.guiUpdate.channel}
-                      onChange={(e) =>
-                        update({
-                          guiUpdate: { channel: e.target.value as GuiUpdateChannel }
-                        })
-                      }
-                    >
-                      <option value="frontier">{t('guiUpdateChannelFrontier')}</option>
-                      <option value="stable">{t('guiUpdateChannelStable')}</option>
-                    </select>
+                      ariaLabel={t('guiUpdateChannel')}
+                      testId="settings-select-gui-update-channel"
+                      options={[
+                        { value: 'frontier', label: t('guiUpdateChannelFrontier') },
+                        { value: 'stable', label: t('guiUpdateChannelStable') }
+                      ]}
+                      onChange={(channel) => update({ guiUpdate: { channel } })}
+                    />
                   }
                 />
                 <SettingRow
@@ -394,6 +410,8 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   description={t('logEnabledDesc')}
                   control={
                     <Toggle
+                      ariaLabel={t('logEnabled')}
+                      testId="settings-toggle-log-enabled"
                       checked={form.log.enabled}
                       onChange={(v) => update({ log: { enabled: v } })}
                     />
@@ -403,19 +421,19 @@ export function GeneralSettingsSection({ ctx }: { ctx: Record<string, any> }): R
                   title={t('logRetention')}
                   description={t('logRetentionDesc')}
                   control={
-                    <select
-                      className={selectControlClass}
-                      value={form.log.retentionDays}
-                      onChange={(e) =>
-                        update({ log: { retentionDays: Number(e.target.value) } })
-                      }
-                    >
-                      <option value={1}>{t('logRetentionOne')}</option>
-                      <option value={2}>{t('logRetentionTwo')}</option>
-                      <option value={3}>{t('logRetentionThree')}</option>
-                      <option value={5}>{t('logRetentionFive')}</option>
-                      <option value={7}>{t('logRetentionSeven')}</option>
-                    </select>
+                    <AccessibleSelect
+                      value={String(form.log.retentionDays)}
+                      ariaLabel={t('logRetention')}
+                      testId="settings-select-log-retention"
+                      options={[
+                        { value: '1', label: t('logRetentionOne') },
+                        { value: '2', label: t('logRetentionTwo') },
+                        { value: '3', label: t('logRetentionThree') },
+                        { value: '5', label: t('logRetentionFive') },
+                        { value: '7', label: t('logRetentionSeven') }
+                      ]}
+                      onChange={(value) => update({ log: { retentionDays: Number(value) } })}
+                    />
                   }
                 />
                 <SettingRow

@@ -8,11 +8,13 @@ import {
   type ExportElementStyle
 } from '../../shared/write-export-templates'
 import {
+  computeContentWidthDxa,
   elementStyleToParagraphOptions,
   elementStyleToRunOptions,
   mergeBuiltinAndUserTemplates,
   pageLayoutToSectionMargin,
-  resolveExportTemplate
+  resolveExportTemplate,
+  resolveH4Style
 } from './write-docx-styles'
 
 // 构造一个可控的元素样式用于断言
@@ -311,5 +313,25 @@ describe('公文模板关键样式值（回归保护）', () => {
     expect(gov.styles.p.fontSize).toBe(16)
     expect(gov.styles.p.indentationType).toBe('firstLine')
     expect(gov.styles.p.indentationValue).toBe(2)
+  })
+
+  it('computeContentWidthDxa 按页面方向与页边距动态计算版芯宽度', () => {
+    // 默认 A4 竖向 11906 - 1440 - 1440 = 9026
+    expect(computeContentWidthDxa(DEFAULT_EXPORT_PAGE_LAYOUT, 'portrait')).toBe(9026)
+    // A4 横向 16838 - 1440 - 1440 = 13958
+    expect(computeContentWidthDxa(DEFAULT_EXPORT_PAGE_LAYOUT, 'landscape')).toBe(13958)
+    // 自定义窄边距 11906 - 900 - 900 = 10106
+    expect(computeContentWidthDxa({ marginTop: 900, marginBottom: 900, marginLeft: 900, marginRight: 900 }, 'portrait')).toBe(10106)
+  })
+
+  it('resolveH4Style 为四级标题提供独立于 H3 的字号样式', () => {
+    const scheme = resolveExportTemplate('builtin-engineering-scheme')
+    const h4 = resolveH4Style(scheme)
+    expect(h4.fontSize).toBe(12)
+    expect(h4.fontSize).toBeLessThan(scheme.styles.h3.fontSize)
+
+    const academic = resolveExportTemplate('builtin-academic')
+    const derivedH4 = resolveH4Style(academic)
+    expect(derivedH4.fontSize).toBeLessThan(academic.styles.h3.fontSize)
   })
 })

@@ -329,6 +329,7 @@ function buildInteractionExtensions(readOnly: boolean, appearance: 'source' | 'l
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
     EditorView.contentAttributes.of({
+      'aria-label': readOnly ? '只读文档正文' : '文档正文编辑器',
       spellcheck: readOnly ? 'false' : 'true',
       autocorrect: readOnly ? 'off' : 'on',
       autocapitalize: readOnly ? 'off' : 'sentences',

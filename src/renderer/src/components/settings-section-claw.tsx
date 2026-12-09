@@ -10,6 +10,7 @@ import {
 } from '@shared/app-settings'
 import { isVisibleComposerModelIdForProvider } from '@shared/default-composer-models'
 import { SettingsCard, SettingRow, Toggle } from './settings-controls'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 
 type ClawSettingsContext = {
   t: (key: string, values?: Record<string, unknown>) => string
@@ -85,7 +86,6 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
     t,
     form,
     update,
-    selectControlClass,
     pickClawWorkspace,
     resetClawWorkspaceToDefault,
     clawWorkspacePickerError
@@ -118,6 +118,8 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
           description={t('clawEnabledDesc')}
           control={
             <Toggle
+              ariaLabel={t('clawEnabled')}
+              testId="settings-toggle-claw-enabled"
               checked={form.claw.enabled}
               onChange={(value) => update({ claw: { enabled: value } })}
             />
@@ -130,6 +132,7 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
             <div className="w-full min-w-0 md:max-w-xl">
               <div className="flex flex-wrap items-center gap-2">
                 <input
+                  aria-label={t('clawDefaultWorkspace')}
                   className={textInputClass('min-w-[180px] flex-1')}
                   value={workspaceRootDraft}
                   onChange={(e) => setWorkspaceRootDraft(e.target.value)}
@@ -190,6 +193,7 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
                       {channel.enabled ? t('clawManageAgentEnabled') : t('clawManageAgentDisabled')}
                     </span>
                     <Toggle
+                      ariaLabel={`${name} ${t('clawManageAgentEnabled')}`}
                       checked={channel.enabled}
                       onChange={(value) => updateChannel(form, update, channel.id, { enabled: value })}
                     />
@@ -208,23 +212,21 @@ export function ClawSettingsSection({ ctx }: { ctx: ClawSettingsContext }): Reac
                       placeholder={t('clawManageAgentNamePlaceholder')}
                     />
                   </label>
-                  <label className="block min-w-0">
+                  <div className="block min-w-0">
                     <span className="mb-1.5 block text-[12px] font-semibold text-ds-muted">
                       {t('clawModel')}
                     </span>
-                    <select
-                      className={selectControlClass}
+                    <AccessibleSelect
+                      ariaLabel={`${name} ${t('clawModel')}`}
+                      testId={`settings-select-claw-model-${channel.id}`}
                       value={channel.model}
-                      onChange={(e) => updateChannel(form, update, channel.id, { model: e.target.value as ClawModel })}
-                    >
-                      {CLAW_MODEL_IDS.filter((model) => isVisibleComposerModelIdForProvider(
+                      options={CLAW_MODEL_IDS.filter((model) => isVisibleComposerModelIdForProvider(
                         model,
                         getManagedRuntimeSettings(form).providerId
-                      )).map((model) => (
-                        <option key={model} value={model}>{model}</option>
-                      ))}
-                    </select>
-                  </label>
+                      )).map((model) => ({ value: model, label: model }))}
+                      onChange={(model) => updateChannel(form, update, channel.id, { model: model as ClawModel })}
+                    />
+                  </div>
                   <label className="block min-w-0 md:col-span-2">
                     <span className="mb-1.5 block text-[12px] font-semibold text-ds-muted">
                       {t('clawWorkspaceOverride')}

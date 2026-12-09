@@ -102,4 +102,27 @@ describe('WriteWorkspaceStart', () => {
     })
     expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('@reports/baseline.pdf')
   })
+
+  it('renders dedicated RailWise engineering scheme starter cards and triggers scheme creation', async () => {
+    await i18n.changeLanguage('zh')
+    const next = props({
+      recentDocuments: [{ path: '/tmp/write_workspace/scheme.md', label: 'scheme.md' }],
+      onOpenRecent: vi.fn()
+    })
+    await act(async () => root.render(createElement(WriteWorkspaceStart, next)))
+
+    expect(container.textContent).toContain('地铁保护区监测实施方案')
+    expect(container.textContent).toContain('运营期长期监测实施方案')
+    expect(container.textContent).toContain('控制测量技术设计书')
+
+    const dibaoBtn = container.querySelector<HTMLButtonElement>('[data-testid="write-scheme-starter-di-bao-scheme"]')
+    expect(dibaoBtn).not.toBeNull()
+    await act(async () => dibaoBtn!.click())
+    expect(next.onCreateDraft).toHaveBeenCalledWith('__RAILWISE_SCHEME__:di-bao-scheme')
+
+    const recentFileBtn = container.querySelector<HTMLButtonElement>('[data-testid="write-file-item"]')
+    expect(recentFileBtn).not.toBeNull()
+    await act(async () => recentFileBtn!.click())
+    expect(next.onOpenRecent).toHaveBeenCalledWith('/tmp/write_workspace/scheme.md')
+  })
 })

@@ -17,6 +17,7 @@ import {
   SettingRow,
   Toggle
 } from './settings-controls'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 
 export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): ReactElement {
   const {
@@ -24,7 +25,6 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
     form,
     provider,
     update,
-    selectControlClass,
     pickWriteWorkspace,
     resetWriteWorkspaceToDefault,
     writeWorkspacePickerError,
@@ -72,6 +72,8 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                     <div className="w-full min-w-0 md:max-w-xl">
                       <div className="flex flex-wrap items-center gap-2">
                         <input
+                          aria-label={t('writeWorkspaceRoot')}
+                          data-testid="settings-input-write-workspace-root"
                           className="h-9 min-w-[180px] flex-1 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                           value={form.write.defaultWorkspaceRoot}
                           onChange={(e) =>
@@ -113,11 +115,23 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   description={t('writeInlineCompletionProviderDesc')}
                   control={
                     <div className="w-full min-w-0 md:max-w-md">
-                      <select
-                        className={selectControlClass}
+                      <AccessibleSelect
+                        ariaLabel={t('writeInlineCompletionProvider')}
+                        testId="settings-select-write-inline-provider"
                         value={writeInlineProviderInherited ? '' : form.write.inlineCompletion.providerId}
-                        onChange={(e) => {
-                          const providerId = e.target.value
+                        options={[
+                          {
+                            value: '',
+                            label: t('writeInlineCompletionProviderInherit', {
+                              value: effectiveWriteProvider?.name ?? t('modelProviderDefault')
+                            })
+                          },
+                          ...providerSettings.providers.map((item: { id: string; name: string }) => ({
+                            value: item.id,
+                            label: item.name
+                          }))
+                        ]}
+                        onChange={(providerId) => {
                           const nextProviderId = providerId || (form.agents?.kun?.providerId?.trim() || DEFAULT_MODEL_PROVIDER_ID)
                           const nextProvider = providerSettings.providers.find((item: { id: string }) => item.id === nextProviderId)
                           const nextIsDeepSeek =
@@ -146,16 +160,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                             }
                           })
                         }}
-                      >
-                        <option value="">
-                          {t('writeInlineCompletionProviderInherit', {
-                            value: effectiveWriteProvider?.name ?? t('modelProviderDefault')
-                          })}
-                        </option>
-                        {providerSettings.providers.map((item: { id: string; name: string }) => (
-                          <option key={item.id} value={item.id}>{item.name}</option>
-                        ))}
-                      </select>
+                      />
                       <p className="mt-2 text-[12px] text-ds-muted">
                         {writeInlineProviderInherited
                           ? t('writeInlineCompletionProviderInherited', {
@@ -176,6 +181,8 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   description={t('writeKnowledgeBaseEnabledDesc')}
                   control={
                     <Toggle
+                      ariaLabel={t('writeKnowledgeBaseEnabled')}
+                      testId="settings-toggle-write-kb-enabled"
                       checked={form.write.knowledgeBase.enabled}
                       onChange={(enabled) => update({ write: { knowledgeBase: { enabled } } })}
                     />
@@ -237,6 +244,8 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   description={t('writeInlineCompletionEnabledDesc')}
                   control={
                     <Toggle
+                      ariaLabel={t('writeInlineCompletionEnabled')}
+                      testId="settings-toggle-write-inline-enabled"
                       checked={form.write.inlineCompletion.enabled}
                       onChange={(enabled) => update({ write: { inlineCompletion: { enabled } } })}
                     />
@@ -247,6 +256,8 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   description={t('writeInlineCompletionRetrievalDesc')}
                   control={
                     <Toggle
+                      ariaLabel={t('writeInlineCompletionRetrieval')}
+                      testId="settings-toggle-write-inline-retrieval"
                       checked={form.write.inlineCompletion.retrievalEnabled}
                       onChange={(retrievalEnabled) => update({ write: { inlineCompletion: { retrievalEnabled } } })}
                     />
@@ -258,6 +269,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   control={
                     <div className="w-full min-w-0 md:max-w-md">
                       <input
+                        aria-label={t('writeInlineCompletionModel')}
                         list="write-inline-completion-model-options"
                         className="h-9 w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                         value={writeInlineModelInherited ? '' : form.write.inlineCompletion.model}
@@ -307,36 +319,40 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   title={t('writeInlineCompletionDebounce')}
                   description={t('writeInlineCompletionDebounceDesc')}
                   control={
-                    <select
-                      className={selectControlClass}
-                      value={form.write.inlineCompletion.debounceMs}
-                      onChange={(e) => update({
-                        write: { inlineCompletion: { debounceMs: Number(e.target.value) } }
+                    <AccessibleSelect
+                      ariaLabel={t('writeInlineCompletionDebounce')}
+                      testId="settings-select-write-inline-debounce"
+                      value={String(form.write.inlineCompletion.debounceMs)}
+                      options={[
+                        { value: '300', label: t('writeInlineCompletionDelayFast') },
+                        { value: '650', label: t('writeInlineCompletionDelayBalanced') },
+                        { value: '1000', label: t('writeInlineCompletionDelayCalm') },
+                        { value: '1500', label: t('writeInlineCompletionDelaySlow') }
+                      ]}
+                      onChange={(value) => update({
+                        write: { inlineCompletion: { debounceMs: Number(value) } }
                       })}
-                    >
-                      <option value={300}>{t('writeInlineCompletionDelayFast')}</option>
-                      <option value={650}>{t('writeInlineCompletionDelayBalanced')}</option>
-                      <option value={1000}>{t('writeInlineCompletionDelayCalm')}</option>
-                      <option value={1500}>{t('writeInlineCompletionDelaySlow')}</option>
-                    </select>
+                    />
                   }
                 />
                 <SettingRow
                   title={t('writeInlineCompletionThreshold')}
                   description={t('writeInlineCompletionThresholdDesc')}
                   control={
-                    <select
-                      className={selectControlClass}
-                      value={form.write.inlineCompletion.minAcceptScore}
-                      onChange={(e) => update({
-                        write: { inlineCompletion: { minAcceptScore: Number(e.target.value) } }
+                    <AccessibleSelect
+                      ariaLabel={t('writeInlineCompletionThreshold')}
+                      testId="settings-select-write-inline-threshold"
+                      value={String(form.write.inlineCompletion.minAcceptScore)}
+                      options={[
+                        { value: '0.38', label: t('writeInlineCompletionThresholdCreative') },
+                        { value: '0.52', label: t('writeInlineCompletionThresholdBalanced') },
+                        { value: '0.68', label: t('writeInlineCompletionThresholdStrict') },
+                        { value: '0.82', label: t('writeInlineCompletionThresholdVeryStrict') }
+                      ]}
+                      onChange={(value) => update({
+                        write: { inlineCompletion: { minAcceptScore: Number(value) } }
                       })}
-                    >
-                      <option value={0.38}>{t('writeInlineCompletionThresholdCreative')}</option>
-                      <option value={0.52}>{t('writeInlineCompletionThresholdBalanced')}</option>
-                      <option value={0.68}>{t('writeInlineCompletionThresholdStrict')}</option>
-                      <option value={0.82}>{t('writeInlineCompletionThresholdVeryStrict')}</option>
-                    </select>
+                    />
                   }
                 />
                 <SettingRow
@@ -344,6 +360,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   description={t('writeInlineCompletionMaxTokensDesc')}
                   control={
                     <input
+                      aria-label={t('writeInlineCompletionMaxTokens')}
                       type="number"
                       min={16}
                       max={512}
@@ -362,6 +379,8 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   description={t('writeInlineLongCompletionDesc')}
                   control={
                     <Toggle
+                      ariaLabel={t('writeInlineLongCompletion')}
+                      testId="settings-toggle-write-long-completion"
                       checked={form.write.inlineCompletion.longCompletionEnabled}
                       onChange={(longCompletionEnabled) => update({
                         write: { inlineCompletion: { longCompletionEnabled } }
@@ -374,6 +393,7 @@ export function WriteSettingsSection({ ctx }: { ctx: Record<string, any> }): Rea
                   description={t('writeInlineLongCompletionMaxTokensDesc')}
                   control={
                     <input
+                      aria-label={t('writeInlineLongCompletionMaxTokens')}
                       type="number"
                       min={64}
                       max={1024}

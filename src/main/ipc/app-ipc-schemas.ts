@@ -1436,7 +1436,13 @@ export const documentCommentCreatePayloadSchema = documentReadPayloadSchema.exte
 
 export const documentCommentUpdatePayloadSchema = documentReadPayloadSchema.extend({
   id: z.string().uuid(),
-  status: z.enum(['open', 'resolved'])
+  status: z.enum(['open', 'resolved']),
+  disposition: z.enum(['pending', 'accepted', 'partially-accepted', 'rejected']).optional(),
+  severity: z.enum(['major', 'minor', 'suggestion']).optional(),
+  reviewer: z.string().max(120).optional(),
+  reviewRound: z.number().int().min(1).max(99).optional(),
+  responseNote: z.string().max(20_000).optional(),
+  revisedLocation: z.string().max(500).optional()
 }).strict()
 
 export const documentSemanticsPayloadSchema = documentReadPayloadSchema.extend({
@@ -1522,6 +1528,16 @@ const exportElementStyleOverrideSchema = z.object({
   indentationValue: z.number().min(0).max(40).optional()
 })
 
+const writeExportFeatureOverrideSchema = z.object({
+  includeCoverPage: z.boolean().optional(),
+  includeToc: z.boolean().optional(),
+  includeHeaderFooter: z.boolean().optional(),
+  autoNumberHeadings: z.boolean().optional(),
+  autoNumberCaptions: z.boolean().optional(),
+  threeLineTable: z.boolean().optional(),
+  referenceDocxPath: optionalTrimmedString(MAX_PATH_LENGTH)
+}).strict()
+
 export const writeExportPayloadSchema = z
   .object({
     path: trimmedString(MAX_PATH_LENGTH),
@@ -1531,7 +1547,8 @@ export const writeExportPayloadSchema = z
     templateId: z.string().max(128).optional(),
     styleOverride: z
       .record(z.enum(EXPORT_ELEMENT_TYPES), exportElementStyleOverrideSchema)
-      .optional()
+      .optional(),
+    featureOverride: writeExportFeatureOverrideSchema.optional()
   })
   .strict()
 

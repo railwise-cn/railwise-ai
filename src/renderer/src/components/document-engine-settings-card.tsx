@@ -4,6 +4,7 @@ import type { DocumentEngineId, DocumentEngineStatusV1, DocumentParsingMode } fr
 import type { DocumentSettingsV1 } from '@shared/app-settings'
 import { CheckCircle2, CircleAlert, Download, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 import { SettingsCard, SettingRow } from './settings-controls'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 
 type Props = {
   documents: DocumentSettingsV1
@@ -20,9 +21,10 @@ function engineName(id: DocumentEngineId, zh: boolean): string {
   return zh ? 'MinerU（企业私有服务）' : 'MinerU (Private Enterprise)'
 }
 
-export function DocumentEngineSettingsCard({ documents, selectControlClass, update, t }: Props): ReactElement {
-  const { i18n } = useTranslation('common')
+export function DocumentEngineSettingsCard({ documents, update, t }: Props): ReactElement {
+  const { t: tCommon, i18n } = useTranslation('common')
   const zh = i18n.resolvedLanguage?.toLowerCase().startsWith('zh') ?? true
+  const refreshLabel = tCommon('taskWorkspaceRefresh', { defaultValue: zh ? '刷新' : 'Refresh' })
   const [engines, setEngines] = useState<DocumentEngineStatusV1[]>([])
   const [loading, setLoading] = useState(true)
   const [installing, setInstalling] = useState(false)
@@ -70,7 +72,19 @@ export function DocumentEngineSettingsCard({ documents, selectControlClass, upda
       <SettingRow
         title={t('documentParsingMode')}
         description={t('documentParsingModeDesc')}
-        control={<select className={selectControlClass} value={documents.parsingMode} onChange={(event) => update({ documents: { parsingMode: event.target.value as DocumentParsingMode } })}><option value="auto">{t('documentParsingAuto')}</option><option value="fast">{t('documentParsingFast')}</option><option value="accurate">{t('documentParsingAccurate')}</option></select>}
+        control={
+          <AccessibleSelect<DocumentParsingMode>
+            value={documents.parsingMode}
+            ariaLabel={t('documentParsingMode')}
+            testId="settings-select-document-parsing-mode"
+            options={[
+              { value: 'auto', label: t('documentParsingAuto') },
+              { value: 'fast', label: t('documentParsingFast') },
+              { value: 'accurate', label: t('documentParsingAccurate') }
+            ]}
+            onChange={(parsingMode) => update({ documents: { parsingMode } })}
+          />
+        }
       />
       <SettingRow
         title={t('documentEngines')}
@@ -85,7 +99,7 @@ export function DocumentEngineSettingsCard({ documents, selectControlClass, upda
                 {engine.id === 'mineru-local' && engine.state === 'not_installed' ? <button type="button" disabled={installing} onClick={() => void installMineru()} className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{installing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}{installing ? t('documentMineruInstalling') : t('documentMineruInstall')}</button> : null}
               </div>
             ))}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11.5px] text-ds-faint"><span>{t('documentLocalPrivacy')}</span><div className="flex gap-2"><button type="button" onClick={() => void window.workwise.openExternal('https://github.com/opendatalab/MinerU/blob/master/LICENSE.md')} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-ds-hover hover:text-ds-ink"><ExternalLink className="h-3 w-3" />{t('documentMineruLicense')}</button><button type="button" disabled={loading} onClick={() => void refresh()} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-ds-hover hover:text-ds-ink">{loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}{t('refresh')}</button></div></div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11.5px] text-ds-faint"><span>{t('documentLocalPrivacy')}</span><div className="flex gap-2"><button type="button" onClick={() => void window.workwise.openExternal('https://github.com/opendatalab/MinerU/blob/master/LICENSE.md')} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-ds-hover hover:text-ds-ink"><ExternalLink className="h-3 w-3" />{t('documentMineruLicense')}</button><button type="button" data-testid="settings-document-engines-refresh" aria-label={zh ? '刷新文档解析引擎状态' : 'Refresh document engine status'} disabled={loading} onClick={() => void refresh()} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-ds-hover hover:text-ds-ink">{loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}{refreshLabel}</button></div></div>
           </div>
         }
       />
@@ -93,7 +107,7 @@ export function DocumentEngineSettingsCard({ documents, selectControlClass, upda
         title={t('documentUnlimitedOcr')}
         description={t('documentUnlimitedOcrDesc')}
         wideControl
-        control={<input className="w-full rounded-xl border border-ds-border bg-ds-main/50 px-3 py-2 text-[13px] text-ds-ink outline-none focus:border-accent/40" value={documents.unlimitedOcrServerUrl} placeholder="http://127.0.0.1:3000" onChange={(event) => update({ documents: { unlimitedOcrServerUrl: event.target.value } })} />}
+        control={<input aria-label={t('documentUnlimitedOcr')} data-testid="settings-input-unlimited-ocr-url" className="w-full rounded-xl border border-ds-border bg-ds-main/50 px-3 py-2 text-[13px] text-ds-ink outline-none focus:border-accent/40" value={documents.unlimitedOcrServerUrl} placeholder="http://127.0.0.1:3000" onChange={(event) => update({ documents: { unlimitedOcrServerUrl: event.target.value } })} />}
       />
       {hasLegacyPrivateUrl ? (
         <div className="mx-3 my-3 rounded-xl border border-amber-300/70 bg-amber-50/70 px-3 py-2.5 text-[12px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">

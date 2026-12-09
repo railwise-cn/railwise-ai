@@ -16,6 +16,8 @@ export function SecretInput({
   invalid = false,
   showLabel,
   hideLabel,
+  ariaLabel,
+  testId,
   className = ''
 }: {
   value: string
@@ -27,6 +29,8 @@ export function SecretInput({
   invalid?: boolean
   showLabel: string
   hideLabel: string
+  ariaLabel?: string
+  testId?: string
   className?: string
 }): ReactElement {
   return (
@@ -41,6 +45,8 @@ export function SecretInput({
         type={visible ? 'text' : 'password'}
         autoComplete={autoComplete}
         placeholder={placeholder}
+        aria-label={ariaLabel}
+        data-testid={testId}
         className="min-w-0 flex-1 bg-transparent px-3 text-[13px] text-ds-ink focus:outline-none"
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -151,11 +157,15 @@ export function SettingRow({
 export function Toggle({
   checked,
   onChange,
-  disabled = false
+  disabled = false,
+  ariaLabel,
+  testId
 }: {
   checked: boolean
   onChange: (v: boolean) => void
   disabled?: boolean
+  ariaLabel?: string
+  testId?: string
 }): ReactElement {
   return (
     <button
@@ -163,6 +173,8 @@ export function Toggle({
       role="switch"
       aria-checked={checked}
       aria-disabled={disabled}
+      aria-label={ariaLabel}
+      data-testid={testId}
       disabled={disabled}
       onClick={() => {
         if (!disabled) onChange(!checked)

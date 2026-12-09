@@ -34,7 +34,7 @@ import {
   copyWriteDocumentAsRichText,
   exportWriteDocument
 } from './write-export-service'
-import { buildDocxFromMarkdown, decodeHtmlEntities } from './write-docx-service'
+import { buildDocxFromMarkdown, decodeHtmlEntities, extractReferenceDocxMetadata } from './write-docx-service'
 import { resolveExportTemplate } from './write-docx-styles'
 import { BUILTIN_EXPORT_TEMPLATES } from '../../shared/write-export-templates'
 import { clipboard, dialog } from 'electron'
@@ -953,5 +953,152 @@ describe('write-export docx line spacing types', () => {
     // 2 字符 × 12pt × 20 = 480 twip
     expect(xml).toContain('w:left="480"')
     expect(xml).toContain('w:hanging="480"')
+  })
+})
+
+describe('engineering DOCX & template-driven PDF/HTML export features', () => {
+  let workspaceRoot = ''
+
+  beforeEach(async () => {
+    workspaceRoot = await mkdtemp(join(tmpdir(), 'ds-gui-write-eng-export-'))
+  })
+
+  it('generates cover page, blank signoff table, revision table, native TOC, running header/footer, SEQ captions, distinct H4, three-line table, landscape break and merged cells', async () => {
+    const sourcePath = join(workspaceRoot, 'scheme.md')
+    const imgPath = join(workspaceRoot, 'layout.png')
+    await writeFile(imgPath, TINY_PNG)
+
+    const md = [
+      '---',
+      'title: 地铁2号线保护区监测实施方案',
+      'projectCode: RW-2026-088',
+      'standard: GB 50911-2013',
+      'grade: 一级保护',
+      'organization: 轨道交通监测研究院',
+      'date: 2026-12-01',
+      '---',
+      '',
+      '# 工程概况',
+      '',
+      '## 监测范围',
+      '',
+      '### 测点布设',
+      '',
+      '#### 四级细分条款',
+      '',
+      '正文段落内容。',
+      '',
+      '![测点平面布置图](./layout.png)',
+      '',
+      '表 1 测点合并单元格示例',
+      '',
+      '| 分组 | 监测项 | 点数 |',
+      '| --- | --- | --- |',
+      '| 合并分组 || 30 |',
+      '',
+      '<!-- landscape:start -->',
+      '',
+      '<table><tr><th colspan="2">宽幅监测坐标成果表</th></tr><tr><td rowspan="2">CJ-01</td><td>2026-12-01: -1.2 mm</td></tr><tr><td>2026-12-02: -1.5 mm</td></tr></table>',
+      '',
+      '<!-- landscape:end -->',
+      '',
+      '## 结语',
+      '恢复竖向排版。'
+    ].join('\n')
+
+    const template = resolveExportTemplate('builtin-engineering-scheme')
+    const docx = await buildDocxFromMarkdown({ sourcePath, workspaceRoot, content: md, template })
+    const zip = await JSZip.loadAsync(docx)
+    const documentXml = await zip.file('word/document.xml')!.async('string')
+    const settingsXml = await zip.file('word/settings.xml')!.async('string')
+
+    // 封面元数据与空白签署栏 + 修订记录
+    expect(documentXml).toContain('地铁2号线保护区监测实施方案')
+    expect(documentXml).toContain('RW-2026-088')
+    expect(documentXml).toContain('编制')
+    expect(documentXml).toContain('校核')
+    expect(documentXml).toContain('审核')
+    expect(documentXml).toContain('批准')
+    expect(documentXml).toContain('文档修订记录')
+
+    // 原生 Word 目录域 + dirty + updateFields
+    expect(documentXml).toContain('TOC \\o &quot;1-3&quot; \\h \\z \\u')
+    expect(documentXml).toContain('w:dirty="true"')
+    expect(settingsXml).toContain('<w:updateFields')
+
+    // 页眉与页脚页码域
+    const headerFiles = Object.keys(zip.files).filter((f) => /^word\/header\d+\.xml$/.test(f))
+    const footerFiles = Object.keys(zip.files).filter((f) => /^word\/footer\d+\.xml$/.test(f))
+    expect(headerFiles.length).toBeGreaterThan(0)
+    expect(footerFiles.length).toBeGreaterThan(0)
+    const headerXml = await zip.file(headerFiles[0]!)!.async('string')
+    const footerXml = await zip.file(footerFiles[0]!)!.async('string')
+    expect(headerXml).toContain('RW-2026-088')
+    expect(footerXml).toContain('PAGE')
+    expect(footerXml).toContain('NUMPAGES')
+
+    // 自动编号标题与 H4 独立字号 (12pt -> 24, 区别于 H3 的 13pt -> 26)
+    expect(documentXml).toContain('1 工程概况')
+    expect(documentXml).toContain('1.1 监测范围')
+    expect(documentXml).toContain('1.1.1 测点布设')
+    expect(documentXml).toContain('1.1.1.1 四级细分条款')
+    expect(documentXml).toContain('Heading4')
+    expect(documentXml).toContain('w:val="24"')
+    expect(documentXml).toContain('w:val="26"')
+
+    // 图表自动编号 SEQ Figure / SEQ Table
+    expect(documentXml).toContain('SEQ Figure \\* ARABIC')
+    expect(documentXml).toContain('SEQ Table \\* ARABIC')
+
+    // 三线表边框（顶部/底部粗线 12，左右与内竖线 none）
+    expect(documentXml).toContain('w:sz="12"')
+    expect(documentXml).toContain('w:val="none"')
+
+    // 横向节（landscape）与动态表格宽（横向版芯宽 > 13000 dxa，非硬编码 9026）
+    expect(documentXml).toContain('w:orient="landscape"')
+    expect(documentXml).toMatch(/<w:tblW\b[^>]*w:w="1[34]\d{3}"/)
+
+    // 合并单元格（Markdown || colspan 与 HTML colspan/rowspan）
+    expect(documentXml).toContain('w:gridSpan w:val="2"')
+    expect(documentXml).toContain('w:vMerge w:val="restart"')
+    expect(documentXml).toContain('w:vMerge w:val="continue"')
+
+    // extractReferenceDocxMetadata 可以从该生成的 docx 中提取页眉和页边距
+    const refPath = join(workspaceRoot, 'reference.docx')
+    await writeFile(refPath, docx)
+    const meta = await extractReferenceDocxMetadata(refPath)
+    expect(meta?.headerText).toContain('RW-2026-088')
+    expect(meta?.margins?.marginLeft).toBe(1588)
+  })
+
+  it('honors selected WriteExportTemplate in HTML/PDF export (fonts, 2-char indent, cover, running page counters, three-line table)', async () => {
+    const sourcePath = join(workspaceRoot, 'pdf-scheme.md')
+    const md = [
+      '---',
+      'title: 地铁监测评估报告',
+      'projectCode: RW-PDF-01',
+      'organization: 轨道交通检测中心',
+      '---',
+      '# 监测结论',
+      '',
+      '正文内容。',
+      '',
+      '| 点号 | 沉降(mm) |',
+      '| --- | --- |',
+      '| S1 | -2.4 |'
+    ].join('\n')
+
+    const template = resolveExportTemplate('builtin-monitoring-report')
+    const html = await buildWriteExportHtmlDocument({ sourcePath, workspaceRoot, content: md, template })
+
+    expect(html).toContain('data-engineering-cover="true"')
+    expect(html).toContain('地铁监测评估报告')
+    expect(html).toContain('RW-PDF-01')
+    expect(html).toContain('签署栏')
+    expect(html).toContain('text-indent: 2em;')
+    expect(html).toContain('counter(page)')
+    expect(html).toContain('counter(pages)')
+    expect(html).toContain('border-top: 1.5pt solid #1e293b')
+    expect(html).toContain('"宋体"')
   })
 })

@@ -547,4 +547,37 @@ describe('professional survey report formats', () => {
     const pdfParsed = await readReportPdf(pdfBytes)
     expect(pdfParsed.text.replace(/\s+/g, '')).toContain('监测变形时程趋势图')
   }, 20000)
+
+  it('parses Markdown review notes into real OOXML headings, bold runs, bullets and tables without dumping raw # or **', async () => {
+    const { model } = await fixture()
+    const markdownNote = [
+      '---',
+      'title: internal-meta',
+      '---',
+      '# 复核总评',
+      '## 限差核查',
+      '本次 **闭合差** 满足设计限差要求。',
+      '- 复核项 A：**通过**',
+      '- 复核项 B：持续跟踪',
+      '',
+      '| 检查项 | 复核结论 |',
+      '| --- | --- |',
+      '| 闭合差 | 合格 |'
+    ].join('\n')
+    const docx = await JSZip.loadAsync(await makeProfessionalDocx({ ...model, notes: [...model.notes, markdownNote] }))
+    const docXml = await docx.file('word/document.xml')!.async('text')
+    const stylesXml = await docx.file('word/styles.xml')!.async('text')
+
+    expect(stylesXml).toContain('w:styleId="Heading2"')
+    expect(stylesXml).toContain('w:styleId="Heading3"')
+    expect(docXml).toContain('<w:pStyle w:val="Heading1"/>')
+    expect(docXml).toContain('<w:pStyle w:val="Heading2"/>')
+    expect(docXml).toContain('<w:b/>')
+    expect(docXml).toContain('复核总评')
+    expect(docXml).toContain('检查项')
+    expect(docXml).toContain('• 复核项 A：')
+    expect(docXml).not.toContain('说明：# 复核总评')
+    expect(docXml).not.toContain('**闭合差**')
+    expect(docXml).not.toContain('internal-meta')
+  })
 })

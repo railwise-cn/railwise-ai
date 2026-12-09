@@ -1048,4 +1048,36 @@ describe('PluginMarketplaceView unified catalog', () => {
     }))
     expect(window.workwise.refreshSkills).toHaveBeenCalled()
   })
+
+  it('gives the search textbox an explicit aria-label and disambiguates skill/plugin action buttons with item names and testids', async () => {
+    // Search textbox has explicit aria-label and stable testid
+    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="plugins-search-input"]')!
+    expect(searchInput).not.toBeNull()
+    expect((searchInput.getAttribute('aria-label') ?? '').trim()).not.toBe('')
+
+    // Switch to Skills tab and verify optional engineering skills & action buttons
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="plugins-tab-skills"]')!.click())
+    await settle()
+    const skillActionButtons = [...container.querySelectorAll<HTMLButtonElement>('[data-testid^="skill-action-"]')]
+    expect(skillActionButtons.length).toBeGreaterThan(0)
+    const seenAriaLabels = new Set<string>()
+    for (const actionBtn of skillActionButtons) {
+      const label = (actionBtn.getAttribute('aria-label') ?? '').trim()
+      expect(label).not.toBe('')
+      expect(seenAriaLabels.has(label)).toBe(false)
+      seenAriaLabels.add(label)
+    }
+
+    // Switch back to Plugins tab and verify plugin action buttons also carry unique aria-label and testid
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="plugins-tab-plugins"]')!.click())
+    await settle()
+    const pluginActionButtons = [...container.querySelectorAll<HTMLButtonElement>('[data-testid^="skill-action-"]')]
+    expect(pluginActionButtons.length).toBeGreaterThan(0)
+    for (const actionBtn of pluginActionButtons) {
+      const label = (actionBtn.getAttribute('aria-label') ?? '').trim()
+      expect(label).not.toBe('')
+      // Includes more than just generic "Install" / "Permissions"
+      expect(label.length).toBeGreaterThan((actionBtn.textContent ?? '').trim().length)
+    }
+  })
 })

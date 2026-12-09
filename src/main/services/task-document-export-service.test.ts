@@ -6,7 +6,7 @@ import JSZip from 'jszip'
 import { afterEach, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ app: { getAppPath: () => '/tmp/railwise-test' }, BrowserWindow: class {}, clipboard: {}, dialog: {} }))
 vi.mock('./write-advanced-renderer', async original => ({ ...await original<typeof import('./write-advanced-renderer')>(), renderWriteMermaidDiagrams: vi.fn(async () => new Map()), renderWriteSvgImage: vi.fn(async () => ({ png: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lJYfWQAAAABJRU5ErkJggg==', 'base64'), width: 1, height: 1 })) }))
-import { exportTaskDocument, lookupTaskDocumentExport, startTaskDocumentExportBridge } from './task-document-export-service'
+import { exportTaskDocument, inferTaskDocumentTemplateId, lookupTaskDocumentExport, startTaskDocumentExportBridge } from './task-document-export-service'
 import { renderWriteSvgImage } from './write-advanced-renderer'
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
@@ -96,4 +96,19 @@ it('requires the private capability before accepting local export requests', asy
     await writeFile(body.path, 'Changed after export')
     expect((await fetch(lookup, { headers: { authorization: `Bearer ${bridge.token}` } })).status).toBe(409)
   } finally { await bridge.close() }
+})
+
+it('selects engineering/monitoring templates automatically instead of hardcoding default academic template', async () => {
+  expect(await inferTaskDocumentTemplateId('# 合成监测报告\n\n沉降数据', 'report.md')).toBe('builtin-monitoring-report')
+  expect(await inferTaskDocumentTemplateId('---\ntemplateKind: di-bao-scheme\n---\n# 方案', 'scheme.md')).toBe('builtin-engineering-scheme')
+  expect(await inferTaskDocumentTemplateId('# 普通纪要', 'notes.md', undefined, 'builtin-government')).toBe('builtin-government')
+  expect(await inferTaskDocumentTemplateId('# 监测报告', 'report.md', 'builtin-technical', 'builtin-government')).toBe('builtin-technical')
+
+  const input = await fixture()
+  const result = await exportTaskDocument({ ...input, idempotencyKey: 'docx-monitoring-template' })
+  const zip = await JSZip.loadAsync(await readFile(result.path))
+  const documentXml = await zip.file('word/document.xml')!.async('string')
+  // builtin-monitoring-report 包含封面签署栏与三线表
+  expect(documentXml).toContain('签署栏')
+  expect(documentXml).toContain('w:sz="12"')
 })

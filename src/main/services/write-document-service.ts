@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, readdir } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import JSZip from 'jszip'
+import { DOMParser } from '@xmldom/xmldom'
 import { parse as parseYaml } from 'yaml'
 import type {
   DocumentConflict,
@@ -327,8 +329,225 @@ export async function restoreDocumentHistory(input: DocumentRestorePayload): Pro
   return writeDocumentChecked({ ...input, content: entry.content, source: 'restore' })
 }
 
-function validateComment(value: unknown, path: string): DocumentComment {
-  const comment = value as DocumentComment
+export type CommentSeverity = 'major' | 'minor' | 'suggestion'
+export type CommentDisposition = 'pending' | 'accepted' | 'partially-accepted' | 'rejected'
+
+export type ExpertReviewComment = DocumentComment & {
+  headingPath?: string[]
+  paragraphFingerprint?: string
+  prefixContext?: string
+  suffixContext?: string
+  reviewer?: string
+  reviewRound?: number
+  severity?: CommentSeverity
+  disposition?: CommentDisposition
+  responseNote?: string
+  revisedLocation?: string
+}
+
+export type ExpertReviewCommentCreatePayload = DocumentCommentCreatePayload & {
+  headingPath?: string[]
+  paragraphFingerprint?: string
+  prefixContext?: string
+  suffixContext?: string
+  reviewer?: string
+  reviewRound?: number
+  severity?: CommentSeverity
+  disposition?: CommentDisposition
+  responseNote?: string
+  revisedLocation?: string
+}
+
+export type ExpertReviewCommentUpdatePayload = DocumentCommentUpdatePayload & {
+  reviewer?: string
+  reviewRound?: number
+  severity?: CommentSeverity
+  disposition?: CommentDisposition
+  responseNote?: string
+  revisedLocation?: string
+}
+
+export type RelocatedCommentAnchor = {
+  from: number
+  to: number
+  text: string
+  strategy: 'exact' | 'context' | 'paragraph-fingerprint' | 'nearest-occurrence'
+}
+
+export type ImportedDocxComment = {
+  commentId: string
+  author: string
+  date?: string
+  text: string
+  quotedText?: string
+  reviewRound?: number
+}
+
+const VALID_SEVERITIES = new Set<CommentSeverity>(['major', 'minor', 'suggestion'])
+const VALID_DISPOSITIONS = new Set<CommentDisposition>(['pending', 'accepted', 'partially-accepted', 'rejected'])
+const COMMENT_CONTEXT_CHARS = 48
+
+function normalizeParagraphForFingerprint(paragraphText: string): string {
+  return paragraphText.replace(/\r\n?/g, '\n').replace(/\s+/g, ' ').trim()
+}
+
+export function computeParagraphFingerprint(paragraphText: string): string {
+  return createHash('sha256').update(normalizeParagraphForFingerprint(paragraphText), 'utf8').digest('hex').slice(0, 24)
+}
+
+function paragraphSpanAtOffset(content: string, offset: number): { from: number; to: number; text: string } {
+  const safeOffset = Math.max(0, Math.min(content.length, offset))
+  const before = content.slice(0, safeOffset)
+  const sepBefore = before.lastIndexOf('\n\n')
+  const start = sepBefore >= 0 ? sepBefore + 2 : 0
+  const sepAfter = content.indexOf('\n\n', safeOffset)
+  const end = sepAfter >= 0 ? sepAfter : content.length
+  return { from: start, to: end, text: content.slice(start, end) }
+}
+
+export function extractHeadingPathAtOffset(content: string, offset: number): string[] {
+  const prefix = content.slice(0, Math.max(0, Math.min(content.length, offset))).replace(/\r\n?/g, '\n')
+  const lines = prefix.split('\n')
+  const stack: Array<{ level: number; text: string }> = []
+  let inFence = false
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const match = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/)
+    if (!match) continue
+    const level = match[1]!.length
+    const text = match[2]!.trim()
+    while (stack.length > 0 && stack[stack.length - 1]!.level >= level) {
+      stack.pop()
+    }
+    stack.push({ level, text })
+  }
+  return stack.map((item) => item.text)
+}
+
+function allOccurrences(haystack: string, needle: string): number[] {
+  if (!needle) return []
+  const positions: number[] = []
+  let cursor = 0
+  while (cursor <= haystack.length) {
+    const found = haystack.indexOf(needle, cursor)
+    if (found < 0) break
+    positions.push(found)
+    cursor = found + Math.max(1, needle.length)
+  }
+  return positions
+}
+
+function closestPosition(positions: number[], targetOffset: number): number {
+  return positions.reduce((best, pos) =>
+    Math.abs(pos - targetOffset) < Math.abs(best - targetOffset) ? pos : best
+  )
+}
+
+/**
+ * 弹性批注重定位：接受前序批注修改导致字符偏移漂移时，按
+ * 1) 精确 [from, to]
+ * 2) prefixContext + text + suffixContext 上下文窗口
+ * 3) 所在段落指纹 paragraphFingerprint
+ * 4) 章节/全文最近匹配
+ * 依次重定位，确保接受批注 #1 不会破坏批注 #2..#N。
+ */
+export function relocateCommentAnchor(
+  content: string,
+  comment: Pick<ExpertReviewComment, 'anchor' | 'prefixContext' | 'suffixContext' | 'paragraphFingerprint' | 'headingPath'>
+): RelocatedCommentAnchor | null {
+  const anchor = comment.anchor
+  if (!anchor || typeof anchor.text !== 'string' || !anchor.text.length) return null
+  const { from, to, text } = anchor
+
+  // 1. 精确偏移匹配
+  if (
+    Number.isInteger(from) &&
+    Number.isInteger(to) &&
+    from >= 0 &&
+    to > from &&
+    to <= content.length &&
+    content.slice(from, to) === text
+  ) {
+    return { from, to, text, strategy: 'exact' }
+  }
+
+  const targetOffset = Number.isFinite(from) ? Math.max(0, from) : 0
+  const prefix = typeof comment.prefixContext === 'string' ? comment.prefixContext : ''
+  const suffix = typeof comment.suffixContext === 'string' ? comment.suffixContext : ''
+
+  // 2. 前后文窗口精确匹配（完整窗口 -> 半窗口）
+  const contextCandidates: Array<{ pre: string; post: string }> = []
+  if (prefix && suffix) contextCandidates.push({ pre: prefix, post: suffix })
+  if (prefix.length >= 8 && suffix.length >= 8) {
+    contextCandidates.push({ pre: prefix.slice(-16), post: suffix.slice(0, 16) })
+  }
+  if (prefix.length >= 4) contextCandidates.push({ pre: prefix.slice(-24), post: '' })
+  if (suffix.length >= 4) contextCandidates.push({ pre: '', post: suffix.slice(0, 24) })
+
+  for (const candidate of contextCandidates) {
+    const pattern = `${candidate.pre}${text}${candidate.post}`
+    const hits = allOccurrences(content, pattern)
+    if (hits.length > 0) {
+      const best = closestPosition(hits, Math.max(0, targetOffset - candidate.pre.length))
+      const matchedFrom = best + candidate.pre.length
+      return {
+        from: matchedFrom,
+        to: matchedFrom + text.length,
+        text,
+        strategy: 'context'
+      }
+    }
+  }
+
+  // 3. 段落指纹匹配
+  if (comment.paragraphFingerprint) {
+    const paragraphs: Array<{ from: number; text: string }> = []
+    let cursor = 0
+    while (cursor <= content.length) {
+      const nextSep = content.indexOf('\n\n', cursor)
+      const end = nextSep >= 0 ? nextSep : content.length
+      paragraphs.push({ from: cursor, text: content.slice(cursor, end) })
+      if (nextSep < 0) break
+      cursor = nextSep + 2
+    }
+    const matchingParagraphs = paragraphs.filter(
+      (p) => computeParagraphFingerprint(p.text) === comment.paragraphFingerprint
+    )
+    const fpPositions: number[] = []
+    for (const para of matchingParagraphs) {
+      for (const localIdx of allOccurrences(para.text, text)) {
+        fpPositions.push(para.from + localIdx)
+      }
+    }
+    if (fpPositions.length > 0) {
+      const best = closestPosition(fpPositions, targetOffset)
+      return { from: best, to: best + text.length, text, strategy: 'paragraph-fingerprint' }
+    }
+  }
+
+  // 4. 章节优先 / 全文最近唯一出现
+  const globalHits = allOccurrences(content, text)
+  if (globalHits.length === 0) return null
+  if (comment.headingPath?.length) {
+    const wantedHeading = comment.headingPath.join(' > ')
+    const sameSection = globalHits.filter(
+      (pos) => extractHeadingPathAtOffset(content, pos).join(' > ') === wantedHeading
+    )
+    if (sameSection.length > 0) {
+      const best = closestPosition(sameSection, targetOffset)
+      return { from: best, to: best + text.length, text, strategy: 'nearest-occurrence' }
+    }
+  }
+  const best = closestPosition(globalHits, targetOffset)
+  return { from: best, to: best + text.length, text, strategy: 'nearest-occurrence' }
+}
+
+function validateComment(value: unknown, path: string): ExpertReviewComment {
+  const comment = value as ExpertReviewComment
   if (!comment || !COMMENT_ID.test(comment.id) || comment.path !== path || typeof comment.text !== 'string'
     || !comment.anchor || !Number.isInteger(comment.anchor.from) || !Number.isInteger(comment.anchor.to)
     || comment.anchor.from < 0 || comment.anchor.to < comment.anchor.from || typeof comment.anchor.text !== 'string'
@@ -337,12 +556,12 @@ function validateComment(value: unknown, path: string): DocumentComment {
   return comment
 }
 
-export async function listDocumentComments(input: DocumentReadPayload): Promise<DocumentComment[]> {
+export async function listDocumentComments(input: DocumentReadPayload): Promise<ExpertReviewComment[]> {
   const target = await documentTarget(input.path, input.workspaceRoot)
   const directory = await sidecarDirectory(target.root, 'document-comments', target.path, false)
   if (!directory) return []
   const entries = await readdir(directory, { withFileTypes: true })
-  const result: DocumentComment[] = []
+  const result: ExpertReviewComment[] = []
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || !COMMENT_ID.test(entry.name.slice(0, -5))) continue
     try {
@@ -355,7 +574,7 @@ export async function listDocumentComments(input: DocumentReadPayload): Promise<
   return result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
-async function persistComment(root: string, comment: DocumentComment): Promise<void> {
+async function persistComment(root: string, comment: ExpertReviewComment): Promise<void> {
   const directory = (await sidecarDirectory(root, 'document-comments', comment.path, true))!
   const target = resolve(directory, `${comment.id}.json`)
   await atomicWriteFile(target, JSON.stringify(comment), { beforeReplace: async () => {
@@ -365,29 +584,220 @@ async function persistComment(root: string, comment: DocumentComment): Promise<v
   } })
 }
 
-export async function createDocumentComment(input: DocumentCommentCreatePayload): Promise<DocumentComment> {
+export async function createDocumentComment(input: ExpertReviewCommentCreatePayload): Promise<ExpertReviewComment> {
   if (!input.text.trim() || input.text.length > 20_000) throw new Error('Comment text must contain 1–20000 characters.')
   const snapshot = await readDocumentSnapshot(input.path, input.workspaceRoot)
   const { from, to, text } = input.anchor
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > snapshot.content.length
     || snapshot.content.slice(from, to) !== text) throw new Error('The selected text has changed. Select it again before adding a comment.')
   const now = new Date().toISOString()
-  const comment: DocumentComment = { id: randomUUID(), path: snapshot.path, text: input.text.trim(), anchor: { ...input.anchor }, status: 'open', createdAt: now, updatedAt: now }
+  const para = paragraphSpanAtOffset(snapshot.content, from)
+  const headingPath = input.headingPath ?? extractHeadingPathAtOffset(snapshot.content, from)
+  const prefixContext = input.prefixContext ?? snapshot.content.slice(Math.max(0, from - COMMENT_CONTEXT_CHARS), from)
+  const suffixContext = input.suffixContext ?? snapshot.content.slice(to, Math.min(snapshot.content.length, to + COMMENT_CONTEXT_CHARS))
+  const paragraphFingerprint = input.paragraphFingerprint ?? computeParagraphFingerprint(para.text)
+  const comment: ExpertReviewComment = {
+    id: randomUUID(),
+    path: snapshot.path,
+    text: input.text.trim(),
+    anchor: { ...input.anchor },
+    status: 'open',
+    createdAt: now,
+    updatedAt: now,
+    headingPath,
+    paragraphFingerprint,
+    prefixContext,
+    suffixContext,
+    ...(typeof input.reviewer === 'string' && input.reviewer.trim() ? { reviewer: input.reviewer.trim().slice(0, 120) } : {}),
+    ...(typeof input.reviewRound === 'number' && Number.isInteger(input.reviewRound) && input.reviewRound > 0 ? { reviewRound: input.reviewRound } : {}),
+    ...(input.severity && VALID_SEVERITIES.has(input.severity) ? { severity: input.severity } : {}),
+    ...(input.disposition && VALID_DISPOSITIONS.has(input.disposition) ? { disposition: input.disposition } : { disposition: 'pending' }),
+    ...(typeof input.responseNote === 'string' && input.responseNote.trim() ? { responseNote: input.responseNote.trim().slice(0, 4_000) } : {}),
+    ...(typeof input.revisedLocation === 'string' && input.revisedLocation.trim() ? { revisedLocation: input.revisedLocation.trim().slice(0, 240) } : {})
+  }
   const root = await canonicalizeContainmentRoot(expandHomePath(input.workspaceRoot))
   await persistComment(root, comment)
   return comment
 }
 
-export async function updateDocumentComment(input: DocumentCommentUpdatePayload): Promise<DocumentComment> {
+export async function updateDocumentComment(input: ExpertReviewCommentUpdatePayload): Promise<ExpertReviewComment> {
   if (!COMMENT_ID.test(input.id) || !['open', 'resolved'].includes(input.status)) throw new Error('Invalid document comment update.')
   const target = await documentTarget(input.path, input.workspaceRoot)
   return runSerialized(`comment:${target.path}:${input.id}`, async () => {
     const current = (await listDocumentComments(input)).find((comment) => comment.id === input.id)
     if (!current) throw new Error('Document comment was not found.')
-    const updated = { ...current, status: input.status, updatedAt: new Date().toISOString() }
+    const updated: ExpertReviewComment = {
+      ...current,
+      status: input.status,
+      updatedAt: new Date().toISOString(),
+      ...(typeof input.reviewer === 'string' ? { reviewer: input.reviewer.trim().slice(0, 120) || undefined } : {}),
+      ...(typeof input.reviewRound === 'number' && Number.isInteger(input.reviewRound) && input.reviewRound > 0 ? { reviewRound: input.reviewRound } : {}),
+      ...(input.severity && VALID_SEVERITIES.has(input.severity) ? { severity: input.severity } : {}),
+      ...(input.disposition && VALID_DISPOSITIONS.has(input.disposition) ? { disposition: input.disposition } : {}),
+      ...(typeof input.responseNote === 'string' ? { responseNote: input.responseNote.trim().slice(0, 4_000) || undefined } : {}),
+      ...(typeof input.revisedLocation === 'string' ? { revisedLocation: input.revisedLocation.trim().slice(0, 240) || undefined } : {})
+    }
     await persistComment(target.root, updated)
     return updated
   })
+}
+
+/**
+ * 解析 Word `.docx` 文件中的 `word/comments.xml` 批注（并尽量从 `word/document.xml`
+ * 的 `commentRangeStart` / `commentRangeEnd` 提取被批注原文摘录）。
+ */
+export async function importDocxComments(docxBuffer: Buffer): Promise<ImportedDocxComment[]> {
+  const zip = await JSZip.loadAsync(docxBuffer)
+  const commentsFile = zip.file('word/comments.xml')
+  if (!commentsFile) return []
+
+  const commentsXml = await commentsFile.async('string')
+  const parser = new DOMParser()
+  const commentsDoc = parser.parseFromString(commentsXml, 'application/xml')
+
+  // 从 word/document.xml 提取每个 commentId 对应的批注选区文本
+  const quotedById = new Map<string, string>()
+  const documentFile = zip.file('word/document.xml')
+  if (documentFile) {
+    const docXml = await documentFile.async('string')
+    const rangeRegex = /<w:commentRangeStart\b[^>]*w:id="([^"]+)"[^>]*\/?>([\s\S]*?)<w:commentRangeEnd\b[^>]*w:id="\1"[^>]*\/?>/g
+    for (const match of docXml.matchAll(rangeRegex)) {
+      const id = match[1]
+      const fragment = match[2] ?? ''
+      const texts = [...fragment.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g)]
+        .map((m) => m[1]!.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&amp;', '&'))
+        .join('')
+        .trim()
+      if (id && texts) quotedById.set(id, texts)
+    }
+  }
+
+  const results: ImportedDocxComment[] = []
+  const commentNodes = Array.from(commentsDoc.getElementsByTagName('w:comment'))
+  for (const node of commentNodes) {
+    const commentId = node.getAttribute('w:id') ?? ''
+    const author = (node.getAttribute('w:author') ?? '评审专家').trim() || '评审专家'
+    const date = node.getAttribute('w:date') ?? undefined
+    const paragraphs = Array.from(node.getElementsByTagName('w:p'))
+    const text = (paragraphs.length > 0
+      ? paragraphs.map((p) =>
+          Array.from(p.getElementsByTagName('w:t')).map((t) => t.textContent ?? '').join('')
+        ).join('\n')
+      : Array.from(node.getElementsByTagName('w:t')).map((t) => t.textContent ?? '').join('')
+    ).trim()
+    if (!text) continue
+    results.push({
+      commentId,
+      author,
+      ...(date ? { date } : {}),
+      text,
+      ...(quotedById.has(commentId) ? { quotedText: quotedById.get(commentId) } : {})
+    })
+  }
+  return results
+}
+
+function escapeResponseCell(value: string | undefined): string {
+  return (value ?? '—').replaceAll('|', '\\|').replace(/\r?\n+/g, '<br/>').trim() || '—'
+}
+
+const DISPOSITION_LABELS: Record<CommentDisposition, string> = {
+  pending: '待处理',
+  accepted: '已采纳',
+  'partially-accepted': '部分采纳',
+  rejected: '未采纳（附说明）'
+}
+
+const SEVERITY_LABELS: Record<CommentSeverity, string> = {
+  major: '严重 / 必改',
+  minor: '一般',
+  suggestion: '建议'
+}
+
+/**
+ * 生成标准中文《内审/专家评审意见回复表》（Markdown 与 DOCX-ready 文本）。
+ * 签署栏默认保持空白，不代签。
+ */
+export function exportReviewResponseTable(
+  comments: readonly ExpertReviewComment[],
+  docTitle: string
+): {
+  title: string
+  markdown: string
+  stats: {
+    total: number
+    accepted: number
+    partiallyAccepted: number
+    rejected: number
+    pending: number
+    resolved: number
+  }
+} {
+  const cleanTitle = docTitle.trim() || '工程技术文件'
+  const tableTitle = `${cleanTitle} — 内审/专家评审意见回复表`
+  const dateStr = new Date().toISOString().slice(0, 10)
+  const stats = {
+    total: comments.length,
+    accepted: comments.filter((c) => c.disposition === 'accepted').length,
+    partiallyAccepted: comments.filter((c) => c.disposition === 'partially-accepted').length,
+    rejected: comments.filter((c) => c.disposition === 'rejected').length,
+    pending: comments.filter((c) => !c.disposition || c.disposition === 'pending').length,
+    resolved: comments.filter((c) => c.status === 'resolved').length
+  }
+
+  const rows = comments.map((item, idx) => {
+    const roundLabel = item.reviewRound ? `第 ${item.reviewRound} 轮` : '第 1 轮'
+    const sectionPath = item.headingPath?.length ? item.headingPath.join(' / ') : '正文'
+    const reviewer = item.reviewer || '内部/专家评审'
+    const severity = item.severity ? SEVERITY_LABELS[item.severity] : '一般'
+    const quote = item.anchor?.text ? item.anchor.text.slice(0, 80) : '—'
+    const disposition = DISPOSITION_LABELS[item.disposition ?? 'pending']
+    const response = item.responseNote || (item.status === 'resolved' ? '已按意见修订' : '待补充回复说明')
+    const revisedLoc = item.revisedLocation || sectionPath
+    const statusLabel = item.status === 'resolved' ? '已闭环' : '待闭环'
+    return `| ${idx + 1} | ${roundLabel} | ${escapeResponseCell(sectionPath)} | ${escapeResponseCell(reviewer)} | ${severity} | ${escapeResponseCell(quote)} | ${escapeResponseCell(item.text)} | ${disposition} | ${escapeResponseCell(response)} | ${escapeResponseCell(revisedLoc)} | ${statusLabel} |`
+  })
+
+  const markdown = [
+    '---',
+    `title: "${tableTitle}"`,
+    `date: "${dateStr}"`,
+    'version: "V1.0"',
+    'signoffRoles:',
+    '  preparedBy: ""',
+    '  checkedBy: ""',
+    '  reviewedBy: ""',
+    '  approvedBy: ""',
+    '---',
+    '',
+    `# ${tableTitle}`,
+    '',
+    `- **文档名称**：${cleanTitle}`,
+    `- **汇总日期**：${dateStr}`,
+    `- **意见统计**：共 ${stats.total} 条（已采纳 ${stats.accepted} 条、部分采纳 ${stats.partiallyAccepted} 条、未采纳 ${stats.rejected} 条、待处理 ${stats.pending} 条；已闭环 ${stats.resolved} 条）。`,
+    '',
+    '<!-- landscape:start -->',
+    '',
+    '表 1 内审 / 专家评审意见逐条回复表',
+    '',
+    '| 序号 | 轮次 | 章节位置 | 评审人 | 严重度 | 原文摘录 | 评审意见 | 处理结论 | 修改说明 / 回复 | 修改后位置 | 闭环状态 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...(rows.length > 0 ? rows : ['| — | — | — | — | — | — | 当前暂无评审意见记录 | — | — | — | — |']),
+    '',
+    '<!-- landscape:end -->',
+    '',
+    '## 评审复核签署栏（保留空白）',
+    '',
+    '| 签署角色 | 姓名 | 执业资格 / 职称 | 日期 | 签字 |',
+    '| --- | --- | --- | --- | --- |',
+    '| 编制 / 修改人 |  |  |  |  |',
+    '| 校核人 |  |  |  |  |',
+    '| 评审组长 / 审核人 |  |  |  |  |',
+    '| 批准人 |  |  |  |  |',
+    ''
+  ].join('\n')
+
+  return { title: tableTitle, markdown, stats }
 }
 
 /** Copy metadata to the new identity before an internal rename; old records remain available for recovery. */

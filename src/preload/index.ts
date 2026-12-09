@@ -68,7 +68,7 @@ async function runtimeJson<T>(path: string, method = 'GET', body?: unknown): Pro
   return parsed as T
 }
 
-const api = {
+const baseApi = {
   platform: process.platform,
   initialLocale: parseWindowLocaleArgument(process.argv),
   windowAppearance: parseWindowAppearanceArguments(process.argv),
@@ -532,6 +532,19 @@ const api = {
   openLogDir: () => ipcRenderer.invoke('log:open-dir'),
   getPathForFile: (file: File) => webUtils.getPathForFile(file)
 } satisfies WorkWiseApi
+
+const api = process.env.WORKWISE_CANDIDATE === '1'
+  ? {
+      ...baseApi,
+      cuaSetNextDialogPaths: (payload: {
+        kind?: 'open' | 'save'
+        paths?: string[]
+        path?: string | null
+        canceled?: boolean
+        clear?: boolean
+      }) => ipcRenderer.invoke('cua:set-next-dialog-paths', payload)
+    }
+  : baseApi
 
 contextBridge.exposeInMainWorld('workwise', api)
 // Deprecated compatibility boundary for 0.2.x renderers. Remove after 0.3.x.

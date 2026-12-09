@@ -38,6 +38,7 @@ import {
   SettingRow,
   Toggle
 } from './settings-controls'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 import { formatCompactNumber, formatCost } from '../hooks/use-thread-usage'
 import { parseUsageResponse } from '../hooks/usage-response'
 
@@ -578,6 +579,8 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('autoStartDesc')}
                     control={
                       <Toggle
+                        ariaLabel={t('autoStart')}
+                        testId="settings-toggle-auto-start"
                         checked={kun.autoStart}
                         onChange={(v) => updateKun({ autoStart: v })}
                       />
@@ -587,15 +590,13 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     title={t('kunProvider')}
                     description={t('kunProviderSelectDesc')}
                     control={
-                      <select
-                        className={selectControlClass}
+                      <AccessibleSelect
+                        ariaLabel={t('kunProvider')}
+                        testId="settings-select-kun-provider"
                         value={activeProvider?.id ?? DEFAULT_MODEL_PROVIDER_ID}
-                        onChange={(e) => selectKunProvider(e.target.value)}
-                      >
-                        {modelProviders.map((item) => (
-                          <option key={item.id} value={item.id}>{item.name}</option>
-                        ))}
-                      </select>
+                        options={modelProviders.map((item) => ({ value: item.id, label: item.name }))}
+                        onChange={(providerId) => selectKunProvider(providerId)}
+                      />
                     }
                   />
                   <SettingRow
@@ -604,6 +605,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     control={
                       <div className="w-full min-w-0 md:max-w-md">
                         <input
+                          aria-label={t('kunModel')}
                           list="kun-model-options"
                           className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                           value={kun.model}
@@ -629,6 +631,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     wideControl
                     control={
                       <textarea
+                        aria-label={t('codePromptPrefix')}
                         value={form?.codePromptPrefix ?? ''}
                         onChange={(e) => update({ codePromptPrefix: e.target.value })}
                         placeholder={t('codePromptPrefixPlaceholder')}
@@ -648,6 +651,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     control={
                       <div>
                         <input
+                          aria-label={t('port')}
                           type="number"
                           min={1}
                           max={65535}
@@ -670,6 +674,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('kunBinaryDesc')}
                     control={
                       <input
+                        aria-label={t('kunBinary')}
                         className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                         placeholder={t('kunBinaryPlaceholder')}
                         value={kun.binaryPath}
@@ -682,6 +687,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('kunDataDirDesc')}
                     control={
                       <input
+                        aria-label={t('kunDataDir')}
                         className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                         placeholder={DEFAULT_MANAGED_RUNTIME_DATA_DIR}
                         value={kun.dataDir}
@@ -698,6 +704,8 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     control={
                       <div className="flex min-w-0 flex-col items-start gap-2 sm:items-end">
                         <Toggle
+                          ariaLabel={t('kunTokenEconomy')}
+                          testId="settings-toggle-token-economy"
                           checked={tokenEconomy.enabled}
                           onChange={(enabled) => updateTokenEconomy({ enabled })}
                         />
@@ -739,6 +747,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                         <label className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-muted">
                           <span>{t('kunCompressToolDescriptions')}</span>
                           <Toggle
+                            ariaLabel={t('kunCompressToolDescriptions')}
                             checked={tokenEconomy.compressToolDescriptions}
                             disabled={!tokenEconomy.enabled}
                             onChange={(compressToolDescriptions) =>
@@ -748,6 +757,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                         <label className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-muted">
                           <span>{t('kunCompressToolResults')}</span>
                           <Toggle
+                            ariaLabel={t('kunCompressToolResults')}
                             checked={tokenEconomy.compressToolResults}
                             disabled={!tokenEconomy.enabled}
                             onChange={(compressToolResults) =>
@@ -757,6 +767,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                         <label className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13px] font-medium text-ds-muted">
                           <span>{t('kunConciseResponses')}</span>
                           <Toggle
+                            ariaLabel={t('kunConciseResponses')}
                             checked={tokenEconomy.conciseResponses}
                             disabled={!tokenEconomy.enabled}
                             onChange={(conciseResponses) =>
@@ -852,6 +863,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('runtimeTokenDesc')}
                     control={
                       <SecretInput
+                        ariaLabel={t('runtimeToken')}
                         value={kun.runtimeToken}
                         onChange={(value) => updateKun({ runtimeToken: value })}
                         visible={showRuntimeToken}
@@ -871,6 +883,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     }
                     control={
                       <Toggle
+                        ariaLabel={t('kunInsecure')}
                         checked={isManagedRuntimeInsecure(kun)}
                         disabled={!kun.runtimeToken.trim()}
                         onChange={(v) => updateKun({ insecure: v })}
@@ -939,14 +952,16 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     title={t('kunStorageBackend')}
                     description={t('kunStorageBackendDesc')}
                     control={
-                      <select
-                        className={selectControlClass}
+                      <AccessibleSelect
+                        ariaLabel={t('kunStorageBackend')}
+                        testId="settings-select-kun-storage-backend"
                         value={storage.backend}
-                        onChange={(e) => updateStorage({ backend: e.target.value })}
-                      >
-                        <option value="hybrid">{t('kunStorageHybrid')}</option>
-                        <option value="file">{t('kunStorageFile')}</option>
-                      </select>
+                        options={[
+                          { value: 'hybrid', label: t('kunStorageHybrid') },
+                          { value: 'file', label: t('kunStorageFile') }
+                        ]}
+                        onChange={(backend) => updateStorage({ backend })}
+                      />
                     }
                   />
                   <SettingRow
@@ -954,6 +969,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('kunStorageSqlitePathDesc')}
                     control={
                       <input
+                        aria-label={t('kunStorageSqlitePath')}
                         className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                         value={storage.sqlitePath}
                         disabled={storage.backend !== 'hybrid'}
@@ -999,17 +1015,19 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     wideControl
                     control={
                       <div className="grid gap-3 sm:grid-cols-4">
-                        <label className="flex min-w-0 flex-col gap-1.5 text-[12px] font-medium text-ds-muted">
-                          {t('kunCompactionSummaryMode')}
-                          <select
-                            className={selectControlClass}
+                        <div className="flex min-w-0 flex-col gap-1.5 text-[12px] font-medium text-ds-muted">
+                          <span>{t('kunCompactionSummaryMode')}</span>
+                          <AccessibleSelect
+                            ariaLabel={t('kunCompactionSummaryMode')}
+                            testId="settings-select-kun-compaction-summary-mode"
                             value={contextCompaction.summaryMode}
-                            onChange={(e) => updateContextCompaction({ summaryMode: e.target.value })}
-                          >
-                            <option value="heuristic">{t('kunCompactionSummaryHeuristic')}</option>
-                            <option value="model">{t('kunCompactionSummaryModel')}</option>
-                          </select>
-                        </label>
+                            options={[
+                              { value: 'heuristic', label: t('kunCompactionSummaryHeuristic') },
+                              { value: 'model', label: t('kunCompactionSummaryModel') }
+                            ]}
+                            onChange={(summaryMode) => updateContextCompaction({ summaryMode })}
+                          />
+                        </div>
                         <label className="flex min-w-0 flex-col gap-1.5 text-[12px] font-medium text-ds-muted">
                           {t('kunCompactionSummaryTimeout')}
                           <input
@@ -1054,6 +1072,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('kunToolStormDesc')}
                     control={
                       <Toggle
+                        ariaLabel={t('kunToolStorm')}
                         checked={runtimeTuning.toolStorm.enabled}
                         onChange={(enabled) => updateToolStorm({ enabled })}
                       />
@@ -1097,6 +1116,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('kunToolArgumentRepairDesc')}
                     control={
                       <input
+                        aria-label={t('kunToolArgumentRepair')}
                         type="number"
                         min={1024}
                         max={16777216}
@@ -1113,6 +1133,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     control={
                       <div className="flex min-w-0 flex-col items-start gap-2 sm:items-end">
                         <Toggle
+                          ariaLabel={t('kunVisionEvidence')}
                           checked={visionEvidence.enabled}
                           onChange={(enabled) => updateVisionEvidence({ enabled })}
                         />
@@ -1311,17 +1332,17 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     title={t('skillsLocation')}
                     description={t('skillsLocationDesc')}
                     control={
-                      <select
-                        className={selectControlClass}
+                      <AccessibleSelect
+                        ariaLabel={t('skillsLocation')}
+                        testId="settings-select-skills-location"
                         value={selectedSkillRoot?.id ?? skillRootId}
-                        onChange={(event) => setSkillRootId(event.target.value as SkillRootId)}
-                      >
-                        {skillRootOptions.map((option: any) => (
-                          <option key={option.id} value={option.id} disabled={!option.available}>
-                            {option.available ? option.label : `${option.label} · ${tCommon('pluginSkillRootNeedsWorkspace')}`}
-                          </option>
-                        ))}
-                      </select>
+                        options={skillRootOptions.map((option: any) => ({
+                          value: option.id,
+                          label: option.available ? option.label : `${option.label} · ${tCommon('pluginSkillRootNeedsWorkspace')}`,
+                          disabled: !option.available
+                        }))}
+                        onChange={(value) => setSkillRootId(value as SkillRootId)}
+                      />
                     }
                   />
                   <SettingRow
@@ -1341,6 +1362,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     wideControl
                     control={
                       <textarea
+                        aria-label={t('skillsScanDirs')}
                         value={listSettingsText(form.claw.skills.extraDirs)}
                         onChange={(event) =>
                           update({
@@ -1395,6 +1417,8 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     description={t('mcpSearchEnabledDesc')}
                     control={
                       <Toggle
+                        ariaLabel={t('mcpSearchEnabled')}
+                        testId="settings-toggle-mcp-search-enabled"
                         checked={mcpSearch.enabled}
                         onChange={(v) => updateMcpSearch({ enabled: v })}
                       />
@@ -1410,16 +1434,18 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     title={t('mcpSearchMode')}
                     description={t('mcpSearchModeDesc')}
                     control={
-                      <select
-                        className={selectControlClass}
+                      <AccessibleSelect
+                        ariaLabel={t('mcpSearchMode')}
+                        testId="settings-select-mcp-search-mode"
                         value={mcpSearch.mode}
                         disabled={!mcpSearch.enabled}
-                        onChange={(e) => updateMcpSearch({ mode: e.target.value })}
-                      >
-                        <option value="auto">{t('mcpSearchModeAuto')}</option>
-                        <option value="search">{t('mcpSearchModeSearch')}</option>
-                        <option value="direct">{t('mcpSearchModeDirect')}</option>
-                      </select>
+                        options={[
+                          { value: 'auto', label: t('mcpSearchModeAuto') },
+                          { value: 'search', label: t('mcpSearchModeSearch') },
+                          { value: 'direct', label: t('mcpSearchModeDirect') }
+                        ]}
+                        onChange={(mode) => updateMcpSearch({ mode })}
+                      />
                     }
                   />
                   <SettingRow
@@ -1516,6 +1542,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           {mcpConfigExists ? t('mcpFileStatusReady') : t('mcpFileStatusMissing')}
                         </div>
                         <textarea
+                          aria-label={t('mcpEditor')}
                           value={mcpConfigText}
                           onChange={(e) => setMcpConfigText(e.target.value)}
                           spellCheck={false}
@@ -1580,7 +1607,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                     <p className="mt-1 text-[13px] leading-5 text-ds-muted">
                       {t('permissionModeDesc', { defaultValue: '选择 AI 执行文件修改和命令时的默认授权方式。推荐默认模式：工作区内正常读写，敏感操作在对话中逐步询问。' })}
                     </p>
-                    <div className="mt-3 grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label={t('permissionModeTitle', { defaultValue: '权限模式' })}>
+                    <div className="mt-3 grid gap-2.5 sm:grid-cols-3" role="radiogroup" data-testid="settings-permission-presets" aria-label={t('permissionModeTitle', { defaultValue: '权限模式' })}>
                       {PERMISSION_PRESETS.map((preset) => {
                         const activePreset = inferPermissionPreset(kun.approvalPolicy, kun.sandboxMode)
                         const selected = activePreset === preset.id
@@ -1617,6 +1644,7 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             type="button"
                             role="radio"
                             aria-checked={selected}
+                            data-testid={`settings-permission-preset-${preset.id}`}
                             onClick={() => applyPreset(preset.id)}
                             className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
                               selected
@@ -1651,41 +1679,37 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                           title={t('approvalPolicy')}
                           description={t('approvalPolicyDesc')}
                           control={
-                            <select
-                              className={selectControlClass}
+                            <AccessibleSelect<ApprovalPolicy>
+                              ariaLabel={t('approvalPolicy')}
+                              testId="settings-select-approval-policy"
                               value={kun.approvalPolicy}
-                              onChange={(e) =>
-                                updateKun({
-                                  approvalPolicy: e.target.value as ApprovalPolicy
-                                })
-                              }
-                            >
-                              <option value="auto">{t('approvalAuto')}</option>
-                              <option value="on-request">{t('approvalOnRequest')}</option>
-                              <option value="untrusted">{t('approvalUntrusted')}</option>
-                              <option value="suggest">{t('approvalSuggest')}</option>
-                              <option value="never">{t('approvalNever')}</option>
-                            </select>
+                              options={[
+                                { value: 'auto', label: t('approvalAuto') },
+                                { value: 'on-request', label: t('approvalOnRequest') },
+                                { value: 'untrusted', label: t('approvalUntrusted') },
+                                { value: 'suggest', label: t('approvalSuggest') },
+                                { value: 'never', label: t('approvalNever') }
+                              ]}
+                              onChange={(approvalPolicy) => updateKun({ approvalPolicy })}
+                            />
                           }
                         />
                         <SettingRow
                           title={t('sandboxMode')}
                           description={t('sandboxModeDesc')}
                           control={
-                            <select
-                              className={selectControlClass}
+                            <AccessibleSelect<SandboxMode>
+                              ariaLabel={t('sandboxMode')}
+                              testId="settings-select-sandbox-mode"
                               value={kun.sandboxMode}
-                              onChange={(e) =>
-                                updateKun({
-                                  sandboxMode: e.target.value as SandboxMode
-                                })
-                              }
-                            >
-                              <option value="workspace-write">{t('sandboxWorkspaceWrite')}</option>
-                              <option value="read-only">{t('sandboxReadOnly')}</option>
-                              <option value="danger-full-access">{t('sandboxFullAccess')}</option>
-                              <option value="external-sandbox">{t('sandboxExternal')}</option>
-                            </select>
+                              options={[
+                                { value: 'workspace-write', label: t('sandboxWorkspaceWrite') },
+                                { value: 'read-only', label: t('sandboxReadOnly') },
+                                { value: 'danger-full-access', label: t('sandboxFullAccess') },
+                                { value: 'external-sandbox', label: t('sandboxExternal') }
+                              ]}
+                              onChange={(sandboxMode) => updateKun({ sandboxMode })}
+                            />
                           }
                         />
                       </div>

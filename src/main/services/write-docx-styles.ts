@@ -23,12 +23,18 @@ import {
   BUILTIN_EXPORT_TEMPLATES,
   cloneExportTemplate,
   DEFAULT_EXPORT_TEMPLATE_ID,
+  defaultExportH4Style,
   type ExportElementStyle,
   type ExportElementType,
   type ExportPageLayout,
   type ExportStyleTemplate,
+  type ExportTemplateFeatureOptions,
   type ExportTextAlignment
 } from '../../shared/write-export-templates'
+
+/** 标准 A4 竖向页面尺寸（twip）：210mm x 297mm = 11906 x 16838 twip */
+export const A4_PAGE_WIDTH_DXA = 11_906
+export const A4_PAGE_HEIGHT_DXA = 16_838
 
 // ---------------------------------------------------------------------------
 // 行距换算
@@ -193,6 +199,40 @@ export function pageLayoutToSectionMargin(layout: ExportPageLayout): {
   }
 }
 
+/**
+ * 动态计算可用版芯宽度（twip / DXA）：当前页面宽度减去左右页边距。
+ * 替代过去硬编码的 9026 twip，自动适配窄边距、装订边距与横向节（Landscape）。
+ */
+export function computeContentWidthDxa(
+  layout: ExportPageLayout,
+  orientation: 'portrait' | 'landscape' = 'portrait'
+): number {
+  const portraitWidth = layout.pageWidthTwips ?? A4_PAGE_WIDTH_DXA
+  const portraitHeight = layout.pageHeightTwips ?? A4_PAGE_HEIGHT_DXA
+  const activePageWidth = orientation === 'landscape'
+    ? Math.max(portraitWidth, portraitHeight)
+    : Math.min(portraitWidth, portraitHeight)
+  const contentWidth = activePageWidth - layout.marginLeft - layout.marginRight
+  return Math.max(2_880, Math.round(contentWidth))
+}
+
+/**
+ * 获取四级标题（H4）的独立样式，避免与 H3 完全折叠。
+ * 若模板配置了 h4Style 则直接使用；否则在 H3 基础上递减字号（至少 10.5pt）并收紧段距。
+ */
+export function resolveH4Style(template: ExportStyleTemplate): ExportElementStyle {
+  if (template.h4Style) {
+    return { ...template.h4Style }
+  }
+  const h3 = template.styles.h3 ?? defaultExportH4Style()
+  return {
+    ...h3,
+    fontSize: Math.max(10.5, Number((h3.fontSize - 1).toFixed(1))),
+    spacingBefore: Math.min(h3.spacingBefore, 0.35),
+    spacingAfter: Math.min(h3.spacingAfter, 0.2)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 模板解析（合并内置 + 用户 + 本次覆盖）
 // ---------------------------------------------------------------------------
@@ -215,7 +255,8 @@ export function pageLayoutToSectionMargin(layout: ExportPageLayout): {
 export function resolveExportTemplate(
   templateId: string | undefined,
   userTemplates: ExportStyleTemplate[] = [],
-  styleOverride?: Partial<Record<ExportElementType, Partial<ExportElementStyle>>>
+  styleOverride?: Partial<Record<ExportElementType, Partial<ExportElementStyle>>>,
+  featureOverride?: ExportTemplateFeatureOptions
 ): ExportStyleTemplate {
   const id = templateId && templateId.trim() ? templateId.trim() : DEFAULT_EXPORT_TEMPLATE_ID
 
@@ -239,6 +280,16 @@ export function resolveExportTemplate(
         resolved.styles[key] = { ...resolved.styles[key], ...override }
       }
     }
+  }
+
+  if (featureOverride) {
+    if (typeof featureOverride.includeCoverPage === 'boolean') resolved.includeCoverPage = featureOverride.includeCoverPage
+    if (typeof featureOverride.includeToc === 'boolean') resolved.includeToc = featureOverride.includeToc
+    if (typeof featureOverride.includeHeaderFooter === 'boolean') resolved.includeHeaderFooter = featureOverride.includeHeaderFooter
+    if (typeof featureOverride.autoNumberHeadings === 'boolean') resolved.autoNumberHeadings = featureOverride.autoNumberHeadings
+    if (typeof featureOverride.autoNumberCaptions === 'boolean') resolved.autoNumberCaptions = featureOverride.autoNumberCaptions
+    if (typeof featureOverride.threeLineTable === 'boolean') resolved.threeLineTable = featureOverride.threeLineTable
+    if (typeof featureOverride.referenceDocxPath === 'string') resolved.referenceDocxPath = featureOverride.referenceDocxPath
   }
 
   return resolved

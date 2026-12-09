@@ -2055,4 +2055,82 @@ describe('registerAppIpcHandlers', () => {
       globalThis.fetch = originalFetch
     }
   })
+
+  it('strictly gates cua:set-next-dialog-paths behind WORKWISE_CANDIDATE=1 and applies one-shot open/save overrides', async () => {
+    const { registerAppIpcHandlers } = await import('./register-app-ipc-handlers')
+    const { dialog } = await import('electron')
+    const showOpenDialog = vi.fn(async () => ({ canceled: true, filePaths: [] }))
+    const showSaveDialog = vi.fn(async () => ({ canceled: true, filePath: undefined }))
+    ;(dialog as unknown as { showOpenDialog: typeof showOpenDialog; showSaveDialog: typeof showSaveDialog }).showOpenDialog = showOpenDialog
+    ;(dialog as unknown as { showOpenDialog: typeof showOpenDialog; showSaveDialog: typeof showSaveDialog }).showSaveDialog = showSaveDialog
+
+    const prevCandidate = process.env.WORKWISE_CANDIDATE
+    delete process.env.WORKWISE_CANDIDATE
+    try {
+      registerAppIpcHandlers(registerOptions())
+      const cuaHandler = handlers.get('cua:set-next-dialog-paths')
+      const pickDirHandler = handlers.get('workspace:pick-directory')
+      const pickExportHandler = handlers.get('design:pick-export-path')
+      expect(cuaHandler).toBeTypeOf('function')
+
+      // Production mode: MUST reject and never intercept native dialogs
+      await expect(cuaHandler?.({}, { kind: 'open', paths: ['/tmp/ws'] })).resolves.toEqual({
+        ok: false,
+        error: 'disabled'
+      })
+      await pickDirHandler?.({}, undefined)
+      expect(showOpenDialog).toHaveBeenCalledTimes(1)
+
+      // Candidate mode: enables one-shot non-blocking open and save overrides
+      process.env.WORKWISE_CANDIDATE = '1'
+      const tempWorkspace = mkdtempSync(join(tmpdir(), 'workwise-cua-dialog-'))
+      const saveTarget = join(tempWorkspace, 'scheme-export.pdf')
+      try {
+        await expect(cuaHandler?.({}, { kind: 'open', paths: [tempWorkspace] })).resolves.toEqual({
+          ok: true,
+          queuedOpen: 1,
+          queuedSave: 0
+        })
+        await expect(cuaHandler?.({}, { kind: 'save', path: saveTarget })).resolves.toEqual({
+          ok: true,
+          queuedOpen: 1,
+          queuedSave: 1
+        })
+
+        // First open consumes override without invoking native showOpenDialog
+        await expect(pickDirHandler?.({}, undefined)).resolves.toEqual({
+          canceled: false,
+          path: tempWorkspace
+        })
+        expect(showOpenDialog).toHaveBeenCalledTimes(1)
+
+        // Second open falls through to native showOpenDialog (one-shot verified)
+        await expect(pickDirHandler?.({}, undefined)).resolves.toEqual({
+          canceled: true,
+          path: null
+        })
+        expect(showOpenDialog).toHaveBeenCalledTimes(2)
+
+        // First save consumes override without invoking native showSaveDialog
+        await expect(pickExportHandler?.({}, { name: 'scheme.pdf', format: 'pdf' })).resolves.toEqual({
+          ok: true,
+          path: saveTarget
+        })
+        expect(showSaveDialog).toHaveBeenCalledTimes(0)
+
+        // Second save falls through to native showSaveDialog
+        await expect(pickExportHandler?.({}, { name: 'scheme.pdf', format: 'pdf' })).resolves.toEqual({
+          ok: false,
+          canceled: true
+        })
+        expect(showSaveDialog).toHaveBeenCalledTimes(1)
+      } finally {
+        await cuaHandler?.({}, { clear: true })
+        rmSync(tempWorkspace, { recursive: true, force: true })
+      }
+    } finally {
+      if (prevCandidate === undefined) delete process.env.WORKWISE_CANDIDATE
+      else process.env.WORKWISE_CANDIDATE = prevCandidate
+    }
+  })
 })

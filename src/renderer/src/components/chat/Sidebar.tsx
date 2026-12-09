@@ -124,6 +124,7 @@ export function Sidebar({
         <div className="space-y-1">
           <SidebarUpdateControl />
           <SidebarCommandRow
+            testId="nav-connect-phone"
             icon={<Smartphone className="h-4 w-4" strokeWidth={1.75} />}
             label={t('claw')}
             onClick={onToggleConnectPhone}
@@ -132,6 +133,7 @@ export function Sidebar({
             variant="footer"
           />
           <SidebarCommandRow
+            testId="nav-settings"
             icon={<Settings className="h-4 w-4" strokeWidth={1.75} />}
             label={t('settings')}
             onClick={() => onOpenSettings('general')}
