@@ -1,10 +1,19 @@
 import { useMemo, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Shapes, Search } from 'lucide-react'
+import { Compass, Shapes, Search } from 'lucide-react'
+import { formatSvgColor, nextZIndex } from '@shared/design-document'
+import {
+  SURVEY_DESIGN_SYMBOLS,
+  SURVEY_SYMBOL_CATEGORIES,
+  createSurveySymbolElement,
+  type SurveyDesignSymbol
+} from '@shared/survey-design-symbols'
+import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
 
 type Props = {
   presetShapes: string[]
   onInsertPreset: (presetName: string) => void | Promise<void>
+  onInsertSurveySymbol?: (symbol: SurveyDesignSymbol) => void | Promise<void>
 }
 
 /** 常用形状分类（i18n 键 + 关键词） */
@@ -64,19 +73,65 @@ function shapeGlyphSvg(name: string): ReactElement {
 }
 
 /**
- * 预设形状库。
+ * 预设形状库 + 测绘与轨交专业矢量符号库。
  *
  * 负责搜索、分类、几何缩略图预览和一键插入。
  */
-export function DesignShapeLibraryPanel({ presetShapes, onInsertPreset }: Props): ReactElement {
+export function DesignShapeLibraryPanel({
+  presetShapes,
+  onInsertPreset,
+  onInsertSurveySymbol
+}: Props): ReactElement {
   const { t } = useTranslation('common')
+  const [activeLibrary, setActiveLibrary] = useState<'survey' | 'presets'>('survey')
   const [query, setQuery] = useState('')
 
-  const searchResults = useMemo(() => {
+  const handleInsertSurveySymbol = (symbol: SurveyDesignSymbol): void => {
+    if (onInsertSurveySymbol) {
+      void onInsertSurveySymbol(symbol)
+      return
+    }
+    const store = useDesignWorkspaceStore.getState()
+    const page = store.getActivePage()
+    if (!page) return
+    const x = Math.max(0, Math.round(page.width / 2 - symbol.defaultWidth / 2))
+    const y = Math.max(0, Math.round(page.height / 2 - symbol.defaultHeight / 2))
+    const element = createSurveySymbolElement(symbol, {
+      x,
+      y,
+      zIndex: nextZIndex(page.elements)
+    })
+    store.addElement(element)
+  }
+
+  const surveySearchResults = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    return SURVEY_DESIGN_SYMBOLS.filter(
+      (symbol) =>
+        symbol.id.toLowerCase().includes(q) ||
+        symbol.code.toLowerCase().includes(q) ||
+        symbol.nameZh.toLowerCase().includes(q) ||
+        symbol.nameEn.toLowerCase().includes(q) ||
+        symbol.category.toLowerCase().includes(q) ||
+        symbol.keywords.some((kw) => kw.toLowerCase().includes(q))
+    )
+  }, [query])
+
+  const presetSearchResults = useMemo(() => {
     if (!query.trim()) return []
     const q = query.toLowerCase()
     return presetShapes.filter((name) => name.toLowerCase().includes(q)).slice(0, 30)
   }, [query, presetShapes])
+
+  const surveyByCategory = useMemo(
+    () =>
+      SURVEY_SYMBOL_CATEGORIES.map((category) => ({
+        category,
+        symbols: SURVEY_DESIGN_SYMBOLS.filter((symbol) => symbol.category === category)
+      })),
+    []
+  )
 
   const categorized = useMemo(() => {
     return SHAPE_CATEGORIES.map((cat) => ({
@@ -88,12 +143,45 @@ export function DesignShapeLibraryPanel({ presetShapes, onInsertPreset }: Props)
     })).filter((cat) => cat.shapes.length > 0)
   }, [presetShapes, t])
 
+  const hasQuery = Boolean(query.trim())
+  const totalSearchHits = surveySearchResults.length + presetSearchResults.length
+
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-ds-border-muted px-3 py-2.5">
         <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ds-ink">
           <Shapes className="h-3.5 w-3.5 text-accent" strokeWidth={1.85} />
           {t('designShapeLibraryTitle')}
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-ds-subtle p-0.5">
+          <button
+            type="button"
+            data-testid="design-shape-tab-survey"
+            onClick={() => setActiveLibrary('survey')}
+            aria-pressed={activeLibrary === 'survey'}
+            className={`flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              activeLibrary === 'survey'
+                ? 'bg-ds-card text-accent shadow-xs'
+                : 'text-ds-faint hover:text-ds-ink'
+            }`}
+          >
+            <Compass className="h-3 w-3 shrink-0" strokeWidth={1.85} />
+            <span className="truncate">测绘与轨交符号</span>
+          </button>
+          <button
+            type="button"
+            data-testid="design-shape-tab-presets"
+            onClick={() => setActiveLibrary('presets')}
+            aria-pressed={activeLibrary === 'presets'}
+            className={`flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+              activeLibrary === 'presets'
+                ? 'bg-ds-card text-accent shadow-xs'
+                : 'text-ds-faint hover:text-ds-ink'
+            }`}
+          >
+            <Shapes className="h-3 w-3 shrink-0" strokeWidth={1.85} />
+            <span className="truncate">通用形状</span>
+          </button>
         </div>
       </div>
 
@@ -104,27 +192,68 @@ export function DesignShapeLibraryPanel({ presetShapes, onInsertPreset }: Props)
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('designShapeLibrarySearchPlaceholder')}
+            placeholder="搜索测绘符号（CPIII/沉降/盾构）或通用形状..."
+            aria-label={t('designShapeLibrarySearchPlaceholder')}
             className="w-full rounded-lg border border-ds-border bg-ds-card py-1.5 pl-8 pr-2 text-[12.5px] text-ds-ink outline-none focus:border-accent"
           />
         </div>
 
-        {query.trim() && searchResults.length > 0 ? (
-          <div className="mb-4">
-            <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ds-faint">
-              {t('designShapeLibraryResults')} ({searchResults.length})
+        {hasQuery ? (
+          totalSearchHits > 0 ? (
+            <div className="space-y-4">
+              {surveySearchResults.length > 0 ? (
+                <div>
+                  <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ds-faint">
+                    测绘与轨交符号 ({surveySearchResults.length})
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {surveySearchResults.map((symbol) => (
+                      <SurveySymbolButton
+                        key={symbol.id}
+                        symbol={symbol}
+                        onClick={() => handleInsertSurveySymbol(symbol)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {presetSearchResults.length > 0 ? (
+                <div>
+                  <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ds-faint">
+                    {t('designShapeLibraryResults')} ({presetSearchResults.length})
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {presetSearchResults.map((name) => (
+                      <ShapeButton key={name} name={name} onClick={() => void onInsertPreset(name)} />
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {searchResults.map((name) => (
-                <ShapeButton key={name} name={name} onClick={() => void onInsertPreset(name)} />
-              ))}
-            </div>
+          ) : (
+            <p className="mb-4 text-[12px] text-ds-faint">{t('designShapeLibraryNoResults')}</p>
+          )
+        ) : activeLibrary === 'survey' ? (
+          <div data-testid="design-survey-symbol-library">
+            {surveyByCategory.map(({ category, symbols }) => (
+              <div key={category} className="mb-4">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-ds-faint">
+                  <span>{category}</span>
+                  <span className="tabular-nums">{symbols.length}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {symbols.map((symbol) => (
+                    <SurveySymbolButton
+                      key={symbol.id}
+                      symbol={symbol}
+                      onClick={() => handleInsertSurveySymbol(symbol)}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
-        ) : query.trim() ? (
-          <p className="mb-4 text-[12px] text-ds-faint">{t('designShapeLibraryNoResults')}</p>
-        ) : null}
-
-        {!query.trim() && categorized.length > 0 ? (
+        ) : categorized.length > 0 ? (
           categorized.map((cat) => (
             <div key={cat.id} className="mb-4">
               <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ds-faint">
@@ -137,13 +266,48 @@ export function DesignShapeLibraryPanel({ presetShapes, onInsertPreset }: Props)
               </div>
             </div>
           ))
-        ) : null}
-
-        {!query.trim() && presetShapes.length === 0 ? (
+        ) : presetShapes.length === 0 ? (
           <p className="text-center text-[12px] text-ds-faint">{t('designShapeLibraryLoading')}</p>
         ) : null}
       </div>
     </div>
+  )
+}
+
+function SurveySymbolButton({
+  symbol,
+  onClick
+}: {
+  symbol: SurveyDesignSymbol
+  onClick: () => void
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      data-testid={`survey-symbol-${symbol.id}`}
+      onClick={onClick}
+      title={`${symbol.nameZh} (${symbol.nameEn})`}
+      aria-label={symbol.nameZh}
+      className="flex flex-col items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2 py-2 text-ds-ink transition hover:border-accent hover:bg-accent/5"
+    >
+      <svg viewBox={symbol.viewBox} className="h-8 w-8 shrink-0" aria-hidden="true">
+        {symbol.paths.map((p, index) => (
+          <path
+            key={`${symbol.id}-${index}`}
+            d={p.d}
+            fill={p.fill === null ? 'none' : formatSvgColor(p.fill) ?? 'none'}
+            stroke={p.stroke === null ? 'none' : formatSvgColor(p.stroke) ?? '#1E3A5F'}
+            strokeWidth={p.strokeWidth ?? 3.5}
+            opacity={p.opacity}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ))}
+      </svg>
+      <span className="w-full truncate text-center text-[10.5px] leading-tight text-ds-muted">
+        {symbol.nameZh}
+      </span>
+    </button>
   )
 }
 
@@ -153,6 +317,7 @@ function ShapeButton({ name, onClick }: { name: string; onClick: () => void }): 
       type="button"
       onClick={onClick}
       title={name}
+      aria-label={name}
       className="flex flex-col items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2 py-2 text-ds-muted transition hover:border-accent hover:bg-accent/5 hover:text-accent"
     >
       <svg viewBox="0 0 24 20" className="h-5 w-6 shrink-0" aria-hidden="true">

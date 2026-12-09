@@ -5986,4 +5986,194 @@ describe('ClawRuntime', () => {
     expect(send).toHaveBeenCalledTimes(1)
     expect(addReaction).not.toHaveBeenCalled()
   })
+
+  it('binds a chat to an engineering project via /bind and downloads Feishu surveying fieldbook & image attachments instead of rejecting them', async () => {
+    const projectWorkspace = await mkdtemp(join(tmpdir(), 'workwise-feishu-field-bind-'))
+    try {
+      const settings = buildSettings()
+      settings.locale = 'zh'
+      settings.claw.im.enabled = true
+      settings.claw.im.responseTimeoutMs = 2_000
+      settings.claw.channels = [
+        buildChannel({
+          threadId: 'thr_field',
+          workspaceRoot: projectWorkspace,
+          conversations: [buildConversation({ localThreadId: 'thr_field', workspaceRoot: projectWorkspace })]
+        })
+      ]
+      const { store } = mutableSettingsStore(settings)
+      const turnBodies: Array<Record<string, unknown>> = []
+      const runtimeRequest = vi.fn(async (_settings, path, init) => {
+        if (path === '/v1/engineering/projects' && init?.method === 'GET') {
+          return {
+            ok: true,
+            status: 200,
+            body: JSON.stringify({
+              projects: [{ id: 'proj-line12', name: '地铁12号线监测', workspaceRoot: projectWorkspace }]
+            })
+          }
+        }
+        if (path === '/v1/threads/thr_field/turns' && init?.method === 'POST') {
+          turnBodies.push(JSON.parse(init?.body ?? '{}') as Record<string, unknown>)
+          return { ok: true, status: 202, body: JSON.stringify({ threadId: 'thr_field', turnId: `turn_${turnBodies.length}` }) }
+        }
+        if (path === '/v1/threads/thr_field' && init?.method === 'GET') {
+          const latestTurnId = `turn_${turnBodies.length}`
+          return {
+            ok: true,
+            status: 200,
+            body: JSON.stringify({
+              id: 'thr_field',
+              status: 'idle',
+              turns: [{
+                id: latestTurnId,
+                status: 'completed',
+                items: [{ kind: 'assistant_text', turnId: latestTurnId, text: '快检完成：合格。' }]
+              }]
+            })
+          }
+        }
+        throw new Error(`unexpected path ${path}`)
+      })
+      const send = vi.fn(async () => ({ messageId: 'om_reply' }))
+      const addReaction = vi.fn(async () => 'rc_1')
+      const downloadResource = vi.fn(async (fileKey: string) =>
+        fileKey === 'fk_gsi_1'
+          ? Buffer.from('110001+0000BM01 331..8+00150000 32...0+00025000', 'utf8')
+          : Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+      )
+      const runtime = createClawRuntime({
+        store: store as never,
+        runtimeRequest: runtimeRequest as never,
+        logError: () => undefined
+      })
+      ;(runtime as unknown as {
+        feishuChannels: Map<string, { send: typeof send; addReaction: typeof addReaction; downloadResource: typeof downloadResource }>
+      }).feishuChannels.set('channel_1', { send, addReaction, downloadResource })
+
+      // 1. /bind command binds chat to project workspace
+      await (runtime as unknown as {
+        handleFeishuMessage: (channelId: string, message: Record<string, unknown>) => Promise<void>
+      }).handleFeishuMessage('channel_1', {
+        chatId: 'oc_chat_a',
+        messageId: 'om_bind_1',
+        senderId: 'ou_1',
+        senderName: '王工',
+        chatType: 'p2p',
+        mentionedBot: false,
+        mentionAll: false,
+        content: '/bind 地铁12号线监测',
+        rawContentType: 'text',
+        resources: [],
+        mentions: []
+      })
+      expect(runtime.getBoundEngineeringProject('feishu:oc_chat_a')?.workspaceRoot).toBe(projectWorkspace)
+      expect(send).toHaveBeenLastCalledWith(
+        'oc_chat_a',
+        { markdown: expect.stringContaining('地铁12号线监测') },
+        { replyTo: 'om_bind_1', replyInThread: false }
+      )
+
+      // 2. Inbound .gsi surveying fieldbook file is downloaded into bound project's raw-inbox and triggers QC prompt
+      await (runtime as unknown as {
+        handleFeishuMessage: (channelId: string, message: Record<string, unknown>) => Promise<void>
+      }).handleFeishuMessage('channel_1', {
+        chatId: 'oc_chat_a',
+        messageId: 'om_gsi_1',
+        senderId: 'ou_1',
+        senderName: '王工',
+        chatType: 'p2p',
+        mentionedBot: false,
+        mentionAll: false,
+        content: '',
+        rawContentType: 'file',
+        resources: [{ type: 'file', fileKey: 'fk_gsi_1', fileName: 'dna03_st02.gsi' }],
+        mentions: []
+      })
+      expect(downloadResource).toHaveBeenCalledWith('fk_gsi_1', 'file')
+      expect(String(turnBodies[0]?.prompt ?? '')).toContain('飞书测绘手簿附件')
+      expect(String(turnBodies[0]?.prompt ?? '')).toContain('dna03_st02.gsi')
+      expect(String(turnBodies[0]?.prompt ?? '')).toContain(join(projectWorkspace, 'raw-inbox'))
+
+      // 3. Inbound site photo attaches multimodal images path on turnBody
+      await (runtime as unknown as {
+        handleFeishuMessage: (channelId: string, message: Record<string, unknown>) => Promise<void>
+      }).handleFeishuMessage('channel_1', {
+        chatId: 'oc_chat_a',
+        messageId: 'om_img_1',
+        senderId: 'ou_1',
+        senderName: '王工',
+        chatType: 'p2p',
+        mentionedBot: false,
+        mentionAll: false,
+        content: '',
+        rawContentType: 'image',
+        resources: [{ type: 'image', fileKey: 'fk_img_1', fileName: 'crack.jpg' }],
+        mentions: []
+      })
+      expect(downloadResource).toHaveBeenCalledWith('fk_img_1', 'image')
+      expect(Array.isArray(turnBodies[1]?.images)).toBe(true)
+      expect((turnBodies[1]?.images as string[])[0]).toContain('crack.jpg')
+    } finally {
+      await rm(projectWorkspace, { recursive: true, force: true })
+    }
+  })
+
+  it('pushes scheduled or flow messages proactively to Feishu, WeChat, and DingTalk channels', async () => {
+    const settings = buildSettings()
+    settings.claw.im.dingtalk = {
+      webhookUrl: 'https://oapi.dingtalk.com/robot/send?access_token=dt-tok',
+      enabled: true
+    }
+    settings.claw.channels = [
+      buildChannel({ id: 'ch-feishu', provider: 'feishu' }),
+      buildChannel({
+        id: 'ch-wx',
+        provider: 'weixin',
+        platformCredential: { kind: 'weixin', accountId: 'wx-acct-9', createdAt: '2026-06-01T00:00:00Z' }
+      })
+    ]
+    const store = { load: vi.fn(async () => settings), patch: vi.fn(async () => settings) }
+    const sendFeishu = vi.fn(async () => ({ messageId: 'om_push_1' }))
+    const sendWeixin = vi.fn(async () => ({ ok: true as const, messageId: 'wx_push_1' }))
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ errcode: 0, errmsg: 'ok' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const runtime = createClawRuntime({
+        store: store as never,
+        runtimeRequest: vi.fn() as never,
+        sendWeixinBridgeMessage: sendWeixin,
+        logError: () => undefined
+      })
+      ;(runtime as unknown as { feishuChannels: Map<string, { send: typeof sendFeishu }> })
+        .feishuChannels.set('ch-feishu', { send: sendFeishu })
+
+      const feishuPush = await runtime.pushScheduledOrFlowMessageToIm(
+        { provider: 'feishu', chatId: 'oc_monitor', channelId: 'ch-feishu' },
+        '【日报】沉降正常'
+      )
+      expect(feishuPush).toEqual({ ok: true })
+      expect(sendFeishu).toHaveBeenCalledWith('oc_monitor', { markdown: '【日报】沉降正常' }, {})
+
+      const weixinPush = await runtime.pushScheduledOrFlowMessageToIm(
+        { provider: 'weixin', chatId: 'wx_user_2', channelId: 'ch-wx' },
+        '【快报】2小时穿越监测完成'
+      )
+      expect(weixinPush).toEqual({ ok: true })
+      expect(sendWeixin).toHaveBeenCalledWith(expect.objectContaining({
+        accountId: 'wx-acct-9',
+        to: 'wx_user_2',
+        text: '【快报】2小时穿越监测完成'
+      }))
+
+      const dtPush = await runtime.pushScheduledOrFlowMessageToIm(
+        { provider: 'dingtalk', chatId: 'cid-dt-1', label: '监测群' },
+        '【钉钉快报】静力水准无超限'
+      )
+      expect(dtPush).toEqual({ ok: true })
+      expect(fetchMock).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

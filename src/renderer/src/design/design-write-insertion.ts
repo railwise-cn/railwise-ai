@@ -4,7 +4,129 @@ export type DesignWriteInsertionResult =
   | { ok: true; content: string }
   | { ok: false; reason: 'stale_selection' }
 
+export type LinkedDesignFigureOptions = {
+  docId: string
+  page?: string
+  caption: string
+  markdownPath: string
+}
+
+export type SyncLinkedDesignFiguresOptions = {
+  page?: string
+  updatedCaption?: string
+}
+
+export type SyncLinkedDesignFiguresResult = {
+  content: string
+  updatedCount: number
+}
+
+function sanitizeRefToken(value: string): string {
+  return value
+    .replace(/-->/g, '')
+    .replace(/[\r\n\t\s]+/g, '_')
+    .trim()
+}
+
+function formatFigureAlt(caption: string): string {
+  const cleaned = caption.trim().replace(/[\r\n]+/g, ' ').replaceAll(']', '\\]')
+  if (!cleaned) return '图：工程示意图'
+  return /^图[：:]/.test(cleaned) ? cleaned : `图：${cleaned}`
+}
+
+/**
+ * Formats a linked Design figure Markdown snippet with a stable comment anchor
+ * so re-exporting the same diagram can sync every occurrence automatically.
+ */
+export function formatLinkedDesignFigureMarkdown(options: LinkedDesignFigureOptions): string {
+  const safeDocId = sanitizeRefToken(options.docId) || 'design'
+  const safePage = options.page ? sanitizeRefToken(options.page) : ''
+  const pagePart = safePage ? ` page=${safePage}` : ''
+  const alt = formatFigureAlt(options.caption)
+  return `<!-- railwise-design-ref: docId=${safeDocId}${pagePart} -->\n![${alt}](${options.markdownPath})\n`
+}
+
+const LINKED_DESIGN_FIGURE_RE =
+  /(<!--\s*railwise-design-ref:\s*([^>]*?)-->)([ \t]*\r?\n)([ \t]*!\[)((?:\\.|[^\]])*)(\]\()([^)\r\n]+)(\))/g
+
+function parseRefAttributes(attrText: string): Record<string, string> {
+  const attrs: Record<string, string> = {}
+  for (const match of attrText.matchAll(/([A-Za-z0-9_-]+)=([^\s]+)/g)) {
+    const key = match[1]
+    const value = match[2]
+    if (key && value !== undefined) attrs[key] = value
+  }
+  return attrs
+}
+
+/**
+ * Checks whether the Markdown document already contains at least one linked
+ * reference matching `docId` (and optionally `page`).
+ */
+export function hasLinkedDesignFigure(
+  markdown: string,
+  docId: string,
+  page?: string
+): boolean {
+  const targetDocId = sanitizeRefToken(docId)
+  const targetPage = page ? sanitizeRefToken(page) : undefined
+  if (!targetDocId) return false
+  for (const match of markdown.matchAll(LINKED_DESIGN_FIGURE_RE)) {
+    const attrs = parseRefAttributes(match[2] ?? '')
+    if (attrs.docId !== targetDocId) continue
+    if (targetPage !== undefined && attrs.page !== targetPage) continue
+    return true
+  }
+  return false
+}
+
+/**
+ * Updates all linked figure image paths in a Markdown scheme matching `docId`
+ * (and optionally `options.page`), preserving surrounding prose and comments.
+ */
+export function syncLinkedDesignFiguresInMarkdown(
+  markdown: string,
+  docId: string,
+  updatedRelativePath: string,
+  options?: SyncLinkedDesignFiguresOptions
+): SyncLinkedDesignFiguresResult {
+  const targetDocId = sanitizeRefToken(docId)
+  const targetPage = options?.page ? sanitizeRefToken(options.page) : undefined
+  if (!targetDocId) {
+    return { content: markdown, updatedCount: 0 }
+  }
+  let updatedCount = 0
+  const nextCaptionAlt = options?.updatedCaption !== undefined
+    ? formatFigureAlt(options.updatedCaption)
+    : undefined
+
+  const content = markdown.replace(
+    LINKED_DESIGN_FIGURE_RE,
+    (
+      full,
+      commentTag: string,
+      attrText: string,
+      newline: string,
+      imgPrefix: string,
+      existingAlt: string,
+      mid: string,
+      _oldPath: string,
+      closeParen: string
+    ) => {
+      const attrs = parseRefAttributes(attrText)
+      if (attrs.docId !== targetDocId) return full
+      if (targetPage !== undefined && attrs.page !== targetPage) return full
+      updatedCount += 1
+      const alt = nextCaptionAlt ?? existingAlt
+      return `${commentTag}${newline}${imgPrefix}${alt}${mid}${updatedRelativePath}${closeParen}`
+    }
+  )
+
+  return { content, updatedCount }
+}
+
 function markdownBlock(content: string, offset: number, reference: string): string {
+  const normalizedRef = reference.replace(/\r?\n$/, '')
   const before = content.slice(0, offset).replace(/[ \t]+$/u, '')
   const after = content.slice(offset).replace(/^[ \t]+/u, '')
   const beforeSpacing = before.length > 0 && !before.endsWith('\n\n')
@@ -17,7 +139,7 @@ function markdownBlock(content: string, offset: number, reference: string): stri
       : after.startsWith('\n')
         ? '\n'
         : '\n\n'
-  return `${before}${beforeSpacing}${reference}${afterSpacing}${after}`
+  return `${before}${beforeSpacing}${normalizedRef}${afterSpacing}${after}`
 }
 
 /**

@@ -868,4 +868,76 @@ describe('ScheduleRuntime', () => {
     expect(updateCount).toBe(2)
     expect(savedTask.model).toBe('deepseek-v4-pro')
   })
+
+  it('creates recurring mobile schedules with deliveryTarget and pushes completed summaries + attachments to IM', async () => {
+    vi.useFakeTimers()
+    try {
+      const pushed: Array<{ target: unknown; message: string; attachments?: string[] }> = []
+      const runtimeRequest = vi.fn(async (_settings: AppSettingsV1, path: string, init: { method?: string }) => {
+        if (path === '/v1/threads' && init.method === 'POST') {
+          return { ok: true, status: 200, body: JSON.stringify({ id: 'thr-im-1' }) }
+        }
+        if (path === '/v1/threads/thr-im-1/turns' && init.method === 'POST') {
+          return { ok: true, status: 200, body: JSON.stringify({ threadId: 'thr-im-1', turnId: 'turn-im-1' }) }
+        }
+        if (path === '/v1/threads/thr-im-1' && init.method === 'GET') {
+          return {
+            ok: true,
+            status: 200,
+            body: JSON.stringify({
+              id: 'thr-im-1',
+              turns: [{
+                id: 'turn-im-1',
+                status: 'completed',
+                items: [
+                  {
+                    kind: 'assistant_text',
+                    turnId: 'turn-im-1',
+                    text: '本周期最大沉降 -1.8 mm（正常范围），已生成快报。',
+                    files: [{ path: '/tmp/workspace/crossing-bulletin.docx' }]
+                  }
+                ]
+              }]
+            })
+          }
+        }
+        return { ok: false, status: 404, body: 'not found' }
+      })
+      const initial = settingsWith([], { enabled: true })
+      const store = createStore(initial)
+      const runtime = new ScheduleRuntime({
+        store: store as never,
+        runtimeRequest: runtimeRequest as never,
+        logError: vi.fn(),
+        onPushToIm: async (target, message, attachments) => {
+          pushed.push({ target, message, attachments })
+        }
+      })
+
+      const created = await runtime.createScheduledTaskFromText('每2小时提醒一次穿越监测快报', {
+        workspaceRoot: '/tmp/workspace',
+        deliveryTarget: { provider: 'dingtalk', chatId: 'cid-crossing', label: '穿越监测群' }
+      })
+      expect(created.kind).toBe('created')
+      if (created.kind !== 'created') throw new Error('expected created')
+      expect(runtime.getTaskDeliveryTarget(created.taskId)).toEqual({
+        provider: 'dingtalk',
+        chatId: 'cid-crossing',
+        label: '穿越监测群'
+      })
+
+      const runRes = await runtime.runTask(created.taskId)
+      expect(runRes.ok).toBe(true)
+      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.waitFor(() => expect(pushed).toHaveLength(1))
+      expect(pushed[0]).toEqual({
+        target: { provider: 'dingtalk', chatId: 'cid-crossing', label: '穿越监测群' },
+        message: expect.stringContaining('本周期最大沉降 -1.8 mm'),
+        attachments: ['/tmp/workspace/crossing-bulletin.docx']
+      })
+      runtime.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

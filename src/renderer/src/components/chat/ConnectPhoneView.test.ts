@@ -261,4 +261,23 @@ describe('ConnectPhoneView', () => {
     expect(html).toContain('Pause connection')
     expect(html).toContain('Run connection self-check')
   })
+
+  it('renders DingTalk provider button, provider data-testids, and field capabilities badge', () => {
+    const html = renderToStaticMarkup(
+      createElement(ConnectPhoneSidebarPanel, {
+        channels: [],
+        onAddProvider: async () => undefined,
+        onDisconnect: async () => undefined,
+        onOpenSettings: () => undefined
+      })
+    )
+
+    expect(html).toContain('data-testid="connect-phone-provider-feishu"')
+    expect(html).toContain('data-testid="connect-phone-provider-lark"')
+    expect(html).toContain('data-testid="connect-phone-provider-weixin"')
+    expect(html).toContain('data-testid="connect-phone-provider-dingtalk"')
+    expect(html).toContain('钉钉')
+    expect(html).toContain('支持现场照片、.gsi/.dat 手簿上传与监测快报回推')
+    expect(connectPhoneProviderForTarget('dingtalk')).toBe('dingtalk')
+  })
 })

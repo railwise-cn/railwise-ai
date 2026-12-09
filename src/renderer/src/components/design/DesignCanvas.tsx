@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Maximize2, Minus, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { formatSvgColor, type DesignElement, type DesignPage } from '@shared/design-document'
+import {
+  canvasPointToSurveyCoords,
+  engineeringGridSpacing,
+  type EngineeringScaleDenominator
+} from '@shared/survey-design-symbols'
 import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
 import {
   designCanvasFitScale,
@@ -21,6 +26,72 @@ import { computeRotation, rotationHandlePosition } from '../../design/design-rot
 import { computeSnap, type SnapLine } from '../../design/design-snap'
 import { DesignElementRenderer } from './DesignElementRenderer'
 
+// ---------------------------------------------------------------------------
+// 工程比例尺与坐标网格共享状态（供 DesignCanvasToolbar 与 DesignCanvas 联动）
+// ---------------------------------------------------------------------------
+
+export type DesignEngineeringGridState = {
+  enabled: boolean
+  scale: EngineeringScaleDenominator
+}
+
+const DEFAULT_ENGINEERING_GRID_STATE: DesignEngineeringGridState = {
+  enabled: false,
+  scale: 500
+}
+
+let engineeringGridState: DesignEngineeringGridState = { ...DEFAULT_ENGINEERING_GRID_STATE }
+const engineeringGridListeners = new Set<() => void>()
+
+function emitEngineeringGridChange(): void {
+  for (const listener of engineeringGridListeners) listener()
+}
+
+export function getDesignEngineeringGrid(): DesignEngineeringGridState {
+  return engineeringGridState
+}
+
+export function setDesignEngineeringGrid(patch: Partial<DesignEngineeringGridState>): void {
+  const next: DesignEngineeringGridState = {
+    enabled: patch.enabled ?? engineeringGridState.enabled,
+    scale: patch.scale ?? engineeringGridState.scale
+  }
+  if (next.enabled === engineeringGridState.enabled && next.scale === engineeringGridState.scale) {
+    return
+  }
+  engineeringGridState = next
+  emitEngineeringGridChange()
+}
+
+export function toggleDesignEngineeringGrid(): void {
+  setDesignEngineeringGrid({ enabled: !engineeringGridState.enabled })
+}
+
+export function resetDesignEngineeringGrid(): void {
+  engineeringGridState = { ...DEFAULT_ENGINEERING_GRID_STATE }
+  emitEngineeringGridChange()
+}
+
+function subscribeEngineeringGrid(listener: () => void): () => void {
+  engineeringGridListeners.add(listener)
+  return () => {
+    engineeringGridListeners.delete(listener)
+  }
+}
+
+export function useDesignEngineeringGrid(): DesignEngineeringGridState {
+  return useSyncExternalStore(
+    subscribeEngineeringGrid,
+    getDesignEngineeringGrid,
+    getDesignEngineeringGrid
+  )
+}
+
+export type DesignCanvasProps = {
+  engineeringGridEnabled?: boolean
+  engineeringScale?: EngineeringScaleDenominator
+}
+
 /**
  * SVG 画布渲染 + 交互组件。
  *
@@ -31,14 +102,16 @@ import { DesignElementRenderer } from './DesignElementRenderer'
  * 支持交互：
  * - 点击选中 / Ctrl+Cmd 多选 / 点空白取消选中
  * - 拖拽元素移动（mousedown → mousemove → mouseup）
+ * - 可选工程比例尺网格叠加与实时 X(N) / Y(E) m 坐标读数
  *
  * 坐标系：viewBox = "0 0 page.width page.height"，
  * 与 PPT Master 一致（✅ canvas_contract.py 确认任意正整数尺寸）。
  * 拖拽时用 getScreenCTM().inverse() 把屏幕坐标转换为 SVG 坐标（✅ SVG 标准 API）。
- *
- * 已支持画布平移/缩放、缩放手柄、旋转、吸附和多选移动。
  */
-export function DesignCanvas(): ReactElement | null {
+export function DesignCanvas({
+  engineeringGridEnabled,
+  engineeringScale
+}: DesignCanvasProps = {}): ReactElement | null {
   const { t } = useTranslation('common')
   const document = useDesignWorkspaceStore((s) => s.document)
   const activePageId = useDesignWorkspaceStore((s) => s.activePageId)
@@ -51,6 +124,10 @@ export function DesignCanvas(): ReactElement | null {
   const updateElement = useDesignWorkspaceStore((s) => s.updateElement)
   const beginTransientChange = useDesignWorkspaceStore((s) => s.beginTransientChange)
   const endTransientChange = useDesignWorkspaceStore((s) => s.endTransientChange)
+
+  const sharedGrid = useDesignEngineeringGrid()
+  const gridEnabled = engineeringGridEnabled ?? sharedGrid.enabled
+  const gridScale = engineeringScale ?? sharedGrid.scale
 
   const svgRef = useRef<SVGSVGElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -83,6 +160,7 @@ export function DesignCanvas(): ReactElement | null {
   const [isRotating, setIsRotating] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const [pointerActive, setPointerActive] = useState(false)
+  const [pointerSvgPos, setPointerSvgPos] = useState<{ x: number; y: number } | null>(null)
   const [editingTextId, setEditingTextId] = useState<string | null>(null)
   const [editingTextDraft, setEditingTextDraft] = useState('')
   const inlineTextRef = useRef<HTMLTextAreaElement | null>(null)
@@ -117,6 +195,7 @@ export function DesignCanvas(): ReactElement | null {
     panStateRef.current = null
     setIsPanning(false)
     setEditingTextId(null)
+    setPointerSvgPos(null)
   }, [activePageId, document?.id])
 
   useEffect(() => {
@@ -129,13 +208,22 @@ export function DesignCanvas(): ReactElement | null {
   const screenToSvg = useCallback((clientX: number, clientY: number): { x: number; y: number } => {
     const svg = svgRef.current
     if (!svg) return { x: 0, y: 0 }
-    const ctm = svg.getScreenCTM()
-    if (!ctm) return { x: 0, y: 0 }
+    const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null
+    if (!ctm) {
+      const rect = svg.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0 && activePageWidth && activePageHeight) {
+        return {
+          x: ((clientX - rect.left) / rect.width) * activePageWidth,
+          y: ((clientY - rect.top) / rect.height) * activePageHeight
+        }
+      }
+      return { x: 0, y: 0 }
+    }
     // DOMPoint 是浏览器原生 API，用 getScreenCTM().inverse() 转换
     const pt = new DOMPoint(clientX, clientY)
     const transformed = pt.matrixTransform(ctm.inverse())
     return { x: transformed.x, y: transformed.y }
-  }, [])
+  }, [activePageHeight, activePageWidth])
 
   const commitInlineTextEdit = useCallback((): void => {
     if (!editingTextId) return
@@ -274,6 +362,16 @@ export function DesignCanvas(): ReactElement | null {
       ? assetDataUrls[page.fidelityImageAssetId]
       : undefined
   const showFidelity = Boolean(fidelityUrl)
+  const showEngineeringGrid = gridEnabled && !showFidelity
+  const gridMetrics = showEngineeringGrid ? engineeringGridSpacing(gridScale) : null
+  const liveSurveyCoords = showEngineeringGrid
+    ? canvasPointToSurveyCoords(
+        pointerSvgPos?.x ?? 0,
+        pointerSvgPos?.y ?? page.height,
+        page.height,
+        gridScale
+      )
+    : null
 
   const handleBackgroundClick = (event: React.MouseEvent<SVGSVGElement>): void => {
     // A click that starts on an element also bubbles to the root SVG. Treat
@@ -378,6 +476,13 @@ export function DesignCanvas(): ReactElement | null {
   }
 
   const handleMouseMove = (event: React.MouseEvent): void => {
+    if (showEngineeringGrid) {
+      const pos = screenToSvg(event.clientX, event.clientY)
+      setPointerSvgPos({
+        x: Math.max(0, Math.min(page.width, pos.x)),
+        y: Math.max(0, Math.min(page.height, pos.y))
+      })
+    }
     if (pointerActive) return
     processPointerMove(event.clientX, event.clientY, event.shiftKey)
   }
@@ -476,6 +581,15 @@ export function DesignCanvas(): ReactElement | null {
               </g>
             )
           })}
+          {/* 工程比例尺坐标网格叠加层（仅在开启工程比例尺网格模式时渲染） */}
+          {showEngineeringGrid && gridMetrics ? (
+            <EngineeringGridOverlay
+              width={page.width}
+              height={page.height}
+              majorPx={gridMetrics.majorPx}
+              majorMeters={gridMetrics.majorMeters}
+            />
+          ) : null}
           {/* 对齐吸附参考线 */}
           {snapLines.map((line, i) => line.orientation === 'vertical'
             ? <line key={`snap-${i}`} x1={line.position} y1={line.start} x2={line.position} y2={line.end} stroke="#E11D48" strokeWidth={1} strokeDasharray="3 3" style={{ pointerEvents: 'none' }} />
@@ -519,6 +633,25 @@ export function DesignCanvas(): ReactElement | null {
           )
         })()}
       </div>
+
+      {showEngineeringGrid && gridMetrics && liveSurveyCoords ? (
+        <div
+          data-testid="design-engineering-coord-readout"
+          className="ds-no-drag pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-lg border border-ds-border bg-ds-card px-2.5 py-1.5 font-mono text-[11px] tabular-nums text-ds-ink shadow-sm"
+        >
+          <span className="rounded bg-accent/12 px-1.5 py-0.5 font-sans text-[10.5px] font-semibold text-accent">
+            1:{gridScale}
+          </span>
+          <span className="text-ds-faint">网格 {gridMetrics.majorMeters}m</span>
+          <span>
+            X(N): {liveSurveyCoords.northM.toFixed(2)} m
+          </span>
+          <span>
+            Y(E): {liveSurveyCoords.eastM.toFixed(2)} m
+          </span>
+        </div>
+      ) : null}
+
       <div className="ds-no-drag absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-lg border border-ds-border bg-ds-card p-1 text-ds-muted shadow-sm">
         <button
           type="button"
@@ -552,6 +685,88 @@ export function DesignCanvas(): ReactElement | null {
         </button>
       </div>
     </div>
+  )
+}
+
+function EngineeringGridOverlay({
+  width,
+  height,
+  majorPx,
+  majorMeters
+}: {
+  width: number
+  height: number
+  majorPx: number
+  majorMeters: number
+}): ReactElement {
+  const verticalTicks: Array<{ x: number; label: string }> = []
+  const horizontalTicks: Array<{ y: number; label: string }> = []
+  const safeStep = Math.max(24, majorPx)
+
+  for (let idx = 1; idx * safeStep < width; idx += 1) {
+    verticalTicks.push({
+      x: idx * safeStep,
+      label: `E+${idx * majorMeters}m`
+    })
+  }
+  for (let idx = 1; idx * safeStep < height; idx += 1) {
+    horizontalTicks.push({
+      y: height - idx * safeStep,
+      label: `N+${idx * majorMeters}m`
+    })
+  }
+
+  return (
+    <g data-testid="design-engineering-grid" style={{ pointerEvents: 'none' }}>
+      {verticalTicks.map((tick) => (
+        <g key={`v-${tick.label}`}>
+          <line
+            x1={tick.x}
+            y1={0}
+            x2={tick.x}
+            y2={height}
+            stroke="#0284C7"
+            strokeWidth={0.8}
+            strokeOpacity={0.22}
+            strokeDasharray="4 4"
+          />
+          <text
+            x={tick.x + 3}
+            y={height - 6}
+            fill="#0369A1"
+            fillOpacity={0.7}
+            fontSize={9.5}
+            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+          >
+            {tick.label}
+          </text>
+        </g>
+      ))}
+      {horizontalTicks.map((tick) => (
+        <g key={`h-${tick.label}`}>
+          <line
+            x1={0}
+            y1={tick.y}
+            x2={width}
+            y2={tick.y}
+            stroke="#0284C7"
+            strokeWidth={0.8}
+            strokeOpacity={0.22}
+            strokeDasharray="4 4"
+          />
+          <text
+            x={5}
+            y={tick.y - 3}
+            fill="#0369A1"
+            fillOpacity={0.7}
+            fontSize={9.5}
+            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+          >
+            {tick.label}
+          </text>
+        </g>
+      ))}
+    </g>
   )
 }
 

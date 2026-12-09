@@ -68,7 +68,40 @@ type WeixinInstallRequest = {
 
 type ConnectPhoneInstallRequest = FeishuInstallRequest | WeixinInstallRequest
 
-const CONNECT_PHONE_TARGETS: readonly ClawInstallTarget[] = ['feishu', 'lark', 'weixin']
+export type ConnectPhoneTarget = ClawInstallTarget | 'dingtalk'
+
+const CONNECT_PHONE_TARGETS: readonly ConnectPhoneTarget[] = ['feishu', 'lark', 'weixin', 'dingtalk']
+
+const FIELD_CAPABILITIES_BADGE_TEXT = '支持现场照片、.gsi/.dat 手簿上传与监测快报回推'
+
+function ConnectPhoneProviderIcon({
+  provider,
+  className = 'h-4 w-4'
+}: {
+  provider: ClawImProvider
+  className?: string
+}): ReactElement {
+  if (provider === 'dingtalk') {
+    return (
+      <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="10" fill="#1677FF" />
+        <path
+          d="M16.9 7.8c-.4-.2-4.6-1.5-8.5-2.1-.6-.1-.8.4-.5.9.5.9 1.6 2.5 2.5 3.3-.9.1-2.2.1-3-.1-.5-.1-.7.3-.4.8.6.9 1.9 2.2 3.1 2.7l-.9 1.7h2.2l-1.3 3.7c-.2.5.4.7.8.3l5.3-5.9c.3-.3.1-.8-.3-.8h-1.8l2.5-3.4c.5-.6.6-.9.3-1.1Z"
+          fill="#FFFFFF"
+        />
+      </svg>
+    )
+  }
+  return <ClawProviderLogo provider={provider} className={className} />
+}
+
+function connectPhoneTargetLabel(
+  t: (k: string, opts?: Record<string, unknown>) => string,
+  target: ConnectPhoneTarget
+): string {
+  if (target === 'dingtalk') return '钉钉'
+  return clawInstallTargetLabel(t, target)
+}
 
 const INITIAL_QR_STATE: ClawInstallQrState = {
   status: 'idle',
@@ -187,7 +220,8 @@ export function imSelfCheckScopeKey(
   return `${channelId}:${health?.status ?? 'unknown'}:${health?.reasonCode ?? ''}`
 }
 
-export function connectPhoneProviderForTarget(target: ClawInstallTarget): ClawImProvider {
+export function connectPhoneProviderForTarget(target: ConnectPhoneTarget): ClawImProvider {
+  if (target === 'dingtalk') return 'dingtalk'
   return target === 'weixin' ? 'weixin' : 'feishu'
 }
 
@@ -307,7 +341,11 @@ export function ConnectPhoneSidebarPanel({
   onOpenSettings: () => void
 }): ReactElement {
   const { t } = useTranslation('common')
-  const [target, setTarget] = useState<ClawInstallTarget>('feishu')
+  const [target, setTarget] = useState<ConnectPhoneTarget>('feishu')
+  const [dingtalkClientId, setDingtalkClientId] = useState('')
+  const [dingtalkClientSecret, setDingtalkClientSecret] = useState('')
+  const [dingtalkWebhookUrl, setDingtalkWebhookUrl] = useState('')
+  const [dingtalkError, setDingtalkError] = useState('')
   const [installQr, setInstallQr] = useState<ClawInstallQrState>(INITIAL_QR_STATE)
   const [saving, setSaving] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
@@ -387,6 +425,7 @@ export function ConnectPhoneSidebarPanel({
     setImDiagnostics(null)
     setImDiagnosticsFingerprint('')
     setImActionError('')
+    setDingtalkError('')
   }, [cancelInstallAttempt, target])
 
   useEffect(() => {
@@ -434,7 +473,55 @@ export function ConnectPhoneSidebarPanel({
     }
   }
 
+  const connectDingTalkChannel = async (): Promise<void> => {
+    if (saving) return
+    const clientId = dingtalkClientId.trim()
+    const clientSecret = dingtalkClientSecret.trim()
+    const webhookUrl = dingtalkWebhookUrl.trim()
+    if (!clientId && !webhookUrl) {
+      setDingtalkError('请填写钉钉 Client ID（Stream 双向模式）或群机器人 Webhook URL。')
+      return
+    }
+    setDingtalkError('')
+    setSaving(true)
+    try {
+      const existing = channels.find((channel) => channel.provider === 'dingtalk') ?? null
+      await onAddProvider(
+        'dingtalk',
+        createConnectPhoneAgentProfile(),
+        {
+          kind: 'dingtalk',
+          clientId: clientId || 'dingtalk-webhook',
+          ...(clientSecret ? { clientSecret } : {}),
+          ...(webhookUrl ? { webhookUrl } : {}),
+          createdAt: new Date().toISOString()
+        },
+        {
+          model: 'auto',
+          enabled: true,
+          im: {
+            enabled: true,
+            provider: 'dingtalk',
+            dingtalk: {
+              ...(clientId ? { clientId, appKey: clientId } : {}),
+              ...(clientSecret ? { clientSecret } : {}),
+              ...(webhookUrl ? { webhookUrl } : {}),
+              enabled: true
+            }
+          },
+          ...(existing ? { channelId: existing.id } : {}),
+          preserveRoute: true
+        }
+      )
+    } catch (error) {
+      setDingtalkError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const startOfficialInstallQr = async (): Promise<void> => {
+    if (target === 'dingtalk') return
     if (hasExistingChannel && !allowReauthorization) {
       setInstallQr({
         ...INITIAL_QR_STATE,
@@ -677,10 +764,16 @@ export function ConnectPhoneSidebarPanel({
     <div className="ds-no-drag flex min-h-0 flex-1 flex-col px-2 pt-2">
       <div className="px-1 pb-3">
         <div className="flex items-center gap-2 text-[12px] font-medium text-ds-faint">
-          <ClawProviderLogo provider={targetProvider} className="h-4 w-4" />
+          <ConnectPhoneProviderIcon provider={targetProvider} className="h-4 w-4" />
           <span>{t('claw')}</span>
         </div>
-        <div className="mt-3 grid grid-cols-3 gap-1 rounded-xl border border-ds-border bg-ds-card p-1">
+        <div
+          data-testid="connect-phone-field-capabilities-badge"
+          className="mt-2 rounded-lg border border-ds-border-muted bg-ds-subtle px-2.5 py-1.5 text-[11px] font-medium text-ds-muted"
+        >
+          {FIELD_CAPABILITIES_BADGE_TEXT}
+        </div>
+        <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-xl border border-ds-border bg-ds-card p-1">
           {CONNECT_PHONE_TARGETS.map((item) => {
             const active = target === item
             const provider = connectPhoneProviderForTarget(item)
@@ -688,6 +781,7 @@ export function ConnectPhoneSidebarPanel({
               <button
                 key={item}
                 type="button"
+                data-testid={`connect-phone-provider-${item}`}
                 onClick={() => setTarget(item)}
                 className={`inline-flex min-h-[28px] items-center justify-center gap-1 rounded-lg px-2 text-[11.5px] font-semibold transition ${
                   active
@@ -696,8 +790,8 @@ export function ConnectPhoneSidebarPanel({
                 }`}
                 aria-pressed={active}
               >
-                <ClawProviderLogo provider={provider} className="h-3.5 w-3.5" />
-                {clawInstallTargetLabel(t, item)}
+                <ConnectPhoneProviderIcon provider={provider} className="h-3.5 w-3.5" />
+                {connectPhoneTargetLabel(t, item)}
               </button>
             )
           })}
@@ -844,6 +938,65 @@ export function ConnectPhoneSidebarPanel({
             </div>
           ) : null}
         </div>
+      ) : target === 'dingtalk' ? (
+        <div
+          data-testid="connect-phone-dingtalk-panel"
+          className="mx-1 flex flex-col gap-2.5 rounded-xl border border-ds-border bg-ds-card px-3 py-3.5 shadow-sm"
+        >
+          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-ds-ink">
+            <ConnectPhoneProviderIcon provider="dingtalk" className="h-4 w-4" />
+            <span>钉钉 Stream 双向机器人 / 外业监测群推送</span>
+          </div>
+          <p className="text-[11.5px] leading-5 text-ds-muted">
+            支持通过钉钉 Stream 长连接接收外业现场照片、.gsi/.dat/.m5 手簿附件，并向工程监测群回推定时快报与审批后告警。
+          </p>
+          <label className="text-[11.5px] text-ds-muted">
+            Client ID / AppKey（双向 Stream 模式）
+            <input
+              aria-label="DingTalk Client ID"
+              value={dingtalkClientId}
+              onChange={(e) => setDingtalkClientId(e.target.value)}
+              placeholder="dingxxxxxxxx"
+              className="mt-1 w-full rounded-lg border border-ds-border bg-ds-subtle px-2.5 py-1.5 text-[12px] text-ds-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="text-[11.5px] text-ds-muted">
+            Client Secret
+            <input
+              aria-label="DingTalk Client Secret"
+              type="password"
+              value={dingtalkClientSecret}
+              onChange={(e) => setDingtalkClientSecret(e.target.value)}
+              placeholder="••••••••"
+              className="mt-1 w-full rounded-lg border border-ds-border bg-ds-subtle px-2.5 py-1.5 text-[12px] text-ds-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="text-[11.5px] text-ds-muted">
+            群机器人 Webhook URL（可选，用于外业群快报推送）
+            <input
+              aria-label="DingTalk Webhook URL"
+              value={dingtalkWebhookUrl}
+              onChange={(e) => setDingtalkWebhookUrl(e.target.value)}
+              placeholder="https://oapi.dingtalk.com/robot/send?access_token=..."
+              className="mt-1 w-full rounded-lg border border-ds-border bg-ds-subtle px-2.5 py-1.5 text-[12px] text-ds-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          {dingtalkError ? (
+            <div className="rounded-lg bg-red-500/10 px-2.5 py-2 text-[11.5px] text-red-600 dark:text-red-300">
+              {dingtalkError}
+            </div>
+          ) : null}
+          <button
+            type="button"
+            data-testid="connect-phone-dingtalk-submit"
+            disabled={saving}
+            onClick={() => void connectDingTalkChannel()}
+            className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white shadow-sm transition hover:brightness-105 disabled:opacity-60"
+          >
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            连接钉钉通道
+          </button>
+        </div>
       ) : (
         <div className="mx-1 flex flex-col items-center rounded-xl border border-ds-border bg-ds-card px-3 py-4 shadow-sm">
           {allowReauthorization ? (
@@ -930,8 +1083,8 @@ export function ConnectPhoneSidebarPanel({
 
           <div className="mt-4 text-center text-[12px] leading-5 text-ds-faint">
             <div className="inline-flex items-center justify-center gap-1.5 font-medium text-ds-muted">
-              <ClawProviderLogo provider={targetProvider} className="h-4 w-4" />
-              {clawInstallTargetLabel(t, target)}
+              <ConnectPhoneProviderIcon provider={targetProvider} className="h-4 w-4" />
+              {connectPhoneTargetLabel(t, target)}
             </div>
             <div className="mt-1">{t('connectPhoneAutoBindHint')}</div>
             {displayUserCode ? (

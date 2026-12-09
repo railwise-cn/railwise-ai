@@ -1562,6 +1562,10 @@ app.whenReady().then(async () => {
       scheduleRuntime?.createScheduledTaskFromText(text, options) ?? Promise.resolve({ kind: 'noop' }),
     webhookServer: candidateServiceReservations?.imServer
   })
+  scheduleRuntime.setOnPushToIm(async (target, message, attachments) => {
+    if (!clawRuntime) return
+    await clawRuntime.pushScheduledOrFlowMessageToIm(target, message, attachments)
+  })
   traceStartup('claw runtime sync:start', {
     clawEnabled: initial.claw.enabled,
     imEnabled: initial.claw.im.enabled,

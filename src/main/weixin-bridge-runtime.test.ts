@@ -770,4 +770,42 @@ describe('weixin bridge runtime', () => {
 
     expect(chunks).toEqual(['0123', '4567', '89'])
   })
+
+  it('extracts rich prompt context and persists inbox metadata for WeChat IMAGE, FILE (.gsi), and raw VOICE items', async () => {
+    const { textFromItemList, extractWeixinInboundMediaItems, persistWeixinInboundMedia } = weixinBridgeRuntimeInternals
+
+    const imageText = textFromItemList([
+      { type: 2, image_item: { file_name: 'site-crack.jpg', mid_size: 4096, media: { encrypt_query_param: 'enc-img' } } }
+    ])
+    expect(imageText).toContain('[微信现场图片附件]')
+    expect(imageText).toContain('site-crack.jpg')
+
+    const fieldbookItems = extractWeixinInboundMediaItems([
+      { type: 4, file_item: { file_name: 'dna03_st01.gsi', len: '2048', media: { encrypt_query_param: 'enc-file' } } }
+    ])
+    expect(fieldbookItems).toHaveLength(1)
+    expect(fieldbookItems[0]?.isSurveyFieldbook).toBe(true)
+    const fileText = textFromItemList([
+      { type: 4, file_item: { file_name: 'dna03_st01.gsi', len: '2048' } }
+    ])
+    expect(fileText).toContain('[微信测绘手簿附件]')
+    expect(fileText).toContain('dna03_st01.gsi')
+
+    const rawVoiceText = textFromItemList([
+      { type: 3, voice_item: { media: { encrypt_query_param: 'enc-voice' } } }
+    ])
+    expect(rawVoiceText).toContain('[微信语音消息]')
+
+    const root = await mkdtemp(join(tmpdir(), 'workwise-wx-inbox-'))
+    testRoots.push(root)
+    const persisted = await persistWeixinInboundMedia('wx-acct-1', 'msg-42', fieldbookItems, root)
+    expect(persisted).toHaveLength(1)
+    expect(persisted[0]?.descriptorPath).toBeTruthy()
+    const rawMeta = JSON.parse(await readFile(persisted[0]!.descriptorPath!, 'utf8')) as {
+      fileName: string
+      isSurveyFieldbook: boolean
+    }
+    expect(rawMeta.fileName).toBe('dna03_st01.gsi')
+    expect(rawMeta.isSurveyFieldbook).toBe(true)
+  })
 })

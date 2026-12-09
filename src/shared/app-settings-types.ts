@@ -23,7 +23,7 @@ export type ScheduleTaskStatus = 'idle' | 'running' | 'waiting_user' | 'success'
 export type ScheduleModel = 'auto' | 'deepseek-flash' | 'deepseek-v4-pro' | 'deepseek-v4-flash'
 export type ScheduleReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'max'
 export type ClawRunMode = ScheduleRunMode
-export type ClawImProvider = 'feishu' | 'weixin'
+export type ClawImProvider = 'feishu' | 'weixin' | 'dingtalk'
 export type ClawScheduleKind = ScheduleKind
 export type ClawTaskStatus = ScheduleTaskStatus
 export type ClawModel = ScheduleModel
@@ -325,6 +325,13 @@ export type ScheduledTaskScheduleV1 = {
   atTime: string
 }
 
+export type ScheduleImDeliveryTargetV1 = {
+  provider: ClawImProvider
+  chatId: string
+  label?: string
+  channelId?: string
+}
+
 export type ScheduledTaskV1 = {
   id: string
   title: string
@@ -335,6 +342,8 @@ export type ScheduledTaskV1 = {
   reasoningEffort: ScheduleReasoningEffort
   mode: ScheduleRunMode
   schedule: ScheduledTaskScheduleV1
+  /** Optional mobile IM target that receives task summaries & report attachments upon completion. */
+  deliveryTarget?: ScheduleImDeliveryTargetV1
   createdAt: string
   updatedAt: string
   lastRunAt: string
@@ -369,6 +378,15 @@ export type ClawSkillSettingsV1 = {
   promptPrefix: string
 }
 
+export type ClawImDingtalkSettingsV1 = {
+  appKey?: string
+  clientId?: string
+  clientSecret?: string
+  webhookUrl?: string
+  webhookSecret?: string
+  enabled?: boolean
+}
+
 export type ClawImSettingsV1 = {
   enabled: boolean
   provider: ClawImProvider
@@ -380,6 +398,8 @@ export type ClawImSettingsV1 = {
   model: string
   mode: ClawRunMode
   responseTimeoutMs: number
+  /** Optional DingTalk Stream / Robot configuration for bidirectional field alerts and Q&A. */
+  dingtalk?: ClawImDingtalkSettingsV1
 }
 
 export type ClawTaskScheduleV1 = {
@@ -417,9 +437,20 @@ export type ClawImWeixinPlatformCredentialV1 = {
   createdAt: string
 }
 
+export type ClawImDingtalkPlatformCredentialV1 = {
+  kind: 'dingtalk'
+  clientId: string
+  /** @deprecated Secrets are stored by the main-process credential service. */
+  clientSecret?: string
+  appKey?: string
+  webhookUrl?: string
+  createdAt: string
+}
+
 export type ClawImPlatformCredentialV1 =
   | ClawImFeishuPlatformCredentialV1
   | ClawImWeixinPlatformCredentialV1
+  | ClawImDingtalkPlatformCredentialV1
 
 export type ClawImRemoteSessionV1 = {
   chatId: string
@@ -440,6 +471,8 @@ export type ClawImConversationV1 = {
   /** WorkWise Runtime thread id this conversation maps to. */
   localThreadId: string
   workspaceRoot: string
+  /** Optional engineering project display name bound via `/bind`. */
+  boundProjectName?: string
   createdAt: string
   updatedAt: string
 }
