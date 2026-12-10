@@ -228,12 +228,16 @@ async function runWindowsAdaptiveComposerAcceptance(cdp, { pid, environment, aud
   const font = async value => {
     if (!await cdp.evaluate(`Boolean(document.querySelector('.ds-settings-sidebar'))`)) { await openNavigation(); await cdp.click('.ds-sidebar-shell button', '设置') }
     await cdp.click('.ds-settings-sidebar nav button', '通用')
-    const selector = 'select:has(option[value="small"]):has(option[value="large"])'
+    const selector = 'button[role="combobox"][data-testid="settings-select-font-scale"], select:has(option[value="small"]):has(option[value="large"])'
     await cdp.click(selector)
+    const isCombobox = await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('role')==='combobox'`)
+    if (isCombobox) {
+      await cdp.wait(`Boolean(document.querySelector('[data-testid="settings-select-font-scale-listbox"] [role="option"]'))`, 'the opened font scale listbox')
+    }
     const key = value === 'large' ? 'End' : 'Home', windowsVirtualKeyCode = value === 'large' ? 35 : 36
     for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode })
     for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-    await cdp.wait(`document.querySelector(${JSON.stringify(selector)})?.value===${JSON.stringify(value)} && Math.abs(Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ds-ui-scale'))-${value === 'large' ? 1.1 : 0.9})<0.01`, 'the actual settings font control and applied UI scale')
+    await cdp.wait(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); const current = el?.getAttribute('role')==='combobox' ? el.getAttribute('data-value') : el?.value; return current===${JSON.stringify(value)} && Math.abs(Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ds-ui-scale'))-${value === 'large' ? 1.1 : 0.9})<0.01; })()`, 'the actual settings font control and applied UI scale')
     await cdp.click('.ds-settings-sidebar button', '返回')
     await cdp.wait(`Boolean(document.querySelector('textarea[placeholder="向智能体提问…"]'))`, 'the same composer after settings')
   }
@@ -3550,14 +3554,24 @@ export async function runWindowsUiSmoke({ executable, version, sourceHead, evide
           !document.querySelector(${JSON.stringify(closeInspector)})?.getClientRects().length;
       })()`, 'the report preview to finish closing before accessing workspace tools')
       const toolNavigation = 'nav[aria-label="工作区工具"]'
+      const toolsButton = `${toolNavigation} button[data-testid="nav-tools-toggle"], ${toolNavigation} button[aria-controls="workspace-tools-menu"]`
       const toolsDisclosure = `${toolNavigation} details`
-      await cdp.wait(`Boolean(document.querySelector(${JSON.stringify(toolsDisclosure)}))`, 'the actual workspace Tools disclosure')
-      // A closed native disclosure can leave layout boxes for its unpainted children.
-      if (!await cdp.evaluate(`document.querySelector(${JSON.stringify(toolsDisclosure)}).open`)) {
-        await cdp.click(`${toolsDisclosure} > summary`, '工具')
+      await cdp.wait(`Boolean(document.querySelector(${JSON.stringify(toolsButton)}) || document.querySelector(${JSON.stringify(toolsDisclosure)}))`, 'the actual workspace Tools disclosure')
+      const usesButtonDisclosure = await cdp.evaluate(`Boolean(document.querySelector(${JSON.stringify(toolsButton)}))`)
+      let scheduleButton = `${toolsDisclosure}[open] button`
+      if (usesButtonDisclosure) {
+        if (await cdp.evaluate(`document.querySelector(${JSON.stringify(toolsButton)})?.getAttribute('aria-expanded') !== 'true'`)) {
+          await cdp.click(toolsButton, '工具')
+        }
+        await cdp.wait(`document.querySelector(${JSON.stringify(toolsButton)})?.getAttribute('aria-expanded') === 'true' && Boolean(document.querySelector('#workspace-tools-menu button'))`, 'workspace Tools to open')
+        scheduleButton = '#workspace-tools-menu button'
+      } else {
+        // A closed native disclosure can leave layout boxes for its unpainted children.
+        if (!await cdp.evaluate(`document.querySelector(${JSON.stringify(toolsDisclosure)}).open`)) {
+          await cdp.click(`${toolsDisclosure} > summary`, '工具')
+        }
+        await cdp.wait(`document.querySelector(${JSON.stringify(toolsDisclosure)})?.open === true`, 'workspace Tools to open')
       }
-      const scheduleButton = `${toolsDisclosure}[open] button`
-      await cdp.wait(`document.querySelector(${JSON.stringify(toolsDisclosure)})?.open === true`, 'workspace Tools to open')
       const scheduleTarget = await cdp.evaluate(windowsManualArtifactTargetExpression({ stable: true, selector: scheduleButton, label: '定时任务' }))
       report.taskExecution.schedule.targetAudit = scheduleTarget
       assert.equal(scheduleTarget.ready, true, `Workspace recurring schedule entry is covered or unstable: ${JSON.stringify(scheduleTarget)}`)

@@ -23,7 +23,7 @@ const releaseHighlights = {
     zh: '写作与设计/PPTX 工作区全面重设计并加固持久化，监测报告内置时程趋势图，专项核算支持历史存档，安全与多模型上下文体验全面升级。',
     en: 'Redesigned Writing and Design/PPTX studios with hardened persistence, embedded monitoring trend charts in reports, saved special-analysis runs, and upgraded security & multi-model context.'
   },
-  '0.7.0': {
+  '0.6.1': {
     zh: '新增测绘方案预设计与精度预估、内置国标行标库与确定性现场工具、出版级工程 DOCX/PDF 与评审意见闭环、测绘矢量符号与 DXF 互通、现场指导/隧道离线包/钉钉双向流与三维扫描收敛专项。',
     en: 'Adds pre-field survey scheme & precision design, offline standards catalog & deterministic NE field tools, publication-grade engineering DOCX/PDF & review loop, survey symbols/DXF interop, field guidance, offline tunnel PWA packet, DingTalk bidirectional stream, and 3D laser scan convergence.'
   }
