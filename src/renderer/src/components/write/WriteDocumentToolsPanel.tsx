@@ -1,11 +1,28 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactElement, type ReactNode } from 'react'
 import { diffLines } from 'diff'
+import JSZip from 'jszip'
 import { parseDocument, stringify } from 'yaml'
-import { ArrowUpRight, FileSliders, History, Link2, MessageSquare, Sparkles, X } from 'lucide-react'
+import { ArrowUpRight, CheckCircle2, ClipboardCheck, FileDown, FileSliders, History, Link2, MessageSquare, Sparkles, Upload, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { DocumentComment, DocumentHistoryEntry, DocumentHistorySummary, DocumentSemantics, DocumentRevision } from '@shared/write-document'
+import { validateSchemeConsistency, type SchemeConsistencyReport } from '@shared/engineering-project-profile'
 import type { WriteEditorSelectionState } from './WriteMarkdownEditor'
 import { useWriteDialogFocus } from './use-write-dialog-focus'
+
+type CommentSeverity = 'major' | 'minor' | 'suggestion'
+type CommentDisposition = 'pending' | 'accepted' | 'partially-accepted' | 'rejected'
+type ReviewCommentMeta = {
+  reviewer?: string
+  reviewRound?: number
+  severity?: CommentSeverity
+  disposition?: CommentDisposition
+  responseNote?: string
+  revisedLocation?: string
+  headingPath?: string[]
+  prefixContext?: string
+  suffixContext?: string
+}
+type EnrichedComment = DocumentComment & ReviewCommentMeta
 
 type Tool = 'properties' | 'links' | 'history' | 'comments' | 'ai'
 type Props = {
@@ -22,6 +39,7 @@ type Props = {
   aiActionsSlot?: ReactNode
   onBeforeRestore: () => Promise<DocumentRevision | null>
   onRestoreHistory: (id: string, content: string, historyContent: string) => Promise<boolean>
+  onExportReviewResponseTable?: (markdown: string, suggestedTitle: string) => Promise<void> | void
 }
 
 export function replaceDocumentFrontmatter(content: string, raw: string): string {
@@ -30,10 +48,156 @@ export function replaceDocumentFrontmatter(content: string, raw: string): string
   return raw.trim() ? `---\n${raw.trimEnd()}\n---\n${body}` : body
 }
 
+function loadLocalReviewMeta(docPath: string): Record<string, ReviewCommentMeta> {
+  try {
+    if (typeof localStorage === 'undefined') return {}
+    const stored = localStorage.getItem(`workwise.write.reviewMeta:${docPath}`)
+    if (!stored) return {}
+    const parsed = JSON.parse(stored)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, ReviewCommentMeta> : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveLocalReviewMeta(docPath: string, meta: Record<string, ReviewCommentMeta>): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(`workwise.write.reviewMeta:${docPath}`, JSON.stringify(meta))
+  } catch {
+    // Ignore storage failures in restricted contexts.
+  }
+}
+
+function extractHeadingPathClient(content: string, offset: number): string[] {
+  const lines = content.slice(0, Math.max(0, Math.min(content.length, offset))).replace(/\r\n?/g, '\n').split('\n')
+  const stack: Array<{ level: number; text: string }> = []
+  for (const line of lines) {
+    const match = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/)
+    if (!match) continue
+    const level = match[1]!.length
+    while (stack.length > 0 && stack[stack.length - 1]!.level >= level) stack.pop()
+    stack.push({ level, text: match[2]!.trim() })
+  }
+  return stack.map((item) => item.text)
+}
+
+function commentAnchorStatus(content: string, item: EnrichedComment): 'exact' | 'relocated' | 'missing' {
+  const { from, to, text } = item.anchor
+  if (!text) return 'missing'
+  if (content.slice(from, to) === text) return 'exact'
+  return content.includes(text) ? 'relocated' : 'missing'
+}
+
+export async function parseDocxCommentsInRenderer(buffer: ArrayBuffer): Promise<Array<{
+  commentId: string
+  author: string
+  date?: string
+  text: string
+  quotedText?: string
+}>> {
+  const zip = await JSZip.loadAsync(buffer)
+  const commentsFile = zip.file('word/comments.xml')
+  if (!commentsFile) return []
+  const parser = new DOMParser()
+  const commentsDoc = parser.parseFromString(await commentsFile.async('string'), 'application/xml')
+  const quotedById = new Map<string, string>()
+  const docFile = zip.file('word/document.xml')
+  if (docFile) {
+    const docXml = await docFile.async('string')
+    const rangeRegex = /<w:commentRangeStart\b[^>]*w:id="([^"]+)"[^>]*\/?>([\s\S]*?)<w:commentRangeEnd\b[^>]*w:id="\1"[^>]*\/?>/g
+    for (const match of docXml.matchAll(rangeRegex)) {
+      const id = match[1]
+      const fragment = match[2] ?? ''
+      const text = [...fragment.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g)]
+        .map((m) => m[1]!)
+        .join('')
+        .trim()
+      if (id && text) quotedById.set(id, text)
+    }
+  }
+  const nodes = Array.from(commentsDoc.getElementsByTagName('w:comment'))
+  const out: Array<{ commentId: string; author: string; date?: string; text: string; quotedText?: string }> = []
+  for (const node of nodes) {
+    const commentId = node.getAttribute('w:id') ?? ''
+    const author = (node.getAttribute('w:author') ?? '评审专家').trim() || '评审专家'
+    const date = node.getAttribute('w:date') ?? undefined
+    const text = Array.from(node.getElementsByTagName('w:t')).map((t) => t.textContent ?? '').join('').trim()
+    if (!text) continue
+    out.push({ commentId, author, ...(date ? { date } : {}), text, ...(quotedById.has(commentId) ? { quotedText: quotedById.get(commentId) } : {}) })
+  }
+  return out
+}
+
+const DISPOSITION_LABELS: Record<CommentDisposition, string> = {
+  pending: '待处理',
+  accepted: '已采纳',
+  'partially-accepted': '部分采纳',
+  rejected: '未采纳'
+}
+
+const SEVERITY_LABELS: Record<CommentSeverity, string> = {
+  major: '严重/必改',
+  minor: '一般',
+  suggestion: '建议'
+}
+
+export function buildReviewResponseTableMarkdown(comments: readonly EnrichedComment[], docTitle: string): string {
+  const title = `${docTitle.trim() || '工程技术文件'} — 内审/专家评审意见回复表`
+  const dateStr = new Date().toISOString().slice(0, 10)
+  const escapeCell = (v: string | undefined): string => (v ?? '—').replaceAll('|', '\\|').replace(/\r?\n+/g, '<br/>').trim() || '—'
+  const accepted = comments.filter((c) => c.disposition === 'accepted').length
+  const partial = comments.filter((c) => c.disposition === 'partially-accepted').length
+  const rejected = comments.filter((c) => c.disposition === 'rejected').length
+  const pending = comments.filter((c) => !c.disposition || c.disposition === 'pending').length
+  const rows = comments.map((item, idx) => {
+    const sec = item.headingPath?.length ? item.headingPath.join(' / ') : '正文'
+    return `| ${idx + 1} | 第 ${item.reviewRound ?? 1} 轮 | ${escapeCell(sec)} | ${escapeCell(item.reviewer || '内部/专家评审')} | ${SEVERITY_LABELS[item.severity ?? 'minor']} | ${escapeCell(item.anchor.text.slice(0, 80))} | ${escapeCell(item.text)} | ${DISPOSITION_LABELS[item.disposition ?? 'pending']} | ${escapeCell(item.responseNote || (item.status === 'resolved' ? '已按意见修订' : '待补充回复'))} | ${escapeCell(item.revisedLocation || sec)} | ${item.status === 'resolved' ? '已闭环' : '待闭环'} |`
+  })
+  return [
+    '---',
+    `title: "${title}"`,
+    `date: "${dateStr}"`,
+    'version: "V1.0"',
+    'signoffRoles:',
+    '  preparedBy: ""',
+    '  checkedBy: ""',
+    '  reviewedBy: ""',
+    '  approvedBy: ""',
+    '---',
+    '',
+    `# ${title}`,
+    '',
+    `- **文档名称**：${docTitle.trim() || '工程技术文件'}`,
+    `- **汇总日期**：${dateStr}`,
+    `- **意见统计**：共 ${comments.length} 条（已采纳 ${accepted} 条、部分采纳 ${partial} 条、未采纳 ${rejected} 条、待处理 ${pending} 条）。`,
+    '',
+    '<!-- landscape:start -->',
+    '',
+    '表 1 内审 / 专家评审意见逐条回复表',
+    '',
+    '| 序号 | 轮次 | 章节位置 | 评审人 | 严重度 | 原文摘录 | 评审意见 | 处理结论 | 修改说明 / 回复 | 修改后位置 | 闭环状态 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...(rows.length ? rows : ['| — | — | — | — | — | — | 当前暂无评审意见 | — | — | — | — |']),
+    '',
+    '<!-- landscape:end -->',
+    '',
+    '## 评审复核签署栏（保留空白）',
+    '',
+    '| 签署角色 | 姓名 | 执业资格 / 职称 | 日期 | 签字 |',
+    '| --- | --- | --- | --- | --- |',
+    '| 编制 / 修改人 |  |  |  |  |',
+    '| 校核人 |  |  |  |  |',
+    '| 评审组长 / 审核人 |  |  |  |  |',
+    '| 批准人 |  |  |  |  |',
+    ''
+  ].join('\n')
+}
+
 const buttonClass = 'whitespace-nowrap rounded-lg border border-ds-border px-3 py-1.5 text-[12px] text-ds-ink transition hover:bg-ds-hover disabled:opacity-40'
 const fieldClass = 'w-full rounded-lg border border-ds-border bg-ds-panel px-3 py-2 text-[12px] text-ds-ink outline-none focus:border-accent'
 
-export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selection, readOnly, saveRevision, onChange, onOpenFile, onReviewComment, aiEditBusy, aiActionsSlot, onBeforeRestore, onRestoreHistory }: Props): ReactElement {
+export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selection, readOnly, saveRevision, onChange, onOpenFile, onReviewComment, aiEditBusy, aiActionsSlot, onBeforeRestore, onRestoreHistory, onExportReviewResponseTable }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
   const label = (cn: string, en: string): string => zh ? cn : en
@@ -44,7 +208,12 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
   const [semantics, setSemantics] = useState<DocumentSemantics | null>(null)
   const [history, setHistory] = useState<DocumentHistorySummary[]>([])
   const [historyTotal, setHistoryTotal] = useState(0)
-  const [comments, setComments] = useState<DocumentComment[]>([])
+  const [comments, setComments] = useState<EnrichedComment[]>([])
+  const [importedComments, setImportedComments] = useState<EnrichedComment[]>([])
+  const [reviewMetaById, setReviewMetaById] = useState<Record<string, ReviewCommentMeta>>(() => loadLocalReviewMeta(path))
+  const [consistencyReport, setConsistencyReport] = useState<SchemeConsistencyReport | null>(null)
+  const [statusNotice, setStatusNotice] = useState<string | null>(null)
+  const docxImportInputRef = useRef<HTMLInputElement | null>(null)
   const [raw, setRaw] = useState('')
   const [comment, setComment] = useState('')
   const [commentAnchor, setCommentAnchor] = useState(selection)
@@ -58,7 +227,17 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
   useWriteDialogFocus(Boolean(tool), 'write-document-tools-title', () => setTool(null))
 
   useLayoutEffect(() => { panelEpoch.current += 1 }, [tool, path, workspaceRoot])
-  useEffect(() => { setTool(null); setSelectedHistory(null); setError(null); setComment(''); setBusy(false) }, [path, workspaceRoot])
+  useEffect(() => {
+    setTool(null)
+    setSelectedHistory(null)
+    setError(null)
+    setComment('')
+    setBusy(false)
+    setImportedComments([])
+    setConsistencyReport(null)
+    setStatusNotice(null)
+    setReviewMetaById(loadLocalReviewMeta(path))
+  }, [path, workspaceRoot])
   useEffect(() => {
     if (!tool || tool === 'ai') return
     let cancelled = false
@@ -126,6 +305,125 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
     ...(aiActionsSlot ? [{ id: 'ai' as const, name: label('AI 快捷动作', 'AI Quick Actions'), icon: Sparkles }] : [])
   ]
 
+  const updateReviewMeta = (commentId: string, patch: Partial<ReviewCommentMeta>): void => {
+    setReviewMetaById((prev) => {
+      const next = { ...prev, [commentId]: { ...prev[commentId], ...patch } }
+      saveLocalReviewMeta(path, next)
+      return next
+    })
+  }
+
+  const runConsistencyCheck = (): void => {
+    const report = validateSchemeConsistency(content)
+    setConsistencyReport(report)
+    setStatusNotice(
+      report.ok
+        ? label('方案一致性检查通过，未发现规范废止、测点合计或阈值冲突。', 'Consistency check passed with zero errors.')
+        : label(`发现 ${report.summary.errorCount} 项错误、${report.summary.warningCount} 项提示，请逐项核查。`, `Found ${report.summary.errorCount} errors and ${report.summary.warningCount} warnings.`)
+    )
+  }
+
+  const mergedComments: EnrichedComment[] = [...comments, ...importedComments].map((item) =>
+    reviewMetaById[item.id] ? { ...item, ...reviewMetaById[item.id] } : item
+  )
+
+  const handleImportDocxComments = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    await run(async () => {
+      const buffer = await file.arrayBuffer()
+      const parsed = await parseDocxCommentsInRenderer(buffer)
+      if (!parsed.length) {
+        setStatusNotice(label('该 Word 文档未包含批注（word/comments.xml 为空）。', 'No Word comments found in this .docx file.'))
+        return
+      }
+      const now = new Date().toISOString()
+      const nextImported: EnrichedComment[] = []
+      let persistedCount = 0
+      for (const entry of parsed) {
+        const quoted = entry.quotedText ?? ''
+        const idx = quoted ? content.indexOf(quoted) : -1
+        const anchorFrom = idx >= 0 ? idx : 0
+        const anchorTo = idx >= 0 ? idx + quoted.length : Math.min(content.length, 1)
+        const anchorText = idx >= 0 ? quoted : (quoted || content.slice(0, anchorTo))
+        const headingPath = extractHeadingPathClient(content, anchorFrom)
+        if (idx >= 0 && typeof window.workwise?.createDocumentComment === 'function' && !readOnly) {
+          try {
+            const created = await window.workwise.createDocumentComment({
+              path,
+              workspaceRoot,
+              text: `[${entry.author}] ${entry.text}`,
+              anchor: { from: anchorFrom, to: anchorTo, text: anchorText }
+            })
+            updateReviewMeta(created.id, {
+              reviewer: entry.author,
+              reviewRound: 1,
+              severity: 'minor',
+              disposition: 'pending',
+              headingPath
+            })
+            persistedCount += 1
+            continue
+          } catch {
+            // Fall back to in-session imported review item if baseline save is pending.
+          }
+        }
+        nextImported.push({
+          id: `docx-import-${entry.commentId || crypto.randomUUID()}`,
+          path,
+          text: entry.text,
+          anchor: { from: anchorFrom, to: anchorTo, text: anchorText },
+          status: 'open',
+          createdAt: entry.date ?? now,
+          updatedAt: now,
+          reviewer: entry.author,
+          reviewRound: 1,
+          severity: 'minor',
+          disposition: 'pending',
+          headingPath
+        })
+      }
+      if (nextImported.length > 0) {
+        setImportedComments((prev) => [...prev, ...nextImported])
+      }
+      if (persistedCount > 0) {
+        setRefresh((value) => value + 1)
+      }
+      setStatusNotice(
+        label(
+          `已导入 ${parsed.length} 条 Word 评审批注（其中 ${persistedCount} 条已自动锚定保存）。`,
+          `Imported ${parsed.length} Word comments (${persistedCount} anchored and saved).`
+        )
+      )
+    })
+  }
+
+  const handleExportResponseTable = async (): Promise<void> => {
+    const docTitle = content.match(/^#\s+(.+)$/m)?.[1]?.trim() || path.split(/[\\/]/).at(-1)?.replace(/\.[^.]+$/, '') || '工程方案'
+    const markdown = buildReviewResponseTableMarkdown(mergedComments, docTitle)
+    const suggestedTitle = `${docTitle}-评审意见回复表`
+    if (onExportReviewResponseTable) {
+      await run(async () => {
+        await onExportReviewResponseTable(markdown, suggestedTitle)
+        setStatusNotice(label('已生成《内审/专家评审意见回复表》并打开草稿，可直接导出 DOCX/PDF。', 'Generated review response table draft.'))
+      })
+      return
+    }
+    try {
+      const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${suggestedTitle}.md`
+      link.click()
+      URL.revokeObjectURL(url)
+      setStatusNotice(label('已导出《评审意见回复表》Markdown 文件。', 'Exported review response table Markdown.'))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
   const toggleTermPropagation = (enabled: boolean): void => {
     setAutoTermPropagation(enabled)
     try {
@@ -161,6 +459,7 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
           <div className="mt-0.5 truncate text-[11px] text-ds-faint">{path}</div>
           <div className="mt-3 min-h-0 flex-1 overflow-auto pr-0.5">
             {busy ? <p role="status" className="py-3 text-[12px] text-ds-muted">{aiEditBusy ? label('正在生成修改建议…', 'Generating a suggestion…') : label('读取中…', 'Loading…')}</p> : null}
+            {statusNotice ? <p role="status" className="mb-3 rounded-lg border border-emerald-300/60 bg-emerald-500/10 px-2.5 py-2 text-[11.5px] leading-5 text-emerald-800 dark:text-emerald-200">{statusNotice}</p> : null}
             {error ? <p role="alert" className="mb-3 whitespace-pre-wrap text-[12px] text-red-600 dark:text-red-300">{error}</p> : null}
             {tool === 'ai' && aiActionsSlot ? (
               <div className="space-y-3">
@@ -202,7 +501,34 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
                   </select>
                 </div>
                 <textarea aria-label="YAML frontmatter" rows={10} value={raw} onChange={(event) => setRaw(event.target.value)} disabled={readOnly} className={`${fieldClass} font-mono leading-6`} spellCheck={false} />
-                <button type="button" className={buttonClass} disabled={readOnly || busy} onClick={applyFrontmatter}>{label('应用属性', 'Apply properties')}</button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className={buttonClass} disabled={readOnly || busy} onClick={applyFrontmatter}>{label('应用属性', 'Apply properties')}</button>
+                  <button type="button" data-testid="write-consistency-check-btn" className={buttonClass} disabled={busy} onClick={runConsistencyCheck}>
+                    <ClipboardCheck className="mr-1 inline h-3.5 w-3.5" />{label('一致性检查', 'Consistency check')}
+                  </button>
+                </div>
+                {consistencyReport ? (
+                  <div data-testid="write-consistency-report" className="space-y-2 rounded-xl border border-ds-border-muted bg-ds-main/50 p-3 text-[11.5px]">
+                    <div className={`flex items-center gap-1.5 font-semibold ${consistencyReport.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300'}`}>
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      {consistencyReport.ok
+                        ? label('方案一致性校验通过', 'Consistency check passed')
+                        : label(`发现 ${consistencyReport.summary.errorCount} 项错误 · ${consistencyReport.summary.warningCount} 项提示`, `${consistencyReport.summary.errorCount} errors · ${consistencyReport.summary.warningCount} warnings`)}
+                    </div>
+                    {consistencyReport.errors.map((issue, idx) => (
+                      <div key={`err-${idx}`} className="rounded-lg border border-red-300/60 bg-red-50/70 p-2 text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+                        <div className="font-medium">{issue.message}</div>
+                        {issue.suggestion ? <div className="mt-0.5 text-[11px] opacity-85">{issue.suggestion}</div> : null}
+                      </div>
+                    ))}
+                    {consistencyReport.warnings.map((issue, idx) => (
+                      <div key={`warn-${idx}`} className="rounded-lg border border-amber-300/60 bg-amber-50/70 p-2 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                        <div className="font-medium">{issue.message}</div>
+                        {issue.suggestion ? <div className="mt-0.5 text-[11px] opacity-85">{issue.suggestion}</div> : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
               {tool === 'links' && semantics ? (
@@ -243,6 +569,58 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
               {tool === 'comments' ? (
                 <div className="space-y-3">
                   <p className="text-[12px] leading-5 text-ds-muted">{label('批注仅保存在本地，不会写入 Markdown 正文。先选择文中内容可添加锚定批注。', 'Comments are local and kept outside Markdown. Select text first to anchor a comment.')}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      ref={docxImportInputRef}
+                      type="file"
+                      accept=".docx"
+                      aria-label={label('选择含批注的 Word 文件', 'Select Word document with comments')}
+                      className="hidden"
+                      onChange={(event) => void handleImportDocxComments(event)}
+                    />
+                    <button
+                      type="button"
+                      data-testid="write-import-docx-comments-btn"
+                      className={buttonClass}
+                      disabled={busy}
+                      onClick={() => docxImportInputRef.current?.click()}
+                    >
+                      <Upload className="mr-1 inline h-3 w-3" />{label('导入 Word 批注', 'Import Word comments')}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="write-consistency-check-comments-btn"
+                      className={buttonClass}
+                      disabled={busy}
+                      onClick={runConsistencyCheck}
+                    >
+                      <ClipboardCheck className="mr-1 inline h-3 w-3" />{label('一致性检查', 'Consistency check')}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="write-export-review-response-btn"
+                      className={buttonClass}
+                      disabled={busy}
+                      onClick={() => void handleExportResponseTable()}
+                    >
+                      <FileDown className="mr-1 inline h-3 w-3" />{label('导出评审意见回复表', 'Export review response table')}
+                    </button>
+                  </div>
+                  {consistencyReport ? (
+                    <div data-testid="write-consistency-report" className="space-y-1.5 rounded-xl border border-ds-border-muted bg-ds-main/50 p-2.5 text-[11.5px]">
+                      <div className={`font-semibold ${consistencyReport.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300'}`}>
+                        {consistencyReport.ok
+                          ? label('方案一致性校验通过', 'Consistency check passed')
+                          : label(`发现 ${consistencyReport.summary.errorCount} 项错误 · ${consistencyReport.summary.warningCount} 项提示`, `${consistencyReport.summary.errorCount} errors · ${consistencyReport.summary.warningCount} warnings`)}
+                      </div>
+                      {consistencyReport.errors.map((issue, idx) => (
+                        <div key={`c-err-${idx}`} className="text-red-700 dark:text-red-300">• {issue.message}</div>
+                      ))}
+                      {consistencyReport.warnings.map((issue, idx) => (
+                        <div key={`c-warn-${idx}`} className="text-amber-700 dark:text-amber-300">• {issue.message}</div>
+                      ))}
+                    </div>
+                  ) : null}
                   {commentAnchor.text ? <blockquote className="max-h-24 overflow-auto rounded-lg border-l-2 border-accent bg-accent/5 p-2 text-[12px] text-ds-muted">{commentAnchor.text}</blockquote> : null}
                   <textarea rows={3} aria-label={label('添加批注', 'Add a comment')} value={comment} onChange={(event) => setComment(event.target.value)} className={fieldClass} placeholder={label('输入审阅意见…', 'Write a review comment…')} />
                   <button type="button" className={buttonClass} disabled={!comment.trim() || !commentAnchor.ranges.length || busy || readOnly} onClick={() => void run(async () => {
@@ -251,12 +629,73 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
                     await window.workwise.createDocumentComment({ path, workspaceRoot, text: comment.trim(), anchor: { from: range?.from ?? 0, to: range?.to ?? 0, text: range?.text ?? '' } })
                     setComment(''); setRefresh((value) => value + 1)
                   })}>{label('保存批注', 'Save comment')}</button>
-                  {comments.map((item) => <article key={item.id} className={`rounded-xl border border-ds-border-muted p-3 ${item.status === 'resolved' ? 'opacity-60' : ''}`}>
-                    <div className="text-[10px] text-ds-faint">{new Date(item.createdAt).toLocaleString()} · {item.status === 'resolved' ? label('已解决', 'Resolved') : label('待处理', 'Open')}</div>
-                    {item.anchor.text ? <blockquote className="mt-2 max-h-20 overflow-auto border-l-2 border-ds-border pl-2 text-[11px] text-ds-faint">{item.anchor.text}{content.slice(item.anchor.from, item.anchor.to) !== item.anchor.text ? <span className="ml-2 text-amber-700 dark:text-amber-200">{label('原文已变化', 'Anchor changed')}</span> : null}</blockquote> : null}
-                    <p className="mt-2 whitespace-pre-wrap text-[12px] leading-5 text-ds-ink">{item.text}</p>
-                    <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={buttonClass} disabled={busy} onClick={() => void run(async () => { await window.workwise.updateDocumentComment({ path, workspaceRoot, id: item.id, status: item.status === 'open' ? 'resolved' : 'open' }); setRefresh((value) => value + 1) })}>{item.status === 'open' ? label('解决', 'Resolve') : label('重新打开', 'Reopen')}</button><button type="button" className={buttonClass} disabled={busy || aiEditBusy || readOnly} onClick={() => void run(() => onReviewComment(item), true)}>{label('生成修改建议', 'Suggest changes')}</button></div>
-                  </article>)}
+                  {mergedComments.map((item) => {
+                    const anchorState = commentAnchorStatus(content, item)
+                    const isImportedOnly = item.id.startsWith('docx-import-')
+                    return (
+                    <article key={item.id} className={`rounded-xl border border-ds-border-muted p-3 ${item.status === 'resolved' ? 'opacity-60' : ''}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-ds-faint">
+                        <span>{new Date(item.createdAt).toLocaleString()} · {item.status === 'resolved' ? label('已解决', 'Resolved') : label('待处理', 'Open')}</span>
+                        {item.reviewer ? <span className="rounded bg-ds-subtle px-1.5 py-0.5 text-ds-muted">{item.reviewer}</span> : null}
+                      </div>
+                      {item.anchor.text ? (
+                        <blockquote className="mt-2 max-h-20 overflow-auto border-l-2 border-ds-border pl-2 text-[11px] text-ds-faint">
+                          {item.anchor.text}
+                          {anchorState === 'relocated' ? (
+                            <span className="ml-2 text-emerald-700 dark:text-emerald-300">{label('已自动重定位', 'Re-anchored')}</span>
+                          ) : anchorState === 'missing' ? (
+                            <span className="ml-2 text-amber-700 dark:text-amber-200">{label('原文已变化', 'Anchor changed')}</span>
+                          ) : null}
+                        </blockquote>
+                      ) : null}
+                      <p className="mt-2 whitespace-pre-wrap text-[12px] leading-5 text-ds-ink">{item.text}</p>
+                      <div className="mt-2 grid grid-cols-2 gap-1.5">
+                        <select
+                          aria-label={label('处理结论', 'Review disposition')}
+                          data-testid={`comment-disposition-${item.id}`}
+                          value={item.disposition ?? 'pending'}
+                          onChange={(event) => updateReviewMeta(item.id, { disposition: event.target.value as CommentDisposition })}
+                          className="rounded-md border border-ds-border-muted bg-ds-panel px-2 py-1 text-[11px] text-ds-ink"
+                        >
+                          <option value="pending">{label('待处理', 'Pending')}</option>
+                          <option value="accepted">{label('已采纳', 'Accepted')}</option>
+                          <option value="partially-accepted">{label('部分采纳', 'Partially accepted')}</option>
+                          <option value="rejected">{label('未采纳', 'Rejected')}</option>
+                        </select>
+                        <select
+                          aria-label={label('严重程度', 'Severity')}
+                          data-testid={`comment-severity-${item.id}`}
+                          value={item.severity ?? 'minor'}
+                          onChange={(event) => updateReviewMeta(item.id, { severity: event.target.value as CommentSeverity })}
+                          className="rounded-md border border-ds-border-muted bg-ds-panel px-2 py-1 text-[11px] text-ds-ink"
+                        >
+                          <option value="major">{label('严重/必改', 'Major')}</option>
+                          <option value="minor">{label('一般', 'Minor')}</option>
+                          <option value="suggestion">{label('建议', 'Suggestion')}</option>
+                        </select>
+                      </div>
+                      <input
+                        type="text"
+                        aria-label={label('回复说明', 'Response note')}
+                        value={item.responseNote ?? ''}
+                        onChange={(event) => updateReviewMeta(item.id, { responseNote: event.target.value })}
+                        placeholder={label('输入评审回复 / 修改说明…', 'Enter review response note…')}
+                        className="mt-1.5 w-full rounded-md border border-ds-border-muted bg-ds-panel px-2 py-1 text-[11px] text-ds-ink outline-none focus:border-accent"
+                      />
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button type="button" className={buttonClass} disabled={busy} onClick={() => void run(async () => {
+                          if (isImportedOnly) {
+                            setImportedComments((prev) => prev.map((c) => c.id === item.id ? { ...c, status: c.status === 'open' ? 'resolved' : 'open' } : c))
+                            return
+                          }
+                          await window.workwise.updateDocumentComment({ path, workspaceRoot, id: item.id, status: item.status === 'open' ? 'resolved' : 'open' })
+                          setRefresh((value) => value + 1)
+                        })}>{item.status === 'open' ? label('解决', 'Resolve') : label('重新打开', 'Reopen')}</button>
+                        <button type="button" className={buttonClass} disabled={busy || aiEditBusy || readOnly} onClick={() => void run(() => onReviewComment(item), true)}>{label('生成修改建议', 'Suggest changes')}</button>
+                      </div>
+                    </article>
+                    )
+                  })}
                 </div>
               ) : null}
           </div>

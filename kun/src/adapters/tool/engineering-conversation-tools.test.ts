@@ -9,7 +9,7 @@ import { EngineeringContextService } from '../../engineering/engineering-context
 import { EngineeringAiRepository } from '../../engineering/engineering-ai-repository.js'
 import { EngineeringAiOrchestrator } from '../../engineering/engineering-ai-orchestrator.js'
 import type { ToolHostContext } from '../../ports/tool-host.js'
-import { buildEngineeringConversationTools } from './engineering-conversation-tools.js'
+import { buildEngineeringConversationTools, SURVEY_DETERMINISTIC_CONVERSATION_TOOLS } from './engineering-conversation-tools.js'
 import { LocalToolHost } from './local-tool-host.js'
 
 describe('Survey continuous conversation capabilities', () => {
@@ -47,7 +47,13 @@ describe('Survey continuous conversation capabilities', () => {
   afterEach(() => { repository.close(); survey.close(); engineering.close() })
 
   it('answers from bounded project context without starting a plan or calculation', async () => {
-    expect((await host.listTools(context)).map((tool) => tool.name)).toEqual(['survey_read_context', 'survey_request_plan', 'survey_propose_project_change', 'survey_coord_transform'])
+    expect((await host.listTools(context)).map((tool) => tool.name)).toEqual([
+      'survey_read_context',
+      'survey_request_plan',
+      'survey_propose_project_change',
+      'survey_coord_transform',
+      ...SURVEY_DETERMINISTIC_CONVERSATION_TOOLS
+    ])
     expect((await host.execute({ callId: 'read', toolName: 'survey_read_context', arguments: {} }, context)).item).toMatchObject({ output: { context: { projectId } } })
     expect(repository.latestPlan('survey-thread', projectId)).toBeNull()
     expect(turns.startTurn).not.toHaveBeenCalled()
@@ -222,5 +228,206 @@ describe('Survey continuous conversation capabilities', () => {
   it('rejects selected network or result IDs outside the current project', async () => {
     await expect(orchestrator.readConversationContext('survey-thread', projectId, { networkId: 'other-network' })).rejects.toThrow(/current Survey project/)
     await expect(orchestrator.readConversationContext('survey-thread', projectId, { adjustmentId: 'other-result' })).rejects.toThrow(/current Survey project/)
+  })
+
+  it('registers and executes all 10 deterministic standards and field-math conversation tools', async () => {
+    const enabledContext: ToolHostContext = {
+      ...context,
+      allowedToolNames: undefined,
+      engineeringConversationEnabled: true
+    }
+    const listed = await host.listTools(enabledContext)
+    const names = listed.map((tool) => tool.name)
+    for (const toolName of SURVEY_DETERMINISTIC_CONVERSATION_TOOLS) {
+      expect(names).toContain(toolName)
+      const spec = listed.find((t) => t.name === toolName)!
+      expect(spec.inputSchema.type).toBe('object')
+    }
+
+    const q = await host.execute({ callId: 't1', toolName: 'survey_query_standards', arguments: { code: 'TB 10601-2022', query: 'CPIII 1.0mm' } }, enabledContext)
+    expect(q.item).toMatchObject({ output: { totalMatches: expect.any(Number) } })
+
+    const v = await host.execute({ callId: 't2', toolName: 'survey_verify_citation', arguments: { code: 'GB 50026-2007' } }, enabledContext)
+    expect(v.item).toMatchObject({ output: { status: 'superseded', supersededBy: 'GB 50026-2020' } })
+
+    const stakeout = await host.execute({
+      callId: 't3',
+      toolName: 'survey_polar_stakeout',
+      arguments: {
+        station: { id: 'S1', x: 100, y: 200 },
+        backsight: { id: 'BS', x: 200, y: 200 },
+        targets: [{ id: 'T1', x: 100, y: 250 }]
+      }
+    }, enabledContext)
+    expect(stakeout.item).toMatchObject({ output: { axisOrder: 'NE', targets: [expect.objectContaining({ azimuthDeg: 90, horizontalAngleDeg: 90, horizontalDistanceM: 50 })] } })
+
+    const chainage = await host.execute({
+      callId: 't4',
+      toolName: 'survey_chainage_offset',
+      arguments: {
+        alignment: [{ chainageM: 0, x: 0, y: 0 }, { chainageM: 100, x: 100, y: 0 }],
+        targets: [{ id: 'P1', x: 30, y: -4 }]
+      }
+    }, enabledContext)
+    expect(chainage.item).toMatchObject({ output: { results: [expect.objectContaining({ chainageM: 30, signedOffsetM: -4, side: 'left' })] } })
+
+    const shield = await host.execute({
+      callId: 't5',
+      toolName: 'survey_shield_guidance',
+      arguments: {
+        ringNumber: 120,
+        headPosition: { x: 105, y: 50.03, z: -10 },
+        tailPosition: { x: 95, y: 50.01, z: -10 },
+        designAxis: { x: 100, y: 50, z: -10, azimuthDeg: 0, gradePermille: 0 }
+      }
+    }, enabledContext)
+    expect(shield.item).toMatchObject({ output: { centerDeviation: { horizontalMm: 20 }, trend: { horizontal: 'diverging' } } })
+
+    const section = await host.execute({
+      callId: 't6',
+      toolName: 'survey_cross_section_check',
+      arguments: {
+        sectionId: 'DK1+200',
+        designRadiusM: 3.1,
+        clearanceRadiusM: 2.95,
+        measuredProfile: [{ angleDeg: 0, radiusM: 3.15 }, { angleDeg: 90, radiusM: 2.9 }]
+      }
+    }, enabledContext)
+    expect(section.item).toMatchObject({ output: { clearanceEncroachmentCount: 1, overallStatus: 'fail' } })
+
+    const incl = await host.execute({
+      callId: 't7',
+      toolName: 'survey_inclinometer_check',
+      arguments: {
+        pointId: 'CX-01',
+        excavationDepthM: 12,
+        pitSafetyGrade: 1,
+        directProfile: [{ depthM: 2, cumulativeMm: 38 }, { depthM: 12, cumulativeMm: 0 }]
+      }
+    }, enabledContext)
+    expect(incl.item).toMatchObject({ output: { gb50497Check: { limit03PctHMm: 36, status: 'alarm' } } })
+
+    const axial = await host.execute({
+      callId: 't8',
+      toolName: 'survey_axial_force_check',
+      arguments: {
+        pointId: 'ZL-01',
+        strutType: 'steel',
+        designForceKn: 1000,
+        readings: [{ timestamp: '2026-05-01T00:00:00Z', value: 750 }]
+      }
+    }, enabledContext)
+    expect(axial.item).toMatchObject({ output: { overallAlertTier: 'warning_70' } })
+
+    const water = await host.execute({
+      callId: 't9',
+      toolName: 'survey_water_level_check',
+      arguments: {
+        wellId: 'SW-01',
+        groundElevationM: 5,
+        initialLevelM: 3,
+        records: [{ timestamp: '2026-05-01T00:00:00Z', levelM: 1.8 }]
+      }
+    }, enabledContext)
+    expect(water.item).toMatchObject({ output: { maxDrawdownM: 1.2, overallStatus: 'alarm' } })
+
+    const consistency = await host.execute({
+      callId: 't10',
+      toolName: 'survey_scheme_consistency_check',
+      arguments: {
+        documentText: '依据 GB 50026-2007 编制方案。',
+        workloadTable: [{ item: '结构沉降', pointCount: 3, pointIdPrefix: 'DB' }],
+        layoutTable: [{ item: '结构沉降', pointIds: ['DB01', 'DB02'], pointIdPrefix: 'DB' }]
+      }
+    }, enabledContext)
+    expect(consistency.item).toMatchObject({ output: { passed: false, summary: { errorCount: 2 } } })
+
+    const preest = await host.execute({
+      callId: 't11',
+      toolName: 'survey_preestimate_network',
+      arguments: {
+        knownPoints: [{ id: 'A', x: 0, y: 0 }, { id: 'B', x: 0, y: 500 }],
+        unknownPoints: [{ id: 'P', x: 433.0127, y: 250 }],
+        observations: [
+          { type: 'angle', from: 'A', to: 'B', target: 'P', rounds: 2 },
+          { type: 'angle', from: 'B', to: 'A', target: 'P', rounds: 2 }
+        ],
+        instrumentSpec: { angleSigmaArcsec: 1.0, distanceConstMm: 1.0, distancePpm: 1.0 },
+        planeGradeId: 'metro-precision'
+      }
+    }, enabledContext)
+    expect(preest.item).toMatchObject({ output: { valid: true, rankDeficient: false, gradeCompliance: { passed: true } } })
+
+    const breakthrough = await host.execute({
+      callId: 't12',
+      toolName: 'survey_predict_breakthrough',
+      arguments: {
+        tunnelLengthM: 2000,
+        shaftTransferMethod: 'gyro-theodolite',
+        shaftAzimuthErrorArcsec: 8,
+        legCount: 10,
+        angleErrorArcsec: 2.5,
+        gyroEdgeCount: 0
+      }
+    }, enabledContext)
+    expect(breakthrough.item).toMatchObject({
+      output: {
+        lateralPassed: false,
+        recommendedMinGyroEdges: 2,
+        whatIfGyroTable: expect.arrayContaining([expect.objectContaining({ gyroEdgeCount: 2, lateralPassed: true })])
+      }
+    })
+
+    const scheme = await host.execute({
+      callId: 't13',
+      toolName: 'survey_design_monitoring_scheme',
+      arguments: {
+        projectName: '地铁保护区下穿监测方案',
+        lineType: 'underground-shield',
+        externalWorkType: 'shield-crossing',
+        minClearanceM: 4.5,
+        influenceLengthM: 120
+      }
+    }, enabledContext)
+    expect(scheme.item).toMatchObject({
+      output: {
+        protectionGrade: '特级',
+        protectionGradeCode: 'special',
+        projectProfile: { signoffRoles: { preparedBy: '', checkedBy: '', reviewedBy: '', approvedBy: '' } }
+      }
+    })
+
+    const curve = await host.execute({
+      callId: 't14',
+      toolName: 'survey_alignment_curve_calc',
+      arguments: {
+        horizontal: {
+          jdX: 1000,
+          jdY: 2000,
+          jdChainageM: 1500,
+          startAzimuthDeg: 30,
+          deflectionAngleDeg: 40,
+          turnDirection: 'right',
+          radiusM: 400,
+          spiralLength1M: 80
+        },
+        vertical: {
+          vpiChainageM: 1500,
+          vpiElevationM: 25,
+          grade1Permille: 12,
+          grade2Permille: -8,
+          radiusM: 4000
+        },
+        exportFormat: 'leica-gsi'
+      }
+    }, enabledContext)
+    expect(curve.item).toMatchObject({
+      output: {
+        horizontal: { elements: { endAzimuthDeg: 70 } },
+        vertical: { curveType: 'crest' },
+        exportFormat: 'leica-gsi',
+        controllerExportText: expect.stringContaining('*110001+')
+      }
+    })
   })
 })

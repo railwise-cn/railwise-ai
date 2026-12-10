@@ -1,5 +1,7 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { createElement } from 'react'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   DEFAULT_MODEL_PROVIDER_ID,
@@ -408,7 +410,8 @@ describe('AgentsSettingsSection WorkWise Runtime diagnostics smoke', () => {
     }))
   })
 
-  it('renders custom model provider id as editable', () => {
+  it('renders custom model provider id as editable', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     const provider = defaultModelProviderSettings()
     const customProvider = {
       id: 'custom-provider-2',
@@ -418,31 +421,46 @@ describe('AgentsSettingsSection WorkWise Runtime diagnostics smoke', () => {
       endpointFormat: 'messages',
       models: []
     } satisfies ModelProviderProfileV1
-    const html = renderToStaticMarkup(createElement(ProvidersSettingsSection, {
-      ctx: {
-        ...baseCtx(),
-        provider: {
-          ...provider,
-          providers: [...provider.providers, customProvider]
-        },
-        kun: {
-          ...defaultManagedRuntimeSettings(),
-          providerId: customProvider.id
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(createElement(ProvidersSettingsSection, {
+        ctx: {
+          ...baseCtx(),
+          provider: {
+            ...provider,
+            providers: [...provider.providers, customProvider]
+          },
+          kun: {
+            ...defaultManagedRuntimeSettings(),
+            providerId: customProvider.id
+          }
         }
-      }
-    }))
-    const providerIdInput = html.match(/<input[^>]+value="custom-provider-2"[^>]*>/)?.[0]
+      })))
+      const providerIdInput = container.querySelector<HTMLInputElement>('input[value="custom-provider-2"]')
+      expect(providerIdInput).toBeTruthy()
+      expect(providerIdInput?.readOnly).toBe(false)
+      expect(container.querySelectorAll('select')).toHaveLength(0)
 
-    expect(providerIdInput).toBeTruthy()
-    expect(providerIdInput).not.toContain('readOnly')
-    expect(providerIdInput).not.toContain('readonly')
-    expect(html).toContain('Endpoint format')
-    expect(html).toContain('<option value="messages" selected="">/v1/messages</option>')
-    expect(html).toContain('Provider preset')
-    expect(html).toContain('<option value="" selected="">Choose a preset</option>')
-    expect(html).toContain('<option value="xiaomi">Xiaomi</option>')
-    expect(html).toContain('<option value="minimax">MiniMax</option>')
-    expect(html).toContain('Add preset')
+      const endpointSelect = container.querySelector<HTMLButtonElement>('[data-testid="settings-select-provider-endpoint-format"]')!
+      expect(endpointSelect).toBeTruthy()
+      expect(endpointSelect.getAttribute('data-value')).toBe('messages')
+      expect(endpointSelect.textContent).toContain('/v1/messages')
+
+      const presetSelect = container.querySelector<HTMLButtonElement>('[data-testid="settings-select-provider-preset"]')!
+      expect(presetSelect).toBeTruthy()
+      expect(presetSelect.getAttribute('data-value')).toBe('')
+      expect(presetSelect.textContent).toContain('Choose a preset')
+      await act(async () => presetSelect.click())
+      const presetOptions = [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]')]
+      expect(presetOptions.some((opt) => opt.getAttribute('data-value') === 'xiaomi' && opt.textContent?.includes('Xiaomi'))).toBe(true)
+      expect(presetOptions.some((opt) => opt.getAttribute('data-value') === 'minimax' && opt.textContent?.includes('MiniMax'))).toBe(true)
+      expect(container.textContent).toContain('Add preset')
+    } finally {
+      await act(async () => root.unmount())
+      container.remove()
+    }
   })
 
   it('keeps advanced agent controls behind collapsed disclosures', () => {
@@ -497,14 +515,26 @@ describe('AgentsSettingsSection WorkWise Runtime diagnostics smoke', () => {
     expect(html).not.toContain('imageGen')
   })
 
-  it('renders pure JSONL as a selectable storage backend', () => {
-    const html = renderToStaticMarkup(createElement(AgentsSettingsSection, { ctx: baseCtx() }))
-
-    expect(html).toContain('Storage backend')
-    expect(html).toContain('<option value="hybrid"')
-    expect(html).toContain('Hybrid storage')
-    expect(html).toContain('<option value="file"')
-    expect(html).toContain('Pure JSONL file storage')
+  it('renders pure JSONL as a selectable storage backend', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(createElement(AgentsSettingsSection, { ctx: baseCtx() })))
+      expect(container.querySelectorAll('select')).toHaveLength(0)
+      const storageSelect = container.querySelector<HTMLButtonElement>('[data-testid="settings-select-kun-storage-backend"]')!
+      expect(storageSelect).toBeTruthy()
+      expect(storageSelect.getAttribute('data-value')).toBe('hybrid')
+      expect(storageSelect.textContent).toContain('Hybrid storage')
+      await act(async () => storageSelect.click())
+      const options = [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]')]
+      expect(options.some((opt) => opt.getAttribute('data-value') === 'hybrid' && opt.textContent?.includes('Hybrid storage'))).toBe(true)
+      expect(options.some((opt) => opt.getAttribute('data-value') === 'file' && opt.textContent?.includes('Pure JSONL file storage'))).toBe(true)
+    } finally {
+      await act(async () => root.unmount())
+      container.remove()
+    }
   })
 
   it('shows DeepSeek V4.1 Flash model compaction thresholds from the model profile', () => {

@@ -87,6 +87,8 @@ export function KeyboardShortcutsSettingsSection({ ctx }: { ctx: Record<string, 
       <div className="mb-3 flex items-center gap-2 rounded-xl border border-ds-border bg-ds-card px-3 py-2 shadow-sm">
         <Search className="h-4 w-4 shrink-0 text-ds-faint" strokeWidth={1.75} />
         <input
+          aria-label={t('shortcutSearchPlaceholder')}
+          data-testid="settings-shortcuts-search"
           className="min-w-0 flex-1 bg-transparent text-[14px] text-ds-ink placeholder:text-ds-faint focus:outline-none"
           value={query}
           placeholder={t('shortcutSearchPlaceholder')}
@@ -120,6 +122,7 @@ export function KeyboardShortcutsSettingsSection({ ctx }: { ctx: Record<string, 
                 </div>
                 <button
                   type="button"
+                  aria-label={`${t(command.labelKey)}: ${shortcuts.length > 0 ? shortcuts.join(', ') : t('shortcutUnassigned')}`}
                   onClick={() => {
                     setCapturingCommandId(command.id)
                     setNotice({ tone: 'info', message: t('shortcutCaptureHint') })
@@ -149,7 +152,7 @@ export function KeyboardShortcutsSettingsSection({ ctx }: { ctx: Record<string, 
                   type="button"
                   onClick={() => updateBinding(command.id, [])}
                   className="flex h-9 w-9 items-center justify-center rounded-xl text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
-                  aria-label={t('shortcutReset')}
+                  aria-label={`${t('shortcutReset')} ${t(command.labelKey)}`}
                   title={t('shortcutReset')}
                 >
                   <RotateCcw className="h-4 w-4" strokeWidth={1.75} />

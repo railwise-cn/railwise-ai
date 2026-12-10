@@ -9,7 +9,11 @@ import {
   type AppSettingsV1,
   type ModelEndpointFormat
 } from '../shared/app-settings'
-import { detectClawScheduledTaskRequest } from './claw-scheduled-task-detector'
+import {
+  buildScheduledTaskFromDetectedRequest,
+  detectClawScheduledTaskRequest,
+  parseRecurringScheduledTaskRequest
+} from './claw-scheduled-task-detector'
 
 function settings(endpointFormat: ModelEndpointFormat): AppSettingsV1 {
   const provider = defaultModelProviderSettings()
@@ -126,6 +130,52 @@ describe('detectClawScheduledTaskRequest endpoint formats', () => {
       Authorization: 'Bearer sk-test',
       'x-api-key': 'sk-test',
       'anthropic-version': '2023-06-01'
+    })
+  })
+
+  it('parses recurring Chinese monitoring interval and daily schedules into interval/daily tasks with deliveryTarget', async () => {
+    const now = new Date('2026-06-09T07:00:00+08:00')
+    const every2h = await detectClawScheduledTaskRequest(
+      settings('responses'),
+      '每2小时提醒一次穿越监测快报',
+      'auto',
+      now
+    )
+    expect(every2h).not.toBeNull()
+    expect(every2h?.scheduleKind).toBe('interval')
+    expect(every2h?.everyMinutes).toBe(120)
+    expect(every2h?.reminderBody).toContain('穿越监测快报')
+
+    const every4h = parseRecurringScheduledTaskRequest('每4小时汇总静力水准', now)
+    expect(every4h?.scheduleKind).toBe('interval')
+    expect(every4h?.everyMinutes).toBe(240)
+    expect(every4h?.reminderBody).toContain('汇总静力水准')
+
+    const daily8am = await detectClawScheduledTaskRequest(
+      settings('responses'),
+      '每天早上8点发送监测日报',
+      'auto',
+      now
+    )
+    expect(daily8am).not.toBeNull()
+    expect(daily8am?.scheduleKind).toBe('daily')
+    expect(daily8am?.timeOfDay).toBe('08:00')
+    expect(daily8am?.reminderBody).toContain('发送监测日报')
+
+    const built = buildScheduledTaskFromDetectedRequest({
+      request: daily8am!,
+      workspaceRoot: '/survey/line12',
+      model: 'auto',
+      mode: 'agent',
+      id: 'task-daily-1',
+      deliveryTarget: { provider: 'dingtalk', chatId: 'cid-line12', label: '12号线外业监测群' }
+    })
+    expect(built.schedule.kind).toBe('daily')
+    expect(built.schedule.timeOfDay).toBe('08:00')
+    expect(built.deliveryTarget).toEqual({
+      provider: 'dingtalk',
+      chatId: 'cid-line12',
+      label: '12号线外业监测群'
     })
   })
 })

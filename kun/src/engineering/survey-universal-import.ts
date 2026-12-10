@@ -940,10 +940,20 @@ export function parseUniversalLeicaGsi(
         .filter((entry) => entry.words.length > 0)
   const parsedLines = parsedLinesWithNo.map((entry) => entry.words)
 
-  // Detect DNA03 / LS15 digital leveling: presence of WI331/332/335/336 or WI83 + WI573/574
-  const isLeveling = parsedLines.some((words) =>
-    words.some((w) => /^33[1256]$/.test(w.wi) || w.wi === '83')
+  // Detect DNA03 / LS15 digital leveling: explicit staff readings (WI331/332/335/336),
+  // or cumulative elevation records (WI83 without TPS angles/slope-distance/XY coordinates).
+  // Never hijack TPS files containing angular observations (WI21/WI22).
+  const hasTpsAngularObs = parsedLines.some((words) =>
+    words.some((w) => w.wi === '21' || w.wi === '22')
   )
+  const hasLevelingStaffReading = parsedLines.some((words) =>
+    words.some((w) => /^33[1256]$/.test(w.wi))
+  )
+  const hasCumulativeLevelingLine = parsedLines.some((words) => {
+    if (!words.some((w) => w.wi === '83')) return false
+    return !words.some((w) => w.wi === '21' || w.wi === '22' || w.wi === '31' || w.wi === '81' || w.wi === '82')
+  })
+  const isLeveling = !hasTpsAngularObs && (hasLevelingStaffReading || hasCumulativeLevelingLine)
 
   if (isLeveling) {
     const std = HEIGHT_GRADE_STANDARDS[heightPreset]
@@ -971,6 +981,14 @@ export function parseUniversalLeicaGsi(
           bs.length >= 2 && fs.length >= 2
             ? 0.5 * (bs[0]!.reading - fs[0]!.reading + (bs[1]!.reading - fs[1]!.reading))
             : bs[0]!.reading - fs[0]!.reading
+        const bsDiffMm =
+          bs.length >= 2 && fs.length >= 2
+            ? Math.abs(bs[0]!.reading - bs[1]!.reading) * 1_000
+            : undefined
+        const fsDiffMm =
+          bs.length >= 2 && fs.length >= 2
+            ? Math.abs(fs[0]!.reading - fs[1]!.reading) * 1_000
+            : undefined
         const discMm =
           bs.length >= 2 && fs.length >= 2
             ? Math.abs(bs[0]!.reading - fs[0]!.reading - (bs[1]!.reading - fs[1]!.reading)) * 1_000
@@ -983,11 +1001,13 @@ export function parseUniversalLeicaGsi(
           stationIndex: stations.length + 1,
           backsightId: bs[0]!.pt,
           foresightId: fs[fs.length - 1]!.pt,
-          mode: bs.length >= 2 ? 'aBFFB' : 'BF',
+          mode: bs.length >= 2 && fs.length >= 2 ? (shotBuf[0]!.kind === 'F' ? 'aBFFB' : 'BFFB') : 'BF',
           backsightDistM: bsDist,
           foresightDistM: fsDist,
           sightImbalanceM: imb,
           cumulativeImbalanceM: cumImb,
+          ...(bsDiffMm !== undefined ? { backsightReadingDiffMm: bsDiffMm } : {}),
+          ...(fsDiffMm !== undefined ? { foresightReadingDiffMm: fsDiffMm } : {}),
           ...(discMm !== undefined ? { heightDiffDiscrepancyMm: discMm } : {}),
           meanDeltaHeightM: dh,
           passed: exceeded.length === 0,
@@ -1165,37 +1185,80 @@ export function parseUniversalLeicaGsi(
   // Reduce each station's Face-I / Face-II shots into clean mean direction + horizontal distance + trig height + station QC!
   let obsIdx = 0
   for (const [stId, { ih, shots }] of stationShots) {
-    if (shots.length === 0) continue
+    const validShots = shots.filter((sh) => sh.target !== stId)
+    if (validShots.length === 0) continue
+
+    const zeroTargetId = validShots[0]!.target
+    const isShotFace2 = (s: RawTpsShot): boolean => s.vz !== undefined && wrapPositiveRad(s.vz) > Math.PI
+    const hasFace1 = validShots.some((s) => !isShotFace2(s))
+    const hasFace2 = validShots.some((s) => isShotFace2(s))
+
+    // Collapse half-round zero-closing shots (e.g. A -> B -> C -> A within a single face pass)
+    // so each round has a 1-to-1 zero orientation reading per half-round without misaligning rounds.
+    let normalizedShots: RawTpsShot[] = validShots
+    const faceIZeroClosures: Array<number | null> = []
+    const faceIIZeroClosures: Array<number | null> = []
+    let maxHalfRoundZeroClosureArcSec = 0
+
+    if (hasFace1 && hasFace2) {
+      const collapsed: RawTpsShot[] = []
+      let idx = 0
+      while (idx < validShots.length) {
+        const passFace2 = isShotFace2(validShots[idx]!)
+        const pass: RawTpsShot[] = []
+        while (idx < validShots.length && isShotFace2(validShots[idx]!) === passFace2) {
+          pass.push(validShots[idx]!)
+          idx += 1
+        }
+        const first = pass[0]!
+        const last = pass[pass.length - 1]!
+        const hasZeroClosure =
+          pass.length >= 3 &&
+          first.target === zeroTargetId &&
+          last.target === zeroTargetId &&
+          pass.slice(1, -1).some((s) => s.target !== zeroTargetId) &&
+          Math.abs(wrapSignedRad(wrapPositiveRad(last.hz) - wrapPositiveRad(first.hz))) < Math.PI / 180
+        if (hasZeroClosure) {
+          const closureArcSec = Math.abs(wrapSignedRad(wrapPositiveRad(last.hz) - wrapPositiveRad(first.hz))) * RHO_ARCSEC
+          maxHalfRoundZeroClosureArcSec = Math.max(maxHalfRoundZeroClosureArcSec, closureArcSec)
+          if (passFace2) faceIIZeroClosures.push(closureArcSec)
+          else faceIZeroClosures.push(closureArcSec)
+
+          const meanHz = wrapPositiveRad(
+            wrapPositiveRad(first.hz) + 0.5 * wrapSignedRad(wrapPositiveRad(last.hz) - wrapPositiveRad(first.hz))
+          )
+          const meanVz =
+            first.vz !== undefined && last.vz !== undefined
+              ? wrapPositiveRad(
+                  wrapPositiveRad(first.vz) + 0.5 * wrapSignedRad(wrapPositiveRad(last.vz) - wrapPositiveRad(first.vz))
+                )
+              : (first.vz ?? last.vz)
+          const meanSd =
+            first.sd !== undefined && last.sd !== undefined ? 0.5 * (first.sd + last.sd) : (first.sd ?? last.sd)
+          const meanHd =
+            first.hd !== undefined && last.hd !== undefined ? 0.5 * (first.hd + last.hd) : (first.hd ?? last.hd)
+          collapsed.push({
+            ...first,
+            hz: meanHz,
+            vz: meanVz,
+            sd: meanSd,
+            hd: meanHd
+          })
+          collapsed.push(...pass.slice(1, -1))
+        } else {
+          collapsed.push(...pass)
+        }
+      }
+      normalizedShots = collapsed
+    }
+
     const byTarget = new Map<string, RawTpsShot[]>()
-    for (const sh of shots) {
-      if (sh.target === stId) continue
+    for (const sh of normalizedShots) {
       if (!byTarget.has(sh.target)) byTarget.set(sh.target, [])
       byTarget.get(sh.target)!.push(sh)
     }
     const targetOrder = [...byTarget.keys()]
     if (targetOrder.length === 0) continue
-
-    const reducedHz = new Map<string, number>()
-    for (const [tgt, list] of byTarget) {
-      // Unify Face-II (Vz > pi) to Face-I equivalent (Hz - pi)
-      const faceEquiv = list.map((s) => {
-        const isFace2 = s.vz !== undefined && wrapPositiveRad(s.vz) > Math.PI
-        return isFace2 ? wrapPositiveRad(s.hz - Math.PI) : wrapPositiveRad(s.hz)
-      })
-      const ref = faceEquiv[0]!
-      const meanOff = faceEquiv.reduce((acc, a) => acc + wrapSignedRad(a - ref), 0) / faceEquiv.length
-      reducedHz.set(tgt, wrapPositiveRad(ref + meanOff))
-    }
-
-    const zeroTargetId = targetOrder[0]!
-    const zeroHz = reducedHz.get(zeroTargetId) ?? 0
-    const allTwoCValues: number[] = []
-    const allIndexValues: number[] = []
-    let maxDirectionSpreadArcSec = 0
-    let maxDistanceSpreadMm = 0
-    let maxFaceDistanceDiffMm = 0
-    let observedRounds = 1
-    const targetReductions: CpiiiTargetReduction[] = []
 
     const computeShotHd = (s: RawTpsShot): number | undefined => {
       const vz = s.vz !== undefined ? wrapPositiveRad(s.vz) : undefined
@@ -1206,39 +1269,50 @@ export function parseUniversalLeicaGsi(
       return undefined
     }
 
+    // Build per-round raw horizontal circle readings per target BEFORE zeroing,
+    // so each round computes its own independent zero orientation (roundOffsetRad).
+    type TargetRoundPrep = {
+      list: RawTpsShot[]
+      face1Shots: RawTpsShot[]
+      face2Shots: RawTpsShot[]
+      pairCount: number
+      tgtRounds: number
+      roundRawHz: number[]
+      tgtTwoC: number[]
+      tgtIndex: number[]
+      roundHds: number[]
+    }
+
+    const targetPrep = new Map<string, TargetRoundPrep>()
+    const allTwoCValues: number[] = []
+    const allIndexValues: number[] = []
+    let maxFaceDistanceDiffMm = 0
+    let observedRounds = 1
+
     for (const tgt of targetOrder) {
       const list = byTarget.get(tgt)!
-      const meanDirectionRad = wrapPositiveRad((reducedHz.get(tgt) ?? 0) - zeroHz)
-      obsIdx += 1
-      planeObservations.push({
-        id: `${fileName}:gsi:L:${obsIdx}`,
-        type: 'direction',
-        station: stId,
-        target: tgt,
-        value: meanDirectionRad,
-        sourceFile: fileName
-      })
-
-      const face1Shots = list.filter((s) => s.vz === undefined || wrapPositiveRad(s.vz) <= Math.PI)
-      const face2Shots = list.filter((s) => s.vz !== undefined && wrapPositiveRad(s.vz) > Math.PI)
+      const face1Shots = list.filter((s) => !isShotFace2(s))
+      const face2Shots = list.filter((s) => isShotFace2(s))
       const pairCount = Math.min(face1Shots.length, face2Shots.length)
       const tgtRounds = Math.max(1, pairCount, face1Shots.length, face2Shots.length)
       observedRounds = Math.max(observedRounds, tgtRounds)
 
+      const roundRawHz: number[] = []
       const tgtTwoC: number[] = []
       const tgtIndex: number[] = []
-      const roundDirs: number[] = []
       const roundHds: number[] = []
 
       for (let p = 0; p < pairCount; p += 1) {
         const f1 = face1Shots[p]!
         const f2 = face2Shots[p]!
-        const twoC = wrapSignedRad(wrapPositiveRad(f1.hz) - wrapPositiveRad(f2.hz - Math.PI)) * RHO_ARCSEC
+        const f1Hz = wrapPositiveRad(f1.hz)
+        const f2HzEq = wrapPositiveRad(f2.hz - Math.PI)
+        const twoC = wrapSignedRad(f1Hz - f2HzEq) * RHO_ARCSEC
         tgtTwoC.push(twoC)
         allTwoCValues.push(twoC)
 
-        const roundHz = wrapPositiveRad(f1.hz + 0.5 * wrapSignedRad(wrapPositiveRad(f2.hz - Math.PI) - f1.hz))
-        roundDirs.push(wrapPositiveRad(roundHz - zeroHz))
+        const roundHz = wrapPositiveRad(f1Hz + 0.5 * wrapSignedRad(f2HzEq - f1Hz))
+        roundRawHz.push(roundHz)
 
         if (f1.vz !== undefined && f2.vz !== undefined) {
           const idxErr = 0.5 * wrapSignedRad(wrapPositiveRad(f1.vz) + wrapPositiveRad(f2.vz) - 2 * Math.PI) * RHO_ARCSEC
@@ -1253,13 +1327,61 @@ export function parseUniversalLeicaGsi(
         }
       }
 
-      if (roundDirs.length <= 1 && list.length > 1) {
-        for (const s of list) {
-          const isFace2 = s.vz !== undefined && wrapPositiveRad(s.vz) > Math.PI
-          const eq = isFace2 ? wrapPositiveRad(s.hz - Math.PI) : wrapPositiveRad(s.hz)
-          roundDirs.push(wrapPositiveRad(eq - zeroHz))
-        }
+      for (let i = pairCount; i < face1Shots.length; i += 1) {
+        roundRawHz.push(wrapPositiveRad(face1Shots[i]!.hz))
       }
+      for (let i = pairCount; i < face2Shots.length; i += 1) {
+        roundRawHz.push(wrapPositiveRad(face2Shots[i]!.hz - Math.PI))
+      }
+
+      targetPrep.set(tgt, {
+        list,
+        face1Shots,
+        face2Shots,
+        pairCount,
+        tgtRounds,
+        roundRawHz,
+        tgtTwoC,
+        tgtIndex,
+        roundHds
+      })
+    }
+
+    // Independent per-round zero orientation from the zero-direction target.
+    const zeroRoundOffsetsRad = targetPrep.get(zeroTargetId)?.roundRawHz ?? [0]
+    const roundOffsetFor = (roundIdx: number): number =>
+      zeroRoundOffsetsRad[roundIdx] ?? zeroRoundOffsetsRad[zeroRoundOffsetsRad.length - 1] ?? 0
+
+    let maxDirectionSpreadArcSec = 0
+    let maxDistanceSpreadMm = 0
+    const targetReductions: CpiiiTargetReduction[] = []
+
+    for (const tgt of targetOrder) {
+      const prep = targetPrep.get(tgt)!
+      const { list, tgtRounds, roundRawHz, tgtTwoC, tgtIndex, roundHds } = prep
+
+      const roundDirs = roundRawHz.map((rawHz, rIdx) => wrapPositiveRad(rawHz - roundOffsetFor(rIdx)))
+      const refDir = roundDirs[0] ?? 0
+      const meanDirectionRad =
+        tgt === zeroTargetId
+          ? 0
+          : wrapPositiveRad(
+              refDir +
+                (roundDirs.length > 0
+                  ? roundDirs.reduce((acc, a) => acc + wrapSignedRad(a - refDir), 0) / roundDirs.length
+                  : 0)
+            )
+
+      obsIdx += 1
+      planeObservations.push({
+        id: `${fileName}:gsi:L:${obsIdx}`,
+        type: 'direction',
+        station: stId,
+        target: tgt,
+        value: meanDirectionRad,
+        sourceFile: fileName
+      })
+
       const dirOffsets = roundDirs.length > 1
         ? roundDirs.map((a) => wrapSignedRad(a - meanDirectionRad) * RHO_ARCSEC)
         : [0]
@@ -1381,8 +1503,8 @@ export function parseUniversalLeicaGsi(
     const roundChecks: CpiiiRoundCheck[] = Array.from({ length: observedRounds }, (_, idx) => ({
       roundNumber: idx + 1,
       targetCount: targetOrder.length,
-      faceIZeroClosureArcSec: null,
-      faceIIZeroClosureArcSec: null,
+      faceIZeroClosureArcSec: faceIZeroClosures[idx] ?? null,
+      faceIIZeroClosureArcSec: faceIIZeroClosures[idx] ?? null,
       twoCSpreadArcSec: maxTwoCSpreadArcSec,
       indexSpreadArcSec: maxIndexSpreadArcSec,
       maxFaceDistanceDiffMm,
@@ -1404,7 +1526,7 @@ export function parseUniversalLeicaGsi(
       pressureHpa: null,
       temperatureC: null,
       zeroTargetId,
-      maxHalfRoundZeroClosureArcSec: 0,
+      maxHalfRoundZeroClosureArcSec,
       maxTwoCSpreadArcSec,
       maxIndexSpreadArcSec,
       maxDirectionSpreadArcSec,

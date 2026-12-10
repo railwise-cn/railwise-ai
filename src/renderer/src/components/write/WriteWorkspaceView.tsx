@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { SurveyDraftEditorNotice } from '../engineering/SurveyDraftEditorNotice'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -17,8 +17,14 @@ import {
   normalizeExportTemplate,
   type ExportElementType,
   type ExportElementStyle,
-  type ExportStyleTemplate
+  type ExportStyleTemplate,
+  type ExportTemplateFeatureOptions
 } from '@shared/write-export-templates'
+import {
+  serializeEngineeringSchemeMarkdown,
+  type EngineeringSchemeTemplateKind
+} from '@shared/engineering-project-profile'
+import { sanitizeWriteMermaidSvg, validateWriteMermaidSource } from '@shared/write-mermaid-policy'
 import { WRITE_INFOGRAPHIC_MAX_TEXT_CHARS } from '@shared/write-infographic'
 import { useChatStore } from '../../store/chat-store'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
@@ -26,7 +32,6 @@ import { formatWorkspacePickerError } from '../../lib/format-workspace-picker-er
 import {
   useWriteWorkspaceStore,
   type WritePreviewMode,
-  type WriteSaveStatus,
   writeBasenameFromPath,
   writeJoinPath,
   writeRelativeToWorkspace
@@ -41,7 +46,7 @@ import {
 import type { AgnesImageSize } from '@shared/agnes-image'
 import { createWriteRecentEdit } from '../../write/recent-edits'
 import { startWriteWorkspaceFileWatch } from '../../write/write-file-watch'
-import type { WriteRichEditorHandle } from './WriteMarkdownEditor'
+import type { WriteRichEditorHandle, WriteSelectionRange } from './WriteMarkdownEditor'
 import { useWriteSplitScrollSync } from './use-write-split-scroll-sync'
 import { WriteAgnesImageDialog } from './WriteAgnesImageDialog'
 import { WriteExportDialog } from './WriteExportDialog'
@@ -55,6 +60,7 @@ import { WriteDocumentToolsPanel } from './WriteDocumentToolsPanel'
 import { WriteDocumentTabs } from './WriteDocumentTabs'
 import { WriteDocumentAiActions } from './WriteDocumentAiActions'
 import { WriteRelocateDocumentDialog } from './WriteRelocateDocumentDialog'
+import { ENGINEERING_SCHEME_STARTER_PREFIX } from './WriteWorkspaceStart'
 import { useWriteDialogFocus } from './use-write-dialog-focus'
 import {
   INLINE_EDIT_RECENT_CONTEXT_CHARS,
@@ -74,6 +80,151 @@ type Props = {
   leftSidebarCollapsed: boolean; onToggleLeftSidebar: () => void
   input: string; setInput: (value: string) => void
   onSubmitPrompt?: (value: string) => void
+}
+
+let mermaidClientSequence = 0
+
+function resolveLineColumn(content: string, offset: number): { line: number; column: number } {
+  const safe = Math.max(0, Math.min(content.length, offset))
+  const before = content.slice(0, safe)
+  const line = (before.match(/\n/g)?.length ?? 0) + 1
+  const lastBreak = before.lastIndexOf('\n')
+  return { line, column: safe - lastBreak }
+}
+
+/**
+ * 弹性批注重定位：先走精确偏移匹配；若前序修订造成偏移漂移，则按上下文或最近匹配重定位。
+ * 若批注原文已被修改或删除（全文不再出现），依然返回 null 拒绝误改。
+ */
+export function resolveResilientCommentSelection(
+  content: string,
+  currentFilePath: string,
+  comment: DocumentComment & { prefixContext?: string; suffixContext?: string }
+): WriteSelectionRange | null {
+  const exact = resolveWriteCommentEditSelection(content, currentFilePath, comment)
+  if (exact) return exact
+  if (!comment.anchor || comment.path !== currentFilePath) return null
+  const text = comment.anchor.text
+  if (typeof text !== 'string' || !text.trim()) return null
+  const targetFrom = Number.isFinite(comment.anchor.from) ? Math.max(0, comment.anchor.from) : 0
+  const prefix = typeof comment.prefixContext === 'string' ? comment.prefixContext : ''
+  const suffix = typeof comment.suffixContext === 'string' ? comment.suffixContext : ''
+
+  const findAll = (needle: string): number[] => {
+    const out: number[] = []
+    let pos = 0
+    while (pos <= content.length) {
+      const idx = content.indexOf(needle, pos)
+      if (idx < 0) break
+      out.push(idx)
+      pos = idx + Math.max(1, needle.length)
+    }
+    return out
+  }
+  const closest = (hits: number[], target: number): number =>
+    hits.reduce((best, cur) => (Math.abs(cur - target) < Math.abs(best - target) ? cur : best))
+
+  let matchedFrom: number | null = null
+  if (prefix || suffix) {
+    const pattern = `${prefix}${text}${suffix}`
+    const hits = findAll(pattern)
+    if (hits.length > 0) matchedFrom = closest(hits, Math.max(0, targetFrom - prefix.length)) + prefix.length
+  }
+  if (matchedFrom === null) {
+    const hits = findAll(text)
+    if (hits.length === 0) return null
+    matchedFrom = closest(hits, targetFrom)
+  }
+  const matchedTo = matchedFrom + text.length
+  const start = resolveLineColumn(content, matchedFrom)
+  const end = resolveLineColumn(content, Math.max(matchedFrom, matchedTo - 1))
+  return {
+    from: matchedFrom,
+    to: matchedTo,
+    text,
+    charCount: text.length,
+    startLine: start.line,
+    startColumn: start.column,
+    endLine: end.line,
+    endColumn: end.column
+  }
+}
+
+/**
+ * 保证 Split / Preview 模式中的 Mermaid 代码块稳定渲染，
+ * 注入清洗后的 SVG，并在渲染完成后标记 `data-mermaid-rendered="true"`。
+ */
+export async function hydratePreviewMermaidDiagrams(
+  container: HTMLElement,
+  options: { isCancelled?: () => boolean } = {}
+): Promise<void> {
+  const candidates: Array<{ host: HTMLElement; source: string }> = []
+
+  for (const el of Array.from(container.querySelectorAll<HTMLElement>('[data-write-mermaid]'))) {
+    if (el.dataset.mermaidRendered === 'true') continue
+    if (el.dataset.writeDiagramReady === 'true' && (el.querySelector('img[data-write-diagram-image="true"]') || el.querySelector('svg'))) {
+      el.dataset.mermaidRendered = 'true'
+      continue
+    }
+    let source = ''
+    try { source = decodeURIComponent(el.dataset.writeMermaid ?? '') } catch { source = el.textContent ?? '' }
+    if (source.trim()) candidates.push({ host: el, source })
+  }
+
+  for (const codeEl of Array.from(container.querySelectorAll<HTMLElement>('pre > code.language-mermaid'))) {
+    const pre = codeEl.parentElement
+    if (!pre || pre.dataset.mermaidRendered === 'true') continue
+    const source = codeEl.textContent ?? ''
+    if (source.trim()) candidates.push({ host: pre, source })
+  }
+
+  if (candidates.length === 0) return
+
+  let mermaidApi: { initialize: (config: Record<string, unknown>) => void; render: (id: string, source: string) => Promise<{ svg: string }> } | null = null
+  const theme = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'default'
+
+  for (const { host, source } of candidates) {
+    if (options.isCancelled?.() || !container.contains(host)) return
+    if (host.dataset.writeDiagramReady === 'true' && (host.querySelector('img[data-write-diagram-image="true"]') || host.querySelector('svg'))) {
+      host.dataset.mermaidRendered = 'true'
+      continue
+    }
+    const policy = validateWriteMermaidSource(source)
+    if (!policy.ok) {
+      host.dataset.mermaidRendered = 'error'
+      continue
+    }
+    try {
+      if (!mermaidApi) {
+        const mod = await import('mermaid')
+        mermaidApi = mod.default
+        mermaidApi.initialize({ startOnLoad: false, securityLevel: 'strict', theme })
+      }
+      mermaidClientSequence += 1
+      const rendered = await mermaidApi.render(`railwise-write-mermaid-${mermaidClientSequence}`, source)
+      if (options.isCancelled?.() || !container.contains(host)) return
+      const sanitized = sanitizeWriteMermaidSvg(rendered.svg)
+      if (!sanitized) throw new Error('Sanitized Mermaid SVG was empty.')
+      const wrapper = document.createElement('div')
+      wrapper.className = 'write-mermaid-svg'
+      wrapper.innerHTML = sanitized
+      host.replaceChildren(wrapper)
+      host.dataset.writeDiagramReady = 'true'
+      host.dataset.mermaidRendered = 'true'
+      delete host.dataset.writeDiagramError
+    } catch (error) {
+      if (options.isCancelled?.() || !container.contains(host)) return
+      host.dataset.mermaidRendered = 'error'
+      host.dataset.writeDiagramError = 'true'
+      const msg = document.createElement('p')
+      msg.className = 'write-advanced-error'
+      msg.setAttribute('role', 'status')
+      msg.textContent = `Mermaid 图表渲染失败：${error instanceof Error ? error.message : String(error)}`
+      const pre = document.createElement('pre')
+      pre.textContent = source
+      host.replaceChildren(msg, pre)
+    }
+  }
 }
 
 export function WriteWorkspaceView({
@@ -186,6 +337,7 @@ export function WriteWorkspaceView({
     }))
   )
   const saveTimerRef = useRef<number | null>(null)
+  const workspaceViewRef = useRef<HTMLDivElement | null>(null)
   const exportMenuRef = useRef<HTMLDivElement | null>(null)
   const modeMenuRef = useRef<HTMLDivElement | null>(null)
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
@@ -212,6 +364,7 @@ export function WriteWorkspaceView({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [exportingFormat, setExportingFormat] = useState<WriteExportFormat | typeof WRITE_RICH_CLIPBOARD_ACTION | null>(null)
   const [exportDialogOpen, setExportDialogOpen] = useState(false)
+  const [exportDialogFormat, setExportDialogFormat] = useState<'docx' | 'pdf'>('docx')
   /** 合并后的全部模板（内置 + 用户自定义） */
   const [exportTemplates, setExportTemplates] = useState<ExportStyleTemplate[]>([])
   const [defaultExportTemplateId, setDefaultExportTemplateId] = useState('')
@@ -318,6 +471,47 @@ export function WriteWorkspaceView({
     }
     const path = writeJoinPath(root, fileName)
     return createFile(workspaceRoot, path, `# ${title}\n\n`)
+  }
+
+  const createStructuredMarkdownFile = async (
+    baseTitle: string,
+    markdownContent: string
+  ): Promise<string | null> => {
+    if (!workspaceReady) {
+      await pickWriteWorkspace()
+      return null
+    }
+    const root = rootDirectory || workspaceRoot
+    const safeBase = baseTitle
+      .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40) || '工程方案'
+    const existingNames = new Set(
+      (useWriteWorkspaceStore.getState().entriesByDir[root] ?? []).map((entry) => entry.name.toLowerCase())
+    )
+    let fileName = `${safeBase}.md`
+    for (let suffix = 2; existingNames.has(fileName.toLowerCase()) && suffix < 100; suffix += 1) {
+      fileName = `${safeBase}-${suffix}.md`
+    }
+    const path = writeJoinPath(root, fileName)
+    return createFile(workspaceRoot, path, markdownContent)
+  }
+
+  const createEngineeringSchemeDraft = async (templateKind: EngineeringSchemeTemplateKind): Promise<void> => {
+    const titleMap: Record<EngineeringSchemeTemplateKind, string> = {
+      'di-bao-scheme': '地铁保护区监测实施方案',
+      'operational-scheme': '运营期长期监测实施方案',
+      'control-design-book': '控制测量技术设计书'
+    }
+    const markdown = serializeEngineeringSchemeMarkdown({}, templateKind)
+    const created = await createStructuredMarkdownFile(titleMap[templateKind], markdown)
+    if (created) {
+      showExportNotice({
+        tone: 'success',
+        message: uiLabel(`已创建《${titleMap[templateKind]}》结构化草稿`, `Created ${titleMap[templateKind]} draft`)
+      })
+    }
   }
 
   const setAssistantPrompt = (prompt: string): void => {
@@ -429,7 +623,7 @@ export function WriteWorkspaceView({
     const richProjectionText = richHandle?.getProjectionText() ?? null
     const editContent = richProjectionText ?? fileContent
     const latest = useWriteWorkspaceStore.getState()
-    const commentRange = comment ? resolveWriteCommentEditSelection(editContent, activeFilePath, comment) : null
+    const commentRange = comment ? resolveResilientCommentSelection(editContent, activeFilePath, comment) : null
     if (comment && (!commentRange || latest.workspaceRoot !== workspaceRoot || latest.activeFilePath !== activeFilePath ||
       latest.activeFileKind !== 'text' || latest.fileContent !== editContent || latest.fileTruncated || latest.documentConflict)) {
       if (latest.workspaceRoot === workspaceRoot && latest.activeFilePath === activeFilePath) {
@@ -650,8 +844,9 @@ export function WriteWorkspaceView({
     }
   }
 
-  // 打开导出对话框（仅 docx）
-  const openExportDialog = async (): Promise<void> => {
+  // 打开导出对话框（支持 docx 与 pdf 模板化导出）
+  const openExportDialog = async (format: 'docx' | 'pdf' = 'docx'): Promise<void> => {
+    setExportDialogFormat(format)
     await loadExportTemplates()
     setExportDialogOpen(true)
   }
@@ -698,13 +893,17 @@ export function WriteWorkspaceView({
     await loadExportTemplates()
   }
 
-  // 从对话框执行导出
+  // 从对话框执行导出（支持 docx 与 pdf）
   const exportFromDialog = async (payload: {
     templateId: string
     styleOverride?: Partial<Record<ExportElementType, Partial<ExportElementStyle>>>
+    featureOverride?: ExportTemplateFeatureOptions
   }): Promise<void> => {
     setExportDialogOpen(false)
-    await exportCurrentFile('docx', payload)
+    await exportCurrentFile(exportDialogFormat, {
+      templateId: payload.templateId,
+      styleOverride: payload.styleOverride
+    })
   }
 
   const exportCurrentFile = async (
@@ -1032,6 +1231,83 @@ export function WriteWorkspaceView({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [workspaceReady, activeFilePath, activeTabId, tabs, requestCloseFile])
 
+  // Split / Preview 模式 Mermaid 图表渲染保障：兼容 IPC 预渲染与客户端 mermaid.render 兜底，
+  // 并在渲染完成后稳定写入 data-mermaid-rendered="true"
+  useEffect(() => {
+    const previewContainer = previewPaneRef.current
+    if (!workspaceReady || !activeFileIsText || fileLoading || (previewMode !== 'split' && previewMode !== 'preview') || !previewContainer) {
+      return
+    }
+    let cancelled = false
+    const syncMermaid = (): void => {
+      if (cancelled || !previewPaneRef.current) return
+      const hasIpcRenderer = typeof window.workwise?.renderWriteMermaidPreview === 'function'
+      for (const el of Array.from(previewPaneRef.current.querySelectorAll<HTMLElement>('[data-write-mermaid]'))) {
+        if (el.dataset.writeDiagramReady === 'true' && (el.querySelector('img[data-write-diagram-image="true"]') || el.querySelector('svg'))) {
+          el.dataset.mermaidRendered = 'true'
+        }
+      }
+      const needsFallback = Array.from(previewPaneRef.current.querySelectorAll<HTMLElement>('[data-write-mermaid], pre > code.language-mermaid'))
+        .some((el) => {
+          const host = el.matches('code') ? el.parentElement : el
+          if (!host) return false
+          if (host.dataset.mermaidRendered === 'true') return false
+          if (host.dataset.writeDiagramError === 'true') return true
+          return !hasIpcRenderer
+        })
+      if (needsFallback) {
+        void hydratePreviewMermaidDiagrams(previewPaneRef.current, { isCancelled: () => cancelled })
+      }
+    }
+    syncMermaid()
+    const fallbackTimer = window.setTimeout(() => {
+      if (!cancelled && previewPaneRef.current) {
+        void hydratePreviewMermaidDiagrams(previewPaneRef.current, { isCancelled: () => cancelled })
+      }
+    }, 180)
+    const observer = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => syncMermaid())
+      : null
+    observer?.observe(previewContainer, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-write-diagram-ready', 'data-write-diagram-error'] })
+    return () => {
+      cancelled = true
+      window.clearTimeout(fallbackTimer)
+      observer?.disconnect()
+    }
+  }, [workspaceReady, activeFileIsText, fileLoading, previewMode, debouncedPreviewContent])
+
+  // 为工具栏关键控件补充稳定 CUA data-testid、无打开文件时的导出提示与 aria-busy 状态
+  const aiOperationBusy = inlineEditInFlight || startingTask || infographicInFlight
+  useLayoutEffect(() => {
+    const root = workspaceViewRef.current
+    if (!root) return
+    const modeTestIds = ['write-mode-live', 'write-mode-split', 'write-mode-source', 'write-mode-preview']
+    const modeButtons = root.querySelectorAll<HTMLButtonElement>('.write-workspace-toolbar-modes button')
+    modeButtons.forEach((btn, idx) => {
+      if (modeTestIds[idx]) btn.dataset.testid = modeTestIds[idx]
+    })
+    const exportBtn = exportMenuRef.current?.querySelector<HTMLButtonElement>('button')
+    if (exportBtn) {
+      exportBtn.dataset.testid = 'write-export-btn'
+      exportBtn.setAttribute('aria-busy', exportInFlight ? 'true' : 'false')
+      if (!activeFilePath) {
+        const disabledTip = uiLabel('请先打开或新建文档后再导出', 'Open or create a document before exporting')
+        exportBtn.title = disabledTip
+        exportBtn.setAttribute('aria-label', disabledTip)
+      }
+    }
+    const saveBtn = exportMenuRef.current?.nextElementSibling
+    if (saveBtn instanceof HTMLButtonElement) {
+      saveBtn.dataset.testid = 'write-save-btn'
+    }
+    const actionButtons = root.querySelectorAll<HTMLButtonElement>('.write-workspace-toolbar-actions > button')
+    const aiToggleBtn = actionButtons[actionButtons.length - 1]
+    if (aiToggleBtn) {
+      aiToggleBtn.dataset.testid = 'write-ai-toggle'
+      aiToggleBtn.setAttribute('aria-busy', aiOperationBusy ? 'true' : 'false')
+    }
+  }, [workspaceReady, activeFilePath, activeFileIsText, exportInFlight, aiOperationBusy, previewMode, assistantOpen])
+
   if (!workspaceReady) {
     return <WriteWorkspaceEmptyState error={fileError} onPickWorkspace={() => void pickWriteWorkspace()} />
   }
@@ -1085,7 +1361,11 @@ export function WriteWorkspaceView({
   ]
 
   return (
-    <div className="write-workspace-view ds-no-drag flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ds-main/30">
+    <div
+      ref={workspaceViewRef}
+      aria-busy={exportInFlight || aiOperationBusy ? 'true' : 'false'}
+      className="write-workspace-view ds-no-drag flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ds-main/30"
+    >
       <SurveyDraftEditorNotice workspace={workspaceRoot} path={activeFilePath??undefined} save={()=>flushSave(workspaceRoot)} />
       <WriteWorkspaceToolbar
         activeFileIsImage={activeFileIsImage}
@@ -1127,11 +1407,13 @@ export function WriteWorkspaceView({
         ) : undefined}
         onCopyRichText={() => void copyCurrentFileAsRichText()}
         onExportFile={(format) => {
-          // docx 走导出对话框（模板选择）；pdf/html/doc 保持原直接导出
-          if (format === 'docx') {
-            void openExportDialog()
+          // docx 与 pdf 均路由至模板导出对话框，使 PDF 同样遵循选中模板与工程版式；html/doc 沿用默认模板直接导出
+          if (format === 'docx' || format === 'pdf') {
+            void openExportDialog(format)
           } else {
-            void exportCurrentFile(format)
+            void exportCurrentFile(format, {
+              templateId: defaultExportTemplateId || undefined
+            })
           }
         }}
         onGenerateImage={() => void openAgnesImageGenerator()}
@@ -1240,7 +1522,14 @@ export function WriteWorkspaceView({
             }))}
             onOpenRecent={(path) => void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path)}
             onAskAssistant={(prompt) => void startWritingTask(prompt || t('writeStartAskAiPrompt'), '', uiLabel('写作大纲', 'Outline'))}
-            onCreateDraft={(brief) => void startWritingTask(`${t('writeStartDraftPrompt')}\n\n${brief || ''}`, brief ?? '', uiLabel('文档草稿', 'Draft'))}
+            onCreateDraft={(brief) => {
+              if (brief?.startsWith(ENGINEERING_SCHEME_STARTER_PREFIX)) {
+                const kind = brief.slice(ENGINEERING_SCHEME_STARTER_PREFIX.length) as EngineeringSchemeTemplateKind
+                void createEngineeringSchemeDraft(kind)
+                return
+              }
+              void startWritingTask(`${t('writeStartDraftPrompt')}\n\n${brief || ''}`, brief ?? '', uiLabel('文档草稿', 'Draft'))
+            }}
             onCreatePresentation={(brief) => void preparePptMaster(brief)}
             onPickWorkspace={() => void pickWriteWorkspace()}
             onRefreshWorkspace={() => void refreshWorkspace(workspaceRoot)}
@@ -1298,6 +1587,9 @@ export function WriteWorkspaceView({
                 return saved.workspaceRoot === workspaceRoot && saved.activeFilePath === activeFilePath && saved.fileContent === fileContent ? saved.documentRevision : null
               }}
               onRestoreHistory={(id, content, historyContent) => useWriteWorkspaceStore.getState().restoreHistoryEntry({ workspaceRoot, path: activeFilePath, id, content, historyContent })}
+              onExportReviewResponseTable={async (markdown, suggestedTitle) => {
+                await createStructuredMarkdownFile(suggestedTitle, markdown)
+              }}
             />
           ) : null}
         </div>
@@ -1343,7 +1635,8 @@ export function WriteWorkspaceView({
 
       <WriteExportDialog
         open={exportDialogOpen}
-        exporting={exportingFormat === 'docx'}
+        format={exportDialogFormat}
+        exporting={exportingFormat === exportDialogFormat}
         templates={exportTemplates}
         defaultTemplateId={defaultExportTemplateId}
         onClose={() => setExportDialogOpen(false)}

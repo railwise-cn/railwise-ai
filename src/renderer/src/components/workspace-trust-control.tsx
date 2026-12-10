@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { WorkspaceTrustLevel, WorkspaceTrustV1 } from '@shared/agent-workbench'
 import { confirmDialog } from '../lib/confirm-dialog'
 import { SettingRow } from './settings-controls'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 
 const levels: WorkspaceTrustLevel[] = ['read-only', 'workspace-write', 'trusted', 'full-access']
 
@@ -45,9 +46,14 @@ export function WorkspaceTrustControl({ workspaceRoot, t }: {
   }
 
   return <SettingRow title={t('workspaceTrustTitle')} description={t('workspaceTrustDescription')} control={<div className="min-w-0">
-    <select className="w-full rounded-xl border border-ds-border bg-ds-card px-3 py-2 text-[13.5px] text-ds-ink shadow-sm disabled:opacity-50" value={trust?.level ?? 'workspace-write'} disabled={!trust || busy} onChange={event => void update(event.target.value as WorkspaceTrustLevel)}>
-      {levels.map(level => <option key={level} value={level}>{t(`agentCenterTrust_${level}`)}</option>)}
-    </select>
+    <AccessibleSelect
+      value={trust?.level ?? 'workspace-write'}
+      disabled={!trust || busy}
+      ariaLabel={t('workspaceTrustTitle')}
+      testId="settings-select-workspace-trust"
+      options={levels.map(level => ({ value: level, label: t(`agentCenterTrust_${level}`) }))}
+      onChange={(nextLevel) => void update(nextLevel)}
+    />
     {error ? <p role="alert" className="mt-1 break-words text-[12px] text-red-700 dark:text-red-300">{error}</p> : null}
   </div>} />
 }

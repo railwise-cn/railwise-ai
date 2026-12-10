@@ -7,6 +7,7 @@ import type {
 } from '@shared/agent-workbench'
 import { AlertTriangle, Bot, Copy, Loader2, RefreshCw, Save } from 'lucide-react'
 import { localizeAgentProfile } from '../lib/agent-profile-labels'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 
 type AgentProfileCenterProps = {
   workspaceRoot: string
@@ -60,7 +61,7 @@ function randomKey(prefix: string): string {
   return `${prefix}-${suffix}`
 }
 
-export function AgentProfileCenter({ workspaceRoot, selectControlClass, t }: AgentProfileCenterProps): ReactElement {
+export function AgentProfileCenter({ workspaceRoot, t }: AgentProfileCenterProps): ReactElement {
   const { i18n } = useTranslation('settings')
   const lang = i18n?.resolvedLanguage ?? i18n?.language
   const [snapshot, setSnapshot] = useState<AgentProfileSnapshotV1 | null>(null)
@@ -208,8 +209,8 @@ export function AgentProfileCenter({ workspaceRoot, selectControlClass, t }: Age
                 <label className="text-[12px] text-ds-muted">{t('agentCenterName')}<input disabled={isReadOnly} className={`${inputClass} mt-1`} value={isReadOnly && localizedSelected ? localizedSelected.name : draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
                 <label className="text-[12px] text-ds-muted">{t('agentCenterRole')}<input disabled={isReadOnly} className={`${inputClass} mt-1`} value={isReadOnly && localizedSelected?.role ? localizedSelected.role : draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value })} /></label>
                 <label className="text-[12px] text-ds-muted">{t('agentCenterModel')}<input disabled={isReadOnly} className={`${inputClass} mt-1`} value={draft.model ?? ''} placeholder="auto" onChange={(event) => setDraft({ ...draft, model: event.target.value || undefined })} /></label>
-                <label className="text-[12px] text-ds-muted">{t('agentCenterScope')}<select disabled={isReadOnly} className={`${selectControlClass} mt-1`} value={scope} onChange={(event) => setScope(event.target.value as 'global' | 'workspace')}><option value="workspace">{t('agentCenterWorkspace')}</option><option value="global">{t('agentCenterGlobal')}</option></select></label>
-                <label className="text-[12px] text-ds-muted">{t('agentCenterTrust')}<select disabled={isReadOnly} className={`${selectControlClass} mt-1`} value={draft.trustLevel} onChange={(event) => setDraft({ ...draft, trustLevel: event.target.value as WorkspaceTrustLevel })}>{TRUST_LEVELS.map((level) => <option key={level} value={level}>{t(`agentCenterTrust_${level}`)}</option>)}</select></label>
+                <div className="text-[12px] text-ds-muted"><span>{t('agentCenterScope')}</span><AccessibleSelect<'global' | 'workspace'> disabled={isReadOnly} ariaLabel={t('agentCenterScope')} testId="settings-select-agent-profile-scope" className="mt-1" value={scope} options={[{ value: 'workspace', label: t('agentCenterWorkspace') }, { value: 'global', label: t('agentCenterGlobal') }]} onChange={(nextScope) => setScope(nextScope)} /></div>
+                <div className="text-[12px] text-ds-muted"><span>{t('agentCenterTrust')}</span><AccessibleSelect<WorkspaceTrustLevel> disabled={isReadOnly} ariaLabel={t('agentCenterTrust')} testId="settings-select-agent-profile-trust" className="mt-1" value={draft.trustLevel} options={TRUST_LEVELS.map((level) => ({ value: level, label: t(`agentCenterTrust_${level}`) }))} onChange={(trustLevel) => setDraft({ ...draft, trustLevel })} /></div>
               </div>
               <label className="block text-[12px] text-ds-muted">{t('agentCenterPrompt')}<textarea disabled={isReadOnly} className={`${inputClass} mt-1 min-h-[110px] resize-y`} value={draft.systemPrompt} onChange={(event) => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
               <div className="grid gap-3 sm:grid-cols-2">

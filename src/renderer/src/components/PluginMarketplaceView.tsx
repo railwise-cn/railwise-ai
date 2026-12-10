@@ -59,6 +59,7 @@ import { friendlyMarketplaceError, skillValidationWarning } from './plugin-marke
 import { marketplaceNeedsConfiguration, marketplacePackageDelivery, marketplacePackageStatus } from './plugin-marketplace-status'
 import { ConnectorCatalog } from './connectors/ConnectorCatalog'
 import { SidebarTitlebarToggleButton } from './sidebar/SidebarPrimitives'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 
 export * from './plugin-marketplace-compat'
 
@@ -1128,6 +1129,7 @@ export function PluginMarketplaceView({
                 key={value}
                 type="button"
                 role="tab"
+                data-testid={`plugins-tab-${value}`}
                 aria-selected={viewMode === value}
                 onClick={() => {
                   setViewMode(value)
@@ -1179,6 +1181,11 @@ export function PluginMarketplaceView({
             <label className="relative min-w-0">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-faint" />
               <input
+                data-testid="plugins-search-input"
+                aria-label={viewMode === 'skills'
+                  ? text('pluginUnifiedSearchSkills', 'Search indexed Skills by name or capability')
+                  : viewMode === 'connectors' ? text('connectorHubSearch', 'Search connectors')
+                  : text('pluginUnifiedSearch', 'Search plugins, publishers, and capabilities')}
                 value={query}
                 onChange={(event) => {
                   const value = event.target.value
@@ -1236,14 +1243,26 @@ export function PluginMarketplaceView({
             </span>
           </div>
           {filtersOpen ? <div className="plugin-hub-grid-3 mt-2 gap-2 rounded-lg border border-ds-border bg-ds-subtle/40 p-2">
-            <Select value={categoryFilter} onChange={setCategoryFilter} ariaLabel={text('pluginUnifiedCategory', 'Category')}>
-              <option value="all">{text('pluginUnifiedAllCategories', 'All categories')}</option>
-              {categories.map((category) => <option key={category} value={category}>{marketplaceCategoryLabel(category, text)}</option>)}
-            </Select>
-            <Select value={sourceFilter} onChange={setSourceFilter} ariaLabel={text('pluginUnifiedSource', 'Source')}>
-              <option value="all">{text('pluginUnifiedAllSources', 'All sources')}</option>
-              {sources.filter((source) => source.searchable).map((source) => <option key={source.id} value={source.id}>{sourceLabel(source, source.id, text)}</option>)}
-            </Select>
+            <AccessibleSelect
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              ariaLabel={text('pluginUnifiedCategory', 'Category')}
+              testId="plugins-filter-category"
+              options={[
+                { value: 'all', label: text('pluginUnifiedAllCategories', 'All categories') },
+                ...categories.map((category) => ({ value: category, label: marketplaceCategoryLabel(category, text) }))
+              ]}
+            />
+            <AccessibleSelect
+              value={sourceFilter}
+              onChange={setSourceFilter}
+              ariaLabel={text('pluginUnifiedSource', 'Source')}
+              testId="plugins-filter-source"
+              options={[
+                { value: 'all', label: text('pluginUnifiedAllSources', 'All sources') },
+                ...sources.filter((source) => source.searchable).map((source) => ({ value: source.id, label: sourceLabel(source, source.id, text) }))
+              ]}
+            />
             <div className="flex h-9 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={text('pluginUnifiedAudience', 'Catalog audience')}>
               {([
                 ['official', text('pluginAudienceOfficial', 'Official')],
@@ -1287,7 +1306,8 @@ export function PluginMarketplaceView({
             <h2 className="mb-2 text-[14px] font-semibold">{text('engineeringSkillSelection', 'Engineering skills')}</h2>
             <div className="plugin-hub-grid-2 gap-3">{OPTIONAL_ENGINEERING_SKILLS.filter(skill => !query || `${skill.name} ${skill.summary}`.toLowerCase().includes(query.toLowerCase())).map(skill => {
               const added = skills.some(item => item.id === skill.id || item.name === skill.id)
-              return <article key={skill.id} className="flex items-start justify-between gap-3 rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/35"><div className="flex min-w-0 items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent"><Sparkles className="h-4 w-4" /></span><div className="min-w-0"><h3 className="text-[13.5px] font-semibold text-ds-ink">{skill.name}</h3><p className="mt-1 text-[12px] leading-5 text-ds-muted">{skill.summary}</p></div></div><button type="button" disabled={added || busy === `skill:${skill.id}`} onClick={() => void installEngineeringSkill(skill.id)} className="h-8 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-ds-hover disabled:opacity-50">{added ? text('pluginInstalled', 'Installed') : busy === `skill:${skill.id}` ? text('pluginInstalling', 'Installing…') : text('pluginUnifiedInstall', 'Install')}</button></article>
+              const actionLabel = added ? text('pluginInstalled', 'Installed') : busy === `skill:${skill.id}` ? text('pluginInstalling', 'Installing…') : text('pluginUnifiedInstall', 'Install')
+              return <article key={skill.id} className="flex items-start justify-between gap-3 rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/35"><div className="flex min-w-0 items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent"><Sparkles className="h-4 w-4" /></span><div className="min-w-0"><h3 className="text-[13.5px] font-semibold text-ds-ink">{skill.name}</h3><p className="mt-1 text-[12px] leading-5 text-ds-muted">{skill.summary}</p></div></div><button type="button" data-testid={`skill-action-${skill.id}`} aria-label={`${actionLabel} ${skill.name}`} disabled={added || busy === `skill:${skill.id}`} onClick={() => void installEngineeringSkill(skill.id)} className="h-8 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-ds-hover disabled:opacity-50">{actionLabel}</button></article>
             })}</div>
           </section>
           {skillCatalogEntries.length ? <section className="mx-auto w-full max-w-[1040px] px-5 pt-5 md:px-7" aria-label={text('connectorHubSkillCatalog', 'Discover skills')}>
@@ -1614,7 +1634,7 @@ function LocalSkillsList({
         </IconButton>
       </div>
 
-      <div className="flex gap-1 overflow-x-auto border-b border-ds-border px-5 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:px-7" role="tablist">
+      <div className="flex gap-1 overflow-x-auto border-b border-ds-border px-5 py-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:px-7" role="tablist" aria-label={text('pluginUnifiedLocalSkillsTitle', 'Local Skills')}>
         {filters.map(([value, label, count]) => (
           <button
             key={value}
@@ -1675,7 +1695,11 @@ function LocalSkillsList({
                       <div className="mt-2 text-[11px] text-ds-faint">{source}</div>
                     </div>
                     {skillSourceUrl(skill) ? (
-                      <IconButton label={text('pluginUnifiedSkillOpenSource', 'Open Skill source')} onClick={() => onOpenSource(skill)}>
+                      <IconButton
+                        label={`${text('pluginUnifiedSkillOpenSource', 'Open Skill source')} ${skill.name || skill.id}`}
+                        testId={`skill-open-source-${skill.id}`}
+                        onClick={() => onOpenSource(skill)}
+                      >
                         <ExternalLink className="h-4 w-4" />
                       </IconButton>
                     ) : null}
@@ -1739,7 +1763,11 @@ function LocalSkillsList({
                   </div>
                 </div>
                 {skillSourceUrl(skill) ? (
-                  <IconButton label={text('pluginUnifiedSkillOpenSource', 'Open Skill source')} onClick={() => onOpenSource(skill)}>
+                  <IconButton
+                    label={`${text('pluginUnifiedSkillOpenSource', 'Open Skill source')} ${name}`}
+                    testId={`skill-open-source-${skill.id}`}
+                    onClick={() => onOpenSource(skill)}
+                  >
                     <ExternalLink className="h-4 w-4" />
                   </IconButton>
                 ) : null}
@@ -1753,32 +1781,17 @@ function LocalSkillsList({
   )
 }
 
-function IconButton({ label, onClick, disabled, children }: {
+function IconButton({ label, testId, onClick, disabled, children }: {
   label: string
+  testId?: string
   onClick: () => void
   disabled?: boolean
   children: ReactNode
 }): ReactElement {
   return (
-    <button type="button" title={label} aria-label={label} onClick={onClick} disabled={disabled} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-ds-border bg-ds-card text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50">
+    <button type="button" title={label} aria-label={label} data-testid={testId} onClick={onClick} disabled={disabled} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-ds-border bg-ds-card text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50">
       {children}
     </button>
-  )
-}
-
-function Select({ value, onChange, ariaLabel, children }: {
-  value: string
-  onChange: (value: string) => void
-  ariaLabel: string
-  children: ReactNode
-}): ReactElement {
-  return (
-    <label className="relative">
-      <select aria-label={ariaLabel} value={value} onChange={(event) => onChange(event.target.value)} className="h-9 w-full appearance-none rounded-lg border border-ds-border bg-ds-card px-3 pr-9 text-[12px] text-ds-ink outline-none focus:border-accent/50">
-        {children}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-faint" />
-    </label>
   )
 }
 
@@ -1950,8 +1963,9 @@ function PrimaryAction({ item, installed, server, reviewSha256, diagnostic, busy
     : remote && !added ? text('pluginUnifiedConnect', 'Connect')
     : managesPermissions ? text('pluginUnifiedPermissions', 'Permissions')
     : text('pluginOpenSource', 'Open source')
+  const itemName = packageDisplayName(item, text)
   return (
-    <button type="button" disabled={busy || (!sourceOnly && Boolean(blocked))} onClick={(event) => { event.stopPropagation(); onClick() }} className="inline-flex h-8 min-w-[76px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[11.5px] font-semibold transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-50">
+    <button type="button" data-testid={`skill-action-${item.id}`} aria-label={`${label} ${itemName}`} disabled={busy || (!sourceOnly && Boolean(blocked))} onClick={(event) => { event.stopPropagation(); onClick() }} className="inline-flex h-8 min-w-[76px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[11.5px] font-semibold transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-50">
       {busy ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : sourceOnly || item.installation.mode === 'external' ? <ExternalLink className="h-3.5 w-3.5 shrink-0" /> : update ? <RefreshCw className="h-3.5 w-3.5 shrink-0" /> : managesPermissions ? <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" /> : <Download className="h-3.5 w-3.5 shrink-0" />}
       {label}
     </button>
@@ -1995,6 +2009,8 @@ function PluginRow({ entry, installed, skillRuntime, server, reviewSha256, diagn
         {skillRuntime === 'different-workspace' && onPromoteGlobal ? (
           <button
             type="button"
+            data-testid={`skill-promote-${item.id}`}
+            aria-label={`${text('pluginPromoteGlobalShort', 'Use globally')} ${packageDisplayName(item, text)}`}
             disabled={busy}
             onClick={(event) => { event.stopPropagation(); onPromoteGlobal() }}
             className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-[11.5px] font-semibold text-accent transition hover:bg-accent/15 disabled:opacity-50"
@@ -2197,23 +2213,41 @@ function SourceDrawer({ sources, credentialStatuses, busy, text, workspaceAvaila
         {adding ? (
           <div className="mt-4 space-y-3">
             <div className="grid grid-cols-2 gap-2">
-              <Select value={draft.type} onChange={(value) => setDraft({ ...draft, type: value as SourceDraft['type'], scope: value === 'project' ? 'workspace' : draft.scope, requiresToken: value === 'github' || value === 'https' ? draft.requiresToken : false, token: value === 'github' || value === 'https' ? draft.token : '' })} ariaLabel={text('pluginUnifiedSourceType', 'Source type')}>
-                <option value="github">GitHub</option><option value="git">Git</option><option value="https">HTTPS</option><option value="local">{text('pluginUnifiedLocalFile', 'Local file')}</option><option value="project" disabled={!workspaceAvailable}>{text('pluginUnifiedProjectFile', 'Project file')}</option>
-              </Select>
-              <Select value={draft.scope} onChange={(value) => setDraft({ ...draft, scope: value as SourceDraft['scope'] })} ariaLabel={text('pluginUnifiedScope', 'Scope')}>
-                <option value="user">{text('pluginUnifiedScopeUser', 'User')}</option><option value="workspace" disabled={!workspaceAvailable}>{text('pluginUnifiedScopeWorkspace', 'Workspace')}</option><option value="team">{text('pluginUnifiedScopeTeam', 'Team')}</option>
-              </Select>
+              <AccessibleSelect<SourceDraft['type']>
+                value={draft.type}
+                onChange={(value) => setDraft({ ...draft, type: value, scope: value === 'project' ? 'workspace' : draft.scope, requiresToken: value === 'github' || value === 'https' ? draft.requiresToken : false, token: value === 'github' || value === 'https' ? draft.token : '' })}
+                ariaLabel={text('pluginUnifiedSourceType', 'Source type')}
+                testId="plugins-source-type"
+                options={[
+                  { value: 'github', label: 'GitHub' },
+                  { value: 'git', label: 'Git' },
+                  { value: 'https', label: 'HTTPS' },
+                  { value: 'local', label: text('pluginUnifiedLocalFile', 'Local file') },
+                  { value: 'project', label: text('pluginUnifiedProjectFile', 'Project file'), disabled: !workspaceAvailable }
+                ]}
+              />
+              <AccessibleSelect<SourceDraft['scope']>
+                value={draft.scope}
+                onChange={(value) => setDraft({ ...draft, scope: value })}
+                ariaLabel={text('pluginUnifiedScope', 'Scope')}
+                testId="plugins-source-scope"
+                options={[
+                  { value: 'user', label: text('pluginUnifiedScopeUser', 'User') },
+                  { value: 'workspace', label: text('pluginUnifiedScopeWorkspace', 'Workspace'), disabled: !workspaceAvailable },
+                  { value: 'team', label: text('pluginUnifiedScopeTeam', 'Team') }
+                ]}
+              />
             </div>
-            <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder={text('pluginUnifiedSourceName', 'Catalog name')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" />
-            <input value={draft.location} onChange={(event) => setDraft({ ...draft, location: event.target.value })} placeholder={draft.type === 'project' ? '.agents/plugins/marketplace.json' : draft.type === 'local' ? '/path/to/marketplace.json' : 'https://...'} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" />
-            {draft.type === 'github' || draft.type === 'git' ? <input value={draft.defaultBranch} onChange={(event) => setDraft({ ...draft, defaultBranch: event.target.value })} placeholder={text('pluginUnifiedDefaultBranch', 'Default branch')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" /> : null}
+            <input aria-label={text('pluginUnifiedSourceName', 'Catalog name')} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder={text('pluginUnifiedSourceName', 'Catalog name')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" />
+            <input aria-label={text('pluginUnifiedSourceLocation', 'Catalog location')} value={draft.location} onChange={(event) => setDraft({ ...draft, location: event.target.value })} placeholder={draft.type === 'project' ? '.agents/plugins/marketplace.json' : draft.type === 'local' ? '/path/to/marketplace.json' : 'https://...'} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" />
+            {draft.type === 'github' || draft.type === 'git' ? <input aria-label={text('pluginUnifiedDefaultBranch', 'Default branch')} value={draft.defaultBranch} onChange={(event) => setDraft({ ...draft, defaultBranch: event.target.value })} placeholder={text('pluginUnifiedDefaultBranch', 'Default branch')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" /> : null}
             {draft.type === 'github' || draft.type === 'https' ? (
               <label className="flex items-center gap-2 text-[11.5px] text-ds-muted">
                 <input type="checkbox" checked={draft.requiresToken} onChange={(event) => setDraft({ ...draft, requiresToken: event.target.checked, token: event.target.checked ? draft.token : '' })} />
                 {text('pluginUnifiedPrivateSource', 'Private catalog')}
               </label>
             ) : null}
-            {draft.requiresToken ? <input type="password" autoComplete="off" value={draft.token} onChange={(event) => setDraft({ ...draft, token: event.target.value })} placeholder={text('pluginUnifiedCatalogToken', 'Access token')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" /> : null}
+            {draft.requiresToken ? <input type="password" aria-label={text('pluginUnifiedCatalogToken', 'Access token')} autoComplete="off" value={draft.token} onChange={(event) => setDraft({ ...draft, token: event.target.value })} placeholder={text('pluginUnifiedCatalogToken', 'Access token')} className="h-9 w-full rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] outline-none focus:border-accent/50" /> : null}
             <div className="flex justify-end gap-2"><button type="button" onClick={() => { setAdding(false); setDraft(emptySourceDraft()) }} className="h-8 rounded-lg px-3 text-[11.5px] font-medium text-ds-muted transition hover:bg-ds-hover">{text('pluginUnifiedCancel', 'Cancel')}</button><button type="button" disabled={!draft.name.trim() || !draft.location.trim() || (draft.requiresToken && !draft.token.trim()) || busy === 'source:add'} onClick={() => void onAdd(draft).then((added) => { if (added) { setAdding(false); setDraft(emptySourceDraft()) } })} className="inline-flex h-8 min-w-[72px] items-center justify-center rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{busy === 'source:add' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : text('pluginUnifiedAdd', 'Add')}</button></div>
           </div>
         ) : null}
@@ -2227,7 +2261,7 @@ function SourceDrawer({ sources, credentialStatuses, busy, text, workspaceAvaila
             </div>
             <p className="mt-2 break-all text-[11px] leading-4 text-ds-muted">{source.location}</p>
             {source.auth.type === 'token' ? <p className="mt-1 text-[11px] text-ds-faint">{catalogCredentialStatusLabel(credentialMap.get(source.id), text)}</p> : null}
-            {credentialSourceId === source.id ? <div className="mt-3 flex gap-2"><input type="password" autoFocus autoComplete="off" value={credentialToken} onChange={(event) => setCredentialToken(event.target.value)} placeholder={text('pluginUnifiedCatalogToken', 'Access token')} className="h-8 min-w-0 flex-1 rounded-lg border border-ds-border bg-ds-card px-3 text-[11.5px] outline-none focus:border-accent/50" /><button type="button" disabled={!credentialToken.trim() || busy === `credential:${source.id}`} onClick={() => void onCredential(source, credentialToken).then((saved) => { if (saved) { setCredentialSourceId(''); setCredentialToken('') } })} className="h-8 rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{text('pluginUnifiedSave', 'Save')}</button>{credentialMap.get(source.id)?.configured ? <button type="button" disabled={busy === `credential:${source.id}`} onClick={() => void onCredential(source, '').then((saved) => { if (saved) { setCredentialSourceId(''); setCredentialToken('') } })} className="h-8 rounded-lg border border-ds-border px-3 text-[11.5px] font-medium transition hover:bg-ds-hover">{text('pluginUnifiedClear', 'Clear')}</button> : null}</div> : null}
+            {credentialSourceId === source.id ? <div className="mt-3 flex gap-2"><input type="password" aria-label={text('pluginUnifiedCatalogToken', 'Access token')} autoFocus autoComplete="off" value={credentialToken} onChange={(event) => setCredentialToken(event.target.value)} placeholder={text('pluginUnifiedCatalogToken', 'Access token')} className="h-8 min-w-0 flex-1 rounded-lg border border-ds-border bg-ds-card px-3 text-[11.5px] outline-none focus:border-accent/50" /><button type="button" disabled={!credentialToken.trim() || busy === `credential:${source.id}`} onClick={() => void onCredential(source, credentialToken).then((saved) => { if (saved) { setCredentialSourceId(''); setCredentialToken('') } })} className="h-8 rounded-lg bg-accent px-3 text-[11.5px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{text('pluginUnifiedSave', 'Save')}</button>{credentialMap.get(source.id)?.configured ? <button type="button" disabled={busy === `credential:${source.id}`} onClick={() => void onCredential(source, '').then((saved) => { if (saved) { setCredentialSourceId(''); setCredentialToken('') } })} className="h-8 rounded-lg border border-ds-border px-3 text-[11.5px] font-medium transition hover:bg-ds-hover">{text('pluginUnifiedClear', 'Clear')}</button> : null}</div> : null}
             {source.sync.error && source.id !== 'workwise-official' ? (
               <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
                 {catalogSourceStateLabel(source, text)}

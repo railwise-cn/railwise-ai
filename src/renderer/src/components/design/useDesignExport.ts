@@ -1,4 +1,4 @@
-import { useCallback, useState, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useState, type MutableRefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { DesignDocumentV1 } from '@shared/design-document'
 import { useDesignWorkspaceStore } from '../../design/design-workspace-store'
@@ -8,7 +8,12 @@ import {
   designPageToSvg,
   encodeUtf8Base64
 } from '../../design/design-export'
-import { insertDesignMarkdownIntoWrite } from '../../design/design-write-insertion'
+import {
+  formatLinkedDesignFigureMarkdown,
+  hasLinkedDesignFigure,
+  insertDesignMarkdownIntoWrite,
+  syncLinkedDesignFiguresInMarkdown
+} from '../../design/design-write-insertion'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import {
   openGeneratedWorkspaceFile,
@@ -23,6 +28,11 @@ export type DesignExportArtifact = {
   path: string
   name: string
   mimeType: string
+}
+
+export type DesignInsertToWriteOptions = {
+  format?: 'png' | 'svg'
+  caption?: string
 }
 
 function designArtifactActionFailureMessage(
@@ -271,92 +281,162 @@ export function useDesignExport(options: {
     [artifactAction, exportArtifact, t]
   )
 
-  const handleInsertIntoWrite = useCallback(async (): Promise<void> => {
-    if (!document || exporting !== null) return
-    const page = useDesignWorkspaceStore.getState().getActivePage()
-    const writeSnapshot = useWriteWorkspaceStore.getState()
-    if (
-      !page ||
-      !writeSnapshot.workspaceRoot ||
-      !writeSnapshot.activeFilePath ||
-      writeSnapshot.activeFileKind !== 'text' ||
-      writeSnapshot.fileTruncated
-    ) {
-      setOperationNotice({ tone: 'error', message: t('designWriteDocumentRequired') })
-      return
-    }
-
-    setExporting('write')
-    try {
-      if (!(await flushDesignSave())) return
-      const cleanupAsset = async (path: string): Promise<void> => {
-        await window.workwise
-          .deleteWorkspaceEntry({ workspaceRoot: writeSnapshot.workspaceRoot, path })
-          .catch(() => undefined)
-      }
-      if (editorMode === 'pptx' && !nativeControllerRef.current) {
-        setOperationNotice({ tone: 'error', message: t('designPptxNotReady') })
+  const handleInsertIntoWrite = useCallback(
+    async (insertOptions?: DesignInsertToWriteOptions): Promise<void> => {
+      if (!document || exporting !== null) return
+      const format = insertOptions?.format ?? 'png'
+      const page = useDesignWorkspaceStore.getState().getActivePage()
+      const writeSnapshot = useWriteWorkspaceStore.getState()
+      if (
+        !page ||
+        !writeSnapshot.workspaceRoot ||
+        !writeSnapshot.activeFilePath ||
+        writeSnapshot.activeFileKind !== 'text' ||
+        writeSnapshot.fileTruncated
+      ) {
+        setOperationNotice({ tone: 'error', message: t('designWriteDocumentRequired') })
         return
       }
-      const dataBase64 =
-        editorMode === 'pptx'
-          ? (await nativeControllerRef.current!.captureImage('png')).replace(/^data:image\/png;base64,/, '')
-          : await designPageToPngBase64(page, assetDataUrls)
-      const result = await window.workwise.saveDesignAssetToWrite({
-        workspaceRoot: writeSnapshot.workspaceRoot,
-        currentFilePath: writeSnapshot.activeFilePath,
-        fileName: `${designExportFileStem(document.name)}-${
+
+      setExporting('write')
+      try {
+        if (!(await flushDesignSave())) return
+        const cleanupAsset = async (path: string): Promise<void> => {
+          await window.workwise
+            .deleteWorkspaceEntry({ workspaceRoot: writeSnapshot.workspaceRoot, path })
+            .catch(() => undefined)
+        }
+        if (editorMode === 'pptx' && !nativeControllerRef.current) {
+          setOperationNotice({ tone: 'error', message: t('designPptxNotReady') })
+          return
+        }
+
+        const effectiveFormat: 'png' | 'svg' = editorMode === 'pptx' ? 'png' : format
+        const dataBase64 =
+          editorMode === 'pptx'
+            ? (await nativeControllerRef.current!.captureImage('png')).replace(/^data:image\/png;base64,/, '')
+            : effectiveFormat === 'svg'
+              ? encodeUtf8Base64(designPageToSvg(page, assetDataUrls))
+              : await designPageToPngBase64(page, assetDataUrls)
+        const pageTag =
           editorMode === 'pptx'
             ? `slide-${(nativeControllerRef.current?.getCurrentSlide() ?? 0) + 1}`
             : designExportFileStem(page.name)
-        }.png`,
-        dataBase64
-      })
-      if (!result.ok) {
-        setOperationNotice({ tone: 'error', message: result.message })
-        return
-      }
+        const result = await window.workwise.saveDesignAssetToWrite({
+          workspaceRoot: writeSnapshot.workspaceRoot,
+          currentFilePath: writeSnapshot.activeFilePath,
+          fileName: `${designExportFileStem(document.name)}-${pageTag}.${effectiveFormat}`,
+          dataBase64
+        })
+        if (!result.ok) {
+          setOperationNotice({ tone: 'error', message: result.message })
+          return
+        }
 
-      const latest = useWriteWorkspaceStore.getState()
-      if (
-        latest.workspaceRoot !== writeSnapshot.workspaceRoot ||
-        latest.activeFilePath !== writeSnapshot.activeFilePath ||
-        latest.activeFileKind !== 'text' ||
-        latest.fileContent !== writeSnapshot.fileContent
-      ) {
-        await cleanupAsset(result.path)
-        setOperationNotice({ tone: 'error', message: t('designWriteDocumentChanged') })
-        return
+        const latest = useWriteWorkspaceStore.getState()
+        if (
+          latest.workspaceRoot !== writeSnapshot.workspaceRoot ||
+          latest.activeFilePath !== writeSnapshot.activeFilePath ||
+          latest.activeFileKind !== 'text' ||
+          latest.fileContent !== writeSnapshot.fileContent
+        ) {
+          await cleanupAsset(result.path)
+          setOperationNotice({ tone: 'error', message: t('designWriteDocumentChanged') })
+          return
+        }
+
+        let nextMarkdownContent: string
+        let syncedExistingCount = 0
+        if (effectiveFormat === 'svg') {
+          const caption = insertOptions?.caption?.trim() || document.name || page.name
+          if (hasLinkedDesignFigure(latest.fileContent, document.id, page.id)) {
+            const synced = syncLinkedDesignFiguresInMarkdown(
+              latest.fileContent,
+              document.id,
+              result.markdownPath,
+              { page: page.id }
+            )
+            nextMarkdownContent = synced.content
+            syncedExistingCount = synced.updatedCount
+          } else {
+            const linkedBlock = formatLinkedDesignFigureMarkdown({
+              docId: document.id,
+              page: page.id,
+              caption,
+              markdownPath: result.markdownPath
+            })
+            const insertion = insertDesignMarkdownIntoWrite(
+              latest.fileContent,
+              writeSnapshot.selection,
+              linkedBlock
+            )
+            if (!insertion.ok) {
+              await cleanupAsset(result.path)
+              setOperationNotice({ tone: 'error', message: t('designWriteDocumentChanged') })
+              return
+            }
+            nextMarkdownContent = insertion.content
+          }
+        } else {
+          const altText = (insertOptions?.caption?.trim() || page.name || document.name).replaceAll(']', '\\]')
+          const reference = `![${altText}](${result.markdownPath})`
+          const insertion = insertDesignMarkdownIntoWrite(latest.fileContent, writeSnapshot.selection, reference)
+          if (!insertion.ok) {
+            await cleanupAsset(result.path)
+            setOperationNotice({ tone: 'error', message: t('designWriteDocumentChanged') })
+            return
+          }
+          nextMarkdownContent = insertion.content
+        }
+
+        latest.setFileContent(nextMarkdownContent)
+        const saved = await latest.flushSave(writeSnapshot.workspaceRoot)
+        if (!saved) {
+          latest.setFileContent(writeSnapshot.fileContent)
+          latest.setFileError(null)
+          await cleanupAsset(result.path)
+          setOperationNotice({ tone: 'error', message: t('designWriteSaveFailed') })
+          return
+        }
+        await latest.refreshWorkspace(writeSnapshot.workspaceRoot)
+        setOperationNotice({
+          tone: 'success',
+          message:
+            effectiveFormat === 'svg'
+              ? syncedExistingCount > 0
+                ? `已联动更新写作方案中的 ${syncedExistingCount} 处矢量 SVG 图件引用`
+                : '已以矢量 SVG 联动插入写作方案'
+              : t('designWriteInsertSuccess')
+        })
+        onOpenWrite()
+      } catch (error) {
+        setOperationNotice({
+          tone: 'error',
+          message: error instanceof Error ? error.message : String(error)
+        })
+      } finally {
+        setExporting(null)
       }
-      const altText = (page.name || document.name).replaceAll(']', '\\]')
-      const reference = `![${altText}](${result.markdownPath})`
-      const insertion = insertDesignMarkdownIntoWrite(latest.fileContent, writeSnapshot.selection, reference)
-      if (!insertion.ok) {
-        await cleanupAsset(result.path)
-        setOperationNotice({ tone: 'error', message: t('designWriteDocumentChanged') })
-        return
-      }
-      latest.setFileContent(insertion.content)
-      const saved = await latest.flushSave(writeSnapshot.workspaceRoot)
-      if (!saved) {
-        latest.setFileContent(writeSnapshot.fileContent)
-        latest.setFileError(null)
-        await cleanupAsset(result.path)
-        setOperationNotice({ tone: 'error', message: t('designWriteSaveFailed') })
-        return
-      }
-      await latest.refreshWorkspace(writeSnapshot.workspaceRoot)
-      setOperationNotice({ tone: 'success', message: t('designWriteInsertSuccess') })
-      onOpenWrite()
-    } catch (error) {
-      setOperationNotice({
-        tone: 'error',
-        message: error instanceof Error ? error.message : String(error)
-      })
-    } finally {
-      setExporting(null)
+    },
+    [assetDataUrls, document, editorMode, exporting, flushDesignSave, nativeControllerRef, onOpenWrite, setOperationNotice, t]
+  )
+
+  const handleInsertSvgIntoWrite = useCallback(
+    (caption?: string): Promise<void> =>
+      handleInsertIntoWrite({ format: 'svg', caption }),
+    [handleInsertIntoWrite]
+  )
+
+  useEffect(() => {
+    const onInsertSvgEvent = (event: Event): void => {
+      const detail = (event as CustomEvent<{ caption?: string }> | undefined)?.detail
+      void handleInsertSvgIntoWrite(detail?.caption)
     }
-  }, [assetDataUrls, document, editorMode, exporting, flushDesignSave, nativeControllerRef, onOpenWrite, setOperationNotice, t])
+    window.addEventListener('workwise:design-insert-write-svg', onInsertSvgEvent)
+    return () => {
+      window.removeEventListener('workwise:design-insert-write-svg', onInsertSvgEvent)
+    }
+  }, [handleInsertSvgIntoWrite])
 
   return {
     importing,
@@ -369,6 +449,7 @@ export function useDesignExport(options: {
     handleExportPptx,
     handleExportImage,
     handleArtifactAction,
-    handleInsertIntoWrite
+    handleInsertIntoWrite,
+    handleInsertSvgIntoWrite
   }
 }

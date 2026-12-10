@@ -88,13 +88,34 @@ export type ExportPageLayout = {
   marginBottom: number
   marginLeft: number
   marginRight: number
+  /** 可选页面宽度（默认 A4 竖向 11906 twip） */
+  pageWidthTwips?: number
+  /** 可选页面高度（默认 A4 竖向 16838 twip） */
+  pageHeightTwips?: number
 }
 
 // ---------------------------------------------------------------------------
 // 完整模板
 // ---------------------------------------------------------------------------
 
-export type ExportStyleTemplate = {
+export type ExportTemplateFeatureOptions = {
+  /** 自动生成工程封面、签署栏与修订记录页（从 YAML frontmatter 读取字段） */
+  includeCoverPage?: boolean
+  /** 生成原生 Word 目录域（TOC \o "1-3" \h \z \u，打开时更新） */
+  includeToc?: boolean
+  /** 启用页眉（文档标题/项目编号）与页脚（第 PAGE 页 共 NUMPAGES 页） */
+  includeHeaderFooter?: boolean
+  /** 标题自动编号（跳过已有编号前缀的标题） */
+  autoNumberHeadings?: boolean
+  /** 图表题注自动编号（Word SEQ Figure / SEQ Table 域） */
+  autoNumberCaptions?: boolean
+  /** 工程/学术三线表边框样式 */
+  threeLineTable?: boolean
+  /** 可选参考 .docx/.dotx 模板路径（提取页眉/样式元数据） */
+  referenceDocxPath?: string
+}
+
+export type ExportStyleTemplate = ExportTemplateFeatureOptions & {
   /** 模板 id，内置以 'builtin-' 开头，用户自定义以 'user-' 开头 */
   id: string
   /** 显示名（中文） */
@@ -107,9 +128,13 @@ export type ExportStyleTemplate = {
   isDefault: boolean
   pageLayout: ExportPageLayout
   styles: Record<ExportElementType, ExportElementStyle>
+  /** 可选四级标题（H4）独立样式；未配置时按 H3 递减派生，不再与 H3 折叠 */
+  h4Style?: ExportElementStyle
   createdAt: number
   updatedAt: number
 }
+
+export type WriteExportTemplate = ExportStyleTemplate
 
 // ---------------------------------------------------------------------------
 // 字体枚举（22 种：11 西文 + 11 中文，含公文专用字体）
@@ -282,8 +307,19 @@ export function defaultExportStyles(): Record<ExportElementType, ExportElementSt
   }
 }
 
+/** 构造默认四级标题（H4）独立样式 */
+export function defaultExportH4Style(): ExportElementStyle {
+  return {
+    ...defaultExportElementStyle('h3'),
+    fontSize: 12,
+    bold: true,
+    spacingBefore: 0.3,
+    spacingAfter: 0.2
+  }
+}
+
 // ---------------------------------------------------------------------------
-// 4 个内置模板
+// 6 个内置模板（4 个通用 + 2 个工程专用）
 // ---------------------------------------------------------------------------
 
 function makeBuiltinTemplate(params: {
@@ -291,7 +327,10 @@ function makeBuiltinTemplate(params: {
   name: string
   nameEn: string
   isDefault: boolean
+  pageLayout?: Partial<ExportPageLayout>
   overrides: Partial<Record<ExportElementType, Partial<ExportElementStyle>>>
+  h4Style?: Partial<ExportElementStyle>
+  features?: ExportTemplateFeatureOptions
 }): ExportStyleTemplate {
   const styles = defaultExportStyles()
   for (const [elementType, override] of Object.entries(params.overrides)) {
@@ -304,8 +343,10 @@ function makeBuiltinTemplate(params: {
     nameEn: params.nameEn,
     builtin: true,
     isDefault: params.isDefault,
-    pageLayout: { ...DEFAULT_EXPORT_PAGE_LAYOUT },
+    pageLayout: { ...DEFAULT_EXPORT_PAGE_LAYOUT, ...(params.pageLayout ?? {}) },
     styles,
+    ...(params.h4Style ? { h4Style: { ...defaultExportH4Style(), ...params.h4Style } } : {}),
+    ...(params.features ?? {}),
     createdAt: 0,
     updatedAt: 0
   }
@@ -593,6 +634,194 @@ export const BUILTIN_EXPORT_TEMPLATES: ReadonlyArray<ExportStyleTemplate> = [
         spacingAfter: 0.5
       }
     }
+  }),
+  makeBuiltinTemplate({
+    id: 'builtin-engineering-scheme',
+    name: '工程实施方案 / 技术设计书',
+    nameEn: 'Engineering Scheme / Technical Design',
+    isDefault: false,
+    pageLayout: {
+      marginTop: 1440,
+      marginBottom: 1440,
+      marginLeft: 1588,
+      marginRight: 1247
+    },
+    features: {
+      includeCoverPage: true,
+      includeToc: true,
+      includeHeaderFooter: true,
+      autoNumberHeadings: true,
+      autoNumberCaptions: true,
+      threeLineTable: true
+    },
+    h4Style: {
+      fontFamilyAscii: 'Times New Roman',
+      fontFamilyEastAsia: '黑体',
+      fontSize: 12,
+      bold: true,
+      alignment: 'left',
+      lineSpacingType: '1.5',
+      lineSpacingValue: 1.5,
+      spacingBefore: 0.3,
+      spacingAfter: 0.2
+    },
+    overrides: {
+      h1: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '黑体',
+        fontSize: 16,
+        bold: true,
+        alignment: 'left',
+        lineSpacingType: '1.5',
+        lineSpacingValue: 1.5,
+        spacingBefore: 0.8,
+        spacingAfter: 0.5
+      },
+      h2: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '黑体',
+        fontSize: 14,
+        bold: true,
+        alignment: 'left',
+        lineSpacingType: '1.5',
+        lineSpacingValue: 1.5,
+        spacingBefore: 0.6,
+        spacingAfter: 0.4
+      },
+      h3: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '黑体',
+        fontSize: 13,
+        bold: true,
+        alignment: 'left',
+        lineSpacingType: '1.5',
+        lineSpacingValue: 1.5,
+        spacingBefore: 0.4,
+        spacingAfter: 0.2
+      },
+      p: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '宋体',
+        fontSize: 12,
+        alignment: 'both',
+        indentationType: 'firstLine',
+        indentationValue: 2,
+        lineSpacingType: '1.5',
+        lineSpacingValue: 1.5,
+        spacingBefore: 0,
+        spacingAfter: 0.2
+      },
+      table: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '宋体',
+        fontSize: 10.5,
+        lineSpacingType: 'single',
+        lineSpacingValue: 1
+      },
+      code: {
+        fontFamilyAscii: 'Consolas',
+        fontFamilyEastAsia: '宋体',
+        fontSize: 10,
+        lineSpacingType: 'single',
+        lineSpacingValue: 1,
+        spacingBefore: 0.4,
+        spacingAfter: 0.4
+      }
+    }
+  }),
+  makeBuiltinTemplate({
+    id: 'builtin-monitoring-report',
+    name: '轨交监测报告 / 评估报告',
+    nameEn: 'Rail Monitoring / Assessment Report',
+    isDefault: false,
+    pageLayout: {
+      marginTop: 1440,
+      marginBottom: 1440,
+      marginLeft: 1440,
+      marginRight: 1440
+    },
+    features: {
+      includeCoverPage: true,
+      includeToc: true,
+      includeHeaderFooter: true,
+      autoNumberHeadings: false,
+      autoNumberCaptions: true,
+      threeLineTable: true
+    },
+    h4Style: {
+      fontFamilyAscii: 'Times New Roman',
+      fontFamilyEastAsia: '宋体',
+      fontSize: 12,
+      bold: true,
+      alignment: 'left',
+      lineSpacingType: '1.5',
+      lineSpacingValue: 1.5,
+      spacingBefore: 0.3,
+      spacingAfter: 0.2
+    },
+    overrides: {
+      h1: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '黑体',
+        fontSize: 16,
+        bold: true,
+        alignment: 'center',
+        lineSpacingType: '1.5',
+        lineSpacingValue: 1.5,
+        spacingBefore: 0.8,
+        spacingAfter: 0.5
+      },
+      h2: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '黑体',
+        fontSize: 14,
+        bold: true,
+        alignment: 'left',
+        lineSpacingType: '1.5',
+        lineSpacingValue: 1.5,
+        spacingBefore: 0.6,
+        spacingAfter: 0.4
+      },
+      h3: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '黑体',
+        fontSize: 13,
+        bold: true,
+        alignment: 'left',
+        lineSpacingType: '1.5',
+        lineSpacingValue: 1.5,
+        spacingBefore: 0.4,
+        spacingAfter: 0.3
+      },
+      p: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '宋体',
+        fontSize: 12,
+        alignment: 'both',
+        indentationType: 'firstLine',
+        indentationValue: 2,
+        lineSpacingType: '1.5',
+        lineSpacingValue: 1.5,
+        spacingBefore: 0,
+        spacingAfter: 0.2
+      },
+      table: {
+        fontFamilyAscii: 'Times New Roman',
+        fontFamilyEastAsia: '宋体',
+        fontSize: 10.5,
+        lineSpacingType: 'single',
+        lineSpacingValue: 1
+      },
+      code: {
+        fontFamilyAscii: 'Consolas',
+        fontFamilyEastAsia: '宋体',
+        fontSize: 10,
+        lineSpacingType: 'single',
+        lineSpacingValue: 1,
+        spacingBefore: 0.4,
+        spacingAfter: 0.4
+      }
+    }
   })
 ]
 
@@ -760,9 +989,27 @@ export function normalizeExportTemplate(input: Partial<ExportStyleTemplate> | nu
         fallback.pageLayout.marginRight,
         0,
         MAX_EXPORT_PAGE_MARGIN_TWIPS
-      )
+      ),
+      ...(typeof pageLayout.pageWidthTwips === 'number' && Number.isFinite(pageLayout.pageWidthTwips)
+        ? { pageWidthTwips: normalizeFiniteNumber(pageLayout.pageWidthTwips, 11906, 4_000, 30_000) }
+        : {}),
+      ...(typeof pageLayout.pageHeightTwips === 'number' && Number.isFinite(pageLayout.pageHeightTwips)
+        ? { pageHeightTwips: normalizeFiniteNumber(pageLayout.pageHeightTwips, 16838, 4_000, 30_000) }
+        : {})
     },
     styles,
+    ...(safe.h4Style && typeof safe.h4Style === 'object'
+      ? { h4Style: normalizeElementStyle(safe.h4Style, defaultExportH4Style()) }
+      : {}),
+    ...(typeof safe.includeCoverPage === 'boolean' ? { includeCoverPage: safe.includeCoverPage } : {}),
+    ...(typeof safe.includeToc === 'boolean' ? { includeToc: safe.includeToc } : {}),
+    ...(typeof safe.includeHeaderFooter === 'boolean' ? { includeHeaderFooter: safe.includeHeaderFooter } : {}),
+    ...(typeof safe.autoNumberHeadings === 'boolean' ? { autoNumberHeadings: safe.autoNumberHeadings } : {}),
+    ...(typeof safe.autoNumberCaptions === 'boolean' ? { autoNumberCaptions: safe.autoNumberCaptions } : {}),
+    ...(typeof safe.threeLineTable === 'boolean' ? { threeLineTable: safe.threeLineTable } : {}),
+    ...(typeof safe.referenceDocxPath === 'string' && stripControlCharacters(safe.referenceDocxPath).trim()
+      ? { referenceDocxPath: stripControlCharacters(safe.referenceDocxPath).trim().slice(0, 512) }
+      : {}),
     createdAt: normalizeFiniteNumber(safe.createdAt, now, 0, Number.MAX_SAFE_INTEGER),
     updatedAt: normalizeFiniteNumber(safe.updatedAt, now, 0, Number.MAX_SAFE_INTEGER)
   }
@@ -811,6 +1058,14 @@ export function mergeBuiltinAndUserTemplates(
         merged.styles[elementType] = { ...merged.styles[elementType], ...userOverride.styles[elementType] }
       }
       merged.pageLayout = { ...merged.pageLayout, ...userOverride.pageLayout }
+      if (userOverride.h4Style) merged.h4Style = { ...userOverride.h4Style }
+      if (typeof userOverride.includeCoverPage === 'boolean') merged.includeCoverPage = userOverride.includeCoverPage
+      if (typeof userOverride.includeToc === 'boolean') merged.includeToc = userOverride.includeToc
+      if (typeof userOverride.includeHeaderFooter === 'boolean') merged.includeHeaderFooter = userOverride.includeHeaderFooter
+      if (typeof userOverride.autoNumberHeadings === 'boolean') merged.autoNumberHeadings = userOverride.autoNumberHeadings
+      if (typeof userOverride.autoNumberCaptions === 'boolean') merged.autoNumberCaptions = userOverride.autoNumberCaptions
+      if (typeof userOverride.threeLineTable === 'boolean') merged.threeLineTable = userOverride.threeLineTable
+      if (typeof userOverride.referenceDocxPath === 'string') merged.referenceDocxPath = userOverride.referenceDocxPath
       result.push(merged)
       userById.delete(builtin.id)
     } else {

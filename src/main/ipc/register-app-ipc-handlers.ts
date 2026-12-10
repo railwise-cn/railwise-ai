@@ -511,6 +511,62 @@ function saveDialogFilters(fileName: string, mimeType: string | undefined, local
   return filters
 }
 
+const cuaSetNextDialogPathsPayloadSchema = z.object({
+  kind: z.enum(['open', 'save']).optional(),
+  paths: z.array(z.string().trim().min(1).max(4096)).max(32).optional(),
+  path: z.string().trim().min(1).max(4096).nullable().optional(),
+  canceled: z.boolean().optional(),
+  clear: z.boolean().optional()
+}).strict()
+
+type QueuedOpenDialogOverride = { canceled: boolean; filePaths: string[] }
+type QueuedSaveDialogOverride = { canceled: boolean; filePath: string }
+
+const candidateOpenDialogQueue: QueuedOpenDialogOverride[] = []
+const candidateSaveDialogQueue: QueuedSaveDialogOverride[] = []
+
+function isCandidateCuaDialogOverrideEnabled(): boolean {
+  return process.env.WORKWISE_CANDIDATE === '1'
+}
+
+function consumeCandidateOpenDialogOverride(): QueuedOpenDialogOverride | null {
+  if (!isCandidateCuaDialogOverrideEnabled()) {
+    candidateOpenDialogQueue.length = 0
+    return null
+  }
+  return candidateOpenDialogQueue.shift() ?? null
+}
+
+function consumeCandidateSaveDialogOverride(): QueuedSaveDialogOverride | null {
+  if (!isCandidateCuaDialogOverrideEnabled()) {
+    candidateSaveDialogQueue.length = 0
+    return null
+  }
+  return candidateSaveDialogQueue.shift() ?? null
+}
+
+async function showOpenDialogManaged(
+  mainWindow: BrowserWindow | null,
+  options: Electron.OpenDialogOptions
+): Promise<Electron.OpenDialogReturnValue> {
+  const override = consumeCandidateOpenDialogOverride()
+  if (override) return override
+  return mainWindow
+    ? dialog.showOpenDialog(mainWindow, options)
+    : dialog.showOpenDialog(options)
+}
+
+async function showSaveDialogManaged(
+  mainWindow: BrowserWindow | null,
+  options: Electron.SaveDialogOptions
+): Promise<Electron.SaveDialogReturnValue> {
+  const override = consumeCandidateSaveDialogOverride()
+  if (override) return override
+  return mainWindow
+    ? dialog.showSaveDialog(mainWindow, options)
+    : dialog.showSaveDialog(options)
+}
+
 async function saveWorkspaceFileAs(
   payload: unknown,
   getMainWindow: () => BrowserWindow | null,
@@ -532,9 +588,7 @@ async function saveWorkspaceFileAs(
       filters: saveDialogFilters(fileName, request.mimeType, locale)
     }
     const mainWindow = getMainWindow()
-    const result = mainWindow
-      ? await dialog.showSaveDialog(mainWindow, options)
-      : await dialog.showSaveDialog(options)
+    const result = await showSaveDialogManaged(mainWindow, options)
     if (result.canceled || !result.filePath) {
       return { ok: false, canceled: true, message: 'Save cancelled.' }
     }
@@ -960,9 +1014,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       filters: [{ name: 'JSON', extensions: ['json'] }]
     }
     const mainWindow = getMainWindow()
-    const result = mainWindow
-      ? await dialog.showSaveDialog(mainWindow, options)
-      : await dialog.showSaveDialog(options)
+    const result = await showSaveDialogManaged(mainWindow, options)
     if (result.canceled || !result.filePath) return { ok: false, canceled: true }
     await durableWriteFile(result.filePath, normalized)
     return { ok: true, path: result.filePath }
@@ -1029,7 +1081,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       filters: [{ name: 'RailWise / Excel', extensions: ['rwsheet', 'xlsx'] }]
     }
     const mainWindow = getMainWindow()
-    const selection = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
+    const selection = await showOpenDialogManaged(mainWindow, options)
     if (selection.canceled || !selection.filePaths[0]) return { canceled: true, path: null }
     const path = await resolveContainedPath({
       root, target: selection.filePaths[0], expect: 'file', mustExist: true, rejectFinalLink: true
@@ -1194,9 +1246,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
           properties: ['openDirectory', 'dontAddToRecent']
         }
     const mainWindow = getMainWindow()
-    const result = mainWindow
-      ? await dialog.showOpenDialog(mainWindow, options)
-      : await dialog.showOpenDialog(options)
+    const result = await showOpenDialogManaged(mainWindow, options)
     return {
       canceled: result.canceled,
       path: result.canceled ? null : (result.filePaths[0] ?? null)
@@ -1763,9 +1813,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       properties: ['openDirectory', 'createDirectory', 'dontAddToRecent']
     }
     const mainWindow = getMainWindow()
-    const result = mainWindow
-      ? await dialog.showOpenDialog(mainWindow, options)
-      : await dialog.showOpenDialog(options)
+    const result = await showOpenDialogManaged(mainWindow, options)
     const pickedPath = result.canceled ? null : (result.filePaths[0] ?? null)
     if (pickedPath) {
       // Explicitly choosing a folder through the native OS picker authorizes
@@ -2437,14 +2485,34 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   ipcMain.handle('write:export', async (_, payload: unknown) => {
     // 读取一次设置，把用户自定义模板和默认模板 id 传给导出服务
     const settings = await store.load()
-    return exportWriteDocument(
-      parseIpcPayload('write:export', writeExportPayloadSchema, payload),
-      {
-        parentWindow: getMainWindow(),
-        userExportTemplates: settings.write.exportTemplates,
-        defaultExportTemplateId: settings.write.defaultExportTemplateId
+    const parsedPayload = parseIpcPayload('write:export', writeExportPayloadSchema, payload)
+    const exportOptions = {
+      parentWindow: getMainWindow(),
+      userExportTemplates: settings.write.exportTemplates,
+      defaultExportTemplateId: settings.write.defaultExportTemplateId
+    }
+    if (isCandidateCuaDialogOverrideEnabled() && candidateSaveDialogQueue.length > 0) {
+      const descriptor = Object.getOwnPropertyDescriptor(dialog, 'showSaveDialog')
+      if (!descriptor || descriptor.writable !== false) {
+        const originalShowSaveDialog = dialog.showSaveDialog.bind(dialog)
+        ;(dialog as unknown as { showSaveDialog: typeof dialog.showSaveDialog }).showSaveDialog = (async (
+          windowOrOptions: BrowserWindow | Electron.SaveDialogOptions,
+          maybeOptions?: Electron.SaveDialogOptions
+        ) => {
+          const override = consumeCandidateSaveDialogOverride()
+          if (override) return override
+          return maybeOptions
+            ? originalShowSaveDialog(windowOrOptions as BrowserWindow, maybeOptions)
+            : originalShowSaveDialog(windowOrOptions as Electron.SaveDialogOptions)
+        }) as typeof dialog.showSaveDialog
+        try {
+          return await exportWriteDocument(parsedPayload, exportOptions)
+        } finally {
+          ;(dialog as unknown as { showSaveDialog: typeof dialog.showSaveDialog }).showSaveDialog = originalShowSaveDialog
+        }
       }
-    )
+    }
+    return exportWriteDocument(parsedPayload, exportOptions)
   })
   ipcMain.handle('write:mermaid-preview', async (_, payload: unknown) =>
     renderWriteMermaidPreview(parseIpcPayload('write:mermaid-preview', writeMermaidPreviewPayloadSchema, payload))
@@ -2462,9 +2530,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       defaultPath: `${parsed.name || 'design'}.pptx`,
       filters: [{ name: 'PowerPoint', extensions: ['pptx'] }]
     }
-    const result = mainWindow
-      ? await dialog.showSaveDialog(mainWindow, dialogOptions)
-      : await dialog.showSaveDialog(dialogOptions)
+    const result = await showSaveDialogManaged(mainWindow, dialogOptions)
     if (result.canceled || !result.filePath) {
       return { ok: false, message: 'Export canceled.' }
     }
@@ -2494,9 +2560,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
         ? [{ name: 'PDF', extensions: ['pdf'] }]
         : [{ name: 'PowerPoint', extensions: ['pptx'] }]
     }
-    const result = mainWindow
-      ? await dialog.showSaveDialog(mainWindow, dialogOptions)
-      : await dialog.showSaveDialog(dialogOptions)
+    const result = await showSaveDialogManaged(mainWindow, dialogOptions)
     if (result.canceled || !result.filePath) {
       return { ok: false, canceled: true }
     }
@@ -2513,9 +2577,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
         defaultPath: fileName.toLowerCase().endsWith('.pptx') ? fileName : `${fileName}.pptx`,
         filters: [{ name: 'PowerPoint', extensions: ['pptx'] }]
       }
-      const result = mainWindow
-        ? await dialog.showSaveDialog(mainWindow, dialogOptions)
-        : await dialog.showSaveDialog(dialogOptions)
+      const result = await showSaveDialogManaged(mainWindow, dialogOptions)
       if (result.canceled || !result.filePath) {
         return { ok: false, canceled: true, message: 'Export canceled.' }
       }
@@ -2539,9 +2601,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
         defaultPath: fileName.toLowerCase().endsWith('.pdf') ? fileName : `${fileName}.pdf`,
         filters: [{ name: 'PDF', extensions: ['pdf'] }]
       }
-      const result = mainWindow
-        ? await dialog.showSaveDialog(mainWindow, dialogOptions)
-        : await dialog.showSaveDialog(dialogOptions)
+      const result = await showSaveDialogManaged(mainWindow, dialogOptions)
       if (result.canceled || !result.filePath) {
         return { ok: false, canceled: true, message: 'Export canceled.' }
       }
@@ -2653,9 +2713,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
       properties: ['openFile']
     }
-    const result = mainWindow
-      ? await dialog.showOpenDialog(mainWindow, options)
-      : await dialog.showOpenDialog(options)
+    const result = await showOpenDialogManaged(mainWindow, options)
     if (result.canceled || result.filePaths.length === 0) return { ok: false, canceled: true }
     try {
       const sourcePath = result.filePaths[0]
@@ -2714,9 +2772,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
         filters: [{ name: 'PowerPoint', extensions: ['pptx'] }],
         properties: ['openFile']
       }
-      const result = mainWindow
-        ? await dialog.showOpenDialog(mainWindow, dialogOptions)
-        : await dialog.showOpenDialog(dialogOptions)
+      const result = await showOpenDialogManaged(mainWindow, dialogOptions)
       if (result.canceled || result.filePaths.length === 0) {
         return { ok: false, canceled: true, message: 'Import canceled.' }
       }
@@ -2956,5 +3012,43 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const error = await shell.openPath(dir)
     if (error) return { ok: false, message: error }
     return { ok: true }
+  })
+
+  // Strictly gated CUA automation hook: NEVER active in production sessions.
+  ipcMain.handle('cua:set-next-dialog-paths', async (_, payload: unknown) => {
+    if (!isCandidateCuaDialogOverrideEnabled()) {
+      return { ok: false as const, error: 'disabled' as const }
+    }
+    const request = parseIpcPayload('cua:set-next-dialog-paths', cuaSetNextDialogPathsPayloadSchema, payload ?? {})
+    if (request.clear) {
+      candidateOpenDialogQueue.length = 0
+      candidateSaveDialogQueue.length = 0
+      return { ok: true as const, queuedOpen: 0, queuedSave: 0 }
+    }
+    const normalizedPaths = (request.paths ?? []).map((entry) => resolve(entry))
+    const normalizedSavePath = request.path ? resolve(request.path) : undefined
+    if (request.kind === 'open' || (!request.kind && normalizedPaths.length > 0)) {
+      const filePaths = normalizedPaths.length > 0
+        ? normalizedPaths
+        : normalizedSavePath
+          ? [normalizedSavePath]
+          : []
+      candidateOpenDialogQueue.push({
+        canceled: Boolean(request.canceled || filePaths.length === 0),
+        filePaths
+      })
+    }
+    if (request.kind === 'save' || (!request.kind && normalizedSavePath && normalizedPaths.length === 0)) {
+      const filePath = normalizedSavePath ?? normalizedPaths[0] ?? ''
+      candidateSaveDialogQueue.push({
+        canceled: Boolean(request.canceled || !filePath),
+        filePath
+      })
+    }
+    return {
+      ok: true as const,
+      queuedOpen: candidateOpenDialogQueue.length,
+      queuedSave: candidateSaveDialogQueue.length
+    }
   })
 }

@@ -165,6 +165,12 @@ type ManualHeightDraftRow = {
 
 type GuidedStep = 1 | 2 | 3 | 4 | 5
 
+function isDeclaredDatumText(value: string | undefined | null): boolean {
+  const trimmed = (value ?? '').trim()
+  if (!trimmed) return false
+  return !/^(?:待确认|未确认|待声明|未声明|pending|unconfirmed|tbd|unknown|none|-|—)$/i.test(trimmed)
+}
+
 function parsePackedCosaDmsInput(raw: string): number | null {
   const s = raw.trim()
   if (!s) return null
@@ -229,12 +235,33 @@ export function ControlNetworkGuidedWorkbench({
   onChooseFolder,
   onChooseFiles,
   onRenameProject,
+  onConfirmDatum,
+  onBusyChange,
   onReloadAll,
   onOpenAi,
   onSwitchLegacySingleView
 }: {
   workspaceRoot: string
-  project: { id: string; name: string; revision: number }
+  project: {
+    id: string
+    name: string
+    revision: number
+    taskContext?: Partial<
+      Record<
+        | 'surveyTier'
+        | 'scenarioId'
+        | 'industryDomain'
+        | 'networkType'
+        | 'coordinateSystem'
+        | 'verticalDatum'
+        | 'measurementGrade'
+        | 'standard'
+        | 'standardVersion'
+        | 'standardClause',
+        string
+      >
+    >
+  }
   runtimeReady: boolean
   pkg: ControlPackageView | null
   unmergedStationFileCount: number
@@ -247,6 +274,8 @@ export function ControlNetworkGuidedWorkbench({
   onChooseFolder: () => void
   onChooseFiles: () => void
   onRenameProject: (nextName: string) => Promise<void>
+  onConfirmDatum?: (datum: { coordinateSystem?: string; verticalDatum?: string }) => Promise<void>
+  onBusyChange?: (busy: boolean) => void
   onReloadAll: () => Promise<void>
   onOpenAi?: () => void
   onSwitchLegacySingleView?: () => void
@@ -285,6 +314,22 @@ export function ControlNetworkGuidedWorkbench({
   const [editingName, setEditingName] = useState(false)
   const [nameDraft, setNameDraft] = useState(project.name)
   const [expandedStationId, setExpandedStationId] = useState<string | null>(null)
+  const [collapsedLevelingFiles, setCollapsedLevelingFiles] = useState<Record<string, boolean>>({})
+  const [datumConfirmedLocal, setDatumConfirmedLocal] = useState(false)
+
+  useEffect(() => {
+    setDatumConfirmedLocal(false)
+  }, [project.id])
+
+  useEffect(() => {
+    onBusyChange?.(busy)
+  }, [busy, onBusyChange])
+
+  useEffect(() => {
+    return () => {
+      onBusyChange?.(false)
+    }
+  }, [onBusyChange])
 
   const [planeGrade, setPlaneGrade] = useState<PlaneGradePresetId>(
     pkg?.planeGradePreset ?? pkg?.tolerancePreset ?? 'cpiii-1sec'
@@ -839,7 +884,7 @@ export function ControlNetworkGuidedWorkbench({
       })
       return
     }
-    await runConfigureRequest(
+    const result = await runConfigureRequest(
       {
         datumMode: modeOverride ?? (domain === 'plane' && planeDatumMode !== 'fixed' ? 'assumed-minimal' : 'known-points'),
         planeDatumMode: modeOverride === 'assumed-minimal' ? 'minimum-constraint' : planeDatumMode,
@@ -852,6 +897,42 @@ export function ControlNetworkGuidedWorkbench({
         : '已完成严密最小二乘平差、精度评定、CAD 网图 (.dxf) 与五级工程归档！',
       4
     )
+    if (result && modeOverride !== 'assumed-minimal') {
+      const confirmedCoord = coordinateSystem.trim() || '工程独立坐标系 / CGCS2000'
+      const confirmedVert = verticalDatum.trim() || '1985国家高程基准'
+      if (onConfirmDatum) {
+        await onConfirmDatum({ coordinateSystem: confirmedCoord, verticalDatum: confirmedVert })
+      }
+      setDatumConfirmedLocal(true)
+    }
+  }
+
+  const handleConfirmProfessionalDatum = async (): Promise<void> => {
+    if (!runtimeReady || busy || !pkg) return
+    const nextCoord = coordinateSystem.trim() || '工程独立坐标系 / CGCS2000'
+    const nextVert = verticalDatum.trim() || '1985国家高程基准'
+    const configured = await runConfigureRequest(
+      {
+        coordinateSystem: nextCoord,
+        verticalDatum: nextVert,
+        autoAdjust: anySolved
+      },
+      domain === 'height'
+        ? `已确认高程基准「${nextVert}」，专业基准状态已生效。`
+        : `已确认坐标系统「${nextCoord}」与高程基准「${nextVert}」，专业基准状态已生效。`
+    )
+    if (configured) {
+      if (onConfirmDatum) {
+        try {
+          await onConfirmDatum({ coordinateSystem: nextCoord, verticalDatum: nextVert })
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          setFeedback({ tone: 'error', message: surveyRuntimeErrorText(msg, 'zh-CN') })
+          return
+        }
+      }
+      setDatumConfirmedLocal(true)
+    }
   }
 
   const handleToggleDisableObservation = async (obsId: string, disable: boolean): Promise<void> => {
@@ -970,9 +1051,23 @@ export function ControlNetworkGuidedWorkbench({
   const heightObsCount = pkg?.heightObservations?.length ?? 0
   const passedStationCount = (pkg?.stationChecks ?? []).filter((s) => s.passed).length
   const totalStationCount = pkg?.stationChecks?.length ?? 0
+  const hasProjectCoordDatum = isDeclaredDatumText(project.taskContext?.coordinateSystem)
+  const hasProjectVertDatum = isDeclaredDatumText(project.taskContext?.verticalDatum)
+  const isNetworkCoordPending =
+    Boolean(network?.coordinateSystem) && !isDeclaredDatumText(network?.coordinateSystem)
+  const isNetworkVertPending =
+    Boolean(network?.verticalDatum) && !isDeclaredDatumText(network?.verticalDatum)
+  const isDatumConfirmed = Boolean(
+    pkg &&
+      (datumConfirmedLocal ||
+        (pkg.datumMode !== 'pending' &&
+          (domain === 'height'
+            ? hasProjectVertDatum && !isNetworkVertPending
+            : hasProjectCoordDatum && !isNetworkCoordPending)))
+  )
 
   return (
-    <div className="space-y-4" data-testid="control-network-guided-workbench">
+    <div className="space-y-4" data-testid="control-network-guided-workbench" aria-busy={busy}>
       {/* Legacy Unmerged Files Self-Healing Banner */}
       {unmergedStationFileCount > 0 ? (
         <div
@@ -1012,6 +1107,8 @@ export function ControlNetworkGuidedWorkbench({
               {editingName ? (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <input
+                    aria-label="工程项目名称"
+                    data-testid="eng-project-name-input"
                     value={nameDraft}
                     onChange={(e) => setNameDraft(e.target.value)}
                     onKeyDown={(e) => {
@@ -1042,6 +1139,18 @@ export function ControlNetworkGuidedWorkbench({
                   {(pkg?.detectedFormats ?? []).length > 0 ? (
                     <span className="shrink-0 whitespace-nowrap rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
                       {(pkg?.detectedFormats ?? []).join(' · ')}
+                    </span>
+                  ) : null}
+                  {pkg ? (
+                    <span
+                      data-testid="control-datum-status-badge"
+                      className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                        isDatumConfirmed
+                          ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                      }`}
+                    >
+                      {isDatumConfirmed ? '专业基准已确认' : '专业基准待确认'}
                     </span>
                   ) : null}
                 </div>
@@ -1192,6 +1301,65 @@ export function ControlNetworkGuidedWorkbench({
           })}
         </div>
       </div>
+
+      {/* F4 Professional Datum Confirmation Gate (non-blocking preview allowed, status visibly unconfirmed until confirmed) */}
+      {pkg && !isDatumConfirmed ? (
+        <div
+          role="status"
+          data-testid="control-datum-confirmation-gate"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-[12px] text-amber-950 shadow-2xs dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100"
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+              <span className="font-semibold">数值结构预检通过 · 专业基准待确认</span>
+              <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-900 dark:bg-amber-400/20 dark:text-amber-100">
+                当前平差结果仅供内符合预览
+              </span>
+            </div>
+            <p className="text-[11.5px] leading-5 opacity-90">
+              {domain === 'height'
+                ? '已自动完成水准手簿数值结构预检与预览解算，但尚未由用户正式声明高程基准。请核对或修改下方高程基准并点击确认，使其作为正式成果基准生效。'
+                : '已自动完成控制网手簿数值结构预检与预览解算，但尚未由用户正式声明平面坐标系统与高程基准。请核对或修改下方基准声明并点击确认。'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {domain === 'plane' ? (
+              <input
+                aria-label="待确认平面坐标系统"
+                value={coordinateSystem}
+                onChange={(e) => setCoordinateSystem(e.target.value)}
+                placeholder="如 CGCS2000 / 工程独立坐标系"
+                className="h-8 w-44 rounded-lg border border-amber-300 bg-white px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent dark:border-amber-400/35 dark:bg-ds-card"
+              />
+            ) : null}
+            <input
+              aria-label="待确认高程基准"
+              value={verticalDatum}
+              onChange={(e) => setVerticalDatum(e.target.value)}
+              placeholder="如 1985国家高程基准"
+              className="h-8 w-40 rounded-lg border border-amber-300 bg-white px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent dark:border-amber-400/35 dark:bg-ds-card"
+            />
+            <button
+              type="button"
+              disabled={!runtimeReady || busy}
+              data-testid="confirm-datum-btn"
+              onClick={() => void handleConfirmProfessionalDatum()}
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-amber-600 px-3 text-[12px] font-semibold text-white shadow-2xs transition hover:bg-amber-700 disabled:opacity-50"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>确认专业基准</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStep(3)}
+              className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-amber-400/70 bg-white px-2.5 text-[11.5px] font-medium text-amber-900 transition hover:bg-amber-100 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-100 dark:hover:bg-amber-500/25"
+            >
+              配置起算点
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Feedback Banner */}
       {feedback ? (
@@ -1789,9 +1957,10 @@ export function ControlNetworkGuidedWorkbench({
               <h4 className="text-[13px] font-semibold text-ds-ink">数字水准仪外业测站视距与读数限差检核</h4>
               <div className="overflow-hidden rounded-xl border border-ds-border-muted">
                 <div className="overflow-x-auto">
-                  <table className="min-w-[740px] w-full text-left text-[12px]">
+                  <table className="min-w-[760px] w-full text-left text-[12px]">
                     <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
                       <tr>
+                        <th className="w-8 whitespace-nowrap px-2.5 py-2" />
                         <th className="whitespace-nowrap px-3.5 py-2">手簿文件</th>
                         <th className="whitespace-nowrap px-3.5 py-2">仪器型号</th>
                         <th className="whitespace-nowrap px-3.5 py-2">合格/总站数</th>
@@ -1803,30 +1972,23 @@ export function ControlNetworkGuidedWorkbench({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-ds-border-muted/70">
-                      {pkg.levelingFileChecks.map((lf) => (
-                        <tr key={lf.fileName}>
-                          <td className="whitespace-nowrap px-3.5 py-2 font-mono font-medium text-ds-ink">{lf.fileName}</td>
-                          <td className="whitespace-nowrap px-3.5 py-2 text-ds-muted">{lf.instrumentType}</td>
-                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">
-                            {lf.passedStationCount} / {lf.stationCount}
-                          </td>
-                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{lf.totalRouteLengthKm.toFixed(3)} km</td>
-                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{lf.maxSightLengthM.toFixed(2)} m</td>
-                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{lf.maxSightImbalanceM.toFixed(2)} m</td>
-                          <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{lf.maxCumulativeImbalanceM.toFixed(2)} m</td>
-                          <td className="whitespace-nowrap px-3.5 py-2">
-                            <span
-                              className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                                lf.passed
-                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                              }`}
-                            >
-                              {lf.passed ? '合格' : '部分超限'}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      {pkg.levelingFileChecks.map((lf) => {
+                        const hasStations = lf.stations && lf.stations.length > 0
+                        const expanded = hasStations && !collapsedLevelingFiles[lf.fileName]
+                        return (
+                          <LevelingFileQcRowGroup
+                            key={lf.fileName}
+                            fileQc={lf}
+                            expanded={expanded}
+                            onToggle={() =>
+                              setCollapsedLevelingFiles((prev) => ({
+                                ...prev,
+                                [lf.fileName]: !prev[lf.fileName]
+                              }))
+                            }
+                          />
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1913,7 +2075,9 @@ export function ControlNetworkGuidedWorkbench({
               </div>
             ) : (
               <div className="rounded-xl border border-ds-border-muted bg-slate-50/60 px-4 py-3 text-[12px] text-ds-muted dark:bg-white/[0.02]">
-                当前自由设站边角交会网多余观测将直接通过第四步「最小二乘残差与 Baarda 数据探测 ($|w_i|$)」进行严密检核。
+                {domain === 'height'
+                  ? '当前水准路线/网的多余观测与测段残差将在第四步「严密平差与 Baarda 数据探测 (|wᵢ|)」中进行检核。'
+                  : '当前自由设站边角交会网多余观测将直接通过第四步「最小二乘残差与 Baarda 数据探测 (|wᵢ|)」进行严密检核。'}
               </div>
             )}
           </div>
@@ -1951,25 +2115,31 @@ export function ControlNetworkGuidedWorkbench({
               <div className="grid gap-2.5 sm:grid-cols-3">
                 {pkg.thirdSideCheck ? (
                   <div className="rounded-lg border border-ds-border-muted bg-ds-card px-3 py-2.5 text-[11.5px]">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-ds-ink">
                         {pkg.hsrLayoutAudit ? 'CPIII 第三边余弦较差检核' : '多站共视隐含边余弦检核'}
                       </span>
                       <span
+                        data-testid="third-side-check-badge"
                         className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-bold ${
-                          pkg.thirdSideCheck.passed
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
-                            : 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
+                          pkg.thirdSideCheck.evaluatedPairCount === 0
+                            ? 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300'
+                            : pkg.thirdSideCheck.passed
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                              : 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
                         }`}
                       >
-                        {pkg.thirdSideCheck.passed
-                          ? '全部合格'
-                          : `超限 ${pkg.thirdSideCheck.exceededPairCount} 对`}
+                        {pkg.thirdSideCheck.evaluatedPairCount === 0
+                          ? '未评估（无多站共视边）'
+                          : pkg.thirdSideCheck.passed
+                            ? '全部合格'
+                            : `超限 ${pkg.thirdSideCheck.exceededPairCount} 对`}
                       </span>
                     </div>
                     <p className="mt-1 font-mono text-[11px] text-ds-muted">
-                      共检核 {pkg.thirdSideCheck.evaluatedPairCount} 对共视点 · 最大跨站极差{' '}
-                      {pkg.thirdSideCheck.maxSpreadMm.toFixed(2)} mm（限差 ≤{pkg.thirdSideCheck.limitMm.toFixed(1)} mm）
+                      {pkg.thirdSideCheck.evaluatedPairCount === 0
+                        ? '共检核 0 对共视点 · 当前网形无多站共视边，不适用跨站余弦较差检核'
+                        : `共检核 ${pkg.thirdSideCheck.evaluatedPairCount} 对共视点 · 最大跨站极差 ${pkg.thirdSideCheck.maxSpreadMm.toFixed(2)} mm（限差 ≤${pkg.thirdSideCheck.limitMm.toFixed(1)} mm）`}
                     </p>
                   </div>
                 ) : null}
@@ -3775,6 +3945,135 @@ function StationCheckRowGroup({
                       <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-ink">{t.horizontalDistanceSpreadMm.toFixed(2)}</td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </td>
+        </tr>
+      ) : null}
+    </>
+  )
+}
+
+type LevelingFileQcItem = NonNullable<ControlPackageView['levelingFileChecks']>[number]
+type LevelingStationQcItem = LevelingFileQcItem['stations'][number] & {
+  backsightReadingDiffMm?: number
+  foresightReadingDiffMm?: number
+}
+
+function LevelingFileQcRowGroup({
+  fileQc,
+  expanded,
+  onToggle
+}: {
+  fileQc: LevelingFileQcItem
+  expanded: boolean
+  onToggle: () => void
+}): ReactElement {
+  const stations = (fileQc.stations ?? []) as LevelingStationQcItem[]
+  const hasStations = stations.length > 0
+  return (
+    <>
+      <tr
+        onClick={hasStations ? onToggle : undefined}
+        className={hasStations ? 'cursor-pointer transition hover:bg-slate-50/75 dark:hover:bg-white/[0.03]' : undefined}
+      >
+        <td className="whitespace-nowrap px-2.5 py-2 text-ds-muted">
+          {hasStations ? (
+            expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />
+          ) : null}
+        </td>
+        <td className="whitespace-nowrap px-3.5 py-2 font-mono font-medium text-ds-ink">{fileQc.fileName}</td>
+        <td className="whitespace-nowrap px-3.5 py-2 text-ds-muted">{fileQc.instrumentType}</td>
+        <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">
+          {fileQc.passedStationCount} / {fileQc.stationCount}
+        </td>
+        <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{fileQc.totalRouteLengthKm.toFixed(3)} km</td>
+        <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{fileQc.maxSightLengthM.toFixed(2)} m</td>
+        <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{fileQc.maxSightImbalanceM.toFixed(2)} m</td>
+        <td className="whitespace-nowrap px-3.5 py-2 tabular-nums">{fileQc.maxCumulativeImbalanceM.toFixed(2)} m</td>
+        <td className="whitespace-nowrap px-3.5 py-2">
+          <span
+            className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+              fileQc.passed
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+            }`}
+          >
+            {fileQc.passed ? '合格' : '部分超限'}
+          </span>
+        </td>
+      </tr>
+      {expanded && hasStations ? (
+        <tr className="bg-slate-50/70 dark:bg-white/[0.015]">
+          <td colSpan={9} className="px-5 py-3">
+            <div
+              data-testid="leveling-station-qc-table"
+              className="overflow-x-auto rounded-lg border border-ds-border-muted bg-ds-card"
+            >
+              <table className="min-w-[780px] w-full text-left text-[11.5px]">
+                <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11px] text-ds-muted">
+                  <tr>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">测站</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">后视 → 前视</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">观测模式</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">后/前视距 (m)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">前后视距差 (m)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">累计视距差 (m)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">后/前视读数差 (mm)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">高差较差 (mm)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">测站高差 (m)</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 font-medium">结论</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-ds-border-muted/50">
+                  {stations.map((st) => {
+                    const readingDiffText =
+                      st.backsightReadingDiffMm !== undefined || st.foresightReadingDiffMm !== undefined
+                        ? `${st.backsightReadingDiffMm !== undefined ? st.backsightReadingDiffMm.toFixed(2) : '—'} / ${
+                            st.foresightReadingDiffMm !== undefined ? st.foresightReadingDiffMm.toFixed(2) : '—'
+                          }`
+                        : '—'
+                    return (
+                      <tr key={`${fileQc.fileName}-st-${st.stationIndex}`}>
+                        <td className="whitespace-nowrap px-3 py-1.5 font-mono text-ds-muted">#{st.stationIndex}</td>
+                        <td className="whitespace-nowrap px-3 py-1.5 font-mono font-semibold text-ds-ink">
+                          {st.backsightId} → {st.foresightId}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-1.5 font-mono text-ds-muted">{st.mode}</td>
+                        <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-ink">
+                          {st.backsightDistM.toFixed(2)} / {st.foresightDistM.toFixed(2)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-ink">
+                          {st.sightImbalanceM >= 0 ? `+${st.sightImbalanceM.toFixed(2)}` : st.sightImbalanceM.toFixed(2)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-muted">
+                          {st.cumulativeImbalanceM >= 0
+                            ? `+${st.cumulativeImbalanceM.toFixed(2)}`
+                            : st.cumulativeImbalanceM.toFixed(2)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-ink">{readingDiffText}</td>
+                        <td className="whitespace-nowrap px-3 py-1.5 tabular-nums text-ds-ink">
+                          {st.heightDiffDiscrepancyMm !== undefined ? st.heightDiffDiscrepancyMm.toFixed(2) : '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-1.5 tabular-nums font-medium text-ds-ink">
+                          {st.meanDeltaHeightM >= 0 ? `+${st.meanDeltaHeightM.toFixed(5)}` : st.meanDeltaHeightM.toFixed(5)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-1.5">
+                          <span
+                            title={st.exceededChecks.join('；') || undefined}
+                            className={`inline-flex whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                              st.passed
+                                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {st.passed ? '合格' : '超限'}
+                          </span>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

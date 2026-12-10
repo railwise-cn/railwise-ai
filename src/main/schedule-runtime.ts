@@ -3,6 +3,8 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { URL } from 'node:url'
 import type {
   AppSettingsV1,
+  ClawImProvider,
+  ScheduleImDeliveryTargetV1,
   ScheduleReasoningEffort,
   ScheduleRunMode,
   ScheduleRunResult,
@@ -57,8 +59,19 @@ export function scheduledThreadTitle(title: string): string {
   return suffix ? `${prefix} ${suffix}` : prefix
 }
 
+export type ScheduleImPushFn = (
+  target: ScheduleImDeliveryTargetV1,
+  message: string,
+  attachments?: string[]
+) => Promise<void>
+
+export type ScheduleRuntimeExtendedDeps = ScheduleRuntimeDeps & {
+  onPushToIm?: ScheduleImPushFn
+}
+
 export class ScheduleRuntime {
-  private readonly deps: ScheduleRuntimeDeps
+  private readonly deps: ScheduleRuntimeExtendedDeps
+  private onPushToIm?: ScheduleImPushFn
   private scheduler: ReturnType<typeof setInterval> | null = null
   private server: Server | null = null
   private serverOwned = false
@@ -71,9 +84,20 @@ export class ScheduleRuntime {
   private reconcilingWaitingTasks = false
   private waitingTaskCursor = 0
   private readonly sessionInternalSecret = randomBytes(32).toString('hex')
+  private readonly taskDeliveryTargets = new Map<string, ScheduleImDeliveryTargetV1>()
+  private readonly lastTurnAttachments = new Map<string, string[]>()
 
-  constructor(deps: ScheduleRuntimeDeps) {
+  constructor(deps: ScheduleRuntimeExtendedDeps) {
     this.deps = deps
+    this.onPushToIm = deps.onPushToIm
+  }
+
+  setOnPushToIm(callback: ScheduleImPushFn | undefined): void {
+    this.onPushToIm = callback
+  }
+
+  getTaskDeliveryTarget(taskId: string): ScheduleImDeliveryTargetV1 | undefined {
+    return this.taskDeliveryTargets.get(taskId)
   }
 
   sync(settings: AppSettingsV1): void {
@@ -128,7 +152,12 @@ export class ScheduleRuntime {
 
   async createScheduledTaskFromText(
     text: string,
-    options: { workspaceRoot?: string | null; modelHint?: string | null; mode?: ScheduleRunMode | null } = {}
+    options: {
+      workspaceRoot?: string | null
+      modelHint?: string | null
+      mode?: ScheduleRunMode | null
+      deliveryTarget?: ScheduleImDeliveryTargetV1
+    } = {}
   ): Promise<ScheduleTaskFromTextResult> {
     const settings = await this.deps.store.load()
     try {
@@ -147,7 +176,8 @@ export class ScheduleRuntime {
         workspaceRoot: options.workspaceRoot?.trim() || this.resolveDefaultWorkspaceRoot(settings),
         model,
         mode: options.mode ?? settings.schedule.mode,
-        id: randomUUID()
+        id: randomUUID(),
+        ...(options.deliveryTarget ? { deliveryTarget: options.deliveryTarget } : {})
       })
       await this.createTask(task)
       return {
@@ -173,6 +203,9 @@ export class ScheduleRuntime {
   }
 
   async createTask(task: ScheduledTaskV1): Promise<ScheduledTaskV1> {
+    if (task.deliveryTarget?.chatId?.trim()) {
+      this.taskDeliveryTargets.set(task.id, { ...task.deliveryTarget })
+    }
     const settings = await this.deps.store.load()
     const normalizedTask = {
       ...task,
@@ -183,7 +216,10 @@ export class ScheduleRuntime {
       if (!result.ok) throw new Error(runtimeErrorMessage(result, 'Failed to create migrated schedule.'))
       const parsed = parseJsonObject(result.body); const saved = parsed?.task
       if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Runtime did not return the migrated schedule.')
-      return saved as ScheduledTaskV1
+      const mergedSaved = saved as ScheduledTaskV1
+      return task.deliveryTarget && !mergedSaved.deliveryTarget
+        ? { ...mergedSaved, deliveryTarget: task.deliveryTarget }
+        : mergedSaved
     }
     const saved = await this.deps.store.patchPrepared((current) => ({
       schedule: {
@@ -195,7 +231,10 @@ export class ScheduleRuntime {
       }
     }))
     this.sync(saved)
-    return saved.schedule.tasks.find((item) => item.id === task.id) ?? normalizedTask
+    const found = saved.schedule.tasks.find((item) => item.id === task.id) ?? normalizedTask
+    return task.deliveryTarget && !found.deliveryTarget
+      ? { ...found, deliveryTarget: task.deliveryTarget }
+      : found
   }
 
   async createTaskFromInput(input: {
@@ -206,6 +245,7 @@ export class ScheduleRuntime {
     reasoningEffort?: ScheduleReasoningEffort
     mode?: ScheduleRunMode
     enabled?: boolean
+    deliveryTarget?: ScheduleImDeliveryTargetV1
     schedule: Partial<ScheduledTaskV1['schedule']> & { kind: ScheduledTaskV1['schedule']['kind'] }
   }): Promise<ScheduledTaskV1> {
     const settings = await this.deps.store.load()
@@ -229,6 +269,7 @@ export class ScheduleRuntime {
         ...(input.schedule.times ? { times: input.schedule.times } : {}),
         ...(input.schedule.timezone ? { timezone: input.schedule.timezone } : {})
       },
+      ...(input.deliveryTarget ? { deliveryTarget: input.deliveryTarget } : {}),
       createdAt: now,
       updatedAt: now,
       lastRunAt: '',
@@ -577,16 +618,39 @@ export class ScheduleRuntime {
         TASK_RESPONSE_TIMEOUT_MS,
         task?.workspaceRoot || this.resolveDefaultWorkspaceRoot(settings)
       )
+      const attachmentKey = `${threadId}:${turnId}`
+      const attachments = this.lastTurnAttachments.get(attachmentKey) ?? []
+      this.lastTurnAttachments.delete(attachmentKey)
       const finishedAt = new Date()
+      const summary = summarizeTaskResult(text)
       await this.updateTask(taskId, (current) => ({
         ...current,
         ...(current.schedule.kind === 'at' ? { enabled: false } : {}),
         nextRunAt: current.schedule.kind === 'at' ? '' : computeScheduleNextRunAt(current, finishedAt),
         lastStatus: 'success',
-        lastMessage: summarizeTaskResult(text),
+        lastMessage: summary,
         lastThreadId: threadId,
         updatedAt: finishedAt.toISOString()
       }))
+      const deliveryTarget = task?.deliveryTarget ?? this.taskDeliveryTargets.get(taskId)
+      if (deliveryTarget?.chatId?.trim() && this.onPushToIm) {
+        const header = `【定时任务推送｜${task?.title || taskId}】`
+        const body = `${header}\n${text.trim() || summary}`
+        try {
+          await this.onPushToIm(
+            deliveryTarget,
+            body,
+            attachments.length > 0 ? attachments : undefined
+          )
+        } catch (pushError) {
+          this.deps.logError('schedule-im-push', 'Failed to push scheduled task summary to IM target', {
+            taskId,
+            provider: deliveryTarget.provider,
+            chatId: deliveryTarget.chatId,
+            message: pushError instanceof Error ? pushError.message : String(pushError)
+          })
+        }
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const finishedAt = new Date()
@@ -686,6 +750,7 @@ export class ScheduleRuntime {
     const deadline = Date.now() + timeoutMs
     let lastText = ''
     let completedPollsWithoutText = 0
+    const attachmentKey = `${threadId}:${turnId}`
     while (Date.now() < deadline) {
       await sleep(1_500)
       const detailRes = await this.deps.runtimeRequest(
@@ -698,6 +763,8 @@ export class ScheduleRuntime {
       }
       const detail = JSON.parse(detailRes.body) as ThreadDetailJson
       lastText = latestAssistantText(detail, { turnId }) || lastText
+      const foundAttachments = extractScheduledAttachments(detail, turnId)
+      if (foundAttachments.length > 0) this.lastTurnAttachments.set(attachmentKey, foundAttachments)
       const targetTurn = Array.isArray(detail.turns)
         ? detail.turns.find((turn) => turn.id === turnId)
         : undefined
@@ -847,6 +914,18 @@ export class ScheduleRuntime {
           writeJson(res, 400, { ok: false, message: 'schedule.everyMinutes must be a finite number between 1 and 10080.' })
           return
         }
+        const rawDelivery = nestedRecord(input.deliveryTarget)
+        const deliveryProvider = asString(rawDelivery.provider)
+        const deliveryChatId = asString(rawDelivery.chatId)
+        const deliveryTarget: ScheduleImDeliveryTargetV1 | undefined =
+          (deliveryProvider === 'feishu' || deliveryProvider === 'weixin' || deliveryProvider === 'dingtalk') && deliveryChatId
+            ? {
+                provider: deliveryProvider as ClawImProvider,
+                chatId: deliveryChatId,
+                ...(asString(rawDelivery.label) ? { label: asString(rawDelivery.label) } : {}),
+                ...(asString(rawDelivery.channelId) ? { channelId: asString(rawDelivery.channelId) } : {})
+              }
+            : undefined
         const saved = await this.createTaskFromInput({
           title,
           prompt,
@@ -855,6 +934,7 @@ export class ScheduleRuntime {
           reasoningEffort: (asString(input.reasoningEffort) as ScheduleReasoningEffort) || undefined,
           mode: (asString(input.mode) as ScheduleRunMode) || undefined,
           enabled: input.enabled === false ? false : true,
+          ...(deliveryTarget ? { deliveryTarget } : {}),
           schedule: {
             kind,
             everyMinutes: Number.isFinite(rawEveryMinutes) && (rawEveryMinutes as number) >= 1
@@ -946,8 +1026,34 @@ export class ScheduleRuntime {
   }
 }
 
-export function createScheduleRuntime(deps: ScheduleRuntimeDeps): ScheduleRuntime {
+export function createScheduleRuntime(deps: ScheduleRuntimeExtendedDeps): ScheduleRuntime {
   return new ScheduleRuntime(deps)
+}
+
+function extractScheduledAttachments(detail: ThreadDetailJson, turnId: string): string[] {
+  const paths = new Set<string>()
+  const turns = Array.isArray(detail.turns) ? detail.turns : []
+  const items = [
+    ...(Array.isArray(detail.items) ? detail.items : []),
+    ...turns.flatMap((turn) => (Array.isArray(turn.items) ? turn.items.map((item) => ({ ...item, turnId: item.turnId || turn.id })) : []))
+  ]
+  for (const item of items) {
+    if (turnId && item.turnId && item.turnId !== turnId) continue
+    const raw = item as unknown as Record<string, unknown>
+    for (const candidate of [raw.path, raw.filePath, raw.artifactPath]) {
+      if (typeof candidate === 'string' && candidate.trim()) paths.add(candidate.trim())
+    }
+    if (Array.isArray(raw.files)) {
+      for (const file of raw.files) {
+        if (typeof file === 'string' && file.trim()) paths.add(file.trim())
+        else if (file && typeof file === 'object' && typeof (file as { path?: unknown }).path === 'string') {
+          const p = (file as { path: string }).path.trim()
+          if (p) paths.add(p)
+        }
+      }
+    }
+  }
+  return [...paths]
 }
 
 /** Do not turn a resumed task's prose or a bare completed flag into success. */

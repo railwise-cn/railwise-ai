@@ -9,7 +9,10 @@ import {
   shouldImportAsControlNetworkPackage
 } from './engineering-folder-import'
 import { ControlNetworkGuidedWorkbench, type ControlPackageView } from './ControlNetworkGuidedWorkbench'
+import { SurveyPreDesignWorkbench, type SchemeWriteHandoffPayload } from './SurveyPreDesignWorkbench'
+import { SurveyFieldGuidancePanel } from './SurveyFieldGuidancePanel'
 import { HsrSpecialAnalysisPanel } from './HsrSpecialAnalysisPanel'
+import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { SURVEY_FILE_ACCEPT } from './survey-file-selection'
 import { openGeneratedWorkspaceFile, saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
@@ -214,8 +217,8 @@ type SurveySummarySnapshot = {
   networks: SurveyNetworkSummary[]
   adjustments: SurveyAdjustmentSummary[]
 }
-type TabId = 'ai-command' | 'dashboard' | 'project' | 'data' | 'quality' | 'source' | 'survey' | 'advanced-models' | 'precision' | 'analysis' | 'deliverables' | 'review' | 'skills'
-type PrimaryView = 'overview' | 'process' | 'results' | 'delivery'
+type TabId = 'ai-command' | 'design' | 'field' | 'dashboard' | 'project' | 'data' | 'quality' | 'source' | 'survey' | 'advanced-models' | 'precision' | 'analysis' | 'deliverables' | 'review' | 'skills'
+type PrimaryView = 'design' | 'field' | 'overview' | 'process' | 'results' | 'delivery'
 const ADVANCED_TABS: readonly TabId[] = ['project', 'advanced-models', 'skills']
 type Notice = { tone: 'success' | 'warning' | 'error' | 'info'; message: string }
 type ProjectDraft = Pick<Project, 'name' | 'taskContext' | 'taskType' | 'monitoringType' | 'unit' | 'signConvention' | 'reportPeriod'> & { thresholdsText: string }
@@ -223,6 +226,8 @@ type ProjectDraft = Pick<Project, 'name' | 'taskContext' | 'taskType' | 'monitor
 type TabDefinition = { id: TabId; labelKey: string; shortLabelKey: string; icon: typeof FolderKanban; group: 'agent' | 'compute' | 'delivery' }
 const TABS: ReadonlyArray<TabDefinition> = [
   { id: 'ai-command', labelKey: 'engineeringTabAi', shortLabelKey: 'engineeringTabAiShort', icon: Sparkles, group: 'agent' },
+  { id: 'design', labelKey: 'engineeringTabDesign', shortLabelKey: 'engineeringTabDesignShort', icon: Compass, group: 'agent' },
+  { id: 'field', labelKey: 'engineeringTabField', shortLabelKey: 'engineeringTabFieldShort', icon: ShieldCheck, group: 'agent' },
   { id: 'dashboard', labelKey: 'engineeringTabDashboard', shortLabelKey: 'engineeringTabDashboardShort', icon: Activity, group: 'agent' },
   { id: 'project', labelKey: 'engineeringTabProject', shortLabelKey: 'engineeringTabProjectShort', icon: FolderKanban, group: 'compute' },
   { id: 'data', labelKey: 'engineeringTabData', shortLabelKey: 'engineeringTabDataShort', icon: Database, group: 'compute' },
@@ -252,6 +257,8 @@ function stageForTab(tab: TabId): StageDefinition {
 }
 
 function primaryViewForTab(tab: TabId): PrimaryView {
+  if (tab === 'design') return 'design'
+  if (tab === 'field') return 'field'
   if (tab === 'dashboard') return 'overview'
   if (tab === 'precision' || tab === 'analysis') return 'results'
   if (tab === 'deliverables' || tab === 'review') return 'delivery'
@@ -259,6 +266,7 @@ function primaryViewForTab(tab: TabId): PrimaryView {
 }
 
 function tabForPrimaryView(view: PrimaryView, monitoringWorkflow: boolean, hasOutputs: boolean): TabId {
+  if (view === 'design') return 'design'
   if (view === 'overview') return 'dashboard'
   if (view === 'process') return monitoringWorkflow ? 'data' : 'source'
   if (view === 'results') return monitoringWorkflow ? 'analysis' : 'precision'
@@ -382,6 +390,60 @@ function monitoringFieldLabel(field: string, translate: Translate): string {
   return translate(key ?? 'engineeringFieldOther')
 }
 
+function monitoringTypeDisplayLabel(
+  monitoringType: string | undefined,
+  locale: string,
+  translate: Translate
+): string {
+  const raw = (monitoringType ?? '').trim()
+  const isZh = locale.startsWith('zh')
+  if (!raw) return isZh ? '请选择任务类型' : 'Select task type'
+  const normalized = raw.toLowerCase()
+  if (engineeringTaskTypes.includes(normalized as (typeof engineeringTaskTypes)[number])) {
+    return engineeringTaskLabel(normalized, translate)
+  }
+  const labels: Record<string, [string, string]> = {
+    settlement: ['沉降监测', 'Settlement monitoring'],
+    displacement: ['位移监测', 'Displacement monitoring'],
+    convergence: ['收敛监测', 'Convergence monitoring'],
+    alignment: ['轨道平顺性 / 线路几何', 'Track alignment'],
+    inclination: ['倾斜 / 测斜监测', 'Inclination monitoring'],
+    leveling: ['水准测量', 'Leveling']
+  }
+  const matched = labels[normalized]
+  if (matched) return isZh ? matched[0] : matched[1]
+  return raw
+}
+
+function controlPackageScenarioHints(pkg: ControlPackageView | null | undefined): {
+  hasPlaneObservations?: boolean
+  hasHeightObservations?: boolean
+  controlDomain?: 'plane' | 'height' | 'dual'
+} {
+  if (!pkg) return {}
+  const hasPlaneObservations =
+    pkg.hasPlaneNetwork !== undefined
+      ? pkg.hasPlaneNetwork
+      : (pkg.planeObservations?.length ?? 0) > 0 || pkg.stationChecks.length > 0
+  const hasHeightObservations =
+    pkg.hasHeightNetwork !== undefined
+      ? pkg.hasHeightNetwork
+      : (pkg.heightObservations?.length ?? 0) > 0 || (pkg.levelingFileChecks?.length ?? 0) > 0
+  const controlDomain: 'plane' | 'height' | 'dual' | undefined =
+    hasPlaneObservations && hasHeightObservations
+      ? 'dual'
+      : hasHeightObservations && !hasPlaneObservations
+        ? 'height'
+        : hasPlaneObservations
+          ? 'plane'
+          : undefined
+  return {
+    hasPlaneObservations,
+    hasHeightObservations,
+    ...(controlDomain ? { controlDomain } : {})
+  }
+}
+
 function statusLabel(status: string, translate: Translate): string {
   const key = ({
     normal: 'engineeringStatusNormal', warning: 'engineeringStatusWarning', alarm: 'engineeringStatusAlarm', control: 'engineeringStatusControl',
@@ -446,6 +508,8 @@ export function EngineeringWorkspaceView({
   const { t, i18n } = useTranslation('common')
   const locale = i18n.language.startsWith('zh') ? 'zh-CN' : 'en-US'
   const ensureEngineeringThread = useChatStore((state) => state.ensureEngineeringThread)
+  const openWrite = useChatStore((state) => state.openWrite)
+  const setRoute = useChatStore((state) => state.setRoute)
   const chatThreads = useChatStore((state) => state.threads) ?? []
   const [projects, setProjects] = useState<Project[]>([])
   const [selectedProjectId, setSelectedProjectId] = useState(() => activeEngineeringProjectId())
@@ -515,6 +579,8 @@ export function EngineeringWorkspaceView({
   const [metricsOpen, setMetricsOpen] = useState(false)
   const [advancedQaOpen, setAdvancedQaOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [workbenchBusy, setWorkbenchBusy] = useState(false)
+  const isBusy = busy || workbenchBusy
   const [notice, setNotice] = useState<Notice | null>(null)
   const [aiOpen, setAiOpen] = useState(true)
   const aiTriggerRef = useRef<HTMLButtonElement>(null)
@@ -1188,9 +1254,7 @@ export function EngineeringWorkspaceView({
       }
       if (operationScope !== requestScope.current) return
       const defaultNames = [t('engineeringDefaultJobName', { lng: 'zh' }), t('engineeringDefaultJobName', { lng: 'en' })]
-      const shouldAutoName =
-        defaultNames.includes(activeProject.name) ||
-        Boolean(importOptions?.isFolderImport && importOptions.folderName && /^[a-z0-9_-]{1,6}$/i.test(activeProject.name))
+      const shouldAutoName = defaultNames.includes(activeProject.name.trim())
       if (files[0] && (importedMonitoring || surveyFiles.length) && shouldAutoName) {
         const inferredName = inferEngineeringProjectNameFromFiles(files, importOptions?.folderName)
         if (inferredName) {
@@ -1237,7 +1301,10 @@ export function EngineeringWorkspaceView({
               taskType: activeProject.taskType,
               monitoringType: activeProject.monitoringType,
               taskContext: activeProject.taskContext,
-              hasControlPackage: true
+              hasControlPackage: true,
+              ...controlPackageScenarioHints(
+                controlPackageInfo?.package?.projectId === activeProject.id ? controlPackageInfo.package : null
+              )
             })
             const hasExplicitScenario = Boolean(activeProject.taskContext?.scenarioId)
             await runtimeRequest(`/v1/engineering/survey/projects/${encodeURIComponent(activeProject.id)}/package/import`, 'POST', {
@@ -1699,6 +1766,100 @@ export function EngineeringWorkspaceView({
   })
   const readinessLabel = t(`engineeringReadiness.${readiness}`, { defaultValue: readiness })
   const monitoringWorkflow = Boolean(activeDataset) || overview?.project.taskType === 'deformation'
+  const pureGuidedPackage = Boolean(
+    useGuidedControlWorkbench &&
+      activeControlPkg &&
+      overview !== null &&
+      overview.datasets.length === 0 &&
+      manifestOutputs.length === 0
+  )
+  const handleSendSchemeToWrite = useCallback(async (payload: SchemeWriteHandoffPayload): Promise<void> => {
+    const writeStore = useWriteWorkspaceStore.getState()
+    const targetWorkspace = writeStore.workspaceRoot || workspaceRoot
+    if (!targetWorkspace) {
+      setNotice({
+        tone: 'warning',
+        message: locale.startsWith('zh') ? '当前未选择工作区，无法创建实施方案文件。' : 'No active workspace selected.'
+      })
+      return
+    }
+    let createdPath: string | null = null
+    if (typeof window !== 'undefined' && typeof window.workwise?.createWorkspaceFile === 'function') {
+      const res = await window.workwise.createWorkspaceFile({
+        workspaceRoot: targetWorkspace,
+        path: payload.fileName,
+        content: payload.markdown
+      })
+      if (res.ok) {
+        createdPath = res.path
+      } else {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+        const uniqueName = payload.fileName.replace(/\.md$/i, `_${stamp}.md`)
+        const retry = await window.workwise.createWorkspaceFile({
+          workspaceRoot: targetWorkspace,
+          path: uniqueName,
+          content: payload.markdown
+        })
+        if (!retry.ok) {
+          throw new Error(retry.message || res.message)
+        }
+        createdPath = retry.path
+      }
+    } else if (typeof window !== 'undefined' && typeof window.workwise?.writeWorkspaceFile === 'function') {
+      const res = await window.workwise.writeWorkspaceFile({
+        workspaceRoot: targetWorkspace,
+        path: payload.fileName,
+        content: payload.markdown
+      })
+      if (!res.ok) throw new Error(res.message)
+      createdPath = res.path ?? payload.fileName
+    } else {
+      throw new Error(locale.startsWith('zh') ? '工作区文件写入接口暂不可用。' : 'Workspace file creation API unavailable.')
+    }
+
+    if (createdPath) {
+      try {
+        if (typeof writeStore.refreshWorkspace === 'function') {
+          await writeStore.refreshWorkspace(targetWorkspace)
+        }
+        if (typeof writeStore.openFile === 'function') {
+          await writeStore.openFile(targetWorkspace, createdPath)
+        }
+      } catch {
+        // Non-fatal when Write workspace store is uninitialized in isolated DOM tests
+      }
+      if (typeof openWrite === 'function') {
+        await openWrite()
+      } else if (typeof setRoute === 'function') {
+        setRoute('write')
+      }
+      setNotice({
+        tone: 'success',
+        message: locale.startsWith('zh')
+          ? `已生成实施方案并发送至写作台：${createdPath}`
+          : `Generated scheme and sent to Write: ${createdPath}`
+      })
+    }
+  }, [locale, openWrite, setRoute, workspaceRoot])
+
+  const activePrimaryView: PrimaryView = displayTab === 'design'
+    ? 'design'
+    : displayTab === 'field'
+      ? 'field'
+      : pureGuidedPackage
+        ? guidedActiveStep === 1
+          ? 'overview'
+          : guidedActiveStep === 2 || guidedActiveStep === 3
+            ? 'process'
+            : guidedActiveStep === 4
+              ? 'results'
+              : 'delivery'
+        : primaryView
+  const activePrimaryStageLabel = activePrimaryView === 'design'
+    ? (locale.startsWith('zh') ? '方案与设计' : 'Scheme & Design')
+    : activePrimaryView === 'field'
+      ? (locale.startsWith('zh') ? '现场指导' : 'Field Guidance')
+      : t(`engineeringPrimary${activePrimaryView[0].toUpperCase()}${activePrimaryView.slice(1)}`)
   const liveViewState = useMemo<LiveProjectViewState | null>(() => {
     if (!overview) return null
     const proj = overview.project
@@ -1711,7 +1872,8 @@ export function EngineeringWorkspaceView({
       hasControlPackage: Boolean(pkg),
       hasDatasets: Boolean(activeDataset),
       planeGradePreset: pkg?.planeGradePreset ?? pkg?.tolerancePreset ?? null,
-      heightGradePreset: pkg?.heightGradePreset ?? null
+      heightGradePreset: pkg?.heightGradePreset ?? null,
+      ...controlPackageScenarioHints(pkg)
     })
     const guidedStepLabels: Record<1 | 2 | 3 | 4 | 5, string> = locale.startsWith('zh')
       ? {
@@ -1730,11 +1892,11 @@ export function EngineeringWorkspaceView({
         }
     const isGuided = Boolean(useGuidedControlWorkbench && pkg)
     const activeDomain: LiveProjectViewState['activeDomain'] = pkg
-      ? (pkg.activeDomain ?? 'plane')
+      ? (pkg.activeDomain ?? (pkg.hasPlaneNetwork === false && pkg.hasHeightNetwork ? 'height' : 'plane'))
       : monitoringWorkflow
         ? 'monitoring'
         : 'plane'
-    const stageLabel = t(currentStage.labelKey)
+    const stageLabel = activePrimaryStageLabel
     const summaryBadge = pkg
       ? [
           `${pkg.stationFiles.length}手簿`,
@@ -1763,7 +1925,7 @@ export function EngineeringWorkspaceView({
       activePreviewFilePath: activePreviewFilePath ?? null,
       summaryBadge
     }
-  }, [activeDataset, activePreviewFilePath, controlPackageInfo?.package, currentStage.labelKey, guidedActiveStep, locale, monitoringWorkflow, overview, t, useGuidedControlWorkbench])
+  }, [activeDataset, activePreviewFilePath, activePrimaryStageLabel, controlPackageInfo?.package, guidedActiveStep, locale, monitoringWorkflow, overview, useGuidedControlWorkbench])
 
   useEffect(() => {
     if (!liveViewState || !workspaceRoot) return
@@ -1838,7 +2000,7 @@ export function EngineeringWorkspaceView({
     )
   }
 
-  return <EngineeringEvidenceQuestions scope={overview ? { workspace: overview.project.workspace, projectId: overview.project.id, projectRevision: overview.project.revision, ready: runtimeReady, focus: () => { setAiOpen(true); window.requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.engineering-persistent-chat textarea')?.focus()) } } : null}><div ref={workspaceElement} className={`engineering-workspace ds-no-drag flex min-h-0 flex-1 flex-col text-ds-ink ${tab === 'ai-command' ? 'engineering-agent-route' : 'engineering-classic-route'}`}>
+  return <EngineeringEvidenceQuestions scope={overview ? { workspace: overview.project.workspace, projectId: overview.project.id, projectRevision: overview.project.revision, ready: runtimeReady, focus: () => { setAiOpen(true); window.requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.engineering-persistent-chat textarea')?.focus()) } } : null}><div ref={workspaceElement} aria-busy={isBusy} className={`engineering-workspace ds-no-drag flex min-h-0 flex-1 flex-col text-ds-ink ${tab === 'ai-command' ? 'engineering-agent-route' : 'engineering-classic-route'}`}>
     <header className={`engineering-workspace-header ds-drag flex min-h-12 shrink-0 flex-nowrap items-center gap-2.5 overflow-x-auto border-b border-ds-border-muted bg-ds-card px-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${leftSidebarCollapsed ? 'ds-window-controls-safe-inset' : ''}`} data-testid="engineering-workspace-header">
       {onToggleLeftSidebar && leftSidebarCollapsed ? <SidebarTitlebarToggleButton onClick={onToggleLeftSidebar} title={t('sidebarExpand')} ariaLabel={t('sidebarExpand')} /> : null}
       <div className="mr-auto flex min-w-0 items-center gap-2.5">
@@ -1857,23 +2019,44 @@ export function EngineeringWorkspaceView({
           <option value="">{t('engineeringNoProject')}</option>
           {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select>
-        <button type="button" onClick={() => void createProject()} disabled={!runtimeReady || busy} title={t('engineeringNewProject')} aria-label={t('engineeringNewProject')} className="flex h-8 w-8 shrink-0 items-center justify-center border-l border-ds-border-muted text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"><Plus className="h-3.5 w-3.5" /></button>
+        <button type="button" data-testid={overview !== null ? 'eng-new-task-btn' : undefined} onClick={() => void createProject()} disabled={!runtimeReady || busy} title={t('engineeringNewProject')} aria-label={t('engineeringNewProject')} className="flex h-8 w-8 shrink-0 items-center justify-center border-l border-ds-border-muted text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"><Plus className="h-3.5 w-3.5" /></button>
       </div>
       {overview !== null ? (
         <nav aria-label={t('engineeringViewLabel')} className="engineering-primary-nav ds-no-drag flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-ds-border-muted bg-ds-subtle/80 p-0.5">
+          <button
+            type="button"
+            data-testid="eng-stage-design"
+            data-step-index="00"
+            aria-current={activePrimaryView === 'design' ? 'step' : undefined}
+            onClick={() => {
+              recordEngineeringUsage('primaryActions')
+              setTab('design')
+            }}
+            className={`engineering-step-pill inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-[6px] px-2.5 text-[12px] font-medium transition ${activePrimaryView === 'design' ? 'bg-ds-card text-ds-ink shadow-[0_1px_2px_rgba(15,23,42,0.06)]' : 'text-ds-muted hover:text-ds-ink'}`}
+          >
+            {locale.startsWith('zh') ? '方案与设计' : 'Scheme & Design'}
+          </button>
+          <button
+            type="button"
+            data-testid="eng-stage-field"
+            data-step-index="00F"
+            aria-current={activePrimaryView === 'field' ? 'step' : undefined}
+            onClick={() => {
+              recordEngineeringUsage('primaryActions')
+              setTab('field')
+            }}
+            className={`engineering-step-pill inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-[6px] px-2.5 text-[12px] font-medium transition ${activePrimaryView === 'field' ? 'bg-ds-card text-ds-ink shadow-[0_1px_2px_rgba(15,23,42,0.06)]' : 'text-ds-muted hover:text-ds-ink'}`}
+          >
+            {locale.startsWith('zh') ? '现场指导' : 'Field Guidance'}
+          </button>
           {(['overview', 'process', 'results', 'delivery'] as PrimaryView[]).map((view, index) => {
             const labelKey = `engineeringPrimary${view[0].toUpperCase()}${view.slice(1)}`
-            const pureGuidedPackage = Boolean(useGuidedControlWorkbench && controlPackageInfo?.package && overview.datasets.length === 0 && manifestOutputs.length === 0)
-            const active = pureGuidedPackage
-              ? (view === 'overview' && guidedActiveStep === 1) ||
-                (view === 'process' && (guidedActiveStep === 2 || guidedActiveStep === 3)) ||
-                (view === 'results' && guidedActiveStep === 4) ||
-                (view === 'delivery' && guidedActiveStep === 5)
-              : primaryView === view
+            const active = activePrimaryView === view
             return (
               <button
                 key={view}
                 type="button"
+                data-testid={`eng-stage-${view}`}
                 data-step-index={`0${index + 1}`}
                 aria-current={active ? 'step' : undefined}
                 onClick={() => {
@@ -1897,19 +2080,19 @@ export function EngineeringWorkspaceView({
           })}
         </nav>
       ) : null}
-      <label className="sr-only" htmlFor="engineering-view-select">{t('engineeringViewLabel')}</label>
-      <select id="engineering-view-select" value={currentStage.id} onChange={(event) => {
+      <label hidden aria-hidden="true" className="hidden" htmlFor="engineering-view-select">{t('engineeringViewLabel')}</label>
+      <select id="engineering-view-select" hidden aria-hidden="true" tabIndex={-1} value={currentStage.id} onChange={(event) => {
         const next = event.target.value as StageDefinition['id']
         if (next === 'import') setTab(monitoringWorkflow ? 'data' : 'source')
         else if (next === 'adjustment') setTab('survey')
         else if (next === 'analysis') setTab(monitoringWorkflow ? 'analysis' : 'precision')
         else setTab(manifestOutputs.length ? 'review' : 'deliverables')
-      }} className="sr-only" aria-hidden="true" tabIndex={-1}>
+      }} className="hidden">
         {STAGES.map((stage) => <option key={stage.id} value={stage.id}>{t(stage.labelKey, { defaultValue: stage.id })}</option>)}
       </select>
       <div className="ds-no-drag flex shrink-0 items-center gap-1.5">
-        {overview !== null && tab !== 'ai-command' ? <button ref={aiTriggerRef} type="button" onClick={() => setAiOpen((value) => !value)} className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-medium transition ${aiVisible ? 'border-accent/35 bg-accent/10 text-accent' : 'border-ds-border-muted bg-ds-card text-ds-muted hover:border-ds-border hover:text-ds-ink'}`} aria-label={t('engineeringOpenAi')} aria-expanded={aiVisible} aria-controls="engineering-ai-drawer"><Sparkles className="h-3.5 w-3.5" />{aiVisible && locale.startsWith('zh') ? 'AI 助手' : t('engineeringOpenAi')}</button> : null}
-        {overview !== null ? <button type="button" onClick={() => { recordEngineeringUsage('advancedOpens'); setAdvancedOpen(true) }} className="engineering-advanced-trigger inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-ds-muted transition hover:border-ds-border-muted hover:bg-ds-card hover:text-ds-ink"><SlidersHorizontal className="h-3.5 w-3.5" />{t('engineeringAdvancedNavigation')}</button> : null}
+        {overview !== null && tab !== 'ai-command' ? <button ref={aiTriggerRef} type="button" data-testid="eng-ai-toggle" onClick={() => setAiOpen((value) => !value)} className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-medium transition ${aiVisible ? 'border-accent/35 bg-accent/10 text-accent' : 'border-ds-border-muted bg-ds-card text-ds-muted hover:border-ds-border hover:text-ds-ink'}`} aria-label={t('engineeringOpenAi')} aria-expanded={aiVisible} aria-controls="engineering-ai-drawer"><Sparkles className="h-3.5 w-3.5" />{aiVisible && locale.startsWith('zh') ? 'AI 助手' : t('engineeringOpenAi')}</button> : null}
+        {overview !== null ? <button type="button" data-testid="eng-advanced-toggle" onClick={() => { recordEngineeringUsage('advancedOpens'); setAdvancedOpen(true) }} className="engineering-advanced-trigger inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-2.5 text-[12px] font-medium text-ds-muted transition hover:border-ds-border-muted hover:bg-ds-card hover:text-ds-ink"><SlidersHorizontal className="h-3.5 w-3.5" />{t('engineeringAdvancedNavigation')}</button> : null}
       </div>
     </header>
 
@@ -2057,7 +2240,7 @@ export function EngineeringWorkspaceView({
             <summary className="sr-only">{t('engineeringMoreMetrics')}</summary>
             <div className="mx-5 mb-2.5 mt-0.5 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-ds-border-muted bg-ds-border-muted sm:grid-cols-4">
               <div className="bg-ds-card px-3 py-2"><span className="block text-[11px] text-ds-faint">{t('engineeringSummaryTask')}</span><strong className="mt-0.5 block truncate text-ds-ink">{overview.project.name}</strong></div>
-              <div className="bg-ds-card px-3 py-2"><span className="block text-[11px] text-ds-faint">{t('engineeringSummaryStage')}</span><strong className="mt-0.5 block truncate text-ds-ink">{t(currentStage.labelKey)}</strong></div>
+              <div className="bg-ds-card px-3 py-2"><span className="block text-[11px] text-ds-faint">{t('engineeringSummaryStage')}</span><strong className="mt-0.5 block truncate text-ds-ink">{activePrimaryStageLabel}</strong></div>
               <div className="bg-ds-card px-3 py-2"><span className="block text-[11px] text-ds-faint">{t('engineeringSummarySource')}</span><strong className="mt-0.5 block truncate text-ds-ink">{sourceFormat}</strong></div>
               <div className="bg-ds-card px-3 py-2"><span className="block text-[11px] text-ds-faint">{t('engineeringSummaryDatum')}</span><strong className="mt-0.5 block truncate text-ds-ink">{surveyDatumLabel(surveySummaryDatum?.verticalDatum, t)} · {surveyDatumLabel(surveySummaryDatum?.coordinateSystem, t)}</strong></div>
               <div className="bg-ds-card px-3 py-2"><span className="block text-[11px] text-ds-faint">{t('engineeringSummaryPoints')}</span><strong className="mt-0.5 block truncate tabular-nums text-ds-ink">{surveyPointCount?.toLocaleString(locale) ?? '—'}</strong></div>
@@ -2096,6 +2279,7 @@ export function EngineeringWorkspaceView({
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
+                    data-testid="eng-new-task-btn"
                     onClick={() => void createProject()}
                     disabled={!runtimeReady || busy}
                     className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
@@ -2195,6 +2379,7 @@ export function EngineeringWorkspaceView({
             <input
               ref={importInputRef}
               type="file"
+              data-testid="eng-upload-input"
               multiple
               hidden
               accept={SURVEY_FILE_ACCEPT}
@@ -2239,6 +2424,23 @@ export function EngineeringWorkspaceView({
               }}
             />
 
+            {displayTab === 'design' ? (
+              <SurveyPreDesignWorkbench
+                defaultProjectName={overview.project.name}
+                locale={locale}
+                onSendSchemeToWrite={handleSendSchemeToWrite}
+              />
+            ) : null}
+
+            {displayTab === 'field' ? (
+              <div className="p-4 sm:p-5">
+                <SurveyFieldGuidancePanel
+                  projectName={overview.project.name}
+                  workspaceRoot={overview.project.workspace}
+                />
+              </div>
+            ) : null}
+
             {displayTab === 'dashboard' && !(useGuidedControlWorkbench && controlPackageInfo?.package && overview.datasets.length === 0 && manifestOutputs.length === 0) ? <section className="mx-auto max-w-5xl space-y-4 p-5 sm:p-6">
               {/* 1. 紧凑工程头部铭牌卡（默认收起参数表单，点击按需展开） */}
               <details
@@ -2256,7 +2458,10 @@ export function EngineeringWorkspaceView({
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-[15.5px] font-semibold tracking-[-0.01em] text-ds-ink">{overview.project.name}</h2>
                         <span className="shrink-0 whitespace-nowrap rounded-md border border-ds-border-muted bg-slate-100/80 px-2 py-0.5 text-[11px] font-medium text-ds-muted dark:bg-white/[0.06]">
-                          {engineeringTaskLabel(overview.project.taskType ?? overview.project.monitoringType, t)} · {overview.project.unit}
+                          {overview.project.taskType
+                            ? engineeringTaskLabel(overview.project.taskType, t)
+                            : monitoringTypeDisplayLabel(overview.project.monitoringType, locale, t)}{' '}
+                          · {overview.project.unit}
                         </span>
                         {overview.project.thresholds?.warning !== undefined || overview.project.thresholds?.alarm !== undefined ? (
                           <span className="shrink-0 whitespace-nowrap rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
@@ -2321,6 +2526,8 @@ export function EngineeringWorkspaceView({
                       <label className="block text-[11.5px] font-medium text-ds-muted">
                         {t('engineeringProjectName')}
                         <input
+                          data-testid="eng-project-name-input"
+                          aria-label={t('engineeringProjectName')}
                           value={projectDraft.name}
                           onChange={(event) => setProjectDraft((current) => (current ? { ...current, name: event.target.value } : current))}
                           className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/10"
@@ -2338,9 +2545,10 @@ export function EngineeringWorkspaceView({
                               taskType: projectDraft.taskType,
                               monitoringType: projectDraft.monitoringType,
                               taskContext: projectDraft.taskContext,
-                              hasControlPackage: Boolean(controlPackageInfo?.package),
-                              planeGradePreset: controlPackageInfo?.package?.planeGradePreset,
-                              heightGradePreset: controlPackageInfo?.package?.heightGradePreset
+                              hasControlPackage: Boolean(activeControlPkg),
+                              planeGradePreset: activeControlPkg?.planeGradePreset,
+                              heightGradePreset: activeControlPkg?.heightGradePreset,
+                              ...controlPackageScenarioHints(activeControlPkg)
                             }).id
                           }
                           onChange={(event) => {
@@ -2395,7 +2603,9 @@ export function EngineeringWorkspaceView({
                           }}
                           className="mt-1 h-9 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12.5px] text-ds-ink outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/10"
                         >
-                          <option value="" disabled>{projectDraft.monitoringType}</option>
+                          <option value="" disabled>
+                            {monitoringTypeDisplayLabel(projectDraft.monitoringType, locale, t)}
+                          </option>
                           {engineeringTaskTypes.map((type) => (
                             <option key={type} value={type}>{engineeringTaskLabel(type, t)}</option>
                           ))}
@@ -2959,9 +3169,10 @@ export function EngineeringWorkspaceView({
                           taskType: overview.project.taskType,
                           monitoringType: overview.project.monitoringType,
                           taskContext: overview.project.taskContext,
-                          hasControlPackage: Boolean(controlPackageInfo?.package),
-                          planeGradePreset: controlPackageInfo?.package?.planeGradePreset,
-                          heightGradePreset: controlPackageInfo?.package?.heightGradePreset
+                          hasControlPackage: Boolean(activeControlPkg),
+                          planeGradePreset: activeControlPkg?.planeGradePreset,
+                          heightGradePreset: activeControlPkg?.heightGradePreset,
+                          ...controlPackageScenarioHints(activeControlPkg)
                         }).enableHsrCpiiiTables
                         ? '切换至线下沉降铺轨评估 · 隧道 SAA · 轨道精调专题台 →'
                         : '切换至工程专项核算台（沉降回归 · 隧道断面 · 线路几何）→'
@@ -3012,6 +3223,22 @@ export function EngineeringWorkspaceView({
                     setProjects((current) => current.map((item) => (item.id === updated.project.id ? updated.project : item)))
                     window.dispatchEvent(new CustomEvent('workwise:engineering-projects-changed'))
                   }}
+                  onConfirmDatum={async ({ coordinateSystem: nextCoord, verticalDatum: nextVert }) => {
+                    const updated = await runtimeRequest<{ project: Project }>(`/v1/engineering/projects/${overview.project.id}`, 'PATCH', {
+                      taskContext: {
+                        ...overview.project.taskContext,
+                        ...(nextCoord ? { coordinateSystem: nextCoord } : {}),
+                        ...(nextVert ? { verticalDatum: nextVert } : {})
+                      },
+                      expectedRevision: overview.project.revision,
+                      idempotencyKey: `confirm-datum-${overview.project.id}-${overview.project.revision}-${Date.now()}`
+                    })
+                    setOverview((current) => (current?.project.id === updated.project.id ? { ...current, project: updated.project } : current))
+                    setProjectDraft(projectToDraft(updated.project))
+                    setProjects((current) => current.map((item) => (item.id === updated.project.id ? updated.project : item)))
+                    window.dispatchEvent(new CustomEvent('workwise:engineering-projects-changed'))
+                  }}
+                  onBusyChange={setWorkbenchBusy}
                   onReloadAll={async () => {
                     await Promise.all([loadOverview(overview.project.id), loadSurveySummary(overview.project.id)])
                     setSurveyRefreshToken((v) => v + 1)
@@ -3156,8 +3383,8 @@ export function EngineeringWorkspaceView({
       {overview ? <>
             {tab === 'project' ? <section>
               <PanelHeading title={t('engineeringProjectConfigTitle')} description={t('engineeringProjectConfigDescription')} action={<button type="button" onClick={() => void saveProject()} disabled={!runtimeReady || busy || !projectDraft} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-[12px] font-semibold text-white disabled:opacity-50"><Save className="h-3.5 w-3.5" />{t('engineeringSaveConfig')}</button>} />
-              {projectDraft ? <div className="grid gap-3 px-5 pt-4 lg:grid-cols-2"><label className="text-[12px] text-ds-muted lg:col-span-2">{locale.startsWith('zh') ? '测量场景分类（层级与适用规范）' : 'Survey Scenario Classification'}<select value={projectDraft.taskContext?.scenarioId ?? resolveClientEngineeringScenario({ name: projectDraft.name, taskType: projectDraft.taskType, monitoringType: projectDraft.monitoringType, taskContext: projectDraft.taskContext, hasControlPackage: Boolean(controlPackageInfo?.package), planeGradePreset: controlPackageInfo?.package?.planeGradePreset, heightGradePreset: controlPackageInfo?.package?.heightGradePreset }).id} onChange={(event) => { const nextScenario = ENGINEERING_SCENARIOS.find((s) => s.id === event.target.value); if (!nextScenario) return; setProjectDraft((current) => current ? { ...current, taskType: nextScenario.taskType, monitoringType: nextScenario.monitoringType, unit: nextScenario.unit, taskContext: { ...current.taskContext, surveyTier: nextScenario.tier, scenarioId: nextScenario.id, standard: nextScenario.standardCode } } : current) }} className="mt-1 h-9 w-full rounded border border-ds-border bg-ds-card px-2 text-ds-ink outline-none focus:border-accent">{ENGINEERING_SURVEY_TIERS.map((tier) => <optgroup key={tier.id} label={locale.startsWith('zh') ? tier.titleZh : tier.titleEn}>{ENGINEERING_SCENARIOS.filter((s) => s.tier === tier.id).map((s) => <option key={s.id} value={s.id}>{locale.startsWith('zh') ? `${s.nameZh}（${s.standardCode}）` : `${s.nameEn} (${s.standardCode})`}</option>)}</optgroup>)}</select></label>{(['networkType', 'coordinateSystem', 'verticalDatum', 'measurementGrade', 'standard', 'standardVersion', 'standardClause'] as const).map((field) => <label key={field} className="text-[12px] text-ds-muted">{t(`engineeringTaskContext.${field}`)}<input value={projectDraft.taskContext?.[field] ?? ''} maxLength={field === 'networkType' || field === 'measurementGrade' || field === 'standardVersion' ? 100 : 200} onChange={(event) => setProjectDraft((current) => current ? { ...current, taskContext: { ...current.taskContext, [field]: event.target.value } } : current)} className="mt-1 h-9 w-full rounded border border-ds-border bg-ds-card px-2 text-ds-ink outline-none focus:border-accent" /></label>)}</div> : null}
-              {projectDraft ? <div className="grid gap-x-5 gap-y-4 p-5 lg:grid-cols-2"><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringProjectName')}<input value={projectDraft.name} onChange={(event) => setProjectDraft((current) => current ? { ...current, name: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringTaskType')}<select value={projectDraft.taskType ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, taskType: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent"><option value="" disabled>{projectDraft.monitoringType}</option>{engineeringTaskTypes.map((type) => <option key={type} value={type}>{engineeringTaskLabel(type, t)}</option>)}</select></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringUnit')}<input value={projectDraft.unit} onChange={(event) => setProjectDraft((current) => current ? { ...current, unit: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringSignConvention')}<select value={projectDraft.signConvention} onChange={(event) => setProjectDraft((current) => current ? { ...current, signConvention: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent"><option value="positive">{t('engineeringSignPositiveOption')}</option><option value="negative">{t('engineeringSignNegativeOption')}</option><option value="custom">{t('engineeringSignCustomOption')}</option></select></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringReportStart')}<input type="text" inputMode="numeric" maxLength={10} placeholder={t('engineeringDatePlaceholder')} title={t('engineeringDateFormat')} value={projectDraft.reportPeriod.start ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, reportPeriod: { ...current.reportPeriod, start: event.target.value || undefined } } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringReportEnd')}<input type="text" inputMode="numeric" maxLength={10} placeholder={t('engineeringDatePlaceholder')} title={t('engineeringDateFormat')} value={projectDraft.reportPeriod.end ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, reportPeriod: { ...current.reportPeriod, end: event.target.value || undefined } } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><ThresholdFields value={projectDraft.thresholdsText} unit={projectDraft.unit} onChange={thresholdsText => setProjectDraft(current => current ? { ...current, thresholdsText } : current)} /></div> : null}
+              {projectDraft ? <div className="grid gap-3 px-5 pt-4 lg:grid-cols-2"><label className="text-[12px] text-ds-muted lg:col-span-2">{locale.startsWith('zh') ? '测量场景分类（层级与适用规范）' : 'Survey Scenario Classification'}<select value={projectDraft.taskContext?.scenarioId ?? resolveClientEngineeringScenario({ name: projectDraft.name, taskType: projectDraft.taskType, monitoringType: projectDraft.monitoringType, taskContext: projectDraft.taskContext, hasControlPackage: Boolean(activeControlPkg), planeGradePreset: activeControlPkg?.planeGradePreset, heightGradePreset: activeControlPkg?.heightGradePreset, ...controlPackageScenarioHints(activeControlPkg) }).id} onChange={(event) => { const nextScenario = ENGINEERING_SCENARIOS.find((s) => s.id === event.target.value); if (!nextScenario) return; setProjectDraft((current) => current ? { ...current, taskType: nextScenario.taskType, monitoringType: nextScenario.monitoringType, unit: nextScenario.unit, taskContext: { ...current.taskContext, surveyTier: nextScenario.tier, scenarioId: nextScenario.id, standard: nextScenario.standardCode } } : current) }} className="mt-1 h-9 w-full rounded border border-ds-border bg-ds-card px-2 text-ds-ink outline-none focus:border-accent">{ENGINEERING_SURVEY_TIERS.map((tier) => <optgroup key={tier.id} label={locale.startsWith('zh') ? tier.titleZh : tier.titleEn}>{ENGINEERING_SCENARIOS.filter((s) => s.tier === tier.id).map((s) => <option key={s.id} value={s.id}>{locale.startsWith('zh') ? `${s.nameZh}（${s.standardCode}）` : `${s.nameEn} (${s.standardCode})`}</option>)}</optgroup>)}</select></label>{(['networkType', 'coordinateSystem', 'verticalDatum', 'measurementGrade', 'standard', 'standardVersion', 'standardClause'] as const).map((field) => <label key={field} className="text-[12px] text-ds-muted">{t(`engineeringTaskContext.${field}`)}<input value={projectDraft.taskContext?.[field] ?? ''} maxLength={field === 'networkType' || field === 'measurementGrade' || field === 'standardVersion' ? 100 : 200} onChange={(event) => setProjectDraft((current) => current ? { ...current, taskContext: { ...current.taskContext, [field]: event.target.value } } : current)} className="mt-1 h-9 w-full rounded border border-ds-border bg-ds-card px-2 text-ds-ink outline-none focus:border-accent" /></label>)}</div> : null}
+              {projectDraft ? <div className="grid gap-x-5 gap-y-4 p-5 lg:grid-cols-2"><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringProjectName')}<input data-testid={displayTab !== 'dashboard' || pureGuidedPackage ? 'eng-project-name-input' : undefined} aria-label={t('engineeringProjectName')} value={projectDraft.name} onChange={(event) => setProjectDraft((current) => current ? { ...current, name: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringTaskType')}<select value={projectDraft.taskType ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, taskType: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent"><option value="" disabled>{monitoringTypeDisplayLabel(projectDraft.monitoringType, locale, t)}</option>{engineeringTaskTypes.map((type) => <option key={type} value={type}>{engineeringTaskLabel(type, t)}</option>)}</select></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringUnit')}<input value={projectDraft.unit} onChange={(event) => setProjectDraft((current) => current ? { ...current, unit: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringSignConvention')}<select value={projectDraft.signConvention} onChange={(event) => setProjectDraft((current) => current ? { ...current, signConvention: event.target.value } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent"><option value="positive">{t('engineeringSignPositiveOption')}</option><option value="negative">{t('engineeringSignNegativeOption')}</option><option value="custom">{t('engineeringSignCustomOption')}</option></select></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringReportStart')}<input type="text" inputMode="numeric" maxLength={10} placeholder={t('engineeringDatePlaceholder')} title={t('engineeringDateFormat')} value={projectDraft.reportPeriod.start ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, reportPeriod: { ...current.reportPeriod, start: event.target.value || undefined } } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><label className="block text-[12px] font-medium text-ds-muted">{t('engineeringReportEnd')}<input type="text" inputMode="numeric" maxLength={10} placeholder={t('engineeringDatePlaceholder')} title={t('engineeringDateFormat')} value={projectDraft.reportPeriod.end ?? ''} onChange={(event) => setProjectDraft((current) => current ? { ...current, reportPeriod: { ...current.reportPeriod, end: event.target.value || undefined } } : current)} className="mt-1.5 h-9 w-full rounded-md border border-ds-border bg-ds-card px-2.5 text-[13px] text-ds-ink outline-none focus:border-accent" /></label><ThresholdFields value={projectDraft.thresholdsText} unit={projectDraft.unit} onChange={thresholdsText => setProjectDraft(current => current ? { ...current, thresholdsText } : current)} /></div> : null}
             </section> : null}
             {tab === 'skills' ? <section>
               <PanelHeading title={t('engineeringSkillsPanelTitle')} description={t('engineeringSkillsPanelDescription')} />

@@ -28,6 +28,7 @@ import {
   type ProviderConnectionTestResult
 } from '../lib/provider-connection'
 import { SecretInput, SettingsCard, SettingRow } from './settings-controls'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 
 const MODEL_ENDPOINT_FORMAT_LABEL_KEYS: Record<ModelEndpointFormat, string> = {
   chat_completions: 'modelEndpointChatCompletions',
@@ -81,8 +82,7 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
     kun,
     update,
     showApiKey,
-    setShowApiKey,
-    selectControlClass
+    setShowApiKey
   } = ctx
   const provider = providerFromContext ?? defaultModelProviderSettings()
   const modelProviders = provider.providers as ModelProviderProfileV1[]
@@ -339,17 +339,16 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
         description={t('modelProviderPresetDesc')}
         control={
           <div className="grid w-full min-w-0 gap-2 md:max-w-md">
-            <select
-              aria-label={t('modelProviderPreset')}
-              className={selectControlClass}
+            <AccessibleSelect
+              ariaLabel={t('modelProviderPreset')}
+              testId="settings-select-provider-preset"
               value={selectedModelProviderPresetId}
-              onChange={(e) => setSelectedModelProviderPresetId(e.target.value)}
-            >
-              <option value="">{t('modelProviderPresetPlaceholder')}</option>
-              {MODEL_PROVIDER_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>{preset.name}</option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: t('modelProviderPresetPlaceholder') },
+                ...MODEL_PROVIDER_PRESETS.map((preset) => ({ value: preset.id, label: preset.name }))
+              ]}
+              onChange={(nextId) => setSelectedModelProviderPresetId(nextId)}
+            />
             <button
               type="button"
               disabled={!selectedModelProviderPreset}
@@ -513,6 +512,7 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
                 <label className="grid gap-1.5 text-[12px] font-semibold text-ds-muted">
                   {t('modelProviderApiKey')}
                   <SecretInput
+                    ariaLabel={t('modelProviderApiKey')}
                     value={activeProvider.apiKey}
                     onChange={(value) => updateModelProvider(activeProvider.id, { apiKey: value })}
                     visible={showApiKey}
@@ -532,22 +532,19 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
                     onChange={(e) => updateModelProvider(activeProvider.id, { baseUrl: e.target.value })}
                   />
                 </label>
-                <label className="grid gap-1.5 text-[12px] font-semibold text-ds-muted">
-                  {t('modelProviderEndpointFormat')}
-                  <select
-                    className={selectControlClass}
+                <div className="grid gap-1.5 text-[12px] font-semibold text-ds-muted">
+                  <span>{t('modelProviderEndpointFormat')}</span>
+                  <AccessibleSelect<ModelEndpointFormat>
+                    ariaLabel={t('modelProviderEndpointFormat')}
+                    testId="settings-select-provider-endpoint-format"
                     value={activeProvider.endpointFormat}
-                    onChange={(e) => updateModelProvider(activeProvider.id, {
-                      endpointFormat: e.target.value as ModelEndpointFormat
-                    })}
-                  >
-                    {MODEL_ENDPOINT_FORMATS.map((format) => (
-                      <option key={format} value={format}>
-                        {t(MODEL_ENDPOINT_FORMAT_LABEL_KEYS[format])}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={MODEL_ENDPOINT_FORMATS.map((format) => ({
+                      value: format,
+                      label: t(MODEL_ENDPOINT_FORMAT_LABEL_KEYS[format])
+                    }))}
+                    onChange={(endpointFormat) => updateModelProvider(activeProvider.id, { endpointFormat })}
+                  />
+                </div>
                 <div className="grid gap-2 rounded-xl border border-ds-border-muted bg-ds-card p-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -641,20 +638,19 @@ export function ProvidersSettingsSection({ ctx }: { ctx: Record<string, any> }):
                   </div>
                   {activeProvider.image ? (
                     <div className="grid gap-3 md:grid-cols-2">
-                      <label className="grid gap-1.5 text-[12px] font-semibold text-ds-muted">
-                        {t('imageGenProtocol')}
-                        <select
-                          className={selectControlClass}
+                      <div className="grid gap-1.5 text-[12px] font-semibold text-ds-muted">
+                        <span>{t('imageGenProtocol')}</span>
+                        <AccessibleSelect<ImageGenerationProtocol>
+                          ariaLabel={t('imageGenProtocol')}
+                          testId="settings-select-provider-image-protocol"
                           value={activeProvider.image.protocol}
-                          onChange={(e) => updateModelProviderImage(activeProvider.id, {
-                            protocol: e.target.value as ImageGenerationProtocol
-                          })}
-                        >
-                          {Object.entries(IMAGE_GENERATION_PROTOCOL_LABEL_KEYS).map(([protocol, key]) => (
-                            <option key={protocol} value={protocol}>{t(key)}</option>
-                          ))}
-                        </select>
-                      </label>
+                          options={Object.entries(IMAGE_GENERATION_PROTOCOL_LABEL_KEYS).map(([protocol, key]) => ({
+                            value: protocol as ImageGenerationProtocol,
+                            label: t(key)
+                          }))}
+                          onChange={(protocol) => updateModelProviderImage(activeProvider.id, { protocol })}
+                        />
+                      </div>
                       <label className="grid gap-1.5 text-[12px] font-semibold text-ds-muted">
                         {t('imageGenBaseUrl')}
                         <input

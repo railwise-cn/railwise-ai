@@ -74,6 +74,7 @@ import {
 } from '../contracts/capabilities.js'
 import { RUNTIME_RESOURCE_LIMITS_V1 } from '../contracts/resource-limits.js'
 import { buildCoreFlowAdapters } from '../flow/core-adapters.js'
+import { MONITORING_IM_ALERT_REGISTRY_ENTRY, CROSSING_EXPRESS_REGISTRY_ENTRY } from '../flow/monitoring-report-template.js'
 import { buildFlowNodeRegistry } from '../flow/node-registry.js'
 import { FlowRepository } from '../flow/repository.js'
 import { TaskScheduleService } from '../services/task-schedule-service.js'
@@ -596,7 +597,9 @@ export async function createKunServeRuntime(
   })
   let flowDelegationRuntime: DelegationRuntime | undefined
   let flowServiceRef: FlowRuntimeService | undefined
-  const flowAdapters = buildCoreFlowAdapters(surveyCollaborationService.adapters(flowRepository), {
+  const flowAdapters = buildCoreFlowAdapters(
+    surveyCollaborationService.adapters(flowRepository),
+    {
       model: modelClient,
       defaultModel: options.model,
       defaultWorkspace: options.dataDir,
@@ -605,7 +608,12 @@ export async function createKunServeRuntime(
         if (!flowDelegationRuntime) throw new Error('subagent capability is unavailable')
         return flowDelegationRuntime.runChild(input)
       }
-    })
+    },
+    {
+      repository: flowRepository,
+      defaultWorkspace: options.dataDir
+    }
+  )
   for (const [type, adapter] of buildTaskDeliveryAdapters(() => {
     if (!runtimeRef) throw new Error('runtime is still starting')
     return runtimeRef
@@ -650,11 +658,10 @@ export async function createKunServeRuntime(
       return { kind: 'output', output: result.output }
     })
   }
-  const flowService = new FlowRuntimeService(
-    flowRepository,
-    buildFlowNodeRegistry(
+  const flowNodeRegistry = [
+    ...buildFlowNodeRegistry(
       {
-        railwise: { available: false, reason: '此历史流程尚未接入专业计算服务，请使用内业处理和草稿复核流程。' },
+        railwise: { available: true },
         survey_drafts: { available: true },
         image_generation: imageGenTool
           ? { available: true }
@@ -662,6 +669,12 @@ export async function createKunServeRuntime(
       },
       new Set(flowAdapters.keys())
     ),
+    MONITORING_IM_ALERT_REGISTRY_ENTRY,
+    CROSSING_EXPRESS_REGISTRY_ENTRY
+  ]
+  const flowService = new FlowRuntimeService(
+    flowRepository,
+    flowNodeRegistry,
     flowAdapters,
     nowIso,
     new FlowWebhookSecurity(flowRepository, flowSecretStore),

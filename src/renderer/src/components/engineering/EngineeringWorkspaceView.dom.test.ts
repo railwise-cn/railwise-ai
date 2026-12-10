@@ -10,9 +10,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { EngineeringEvidenceNavigationTarget } from './engineering-evidence-navigation'
 
-const { request, ensureThread, navigationFixture } = vi.hoisted(() => ({ request: vi.fn(), ensureThread: vi.fn(), navigationFixture: { target: null as unknown } }))
+const { request, ensureThread, openWriteMock, navigationFixture } = vi.hoisted(() => ({ request: vi.fn(), ensureThread: vi.fn(), openWriteMock: vi.fn(async () => undefined), navigationFixture: { target: null as unknown } }))
 vi.mock('../../agent/runtime-client', () => ({ rendererRuntimeClient: { runtimeRequest: request } }))
-vi.mock('../../store/chat-store', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ ensureEngineeringThread: ensureThread }) }))
+vi.mock('../../store/chat-store', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ ensureEngineeringThread: ensureThread, openWrite: openWriteMock }) }))
 vi.mock('./EngineeringAiCommandCenter', () => ({ EngineeringAiCommandCenter: ({ onRefresh, onExecutionSettled, onNavigateEvidence }: { onRefresh: () => void; onExecutionSettled: () => void; onNavigateEvidence: (target: EngineeringEvidenceNavigationTarget) => void }) => createElement('div', {}, createElement('button', { onClick: onRefresh }, 'Refresh confirmed project'), createElement('button', { onClick: onExecutionSettled }, 'Execution settled'), createElement('button', { onClick: () => onNavigateEvidence(navigationFixture.target as EngineeringEvidenceNavigationTarget) }, 'Locate exact test evidence')) }))
 vi.mock('./SurveyAdjustmentPanel', () => ({ SurveyAdjustmentPanel: ({ refreshToken }: { refreshToken: number }) => createElement('span', { 'data-testid': 'survey-refresh-token' }, refreshToken) }))
 vi.mock('./EngineeringSkillsPanel', () => ({ EngineeringSkillsPanel: () => null }))
@@ -66,6 +66,7 @@ beforeEach(async () => {
   navigationFixture.target = null
   useEngineeringConversationDrafts.setState({ drafts: {} })
   request.mockReset()
+  openWriteMock.mockReset()
   request.mockImplementation(async (path: string) => {
     let body: unknown
     if (path === '/v1/engineering/projects') body = { projects: [project] }
@@ -1447,6 +1448,159 @@ describe('simplified continuous task flow', () => {
       expect(button(i18n.t('engineeringGeneratePreview'))).toBeDefined()
       expect(button(i18n.t('engineeringGenerateReviewManifest'))).toBeDefined()
       expect(container.querySelector('[aria-current="step"]')?.textContent).toBe(i18n.t('engineeringPrimaryDelivery'))
+    }
+  })
+
+  it('exposes stable CUA data-testid & aria-busy attributes, hides legacy stage select, unifies stage labels, localizes settlement option, and labels project name input', async () => {
+    await i18n.changeLanguage('zh')
+    const settlementProject = {
+      ...project,
+      name: 'F4',
+      taskType: 'deformation',
+      monitoringType: 'settlement',
+      unit: 'mm'
+    }
+    const pendingPreview = deferredResponse()
+    request.mockImplementation(async (path: string, method?: string) => {
+      if (path === '/v1/engineering/projects') return { ok: true, status: 200, body: JSON.stringify({ projects: [settlementProject] }) }
+      if (path.endsWith('/overview')) return { ok: true, status: 200, body: JSON.stringify({ project: settlementProject, datasets: [], analyses: [], runs: [], manifests: [] }) }
+      if (path.includes('/survey/networks?')) return { ok: true, status: 200, body: JSON.stringify({ networks: [network] }) }
+      if (path.includes('/adjustments?')) return { ok: true, status: 200, body: JSON.stringify({ adjustments }) }
+      if (path.endsWith('/reports/preview') && method === 'POST') return pendingPreview.promise
+      return { ok: true, status: 200, body: JSON.stringify({}) }
+    })
+
+    await act(async () => root.render(createElement(EngineeringWorkspaceView, { workspaceRoot: '/test', runtimeReady: true })))
+    await settle()
+
+    // 1. Legacy stage select is completely hidden and inaccessible alongside desktop stage buttons
+    const legacySelect = container.querySelector<HTMLSelectElement>('#engineering-view-select')!
+    expect(legacySelect.hasAttribute('hidden')).toBe(true)
+    expect(legacySelect.getAttribute('aria-hidden')).toBe('true')
+    expect(legacySelect.className).toContain('hidden')
+
+    // 2. All stable CUA data-testid attributes exist and are unique
+    for (const id of [
+      'eng-new-task-btn',
+      'eng-stage-overview',
+      'eng-stage-process',
+      'eng-stage-results',
+      'eng-stage-delivery',
+      'eng-ai-toggle',
+      'eng-advanced-toggle',
+      'eng-upload-input',
+      'eng-project-name-input'
+    ]) {
+      expect(container.querySelectorAll(`[data-testid="${id}"]`), id).toHaveLength(1)
+    }
+
+    // 3. Project name input has explicit aria-label and task-type select localizes "settlement" -> "沉降监测"
+    const nameInput = container.querySelector<HTMLInputElement>('[data-testid="eng-project-name-input"]')!
+    expect(nameInput.getAttribute('aria-label')).toBe(i18n.t('engineeringProjectName'))
+    const optionTexts = [...container.querySelectorAll('option')].map((o) => o.textContent?.trim())
+    expect(optionTexts).not.toContain('settlement')
+    expect(optionTexts).toContain('沉降监测')
+
+    // 4. Unified stage labels: Survey AI liveViewState.stageLabel matches active stage tab
+    const scope = JSON.stringify(['/test', settlementProject.id])
+    expect(useEngineeringConversationDrafts.getState().drafts[scope]?.liveViewState?.stageLabel).toBe('资料与台账')
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="eng-stage-process"]')!.click())
+    expect(useEngineeringConversationDrafts.getState().drafts[scope]?.liveViewState?.stageLabel).toBe('校核与计算')
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="eng-stage-results"]')!.click())
+    expect(useEngineeringConversationDrafts.getState().drafts[scope]?.liveViewState?.stageLabel).toBe('结果与曲线')
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="eng-stage-delivery"]')!.click())
+    expect(useEngineeringConversationDrafts.getState().drafts[scope]?.liveViewState?.stageLabel).toBe('报告与交付')
+
+    // 5. aria-busy toggles true during preview operation and false once settled
+    const workspaceRootEl = container.querySelector<HTMLElement>('.engineering-workspace')!
+    expect(workspaceRootEl.getAttribute('aria-busy')).toBe('false')
+    await act(async () => {
+      const legacySelectEl = container.querySelector<HTMLSelectElement>('#engineering-view-select')!
+      legacySelectEl.value = 'adjustment'
+      legacySelectEl.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="eng-stage-delivery"]')!.click())
+    await act(async () => button(i18n.t('engineeringGeneratePreview')).click())
+    expect(workspaceRootEl.getAttribute('aria-busy')).toBe('true')
+    await act(async () => pendingPreview.resolve({ run: { id: 'preview' }, files: [file], charts: [], citations: [] }))
+    await settle()
+    expect(workspaceRootEl.getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('preserves a user-named project title (even short custom names) when uploading a survey file', async () => {
+    await i18n.changeLanguage('zh')
+    const customProject = { ...project, id: 'proj-f4', name: 'F4', taskType: 'control-network', revision: 1 }
+    const patchCalls: Array<{ path: string; body: string }> = []
+    request.mockImplementation(async (path: string, method?: string, body?: string) => {
+      if (method === 'PATCH') {
+        patchCalls.push({ path, body: body ?? '' })
+        return { ok: true, status: 200, body: JSON.stringify({ project: customProject }) }
+      }
+      if (path === '/v1/engineering/projects') return { ok: true, status: 200, body: JSON.stringify({ projects: [customProject] }) }
+      if (path.endsWith('/overview')) return { ok: true, status: 200, body: JSON.stringify({ project: customProject, datasets: [], analyses: [], runs: [], manifests: [] }) }
+      if (path.includes('/survey/networks?')) return { ok: true, status: 200, body: JSON.stringify({ networks: [] }) }
+      if (path.includes('/adjustments?')) return { ok: true, status: 200, body: JSON.stringify({ adjustments: [] }) }
+      if (path.endsWith('/package')) return { ok: true, status: 200, body: JSON.stringify({ package: null, unmergedStationFileCount: 0, unmergedStationNames: [] }) }
+      if (path.endsWith('/package/import')) return { ok: true, status: 200, body: JSON.stringify({ ok: true }) }
+      return { ok: true, status: 200, body: JSON.stringify({}) }
+    })
+
+    await act(async () => root.render(createElement(EngineeringWorkspaceView, { workspaceRoot: '/test', runtimeReady: true })))
+    await settle()
+
+    const uploadInput = container.querySelector<HTMLInputElement>('[data-testid="eng-upload-input"]')!
+    const gsiFile = new File(['410001+?......4\n110002+000000BM 83..58+10000000\n'], 'leica-gsi-cumulative-leveling.gsi', { type: 'text/plain' })
+    Object.defineProperty(uploadInput, 'files', { configurable: true, value: [gsiFile] })
+    await act(async () => {
+      uploadInput.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise((r) => setTimeout(r, 20))
+    })
+
+    expect(patchCalls).toHaveLength(0)
+  })
+
+  it('opens the 00 方案与设计 pre-design workbench tab and hands off the generated Markdown scheme to Write', async () => {
+    await i18n.changeLanguage('zh')
+    const createWorkspaceFile = vi.fn(async (payload: { workspaceRoot: string; path: string; content: string }) => ({
+      ok: true as const,
+      path: `${payload.workspaceRoot}/${payload.path}`
+    }))
+    const originalWorkwise = Object.getOwnPropertyDescriptor(window, 'workwise')
+    Object.defineProperty(window, 'workwise', {
+      configurable: true,
+      value: { createWorkspaceFile }
+    })
+
+    try {
+      await act(async () => root.render(createElement(EngineeringWorkspaceView, { workspaceRoot: '/test', runtimeReady: true })))
+      await settle()
+
+      const designTab = container.querySelector<HTMLButtonElement>('[data-testid="eng-stage-design"]')!
+      expect(designTab).not.toBeNull()
+      expect(designTab.getAttribute('data-step-index')).toBe('00')
+      expect(designTab.textContent).toContain('方案与设计')
+
+      await act(async () => designTab.click())
+      expect(container.querySelector('[data-testid="survey-predesign-workbench"]')).not.toBeNull()
+      expect(designTab.getAttribute('aria-current')).toBe('step')
+
+      const sendBtn = container.querySelector<HTMLButtonElement>('[data-testid="predesign-send-to-write-btn"]')!
+      expect(sendBtn).not.toBeNull()
+      await act(async () => sendBtn.click())
+      await settle()
+
+      expect(createWorkspaceFile).toHaveBeenCalledTimes(1)
+      expect(createWorkspaceFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceRoot: '/test',
+          path: expect.stringMatching(/\.md$/),
+          content: expect.stringContaining('## 8 控制网精度预演、贯通误差预计与布点附表')
+        })
+      )
+      expect(openWriteMock).toHaveBeenCalledTimes(1)
+    } finally {
+      if (originalWorkwise) Object.defineProperty(window, 'workwise', originalWorkwise)
+      else Reflect.deleteProperty(window, 'workwise')
     }
   })
 })

@@ -563,6 +563,9 @@ export function resolveClientEngineeringScenario(input: {
   hasDatasets?: boolean
   planeGradePreset?: string | null
   heightGradePreset?: string | null
+  hasPlaneObservations?: boolean
+  hasHeightObservations?: boolean
+  controlDomain?: 'plane' | 'height' | 'dual'
 }): EngineeringScenarioDefinition {
   const explicit = getEngineeringScenario(input.taskContext?.scenarioId)
   if (explicit) return explicit
@@ -571,35 +574,39 @@ export function resolveClientEngineeringScenario(input: {
   const standard = (input.taskContext?.standard ?? '').toLowerCase()
   const taskType = input.taskType ?? ''
   const monType = (input.monitoringType ?? '').toLowerCase()
+  const isLevelingOnlyControl =
+    input.controlDomain === 'height' ||
+    (input.hasHeightObservations === true && input.hasPlaneObservations === false)
 
   if (
     input.hasControlPackage ||
+    input.controlDomain !== undefined ||
     ['control-network', 'leveling-network', 'traverse-network', 'resection', 'gnss'].includes(taskType)
   ) {
     if (taskType === 'gnss' || /gnss|gps|坐标转换|七参数|北斗/i.test(name)) {
       return SCENARIO_BY_ID.get('gnss-datum-transform')!
     }
     if (
-      isHsrCpiiiGradePreset(input.planeGradePreset) ||
+      (!isLevelingOnlyControl && isHsrCpiiiGradePreset(input.planeGradePreset)) ||
       isHsrCpiiiGradePreset(input.heightGradePreset) ||
       /tb\s*10601|cp\s*iii|cp3|cpi|cpii|高铁|无砟/i.test(`${name} ${standard}`)
     ) {
       return SCENARIO_BY_ID.get('hsr-railway-cp')!
     }
     if (
-      input.planeGradePreset === 'metro-precision' ||
+      (!isLevelingOnlyControl && input.planeGradePreset === 'metro-precision') ||
       input.heightGradePreset === 'metro-precision-leveling' ||
       /50308|地铁|轨道交通|联系测量|竖井/i.test(`${name} ${standard}`)
     ) {
       return SCENARIO_BY_ID.get('metro-urban-rail-control')!
     }
     if (
-      input.planeGradePreset === 'highway-tunnel-traverse' ||
+      (!isLevelingOnlyControl && input.planeGradePreset === 'highway-tunnel-traverse') ||
       /jtg|公路|高速|特大桥|长大隧道|贯通/i.test(`${name} ${standard}`)
     ) {
       return SCENARIO_BY_ID.get('highway-bridge-tunnel-control')!
     }
-    if (taskType === 'leveling-network' || /水准|高程|三角高程/i.test(name)) {
+    if (isLevelingOnlyControl || taskType === 'leveling-network' || /水准|高程|三角高程/i.test(name)) {
       return SCENARIO_BY_ID.get('general-leveling-trig')!
     }
     if (/方格网|竣工|放样|轴线|垂直度/i.test(name) && !/导线|三角网|控制网/i.test(name)) {

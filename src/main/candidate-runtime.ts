@@ -379,7 +379,7 @@ export function isCandidateInboundAllowed(
  * discover that message handling is disabled.
  */
 export function isCandidateImProviderConnectionAllowed(
-  provider: 'feishu' | 'weixin',
+  provider: 'feishu' | 'weixin' | 'dingtalk',
   configuredEnv: NodeJS.ProcessEnv = process.env
 ): boolean {
   if (configuredEnv.WORKWISE_CANDIDATE !== '1') return true
@@ -388,10 +388,14 @@ export function isCandidateImProviderConnectionAllowed(
   const outboundProvider = configuredEnv.WORKWISE_CANDIDATE_OUTBOUND_PROVIDER?.trim().toLowerCase()
   const chatId = provider === 'feishu'
     ? configuredEnv.WORKWISE_CANDIDATE_ALLOWED_FEISHU_CHAT_ID?.trim()
-    : configuredEnv.WORKWISE_CANDIDATE_ALLOWED_WEIXIN_CHAT_ID?.trim()
+    : provider === 'dingtalk'
+      ? configuredEnv.WORKWISE_CANDIDATE_ALLOWED_DINGTALK_CHAT_ID?.trim()
+      : configuredEnv.WORKWISE_CANDIDATE_ALLOWED_WEIXIN_CHAT_ID?.trim()
   const inboundCommand = provider === 'feishu'
     ? configuredEnv.WORKWISE_CANDIDATE_ALLOWED_FEISHU_COMMAND?.trim()
-    : configuredEnv.WORKWISE_CANDIDATE_ALLOWED_WEIXIN_COMMAND?.trim()
+    : provider === 'dingtalk'
+      ? configuredEnv.WORKWISE_CANDIDATE_ALLOWED_DINGTALK_COMMAND?.trim()
+      : configuredEnv.WORKWISE_CANDIDATE_ALLOWED_WEIXIN_COMMAND?.trim()
 
   const inboundAuthorized =
     configuredEnv.WORKWISE_CANDIDATE_INBOUND_DISABLED === '0' &&

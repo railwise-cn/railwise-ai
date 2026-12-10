@@ -16,12 +16,12 @@ import type {
   WriteRichClipboardResult
 } from '../../shared/write-export'
 import { resolveWriteMarkdownResource } from '../../shared/write-markdown-resource'
-import type { ExportStyleTemplate } from '../../shared/write-export-templates'
+import type { ExportElementStyle, ExportStyleTemplate } from '../../shared/write-export-templates'
 import { resolveWorkspaceFile } from './workspace-service'
 import { buildDocxFromMarkdown } from './write-docx-service'
 import { parseMarkdownFrontmatter } from './write-document-service'
 import { readWriteImageResource } from './write-image-resource'
-import { resolveExportTemplate } from './write-docx-styles'
+import { resolveExportTemplate, resolveH4Style } from './write-docx-styles'
 import { loadWriteMathExportCss, renderWriteMermaidDiagrams } from './write-advanced-renderer'
 import { assignWriteExportHeadings, resolveWriteExportLink } from './write-export-link'
 import { atomicWriteFile as durableWriteFile } from './durable-file'
@@ -466,6 +466,231 @@ export function buildWriteExportFileName(sourcePath: string, format: WriteExport
   return `${basenameWithoutExtension(sourcePath)}${exportExtension(format)}`
 }
 
+function twipsToMm(twips: number): string {
+  return `${(twips / 56.6929).toFixed(1)}mm`
+}
+
+function cssFontStack(style: ExportElementStyle, fallbackGeneric: 'serif' | 'sans-serif' | 'monospace' = 'serif'): string {
+  const parts = [style.fontFamilyAscii, style.fontFamilyEastAsia]
+    .map((f) => f.trim())
+    .filter(Boolean)
+    .map((f) => `"${f.replaceAll('"', '')}"`)
+  return [...parts, fallbackGeneric].join(', ')
+}
+
+function cssLineHeight(style: ExportElementStyle): string {
+  switch (style.lineSpacingType) {
+    case 'single': return '1.15'
+    case '1.5': return '1.5'
+    case 'double': return '2.0'
+    case 'fixed':
+    case 'atLeast':
+      return `${Math.max(style.fontSize, style.lineSpacingValue)}pt`
+    case 'multiple':
+      return String(Math.max(1, style.lineSpacingValue))
+    default:
+      return '1.5'
+  }
+}
+
+function cssAlignment(alignment: ExportElementStyle['alignment']): string {
+  return alignment === 'both' ? 'justify' : alignment
+}
+
+function cssElementRule(selector: string, style: ExportElementStyle, generic: 'serif' | 'sans-serif' | 'monospace' = 'serif'): string {
+  const indentRule = style.indentationType === 'firstLine' && style.indentationValue > 0
+    ? `text-indent: ${style.indentationValue}em;`
+    : style.indentationType === 'hanging' && style.indentationValue > 0
+      ? `padding-left: ${style.indentationValue}em; text-indent: -${style.indentationValue}em;`
+      : 'text-indent: 0;'
+  return [
+    `${selector} {`,
+    `  font-family: ${cssFontStack(style, generic)};`,
+    `  font-size: ${style.fontSize}pt;`,
+    `  color: #${style.color};`,
+    `  font-weight: ${style.bold ? '700' : '400'};`,
+    `  font-style: ${style.italic ? 'italic' : 'normal'};`,
+    `  line-height: ${cssLineHeight(style)};`,
+    `  text-align: ${cssAlignment(style.alignment)};`,
+    `  margin-top: ${style.spacingBefore}em;`,
+    `  margin-bottom: ${style.spacingAfter}em;`,
+    `  ${indentRule}`,
+    '}'
+  ].join('\n')
+}
+
+function escapeCssContent(value: string): string {
+  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', ' ')
+}
+
+function stringFrontmatterMeta(data: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const val = data[key]
+    if (typeof val === 'string' && val.trim()) return val.trim()
+    if (Array.isArray(val) && typeof val[0] === 'string' && val[0].trim()) return val[0].trim()
+  }
+  return ''
+}
+
+function buildTemplateExportCss(template: ExportStyleTemplate, headerLabel: string): string {
+  const mTop = twipsToMm(template.pageLayout.marginTop)
+  const mRight = twipsToMm(template.pageLayout.marginRight)
+  const mBottom = twipsToMm(template.pageLayout.marginBottom)
+  const mLeft = twipsToMm(template.pageLayout.marginLeft)
+  const h4Style = resolveH4Style(template)
+  const headerFooterCss = template.includeHeaderFooter
+    ? `
+    @top-right {
+      content: "${escapeCssContent(headerLabel)}";
+      font-size: 9pt;
+      color: #64748b;
+      border-bottom: 0.5pt solid #cbd5e1;
+      padding-bottom: 4pt;
+    }
+    @bottom-center {
+      content: "第 " counter(page) " 页 共 " counter(pages) " 页";
+      font-size: 9pt;
+      color: #64748b;
+      border-top: 0.5pt solid #cbd5e1;
+      padding-top: 4pt;
+    }`
+    : ''
+
+  const threeLineCss = template.threeLineTable
+    ? `
+  .markdown-body table {
+    border-top: 1.5pt solid #1e293b;
+    border-bottom: 1.5pt solid #1e293b;
+    border-left: none;
+    border-right: none;
+  }
+  .markdown-body th,
+  .markdown-body td {
+    border: none;
+  }
+  .markdown-body thead th,
+  .markdown-body tr:first-child th {
+    background: transparent;
+    border-bottom: 0.75pt solid #1e293b;
+    text-align: center;
+  }`
+    : ''
+
+  const coverCss = template.includeCoverPage
+    ? `
+  .engineering-cover-page {
+    min-height: 230mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    page-break-after: always;
+    break-after: page;
+    padding-bottom: 12mm;
+  }
+  .engineering-cover-code {
+    text-align: right;
+    font-size: 10.5pt;
+    color: #475569;
+  }
+  .engineering-cover-title {
+    text-align: center;
+    font-family: ${cssFontStack(template.styles.h1)};
+    font-size: 22pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 22mm 0 6mm;
+    line-height: 1.35;
+  }
+  .engineering-cover-org {
+    text-align: center;
+    font-size: 13pt;
+    color: #334155;
+    margin-bottom: 14mm;
+  }
+  .engineering-cover-section-label {
+    font-size: 10.5pt;
+    font-weight: 700;
+    color: #1e293b;
+    margin: 6mm 0 2.5mm;
+  }
+  .engineering-cover-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: ${cssFontStack(template.styles.table)};
+    font-size: ${template.styles.table.fontSize}pt;
+    margin-bottom: 4mm;
+  }
+  .engineering-cover-table th,
+  .engineering-cover-table td {
+    border: 0.75pt solid #475569;
+    padding: 5pt 8pt;
+    text-align: left;
+  }
+  .engineering-cover-table th {
+    background: #f1f5f9;
+    font-weight: 700;
+    text-align: center;
+  }`
+    : ''
+
+  return [
+    `  @page { size: A4; margin: ${mTop} ${mRight} ${mBottom} ${mLeft}; ${headerFooterCss} }`,
+    `  .document-shell { padding: ${mTop} ${mRight} ${mBottom} ${mLeft}; }`,
+    `  body { font-family: ${cssFontStack(template.styles.p)}; font-size: ${template.styles.p.fontSize}pt; color: #${template.styles.p.color}; line-height: ${cssLineHeight(template.styles.p)}; }`,
+    cssElementRule('  .markdown-body h1', template.styles.h1),
+    cssElementRule('  .markdown-body h2', template.styles.h2),
+    cssElementRule('  .markdown-body h3', template.styles.h3),
+    cssElementRule('  .markdown-body h4', h4Style),
+    '  .markdown-body h1, .markdown-body h2 { border-bottom: none; padding-bottom: 0; }',
+    cssElementRule('  .markdown-body p', template.styles.p),
+    '  .markdown-body li p, .markdown-body blockquote p, .markdown-body td p, .markdown-body th p { text-indent: 0; }',
+    `  .markdown-body table { font-family: ${cssFontStack(template.styles.table)}; font-size: ${template.styles.table.fontSize}pt; line-height: ${cssLineHeight(template.styles.table)}; }`,
+    `  .markdown-body pre, .markdown-body code { font-family: ${cssFontStack(template.styles.code, 'monospace')}; font-size: ${template.styles.code.fontSize}pt; }`,
+    threeLineCss,
+    coverCss
+  ].filter(Boolean).join('\n')
+}
+
+function buildEngineeringCoverHtml(data: Record<string, unknown>, fallbackTitle: string): string {
+  const title = stringFrontmatterMeta(data, 'title', 'projectName') || fallbackTitle
+  const projectCode = stringFrontmatterMeta(data, 'projectCode')
+  const standard = stringFrontmatterMeta(data, 'standard', 'standards')
+  const grade = stringFrontmatterMeta(data, 'grade', 'protectionGrade')
+  const organization = stringFrontmatterMeta(data, 'organization')
+  const date = stringFrontmatterMeta(data, 'date') || new Date().toISOString().slice(0, 10)
+  const version = stringFrontmatterMeta(data, 'version') || 'V1.0（待审稿）'
+  const signoffRows = ['编制', '校核', '审核', '批准']
+    .map((role) => `<tr><th>${escapeHtml(role)}</th><td></td><td></td><td></td><td></td></tr>`)
+    .join('')
+
+  return [
+    '<section class="engineering-cover-page" data-engineering-cover="true">',
+    `  <div class="engineering-cover-code">${escapeHtml(projectCode ? `文件编号：${projectCode}` : '工程技术文件')}</div>`,
+    '  <div>',
+    `    <div class="engineering-cover-title">${escapeHtml(title)}</div>`,
+    `    <div class="engineering-cover-org">${escapeHtml(organization || '工程监测与测绘技术文件')}</div>`,
+    '    <table class="engineering-cover-table">',
+    `      <tr><th>项目编号</th><td>${escapeHtml(projectCode || '—')}</td><th>文件版本</th><td>${escapeHtml(version)}</td></tr>`,
+    `      <tr><th>执行标准</th><td>${escapeHtml(standard || '—')}</td><th>安全保护等级</th><td>${escapeHtml(grade || '—')}</td></tr>`,
+    `      <tr><th>编制单位</th><td>${escapeHtml(organization || '（待填写）')}</td><th>编制日期</th><td>${escapeHtml(date)}</td></tr>`,
+    '    </table>',
+    '  </div>',
+    '  <div>',
+    '    <div class="engineering-cover-section-label">签署栏（须由专业工程师人工复核签字确认）</div>',
+    '    <table class="engineering-cover-table">',
+    '      <thead><tr><th>签署角色</th><th>姓名</th><th>执业资格 / 职称</th><th>日期</th><th>签字</th></tr></thead>',
+    `      <tbody>${signoffRows}</tbody>`,
+    '    </table>',
+    '    <div class="engineering-cover-section-label">文档修订记录</div>',
+    '    <table class="engineering-cover-table">',
+    '      <thead><tr><th>版本号</th><th>修订日期</th><th>修订说明</th><th>修订人</th></tr></thead>',
+    `      <tbody><tr><td>${escapeHtml(version)}</td><td>${escapeHtml(date)}</td><td>初始编制稿（待专业校审）</td><td></td></tr></tbody>`,
+    '    </table>',
+    '  </div>',
+    '</section>'
+  ].join('\n')
+}
+
 export async function buildWriteExportHtmlDocument(options: {
   sourcePath: string
   content: string
@@ -473,14 +698,27 @@ export async function buildWriteExportHtmlDocument(options: {
   wordCompatible?: boolean
   workspaceRoot?: string
   strictImages?: boolean
+  template?: ExportStyleTemplate
 }): Promise<string> {
+  const frontmatter = parseMarkdownFrontmatter(options.content)
   const title = options.title?.trim() || basenameWithoutExtension(options.sourcePath)
+  const docTitle = options.template?.includeCoverPage
+    ? (stringFrontmatterMeta(frontmatter.data, 'title', 'projectName') || title)
+    : title
+  const projectCode = stringFrontmatterMeta(frontmatter.data, 'projectCode')
+  const headerLabel = projectCode ? `${projectCode} | ${docTitle}` : docTitle
   const body = await buildWriteClipboardHtmlFragment({
     sourcePath: options.sourcePath,
     workspaceRoot: options.workspaceRoot,
     content: options.content,
     strictImages: options.strictImages
   })
+  const coverHtml = options.template?.includeCoverPage
+    ? buildEngineeringCoverHtml(frontmatter.data, docTitle)
+    : ''
+  const templateCss = options.template
+    ? `\n${buildTemplateExportCss(options.template, headerLabel)}`
+    : ''
   const namespaces = options.wordCompatible
     ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"'
     : ''
@@ -492,11 +730,12 @@ export async function buildWriteExportHtmlDocument(options: {
     '  <meta charset="utf-8" />',
     '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
     '  <meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; font-src data:; style-src \'unsafe-inline\'; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'" />',
-    `  <title>${escapeHtml(title)}</title>`,
-    `  <style>${EXPORT_CSS}</style>`,
+    `  <title>${escapeHtml(docTitle)}</title>`,
+    `  <style>${EXPORT_CSS}${templateCss}</style>`,
     '</head>',
     '<body>',
     '  <main class="document-shell">',
+    ...(coverHtml ? [`    ${coverHtml}`] : []),
     `    ${body}`,
     '  </main>',
     '</body>',
@@ -655,32 +894,32 @@ export async function exportWriteDocument(
 
     const targetPath = ensureExportExtension(exportDialogResult.filePath, payload.format)
     const title = basenameWithoutExtension(sourcePath)
+    const effectiveTemplateId = payload.templateId ?? options?.defaultExportTemplateId
+    const resolvedTemplate = resolveExportTemplate(
+      effectiveTemplateId,
+      options?.userExportTemplates,
+      payload.styleOverride
+    )
+    const useTemplateForHtml = payload.format === 'pdf' || Boolean(payload.templateId || payload.styleOverride)
     const html = payload.format === 'docx' ? '' : await buildWriteExportHtmlDocument({
       sourcePath,
       workspaceRoot: payload.workspaceRoot,
       content: payload.content,
       title,
-      wordCompatible: payload.format === 'doc'
+      wordCompatible: payload.format === 'doc',
+      ...(useTemplateForHtml ? { template: resolvedTemplate } : {})
     })
 
     if (payload.format === 'html' || payload.format === 'doc') {
       await durableWriteFile(targetPath, html)
     } else if (payload.format === 'docx') {
       if (isMarkdownFile(sourcePath)) {
-        // 解析导出模板：合并内置模板 + 用户模板 + 本次 styleOverride
-        // defaultExportTemplateId 为空时 resolveExportTemplate 会用内置默认
-        const effectiveTemplateId = payload.templateId ?? options?.defaultExportTemplateId
-        const template = resolveExportTemplate(
-          effectiveTemplateId,
-          options?.userExportTemplates,
-          payload.styleOverride
-        )
         await durableWriteFile(targetPath, await buildDocxFromMarkdown({
           sourcePath,
           workspaceRoot: payload.workspaceRoot,
           content: payload.content,
           title,
-          template
+          template: resolvedTemplate
         }))
       } else {
         await durableWriteFile(targetPath, await buildDocxFromMarkdown({
@@ -689,11 +928,7 @@ export async function exportWriteDocument(
           content: payload.content,
           title,
           plainText: true,
-          template: resolveExportTemplate(
-            payload.templateId ?? options?.defaultExportTemplateId,
-            options?.userExportTemplates,
-            payload.styleOverride
-          )
+          template: resolvedTemplate
         }))
       }
     } else {

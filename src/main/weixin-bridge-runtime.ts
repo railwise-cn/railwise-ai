@@ -207,8 +207,27 @@ type WeixinAccount = {
 type WeixinMessageItem = {
   type?: number
   text_item?: { text?: unknown }
-  voice_item?: { text?: unknown }
+  voice_item?: { text?: unknown; media?: Record<string, unknown>; voice_len?: unknown }
+  image_item?: { media?: Record<string, unknown>; url?: unknown; file_name?: unknown; mid_size?: unknown }
+  file_item?: { media?: Record<string, unknown>; url?: unknown; file_name?: unknown; len?: unknown }
+  video_item?: { media?: Record<string, unknown>; url?: unknown; file_name?: unknown; video_size?: unknown }
 }
+
+export type WeixinInboundMediaDescriptor = {
+  kind: 'image' | 'file' | 'voice' | 'video'
+  fileName: string
+  sizeBytes?: number
+  encryptQueryParam?: string
+  aesKey?: string
+  url?: string
+  localPath?: string
+  descriptorPath?: string
+  isSurveyFieldbook: boolean
+  transcript?: string
+}
+
+const WEIXIN_SURVEY_FIELDBOOK_RE = /\.(?:gsi|dat|m5|in1|in2|suc|csv|xlsx|dxf)$/i
+const MAX_WEIXIN_INBOUND_MEDIA_BYTES = 25 * 1024 * 1024
 
 type WeixinMessage = {
   // Tencent may return this 64-bit id as a JSON number even though the
@@ -1381,20 +1400,188 @@ async function sendWeixinTextWithRetry(
   return { messageId: firstMessageId }
 }
 
+function sanitizeWeixinInboundFilename(raw: string, fallbackPrefix: string, fallbackExt: string): string {
+  const withoutControls = Array.from(basename(raw.trim()))
+    .map((ch) => (ch.charCodeAt(0) < 32 ? '_' : ch))
+    .join('')
+  const clean = withoutControls
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+  if (clean) return clean.slice(0, 128)
+  return `${fallbackPrefix}-${randomUUID().slice(0, 8)}${fallbackExt}`
+}
+
+function extractWeixinInboundMediaItems(itemList: unknown): WeixinInboundMediaDescriptor[] {
+  if (!Array.isArray(itemList)) return []
+  const items: WeixinInboundMediaDescriptor[] = []
+  for (const rawItem of itemList) {
+    const record = asRecord(rawItem)
+    if (record.type === MessageItemType.IMAGE) {
+      const imageItem = asRecord(record.image_item)
+      const media = asRecord(imageItem.media)
+      const fileName = sanitizeWeixinInboundFilename(
+        recordString(imageItem, 'file_name') || recordString(media, 'file_name'),
+        'weixin-image',
+        '.jpg'
+      )
+      const sizeNum = Number(imageItem.mid_size)
+      items.push({
+        kind: 'image',
+        fileName,
+        ...(Number.isFinite(sizeNum) && sizeNum > 0 ? { sizeBytes: sizeNum } : {}),
+        ...(recordString(media, 'encrypt_query_param') ? { encryptQueryParam: recordString(media, 'encrypt_query_param') } : {}),
+        ...(recordString(media, 'aes_key') ? { aesKey: recordString(media, 'aes_key') } : {}),
+        ...(recordString(imageItem, 'url') ? { url: recordString(imageItem, 'url') } : {}),
+        isSurveyFieldbook: false
+      })
+    } else if (record.type === MessageItemType.FILE) {
+      const fileItem = asRecord(record.file_item)
+      const media = asRecord(fileItem.media)
+      const fileName = sanitizeWeixinInboundFilename(
+        recordString(fileItem, 'file_name') || recordString(media, 'file_name'),
+        'weixin-file',
+        '.dat'
+      )
+      const sizeNum = Number(fileItem.len)
+      items.push({
+        kind: 'file',
+        fileName,
+        ...(Number.isFinite(sizeNum) && sizeNum > 0 ? { sizeBytes: sizeNum } : {}),
+        ...(recordString(media, 'encrypt_query_param') ? { encryptQueryParam: recordString(media, 'encrypt_query_param') } : {}),
+        ...(recordString(media, 'aes_key') ? { aesKey: recordString(media, 'aes_key') } : {}),
+        ...(recordString(fileItem, 'url') ? { url: recordString(fileItem, 'url') } : {}),
+        isSurveyFieldbook: WEIXIN_SURVEY_FIELDBOOK_RE.test(fileName)
+      })
+    } else if (record.type === MessageItemType.VOICE) {
+      const voiceItem = asRecord(record.voice_item)
+      const media = asRecord(voiceItem.media)
+      const transcript = voiceItem.text != null ? String(voiceItem.text).trim() : ''
+      items.push({
+        kind: 'voice',
+        fileName: sanitizeWeixinInboundFilename('', 'weixin-voice', '.silk'),
+        ...(recordString(media, 'encrypt_query_param') ? { encryptQueryParam: recordString(media, 'encrypt_query_param') } : {}),
+        ...(recordString(media, 'aes_key') ? { aesKey: recordString(media, 'aes_key') } : {}),
+        isSurveyFieldbook: false,
+        ...(transcript ? { transcript } : {})
+      })
+    } else if (record.type === MessageItemType.VIDEO) {
+      const videoItem = asRecord(record.video_item)
+      const media = asRecord(videoItem.media)
+      const fileName = sanitizeWeixinInboundFilename(
+        recordString(videoItem, 'file_name'),
+        'weixin-video',
+        '.mp4'
+      )
+      items.push({
+        kind: 'video',
+        fileName,
+        ...(recordString(media, 'encrypt_query_param') ? { encryptQueryParam: recordString(media, 'encrypt_query_param') } : {}),
+        ...(recordString(media, 'aes_key') ? { aesKey: recordString(media, 'aes_key') } : {}),
+        isSurveyFieldbook: false
+      })
+    }
+  }
+  return items
+}
+
+function formatWeixinMediaPromptContext(items: readonly WeixinInboundMediaDescriptor[]): string {
+  const lines: string[] = []
+  for (const item of items) {
+    const pathNote = item.localPath
+      ? `，本地路径: ${item.localPath}`
+      : item.descriptorPath
+        ? `，媒体元数据已存档: ${item.descriptorPath}`
+        : ''
+    if (item.kind === 'image') {
+      lines.push(`[微信现场图片附件] ${item.fileName}${pathNote}（请结合现场照片进行工程巡检、点位或异常识别）`)
+    } else if (item.kind === 'file') {
+      if (item.isSurveyFieldbook) {
+        lines.push(`[微信测绘手簿附件] ${item.fileName}${pathNote}（检测到测绘手簿文件，请执行外业单站快检或监测内业分析）`)
+      } else {
+        lines.push(`[微信文件附件] ${item.fileName}${pathNote}`)
+      }
+    } else if (item.kind === 'voice' && !item.transcript) {
+      lines.push(`[微信语音消息] ${item.fileName}${pathNote}（未附带语音转写文本，已保存语音附件元数据）`)
+    } else if (item.kind === 'video') {
+      lines.push(`[微信视频附件] ${item.fileName}${pathNote}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+async function persistWeixinInboundMedia(
+  accountId: string,
+  messageId: string,
+  items: readonly WeixinInboundMediaDescriptor[],
+  inboxBaseDir?: string
+): Promise<WeixinInboundMediaDescriptor[]> {
+  if (items.length === 0) return []
+  const inboxDir = inboxBaseDir
+    ? inboxBaseDir
+    : join(app.getPath('userData'), WEIXIN_BRIDGE_STATE_DIR_NAME, 'inbox', normalizeAccountId(accountId))
+  await mkdir(inboxDir, { recursive: true })
+  const saved: WeixinInboundMediaDescriptor[] = []
+  for (const [index, item] of items.entries()) {
+    const prefix = `${sanitizeWeixinInboundFilename(messageId, 'wx', '')}-${index + 1}`
+    let localPath: string | undefined
+    if (item.url && /^https?:\/\//i.test(item.url)) {
+      try {
+        const res = await fetch(item.url, { method: 'GET', signal: AbortSignal.timeout(15_000) })
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer())
+          if (buf.byteLength > 0 && buf.byteLength <= MAX_WEIXIN_INBOUND_MEDIA_BYTES) {
+            const target = join(inboxDir, `${prefix}-${item.fileName}`)
+            await writeFile(target, buf)
+            localPath = target
+          }
+        }
+      } catch (error) {
+        logWarn('weixin-bridge', 'Failed to download WeChat inbound media URL; saving descriptor instead.', {
+          accountId,
+          messageId,
+          fileName: item.fileName,
+          message: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    const descriptorPath = join(inboxDir, `${prefix}-${item.fileName}.meta.json`)
+    const entry: WeixinInboundMediaDescriptor = {
+      ...item,
+      ...(localPath ? { localPath } : {}),
+      descriptorPath
+    }
+    try {
+      await writeFile(descriptorPath, JSON.stringify({ accountId, messageId, ...entry }, null, 2), 'utf8')
+    } catch {
+      // Non-fatal: still pass media context to webhook.
+    }
+    saved.push(entry)
+  }
+  return saved
+}
+
 function textFromItemList(itemList: unknown): string {
   if (!Array.isArray(itemList)) return ''
+  const textParts: string[] = []
   for (const item of itemList) {
     const record = asRecord(item)
     if (record.type === MessageItemType.TEXT) {
       const text = asRecord(record.text_item).text
-      if (text != null) return String(text).trim()
+      if (text != null && String(text).trim()) textParts.push(String(text).trim())
     }
     if (record.type === MessageItemType.VOICE) {
       const text = asRecord(record.voice_item).text
-      if (text != null) return String(text).trim()
+      if (text != null && String(text).trim()) textParts.push(String(text).trim())
     }
   }
-  return ''
+  const mediaItems = extractWeixinInboundMediaItems(itemList)
+  const mediaContext = formatWeixinMediaPromptContext(mediaItems)
+  if (textParts.length > 0 && mediaContext) {
+    return `${textParts.join('\n')}\n\n${mediaContext}`
+  }
+  if (textParts.length > 0) return textParts.join('\n')
+  return mediaContext
 }
 
 function buildWebhookMessage(
@@ -1708,11 +1895,30 @@ async function sendGeneratedFilesWeixin(
 
 async function postToWorkWiseWebhook(message: WeixinMessage, accountId: string): Promise<JsonRecord> {
   const settings = await resolveRuntimeContext()
-  const text = textFromItemList(message.item_list)
-  if (!text) return { reply: 'Only text messages are supported right now.' }
   const messageId = weixinMessageId(message) || generateMessageId()
+  const rawMediaItems = extractWeixinInboundMediaItems(message.item_list)
+  const savedMediaItems = rawMediaItems.length > 0
+    ? await persistWeixinInboundMedia(accountId, messageId, rawMediaItems)
+    : []
+  const plainTextParts: string[] = []
+  if (Array.isArray(message.item_list)) {
+    for (const item of message.item_list) {
+      const record = asRecord(item)
+      if (record.type === MessageItemType.TEXT) {
+        const value = asRecord(record.text_item).text
+        if (value != null && String(value).trim()) plainTextParts.push(String(value).trim())
+      } else if (record.type === MessageItemType.VOICE) {
+        const value = asRecord(record.voice_item).text
+        if (value != null && String(value).trim()) plainTextParts.push(String(value).trim())
+      }
+    }
+  }
+  const mediaContext = formatWeixinMediaPromptContext(savedMediaItems)
+  const text = [plainTextParts.join('\n'), mediaContext].filter(Boolean).join('\n\n')
+  if (!text) return { reply: '未收到可识别的文字、图片、语音或文件消息内容，请重新发送。' }
   const body = {
     ...buildWebhookMessage(message, accountId, text, messageId),
+    ...(savedMediaItems.length > 0 ? { attachments: savedMediaItems } : {}),
     channelId: settings.channelId || undefined
   }
   logInfo('weixin-bridge', `received WeChat inbound message (accountId=${accountId}, messageId=${messageId}, textLen=${text.length})`)
@@ -2672,6 +2878,9 @@ export const weixinBridgeRuntimeInternals = {
   encodeWeixinCdnAesKey,
   validateUploadedWeixinMedia,
   buildWebhookMessage,
+  textFromItemList,
+  extractWeixinInboundMediaItems,
+  persistWeixinInboundMedia,
   webhookReplyText,
   safeWeixinFailureReply,
   splitWeixinText,

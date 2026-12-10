@@ -60,7 +60,7 @@ function requireHostedWindows(env) {
 }
 
 export async function verifyPrivateWindowsCandidateTarget(directory, source, version, { baselineVersion, environment = process.env }) {
-  const acceptedTargets = { '0.5.7': '0.5.11', '0.5.9': '0.5.10', '0.5.10': '0.5.11', '0.5.11': '0.5.12', '0.5.12': '0.6.0' }
+  const acceptedTargets = { '0.5.7': '0.5.11', '0.5.9': '0.5.10', '0.5.10': '0.5.11', '0.5.11': '0.5.12', '0.5.12': '0.6.0', '0.6.0': '0.7.0' }
   assert.equal(acceptedTargets[baselineVersion], version, `The private candidate is not pinned to the ${baselineVersion} acceptance route`)
   assert.equal(environment.GITHUB_REPOSITORY, 'railwise-cn/railwise-ai')
   assert.equal(source.repository, environment.GITHUB_REPOSITORY)
@@ -116,7 +116,7 @@ async function verifiedTarget(directory, source, version, { runnerFixture = fals
     if (error.code === 'ENOENT') return null
     throw error
   })
-  if (!receipt && ((['0.5.7', '0.5.10'].includes(baselineVersion) && version === '0.5.11') || (baselineVersion === '0.5.11' && version === '0.5.12') || (baselineVersion === '0.5.12' && version === '0.6.0'))) {
+  if (!receipt && ((['0.5.7', '0.5.10'].includes(baselineVersion) && version === '0.5.11') || (baselineVersion === '0.5.11' && version === '0.5.12') || (baselineVersion === '0.5.12' && version === '0.6.0') || (baselineVersion === '0.6.0' && version === '0.7.0'))) {
     return verifyPrivateWindowsCandidateTarget(directory, source, version, { baselineVersion })
   }
   if (!runnerFixture) assert.ok(receipt, `Exact ${version} must have its immutable reviewed build receipt`)
@@ -146,7 +146,7 @@ async function verifiedTarget(directory, source, version, { runnerFixture = fals
 }
 
 async function officialBaseline(root, version) {
-  assert.ok(['0.5.7', '0.5.8', '0.5.9', '0.5.10', '0.5.11', '0.5.12'].includes(version))
+  assert.ok(['0.5.7', '0.5.8', '0.5.9', '0.5.10', '0.5.11', '0.5.12', '0.6.0'].includes(version))
   const gate = JSON.parse(execFileSync('git', ['show', `v${version}:docs/qa/release-gates/v${version}.json`], { encoding: 'utf8' }))
   const build = gate.package.reviewedBuild
   const identity = installIdentity(version, build.sourceHead)
@@ -334,13 +334,13 @@ async function main(args) {
   const currentReleaseMode = args.length === 4 || args.length === 5
   const entry = currentReleaseMode ? args[3] : 'sidebar'
   const baseVersion = overlay ? '0.5.7' : currentReleaseMode ? args[4] ?? '0.5.8' : '0.5.7'
-  const versions = { '0.5.7': '0.5.8', '0.5.8': '0.5.9', '0.5.9': '0.5.10', '0.5.10': '0.5.11', '0.5.11': '0.5.12', '0.5.12': '0.6.0' }
+  const versions = { '0.5.7': '0.5.8', '0.5.8': '0.5.9', '0.5.9': '0.5.10', '0.5.10': '0.5.11', '0.5.11': '0.5.12', '0.5.12': '0.6.0', '0.6.0': '0.7.0' }
   const targetVersion = overlay ? '0.5.11' : versions[baseVersion]
   if (overlay) {
     assert.equal(args.length, 4, 'The overlay uses the exact candidate and official 0.5.7')
   } else if (currentReleaseMode) {
     assert.ok(['sidebar', 'settings'].includes(entry))
-    assert.ok(['0.5.8', '0.5.9', '0.5.10', '0.5.11', '0.5.12'].includes(baseVersion))
+    assert.ok(['0.5.8', '0.5.9', '0.5.10', '0.5.11', '0.5.12', '0.6.0'].includes(baseVersion))
   }
   if (currentReleaseMode) args = args.slice(0, 3)
   assert.ok(args.length === 3 || args.length === 6, 'Pass exact package directory, provenance JSON, evidence directory, and optional private next package directory, provenance and version')
@@ -429,7 +429,7 @@ async function main(args) {
       if (item.isolated) {
         actual.packagedFeed = verifyInstalledIsolatedWindowsFeed(await readFile(join(installDirectory, 'resources', 'app-update.yml'), 'utf8'))
       }
-      if (['0.5.10', '0.5.11', '0.5.12', '0.6.0'].includes(item.identity.version)) {
+      if (['0.5.10', '0.5.11', '0.5.12', '0.6.0', '0.7.0'].includes(item.identity.version)) {
         const announcement = await running.cdp.wait(`(() => {
           const visible = [...document.querySelectorAll('section')].some(section =>
             ['本版更新', 'What’s new'].includes(section.getAttribute('aria-label')) && section.textContent.includes(${JSON.stringify(item.identity.version)}));

@@ -167,7 +167,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
         </button>
         <div className="mt-4 flex items-center justify-between gap-3">
           <span className={`inline-flex min-w-0 break-words items-center gap-1 text-[11px] ${isAvailable(id) ? 'text-emerald-700 dark:text-emerald-300' : 'text-ds-muted'}`}>{isAvailable(id) ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : null}{nativeStatus(id)}</span>
-          <button type="button" onClick={() => open(id, !isAvailable(id))} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')}<ArrowRight className="h-3.5 w-3.5" /></button>
+          <button type="button" data-testid={`connector-action-${id}`} aria-label={`${t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')} ${nativeName(id)}`} onClick={() => open(id, !isAvailable(id))} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')}<ArrowRight className="h-3.5 w-3.5" /></button>
         </div>
       </article>)}
       {catalog.map(entry => <article key={entry.key} className="flex min-h-[164px] flex-col rounded-xl border border-ds-border bg-ds-card p-4">
@@ -175,7 +175,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ds-subtle text-ds-muted"><PlugZap className="h-5 w-5" /></span>
           <span className="min-w-0"><span className="block text-[14px] font-semibold">{name(entry)}</span><span className="mt-1 line-clamp-2 block text-[12px] leading-5 text-ds-muted">{summary(entry)}</span></span>
         </button>
-        <div className="mt-4 flex items-center justify-between gap-3"><span className="min-w-0 break-words text-[11px] text-ds-muted">{status(entry)}</span><button type="button" onClick={() => details(entry)} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')}<ArrowRight className="h-3.5 w-3.5" /></button></div>
+        <div className="mt-4 flex items-center justify-between gap-3"><span className="min-w-0 break-words text-[11px] text-ds-muted">{status(entry)}</span><button type="button" data-testid={`connector-action-${entry.package.id}`} aria-label={`${t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')} ${name(entry)}`} onClick={() => details(entry)} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')}<ArrowRight className="h-3.5 w-3.5" /></button></div>
       </article>)}
     </div>
     {readonlyEntry ? <ReadonlyConnectorSetup entry={readonlyEntry} onClose={() => setReadonlyEntry(null)} onChanged={changed} onInstall={() => { const entry = readonlyEntry; setReadonlyEntry(null); if (onInstall) onInstall(entry); else onDetails(entry) }} /> : null}

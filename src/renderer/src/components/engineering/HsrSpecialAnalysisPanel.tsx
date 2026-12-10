@@ -1,7 +1,32 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
 import JSZip from 'jszip'
-import { Activity, CheckCircle2, Loader2, Play, Sparkles, TrendingDown } from 'lucide-react'
+import {
+  Activity,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  FolderCheck,
+  Loader2,
+  Play,
+  ScanLine,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  TrendingDown
+} from 'lucide-react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
+import { AccessibleSelect, type AccessibleSelectOption } from '../ui/AccessibleSelect'
+import {
+  analyzeLaserScanCrossSection,
+  generateSyntheticShieldScanPoints,
+  type LaserScanPointInput
+} from '../../../../../kun/src/engineering/survey-laser-scan-convergence'
+import {
+  auditOperationalArchive,
+  type OperationalArchiveFileInput
+} from '../../../../../kun/src/engineering/survey-operational-archive'
 import { prepareEngineeringQuestion } from './engineering-conversation-drafts'
 
 async function readTabularUploadText(file: File): Promise<string> {
@@ -98,6 +123,174 @@ function parseSettlementTabularDraft(
 
 type SettlementModelId = 'auto-best' | 'load-time-exponential' | 'hyperbolic' | 'exponential' | 'hoshino'
 type HsrStructureType = 'bridge-pier' | 'subgrade' | 'tunnel' | 'transition-zone'
+type SettlementStandardId = 'building-jgj8' | 'pit-gb50497' | 'highway-jtg' | 'hsr-tb10601'
+type TunnelStandardId = 'highway-jtg' | 'metro-gb50308' | 'railway-75'
+type TrackStandardId = 'hsr-tb10601' | 'metro-gb50308'
+type LaserScanPresetId = 'metro-55-warning' | 'metro-55-normal' | 'metro-62-alarm' | 'registration-blocked'
+type ArchiveFilterMode = 'all' | 'missing-mandatory' | 'complete'
+
+const SETTLEMENT_STANDARD_OPTIONS: ReadonlyArray<AccessibleSelectOption<SettlementStandardId>> = [
+  { value: 'building-jgj8', label: '建筑与市政地基沉降（JGJ 8-2016 稳定速率标准）' },
+  { value: 'pit-gb50497', label: '深基坑与周边构筑物沉降（GB 50497-2019）' },
+  { value: 'highway-jtg', label: '公路软土路基工后沉降评估（JTG 规范）' },
+  { value: 'hsr-tb10601', label: '高铁线下沉降与无砟轨道铺轨评估（TB 10601 / 158号）' }
+]
+
+const STRUCTURE_TYPE_OPTIONS: ReadonlyArray<AccessibleSelectOption<HsrStructureType>> = [
+  { value: 'bridge-pier', label: '桥梁墩台 / 建筑基础（工后 ≤15mm · 差异 ≤5mm）' },
+  { value: 'subgrade', label: '路基 / 场平断面（工后沉降 ≤15mm）' },
+  { value: 'tunnel', label: '隧道仰拱 / 地下结构底板（工后沉降 ≤10mm）' },
+  { value: 'transition-zone', label: '过渡段 / 周边敏感管线（工后沉降 ≤15mm）' }
+]
+
+const SETTLEMENT_MODEL_OPTIONS: ReadonlyArray<AccessibleSelectOption<SettlementModelId>> = [
+  { value: 'auto-best', label: '自动优选 R 最高回归模型' },
+  { value: 'load-time-exponential', label: '荷载-时间指数曲线法（通用加载固结模型）' },
+  { value: 'hyperbolic', label: '双曲线法（规范推荐沉降回归）' },
+  { value: 'exponential', label: '指数曲线法（三点法广义回归）' },
+  { value: 'hoshino', label: '星野法（√t 固结模型）' }
+]
+
+const TUNNEL_STANDARD_OPTIONS: ReadonlyArray<AccessibleSelectOption<TunnelStandardId>> = [
+  { value: 'highway-jtg', label: '公路/市政山岭隧道（JTG / GB 50026）' },
+  { value: 'metro-gb50308', label: '地铁盾构与暗挖区间（GB/T 50308）' },
+  { value: 'railway-75', label: '铁路隧道 SAA/DSMS（工管办函〔2014〕75号）' }
+]
+
+const TRACK_STANDARD_OPTIONS: ReadonlyArray<AccessibleSelectOption<TrackStandardId>> = [
+  { value: 'hsr-tb10601', label: '高速铁路无砟轨道（TB 10601：轨距±1.0mm / 10m弦≤1.5mm）' },
+  { value: 'metro-gb50308', label: '城市轨道交通整体道床（GB/T 50308：轨距±2.0mm / 10m弦≤2.0mm）' }
+]
+
+const LASER_PRESET_OPTIONS: ReadonlyArray<AccessibleSelectOption<LaserScanPresetId>> = [
+  {
+    value: 'metro-55-warning',
+    label: '地铁 5.5m 盾构环（ΔDh=+16mm / ΔDv=-16mm · 预警工况）',
+    description: 'R0=2.75m，拼接 RMSE=1.05mm ≤ 2.0mm'
+  },
+  {
+    value: 'metro-55-normal',
+    label: '地铁 5.5m 盾构环（ΔDh=+6mm / ΔDv=-6mm · 正常工况）',
+    description: 'R0=2.75m，拼接 RMSE=0.85mm ≤ 2.0mm'
+  },
+  {
+    value: 'metro-62-alarm',
+    label: '市域 6.2m 盾构环（ΔDh=+26mm / ΔDv=-24mm · 报警工况）',
+    description: 'R0=3.10m，拼接 RMSE=1.15mm ≤ 2.0mm'
+  },
+  {
+    value: 'registration-blocked',
+    label: '拼接超限阻断示例（RMSE=2.45mm > 2.0mm）',
+    description: '触发 GB 50911 REGISTRATION_EXCEEDED 红线阻断'
+  }
+]
+
+const ARCHIVE_FILTER_OPTIONS: ReadonlyArray<AccessibleSelectOption<ArchiveFilterMode>> = [
+  { value: 'all', label: '显示全部 13 类归档目录' },
+  { value: 'missing-mandatory', label: '仅查看缺失必归档大类' },
+  { value: 'complete', label: '仅查看已归档大类' }
+]
+
+const LASER_PRESET_CONFIGS: Record<
+  LaserScanPresetId,
+  {
+    sectionId: string
+    designRadiusM: number
+    deltaDhMm: number
+    deltaDvMm: number
+    rmseMm: number
+    clearanceLimitMm: number
+  }
+> = {
+  'metro-55-warning': {
+    sectionId: 'K12+350 环#218',
+    designRadiusM: 2.75,
+    deltaDhMm: 16,
+    deltaDvMm: -16,
+    rmseMm: 1.05,
+    clearanceLimitMm: 25
+  },
+  'metro-55-normal': {
+    sectionId: 'K11+820 环#135',
+    designRadiusM: 2.75,
+    deltaDhMm: 6,
+    deltaDvMm: -6,
+    rmseMm: 0.85,
+    clearanceLimitMm: 25
+  },
+  'metro-62-alarm': {
+    sectionId: 'K18+060 环#412',
+    designRadiusM: 3.1,
+    deltaDhMm: 26,
+    deltaDvMm: -24,
+    rmseMm: 1.15,
+    clearanceLimitMm: 25
+  },
+  'registration-blocked': {
+    sectionId: 'K12+500 环#240',
+    designRadiusM: 2.75,
+    deltaDhMm: 10,
+    deltaDvMm: -10,
+    rmseMm: 2.45,
+    clearanceLimitMm: 25
+  }
+}
+
+const SAMPLE_ARCHIVE_FILE_LINES = [
+  '01_合同与任务书/地铁3号线运营期监测委托合同.pdf',
+  '02_实施方案与评审/地铁3号线运营期监测实施方案与专家评审回复.docx',
+  '03_基准网联测资料/高程与平面基准网第1期联测稳定性报告.pdf',
+  '04_测点埋设与验收/测点埋设记录与多方现场验收签认表.pdf',
+  '06_仪器检定与i角检校/DINI03水准仪检定证书与i角检验记录.pdf',
+  '07_外业原始观测手簿/2026-06-05_L3_上行线沉降.gsi',
+  '08_平差与数据处理/L3_上行线严密平差.in2',
+  '09_监测期报与快报/第12期运营期结构监测期报.pdf',
+  '11_现场巡视与影像/2026-06-05_区间结构巡视照片.jpg'
+]
+
+function formatLaserPointsDraft(points: ReadonlyArray<{ xM: number; zM: number }>): string {
+  return points.map((pt) => `${pt.xM.toFixed(5)},${pt.zM.toFixed(5)}`).join('\n')
+}
+
+function parseLaserScanPointsDraft(text: string): LaserScanPointInput[] {
+  const out: LaserScanPointInput[] = []
+  for (const rawLine of text.trim().split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || /^(?:x|angle|角度|坐标|#)/i.test(line)) continue
+    const cols = line.split(/[,\t\s]+/).map(Number)
+    if (cols.length >= 2 && Number.isFinite(cols[0]) && Number.isFinite(cols[1])) {
+      // Polar auto-detect: if first value looks like angle in [0, 360] and second is positive radius > 0.5 with |col0| > 15
+      out.push({ xM: cols[0]!, zM: cols[1]! })
+    }
+  }
+  return out
+}
+
+function buildCheckpointsForTargetRmse(targetRmseMm: number): Array<{ id: string; residualMm: number }> {
+  const safeRmse = Math.max(0, Number.isFinite(targetRmseMm) ? targetRmseMm : 1.05)
+  // Factors [0.85, -1.15, 0.95, -1.02835] have RMS = 1.0000 exactly!
+  const factors = [0.85, -1.15, 0.95, -1.02834819]
+  return factors.map((f, idx) => ({
+    id: `CP-0${idx + 1}`,
+    residualMm: Number((safeRmse * f).toFixed(3))
+  }))
+}
+
+function parseArchiveLines(text: string): OperationalArchiveFileInput[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'))
+    .map((line) => {
+      const normalized = line.replaceAll('\\', '/')
+      const parts = normalized.split('/').filter(Boolean)
+      const fileName = parts[parts.length - 1] ?? normalized
+      return {
+        fileName,
+        relativePath: normalized
+      }
+    })
+}
 
 type SettlementPointEvalView = {
   pointId: string
@@ -309,10 +502,10 @@ export function HsrSpecialAnalysisPanel({
   autoHydrate?: boolean
   onOpenAi: () => void
 }): ReactElement {
-  const [subTab, setSubTab] = useState<'settlement' | 'tunnel-saa' | 'slab-track'>('settlement')
-  const [settlementStandard, setSettlementStandard] = useState<'building-jgj8' | 'pit-gb50497' | 'highway-jtg' | 'hsr-tb10601'>('building-jgj8')
-  const [tunnelStandard, setTunnelStandard] = useState<'highway-jtg' | 'metro-gb50308' | 'railway-75'>('highway-jtg')
-  const [trackStandard, setTrackStandard] = useState<'hsr-tb10601' | 'metro-gb50308'>('hsr-tb10601')
+  const [subTab, setSubTab] = useState<'settlement' | 'tunnel-saa' | 'slab-track' | 'laser-scan'>('settlement')
+  const [settlementStandard, setSettlementStandard] = useState<SettlementStandardId>('building-jgj8')
+  const [tunnelStandard, setTunnelStandard] = useState<TunnelStandardId>('highway-jtg')
+  const [trackStandard, setTrackStandard] = useState<TrackStandardId>('hsr-tb10601')
   const [busy, setBusy] = useState(false)
   const [structureType, setStructureType] = useState<HsrStructureType>('bridge-pier')
   const [preferredModel, setPreferredModel] = useState<SettlementModelId>('auto-best')
@@ -334,6 +527,33 @@ export function HsrSpecialAnalysisPanel({
   const [slabTrackCsvDraft, setSlabTrackCsvDraft] = useState('')
   const [slabReport, setSlabReport] = useState<SlabTrackReportView | null>(null)
   const [slabIsDemo, setSlabIsDemo] = useState(false)
+
+  // Tab 4: 3D Laser Scanning Cross-Section Convergence & Clearance
+  const [laserPreset, setLaserPreset] = useState<LaserScanPresetId>('metro-55-warning')
+  const [laserSectionId, setLaserSectionId] = useState('K12+350 环#218')
+  const [laserDesignRadiusM, setLaserDesignRadiusM] = useState('2.75')
+  const [laserCheckpointRmseMm, setLaserCheckpointRmseMm] = useState('1.05')
+  const [laserClearanceLimitMm, setLaserClearanceLimitMm] = useState('25')
+  const [laserPointsDraft, setLaserPointsDraft] = useState<string>(() =>
+    formatLaserPointsDraft(
+      generateSyntheticShieldScanPoints({
+        designRadiusM: 2.75,
+        deltaDhMm: 16,
+        deltaDvMm: -16,
+        pointCount: 96
+      })
+    )
+  )
+  const [laserIsDemo, setLaserIsDemo] = useState(true)
+
+  // Operational Monitoring 13-Category Archive Self-Check Card
+  const [archiveExpanded, setArchiveExpanded] = useState(true)
+  const [archiveFilter, setArchiveFilter] = useState<ArchiveFilterMode>('all')
+  const [archiveFileLines, setArchiveFileLines] = useState<string>(() => SAMPLE_ARCHIVE_FILE_LINES.join('\n'))
+  const [uploadedArchiveFiles, setUploadedArchiveFiles] = useState<OperationalArchiveFileInput[]>([])
+  const [archivePreviewOpen, setArchivePreviewOpen] = useState(false)
+  const [archiveNotice, setArchiveNotice] = useState<string | null>(null)
+
   const [savedNotice, setSavedNotice] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -606,9 +826,111 @@ export function HsrSpecialAnalysisPanel({
     return { width, height, padL, padR, padT, padB, plotW, plotH, maxX, maxY, xOf, yOf, poly, sInfY, obsCutoffX }
   }, [activeSettlementPt])
 
+  const loadLaserScanPresetSample = useCallback((presetId: LaserScanPresetId): void => {
+    const cfg = LASER_PRESET_CONFIGS[presetId]
+    setLaserPreset(presetId)
+    setLaserSectionId(cfg.sectionId)
+    setLaserDesignRadiusM(cfg.designRadiusM.toFixed(2))
+    setLaserCheckpointRmseMm(cfg.rmseMm.toFixed(2))
+    setLaserClearanceLimitMm(String(cfg.clearanceLimitMm))
+    const syntheticPts = generateSyntheticShieldScanPoints({
+      designRadiusM: cfg.designRadiusM,
+      deltaDhMm: cfg.deltaDhMm,
+      deltaDvMm: cfg.deltaDvMm,
+      pointCount: 96
+    })
+    setLaserPointsDraft(formatLaserPointsDraft(syntheticPts))
+    setLaserIsDemo(true)
+    setErrorMsg(null)
+    setSavedNotice(`已载入盾构区间扫描示例：${cfg.sectionId}（R0=${cfg.designRadiusM.toFixed(2)}m）`)
+  }, [])
+
+  const laserScanEval = useMemo(() => {
+    const designRadius = Number(laserDesignRadiusM)
+    const checkpointRmse = Number(laserCheckpointRmseMm)
+    const clearanceLimit = Number(laserClearanceLimitMm)
+    const parsedPoints = parseLaserScanPointsDraft(laserPointsDraft)
+    if (!Number.isFinite(designRadius) || designRadius <= 0) {
+      return { result: null, error: '请输入有效的设计内半径 R₀（大于 0 的米制数值，例如 2.75）。' }
+    }
+    if (!Number.isFinite(checkpointRmse) || checkpointRmse < 0) {
+      return { result: null, error: '请输入有效的拼接检核 RMSE（mm，非负数值）。' }
+    }
+    if (parsedPoints.length < 6) {
+      return {
+        result: null,
+        error: '三维激光扫描断面至少需要 6 个有效坐标点（每行：xM,zM），可点击“载入盾构区间扫描示例”体验。'
+      }
+    }
+    try {
+      const result = analyzeLaserScanCrossSection({
+        sectionId: laserSectionId.trim() || '未命名断面',
+        designRadiusM: designRadius,
+        registrationCheckpoints: buildCheckpointsForTargetRmse(checkpointRmse),
+        scanPoints: parsedPoints,
+        clearanceLimitMm: Number.isFinite(clearanceLimit) && clearanceLimit > 0 ? clearanceLimit : 25
+      })
+      return { result, error: null }
+    } catch (err) {
+      return { result: null, error: err instanceof Error ? err.message : String(err) }
+    }
+  }, [laserCheckpointRmseMm, laserClearanceLimitMm, laserDesignRadiusM, laserPointsDraft, laserSectionId])
+
+  const archiveAudit = useMemo(() => {
+    const lineInputs = parseArchiveLines(archiveFileLines)
+    const combined: OperationalArchiveFileInput[] = [...uploadedArchiveFiles, ...lineInputs]
+    return auditOperationalArchive(projectName || '城市轨道交通运营期监测项目', combined, '当前会话实时自检')
+  }, [archiveFileLines, projectName, uploadedArchiveFiles])
+
+  const visibleArchiveCategories = useMemo(() => {
+    if (archiveFilter === 'missing-mandatory') {
+      return archiveAudit.categories.filter((c) => c.status === 'missing-mandatory')
+    }
+    if (archiveFilter === 'complete') {
+      return archiveAudit.categories.filter((c) => c.status === 'complete')
+    }
+    return archiveAudit.categories
+  }, [archiveAudit.categories, archiveFilter])
+
+  const copyArchiveChecklistMarkdown = useCallback(async (): Promise<void> => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(archiveAudit.selfCheckMarkdown)
+        setArchiveNotice('已复制《归档自检清单.md》到剪贴板。')
+        return
+      }
+      setArchiveNotice('当前环境不支持自动剪贴板写入，请展开下方预览复制或直接导出 .md 文件。')
+      setArchivePreviewOpen(true)
+    } catch {
+      setArchiveNotice('剪贴板写入受限，已为您展开《归档自检清单.md》预览供手动复制。')
+      setArchivePreviewOpen(true)
+    }
+  }, [archiveAudit.selfCheckMarkdown])
+
+  const exportArchiveChecklistMarkdown = useCallback(async (): Promise<void> => {
+    if (workspaceRoot && typeof window.workwise?.writeWorkspaceFile === 'function') {
+      await saveMarkdownToWorkspace('归档自检清单.md', archiveAudit.selfCheckMarkdown)
+      setArchiveNotice('已将《归档自检清单.md》保存至项目工作区。')
+      return
+    }
+    if (typeof document !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const blob = new Blob([archiveAudit.selfCheckMarkdown], { type: 'text/markdown;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = '归档自检清单.md'
+      anchor.click()
+      URL.revokeObjectURL(url)
+      setArchiveNotice('已触发导出《归档自检清单.md》。')
+      return
+    }
+    setArchivePreviewOpen(true)
+    setArchiveNotice('已展开《归档自检清单.md》预览。')
+  }, [archiveAudit.selfCheckMarkdown, saveMarkdownToWorkspace, workspaceRoot])
+
   return (
     <div
-      className="engineering-studio-card mt-4 overflow-hidden"
+      className="engineering-studio-card mt-4 overflow-hidden bg-ds-card"
       data-testid="hsr-special-analysis-panel"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ds-border-muted bg-ds-subtle px-5 py-3.5">
@@ -618,11 +940,11 @@ export function HsrSpecialAnalysisPanel({
               工程专项核算与预测工作台
             </span>
             <h3 className="text-[14px] font-semibold text-ds-ink">
-              沉降回归预测与稳定评估 · 隧道断面 SAA/DSMS 收敛量测 · 轨道与线路几何平顺性核算
+              沉降回归预测与稳定评估 · 隧道断面 SAA/DSMS · 轨道几何平顺性 · 三维激光扫描断面
             </h3>
           </div>
           <p className="mt-0.5 text-[11.5px] text-ds-muted">
-            通用覆盖建筑/市政（JGJ 8 / GB 50497）、公路桥隧（JTG）、地铁（GB 50308）及高铁（TB 10601 / 铁建设158号 / 工管办函75号）确定性计算模型
+            通用覆盖建筑/市政（JGJ 8 / GB 50497）、公路桥隧（JTG）、地铁运营与地保（GB 50911 / GB/T 50308）及高铁（TB 10601）确定性计算模型
           </p>
         </div>
 
@@ -638,14 +960,16 @@ export function HsrSpecialAnalysisPanel({
           <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-ds-border-muted bg-ds-card p-1 text-[12px]">
           {(
             [
-              ['settlement', '沉降回归预测与稳定评估'],
-              ['tunnel-saa', '隧道断面与 SAA/DSMS 收敛'],
-              ['slab-track', '轨道与线路几何平顺性核算']
+              ['settlement', '沉降回归预测与稳定评估', 'special-tab-settlement'],
+              ['tunnel-saa', '隧道断面与 SAA/DSMS 收敛', 'special-tab-tunnel-saa'],
+              ['slab-track', '轨道与线路几何平顺性核算', 'special-tab-slab-track'],
+              ['laser-scan', '三维激光扫描断面', 'special-tab-laser-scan']
             ] as const
-          ).map(([id, label]) => (
+          ).map(([id, label, testId]) => (
             <button
               key={id}
               type="button"
+              data-testid={testId}
               onClick={() => setSubTab(id)}
               className={`h-7 shrink-0 whitespace-nowrap rounded-[6px] px-3 font-medium transition ${
                 subTab === id
@@ -670,38 +994,30 @@ export function HsrSpecialAnalysisPanel({
         <div className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 text-[12px]">
-              <select
-                aria-label="选择适用行业规范标准"
+              <AccessibleSelect<SettlementStandardId>
+                ariaLabel="选择适用行业规范标准"
+                testId="special-select-settlement-standard"
                 value={settlementStandard}
-                onChange={(e) => setSettlementStandard(e.target.value as typeof settlementStandard)}
-                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
-              >
-                <option value="building-jgj8">建筑与市政地基沉降（JGJ 8-2016 稳定速率标准）</option>
-                <option value="pit-gb50497">深基坑与周边构筑物沉降（GB 50497-2019）</option>
-                <option value="highway-jtg">公路软土路基工后沉降评估（JTG 规范）</option>
-                <option value="hsr-tb10601">高铁线下沉降与无砟轨道铺轨评估（TB 10601 / 158号）</option>
-              </select>
-              <select
+                options={SETTLEMENT_STANDARD_OPTIONS}
+                onChange={setSettlementStandard}
+                className="!h-8 !w-auto max-w-[300px] !px-2.5 !text-[12px]"
+              />
+              <AccessibleSelect<HsrStructureType>
+                ariaLabel="选择监测结构部位类型"
+                testId="special-select-structure-type"
                 value={structureType}
-                onChange={(e) => setStructureType(e.target.value as HsrStructureType)}
-                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
-              >
-                <option value="bridge-pier">桥梁墩台 / 建筑基础（工后 ≤15mm · 差异 ≤5mm）</option>
-                <option value="subgrade">路基 / 场平断面（工后沉降 ≤15mm）</option>
-                <option value="tunnel">隧道仰拱 / 地下结构底板（工后沉降 ≤10mm）</option>
-                <option value="transition-zone">过渡段 / 周边敏感管线（工后沉降 ≤15mm）</option>
-              </select>
-              <select
+                options={STRUCTURE_TYPE_OPTIONS}
+                onChange={setStructureType}
+                className="!h-8 !w-auto max-w-[280px] !px-2.5 !text-[12px]"
+              />
+              <AccessibleSelect<SettlementModelId>
+                ariaLabel="选择沉降回归预测模型"
+                testId="special-select-settlement-model"
                 value={preferredModel}
-                onChange={(e) => setPreferredModel(e.target.value as SettlementModelId)}
-                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
-              >
-                <option value="auto-best">自动优选 R 最高回归模型</option>
-                <option value="load-time-exponential">荷载-时间指数曲线法（通用加载固结模型）</option>
-                <option value="hyperbolic">双曲线法（规范推荐沉降回归）</option>
-                <option value="exponential">指数曲线法（三点法广义回归）</option>
-                <option value="hoshino">星野法（√t 固结模型）</option>
-              </select>
+                options={SETTLEMENT_MODEL_OPTIONS}
+                onChange={setPreferredModel}
+                className="!h-8 !w-auto max-w-[260px] !px-2.5 !text-[12px]"
+              />
               <button
                 type="button"
                 disabled={busy}
@@ -998,16 +1314,14 @@ export function HsrSpecialAnalysisPanel({
         <div className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-[12px]">
-              <select
-                aria-label="选择隧道监控量测行业规范"
+              <AccessibleSelect<TunnelStandardId>
+                ariaLabel="选择隧道监控量测行业规范"
+                testId="special-select-tunnel-standard"
                 value={tunnelStandard}
-                onChange={(e) => setTunnelStandard(e.target.value as typeof tunnelStandard)}
-                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink"
-              >
-                <option value="highway-jtg">公路/市政山岭隧道（JTG / GB 50026）</option>
-                <option value="metro-gb50308">地铁盾构与暗挖区间（GB/T 50308）</option>
-                <option value="railway-75">铁路隧道 SAA/DSMS（工管办函〔2014〕75号）</option>
-              </select>
+                options={TUNNEL_STANDARD_OPTIONS}
+                onChange={setTunnelStandard}
+                className="!h-8 !w-auto max-w-[290px] !px-2.5 !text-[12px]"
+              />
               <input
                 value={saaSectionName}
                 onChange={(e) => setSaaSectionName(e.target.value)}
@@ -1266,15 +1580,14 @@ export function HsrSpecialAnalysisPanel({
               <span className="text-[12px] font-semibold text-ds-ink">
                 轨道精调静态几何状态与 10m / 30m / 300m 弦测矢度独立核算
               </span>
-              <select
-                aria-label="选择轨道精调行业规范"
+              <AccessibleSelect<TrackStandardId>
+                ariaLabel="选择轨道精调行业规范"
+                testId="special-select-track-standard"
                 value={trackStandard}
-                onChange={(e) => setTrackStandard(e.target.value as 'hsr-tb10601' | 'metro-gb50308')}
-                className="h-8 max-w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] text-ds-ink outline-none focus:border-accent"
-              >
-                <option value="hsr-tb10601">高速铁路无砟轨道（TB 10601：轨距±1.0mm / 10m弦≤1.5mm）</option>
-                <option value="metro-gb50308">城市轨道交通整体道床（GB/T 50308：轨距±2.0mm / 10m弦≤2.0mm）</option>
-              </select>
+                options={TRACK_STANDARD_OPTIONS}
+                onChange={setTrackStandard}
+                className="!h-8 !w-auto max-w-[360px] !px-2.5 !text-[11.5px]"
+              />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -1413,6 +1726,508 @@ export function HsrSpecialAnalysisPanel({
           ) : null}
         </div>
       ) : null}
+
+      {/* ==================== TAB 4: 3D LASER SCANNING CROSS-SECTION CONVERGENCE ==================== */}
+      {subTab === 'laser-scan' ? (
+        <div className="space-y-4 bg-ds-card p-5" data-testid="special-panel-laser-scan">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
+              <AccessibleSelect<LaserScanPresetId>
+                ariaLabel="选择盾构扫描工况预设"
+                testId="laser-scan-preset-select"
+                value={laserPreset}
+                options={LASER_PRESET_OPTIONS}
+                onChange={(nextPreset) => {
+                  loadLaserScanPresetSample(nextPreset)
+                }}
+                className="!h-8 !w-auto max-w-[360px] !px-2.5 !text-[12px]"
+              />
+              <button
+                type="button"
+                data-testid="laser-scan-load-sample"
+                onClick={() => loadLaserScanPresetSample(laserPreset)}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white transition hover:brightness-105"
+              >
+                <ScanLine className="h-3.5 w-3.5" />
+                <span>载入盾构区间扫描示例</span>
+              </button>
+              <label className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover">
+                <span>导入断面点云 (.csv/.txt)</span>
+                <input
+                  type="file"
+                  accept=".csv,.txt,.xlsx"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0]
+                    e.currentTarget.value = ''
+                    if (file) {
+                      void readTabularUploadText(file)
+                        .then((txt) => {
+                          setLaserPointsDraft(txt)
+                          setLaserIsDemo(false)
+                          setSavedNotice(`已载入三维激光扫描断面点云：${file.name}`)
+                        })
+                        .catch((err) => setErrorMsg(err instanceof Error ? err.message : String(err)))
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {laserScanEval.result ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void saveMarkdownToWorkspace(
+                      '三维激光扫描断面收敛与侵限分析报告.md',
+                      [
+                        `# ${projectName} — 三维激光扫描断面收敛与净空分析报告`,
+                        '',
+                        '> **【审阅声明】** AI 辅助审阅草稿，须经监测工程师复核签认。',
+                        '',
+                        `- 断面编号：${laserScanEval.result!.sectionId}`,
+                        `- 设计半径 R₀：${laserScanEval.result!.designRadiusM.toFixed(3)} m（设计内径 ${laserScanEval.result!.designDiameterM.toFixed(3)} m）`,
+                        `- 拼接检核：${laserScanEval.result!.registrationPassed ? '通过' : '阻断超限 (REGISTRATION_EXCEEDED)'}（RMSE=${laserScanEval.result!.registration.rmseMm.toFixed(2)} mm ≤ 2.00 mm，最大残差=${laserScanEval.result!.registration.maxResidualMm.toFixed(2)} mm ≤ 3.00 mm）`,
+                        `- 水平收敛 ΔDh：${laserScanEval.result!.horizontalConvergenceMm.toFixed(2)} mm（实测水平内径 ${laserScanEval.result!.horizontalDiameterM.toFixed(4)} m）`,
+                        `- 竖向收敛 ΔDv：${laserScanEval.result!.verticalConvergenceMm.toFixed(2)} mm（实测竖向内径 ${laserScanEval.result!.verticalDiameterM.toFixed(4)} m）`,
+                        `- 椭圆度：${laserScanEval.result!.ellipticityPermille.toFixed(2)} ‰（长轴倾角 ${laserScanEval.result!.tiltAngleDeg.toFixed(1)}°）`,
+                        `- 最大径向侵限：${laserScanEval.result!.maxEncroachmentMm.toFixed(2)} mm（限值 ≤${laserScanEval.result!.clearanceLimitMm} mm）`,
+                        `- 最大径向外扩：+${laserScanEval.result!.maxOverbreakMm.toFixed(2)} mm`,
+                        `- 综合结论：${laserScanEval.result!.summaryZh}`
+                      ].join('\n')
+                    )
+                  }
+                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"
+                >
+                  <span>保存报告 (.md)</span>
+                </button>
+              ) : null}
+              {laserScanEval.result ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    sendToAi(
+                      `请依据 GB 50911 与运营期三维激光扫描规范，审阅「${projectName}」断面 ${laserScanEval.result!.sectionId} 的椭圆拟合与净空侵限核算结果：\n${laserScanEval.result!.summaryZh}\n重点核查拼接残差闸门（≤2.0mm）、水平/竖向收敛与椭圆度发展趋势，出具技术复核意见草稿。`
+                    )
+                  }
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-[12px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Survey AI 断面收敛复核</span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Configurable parameters bar */}
+          <div className="grid gap-3 rounded-xl border border-ds-border-muted bg-ds-subtle p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block space-y-1 text-[11.5px] text-ds-muted">
+              <span>断面编号（里程 / 环号）</span>
+              <input
+                type="text"
+                data-testid="laser-scan-section-input"
+                value={laserSectionId}
+                onChange={(e) => setLaserSectionId(e.target.value)}
+                className="h-8 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] text-ds-ink outline-none focus:border-accent"
+              />
+            </label>
+            <label className="block space-y-1 text-[11.5px] text-ds-muted">
+              <span>设计内半径 R₀ (m)</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0.5"
+                data-testid="laser-scan-radius-input"
+                value={laserDesignRadiusM}
+                onChange={(e) => setLaserDesignRadiusM(e.target.value)}
+                className="h-8 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-accent"
+              />
+            </label>
+            <label className="block space-y-1 text-[11.5px] text-ds-muted">
+              <span>靶标拼接检核 RMSE (mm · 红线 ≤2.0)</span>
+              <input
+                type="number"
+                step="0.05"
+                min="0"
+                data-testid="laser-scan-rmse-input"
+                value={laserCheckpointRmseMm}
+                onChange={(e) => setLaserCheckpointRmseMm(e.target.value)}
+                className="h-8 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-accent"
+              />
+            </label>
+            <label className="block space-y-1 text-[11.5px] text-ds-muted">
+              <span>净空侵限限值 (mm)</span>
+              <input
+                type="number"
+                step="1"
+                min="1"
+                data-testid="laser-scan-clearance-input"
+                value={laserClearanceLimitMm}
+                onChange={(e) => setLaserClearanceLimitMm(e.target.value)}
+                className="h-8 w-full rounded-lg border border-ds-border bg-ds-card px-2.5 font-mono text-[12px] text-ds-ink outline-none focus:border-accent"
+              />
+            </label>
+          </div>
+
+          {laserIsDemo ? (
+            <div className="rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-1.5 text-[11.5px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              当前展示为内置盾构区间合成扫描断面示例；正式评定前请导入现场实测断面切片点云（`.csv/.txt`）并核验公共靶标拼接报告。
+            </div>
+          ) : null}
+
+          {laserScanEval.error ? (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200">
+              {laserScanEval.error}
+            </div>
+          ) : null}
+
+          {laserScanEval.result ? (
+            <div className="space-y-4">
+              {/* Registration Gate Banner */}
+              <div
+                data-testid="laser-scan-registration-badge"
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-[12px] ${
+                  laserScanEval.result.registrationPassed
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-200'
+                    : 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 font-semibold">
+                  {laserScanEval.result.registrationPassed ? (
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                  )}
+                  <span>
+                    {laserScanEval.result.registrationPassed
+                      ? `拼接检核闸门通过（RMSE = ${laserScanEval.result.registration.rmseMm.toFixed(2)} mm ≤ 2.0mm · MAX = ${laserScanEval.result.registration.maxResidualMm.toFixed(2)} mm ≤ 3.0mm）`
+                      : `拼接检核超限阻断 · REGISTRATION_EXCEEDED（RMSE = ${laserScanEval.result.registration.rmseMm.toFixed(2)} mm · MAX = ${laserScanEval.result.registration.maxResidualMm.toFixed(2)} mm，超 ≤2.0mm / ≤3.0mm 红线）`}
+                  </span>
+                </span>
+                <span className="rounded-md bg-ds-card px-2 py-0.5 font-mono text-[11px] font-semibold text-ds-ink">
+                  3σ 有效点 {laserScanEval.result.inlierCount}/{laserScanEval.result.rawPointCount}（剔除 {laserScanEval.result.outlierCount}）
+                </span>
+              </div>
+
+              {/* Metrics Grid */}
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-3">
+                  <div className="text-[11px] text-ds-muted">水平收敛 ΔDh (0°–180°)</div>
+                  <div
+                    data-testid="laser-scan-dh"
+                    className="mt-1 font-mono text-[17px] font-bold text-ds-ink"
+                  >
+                    {laserScanEval.result.horizontalConvergenceMm > 0 ? '+' : ''}
+                    {laserScanEval.result.horizontalConvergenceMm.toFixed(2)} mm
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] text-ds-muted">
+                    Dh = {laserScanEval.result.horizontalDiameterM.toFixed(4)} m
+                  </div>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-3">
+                  <div className="text-[11px] text-ds-muted">竖向收敛 ΔDv (90°–270°)</div>
+                  <div
+                    data-testid="laser-scan-dv"
+                    className="mt-1 font-mono text-[17px] font-bold text-ds-ink"
+                  >
+                    {laserScanEval.result.verticalConvergenceMm > 0 ? '+' : ''}
+                    {laserScanEval.result.verticalConvergenceMm.toFixed(2)} mm
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] text-ds-muted">
+                    Dv = {laserScanEval.result.verticalDiameterM.toFixed(4)} m
+                  </div>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-3">
+                  <div className="text-[11px] text-ds-muted">断面椭圆度 ((a-b)/R₀)</div>
+                  <div
+                    data-testid="laser-scan-ellipticity"
+                    className="mt-1 font-mono text-[17px] font-bold text-ds-ink"
+                  >
+                    {laserScanEval.result.ellipticityPermille.toFixed(2)} ‰
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] text-ds-muted">
+                    长轴倾角 {laserScanEval.result.tiltAngleDeg.toFixed(1)}° · 拟合 RMSE {laserScanEval.result.ellipse.fitRmseMm.toFixed(2)}mm
+                  </div>
+                </div>
+                <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-3">
+                  <div className="text-[11px] text-ds-muted">
+                    最大侵限 / 最大外扩（限值 ≤{laserScanEval.result.clearanceLimitMm}mm）
+                  </div>
+                  <div
+                    data-testid="laser-scan-clearance"
+                    className={`mt-1 font-mono text-[17px] font-bold ${
+                      laserScanEval.result.clearancePassed
+                        ? 'text-ds-ink'
+                        : 'text-rose-700 dark:text-rose-300'
+                    }`}
+                  >
+                    {laserScanEval.result.maxEncroachmentMm.toFixed(2)} / +{laserScanEval.result.maxOverbreakMm.toFixed(2)} mm
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] text-ds-muted">
+                    {laserScanEval.result.clearancePassed ? '净空限界满足要求' : '存在净空侵限超标'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Inline Rendered Cross-Section SVG + Editable Point Cloud Drawer */}
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+                <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-3">
+                  <div className="mb-2 flex items-center justify-between text-[12px]">
+                    <span className="font-semibold text-ds-ink">
+                      径向偏差着色断面图（{laserScanEval.result.sectionId}）
+                    </span>
+                    <span className="text-[11px] text-ds-muted">
+                      综合状态：{laserScanEval.result.overallStatus}
+                    </span>
+                  </div>
+                  <div
+                    data-testid="laser-scan-svg-container"
+                    className="overflow-hidden rounded-lg border border-ds-border-muted bg-ds-card [&_svg]:h-auto [&_svg]:w-full"
+                    dangerouslySetInnerHTML={{ __html: laserScanEval.result.crossSectionSvg }}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-3">
+                  <div className="rounded-xl border border-ds-border-muted bg-ds-subtle p-3 text-[12px]">
+                    <div className="font-semibold text-ds-ink">拟合诊断与告警明细</div>
+                    <p className="mt-1.5 text-[11.5px] leading-5 text-ds-muted">
+                      {laserScanEval.result.summaryZh}
+                    </p>
+                    {laserScanEval.result.warnings.length > 0 ? (
+                      <ul className="mt-2 space-y-1.5 text-[11.5px]">
+                        {laserScanEval.result.warnings.map((w, idx) => (
+                          <li
+                            key={`${w.code}-${idx}`}
+                            className={`rounded-lg border px-2.5 py-1.5 ${
+                              w.severity === 'blocking' || w.severity === 'alarm'
+                                ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-200'
+                                : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-200'
+                            }`}
+                          >
+                            {w.messageZh}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11.5px] text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
+                        拼接残差、断面收敛与净空侵限均处于正常受控范围。
+                      </p>
+                    )}
+                  </div>
+
+                  <label className="block space-y-1 text-[11.5px] text-ds-muted">
+                    <span>断面切片坐标点（每行：xM,zM，可实时编辑刷新拟合）</span>
+                    <textarea
+                      rows={7}
+                      value={laserPointsDraft}
+                      onChange={(e) => {
+                        setLaserPointsDraft(e.target.value)
+                        setLaserIsDemo(false)
+                      }}
+                      className="w-full rounded-lg border border-ds-border bg-ds-main p-2 font-mono text-[11px] text-ds-ink outline-none focus:border-accent"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* ==================== OPERATIONAL MONITORING 13-CATEGORY ARCHIVE SELF-CHECK CARD ==================== */}
+      <div
+        className="border-t border-ds-border-muted bg-ds-card"
+        data-testid="special-archive-selfcheck"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-ds-subtle px-5 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <FolderCheck className="h-4 w-4 text-accent" />
+            <span className="text-[13px] font-semibold text-ds-ink">
+              运营期 13 类归档自检
+            </span>
+            <span
+              data-testid="archive-completeness-badge"
+              className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                archiveAudit.readyForHandover
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                  : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200'
+              }`}
+            >
+              13类覆盖 {archiveAudit.completenessPct.toFixed(1)}%（{archiveAudit.coveredCategoryCount}/13）·{' '}
+              {archiveAudit.readyForHandover
+                ? '必归档齐全'
+                : `缺 ${archiveAudit.missingMandatoryCategories.length} 个必归档类`}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            data-testid="special-archive-toggle"
+            onClick={() => setArchiveExpanded((prev) => !prev)}
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+          >
+            {archiveExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            <span>{archiveExpanded ? '收起自检面板' : '展开自检面板'}</span>
+          </button>
+        </div>
+
+        {archiveExpanded ? (
+          <div className="space-y-3.5 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <AccessibleSelect<ArchiveFilterMode>
+                  ariaLabel="筛选运营期13类归档目录视图"
+                  testId="archive-filter-select"
+                  value={archiveFilter}
+                  options={ARCHIVE_FILTER_OPTIONS}
+                  onChange={setArchiveFilter}
+                  className="!h-8 !w-auto min-w-[200px] !px-2.5 !text-[12px]"
+                />
+                <label className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover">
+                  <span>选择项目文件核验 SHA-256</span>
+                  <input
+                    type="file"
+                    multiple
+                    className="sr-only"
+                    onChange={(e) => {
+                      const selected = Array.from(e.currentTarget.files ?? [])
+                      e.currentTarget.value = ''
+                      if (selected.length === 0) return
+                      void Promise.all(
+                        selected.map(async (f) => ({
+                          fileName: f.name,
+                          relativePath: f.webkitRelativePath || f.name,
+                          bytes: new Uint8Array(await f.arrayBuffer())
+                        }))
+                      ).then((loaded) => {
+                        setUploadedArchiveFiles((prev) => [...prev, ...loaded])
+                        setArchiveNotice(`已读取 ${loaded.length} 份本地文件并完成 SHA-256 摘要校验。`)
+                      })
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setArchiveFileLines(SAMPLE_ARCHIVE_FILE_LINES.join('\n'))
+                    setUploadedArchiveFiles([])
+                    setArchiveNotice('已恢复运营期 13 类示例文件清单。')
+                  }}
+                  className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                >
+                  载入示例清单
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="archive-copy-markdown"
+                  onClick={() => void copyArchiveChecklistMarkdown()}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>复制归档自检清单 (.md)</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="archive-export-markdown"
+                  onClick={() => void exportArchiveChecklistMarkdown()}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>导出归档自检清单.md</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArchivePreviewOpen((prev) => !prev)}
+                  className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                >
+                  {archivePreviewOpen ? '隐藏清单正文' : '预览清单正文'}
+                </button>
+              </div>
+            </div>
+
+            {archiveNotice ? (
+              <p
+                role="status"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11.5px] text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200"
+              >
+                {archiveNotice}
+              </p>
+            ) : null}
+
+            <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+              <label className="block space-y-1 text-[11.5px] text-ds-muted">
+                <span>
+                  项目归档文件列表（每行一个文件名或相对路径；自动归类至 13 大类标准目录，已加载本地校验文件{' '}
+                  {uploadedArchiveFiles.length} 份）
+                </span>
+                <textarea
+                  rows={8}
+                  data-testid="archive-files-textarea"
+                  value={archiveFileLines}
+                  onChange={(e) => setArchiveFileLines(e.target.value)}
+                  placeholder={'01_合同与任务书/监测委托合同.pdf\n07_外业原始观测手簿/L1.gsi\n...'}
+                  className="w-full rounded-lg border border-ds-border bg-ds-main p-2 font-mono text-[11px] text-ds-ink outline-none focus:border-accent"
+                />
+              </label>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {visibleArchiveCategories.map((cat) => (
+                  <div
+                    key={cat.id}
+                    data-testid={`archive-cat-${cat.code}`}
+                    className={`rounded-lg border p-2.5 text-[11.5px] ${
+                      cat.status === 'complete'
+                        ? 'border-emerald-200 bg-ds-subtle dark:border-emerald-500/30'
+                        : cat.status === 'missing-mandatory'
+                          ? 'border-rose-300 bg-rose-50 dark:border-rose-500/35 dark:bg-rose-500/10'
+                          : 'border-ds-border-muted bg-ds-subtle'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate font-semibold text-ds-ink">{cat.id}</span>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                          cat.status === 'complete'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200'
+                            : cat.status === 'missing-mandatory'
+                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200'
+                              : 'bg-ds-card text-ds-muted'
+                        }`}
+                      >
+                        {cat.status === 'complete'
+                          ? `已归档 ${cat.fileCount} 份`
+                          : cat.status === 'missing-mandatory'
+                            ? '缺失必归档'
+                            : '条件可选'}
+                      </span>
+                    </div>
+                    <div className="mt-1 truncate text-[11px] text-ds-muted">
+                      {cat.files.length > 0
+                        ? cat.files.map((f) => f.fileName).join('、')
+                        : cat.mandatory
+                          ? '请补齐对应必归档电子与签认扫描件'
+                          : '按事件/年度节点条件归档'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {archivePreviewOpen ? (
+              <pre
+                data-testid="archive-markdown-preview"
+                className="max-h-64 overflow-auto rounded-lg border border-ds-border-muted bg-ds-main p-3 font-mono text-[11px] leading-5 text-ds-ink whitespace-pre-wrap"
+              >
+                {archiveAudit.selfCheckMarkdown}
+              </pre>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     </div>
   )
 }

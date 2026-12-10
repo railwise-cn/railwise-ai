@@ -62,7 +62,24 @@ export function normalizeScheduledTask(
     lastStatus: normalizeStatus(task.lastStatus),
     lastMessage: typeof task.lastMessage === 'string' ? task.lastMessage : '',
     lastThreadId: typeof task.lastThreadId === 'string' ? task.lastThreadId : '',
-    ...(typeof task.runtimeTaskId === 'string' && task.runtimeTaskId.trim() ? { runtimeTaskId: task.runtimeTaskId.trim() } : {})
+    ...(typeof task.runtimeTaskId === 'string' && task.runtimeTaskId.trim() ? { runtimeTaskId: task.runtimeTaskId.trim() } : {}),
+    ...(task.deliveryTarget &&
+    typeof task.deliveryTarget === 'object' &&
+    (task.deliveryTarget.provider === 'feishu' ||
+      task.deliveryTarget.provider === 'weixin' ||
+      task.deliveryTarget.provider === 'dingtalk') &&
+    typeof task.deliveryTarget.chatId === 'string' &&
+    task.deliveryTarget.chatId.trim()
+      ? {
+          deliveryTarget: {
+            provider: task.deliveryTarget.provider,
+            chatId: task.deliveryTarget.chatId.trim(),
+            ...(typeof task.deliveryTarget.label === 'string' && task.deliveryTarget.label.trim()
+              ? { label: task.deliveryTarget.label.trim() }
+              : {})
+          }
+        }
+      : {})
   }
 }
 

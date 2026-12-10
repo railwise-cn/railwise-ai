@@ -113,7 +113,98 @@ function outputAdapter(format: 'docx' | 'xlsx' | 'pdf' | 'pptx', defaultWorkspac
 }
 
 async function containedOutput(workspace: string, configured: string, format: string): Promise<string> { const root = resolve(workspace); const target = resolve(root, configured); const rel = relative(root, target); if (!rel || rel.startsWith('..') || resolve(target) === root) throw new Error('Flow output path escapes or replaces the workspace root'); if (!target.toLowerCase().endsWith(`.${format}`)) throw new Error(`Flow output path must end in .${format}`); return target }
-async function docxBytes(text: string): Promise<Buffer> { const zip = new JSZip(); zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'); zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'); zip.file('word/document.xml', `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${text.split(/\n/).map((line) => `<w:p><w:r><w:t xml:space="preserve">${xml(line)}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`); return zip.generateAsync({ type: 'nodebuffer' }) }
+function flowInlineRuns(text: string, defaultBold = false): string {
+  const runs: string[] = []
+  const pattern = /\*\*([^*]+)\*\*|`([^`]+)`/g
+  let lastIndex = 0
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index ?? 0
+    if (start > lastIndex) {
+      runs.push(`<w:r>${defaultBold ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${xml(text.slice(lastIndex, start))}</w:t></w:r>`)
+    }
+    if (match[1] !== undefined) {
+      runs.push(`<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${xml(match[1])}</w:t></w:r>`)
+    } else if (match[2] !== undefined) {
+      runs.push(`<w:r><w:rPr><w:rFonts w:ascii="Consolas" w:eastAsia="Noto Sans SC"/><w:shd w:val="clear" w:fill="EEF2F7"/></w:rPr><w:t xml:space="preserve">${xml(match[2])}</w:t></w:r>`)
+    }
+    lastIndex = start + match[0].length
+  }
+  if (lastIndex < text.length) {
+    runs.push(`<w:r>${defaultBold ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${xml(text.slice(lastIndex))}</w:t></w:r>`)
+  }
+  return runs.length ? runs.join('') : '<w:r><w:t xml:space="preserve"></w:t></w:r>'
+}
+
+function splitFlowTableRow(line: string): string[] {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
+}
+
+function flowMarkdownToWordBody(text: string): string {
+  const body = text.replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/, '')
+  const lines = body.split('\n')
+  const blocks: string[] = []
+  let inFence = false
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i] ?? ''
+    const trimmed = rawLine.trim()
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) {
+      blocks.push(`<w:p><w:pPr><w:shd w:val="clear" w:fill="F3F4F6"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Consolas" w:eastAsia="Noto Sans SC"/><w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${xml(rawLine)}</w:t></w:r></w:p>`)
+      continue
+    }
+    if (!trimmed) continue
+    const nextTrimmed = (lines[i + 1] ?? '').trim()
+    if (trimmed.includes('|') && /^\|?[\s:-]+\|[\s|:-]*$/.test(nextTrimmed)) {
+      const headers = splitFlowTableRow(trimmed)
+      const rows: string[][] = []
+      i += 2
+      while (i < lines.length) {
+        const rowLine = (lines[i] ?? '').trim()
+        if (!rowLine || !rowLine.includes('|')) {
+          i -= 1
+          break
+        }
+        rows.push(splitFlowTableRow(rowLine))
+        i += 1
+      }
+      const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 1)
+      const pad = (cells: string[]): string[] => cells.length >= colCount ? cells : [...cells, ...Array.from({ length: colCount - cells.length }, () => '')]
+      const borders = '<w:tblBorders><w:top w:val="single" w:sz="12" w:color="1E293B"/><w:bottom w:val="single" w:sz="12" w:color="1E293B"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="single" w:sz="4" w:color="CBD5E1"/><w:insideV w:val="none"/></w:tblBorders>'
+      const headerXml = `<w:tr><w:trPr><w:tblHeader/></w:trPr>${pad(headers).map((cell) => `<w:tc><w:tcPr><w:shd w:val="clear" w:fill="F1F5F9"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${flowInlineRuns(cell, true)}</w:p></w:tc>`).join('')}</w:tr>`
+      const bodyXml = rows.map((row) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${pad(row).map((cell) => `<w:tc><w:p>${flowInlineRuns(cell)}</w:p></w:tc>`).join('')}</w:tr>`).join('')
+      blocks.push(`<w:tbl><w:tblPr><w:tblW w:w="9026" w:type="dxa"/>${borders}<w:tblLayout w:type="autofit"/></w:tblPr>${headerXml}${bodyXml}</w:tbl>`)
+      continue
+    }
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
+    if (headingMatch) {
+      const level = headingMatch[1]!.length
+      const style = level === 1 ? 'Heading1' : level === 2 ? 'Heading2' : 'Heading3'
+      blocks.push(`<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr>${flowInlineRuns(headingMatch[2]!.trim())}</w:p>`)
+      continue
+    }
+    const bulletMatch = trimmed.match(/^[-*+]\s+(.+)$/)
+    if (bulletMatch) {
+      blocks.push(`<w:p><w:pPr><w:ind w:left="360" w:hanging="180"/></w:pPr>${flowInlineRuns(`• ${bulletMatch[1]!.trim()}`)}</w:p>`)
+      continue
+    }
+    blocks.push(`<w:p>${flowInlineRuns(trimmed)}</w:p>`)
+  }
+  return blocks.length ? blocks.join('') : '<w:p/>'
+}
+
+async function docxBytes(text: string): Promise<Buffer> {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>')
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+  zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>')
+  zip.file('word/styles.xml', '<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="120" w:line="320" w:lineRule="auto"/></w:pPr><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体" w:hint="eastAsia"/><w:sz w:val="22"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="Heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="140"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="黑体" w:hint="eastAsia"/><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="Heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="120"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="黑体" w:hint="eastAsia"/><w:b/><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="Heading 3"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="100"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:rFonts w:ascii="Times New Roman" w:eastAsia="黑体" w:hint="eastAsia"/><w:b/><w:sz w:val="24"/></w:rPr></w:style></w:styles>')
+  zip.file('word/footer1.xml', '<?xml version="1.0" encoding="UTF-8"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t xml:space="preserve">第 </w:t></w:r><w:fldSimple w:instr="PAGE"/><w:r><w:t xml:space="preserve"> 页 / 共 </w:t></w:r><w:fldSimple w:instr="NUMPAGES"/><w:r><w:t xml:space="preserve"> 页</w:t></w:r></w:p></w:ftr>')
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${flowMarkdownToWordBody(text)}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`)
+  return zip.generateAsync({ type: 'nodebuffer' })
+}
 async function xlsxBytes(input: unknown): Promise<Buffer> { const rows = Array.isArray(input) ? input : [input]; const values = rows.map((row) => Array.isArray(row) ? row : Object.values(objectValue(row))); const zip = new JSZip(); zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'); zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'); zip.file('xl/workbook.xml', '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Flow Output" sheetId="1" r:id="rId1"/></sheets></workbook>'); zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'); zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${values.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => `<c r="${column(c)}${r + 1}" t="inlineStr"><is><t>${xml(String(value ?? ''))}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`); return zip.generateAsync({ type: 'nodebuffer' }) }
 function encodePdfUtf16BeHex(line: string): string {
   const chunks: string[] = []
@@ -123,39 +214,156 @@ function encodePdfUtf16BeHex(line: string): string {
   return `<${chunks.join('')}>`
 }
 
-function wrapPdfLines(text: string, maxCharsPerLine: number): string[] {
-  const result: string[] = []
-  for (const rawLine of text.split(/\r?\n/)) {
-    if (!rawLine) {
-      result.push('')
+type PdfRenderLine = {
+  text: string
+  fontSize: number
+  lineHeight: number
+  indentX: number
+  ruleAbove?: boolean
+  ruleBelow?: boolean
+}
+
+function wrapSinglePdfLine(rawLine: string, maxUnits: number): string[] {
+  if (!rawLine) return ['']
+  const out: string[] = []
+  let current = ''
+  let units = 0
+  for (const ch of rawLine) {
+    const charUnits = ch.charCodeAt(0) > 0x7f ? 2 : 1
+    if (units + charUnits > maxUnits && current) {
+      out.push(current)
+      current = ch
+      units = charUnits
+    } else {
+      current += ch
+      units += charUnits
+    }
+  }
+  if (current) out.push(current)
+  return out
+}
+
+function stripInlineMarkdown(line: string): string {
+  return line.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')
+}
+
+function buildStructuredPdfLines(text: string, hasNonAscii: boolean): PdfRenderLine[] {
+  const cleaned = text.replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/, '')
+  const rawLines = cleaned.split('\n')
+  const baseMaxUnits = hasNonAscii ? 74 : 88
+  const output: PdfRenderLine[] = []
+  let inFence = false
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const raw = rawLines[i] ?? ''
+    const trimmed = raw.trim()
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inFence = !inFence
       continue
     }
-    let current = ''
-    let units = 0
-    for (const ch of rawLine) {
-      const charUnits = ch.charCodeAt(0) > 0x7f ? 2 : 1
-      if (units + charUnits > maxCharsPerLine && current) {
-        result.push(current)
-        current = ch
-        units = charUnits
-      } else {
-        current += ch
-        units += charUnits
+    if (inFence) {
+      for (const wrapped of wrapSinglePdfLine(raw, baseMaxUnits - 4)) {
+        output.push({ text: wrapped, fontSize: 9.5, lineHeight: 13.5, indentX: 56 })
       }
+      continue
     }
-    if (current) result.push(current)
+    if (!trimmed) {
+      output.push({ text: '', fontSize: 10.5, lineHeight: 8, indentX: 48 })
+      continue
+    }
+    const nextTrimmed = (rawLines[i + 1] ?? '').trim()
+    if (trimmed.includes('|') && /^\|?[\s:-]+\|[\s|:-]*$/.test(nextTrimmed)) {
+      const headers = splitFlowTableRow(trimmed).map(stripInlineMarkdown)
+      const rows: string[][] = []
+      i += 2
+      while (i < rawLines.length) {
+        const rowLine = (rawLines[i] ?? '').trim()
+        if (!rowLine || !rowLine.includes('|')) {
+          i -= 1
+          break
+        }
+        rows.push(splitFlowTableRow(rowLine).map(stripInlineMarkdown))
+        i += 1
+      }
+      const formatRow = (cells: string[]): string => cells.join('  |  ')
+      const headerWrapped = wrapSinglePdfLine(formatRow(headers), baseMaxUnits)
+      headerWrapped.forEach((line, idx) => {
+        output.push({
+          text: line,
+          fontSize: 10,
+          lineHeight: 15,
+          indentX: 48,
+          ruleAbove: idx === 0,
+          ruleBelow: idx === headerWrapped.length - 1
+        })
+      })
+      rows.forEach((row, rIdx) => {
+        const wrappedRow = wrapSinglePdfLine(formatRow(row), baseMaxUnits)
+        wrappedRow.forEach((line, idx) => {
+          output.push({
+            text: line,
+            fontSize: 9.5,
+            lineHeight: 14,
+            indentX: 48,
+            ruleBelow: rIdx === rows.length - 1 && idx === wrappedRow.length - 1
+          })
+        })
+      })
+      output.push({ text: '', fontSize: 10, lineHeight: 6, indentX: 48 })
+      continue
+    }
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
+    if (headingMatch) {
+      const level = headingMatch[1]!.length
+      const fontSize = level === 1 ? 16 : level === 2 ? 13.5 : 12
+      const lineHeight = level === 1 ? 24 : level === 2 ? 20 : 17.5
+      const maxUnits = Math.max(36, Math.round((baseMaxUnits * 10.5) / fontSize))
+      for (const wrapped of wrapSinglePdfLine(stripInlineMarkdown(headingMatch[2]!.trim()), maxUnits)) {
+        output.push({ text: wrapped, fontSize, lineHeight, indentX: 48, ruleBelow: level === 1 })
+      }
+      continue
+    }
+    const bulletMatch = trimmed.match(/^[-*+]\s+(.+)$/)
+    if (bulletMatch) {
+      const wrapped = wrapSinglePdfLine(stripInlineMarkdown(bulletMatch[1]!.trim()), baseMaxUnits - 4)
+      wrapped.forEach((line, idx) => {
+        output.push({ text: idx === 0 ? `• ${line}` : `  ${line}`, fontSize: 10.5, lineHeight: 15, indentX: 58 })
+      })
+      continue
+    }
+    for (const wrapped of wrapSinglePdfLine(stripInlineMarkdown(trimmed), baseMaxUnits)) {
+      output.push({ text: wrapped, fontSize: 10.5, lineHeight: 15.5, indentX: 48 })
+    }
   }
-  return result
+  return output.length ? output : [{ text: '', fontSize: 10.5, lineHeight: 15, indentX: 48 }]
+}
+
+function pdfTextOp(line: string, fontSize: number, x: number, y: number, hasNonAscii: boolean): string {
+  const encoded = hasNonAscii
+    ? encodePdfUtf16BeHex(line)
+    : `(${line.replace(/[()\\]/g, '\\$&')})`
+  return `BT /F1 ${fontSize} Tf 1 0 0 1 ${x} ${y.toFixed(1)} Tm ${encoded} Tj ET`
 }
 
 function pdfBytes(text: string): Buffer {
   const hasNonAscii = /[^\x20-\x7e\r\n\t]/.test(text)
-  const wrapped = wrapPdfLines(text, hasNonAscii ? 76 : 88)
-  const linesPerPage = 48
-  const pages: string[][] = []
-  for (let i = 0; i < Math.max(1, wrapped.length); i += linesPerPage) {
-    pages.push(wrapped.slice(i, i + linesPerPage))
+  const structuredLines = buildStructuredPdfLines(text, hasNonAscii)
+  const topY = 792
+  const minY = 66
+  const pages: Array<Array<PdfRenderLine & { y: number }>> = []
+  let currentPage: Array<PdfRenderLine & { y: number }> = []
+  let cursorY = topY
+
+  for (const item of structuredLines) {
+    if (cursorY - item.lineHeight < minY && currentPage.length > 0) {
+      pages.push(currentPage)
+      currentPage = []
+      cursorY = topY
+    }
+    currentPage.push({ ...item, y: cursorY })
+    cursorY -= item.lineHeight
   }
+  if (currentPage.length > 0 || pages.length === 0) pages.push(currentPage)
 
   const objects: string[] = []
   const pushObj = (body: string): number => {
@@ -180,21 +388,34 @@ function pdfBytes(text: string): Buffer {
     fontObjId = pushObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
   }
 
+  const totalPages = pages.length
   const pageIds: number[] = []
-  for (const pageLines of pages) {
-    const ops = pageLines.map((line, index) => {
-      const move = index ? '0 -15 Td ' : ''
-      if (hasNonAscii) return `${move}${encodePdfUtf16BeHex(line)} Tj`
-      const escaped = line.replace(/[()\\]/g, '\\$&')
-      return `${move}(${escaped}) Tj`
-    })
-    const stream = `BT /F1 11 Tf 48 792 Td ${ops.join(' ')} ET`
+  pages.forEach((pageLines, pageIndex) => {
+    const ops: string[] = []
+    for (const line of pageLines) {
+      if (line.ruleAbove) {
+        ops.push(`0.8 w 48 ${(line.y + line.fontSize + 2).toFixed(1)} m 547 ${(line.y + line.fontSize + 2).toFixed(1)} l S`)
+      }
+      if (line.text) {
+        ops.push(pdfTextOp(line.text, line.fontSize, line.indentX, line.y, hasNonAscii))
+      }
+      if (line.ruleBelow) {
+        ops.push(`0.5 w 48 ${(line.y - 3.5).toFixed(1)} m 547 ${(line.y - 3.5).toFixed(1)} l S`)
+      }
+    }
+    // 页脚分隔线与页码（第 X 页 / 共 N 页 或 Page X / N）
+    const footerLabel = hasNonAscii
+      ? `第 ${pageIndex + 1} 页 / 共 ${totalPages} 页`
+      : `Page ${pageIndex + 1} / ${totalPages}`
+    ops.push('0.4 w 48 48 m 547 48 l S')
+    ops.push(pdfTextOp(footerLabel, 9, 260, 34, hasNonAscii))
+    const stream = ops.join('\n')
     const contentId = pushObj(`<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}\nendstream`)
     const pageId = pushObj(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontObjId} 0 R >> >> /Contents ${contentId} 0 R >>`
     )
     pageIds.push(pageId)
-  }
+  })
 
   objects[0] = '<< /Type /Catalog /Pages 2 0 R >>'
   objects[1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`

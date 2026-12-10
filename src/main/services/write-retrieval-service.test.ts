@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -157,6 +158,70 @@ describe('write retrieval service', () => {
     })
     expect(result?.snippets.map((snippet) => snippet.path)).toEqual(expect.arrayContaining(['long.md', 'short.md']))
     expect(result?.snippets.find((snippet) => snippet.path === 'long.md')).toMatchObject({ lineStart: 2, lineEnd: 2 })
+  })
+
+  it('retrieves a parsed standard PDF cached under .workwise/cache/documents with its original PDF display label', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'railwise-rag-pdf-cache-'))
+    await mkdir(join(workspaceRoot, 'standards'), { recursive: true })
+    const pdfBytes = Buffer.from('%PDF-1.4 TB 10601-2022 standard binary')
+    const pdfSha = createHash('sha256').update(pdfBytes).digest('hex')
+    await writeFile(join(workspaceRoot, 'standards', 'TB_10601-2022.pdf'), pdfBytes)
+    await writeFile(join(workspaceRoot, 'draft.md'), '# 精测网技术方案\n\nCPIII 第三边余弦检核', 'utf8')
+
+    const cacheDir = join(workspaceRoot, '.workwise', 'cache', 'documents', 'tb10601-hash')
+    const attemptDir = join(cacheDir, '.attempts', 'a1')
+    await mkdir(attemptDir, { recursive: true })
+    await writeFile(
+      join(attemptDir, 'document.md'),
+      [
+        '# 高速铁路工程测量规范 TB 10601-2022',
+        '',
+        '## 3.6.7 CPIII 平面控制网精度要求',
+        'CPIII 轨道控制网相邻点相对点位中误差 M_ΔP 不应大于 1.0mm，第三边余弦检核较差不应大于 2.0mm。'
+      ].join('\n'),
+      'utf8'
+    )
+    await writeFile(
+      join(cacheDir, 'workwise-result.json'),
+      JSON.stringify({
+        revision: 'document-result-v2',
+        markdownPath: '.workwise/cache/documents/tb10601-hash/.attempts/a1/document.md',
+        result: {
+          id: 'tb-parse-1',
+          engine: 'markitdown',
+          sourceSha256: pdfSha,
+          headings: [{ level: 1, text: '高速铁路工程测量规范 TB 10601-2022' }]
+        }
+      }),
+      'utf8'
+    )
+
+    // Unrelated internal .workwise directory must remain invisible to RAG
+    await mkdir(join(workspaceRoot, '.workwise', 'sdd'), { recursive: true })
+    await writeFile(join(workspaceRoot, '.workwise', 'sdd', 'draft.md'), 'CPIII 第三边余弦检核 内部草稿', 'utf8')
+
+    const base = createRequest(workspaceRoot)
+    const result = await retrieveWriteInlineCompletionContext({
+      ...base,
+      prefix: '# 精测网技术方案\n\nTB 10601-2022 CPIII 第三边余弦检核',
+      context: {
+        ...base.context,
+        currentLinePrefix: 'TB 10601-2022 CPIII 第三边余弦检核',
+        previousNonEmptyLine: '# 精测网技术方案'
+      },
+      preview: {
+        local: 'TB 10601-2022 CPIII 第三边余弦检核',
+        documentTail: '# 精测网技术方案 TB 10601-2022 CPIII 第三边余弦检核'
+      }
+    })
+
+    expect(result?.snippets.length).toBeGreaterThan(0)
+    expect(result?.snippets[0]).toMatchObject({
+      path: 'standards/TB_10601-2022.pdf',
+      sourceKind: 'parsed-document-cache'
+    })
+    expect(result?.snippets[0].text).toContain('第三边余弦检核较差不应大于 2.0mm')
+    expect(result?.snippets.some((s) => s.path.includes('.workwise/sdd'))).toBe(false)
   })
 
 })

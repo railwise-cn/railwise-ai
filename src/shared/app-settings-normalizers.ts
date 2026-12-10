@@ -44,7 +44,9 @@ export function normalizeRunMode(value: unknown): ClawRunMode {
 }
 
 export function normalizeImProvider(value: unknown): ClawImProvider {
-  return value === 'weixin' ? 'weixin' : 'feishu'
+  if (value === 'weixin') return 'weixin'
+  if (value === 'dingtalk') return 'dingtalk'
+  return 'feishu'
 }
 
 export function normalizeClawModel(value: unknown, providerId?: string): ClawModel {

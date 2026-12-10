@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { URL } from 'node:url'
 import {
   createLarkChannel,
@@ -24,8 +24,14 @@ import type {
   ClawImRemoteSessionV1,
   ClawRunResult,
   ClawRunFailureReasonV1,
-  ClawRuntimeStatus
+  ClawRuntimeStatus,
+  ScheduleImDeliveryTargetV1
 } from '../shared/app-settings'
+import {
+  DingTalkStreamRuntime,
+  isSurveyFieldbookFileName,
+  sanitizeDingTalkFilename
+} from './dingtalk-stream-runtime'
 import type { WeixinBridgeAccountStatusV1 } from '../shared/workwise-api'
 import {
   IM_LEDGER_LEASE_MS,
@@ -86,8 +92,104 @@ import {
 } from './claw-runtime-helpers'
 
 const MAX_IM_FILE_UPLOAD_BYTES = 50 * 1024 * 1024
+const MAX_IM_INBOUND_RESOURCE_BYTES = 25 * 1024 * 1024
 const CLAW_IM_APPROVAL_POLICY = 'auto'
 const CLAW_IM_SANDBOX_MODE = 'workspace-write'
+
+export type BoundEngineeringProject = {
+  chatKey: string
+  workspaceRoot: string
+  projectName?: string
+  projectId?: string
+  boundAt: string
+}
+
+type DownloadedFeishuResource = {
+  type: 'image' | 'file' | 'audio'
+  fileKey: string
+  fileName: string
+  localPath: string
+  bytes: number
+  isSurveyFieldbook: boolean
+}
+
+async function readStreamOrBufferToBuffer(source: unknown): Promise<Buffer> {
+  if (Buffer.isBuffer(source)) return source
+  if (source instanceof Uint8Array) return Buffer.from(source)
+  if (source && typeof source === 'object') {
+    const obj = source as Record<string, unknown>
+    if (typeof obj.getReadableStream === 'function') {
+      return readStreamOrBufferToBuffer((obj.getReadableStream as () => unknown)())
+    }
+    if (Symbol.asyncIterator in obj) {
+      const chunks: Buffer[] = []
+      let total = 0
+      for await (const chunk of obj as AsyncIterable<unknown>) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
+        total += buf.byteLength
+        if (total > MAX_IM_INBOUND_RESOURCE_BYTES) {
+          throw new Error(`Attachment exceeds maximum allowed size (${MAX_IM_INBOUND_RESOURCE_BYTES} bytes).`)
+        }
+        chunks.push(buf)
+      }
+      return Buffer.concat(chunks)
+    }
+  }
+  throw new Error('Feishu resource stream could not be read as binary data.')
+}
+
+function extractFeishuMessageResources(
+  message: NormalizedMessage
+): Array<{ type: 'image' | 'file' | 'audio'; fileKey: string; fileName?: string }> {
+  const results: Array<{ type: 'image' | 'file' | 'audio'; fileKey: string; fileName?: string }> = []
+  const seen = new Set<string>()
+  for (const res of message.resources ?? []) {
+    if ((res.type === 'image' || res.type === 'file' || res.type === 'audio') && res.fileKey?.trim()) {
+      const key = `${res.type}:${res.fileKey.trim()}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      results.push({ type: res.type, fileKey: res.fileKey.trim(), fileName: res.fileName })
+    }
+  }
+  if (results.length > 0) return results
+
+  // Fallback for raw Feishu JSON payloads where resources array was not pre-populated
+  const rawType = (message.rawContentType || '').toLowerCase()
+  if (rawType === 'image' || rawType === 'file' || rawType === 'audio') {
+    const rawObj = message.raw && typeof message.raw === 'object' ? (message.raw as Record<string, unknown>) : {}
+    const msgObj = rawObj.message && typeof rawObj.message === 'object' ? (rawObj.message as Record<string, unknown>) : rawObj
+    const rawContent = typeof msgObj.content === 'string' ? parseJsonObject(msgObj.content) : null
+    const fileKey =
+      (rawType === 'image' ? asString(rawContent?.image_key) : '') ||
+      asString(rawContent?.file_key) ||
+      asString(rawObj.fileKey) ||
+      asString(rawObj.imageKey)
+    if (fileKey) {
+      results.push({
+        type: rawType,
+        fileKey,
+        fileName: asString(rawContent?.file_name) || asString(rawObj.fileName) || undefined
+      })
+    }
+  }
+  return results
+}
+
+function formatFeishuAttachmentsPrompt(resources: readonly DownloadedFeishuResource[]): string {
+  const lines: string[] = []
+  for (const res of resources) {
+    if (res.type === 'image') {
+      lines.push(`[飞书现场图片附件] ${res.fileName}（本地路径: ${res.localPath}）— 请结合现场照片进行工程巡检或监测问答。`)
+    } else if (res.type === 'file' && res.isSurveyFieldbook) {
+      lines.push(`[飞书测绘手簿附件] ${res.fileName}（本地路径: ${res.localPath}）— 检测到测绘手簿文件，请立即执行外业单站快检/监测分析并输出简洁现场处置指令。`)
+    } else if (res.type === 'audio') {
+      lines.push(`[飞书语音附件] ${res.fileName}（本地路径: ${res.localPath}）— 已下载语音附件至工作区收件箱。`)
+    } else {
+      lines.push(`[飞书文件附件] ${res.fileName}（本地路径: ${res.localPath}）`)
+    }
+  }
+  return lines.join('\n')
+}
 
 function resolveImSandboxMode(settings: AppSettingsV1): 'read-only' | 'workspace-write' {
   return settings.agents.kun.sandboxMode === 'read-only' ? 'read-only' : CLAW_IM_SANDBOX_MODE
@@ -298,7 +400,7 @@ function stableFeishuContent(input: SendInput, options: SendOptions): { msgType:
 }
 
 export function resolveImResponseTimeoutMs(provider: ClawImProvider, configuredTimeoutMs: number): number {
-  return (provider === 'feishu' || provider === 'weixin') && configuredTimeoutMs >= LEGACY_IM_RESPONSE_TIMEOUT_MS
+  return (provider === 'feishu' || provider === 'weixin' || provider === 'dingtalk') && configuredTimeoutMs >= LEGACY_IM_RESPONSE_TIMEOUT_MS
     ? Math.max(configuredTimeoutMs, LONG_IM_RESPONSE_TIMEOUT_MS)
     : configuredTimeoutMs
 }
@@ -356,9 +458,10 @@ function imCommandHelpText(settings: AppSettingsV1): string {
       '- `/help`：查看命令帮助',
       '- `/status`：查看当前连接状态',
       '- `/new`：当前 IM 连接开启新话题',
+      '- `/bind <项目名或ID>`：将当前群聊/会话绑定至工程监测项目工作区',
       '- `/model`：查看当前模型',
       `- \`${command}\`：切换当前 IM 连接模型`,
-      '也支持 `-new`、`-help`、`-model flash` 这种写法。'
+      '也支持 `-new`、`-help`、`-bind`、`-model flash` 这种写法。'
     ].join('\n')
   }
   return [
@@ -366,9 +469,10 @@ function imCommandHelpText(settings: AppSettingsV1): string {
     '- `/help`: show command help',
     '- `/status`: show the current connection status',
     '- `/new`: start a new topic for this IM connection',
+    '- `/bind <projectNameOrId>`: bind this chat to an active Engineering project workspace',
     '- `/model`: show the current model',
     `- \`${command}\`: switch this IM connection model`,
-    '`-new`, `-help`, and `-model flash` are supported too.'
+    '`-new`, `-help`, `-bind`, and `-model flash` are supported too.'
   ].join('\n')
 }
 
@@ -547,11 +651,185 @@ export class ClawRuntime {
   private readonly inboundQueues = new Map<string, Promise<void>>()
   private inboundActive = 0
   private readonly inboundWaiters: Array<() => void> = []
+  private readonly boundEngineeringProjects = new Map<string, BoundEngineeringProject>()
   private recoveringLedger = false
   private flushingDeliveryObservations = false
 
   constructor(deps: ClawRuntimeDeps) {
     this.deps = deps
+  }
+
+  /**
+   * Bind a Feishu/DingTalk/WeChat chat key (e.g. `feishu:oc_xxx` or `oc_xxx`)
+   * directly to an active Engineering project workspace so field uploads and
+   * prompts land directly in that project's raw inbox and context.
+   */
+  bindChatToEngineeringProject(
+    chatKey: string,
+    projectWorkspace: string | { workspaceRoot: string; projectName?: string; projectId?: string }
+  ): BoundEngineeringProject {
+    const normalizedKey = chatKey.trim()
+    const workspaceRoot = (typeof projectWorkspace === 'string'
+      ? projectWorkspace
+      : projectWorkspace.workspaceRoot).trim()
+    if (!normalizedKey || !workspaceRoot) {
+      throw new Error('chatKey and projectWorkspace are required to bind a chat to an engineering project.')
+    }
+    const binding: BoundEngineeringProject = {
+      chatKey: normalizedKey,
+      workspaceRoot,
+      ...(typeof projectWorkspace === 'object' && projectWorkspace.projectName?.trim()
+        ? { projectName: projectWorkspace.projectName.trim() }
+        : {}),
+      ...(typeof projectWorkspace === 'object' && projectWorkspace.projectId?.trim()
+        ? { projectId: projectWorkspace.projectId.trim() }
+        : {}),
+      boundAt: new Date().toISOString()
+    }
+    this.boundEngineeringProjects.set(normalizedKey, binding)
+    return binding
+  }
+
+  getBoundEngineeringProject(chatKey: string): BoundEngineeringProject | undefined {
+    const key = chatKey.trim()
+    if (!key) return undefined
+    return this.boundEngineeringProjects.get(key)
+  }
+
+  private resolveBoundProjectForSession(
+    provider: ClawImProvider | undefined,
+    chatId: string | undefined
+  ): BoundEngineeringProject | undefined {
+    const id = chatId?.trim() ?? ''
+    if (!id) return undefined
+    if (provider) {
+      const scoped = this.boundEngineeringProjects.get(`${provider}:${id}`)
+      if (scoped) return scoped
+    }
+    return this.boundEngineeringProjects.get(id)
+  }
+
+  /**
+   * Proactively push a scheduled monitoring bulletin, alert summary, or Flow output
+   * (with optional file attachments) back to a bound Feishu / DingTalk / WeChat target.
+   */
+  async pushScheduledOrFlowMessageToIm(
+    target: ScheduleImDeliveryTargetV1,
+    text: string,
+    attachmentPaths?: readonly string[]
+  ): Promise<{ ok: true } | { ok: false; message: string }> {
+    const chatId = target.chatId.trim()
+    const bodyText = text.trim()
+    if (!chatId || !bodyText) {
+      return { ok: false, message: 'Missing target chatId or message text.' }
+    }
+    if (
+      target.provider === 'dingtalk'
+        ? process.env.WORKWISE_CANDIDATE === '1' && process.env.WORKWISE_CANDIDATE_OUTBOUND_DISABLED !== '0'
+        : isCandidateOutboundDisabled(target.provider, chatId)
+    ) {
+      return { ok: false, message: 'Candidate IM outbound is disabled for this target.' }
+    }
+    const settings = await this.deps.store.load()
+    const files: ClawGeneratedFileV1[] = (attachmentPaths ?? [])
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => ({ path: p, fileName: basename(p) || 'attachment' }))
+
+    if (target.provider === 'feishu') {
+      const channel =
+        (target.channelId
+          ? settings.claw.channels.find((c) => c.id === target.channelId && c.provider === 'feishu')
+          : undefined) ??
+        settings.claw.channels.find((c) => c.enabled && c.provider === 'feishu')
+      const bridge = (channel ? this.feishuChannels.get(channel.id) : undefined) ?? [...this.feishuChannels.values()][0]
+      if (!bridge) {
+        return { ok: false, message: 'No active Feishu / Lark connection is available.' }
+      }
+      if (files.length > 0) {
+        await this.sendFeishuGeneratedFiles(bridge, chatId, files, {}, {
+          purpose: 'scheduled-push-file',
+          channelId: channel?.id,
+          chatId
+        })
+      }
+      await this.sendFeishuMessage(bridge, chatId, { markdown: bodyText }, {}, {
+        purpose: 'scheduled-push-text',
+        channelId: channel?.id,
+        chatId
+      })
+      if (channel) this.deps.imHealth?.outbound(channel.id)
+      return { ok: true }
+    }
+
+    if (target.provider === 'weixin') {
+      const channel =
+        (target.channelId
+          ? settings.claw.channels.find((c) => c.id === target.channelId && c.provider === 'weixin')
+          : undefined) ??
+        settings.claw.channels.find((c) => c.enabled && c.provider === 'weixin')
+      const credential = channel?.platformCredential
+      if (credential?.kind !== 'weixin' || !credential.accountId.trim()) {
+        return { ok: false, message: 'No active WeChat account is configured.' }
+      }
+      if (!this.deps.sendWeixinBridgeMessage) {
+        return { ok: false, message: 'WeChat bridge sender is not initialized.' }
+      }
+      const res = await this.deps.sendWeixinBridgeMessage({
+        accountId: credential.accountId,
+        to: chatId,
+        text: bodyText,
+        ...(files.length > 0 ? { files } : {})
+      })
+      if (res.ok) {
+        if (channel) this.deps.imHealth?.outbound(channel.id)
+        return { ok: true }
+      }
+      return { ok: false, message: res.message }
+    }
+
+    if (target.provider === 'dingtalk') {
+      const channel =
+        (target.channelId
+          ? settings.claw.channels.find((c) => c.id === target.channelId && c.provider === 'dingtalk')
+          : undefined) ??
+        settings.claw.channels.find((c) => c.enabled && c.provider === 'dingtalk')
+      const dtCred = channel?.platformCredential?.kind === 'dingtalk' ? channel.platformCredential : undefined
+      const dtConfig = settings.claw.im.dingtalk
+      const runtime = new DingTalkStreamRuntime({
+        config: {
+          clientId: dtConfig?.clientId || dtCred?.clientId || dtConfig?.appKey || dtCred?.appKey,
+          clientSecret: dtConfig?.clientSecret || dtCred?.clientSecret,
+          webhookUrl: dtConfig?.webhookUrl || dtCred?.webhookUrl,
+          webhookSecret: dtConfig?.webhookSecret
+        },
+        logError: this.deps.logError
+      })
+      const attachmentNote =
+        files.length > 0
+          ? `\n\n附件列表：\n${files.map((f) => `- ${f.fileName} (${f.path})`).join('\n')}`
+          : ''
+      const title = target.label?.trim() || 'RailWise AI 监测定时推送'
+      const useOpenApi = Boolean((dtConfig?.clientId || dtCred?.clientId) && (dtConfig?.clientSecret || dtCred?.clientSecret) && !chatId.startsWith('http'))
+      const result = useOpenApi
+        ? await runtime.sendOpenApiGroupMessage({
+            openConversationId: chatId,
+            title,
+            markdown: `${bodyText}${attachmentNote}`
+          })
+        : await runtime.sendWebhookMarkdown({
+            title,
+            markdown: `${bodyText}${attachmentNote}`,
+            ...(chatId.startsWith('http') ? { webhookUrl: chatId } : {})
+          })
+      if (result.ok) {
+        if (channel) this.deps.imHealth?.outbound(channel.id)
+        return { ok: true }
+      }
+      return { ok: false, message: result.error || 'DingTalk push failed.' }
+    }
+
+    return { ok: false, message: `Unsupported IM provider: ${String(target.provider)}` }
   }
 
   sync(settings: AppSettingsV1, options: { deferProtectedCredentialAccess?: boolean } = {}): void {
@@ -1012,7 +1290,11 @@ export class ClawRuntime {
     const settings = await this.deps.store.load()
     const channel = settings.claw.channels.find((item) => item.id === channelId && item.enabled)
     if (!channel) return
-    if (!isCandidateImProviderConnectionAllowed(channel.provider)) return
+    if (
+      channel.provider === 'dingtalk'
+        ? process.env.WORKWISE_CANDIDATE === '1'
+        : !isCandidateImProviderConnectionAllowed(channel.provider)
+    ) return
     const credential = channel.platformCredential
     const accountId = credential?.kind === 'weixin' ? credential.accountId : credential?.kind === 'feishu' ? credential.appId : channel.id
     this.deps.imHealth?.start({ channelId, provider: channel.provider, accountId, credentialStorage: channel.credentialRef?.storage })
@@ -1027,7 +1309,11 @@ export class ClawRuntime {
     const settings = await this.deps.store.load()
     const channel = settings.claw.channels.find((item) => item.id === channelId && item.enabled)
     if (!channel) return
-    if (!isCandidateImProviderConnectionAllowed(channel.provider)) return
+    if (
+      channel.provider === 'dingtalk'
+        ? process.env.WORKWISE_CANDIDATE === '1'
+        : !isCandidateImProviderConnectionAllowed(channel.provider)
+    ) return
     const credential = channel.platformCredential
     const accountId = credential?.kind === 'weixin' ? credential.accountId : credential?.kind === 'feishu' ? credential.appId : channel.id
     if (channel.provider === 'weixin') {
@@ -1144,7 +1430,10 @@ export class ClawRuntime {
     return { ok: false, reason: 'failed', message: 'Claw scheduled tasks have moved to Schedule.' }
   }
 
-  private async runPrompt(settings: AppSettingsV1, options: RunPromptOptions): Promise<ClawRunResult> {
+  private async runPrompt(
+    settings: AppSettingsV1,
+    options: RunPromptOptions & { imagePaths?: readonly string[] }
+  ): Promise<ClawRunResult> {
     const workspace = options.workspaceRoot.trim() || settings.workspaceRoot
     const existingThreadId = options.threadId?.trim()
     const model = normalizeTaskModel(options.model) ?? (settings.agents.kun.model.trim() || DEFAULT_CLAW_MODEL)
@@ -1178,6 +1467,9 @@ export class ClawRuntime {
     const turnBody: Record<string, unknown> = {
       prompt: runtimePrompt,
       mode: options.mode
+    }
+    if (options.imagePaths && options.imagePaths.length > 0) {
+      turnBody.images = [...options.imagePaths]
     }
     if (options.idempotencyKey?.trim()) turnBody.idempotencyKey = options.idempotencyKey.trim()
     if (displayText && displayText !== runtimePrompt) turnBody.displayText = displayText
@@ -1403,6 +1695,8 @@ export class ClawRuntime {
     conversation: ClawImConversationV1 | undefined,
     remoteSession: Pick<ClawImRemoteSessionV1, 'chatId' | 'threadId'> | undefined
   ): string {
+    const bound = this.resolveBoundProjectForSession(channel?.provider, remoteSession?.chatId)
+    if (bound?.workspaceRoot) return bound.workspaceRoot
     const storedConversationRoot = conversation?.workspaceRoot.trim() ?? ''
     if (storedConversationRoot && remoteSession) {
       const legacyEmptyBaseRoot = this.legacyEmptyBaseConversationWorkspaceRoot(remoteSession)
@@ -1510,6 +1804,130 @@ export class ClawRuntime {
     })
   }
 
+  private async handleBindEngineeringCommand(
+    settings: AppSettingsV1,
+    rawText: string,
+    input: {
+      channel?: ClawImChannelV1
+      conversation?: ClawImConversationV1
+      remoteSession?: Pick<ClawImRemoteSessionV1, 'chatId' | 'messageId' | 'threadId' | 'senderId' | 'senderName'>
+    }
+  ): Promise<string | null> {
+    const trimmed = rawText.trim()
+    const unbindMatch = /^[/-]unbind$/iu.exec(trimmed)
+    const chatId = input.remoteSession?.chatId?.trim() || input.conversation?.chatId?.trim() || ''
+    const provider = input.channel?.provider
+    if (unbindMatch) {
+      if (chatId) {
+        this.boundEngineeringProjects.delete(chatId)
+        if (provider) this.boundEngineeringProjects.delete(`${provider}:${chatId}`)
+      }
+      return isChineseLocale(settings)
+        ? '已解除当前会话的工程项目工作区绑定，将恢复默认会话工作区。'
+        : 'Cleared the engineering project workspace binding for this chat.'
+    }
+
+    const bindMatch = /^[/-]bind(?:\s+([\s\S]+))?$/iu.exec(trimmed)
+    if (!bindMatch) return null
+    const query = (bindMatch[1] ?? '').trim()
+    if (!query) {
+      const current = this.resolveBoundProjectForSession(provider, chatId)
+      if (current) {
+        return isChineseLocale(settings)
+          ? `当前会话已绑定工程项目「${current.projectName || current.projectId || current.workspaceRoot}」（工作区：${current.workspaceRoot}）。使用 \`/bind <项目名或ID>\` 可切换，\`/unbind\` 可解绑。`
+          : `Bound to engineering project "${current.projectName || current.projectId || current.workspaceRoot}" (${current.workspaceRoot}).`
+      }
+      return isChineseLocale(settings)
+        ? '请指定要绑定的工程项目名称、项目 ID 或工作区路径，例如：`/bind 地铁12号线监测` 或 `/bind /path/to/project`。'
+        : 'Usage: `/bind <projectNameOrIdOrWorkspacePath>`.'
+    }
+
+    if (!chatId) {
+      return isChineseLocale(settings)
+        ? '当前消息缺少会话 ID，无法完成工程项目绑定。'
+        : 'Cannot bind project: missing chat identifier.'
+    }
+
+    let resolvedWorkspace = ''
+    let resolvedName = query
+    let resolvedProjectId: string | undefined
+
+    if (isAbsolute(query) || query.startsWith('~/')) {
+      resolvedWorkspace = query
+      resolvedName = basename(query) || query
+    } else {
+      try {
+        const res = await this.deps.runtimeRequest(settings, '/v1/engineering/projects', { method: 'GET' })
+        if (res.ok) {
+          const parsed = parseJsonObject(res.body)
+          const rawProjects = Array.isArray(parsed?.projects)
+            ? parsed.projects
+            : Array.isArray(parsed?.items)
+              ? parsed.items
+              : []
+          const qLower = query.toLowerCase()
+          const matched = rawProjects.find((entry) => {
+            if (!entry || typeof entry !== 'object') return false
+            const rec = entry as Record<string, unknown>
+            const id = asString(rec.id).toLowerCase()
+            const name = asString(rec.name).toLowerCase()
+            return id === qLower || name === qLower || name.includes(qLower) || id.includes(qLower)
+          }) as Record<string, unknown> | undefined
+          if (matched) {
+            resolvedProjectId = asString(matched.id) || undefined
+            resolvedName = asString(matched.name) || query
+            resolvedWorkspace =
+              asString(matched.workspaceRoot) ||
+              asString(matched.workspace) ||
+              join(settings.workspaceRoot, sanitizePathSegment(resolvedProjectId || resolvedName, 'project'))
+          }
+        }
+      } catch {
+        // Fall through to workspace-scoped folder binding below
+      }
+      if (!resolvedWorkspace) {
+        const safeProjectDir = sanitizePathSegment(query, 'project')
+        resolvedWorkspace = join(this.resolveChannelWorkspaceRoot(settings, input.channel), 'projects', safeProjectDir)
+      }
+    }
+
+    const bindingPayload = {
+      workspaceRoot: resolvedWorkspace,
+      projectName: resolvedName,
+      ...(resolvedProjectId ? { projectId: resolvedProjectId } : {})
+    }
+    this.bindChatToEngineeringProject(chatId, bindingPayload)
+    if (provider) {
+      this.bindChatToEngineeringProject(`${provider}:${chatId}`, bindingPayload)
+    }
+
+    if (input.channel && input.conversation) {
+      const latest = await this.deps.store.load()
+      const now = new Date().toISOString()
+      await this.deps.store.patch({
+        claw: {
+          channels: latest.claw.channels.map((ch) =>
+            ch.id !== input.channel?.id
+              ? ch
+              : {
+                  ...ch,
+                  conversations: ch.conversations.map((conv) =>
+                    conv.id === input.conversation?.id
+                      ? { ...conv, workspaceRoot: resolvedWorkspace, boundProjectName: resolvedName, updatedAt: now }
+                      : conv
+                  ),
+                  updatedAt: now
+                }
+          )
+        }
+      })
+    }
+
+    return isChineseLocale(settings)
+      ? `已将当前会话绑定至工程项目「${resolvedName}」（工作区：${resolvedWorkspace}）。后续发送的 .gsi/.dat/.m5/.suc 测绘手簿与现场照片将自动归档至项目收件箱并触发外业快检。`
+      : `Bound this chat to engineering project "${resolvedName}" (workspace: ${resolvedWorkspace}). Fieldbooks and site photos sent here will be saved to this project's raw inbox.`
+  }
+
   private async handleIncomingImCommand(
     settings: AppSettingsV1,
     input: {
@@ -1519,6 +1937,8 @@ export class ClawRuntime {
       remoteSession?: Pick<ClawImRemoteSessionV1, 'chatId' | 'messageId' | 'threadId' | 'senderId' | 'senderName'>
     }
   ): Promise<string | null> {
+    const bindReply = await this.handleBindEngineeringCommand(settings, input.text, input)
+    if (bindReply !== null) return bindReply
     const command = parseClawCommand(input.text)
     if (!command) return null
     if (command.kind === 'help') return imCommandHelpText(settings)
@@ -1563,6 +1983,7 @@ export class ClawRuntime {
       remoteSession?: Pick<ClawImRemoteSessionV1, 'chatId' | 'messageId' | 'threadId' | 'senderId' | 'senderName'>
       idempotencyKey?: string
       ledgerRecord?: ImLedgerMessageV1 | null
+      imagePaths?: readonly string[]
     }
   ): Promise<ClawRunResult> {
     const { channel, conversation, prompt, provider, remoteSession, sender } = input
@@ -1586,6 +2007,7 @@ export class ClawRuntime {
         threadId: initialThreadId || undefined,
         idempotencyKey: input.idempotencyKey,
         channel,
+        ...(input.imagePaths && input.imagePaths.length > 0 ? { imagePaths: input.imagePaths } : {}),
         onThreadSelected: async ({ threadId }) => {
           leaseGuard.assertOwned()
           if (!input.ledgerRecord || !this.deps.imLedger) return
@@ -2343,6 +2765,79 @@ export class ClawRuntime {
     await this.enqueueInbound(key, () => this.handleFeishuMessageCore(channelId, message, recoveryRecord))
   }
 
+  private async downloadFeishuInboundResources(
+    bridge: LarkChannel,
+    message: NormalizedMessage,
+    workspaceRoot: string
+  ): Promise<DownloadedFeishuResource[]> {
+    const descriptors = extractFeishuMessageResources(message)
+    if (descriptors.length === 0) return []
+    const inboxDir = join(workspaceRoot || process.cwd(), 'raw-inbox')
+    await mkdir(inboxDir, { recursive: true })
+    const downloaded: DownloadedFeishuResource[] = []
+
+    for (const [index, descriptor] of descriptors.entries()) {
+      const resourceApiType: 'image' | 'file' = descriptor.type === 'image' ? 'image' : 'file'
+      const fallbackExt = descriptor.type === 'image' ? '.jpg' : descriptor.type === 'audio' ? '.opus' : '.dat'
+      const safeFileName = sanitizeDingTalkFilename(
+        descriptor.fileName,
+        `feishu-${descriptor.type}-${index + 1}`,
+        fallbackExt
+      )
+      try {
+        let buffer: Buffer
+        const messageResourceApi = (bridge as unknown as {
+          rawClient?: {
+            im?: {
+              v1?: {
+                messageResource?: {
+                  get?: (params: {
+                    path: { message_id: string; file_key: string }
+                    params: { type: 'image' | 'file' }
+                  }) => Promise<unknown>
+                }
+              }
+            }
+          }
+        }).rawClient?.im?.v1?.messageResource?.get
+        if (typeof messageResourceApi === 'function' && message.messageId) {
+          const response = await messageResourceApi({
+            path: { message_id: message.messageId, file_key: descriptor.fileKey },
+            params: { type: resourceApiType }
+          })
+          buffer = await readStreamOrBufferToBuffer(response)
+        } else if (typeof bridge.downloadResource === 'function') {
+          buffer = await bridge.downloadResource(descriptor.fileKey, resourceApiType)
+        } else {
+          throw new Error('Feishu resource downloader is unavailable on this channel bridge.')
+        }
+
+        if (buffer.byteLength > MAX_IM_INBOUND_RESOURCE_BYTES) {
+          throw new Error(`Attachment exceeds maximum allowed size (${MAX_IM_INBOUND_RESOURCE_BYTES} bytes).`)
+        }
+        const uniqueName = `${sanitizePathSegment(message.messageId || 'msg', 'msg')}-${index + 1}-${safeFileName}`
+        const localPath = join(inboxDir, uniqueName)
+        await writeFile(localPath, buffer)
+        downloaded.push({
+          type: descriptor.type,
+          fileKey: descriptor.fileKey,
+          fileName: safeFileName,
+          localPath,
+          bytes: buffer.byteLength,
+          isSurveyFieldbook: descriptor.type === 'file' && isSurveyFieldbookFileName(safeFileName)
+        })
+      } catch (error) {
+        this.deps.logError('claw-feishu', 'Failed to download Feishu inbound attachment', {
+          messageId: message.messageId,
+          fileKey: descriptor.fileKey,
+          type: descriptor.type,
+          message: errorMessage(error)
+        })
+      }
+    }
+    return downloaded
+  }
+
   private async handleFeishuMessageCore(
     channelId: string,
     message: NormalizedMessage,
@@ -2468,10 +2963,27 @@ export class ClawRuntime {
     }
 
     const sender = feishuSenderLabel(message)
-    const taskCreation = await this.deps.createScheduledTaskFromText?.(message.content, {
-      workspaceRoot: this.resolveChannelWorkspaceRoot(settings, channel),
+    const createScheduledTask = this.deps.createScheduledTaskFromText as
+      | ((
+          text: string,
+          options?: {
+            workspaceRoot?: string | null
+            modelHint?: string | null
+            mode?: AppSettingsV1['claw']['im']['mode'] | null
+            deliveryTarget?: ScheduleImDeliveryTargetV1
+          }
+        ) => ReturnType<NonNullable<ClawRuntimeDeps['createScheduledTaskFromText']>>)
+      | undefined
+    const taskCreation = await createScheduledTask?.(message.content, {
+      workspaceRoot,
       modelHint: channel.model,
-      mode: settings.claw.im.mode
+      mode: settings.claw.im.mode,
+      deliveryTarget: {
+        provider: 'feishu',
+        chatId: message.chatId,
+        channelId: channel.id,
+        label: channel.label
+      }
     }) ?? { kind: 'noop' as const }
     if (taskCreation.kind === 'created') {
       const delivery = this.prepareInboundDelivery(ledgerRecord, {
@@ -2498,11 +3010,23 @@ export class ClawRuntime {
         })
       return
     }
-    if (!message.content.trim() && message.rawContentType !== 'text') {
+    const inboundResources = await this.downloadFeishuInboundResources(bridge, message, workspaceRoot)
+    const inboundImagePaths = inboundResources
+      .filter((r) => r.type === 'image')
+      .map((r) => r.localPath)
+    const attachmentsPrompt = formatFeishuAttachmentsPrompt(inboundResources)
+    const effectiveContent = [message.content.trim(), attachmentsPrompt].filter(Boolean).join('\n\n')
+    const rawMsgType = (message.rawContentType || '').toLowerCase()
+    const isMediaType = rawMsgType === 'image' || rawMsgType === 'file' || rawMsgType === 'audio'
+
+    if (!effectiveContent.trim() && rawMsgType !== 'text') {
+      const reply = isMediaType
+        ? '收到多媒体/文件消息，但附件下载失败，请检查飞书应用文件读取权限后重新发送。'
+        : '暂不支持该消息类型，目前支持文字、现场照片（image）、测绘手簿/文件（file）及语音（audio）。'
       const delivery = this.prepareInboundDelivery(ledgerRecord, {
         ok: false,
-        reply: 'Only text messages are supported right now.',
-        message: 'Unsupported message type.'
+        reply,
+        message: isMediaType ? 'Failed to download inbound attachment.' : 'Unsupported message type.'
       })
       try {
         await this.deliverFeishuReply(ledgerRecord, bridge, message.chatId, delivery, replyOptions, {
@@ -2596,15 +3120,19 @@ export class ClawRuntime {
 
     let result: ClawRunResult
     try {
+      const promptMessage = effectiveContent !== message.content
+        ? { ...message, content: effectiveContent }
+        : message
       result = await this.processIncomingImPrompt(settings, {
-        prompt: buildFeishuPrompt(message),
+        prompt: buildFeishuPrompt(promptMessage),
         sender,
         provider: 'feishu',
         channel,
         conversation,
         remoteSession,
         idempotencyKey: ledgerRecord?.idempotencyKey ?? `im:feishu:${channel.platformCredential?.kind === 'feishu' ? channel.platformCredential.appId : channel.id}:${message.messageId}`,
-        ledgerRecord
+        ledgerRecord,
+        ...(inboundImagePaths.length > 0 ? { imagePaths: inboundImagePaths } : {})
       })
     } catch (error) {
       result = { ok: false, reason: 'failed', message: errorMessage(error) }
@@ -3169,7 +3697,11 @@ export class ClawRuntime {
             (item) => item.enabled && item.provider === provider
           )
       const remoteSession = extractIncomingRemoteSession(payload)
-      if (!isCandidateInboundAllowed(provider, remoteSession?.chatId ?? '', prompt)) {
+      if (
+        provider === 'dingtalk'
+          ? process.env.WORKWISE_CANDIDATE === '1'
+          : !isCandidateInboundAllowed(provider, remoteSession?.chatId ?? '', prompt)
+      ) {
         this.deps.logError('claw-webhook', 'Candidate IM webhook ignored by the inbound safety gate.', {
           provider,
           channelId: channel?.id ?? incomingChannelId,
@@ -3290,10 +3822,31 @@ export class ClawRuntime {
         writeWebhookDelivery(200, { ok: true, reply: `${welcomePrefix}${commandReply}` })
         return
       }
-      const taskCreation = await this.deps.createScheduledTaskFromText?.(prompt, {
-        workspaceRoot: this.resolveChannelWorkspaceRoot(settings, channel),
+      const createScheduledTask = this.deps.createScheduledTaskFromText as
+        | ((
+            text: string,
+            options?: {
+              workspaceRoot?: string | null
+              modelHint?: string | null
+              mode?: AppSettingsV1['claw']['im']['mode'] | null
+              deliveryTarget?: ScheduleImDeliveryTargetV1
+            }
+          ) => ReturnType<NonNullable<ClawRuntimeDeps['createScheduledTaskFromText']>>)
+        | undefined
+      const taskCreation = await createScheduledTask?.(prompt, {
+        workspaceRoot: this.resolveIncomingWorkspaceRoot(settings, channel, conversation, remoteSession ?? undefined),
         modelHint: channel?.model ?? im.model,
-        mode: im.mode
+        mode: im.mode,
+        ...(remoteSession?.chatId
+          ? {
+              deliveryTarget: {
+                provider,
+                chatId: remoteSession.chatId,
+                ...(channel?.id ? { channelId: channel.id } : {}),
+                ...(channel?.label ? { label: channel.label } : {})
+              }
+            }
+          : {})
       }) ?? { kind: 'noop' as const }
       if (taskCreation.kind === 'created') {
         writeWebhookDelivery(200, {

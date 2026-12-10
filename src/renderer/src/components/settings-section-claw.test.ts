@@ -1,4 +1,6 @@
-import { createElement } from 'react'
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -118,51 +120,83 @@ function withWeixinChannel(settings: AppSettingsV1): AppSettingsV1 {
 }
 
 describe('ClawSettingsSection', () => {
-  it('renders connected phone agent management fields', () => {
-    const html = renderToStaticMarkup(
-      createElement(ClawSettingsSection, {
-        ctx: {
-          t,
-          form: buildSettings(),
-          update: vi.fn(),
-          selectControlClass: 'select-control',
-          pickClawWorkspace: async () => undefined,
-          resetClawWorkspaceToDefault: () => undefined,
-          clawWorkspacePickerError: null
-        }
-      })
-    )
+  it('renders connected phone agent management fields', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    try {
+      await act(async () =>
+        root.render(
+          createElement(ClawSettingsSection, {
+            ctx: {
+              t,
+              form: buildSettings(),
+              update: vi.fn(),
+              selectControlClass: 'select-control',
+              pickClawWorkspace: async () => undefined,
+              resetClawWorkspaceToDefault: () => undefined,
+              clawWorkspacePickerError: null
+            }
+          })
+        )
+      )
 
-    expect(html).toContain('Connected phone agents')
-    expect(html).toContain('Team helper')
-    expect(html).toContain('Role definition')
-    expect(html).toContain('You are the project assistant.')
-    expect(html).toContain('Personality')
-    expect(html).toContain('Reply rules')
-    expect(html).toContain('Start with the conclusion.')
-    expect(html).toContain('<option value="deepseek-flash"')
-    expect(html).not.toContain('<option value="deepseek-v4-pro"')
+      const text = container.textContent ?? ''
+      expect(text).toContain('Connected phone agents')
+      expect(text).toContain('Team helper')
+      expect(text).toContain('Role definition')
+      expect(text).toContain('You are the project assistant.')
+      expect(text).toContain('Personality')
+      expect(text).toContain('Reply rules')
+      expect(text).toContain('Start with the conclusion.')
+      expect(container.querySelectorAll('select')).toHaveLength(0)
+
+      const modelSelect = container.querySelector<HTMLButtonElement>('[data-testid="settings-select-claw-model-channel_1"]')!
+      expect(modelSelect).toBeTruthy()
+      await act(async () => modelSelect.click())
+      const optionValues = [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]')].map((opt) => opt.getAttribute('data-value'))
+      expect(optionValues).toContain('deepseek-flash')
+      expect(optionValues).not.toContain('deepseek-v4-pro')
+    } finally {
+      await act(async () => root.unmount())
+      container.remove()
+    }
   })
 
-  it('keeps legacy-looking model ids visible for a custom provider', () => {
+  it('keeps legacy-looking model ids visible for a custom provider', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
     const form = buildSettings()
     form.agents.kun.providerId = 'custom-provider'
-    const html = renderToStaticMarkup(
-      createElement(ClawSettingsSection, {
-        ctx: {
-          t,
-          form,
-          update: vi.fn(),
-          selectControlClass: 'select-control',
-          pickClawWorkspace: async () => undefined,
-          resetClawWorkspaceToDefault: () => undefined,
-          clawWorkspacePickerError: null
-        }
-      })
-    )
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    try {
+      await act(async () =>
+        root.render(
+          createElement(ClawSettingsSection, {
+            ctx: {
+              t,
+              form,
+              update: vi.fn(),
+              selectControlClass: 'select-control',
+              pickClawWorkspace: async () => undefined,
+              resetClawWorkspaceToDefault: () => undefined,
+              clawWorkspacePickerError: null
+            }
+          })
+        )
+      )
 
-    expect(html).toContain('<option value="deepseek-v4-pro"')
-    expect(html).toContain('<option value="deepseek-v4-flash"')
+      const modelSelect = container.querySelector<HTMLButtonElement>('[data-testid="settings-select-claw-model-channel_1"]')!
+      await act(async () => modelSelect.click())
+      const optionValues = [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]')].map((opt) => opt.getAttribute('data-value'))
+      expect(optionValues).toContain('deepseek-v4-pro')
+      expect(optionValues).toContain('deepseek-v4-flash')
+    } finally {
+      await act(async () => root.unmount())
+      container.remove()
+    }
   })
 
   it('labels a WeChat phone agent as WeChat instead of Feishu / Lark', () => {

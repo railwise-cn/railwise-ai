@@ -29,6 +29,31 @@ import {
   gaussKrugerInverse,
   resolveEllipsoid
 } from '../../engineering/survey-coordinate-transform.js'
+import {
+  listSurveyStandards,
+  querySurveyStandards,
+  verifyStandardCitation
+} from '../../engineering/survey-standards-catalog.js'
+import {
+  checkSchemeCrossTableConsistency,
+  computeChainageOffset,
+  computePolarStakeout,
+  evaluateAxialForce,
+  evaluateCrossSectionOverbreak,
+  evaluateInclinometerProfile,
+  evaluateShieldGuidance,
+  evaluateWaterLevel
+} from '../../engineering/survey-field-math-tools.js'
+import {
+  predictTunnelBreakthroughError,
+  preestimateControlNetwork
+} from '../../engineering/survey-network-preestimation.js'
+import {
+  computeHorizontalAlignmentCurve,
+  computeVerticalCurveElevation,
+  designMonitoringScheme,
+  exportStakeoutControllerText
+} from '../../engineering/survey-scheme-designer.js'
 import { FieldMappingV1 } from '../../contracts/engineering.js'
 import { planToolParameterSchema } from '../../engineering/engineering-plan-execution.js'
 
@@ -175,6 +200,349 @@ const finalizeDeliverableToolSchema = z.object({
   deformationIds: z.array(z.string().min(1)).max(50).optional(),
   segmentComparisonIds: z.array(z.string().min(1)).max(50).optional()
 }).strict()
+
+const surveyAxisOrderSchema = z.enum(['NE', 'EN']).default('NE')
+
+const surveyStandardCategorySchema = z.enum([
+  'hsr-control',
+  'railway-survey',
+  'metro-survey',
+  'metro-monitoring',
+  'metro-protection',
+  'general-survey',
+  'foundation-pit',
+  'leveling',
+  'deformation',
+  'quality-inspection',
+  'geotechnical',
+  'local-regulation'
+])
+
+const queryStandardsToolSchema = z.object({
+  query: z.string().max(400).optional(),
+  keywords: z.array(z.string().min(1).max(120)).max(20).optional(),
+  code: z.string().min(1).max(80).optional(),
+  category: surveyStandardCategorySchema.optional(),
+  mandatoryOnly: z.boolean().default(false),
+  limit: z.number().int().min(1).max(20).default(8),
+  listAll: z.boolean().default(false)
+}).strict()
+
+const verifyCitationToolSchema = z.object({
+  code: z.string().min(1).max(120),
+  section: z.string().min(1).max(40).optional()
+}).strict()
+
+const point2dNamedSchema = z.object({
+  id: z.string().min(1).max(120),
+  x: z.number().finite(),
+  y: z.number().finite()
+}).strict()
+
+const point3dSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  z: z.number().finite()
+}).strict()
+
+const polarStakeoutToolSchema = z.object({
+  axisOrder: surveyAxisOrderSchema,
+  station: point2dNamedSchema,
+  backsight: point2dNamedSchema,
+  targets: z.array(point2dNamedSchema.extend({ designElevationM: z.number().finite().optional() })).min(1).max(1000),
+  stationElevationM: z.number().finite().optional(),
+  instrumentHeightM: z.number().finite().default(0),
+  prismHeightM: z.number().finite().default(0)
+}).strict()
+
+const chainageOffsetToolSchema = z.object({
+  axisOrder: surveyAxisOrderSchema,
+  chainagePrefix: z.string().min(1).max(12).default('K'),
+  alignment: z.array(z.object({
+    chainageM: z.number().finite(),
+    x: z.number().finite(),
+    y: z.number().finite()
+  }).strict()).min(2).max(5000),
+  targets: z.array(point2dNamedSchema).min(1).max(1000)
+}).strict()
+
+const shieldGuidanceToolSchema = z.object({
+  ringNumber: z.number().int().positive(),
+  chainage: z.string().max(120).optional(),
+  axisOrder: surveyAxisOrderSchema,
+  headPosition: point3dSchema,
+  tailPosition: point3dSchema,
+  designAxis: point3dSchema.extend({
+    azimuthDeg: z.number().finite(),
+    gradePermille: z.number().finite().default(0)
+  }),
+  rollDeg: z.number().finite().optional(),
+  leftRollPoint: point3dSchema.optional(),
+  rightRollPoint: point3dSchema.optional(),
+  horizontalLimitMm: z.number().positive().default(50),
+  verticalLimitMm: z.number().positive().default(50),
+  rollLimitDeg: z.number().positive().default(1.5),
+  history: z.array(z.object({
+    ringNumber: z.number().int().positive(),
+    horizontalDevMm: z.number().finite(),
+    verticalDevMm: z.number().finite()
+  }).strict()).max(500).optional()
+}).strict()
+
+const crossSectionCheckToolSchema = z.object({
+  sectionId: z.string().min(1).max(120),
+  chainage: z.string().max(120).optional(),
+  designRadiusM: z.number().positive().optional(),
+  designProfile: z.array(z.object({
+    angleDeg: z.number().finite(),
+    radiusM: z.number().positive()
+  }).strict()).min(3).max(2000).optional(),
+  clearanceRadiusM: z.number().positive().optional(),
+  clearanceProfile: z.array(z.object({
+    angleDeg: z.number().finite(),
+    minRadiusM: z.number().positive()
+  }).strict()).min(3).max(2000).optional(),
+  measuredProfile: z.array(z.object({
+    angleDeg: z.number().finite(),
+    radiusM: z.number().positive(),
+    pointId: z.string().max(120).optional()
+  }).strict()).min(1).max(5000),
+  overbreakLimitMm: z.number().nonnegative().default(150),
+  underbreakLimitMm: z.number().nonnegative().default(0),
+  clearanceSafetyMarginMm: z.number().nonnegative().default(50)
+}).strict()
+
+const inclinometerRawReadingSchema = z.object({
+  depthM: z.number().nonnegative(),
+  aPlus: z.number().finite(),
+  aMinus: z.number().finite(),
+  bPlus: z.number().finite().optional(),
+  bMinus: z.number().finite().optional()
+}).strict()
+
+const inclinometerCheckToolSchema = z.object({
+  pointId: z.string().min(1).max(120),
+  gaugeLengthM: z.number().positive().default(0.5),
+  sensitivityFactor: z.number().positive().default(50_000),
+  initialReadings: z.array(inclinometerRawReadingSchema).min(2).max(1000).optional(),
+  currentReadings: z.array(inclinometerRawReadingSchema).min(2).max(1000).optional(),
+  previousReadings: z.array(inclinometerRawReadingSchema).min(2).max(1000).optional(),
+  directProfile: z.array(z.object({
+    depthM: z.number().nonnegative(),
+    cumulativeMm: z.number().finite(),
+    previousCumulativeMm: z.number().finite().optional()
+  }).strict()).min(1).max(1000).optional(),
+  elapsedDays: z.number().positive().optional(),
+  excavationDepthM: z.number().positive().optional(),
+  pitSafetyGrade: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+  alertThresholdMm: z.number().positive().optional(),
+  rateLimitMmPerDay: z.number().positive().optional()
+}).strict()
+
+const axialForceCheckToolSchema = z.object({
+  pointId: z.string().min(1).max(120),
+  strutType: z.enum(['steel', 'concrete']),
+  designForceKn: z.number().positive(),
+  crossSectionAreaM2: z.number().positive().optional(),
+  elasticModulusGpa: z.number().positive().optional(),
+  attentionRatio: z.number().positive().default(0.6),
+  warningRatio: z.number().positive().default(0.7),
+  alarmRatio: z.number().positive().default(0.8),
+  readings: z.array(z.object({
+    timestamp: z.string().min(1).max(64),
+    value: z.number().finite(),
+    valueType: z.enum(['force', 'stress', 'frequency']).default('force')
+  }).strict()).min(1).max(2000),
+  frequencyCalibration: z.object({ k: z.number().finite(), f0: z.number().finite() }).strict().optional(),
+  temperatureCompensation: z.object({
+    currentC: z.number().finite(),
+    referenceC: z.number().finite(),
+    coefficientKnPerC: z.number().finite()
+  }).strict().optional()
+}).strict()
+
+const waterLevelCheckToolSchema = z.object({
+  wellId: z.string().min(1).max(120),
+  wellType: z.enum(['observation', 'pumping', 'recharge']).default('observation'),
+  groundElevationM: z.number().finite(),
+  initialLevelM: z.number().finite(),
+  levelType: z.enum(['elevation', 'depth']).default('elevation'),
+  records: z.array(z.object({
+    timestamp: z.string().min(1).max(64),
+    levelM: z.number().finite()
+  }).strict()).min(1).max(2000),
+  drawdownCumulativeAlertM: z.number().positive().default(1.0),
+  drawdownRateAlertMPerDay: z.number().positive().default(0.5),
+  riseAlertM: z.number().positive().optional(),
+  targetLevelM: z.number().finite().optional(),
+  excavationBottomElevationM: z.number().finite().optional()
+}).strict()
+
+const schemeConsistencyCheckToolSchema = z.object({
+  documentText: z.string().max(400_000).optional(),
+  citedStandards: z.array(z.string().min(1).max(120)).max(200).optional(),
+  workloadTable: z.array(z.object({
+    item: z.string().min(1).max(200),
+    pointCount: z.number().int(),
+    pointIdPrefix: z.string().max(40).optional(),
+    unit: z.string().max(40).optional()
+  }).strict()).max(500).optional(),
+  layoutTable: z.array(z.object({
+    item: z.string().min(1).max(200),
+    pointIds: z.array(z.string().min(1).max(120)).max(5000).optional(),
+    pointCount: z.number().int().optional(),
+    pointIdPrefix: z.string().max(40).optional()
+  }).strict()).max(500).optional(),
+  thresholdTable: z.array(z.object({
+    item: z.string().min(1).max(200),
+    warningValue: z.number().finite().optional(),
+    alarmValue: z.number().finite().optional(),
+    controlValue: z.number().finite().optional(),
+    rateWarning: z.number().finite().optional(),
+    rateAlarm: z.number().finite().optional(),
+    unit: z.string().max(40).optional()
+  }).strict()).max(500).optional(),
+  frequencyTable: z.array(z.object({
+    item: z.string().min(1).max(200),
+    stage: z.string().max(120).optional(),
+    frequencyPerDay: z.number().finite().optional(),
+    frequencyLabel: z.string().max(120).optional()
+  }).strict()).max(500).optional(),
+  projectType: z.enum(['metro-protection', 'foundation-pit', 'operational-monitoring', 'hsr-control', 'general']).optional()
+}).strict()
+
+const preestimateNetworkToolSchema = z.object({
+  networkKind: z.enum(['plane', 'leveling', 'auto']).default('auto'),
+  knownPoints: z.array(z.object({
+    id: z.string().min(1).max(120),
+    x: z.number().finite().optional(),
+    y: z.number().finite().optional(),
+    height: z.number().finite().optional()
+  }).strict()).max(1000),
+  unknownPoints: z.array(z.object({
+    id: z.string().min(1).max(120),
+    x: z.number().finite().optional(),
+    y: z.number().finite().optional(),
+    height: z.number().finite().optional()
+  }).strict()).max(1000),
+  observations: z.array(z.object({
+    id: z.string().max(120).optional(),
+    type: z.enum(['direction', 'angle', 'distance', 'azimuth', 'height-difference']),
+    from: z.string().min(1).max(120),
+    to: z.string().min(1).max(120),
+    target: z.string().min(1).max(120).optional(),
+    backsight: z.string().min(1).max(120).optional(),
+    lengthKm: z.number().positive().optional(),
+    rounds: z.number().positive().optional(),
+    sigmaOverride: z.number().positive().optional()
+  }).strict()).min(1).max(5000),
+  instrumentSpec: z.object({
+    angleSigmaArcsec: z.number().positive().optional(),
+    directionSigmaArcsec: z.number().positive().optional(),
+    distanceConstMm: z.number().nonnegative().optional(),
+    distancePpm: z.number().nonnegative().optional(),
+    levelingSigmaMmPerKm: z.number().positive().optional(),
+    azimuthGyroSigmaArcsec: z.number().positive().optional()
+  }).strict().optional(),
+  planeGradeId: SurveyPlaneGradePresetSchema.optional(),
+  heightGradeId: SurveyHeightGradePresetSchema.optional()
+}).strict()
+
+const predictBreakthroughToolSchema = z.object({
+  tunnelLengthM: z.number().positive(),
+  headingMode: z.enum(['single-heading', 'two-heading']).default('single-heading'),
+  tunnelCategory: z.enum(['metro', 'long-rail']).optional(),
+  breakthroughLimitLateralMm: z.number().positive().optional(),
+  breakthroughLimitVerticalMm: z.number().positive().optional(),
+  surfaceControlLateralMm: z.number().nonnegative().optional(),
+  shaftTransferMethod: z.enum(['two-shaft', 'weisbach-triangle', 'gyro-theodolite', 'portal-direct']).default('gyro-theodolite'),
+  shaftAzimuthErrorArcsec: z.number().nonnegative().optional(),
+  shaftCenteringErrorMm: z.number().nonnegative().optional(),
+  gyroAzimuthErrorArcsec: z.number().positive().optional(),
+  traverseLegs: z.array(z.union([
+    z.number().positive(),
+    z.object({
+      lengthM: z.number().positive(),
+      angleToBreakthroughAxisDeg: z.number().finite().optional()
+    }).strict()
+  ])).max(500).optional(),
+  legCount: z.number().int().min(1).max(500).optional(),
+  legLengthM: z.number().positive().optional(),
+  curveRadiusM: z.number().positive().optional(),
+  angleErrorArcsec: z.number().positive().optional(),
+  distanceConstMm: z.number().nonnegative().optional(),
+  distancePpm: z.number().nonnegative().optional(),
+  gyroEdgeCount: z.number().int().min(0).max(20).default(0),
+  surfaceLevelMm: z.number().nonnegative().optional(),
+  shaftDepthTransferMm: z.number().nonnegative().optional(),
+  undergroundLevelSigmaMmPerKm: z.number().positive().optional(),
+  undergroundLevelLengthKm: z.number().nonnegative().optional()
+}).strict()
+
+const designMonitoringSchemeToolSchema = z.object({
+  projectName: z.string().min(1).max(200),
+  projectCode: z.string().min(1).max(80).optional(),
+  lineType: z.enum(['underground-shield', 'underground-station', 'elevated-viaduct', 'hsr-ballastless']),
+  externalWorkType: z.enum(['deep-excavation', 'shield-crossing', 'pipe-jacking', 'pile-foundation', 'operational-longterm']),
+  minClearanceM: z.number().nonnegative(),
+  excavationDepthM: z.number().positive().optional(),
+  influenceLengthM: z.number().positive(),
+  startMileage: z.string().max(64).optional(),
+  ringWidthM: z.number().positive().optional(),
+  cp3SpacingM: z.number().positive().optional(),
+  estimatedDurationDays: z.number().positive().optional(),
+  coordinateSystem: z.string().max(200).optional(),
+  elevationDatum: z.string().max(200).optional(),
+  organization: z.string().max(200).optional(),
+  clientName: z.string().max(200).optional(),
+  location: z.string().max(300).optional()
+}).strict()
+
+const alignmentCurveCalcToolSchema = z.object({
+  horizontal: z.object({
+    jdX: z.number().finite(),
+    jdY: z.number().finite(),
+    jdChainageM: z.number().finite(),
+    startAzimuthDeg: z.number().finite(),
+    deflectionAngleDeg: z.number().finite(),
+    turnDirection: z.enum(['left', 'right']),
+    radiusM: z.number().positive(),
+    spiralLength1M: z.number().nonnegative(),
+    spiralLength2M: z.number().nonnegative().optional(),
+    chainagesM: z.array(z.number().finite()).max(2000).optional(),
+    stationIntervalM: z.number().positive().optional(),
+    lateralOffsetsM: z.array(z.number().finite()).max(20).optional(),
+    chainagePrefix: z.string().min(1).max(12).optional()
+  }).strict().optional(),
+  vertical: z.object({
+    vpiChainageM: z.number().finite(),
+    vpiElevationM: z.number().finite(),
+    grade1Permille: z.number().finite(),
+    grade2Permille: z.number().finite(),
+    radiusM: z.number().positive(),
+    chainagesM: z.array(z.number().finite()).max(2000).optional(),
+    stationIntervalM: z.number().positive().optional(),
+    chainagePrefix: z.string().min(1).max(12).optional()
+  }).strict().optional(),
+  exportFormat: z.enum(['csv', 'leica-gsi', 'trimble-csv']).optional()
+}).strict()
+
+export const SURVEY_DETERMINISTIC_CONVERSATION_TOOLS = [
+  'survey_query_standards',
+  'survey_verify_citation',
+  'survey_polar_stakeout',
+  'survey_chainage_offset',
+  'survey_shield_guidance',
+  'survey_cross_section_check',
+  'survey_inclinometer_check',
+  'survey_axial_force_check',
+  'survey_water_level_check',
+  'survey_scheme_consistency_check',
+  'survey_preestimate_network',
+  'survey_predict_breakthrough',
+  'survey_design_monitoring_scheme',
+  'survey_alignment_curve_calc'
+] as const
 
 export function buildEngineeringConversationTools(
   threadStore: ThreadStore,
@@ -412,6 +780,272 @@ export function buildEngineeringConversationTools(
             return { id: p.id, ...gaussKrugerInverse(p.x ?? 0, y, req.centralMeridianDeg!, ellipsoid) }
           })
           return { output: { mode: req.mode, ellipsoid: req.ellipsoid, centralMeridianDeg: req.centralMeridianDeg, zone, points } }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_query_standards',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_query_standards') === true,
+        description: 'Query the verified offline rail-transit, railway and engineering surveying standards catalog (TB 10601-2022, TB 10101-2018, GB/T 50308-2017, GB 50911-2013, CJJ/T 202-2013, GB 50026-2020, GB 50497-2019, GB/T 12897-2006, GB/T 12898-2009, JGJ 8-2016, GB/T 24356-2023). Automatically flags superseded codes such as GB 50026-2007. Pure read-only lookup.',
+        inputSchema: z.toJSONSchema(queryStandardsToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          const parsed = queryStandardsToolSchema.parse(args)
+          if (parsed.listAll) return { output: listSurveyStandards() }
+          return { output: querySurveyStandards(parsed) }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_verify_citation',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_verify_citation') === true,
+        description: 'Verify whether a standard code and optional clause section are active, superseded (e.g. GB 50026-2007 -> GB 50026-2020), or absent (not_found) in the verified offline surveying standards catalog. Never fabricates unlisted clauses.',
+        inputSchema: z.toJSONSchema(verifyCitationToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          const parsed = verifyCitationToolSchema.parse(args)
+          return { output: verifyStandardCitation(parsed) }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_polar_stakeout',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_polar_stakeout') === true,
+        description: 'Deterministic total-station polar stakeout calculator. Defaults to Chinese surveying NE coordinates (X=North, Y=East, azimuth α=atan2(ΔY, ΔX)), with optional explicit axisOrder="EN". Outputs DMS turn angle, horizontal distance, azimuth, and optional height differences.',
+        inputSchema: z.toJSONSchema(polarStakeoutToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: computePolarStakeout(polarStakeoutToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_chainage_offset',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_chainage_offset') === true,
+        description: 'Deterministic alignment projection computing chainage (里程) and signed lateral offset (左负右正) for monitoring or stakeout points relative to a rail-transit centerline polyline.',
+        inputSchema: z.toJSONSchema(chainageOffsetToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: computeChainageOffset(chainageOffsetToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_shield_guidance',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_shield_guidance') === true,
+        description: 'Deterministic TBM / shield guidance attitude and deviation evaluator: head/center/tail horizontal & grade-compensated vertical deviations, pitch/yaw/roll attitude, diverging trend warning, and optional multi-ring forecast.',
+        inputSchema: z.toJSONSchema(shieldGuidanceToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: evaluateShieldGuidance(shieldGuidanceToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_cross_section_check',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_cross_section_check') === true,
+        description: 'Deterministic tunnel cross-section radial overbreak/underbreak (超欠挖) and building clearance encroachment (建筑限界侵限) evaluator with circular wrap-around interpolation.',
+        inputSchema: z.toJSONSchema(crossSectionCheckToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: evaluateCrossSectionOverbreak(crossSectionCheckToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_inclinometer_check',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_inclinometer_check') === true,
+        description: 'Deterministic deep inclinometer lateral displacement calculator (raw A+/A-/B+/B- bottom-up accumulation or direct profile) with max depth, daily rate, and GB 50497-2019 0.3%H / 0.6%H compliance check.',
+        inputSchema: z.toJSONSchema(inclinometerCheckToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: evaluateInclinometerProfile(inclinometerCheckToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_axial_force_check',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_axial_force_check') === true,
+        description: 'Deterministic foundation-pit strut axial force evaluator (force/stress/frequency readings + optional temperature compensation) with 60%/70%/80%/100% design-ratio alert tiers.',
+        inputSchema: z.toJSONSchema(axialForceCheckToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: evaluateAxialForce(axialForceCheckToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_water_level_check',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_water_level_check') === true,
+        description: 'Deterministic groundwater drawdown cumulative & daily rate evaluator with GB 50497-2019 limits, dewatering compliance, and excavation-bottom uplift head check.',
+        inputSchema: z.toJSONSchema(waterLevelCheckToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: evaluateWaterLevel(waterLevelCheckToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_scheme_consistency_check',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_scheme_consistency_check') === true,
+        description: 'Deterministic cross-table consistency auditor for monitoring and surveying schemes: verifies point counts, point ID prefixes, duplicate IDs, warning/alarm/control monotonicity, minimum frequencies, and detects superseded standard codes (e.g. GB 50026-2007).',
+        inputSchema: z.toJSONSchema(schemeConsistencyCheckToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: checkSchemeCrossTableConsistency(schemeConsistencyCheckToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_preestimate_network',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_preestimate_network') === true,
+        description: 'Observation-free a-priori control network precision pre-estimation engine (Q_xx = (A^T P A)^-1) for 2D plane/traverse/CPIII resection and 1D leveling networks in Chinese NE coordinates (X=North, Y=East). Outputs per-point standard errors, error ellipses, weakest point, weakest edge relative precision (1:T), rank-deficiency diagnostics, and GB/TB grade compliance recommendations.',
+        inputSchema: z.toJSONSchema(preestimateNetworkToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: preestimateControlNetwork(preestimateNetworkToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_predict_breakthrough',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_predict_breakthrough') === true,
+        description: 'Deterministic tunnel lateral (m_q) and vertical (m_h) breakthrough error budget predictor per GB/T 50308-2017 / TB 10601-2022 / JTG/T 3360-01. Computes surface control, shaft orientation transfer, underground traverse angle/distance error contributions, and an automatic gyro-azimuth what-if sensitivity table (0..3 gyro edges).',
+        inputSchema: z.toJSONSchema(predictBreakthroughToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: predictTunnelBreakthroughError(predictBreakthroughToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_design_monitoring_scheme',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_design_monitoring_scheme') === true,
+        description: 'Parametric rail-transit monitoring scheme designer aligned with CJJ/T 202-2013, GB 50911-2013, GB 50497-2019, GB/T 50308-2017, and TB 10601-2022. Derives protection grade, generates monitoring items, point IDs (including TB 10601 7-digit CPIII codes), warning/alarm/control thresholds, frequencies, workload estimates, an EngineeringProjectProfile payload with blank sign-offs, and 4 Markdown tables.',
+        inputSchema: z.toJSONSchema(designMonitoringSchemeToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            return { output: designMonitoringScheme(designMonitoringSchemeToolSchema.parse(args)) }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
+        }
+      }),
+      LocalToolHost.defineTool({
+        name: 'survey_alignment_curve_calc',
+        shouldAdvertise: (context) =>
+          context.engineeringConversationEnabled === true ||
+          context.allowedToolNames?.includes('survey_alignment_curve_calc') === true,
+        description: 'Deterministic horizontal alignment curve (Straight -> Euler Spiral Ls1 -> Circular Arc R -> Euler Spiral Ls2 -> Straight in Chinese NE coordinates X=North, Y=East) and parabolic vertical curve elevation calculator, with optional CSV / Leica GSI-16 / Trimble CSV field-controller stakeout export.',
+        inputSchema: z.toJSONSchema(alignmentCurveCalcToolSchema),
+        policy: 'auto',
+        execute: async (args) => {
+          try {
+            const parsed = alignmentCurveCalcToolSchema.parse(args)
+            if (!parsed.horizontal && !parsed.vertical) {
+              return { isError: true, output: { error: 'Provide at least one of horizontal or vertical curve parameters.' } }
+            }
+            const horizontalResult = parsed.horizontal
+              ? computeHorizontalAlignmentCurve(parsed.horizontal)
+              : undefined
+            const verticalInput = parsed.vertical
+              ? {
+                  ...parsed.vertical,
+                  chainagesM:
+                    parsed.vertical.chainagesM ??
+                    (horizontalResult
+                      ? [...new Set(horizontalResult.points.map((p) => p.chainageM))]
+                      : undefined)
+                }
+              : undefined
+            const verticalResult = verticalInput
+              ? computeVerticalCurveElevation(verticalInput)
+              : undefined
+            let controllerExportText: string | undefined
+            if (parsed.exportFormat && horizontalResult) {
+              const elevByChainage = new Map(
+                (verticalResult?.points ?? []).map((p) => [p.chainageM, p.designElevationM])
+              )
+              controllerExportText = exportStakeoutControllerText(
+                horizontalResult.points.map((pt) => ({
+                  pointId: pt.pointId,
+                  chainageFormatted: pt.chainageFormatted,
+                  offsetM: pt.offsetM,
+                  x: pt.x,
+                  y: pt.y,
+                  elevationM: elevByChainage.get(pt.chainageM),
+                  azimuthDeg: pt.azimuthDeg,
+                  code: pt.segment
+                })),
+                parsed.exportFormat
+              )
+            }
+            return {
+              output: {
+                ...(horizontalResult ? { horizontal: horizontalResult } : {}),
+                ...(verticalResult ? { vertical: verticalResult } : {}),
+                ...(controllerExportText !== undefined
+                  ? { exportFormat: parsed.exportFormat, controllerExportText }
+                  : {})
+              }
+            }
+          } catch (error) {
+            return { isError: true, output: { error: error instanceof Error ? error.message : String(error) } }
+          }
         }
       }),
       ...(engineeringService

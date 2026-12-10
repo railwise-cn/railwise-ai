@@ -146,4 +146,64 @@ describe('RailWise survey tool bridge', () => {
     survey.close()
     engineering.close()
   })
+
+  it('backs standard_query and tool_norm_cite with the verified offline standards catalog without stub placeholders', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'workwise-railwise-standards-'))
+    const engineering = new EngineeringService({ rootDir: root })
+    const tools = buildRailwiseToolProviders(engineering)[0]!.tools
+    const execute = async (name: string, args: Record<string, unknown>) => {
+      const tool = tools.find((candidate) => candidate.name === name)
+      expect(tool, `missing tool ${name}`).toBeDefined()
+      return tool!.execute(args, {} as never)
+    }
+
+    const activeQuery = await execute('standard_query', { code: 'TB 10601-2022', query: 'CPIII 相对点位中误差 第三边余弦' })
+    expect(activeQuery.isError).not.toBe(true)
+    expect(activeQuery.output).toMatchObject({
+      status: 'active',
+      citation: {
+        sourceType: 'standard',
+        normalizedCode: 'TB 10601-2022',
+        verified: true
+      },
+      matches: expect.arrayContaining([
+        expect.objectContaining({
+          code: 'TB 10601-2022',
+          section: '3.6.7',
+          tolerances: expect.objectContaining({ adjacentRelativePointSigmaMaxMm: 1.0, thirdSideCosineCheckMaxMm: 2.0 })
+        })
+      ])
+    })
+
+    const supersededCite = await execute('tool_norm_cite', { source: 'GB 50026-2007 第4.3.1条' })
+    expect(supersededCite.isError).not.toBe(true)
+    expect(supersededCite.output).toMatchObject({
+      citation: {
+        status: 'superseded',
+        verified: false,
+        normalizedCode: 'GB 50026-2007',
+        supersededBy: 'GB 50026-2020'
+      }
+    })
+
+    const unknownClause = await execute('tool_norm_cite', { code: 'GB 50911-2013', section: '99.9.9' })
+    expect(unknownClause.isError).not.toBe(true)
+    expect(unknownClause.output).toMatchObject({
+      citation: {
+        status: 'not_found',
+        verified: false,
+        normalizedCode: 'GB 50911-2013'
+      }
+    })
+
+    const synthetic = await execute('standard_query', { source: 'Synthetic source citation' })
+    expect(synthetic.isError).not.toBe(true)
+    expect(synthetic.output).toMatchObject({
+      status: 'not_found',
+      citation: { verified: false, status: 'not_found' },
+      matches: []
+    })
+
+    engineering.close()
+  })
 })

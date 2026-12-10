@@ -83,4 +83,45 @@ describe('SurveyCollaborationService', () => {
     await writeFile(join(f.workspace, receipt.files[0]!.path), 'tampered'); await expect(exportAdapter({ run, definition, node: exportNode, input: run.input, signal: new AbortController().signal })).rejects.toMatchObject({ reason: 'integrity' })
     runtime.shutdown(); restarted.close()
   })
+
+  it('creates a pre-field engineering scheme draft before any final deliverable manifest exists and enriches post-survey handoff with metric tables and chart links', async () => {
+    const f = await fixture()
+    const schemeFirst = await f.service.createSchemeDraft(f.project.id, {
+      expectedProjectRevision: 1,
+      idempotencyKey: 'pre-field-scheme-1',
+      templateKind: 'di-bao-scheme',
+      protectionGrade: 'special',
+      organization: '轨道交通监测研究院'
+    })
+    const schemeSecond = await f.service.createSchemeDraft(f.project.id, {
+      expectedProjectRevision: 1,
+      idempotencyKey: 'pre-field-scheme-1',
+      templateKind: 'di-bao-scheme'
+    })
+    expect(schemeSecond).toEqual(schemeFirst)
+    expect(schemeFirst.schemePath.startsWith('.workwise/survey-schemes/')).toBe(true)
+    const schemeMd = await readFile(join(f.workspace, schemeFirst.schemePath), 'utf8')
+    expect(schemeMd).toContain('templateKind: "di-bao-scheme"')
+    expect(schemeMd).toContain('```mermaid')
+    expect(schemeMd).toContain('| 编制 |  |  |  |  |')
+    expect(f.service.listSchemeDrafts(f.project.id)).toHaveLength(1)
+
+    // Enriched post-survey draft includes structured sections, metric tables and chart image link
+    f.manifest.outputs.push({
+      path: 'charts/network-map.svg',
+      mediaType: 'image/svg+xml',
+      sha256: sha('svg'),
+      sizeBytes: 3
+    })
+    const postDraft = await f.service.create(f.project.id, {
+      manifestId: f.manifest.id,
+      expectedProjectRevision: 1,
+      idempotencyKey: 'post-survey-enriched-1'
+    })
+    const notesMd = await readFile(join(f.workspace, postDraft.notesPath), 'utf8')
+    expect(notesMd).toContain('## 2 核心成果统计摘要')
+    expect(notesMd).toContain('| 计算状态 | 观测数 |')
+    expect(notesMd).toContain('## 3 成果图表与网形图件')
+    expect(notesMd).toContain('network-map.svg')
+  })
 })

@@ -6,7 +6,8 @@ import {
   cloneExportTemplate,
   type ExportElementType,
   type ExportElementStyle,
-  type ExportStyleTemplate
+  type ExportStyleTemplate,
+  type ExportTemplateFeatureOptions
 } from '@shared/write-export-templates'
 import { WriteExportStyleEditor } from './WriteExportStyleEditor'
 import { WriteExportTemplateSelect } from './WriteExportTemplateSelect'
@@ -14,13 +15,19 @@ import { WriteExportTemplateSelect } from './WriteExportTemplateSelect'
 type Props = {
   open: boolean
   exporting: boolean
+  /** 导出目标格式（默认 docx，同样支持 pdf 使用模板导出） */
+  format?: 'docx' | 'pdf'
   /** 合并后的全部模板（内置 + 用户自定义） */
   templates: ExportStyleTemplate[]
   /** 当前默认模板 id */
   defaultTemplateId: string
   onClose: () => void
-  /** 执行导出，传入选定的模板 id 和本次覆盖样式 */
-  onExport: (payload: { templateId: string; styleOverride?: Partial<Record<ExportElementType, Partial<ExportElementStyle>>> }) => void
+  /** 执行导出，传入选定的模板 id、本次覆盖样式与工程文档选项 */
+  onExport: (payload: {
+    templateId: string
+    styleOverride?: Partial<Record<ExportElementType, Partial<ExportElementStyle>>>
+    featureOverride?: ExportTemplateFeatureOptions
+  }) => void
   /** 保存用户模板（新增或更新）。返回保存后的模板列表 */
   onSaveTemplate: (template: ExportStyleTemplate) => Promise<void>
   /** 删除用户模板（内置不可删） */
@@ -41,6 +48,7 @@ const ELEMENT_TABS: ReadonlyArray<{ key: ExportElementType; icon: typeof FileTex
 export function WriteExportDialog({
   open,
   exporting,
+  format = 'docx',
   templates,
   defaultTemplateId,
   onClose,
@@ -49,12 +57,15 @@ export function WriteExportDialog({
   onDeleteTemplate,
   onSetDefaultTemplate
 }: Props): ReactElement | null {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const zh = i18n.language.startsWith('zh')
   const [selectedTemplateId, setSelectedTemplateId] = useState(defaultTemplateId)
   const [activeElement, setActiveElement] = useState<ExportElementType>('p')
   const [showAdvanced, setShowAdvanced] = useState(false)
   /** 本次导出的临时样式覆盖（编辑后未保存为模板的调整） */
   const [styleOverride, setStyleOverride] = useState<Partial<Record<ExportElementType, Partial<ExportElementStyle>>>>({})
+  /** 本次导出的工程排版开关覆盖（封面/目录/页眉页脚/图表编号/三线表） */
+  const [featureOverride, setFeatureOverride] = useState<ExportTemplateFeatureOptions>({})
   const [saveDialogOpen, setSaveDialogOpen] = useState(false)
   const [newTemplateName, setNewTemplateName] = useState('')
   const [saving, setSaving] = useState(false)
@@ -69,6 +80,7 @@ export function WriteExportDialog({
     if (open && !wasOpen) {
       setSelectedTemplateId(defaultTemplateId)
       setStyleOverride({})
+      setFeatureOverride({})
       setShowAdvanced(false)
       setSaveDialogOpen(false)
       setNewTemplateName('')
@@ -80,6 +92,15 @@ export function WriteExportDialog({
     () => templates.find((tpl) => tpl.id === selectedTemplateId) ?? templates[0],
     [templates, selectedTemplateId]
   )
+
+  const effectiveFeatures = useMemo<Required<Omit<ExportTemplateFeatureOptions, 'referenceDocxPath'>>>(() => ({
+    includeCoverPage: featureOverride.includeCoverPage ?? selectedTemplate?.includeCoverPage ?? false,
+    includeToc: featureOverride.includeToc ?? selectedTemplate?.includeToc ?? false,
+    includeHeaderFooter: featureOverride.includeHeaderFooter ?? selectedTemplate?.includeHeaderFooter ?? false,
+    autoNumberHeadings: featureOverride.autoNumberHeadings ?? selectedTemplate?.autoNumberHeadings ?? false,
+    autoNumberCaptions: featureOverride.autoNumberCaptions ?? selectedTemplate?.autoNumberCaptions ?? false,
+    threeLineTable: featureOverride.threeLineTable ?? selectedTemplate?.threeLineTable ?? false
+  }), [featureOverride, selectedTemplate])
 
   // 当前生效的样式（模板 + 本次覆盖）
   const effectiveStyle = useMemo<ExportElementStyle | undefined>(() => {
@@ -125,6 +146,7 @@ export function WriteExportDialog({
       }
       const newTemplate: ExportStyleTemplate = {
         ...base,
+        ...effectiveFeatures,
         id: `user-${crypto.randomUUID()}`,
         name,
         builtin: false,
@@ -135,6 +157,7 @@ export function WriteExportDialog({
       await onSaveTemplate(newTemplate)
       setSelectedTemplateId(newTemplate.id)
       setStyleOverride({})
+      setFeatureOverride({})
       setSaveDialogOpen(false)
       setNewTemplateName('')
     } catch (error) {
@@ -181,11 +204,77 @@ export function WriteExportDialog({
   const handleExport = (): void => {
     onExport({
       templateId: selectedTemplate.id,
-      styleOverride: Object.keys(styleOverride).length > 0 ? styleOverride : undefined
+      styleOverride: Object.keys(styleOverride).length > 0 ? styleOverride : undefined,
+      featureOverride: Object.keys(featureOverride).length > 0 ? featureOverride : undefined
     })
   }
 
-  const hasOverride = Object.keys(styleOverride).length > 0
+  const toggleFeature = (
+    key: keyof Omit<ExportTemplateFeatureOptions, 'referenceDocxPath'>,
+    checked: boolean
+  ): void => {
+    setFeatureOverride((prev) => ({ ...prev, [key]: checked }))
+  }
+
+  const engineeringFeatureToggles: ReadonlyArray<{
+    key: keyof Omit<ExportTemplateFeatureOptions, 'referenceDocxPath'>
+    testId: string
+    labelZh: string
+    labelEn: string
+    hintZh: string
+    hintEn: string
+  }> = [
+    {
+      key: 'includeCoverPage',
+      testId: 'write-export-toggle-cover',
+      labelZh: '封面与签署栏',
+      labelEn: 'Cover & blank sign-off',
+      hintZh: '读取 YAML 属性生成封面、修订表及空白四级签署栏',
+      hintEn: 'Generate cover page, revision log and blank sign-off table'
+    },
+    {
+      key: 'includeToc',
+      testId: 'write-export-toggle-toc',
+      labelZh: '自动目录',
+      labelEn: 'Auto TOC',
+      hintZh: '插入 Word 原生目录域（TOC 1-3 级）',
+      hintEn: 'Insert native Word TOC field (levels 1–3)'
+    },
+    {
+      key: 'includeHeaderFooter',
+      testId: 'write-export-toggle-header-footer',
+      labelZh: '页眉页脚页码',
+      labelEn: 'Header, footer & page numbers',
+      hintZh: '页眉显示标题/编号，页脚自动显示第 X 页 共 Y 页',
+      hintEn: 'Running header with title/code and Page X of Y footer'
+    },
+    {
+      key: 'autoNumberCaptions',
+      testId: 'write-export-toggle-captions',
+      labelZh: '图表自动编号',
+      labelEn: 'Auto figure/table captions',
+      hintZh: '使用 Word SEQ 域自动编排图号与表号',
+      hintEn: 'Emit Word SEQ Figure/Table fields for captions'
+    },
+    {
+      key: 'threeLineTable',
+      testId: 'write-export-toggle-threeline',
+      labelZh: '三线表样式',
+      labelEn: 'Three-line tables',
+      hintZh: '工程/学术规范顶底粗线、表头细线、无竖线边框',
+      hintEn: 'Engineering/academic top-bottom rules with no vertical borders'
+    },
+    {
+      key: 'autoNumberHeadings',
+      testId: 'write-export-toggle-autonumber',
+      labelZh: '标题自动编号',
+      labelEn: 'Auto-number headings',
+      hintZh: '自动补全 1 / 1.1 / 1.1.1 层级编号（保留已有编号）',
+      hintEn: 'Prefix unnumbered headings with hierarchical numbers'
+    }
+  ]
+
+  const hasOverride = Object.keys(styleOverride).length > 0 || Object.keys(featureOverride).length > 0
 
   return (
     <div
@@ -202,8 +291,11 @@ export function WriteExportDialog({
               <Download className="h-[18px] w-[18px]" strokeWidth={1.9} />
             </span>
             <div className="min-w-0">
-              <div className="truncate text-[15px] font-semibold text-ds-ink">
-                {t('writeExportDialogTitle')}
+              <div className="flex items-center gap-2 truncate text-[15px] font-semibold text-ds-ink">
+                <span>{t('writeExportDialogTitle')}</span>
+                <span className="rounded bg-accent/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold uppercase text-accent">
+                  {format}
+                </span>
               </div>
               <div className="mt-1 truncate text-[12.5px] text-ds-faint">
                 {t('writeExportDialogSub')}
@@ -226,11 +318,45 @@ export function WriteExportDialog({
           <WriteExportTemplateSelect
             templates={templates}
             selectedId={selectedTemplateId}
-            onSelect={setSelectedTemplateId}
+            onSelect={(id) => {
+              setSelectedTemplateId(id)
+              setFeatureOverride({})
+            }}
             onSetDefault={handleSetDefaultTemplate}
             onDelete={handleDeleteTemplate}
             isBuiltin={isBuiltin}
           />
+
+          {/* 工程文档排版选项 */}
+          <div className="mt-4 rounded-xl border border-ds-border-muted bg-ds-subtle/35 p-3">
+            <div className="mb-2 text-[12.5px] font-semibold text-ds-ink">
+              {zh ? '工程文档版式与自动化选项' : 'Engineering Document Layout Options'}
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {engineeringFeatureToggles.map((item) => (
+                <label
+                  key={item.key}
+                  className="flex cursor-pointer items-start gap-2 rounded-lg border border-ds-border-muted/70 bg-ds-card/85 px-2.5 py-2 transition hover:border-accent/40"
+                >
+                  <input
+                    type="checkbox"
+                    data-testid={item.testId}
+                    checked={effectiveFeatures[item.key]}
+                    onChange={(event) => toggleFeature(item.key, event.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-[12px] font-medium text-ds-ink">
+                      {zh ? item.labelZh : item.labelEn}
+                    </span>
+                    <span className="block text-[11px] leading-4 text-ds-faint">
+                      {zh ? item.hintZh : item.hintEn}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
 
           {operationError ? (
             <div
@@ -358,6 +484,8 @@ export function WriteExportDialog({
               type="button"
               onClick={handleExport}
               disabled={exporting}
+              aria-busy={exporting ? 'true' : 'false'}
+              data-testid="write-export-confirm-btn"
               className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-[13px] font-semibold text-white transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.9} /> : <Download className="h-3.5 w-3.5" strokeWidth={1.9} />}

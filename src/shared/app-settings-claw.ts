@@ -110,7 +110,8 @@ export function normalizeClawSettings(input: ClawSettingsPatchV1 | undefined, pr
           raw.provider === undefined ||
           raw.provider === null ||
           raw.provider === 'feishu' ||
-          raw.provider === 'weixin'
+          raw.provider === 'weixin' ||
+          raw.provider === 'dingtalk'
         )
       })
     : []
@@ -134,7 +135,19 @@ export function normalizeClawSettings(input: ClawSettingsPatchV1 | undefined, pr
       workspaceRoot: typeof im.workspaceRoot === 'string' ? im.workspaceRoot.trim() : '',
       model: normalizeClawModel(im.model, providerId),
       mode: normalizeRunMode(im.mode),
-      responseTimeoutMs: normalizePositiveInteger(im.responseTimeoutMs, defaults.im.responseTimeoutMs, 5_000, 600_000)
+      responseTimeoutMs: normalizePositiveInteger(im.responseTimeoutMs, defaults.im.responseTimeoutMs, 5_000, 600_000),
+      ...(im.dingtalk && typeof im.dingtalk === 'object'
+        ? {
+            dingtalk: {
+              ...(typeof im.dingtalk.appKey === 'string' && im.dingtalk.appKey.trim() ? { appKey: im.dingtalk.appKey.trim() } : {}),
+              ...(typeof im.dingtalk.clientId === 'string' && im.dingtalk.clientId.trim() ? { clientId: im.dingtalk.clientId.trim() } : {}),
+              ...(typeof im.dingtalk.clientSecret === 'string' && im.dingtalk.clientSecret.trim() ? { clientSecret: im.dingtalk.clientSecret.trim() } : {}),
+              ...(typeof im.dingtalk.webhookUrl === 'string' && im.dingtalk.webhookUrl.trim() ? { webhookUrl: im.dingtalk.webhookUrl.trim() } : {}),
+              ...(typeof im.dingtalk.webhookSecret === 'string' && im.dingtalk.webhookSecret.trim() ? { webhookSecret: im.dingtalk.webhookSecret.trim() } : {}),
+              ...(typeof im.dingtalk.enabled === 'boolean' ? { enabled: im.dingtalk.enabled } : {})
+            }
+          }
+        : {})
     },
     channels: rawChannels
       .map((channel, index): ClawImChannelV1 => {

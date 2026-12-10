@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { insertDesignMarkdownIntoWrite } from './design-write-insertion'
+import {
+  formatLinkedDesignFigureMarkdown,
+  hasLinkedDesignFigure,
+  insertDesignMarkdownIntoWrite,
+  syncLinkedDesignFiguresInMarkdown
+} from './design-write-insertion'
 import type { WriteEditorSelectionState } from '../components/write/WriteMarkdownEditor'
 
 function selection(
@@ -63,5 +68,50 @@ describe('insertDesignMarkdownIntoWrite', () => {
       ok: true,
       content: 'Alpha\n\n![Design](img/design.png)\n'
     })
+  })
+
+  it('formats linked SVG figure blocks and syncs all matching references cleanly on re-export', () => {
+    const snippet = formatLinkedDesignFigureMarkdown({
+      docId: 'doc_ctrl_01',
+      page: 'page_1',
+      caption: '地铁2号线控制网布设示意图',
+      markdownPath: 'img/ctrl-v1.svg'
+    })
+    expect(snippet).toBe(
+      '<!-- railwise-design-ref: docId=doc_ctrl_01 page=page_1 -->\n![图：地铁2号线控制网布设示意图](img/ctrl-v1.svg)\n'
+    )
+
+    const scheme = [
+      '# 监测方案',
+      '',
+      snippet.trimEnd(),
+      '',
+      '其他图件：',
+      '<!-- railwise-design-ref: docId=doc_other page=page_1 -->',
+      '![图：其他图件](img/other.svg)',
+      '',
+      '附录再次引用：',
+      '<!-- railwise-design-ref: docId=doc_ctrl_01 page=page_2 -->',
+      '![图：控制网复测图](img/ctrl-p2.svg)'
+    ].join('\n')
+
+    expect(hasLinkedDesignFigure(scheme, 'doc_ctrl_01')).toBe(true)
+    expect(hasLinkedDesignFigure(scheme, 'doc_ctrl_01', 'page_1')).toBe(true)
+    expect(hasLinkedDesignFigure(scheme, 'doc_ctrl_01', 'page_9')).toBe(false)
+
+    // Syncing by docId alone updates every linked reference for that document
+    const syncedAll = syncLinkedDesignFiguresInMarkdown(scheme, 'doc_ctrl_01', 'img/ctrl-v2.svg')
+    expect(syncedAll.updatedCount).toBe(2)
+    expect(syncedAll.content).toContain('![图：地铁2号线控制网布设示意图](img/ctrl-v2.svg)')
+    expect(syncedAll.content).toContain('![图：控制网复测图](img/ctrl-v2.svg)')
+    expect(syncedAll.content).toContain('![图：其他图件](img/other.svg)')
+
+    // Syncing scoped by page only updates the matching page anchor
+    const syncedPage1 = syncLinkedDesignFiguresInMarkdown(scheme, 'doc_ctrl_01', 'img/ctrl-p1-v3.svg', {
+      page: 'page_1'
+    })
+    expect(syncedPage1.updatedCount).toBe(1)
+    expect(syncedPage1.content).toContain('![图：地铁2号线控制网布设示意图](img/ctrl-p1-v3.svg)')
+    expect(syncedPage1.content).toContain('![图：控制网复测图](img/ctrl-p2.svg)')
   })
 })

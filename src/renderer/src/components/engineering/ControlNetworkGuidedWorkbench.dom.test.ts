@@ -430,4 +430,180 @@ describe('ControlNetworkGuidedWorkbench', () => {
     expect(container.textContent).toContain('mm/√km')
     expect(container.textContent).toContain('21.25042')
   })
+
+  it('shows F4 datum confirmation gate, leveling closure copy without raw LaTeX, 0-pair cosine neutral badge, and aBFFB per-station QC details', async () => {
+    runtimeRequest.mockResolvedValue({ ok: true, status: 200, body: JSON.stringify({ ok: true }) })
+    const onConfirmDatum = vi.fn().mockResolvedValue(undefined)
+    const onReloadAll = vi.fn().mockResolvedValue(undefined)
+
+    const levelingPkg: ControlPackageView = {
+      projectId: 'proj-lvl',
+      projectFolderName: '自定义水准工程',
+      activeNetworkId: 'net-lvl',
+      supersededNetworkIds: [],
+      tolerancePreset: 'cpiii-1sec',
+      datumMode: 'known-points',
+      coordinateSystem: '工程独立坐标系 / CGCS2000',
+      verticalDatum: '1985国家高程基准',
+      knownPoints: [],
+      assumedPoints: [],
+      stationFiles: [{ fileName: 'trimble-m5-abffb.dat', sha256: 'd'.repeat(64), sizeBytes: 1200 }],
+      stationChecks: [],
+      candidateControlPointIds: [],
+      localTopologyPoints: [],
+      detectedFormats: ['Trimble DiNi03 电子水准手簿 (.dat/.m5)'],
+      activeDomain: 'height',
+      hasPlaneNetwork: false,
+      hasHeightNetwork: true,
+      heightObservations: [{ id: 'sec-1', from: 'sy730', to: 'S6G03', deltaHeightM: 5.565, routeLengthKm: 0.165, stationCount: 4 }],
+      levelingFileChecks: [
+        {
+          fileName: 'trimble-m5-abffb.dat',
+          instrumentType: 'Trimble DiNi03 电子水准仪',
+          stationCount: 2,
+          passedStationCount: 2,
+          totalRouteLengthKm: 0.108,
+          maxSightLengthM: 30.1,
+          maxSightImbalanceM: 0.62,
+          maxCumulativeImbalanceM: 0.46,
+          maxHeightDiffDiscrepancyMm: 0.13,
+          passed: true,
+          stations: [
+            {
+              stationIndex: 1,
+              backsightId: 'sy730',
+              foresightId: 'z1',
+              mode: 'BFFB',
+              backsightDistM: 29.94,
+              foresightDistM: 30.1,
+              sightImbalanceM: -0.16,
+              cumulativeImbalanceM: -0.16,
+              backsightReadingDiffMm: 0.1,
+              foresightReadingDiffMm: 0.03,
+              heightDiffDiscrepancyMm: 0.13,
+              meanDeltaHeightM: 1.51109,
+              passed: true,
+              exceededChecks: []
+            } as NonNullable<ControlPackageView['levelingFileChecks']>[number]['stations'][number],
+            {
+              stationIndex: 2,
+              backsightId: 'z1',
+              foresightId: 'z2',
+              mode: 'aBFFB',
+              backsightDistM: 24.3,
+              foresightDistM: 23.68,
+              sightImbalanceM: 0.62,
+              cumulativeImbalanceM: 0.46,
+              backsightReadingDiffMm: 0.08,
+              foresightReadingDiffMm: 0.08,
+              heightDiffDiscrepancyMm: 0.0,
+              meanDeltaHeightM: 1.32642,
+              passed: true,
+              exceededChecks: []
+            } as NonNullable<ControlPackageView['levelingFileChecks']>[number]['stations'][number]
+          ]
+        }
+      ],
+      thirdSideCheck: {
+        evaluatedPairCount: 0,
+        exceededPairCount: 0,
+        maxSpreadMm: 0,
+        limitMm: 2.0,
+        passed: true,
+        suspectBlunders: [],
+        rows: []
+      },
+      heightSolution: {
+        datumMode: 'fixed',
+        weightingMode: 'route-length-km',
+        gradePreset: 'leveling-grade-2',
+        robustIgg3Enabled: false,
+        observationCount: 1,
+        unknownPointCount: 1,
+        degreesOfFreedom: 0,
+        totalRouteLengthKm: 0.108,
+        totalStationCount: 2,
+        pvv: 0,
+        unitWeightMuMm: 0,
+        unitWeightLabel: 'mm/√km',
+        accidentalPerKmMm: null,
+        closures: [],
+        points: [
+          { id: 'sy730', isFixed: true, approxH: -14.2884, height: -14.2884, dhMm: 0, mhMm: 0 },
+          { id: 'z2', isFixed: false, approxH: -11.45089, height: -11.45089, dhMm: 0, mhMm: 0 }
+        ],
+        observations: [],
+        weakestPoint: null,
+        outlierCount: 0
+      },
+      archiveFiles: [],
+      updatedAt: '2026-12-09T00:00:00Z'
+    }
+
+    await act(async () => {
+      root.render(
+        createElement(ControlNetworkGuidedWorkbench, {
+          workspaceRoot: '/tmp/ws',
+          project: { id: 'proj-lvl', name: '自定义水准工程', revision: 1 },
+          runtimeReady: true,
+          pkg: levelingPkg,
+          unmergedStationFileCount: 0,
+          unmergedStationNames: [],
+          network: null,
+          adjustment: null,
+          onChooseFolder: vi.fn(),
+          onChooseFiles: vi.fn(),
+          onRenameProject: vi.fn(),
+          onConfirmDatum,
+          onReloadAll
+        })
+      )
+    })
+
+    // 1. F4 Datum Confirmation Gate is visible while keeping Step 4 preview accessible
+    const gate = container.querySelector('[data-testid="control-datum-confirmation-gate"]')
+    expect(gate?.textContent).toContain('数值结构预检通过 · 专业基准待确认')
+    expect(container.querySelector('[data-testid="control-datum-status-badge"]')?.textContent).toBe('专业基准待确认')
+    expect(container.textContent).toContain('-11.45089')
+
+    // 2. Switch to Step 2 and verify leveling closure copy, no raw LaTeX, 0-pair cosine neutral badge, and aBFFB per-station details
+    await act(async () => {
+      ;(container.querySelector('[data-testid="cpiii-step-2"]') as HTMLButtonElement).click()
+    })
+    expect(container.textContent).not.toContain('$|w_i|$')
+    expect(container.textContent).not.toContain('自由设站边角交会网')
+    expect(container.textContent).toContain('当前水准路线/网的多余观测与测段残差将在第四步「严密平差与 Baarda 数据探测 (|wᵢ|)」中进行检核。')
+
+    const thirdSideBadge = container.querySelector('[data-testid="third-side-check-badge"]')
+    expect(thirdSideBadge?.textContent).toBe('未评估（无多站共视边）')
+    expect(thirdSideBadge?.textContent).not.toBe('全部合格')
+
+    const stationTable = container.querySelector('[data-testid="leveling-station-qc-table"]')
+    expect(stationTable).not.toBeNull()
+    expect(stationTable?.textContent).toContain('sy730 → z1')
+    expect(stationTable?.textContent).toContain('aBFFB')
+    expect(stationTable?.textContent).toContain('-0.16')
+    expect(stationTable?.textContent).toContain('0.10 / 0.03')
+    expect(stationTable?.textContent).toContain('0.13')
+
+    // 3. Inline project rename input has clear aria-label & data-testid
+    const renameBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('修改工程名'))!
+    await act(async () => renameBtn.click())
+    const nameInput = container.querySelector<HTMLInputElement>('[data-testid="eng-project-name-input"]')
+    expect(nameInput?.getAttribute('aria-label')).toBe('工程项目名称')
+    await act(async () => {
+      nameInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+
+    // 4. Confirm datum via inline button -> persists datum & updates status badge
+    await act(async () => {
+      ;(container.querySelector('[data-testid="confirm-datum-btn"]') as HTMLButtonElement).click()
+    })
+    expect(onConfirmDatum).toHaveBeenCalledWith({
+      coordinateSystem: '工程独立坐标系 / CGCS2000',
+      verticalDatum: '1985国家高程基准'
+    })
+    expect(container.querySelector('[data-testid="control-datum-confirmation-gate"]')).toBeNull()
+    expect(container.querySelector('[data-testid="control-datum-status-badge"]')?.textContent).toBe('专业基准已确认')
+  })
 })

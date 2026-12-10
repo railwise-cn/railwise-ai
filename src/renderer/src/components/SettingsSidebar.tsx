@@ -39,6 +39,7 @@ export function SettingsSidebar({
         <div aria-hidden className="ds-titlebar-safe-block" />
         <button
           type="button"
+          data-testid="settings-back"
           onClick={goBack}
           className="ds-no-drag flex min-h-[34px] w-full shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-ds-muted transition hover:bg-[var(--ds-sidebar-row-hover)] hover:text-ds-ink"
         >
@@ -47,39 +48,40 @@ export function SettingsSidebar({
         </button>
       </div>
       <nav ref={navigation} aria-label={t('title')} className="ds-settings-categories ds-no-drag flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3">
-        <button type="button" aria-current={category === 'general' ? 'page' : undefined} className={catCls('general')} onClick={() => setCategory('general')}>
+        <button type="button" data-testid="settings-tab-general" aria-current={category === 'general' ? 'page' : undefined} className={catCls('general')} onClick={() => setCategory('general')}>
           <Globe className={iconCls('general')} strokeWidth={1.75} />
           {t('general')}
         </button>
-        <button type="button" aria-current={category === 'providers' ? 'page' : undefined} className={catCls('providers')} onClick={() => setCategory('providers')}>
+        <button type="button" data-testid="settings-tab-providers" aria-current={category === 'providers' ? 'page' : undefined} className={catCls('providers')} onClick={() => setCategory('providers')}>
           <ServerCog className={iconCls('providers')} strokeWidth={1.75} />
           {t('providers')}
         </button>
-        <button type="button" aria-current={category === 'write' ? 'page' : undefined} className={catCls('write')} onClick={() => setCategory('write')}>
+        <button type="button" data-testid="settings-tab-write" aria-current={category === 'write' ? 'page' : undefined} className={catCls('write')} onClick={() => setCategory('write')}>
           <PencilLine className={iconCls('write')} strokeWidth={1.75} />
           {t('write')}
         </button>
         <button
           type="button"
+          data-testid="settings-tab-imageGeneration"
           aria-current={category === 'imageGeneration' ? 'page' : undefined} className={catCls('imageGeneration')}
           onClick={() => setCategory('imageGeneration')}
         >
           <ImageIcon className={iconCls('imageGeneration')} strokeWidth={1.75} />
           {t('imageGen')}
         </button>
-        <button type="button" aria-current={category === 'agents' ? 'page' : undefined} className={catCls('agents')} onClick={() => setCategory('agents')}>
+        <button type="button" data-testid="settings-tab-agents" aria-current={category === 'agents' ? 'page' : undefined} className={catCls('agents')} onClick={() => setCategory('agents')}>
           <Bot className={iconCls('agents')} strokeWidth={1.75} />
           {t('agents')}
         </button>
-        <button type="button" aria-current={category === 'shortcuts' ? 'page' : undefined} className={catCls('shortcuts')} onClick={() => setCategory('shortcuts')}>
+        <button type="button" data-testid="settings-tab-shortcuts" aria-current={category === 'shortcuts' ? 'page' : undefined} className={catCls('shortcuts')} onClick={() => setCategory('shortcuts')}>
           <Keyboard className={iconCls('shortcuts')} strokeWidth={1.75} />
           {t('keyboardShortcuts')}
         </button>
-        <button type="button" aria-current={category === 'claw' ? 'page' : undefined} className={catCls('claw')} onClick={() => setCategory('claw')}>
+        <button type="button" data-testid="settings-tab-claw" aria-current={category === 'claw' ? 'page' : undefined} className={catCls('claw')} onClick={() => setCategory('claw')}>
           <Smartphone className={iconCls('claw')} strokeWidth={1.75} />
           {t('claw')}
         </button>
-        <button type="button" aria-current={category === 'help' ? 'page' : undefined} className={catCls('help')} onClick={() => setCategory('help')}>
+        <button type="button" data-testid="settings-tab-help" aria-current={category === 'help' ? 'page' : undefined} className={catCls('help')} onClick={() => setCategory('help')}>
           <HelpCircle className={iconCls('help')} strokeWidth={1.75} />
           {t('help')}
         </button>

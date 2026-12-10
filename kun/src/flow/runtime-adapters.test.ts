@@ -159,4 +159,42 @@ describe('Runtime-backed Flow adapters', () => {
     expect(seenRequests[1]?.reasoningEffort).toBe('off')
     expect(seenRequests[2]?.reasoningEffort).toBeUndefined()
   })
+
+  it('formats Markdown headings, tables and page numbers in Flow DOCX and PDF outputs', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'workwise-flow-rich-output-'))
+    const adapters = buildRuntimeFlowAdapters({ model: new FakeModel([]), defaultModel: 'default' })
+    const richMarkdown = [
+      '# 工程监测摘要',
+      '',
+      '## 关键指标',
+      '',
+      '本期 **累计沉降** 稳定。',
+      '',
+      '| 测点 | 沉降(mm) |',
+      '| --- | --- |',
+      '| CJ-01 | -1.4 |',
+      '- 复测通过'
+    ].join('\n')
+
+    const docxResult = await adapters.get('docx_output')!(context('docx_output', richMarkdown, workspace)) as { kind: 'output'; output: { path: string } }
+    const docxZip = await JSZip.loadAsync(await readFile(docxResult.output.path))
+    const docXml = await docxZip.file('word/document.xml')!.async('string')
+    const footerXml = await docxZip.file('word/footer1.xml')!.async('string')
+    const stylesXml = await docxZip.file('word/styles.xml')!.async('string')
+    expect(stylesXml).toContain('Heading1')
+    expect(docXml).toContain('<w:pStyle w:val="Heading1"/>')
+    expect(docXml).toContain('<w:pStyle w:val="Heading2"/>')
+    expect(docXml).toContain('<w:tbl>')
+    expect(docXml).toContain('<w:b/>')
+    expect(docXml).not.toContain('# 工程监测摘要')
+    expect(footerXml).toContain('PAGE')
+    expect(footerXml).toContain('NUMPAGES')
+
+    const pdfResult = await adapters.get('pdf_output')!(context('pdf_output', '# Title\n\n| Col1 | Col2 |\n| --- | --- |\n| A | B |', workspace)) as { kind: 'output'; output: { path: string } }
+    const pdfContent = (await readFile(pdfResult.output.path)).toString('utf8')
+    expect(pdfContent).toContain('/F1 16 Tf')
+    expect(pdfContent).toContain('(Page 1 / 1) Tj')
+    expect(pdfContent).not.toContain('(# Title)')
+    await rm(workspace, { recursive: true, force: true })
+  })
 })

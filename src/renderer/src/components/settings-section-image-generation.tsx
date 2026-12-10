@@ -6,6 +6,7 @@ import {
   resolveKunImageGenerationSettings
 } from '@shared/app-settings'
 import { SecretInput, SettingsCard, SettingRow, Toggle } from './settings-controls'
+import { AccessibleSelect } from './ui/AccessibleSelect'
 import {
   formatProviderConnectionMessage,
   getProviderConnectionTester
@@ -42,7 +43,6 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     form,
     provider,
     kun,
-    selectControlClass,
     updateKun
   } = ctx
   const imageGeneration = {
@@ -204,6 +204,8 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
         description={t('imageGenEnabledDesc')}
         control={
           <Toggle
+            ariaLabel={t('imageGenEnabled')}
+            testId="settings-toggle-image-gen-enabled"
             checked={imageGeneration.enabled}
             onChange={(enabled) => updateImageGeneration({ enabled })}
           />
@@ -216,11 +218,18 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             description={t('imageGenProviderDesc')}
             control={
               <div className="w-full min-w-0 md:max-w-md">
-                <select
-                  className={selectControlClass}
+                <AccessibleSelect
+                  ariaLabel={t('imageGenProvider')}
+                  testId="settings-select-image-gen-provider"
                   value={usingCustomProvider ? CUSTOM_IMAGE_GENERATION_PROVIDER_ID : selectedProviderId}
-                  onChange={(e) => {
-                    const providerId = e.target.value
+                  options={[
+                    ...imageProviders.map((item: { id: string; name: string }) => ({
+                      value: item.id,
+                      label: item.name
+                    })),
+                    { value: CUSTOM_IMAGE_GENERATION_PROVIDER_ID, label: t('imageGenProviderCustom') }
+                  ]}
+                  onChange={(providerId) => {
                     const nextProvider = imageProviders.find((item: { id: string }) => item.id === providerId)
                     updateImageGeneration({
                       providerId,
@@ -234,12 +243,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                         : nextProvider?.image?.models?.[0] ?? ''
                     })
                   }}
-                >
-                  {imageProviders.map((item: { id: string; name: string }) => (
-                    <option key={item.id} value={item.id}>{item.name}</option>
-                  ))}
-                  <option value={CUSTOM_IMAGE_GENERATION_PROVIDER_ID}>{t('imageGenProviderCustom')}</option>
-                </select>
+                />
                 {!usingCustomProvider && !selectedImageProvider?.apiKey?.trim() ? (
                   <p className="mt-2 text-[12px] text-amber-700 dark:text-amber-300">
                     {t('imageGenProviderMissingKey', { provider: selectedImageProvider?.name ?? selectedProviderId })}
@@ -254,17 +258,16 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                 title={t('imageGenProtocol')}
                 description={t('imageGenProtocolDesc')}
                 control={
-                  <select
-                    className={selectControlClass}
+                  <AccessibleSelect
+                    ariaLabel={t('imageGenProtocol')}
+                    testId="settings-select-image-gen-protocol"
                     value={imageGeneration.protocol}
-                    onChange={(e) => updateImageGeneration({ protocol: e.target.value })}
-                  >
-                    {IMAGE_GENERATION_PROTOCOLS.map((protocol) => (
-                      <option key={protocol} value={protocol}>
-                        {t(protocol === 'minimax-image' ? 'imageGenProtocolMiniMax' : 'imageGenProtocolOpenAi')}
-                      </option>
-                    ))}
-                  </select>
+                    options={IMAGE_GENERATION_PROTOCOLS.map((protocol) => ({
+                      value: protocol,
+                      label: t(protocol === 'minimax-image' ? 'imageGenProtocolMiniMax' : 'imageGenProtocolOpenAi')
+                    }))}
+                    onChange={(protocol) => updateImageGeneration({ protocol })}
+                  />
                 }
               />
               <SettingRow
@@ -272,6 +275,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                 description={t('imageGenBaseUrlDesc')}
                 control={
                   <input
+                    aria-label={t('imageGenBaseUrl')}
                     className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
                     value={imageGeneration.baseUrl}
                     placeholder={t('imageGenBaseUrlPlaceholder')}
@@ -284,6 +288,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                 description={t('imageGenApiKeyDesc')}
                 control={
                   <SecretInput
+                    ariaLabel={t('imageGenApiKey')}
                     value={imageGeneration.apiKey}
                     onChange={(value) => updateImageGeneration({ apiKey: value })}
                     visible={showImageGenApiKey}
@@ -303,6 +308,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             control={
               <div className="w-full min-w-0 md:max-w-md">
                 <input
+                  aria-label={t('imageGenModel')}
                   list="image-generation-model-options"
                   className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                   value={modelDraft}
@@ -327,6 +333,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             control={
               <div className="grid gap-1">
                 <input
+                  aria-label={t('imageGenDefaultSize')}
                   className="w-40 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
                   value={defaultSizeDraft}
                   placeholder="1024x1024"
@@ -350,6 +357,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             description={t('imageGenTimeoutDesc')}
             control={
               <input
+                aria-label={t('imageGenTimeout')}
                 type="number"
                 min={10000}
                 max={600000}

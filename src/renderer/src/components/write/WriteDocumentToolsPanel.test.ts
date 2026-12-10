@@ -181,4 +181,56 @@ describe('document workbench review tools', () => {
   it('does not remove an unclosed metadata block when adding properties', () => {
     expect(replaceDocumentFrontmatter('---\nunclosed\nBody', 'title: Added')).toBe('---\ntitle: Added\n---\n---\nunclosed\nBody')
   })
+
+  it('exposes scheme consistency check, review disposition controls, Word comment import trigger, and review response table export', async () => {
+    const onExportReviewResponseTable = vi.fn<(markdown: string, suggestedTitle: string) => Promise<void>>(async () => undefined)
+    const item: DocumentComment = {
+      id: 'c-review-1',
+      path,
+      text: '请改用 GB 50026-2020。',
+      anchor: { from: 0, to: 13, text: 'GB 50026-2007' },
+      status: 'open',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z'
+    }
+    Object.defineProperty(window, 'workwise', {
+      configurable: true,
+      value: {
+        listDocumentComments: vi.fn(async () => [item]),
+        getDocumentSemantics: vi.fn(async () => frontmatter)
+      }
+    })
+    const next = {
+      ...props(),
+      content: '---\ntitle: 方案测试\n---\n# 依据\n依据 GB 50026-2007 执行。\n',
+      onExportReviewResponseTable
+    }
+    await act(async () => root.render(createElement(WriteDocumentToolsPanel, next)))
+    await act(async () => button('批注').click())
+
+    // Word 批注导入按钮与一致性检查按钮可见
+    expect(container.querySelector('[data-testid="write-import-docx-comments-btn"]')).not.toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="write-consistency-check-comments-btn"]')!.click())
+    expect(container.querySelector('[data-testid="write-consistency-report"]')?.textContent).toContain('GB 50026-2007')
+
+    // 处理结论下拉框
+    const disposition = container.querySelector<HTMLSelectElement>('[data-testid="comment-disposition-c-review-1"]')!
+    await act(async () => {
+      disposition.value = 'accepted'
+      disposition.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const responseInput = container.querySelector<HTMLInputElement>('input[aria-label="回复说明"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(responseInput, '已替换为 GB 50026-2020')
+      responseInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // 导出评审意见回复表
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="write-export-review-response-btn"]')!.click())
+    expect(onExportReviewResponseTable).toHaveBeenCalledOnce()
+    const [exportedMd] = onExportReviewResponseTable.mock.calls[0]!
+    expect(exportedMd).toContain('内审/专家评审意见回复表')
+    expect(exportedMd).toContain('已采纳')
+    expect(exportedMd).toContain('已替换为 GB 50026-2020')
+  })
 })

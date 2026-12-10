@@ -2,7 +2,7 @@ import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import { basename, resolve } from 'node:path'
 import type { WriteInlineCompletionRequest } from '../../shared/write-inline-completion'
 import { expandHomePath } from './workspace-paths'
-import { invalidateWriteDocumentIndex, loadWriteDocumentIndex, type WriteDocumentIndex } from './write-document-index'
+import { invalidateWriteDocumentIndex, loadWriteDocumentIndex, type WriteDocumentIndex, type WriteIndexedDocumentSourceKind } from './write-document-index'
 import { resolveContainedPath } from './canonical-containment'
 
 const MAX_INDEX_CHUNKS = 20_000
@@ -56,6 +56,8 @@ export type WriteRetrievalSnippet = {
   keywords: string[]
   lineStart: number
   lineEnd: number
+  sourceKind?: WriteIndexedDocumentSourceKind
+  cachePath?: string
 }
 
 export type WriteRetrievalContext = {
@@ -72,7 +74,10 @@ export type WriteRetrievalContext = {
 
 type IndexedChunk = {
   path: string
+  sourcePath?: string
   relativePath: string
+  cachePath?: string
+  sourceKind?: WriteIndexedDocumentSourceKind
   title: string
   text: string
   lowerText: string
@@ -127,6 +132,17 @@ function tokenAllowed(token: string): boolean {
 export function tokenizeWriteRetrievalText(text = ''): string[] {
   const source = normalizeLower(text)
   const tokens: string[] = []
+
+  const standardMatches = source.match(/\b(?:gb\/t|gb|tb\/t|tb|cjj\/t|cjj|jgj\/t|jgj|jtg\/t|jtg|db\d{2}\/t|db\d{2})\s*\d{1,6}(?:-\d{4})?\b/g) ?? []
+  for (const rawCode of standardMatches) {
+    const compact = rawCode.replace(/\s+/g, '')
+    const alnum = compact.replace(/\/t/g, 't')
+    const baseNoT = compact.replace(/\/t/g, '').replace(/-\d{4}$/, '')
+    tokens.push(alnum)
+    const alnumBase = alnum.replace(/-\d{4}$/, '')
+    if (alnumBase !== alnum) tokens.push(alnumBase)
+    if (baseNoT !== alnumBase) tokens.push(baseNoT)
+  }
 
   const latinTerms = source.match(/[a-z0-9][a-z0-9_-]{1,}/g) ?? []
   for (const term of latinTerms) {
@@ -187,7 +203,8 @@ function buildChunk(
   relativePath: string,
   title: string,
   lines: string[],
-  lineStart: number
+  lineStart: number,
+  meta?: { sourceKind?: WriteIndexedDocumentSourceKind; cachePath?: string; sourcePath?: string }
 ): IndexedChunk | null {
   const raw = lines.join('\n').trim()
   const text = raw.length > MAX_CHUNK_CHARS + 160 ? `${raw.slice(0, MAX_CHUNK_CHARS).trimEnd()}...` : raw
@@ -197,7 +214,10 @@ function buildChunk(
   if (tokens.length === 0) return null
   return {
     path,
+    ...(meta?.sourcePath ? { sourcePath: meta.sourcePath } : {}),
     relativePath,
+    ...(meta?.cachePath ? { cachePath: meta.cachePath } : {}),
+    ...(meta?.sourceKind ? { sourceKind: meta.sourceKind } : {}),
     title,
     text,
     lowerText: normalizeLower(text),
@@ -210,16 +230,21 @@ function buildChunk(
   }
 }
 
-function chunkMarkdown(path: string, relativePath: string, content: string): IndexedChunk[] {
+function chunkMarkdown(
+  path: string,
+  relativePath: string,
+  content: string,
+  meta?: { sourceKind?: WriteIndexedDocumentSourceKind; cachePath?: string; sourcePath?: string }
+): IndexedChunk[] {
   const lines = content.replace(/\r\n?/g, '\n').split('\n')
   const chunks: IndexedChunk[] = []
-  let currentTitle = basename(path)
+  let currentTitle = basename(relativePath) || basename(path)
   let buffer: string[] = []
   let lineStart = 1
   let charCount = 0
 
   const flush = (): void => {
-    const chunk = buildChunk(path, relativePath, currentTitle, buffer, lineStart)
+    const chunk = buildChunk(path, relativePath, currentTitle, buffer, lineStart, meta)
     if (chunk) chunks.push(chunk)
     buffer = []
     charCount = 0
@@ -232,7 +257,7 @@ function chunkMarkdown(path: string, relativePath: string, content: string): Ind
     if (line.length > MAX_CHUNK_CHARS) {
       if (buffer.length) flush()
       for (let offset = 0; offset < line.length; offset += MAX_CHUNK_CHARS) {
-        const chunk = buildChunk(path, relativePath, currentTitle, [line.slice(offset, offset + MAX_CHUNK_CHARS)], index + 1)
+        const chunk = buildChunk(path, relativePath, currentTitle, [line.slice(offset, offset + MAX_CHUNK_CHARS)], index + 1, meta)
         if (chunk) chunks.push(chunk)
       }
       lineStart = index + 2
@@ -240,9 +265,17 @@ function chunkMarkdown(path: string, relativePath: string, content: string): Ind
     }
     const heading = headingFromLine(line)
     if (heading) {
-      if (buffer.length > 0) flush()
-      currentTitle = heading
-      lineStart = index + 1
+      const hasBodyLines = buffer.some((buffered) => buffered.trim().length > 0 && !headingFromLine(buffered))
+      if (buffer.length > 0 && hasBodyLines) {
+        flush()
+        currentTitle = heading
+        lineStart = index + 1
+      } else if (buffer.length > 0) {
+        currentTitle = currentTitle && currentTitle !== basename(relativePath) ? `${currentTitle} / ${heading}` : heading
+      } else {
+        currentTitle = heading
+        lineStart = index + 1
+      }
     } else if (buffer.length === 0) {
       lineStart = index + 1
     }
@@ -265,7 +298,15 @@ async function buildWorkspaceIndex(source: WriteDocumentIndex): Promise<Workspac
   for (let documentIndex = 0; documentIndex < source.documents.length; documentIndex += 1) {
     const document = source.documents[documentIndex]
     if (!document.content.trim()) continue
-    const fileChunks = chunkMarkdown(document.path, document.relativePath, document.content)
+    const effectiveRelativePath = document.displayLabel || document.sourceRelativePath || document.relativePath
+    const meta = document.sourceKind === 'parsed-document-cache'
+      ? {
+          sourceKind: document.sourceKind,
+          cachePath: document.relativePath,
+          ...(document.sourceRelativePath ? { sourcePath: resolve(source.workspaceRoot, document.sourceRelativePath) } : {})
+        }
+      : { sourceKind: document.sourceKind }
+    const fileChunks = chunkMarkdown(document.path, effectiveRelativePath, document.content, meta)
     let included = false
     for (const chunk of fileChunks) {
       if (chunks.length >= MAX_INDEX_CHUNKS || indexedTokens + chunk.tokens.length > MAX_INDEX_TOKENS) { truncated = true; break }
@@ -413,7 +454,12 @@ function rankChunks(
   maxSnippets: number
 ): WriteRetrievalSnippet[] {
   const ranked = index.chunks
-    .filter((chunk) => !currentFilePath || resolveComparablePath(chunk.path) !== currentFilePath)
+    .filter((chunk) => {
+      if (!currentFilePath) return true
+      if (resolveComparablePath(chunk.path) === currentFilePath) return false
+      if (chunk.sourcePath && resolveComparablePath(chunk.sourcePath) === currentFilePath) return false
+      return true
+    })
     .map((chunk) => {
       const keyword = keywordScore(chunk, query)
       const score = bm25Score(chunk, index, query) + keyword.score
@@ -445,7 +491,10 @@ function rankChunks(
       score: Number(item.score.toFixed(3)),
       keywords: item.keywords,
       lineStart: item.chunk.lineStart,
-      lineEnd: item.chunk.lineEnd
+      lineEnd: item.chunk.lineEnd,
+      ...(item.chunk.sourceKind === 'parsed-document-cache'
+        ? { sourceKind: item.chunk.sourceKind, ...(item.chunk.cachePath ? { cachePath: item.chunk.cachePath } : {}) }
+        : {})
     })
   }
   return snippets

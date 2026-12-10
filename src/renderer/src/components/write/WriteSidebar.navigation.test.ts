@@ -53,19 +53,33 @@ describe('WriteSidebar navigation', () => {
     await act(async () => root.render(createElement(WriteSidebar, sidebarProps)))
 
     const primaryButtons = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Code / Survey"] button')
-    const toolButtons = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workspace tools"] button')
+    const collapsedToolButtons = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workspace tools"] button')
     expect([...primaryButtons].map((button) => button.textContent)).toEqual(['Code', 'Survey'])
+    expect([...collapsedToolButtons].map((button) => button.textContent)).toEqual([
+      'Write',
+      'Skills & connectors',
+      'Tools'
+    ])
+    expect(collapsedToolButtons[0]?.getAttribute('aria-current')).toBe('page')
+
+    const toolsToggle = container.querySelector<HTMLButtonElement>('[data-testid="nav-tools-toggle"]')!
+    await act(async () => toolsToggle.click())
+
+    const toolButtons = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workspace tools"] button')
     expect([...toolButtons].map((button) => button.textContent)).toEqual([
       'Write',
       'Skills & connectors',
+      'Tools',
       'Scheduled tasks',
       'Workflows',
       'Design'
     ])
-    expect(toolButtons[0]?.getAttribute('aria-current')).toBe('page')
 
     for (const button of primaryButtons) await act(async () => button.click())
-    for (const button of toolButtons) await act(async () => button.click())
+    for (const button of toolButtons) {
+      if (button.dataset.testid === 'nav-tools-toggle') continue
+      await act(async () => button.click())
+    }
 
     expect(sidebarProps.onCodeOpen).toHaveBeenCalledOnce()
     expect(sidebarProps.onEngineeringOpen).toHaveBeenCalledOnce()
