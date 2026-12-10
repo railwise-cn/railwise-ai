@@ -7,7 +7,7 @@ import { ReleaseHighlights } from './ReleaseHighlights'
 
 afterEach(() => vi.unstubAllGlobals())
 
-it.each(['0.5.9', '0.5.10', '0.5.11', '0.5.12', '0.6.0', '0.7.0'])('presents the %s highlights once and supports dismissal', async (version) => {
+it.each(['0.5.9', '0.5.10', '0.5.11', '0.5.12', '0.6.0', '0.6.1'])('presents the %s highlights once and supports dismissal', async (version) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   await i18n.changeLanguage('zh')
   const getAppVersion = vi.fn(async () => '0.5.8')

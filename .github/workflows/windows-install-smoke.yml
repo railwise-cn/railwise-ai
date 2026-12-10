@@ -101,7 +101,7 @@ on:
         required: false
         default: false
       upgrade_060_to_candidate:
-        description: 'Exercise both GUI paths from the released 0.6.0 to the exact 0.7.0 candidate over private HTTPS.'
+        description: 'Exercise both GUI paths from the released 0.6.0 to the exact 0.6.1 candidate over private HTTPS.'
         type: boolean
         required: false
         default: false
