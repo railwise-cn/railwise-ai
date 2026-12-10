@@ -47,6 +47,8 @@ jobs:
       - run: npm --prefix kun run typecheck
       - run: npm --prefix kun test
       - run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
   windows-security:
     name: Windows path, spawn, persistence
@@ -112,6 +114,8 @@ jobs:
       - name: Prepare checksummed Electron runtime
         run: npm run prepare:electron
       - run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
       - name: Launch packaged production preview
         run: |
           sudo apt-get update
