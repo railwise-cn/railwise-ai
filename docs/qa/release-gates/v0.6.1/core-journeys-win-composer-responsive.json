@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.6.1",
+  "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "e2f4d2f882da9912cddfaaa2d0cc4f17b6dd4217ad2c4678dce2c7c9a7c83b5a",
+  "installedAsarSha256": "338d749e5b399a1f53f056d8f36c77cc0d37e8260b0688bae1d7b3ef89837b04",
+  "buildRunId": 48470414393,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "composer-capabilities",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-install-smoke.json records Skill and plugin calls from the installed composer with the draft preserved.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "d01fca09b6b624a286a07756150f33c95cd791e385e5460e278823ff1a615ad4"
+    },
+    {
+      "id": "pdf-attachments",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-install-smoke.json records a 40 MiB scan PDF, Chinese text PDF and chooser, clipboard and drop intake.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "d01fca09b6b624a286a07756150f33c95cd791e385e5460e278823ff1a615ad4"
+    },
+    {
+      "id": "responsive-layout",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-install-smoke.json records actual native window resizing, composer menu keyboard behavior and narrow navigation.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "d01fca09b6b624a286a07756150f33c95cd791e385e5460e278823ff1a615ad4"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+    "runId": 48473117112,
+    "runAttempt": 1
+  }
+}

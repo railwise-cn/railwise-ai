@@ -1,0 +1,332 @@
+{
+  "schemaVersion": 2,
+  "scope": "public-release",
+  "status": "passed",
+  "release": {
+    "tag": "v0.6.1",
+    "version": "0.6.1",
+    "previousTag": "v0.6.0",
+    "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+    "sourceTree": "27815b9ba7e689424b5e0c085a65be722caefd91",
+    "visualChange": true,
+    "updaterPathChanged": true
+  },
+  "package": {
+    "version": "0.6.1",
+    "sourceVersion": "0.6.1",
+    "buildVersion": "0.6.1",
+    "identity": {
+      "bundleId": "com.wangjiawei508.workgpt",
+      "artifactSha256": "03c311c048d28cf4732991a24ce8162422081ba9abce3b640e257e1f219a1270",
+      "asarSha256": "48a829bcf3cb9bb3f04d6267dc76b360d66cbbb75641f0c957959b90f4d36728"
+    },
+    "reviewedBuild": {
+      "schemaVersion": 1,
+      "mode": "exact-build",
+      "repository": "railwise-cn/railwise-ai",
+      "workflowPath": ".github/workflows/release.yml",
+      "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+      "headRef": "refs/heads/main",
+      "workflowRef": "railwise-cn/railwise-ai/.github/workflows/release.yml@refs/heads/main",
+      "workflowSha": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+      "runId": 48470414393,
+      "runAttempt": 1,
+      "publicIdentity": {
+        "bundleId": "com.wangjiawei508.workgpt",
+        "packageName": "workwise",
+        "productName": "RailWise AI"
+      },
+      "artifacts": [
+        {
+          "name": "release-mac",
+          "id": 16368582251,
+          "digest": "sha256:61c80cf090e6f2cd6d1eceeec8328d817b741aa4bf5e428f3a601ef6bb40ef62"
+        },
+        {
+          "name": "release-win",
+          "id": 16366438418,
+          "digest": "sha256:de3f6d736a6b52963df24ba8d93e3b965a1a90153177a5f71e6d052f71cadc37"
+        }
+      ],
+      "files": [
+        {
+          "name": "RailWise-AI-0.6.1-mac-arm64.dmg",
+          "platform": "darwin-arm64",
+          "artifact": "release-mac",
+          "size": 405699423,
+          "sha256": "03c311c048d28cf4732991a24ce8162422081ba9abce3b640e257e1f219a1270"
+        },
+        {
+          "name": "RailWise-AI-0.6.1-mac-arm64.zip",
+          "platform": "darwin-arm64",
+          "artifact": "release-mac",
+          "size": 412605840,
+          "sha256": "aa26199dccf477d2ff8a6d2b674c056e202f36c617d7ec9ea8f91878d597385c"
+        },
+        {
+          "name": "RailWise-AI-0.6.1-mac-x64.dmg",
+          "platform": "darwin-x64",
+          "artifact": "release-mac",
+          "size": 412547380,
+          "sha256": "e457f59a1fbf6abe4bed675f69972b48d4f04171a398701153a2a3454d0b6587"
+        },
+        {
+          "name": "RailWise-AI-0.6.1-mac-x64.zip",
+          "platform": "darwin-x64",
+          "artifact": "release-mac",
+          "size": 419760212,
+          "sha256": "9069e2740c00d5351146f928c69bfc43c1ed61a825ddbf752e0a049c999fe4aa"
+        },
+        {
+          "name": "latest-mac.yml",
+          "platform": "darwin",
+          "artifact": "release-mac",
+          "size": 839,
+          "sha256": "1f825d44a0c94a72524e27bdbddd32a8a8f4dcd0a53f2772024a8b2a6bbbca30"
+        },
+        {
+          "name": "RailWise-AI-0.6.1-win-x64.exe",
+          "platform": "win32-x64",
+          "artifact": "release-win",
+          "size": 329310945,
+          "sha256": "e2f4d2f882da9912cddfaaa2d0cc4f17b6dd4217ad2c4678dce2c7c9a7c83b5a"
+        },
+        {
+          "name": "RailWise-AI-0.6.1-win-x64.exe.blockmap",
+          "platform": "win32-x64",
+          "artifact": "release-win",
+          "size": 337896,
+          "sha256": "723d61c3bedf524ee2f3f6186f0a9a33fa4005afedad0b4653d4a85b369ec247"
+        },
+        {
+          "name": "latest.yml",
+          "platform": "win32-x64",
+          "artifact": "release-win",
+          "size": 355,
+          "sha256": "9b3a7190e1374d571978e5792cc7949c41c19f607f14bd142d383ca92ea42a27"
+        }
+      ]
+    },
+    "installedMetadata": {
+      "version": "0.6.1",
+      "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+      "packageName": "workwise",
+      "productName": "RailWise AI",
+      "asarSha256": "48a829bcf3cb9bb3f04d6267dc76b360d66cbbb75641f0c957959b90f4d36728"
+    },
+    "signature": {
+      "status": "passed",
+      "scope": "macOS Developer ID and recorded Windows Authenticode status",
+      "windowsInstallerAuthenticode": "NotSigned",
+      "windowsExecutableAuthenticode": "NotSigned"
+    },
+    "notarization": {
+      "status": "passed",
+      "scope": "Both macOS architectures verified with Developer ID, stapler and Gatekeeper"
+    },
+    "screenshots": [
+      "docs/qa/release-gates/v0.6.1/mac-startup-zh-dark-arm64.png",
+      "docs/qa/release-gates/v0.6.1/mac-startup-zh-dark-x64.png",
+      "docs/qa/release-gates/v0.6.1/windows-startup-appearance-zh-dark.png"
+    ]
+  },
+  "checks": {
+    "productionBuild": {
+      "status": "passed",
+      "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+      "path": "docs/qa/release-gates/v0.6.1/build-and-focused.json"
+    },
+    "focusedTests": {
+      "status": "passed",
+      "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+      "path": "docs/qa/release-gates/v0.6.1/build-and-focused.json"
+    },
+    "requiredCI": {
+      "status": "passed",
+      "workflowRun": {
+        "repository": "railwise-cn/railwise-ai",
+        "workflowPath": ".github/workflows/quality.yml",
+        "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+        "runId": 48470403138,
+        "runAttempt": 1
+      }
+    }
+  },
+  "acceptance": {
+    "installedPackage": {
+      "status": "passed",
+      "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+      "path": "docs/qa/release-gates/v0.6.1/installed-package.json"
+    },
+    "packagedUI": {
+      "status": "passed",
+      "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+      "path": "docs/qa/release-gates/v0.6.1/packaged-ui.json"
+    },
+    "updaterRoundTrip": {
+      "status": "passed",
+      "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+      "path": "docs/qa/release-gates/v0.6.1/updater-acceptance.json",
+      "mode": "exact-build",
+      "baseVersion": "0.6.0",
+      "machineReportPath": "docs/qa/release-gates/v0.6.1/frozen-updater.json",
+      "nativeReportPath": "docs/qa/release-gates/v0.6.1/native-updater.json",
+      "workflowRun": {
+        "repository": "railwise-cn/railwise-ai",
+        "workflowPath": ".github/workflows/release.yml",
+        "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+        "headRef": "refs/heads/main",
+        "workflowRef": "railwise-cn/railwise-ai/.github/workflows/release.yml@refs/heads/main",
+        "workflowSha": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+        "runId": 48470414393,
+        "runAttempt": 1,
+        "artifact": {
+          "name": "exact-package-updater-48470414393",
+          "id": 16368649118,
+          "digest": "sha256:cd3eee37fece3d0534f3e069876e0fb65de99c91546f64fd314bed8613bfb013"
+        }
+      }
+    },
+    "coreJourneys": {
+      "status": "passed",
+      "receipts": [
+        {
+          "path": "docs/qa/release-gates/v0.6.1/core-journeys-win-startup.json",
+          "workflowRun": {
+            "repository": "railwise-cn/railwise-ai",
+            "workflowPath": ".github/workflows/windows-install-smoke.yml",
+            "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+            "runId": 48473097216,
+            "runAttempt": 1,
+            "jobName": "Install and inspect the existing Windows package",
+            "artifact": {
+              "id": 16366257658,
+              "name": "exact-package-windows-install-48473097216",
+              "digest": "sha256:ed7ebada5e66fe693104efd17482d62adf2c002f5ea0a86bb3ff3d3276357f2d",
+              "reportPath": "exact-windows-evidence/core-journeys.json"
+            }
+          }
+        },
+        {
+          "path": "docs/qa/release-gates/v0.6.1/core-journeys-win-updater-sidebar.json",
+          "workflowRun": {
+            "repository": "railwise-cn/railwise-ai",
+            "workflowPath": ".github/workflows/windows-install-smoke.yml",
+            "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+            "runId": 48473101834,
+            "runAttempt": 1,
+            "jobName": "Official current Stable to exact candidate (sidebar)",
+            "artifact": {
+              "id": 16368045071,
+              "name": "frozen-windows-gui-upgrade-48473101834-sidebar",
+              "digest": "sha256:1f588a33d2e1c87c133173fdf4cc09ccff9371c076a57b5c88a0f49ee160b9c1",
+              "reportPath": "core-journeys.json"
+            }
+          }
+        },
+        {
+          "path": "docs/qa/release-gates/v0.6.1/core-journeys-win-updater-settings.json",
+          "workflowRun": {
+            "repository": "railwise-cn/railwise-ai",
+            "workflowPath": ".github/workflows/windows-install-smoke.yml",
+            "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+            "runId": 48473101834,
+            "runAttempt": 1,
+            "jobName": "Official current Stable to exact candidate (settings)",
+            "artifact": {
+              "id": 16367835438,
+              "name": "frozen-windows-gui-upgrade-48473101834-settings",
+              "digest": "sha256:3f7dbac68d3da3672361a2a195d1d98d05e1381ebe588f9e525894f3661867fb",
+              "reportPath": "core-journeys.json"
+            }
+          }
+        },
+        {
+          "path": "docs/qa/release-gates/v0.6.1/core-journeys-win-mirror.json",
+          "workflowRun": {
+            "repository": "railwise-cn/railwise-ai",
+            "workflowPath": ".github/workflows/windows-install-smoke.yml",
+            "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+            "runId": 48473106740,
+            "runAttempt": 1,
+            "jobName": "Install and inspect the existing Windows package",
+            "artifact": {
+              "id": 16368920862,
+              "name": "exact-package-windows-install-48473106740",
+              "digest": "sha256:b74f384c21a9d9b1cda3bdc75bb3724e2661b4fdea4969f7bb9252af5326c26e",
+              "reportPath": "exact-windows-evidence/core-journeys.json"
+            }
+          }
+        },
+        {
+          "path": "docs/qa/release-gates/v0.6.1/core-journeys-win-task-schedule.json",
+          "workflowRun": {
+            "repository": "railwise-cn/railwise-ai",
+            "workflowPath": ".github/workflows/windows-install-smoke.yml",
+            "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+            "runId": 48473111561,
+            "runAttempt": 1,
+            "jobName": "Install and inspect the existing Windows package",
+            "artifact": {
+              "id": 16367555197,
+              "name": "exact-package-windows-install-48473111561",
+              "digest": "sha256:a835e434a342e36bec5d7af26667662f5e078977c9838d3c35fae414a97b08f1",
+              "reportPath": "exact-windows-evidence/core-journeys.json"
+            }
+          }
+        },
+        {
+          "path": "docs/qa/release-gates/v0.6.1/core-journeys-win-composer-responsive.json",
+          "workflowRun": {
+            "repository": "railwise-cn/railwise-ai",
+            "workflowPath": ".github/workflows/windows-install-smoke.yml",
+            "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+            "runId": 48473117112,
+            "runAttempt": 1,
+            "jobName": "Install and inspect the existing Windows package",
+            "artifact": {
+              "id": 16365349956,
+              "name": "exact-package-windows-install-48473117112",
+              "digest": "sha256:2387dc6c3da589e0b869b973f4c15b58704f762e53aa4335260ada088f4ff0c9",
+              "reportPath": "exact-windows-evidence/core-journeys.json"
+            }
+          }
+        },
+        {
+          "path": "docs/qa/release-gates/v0.6.1/core-journeys-darwin-arm64.json",
+          "workflowRun": {
+            "repository": "railwise-cn/railwise-ai",
+            "workflowPath": ".github/workflows/windows-install-smoke.yml",
+            "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+            "runId": 48479321197,
+            "runAttempt": 1,
+            "jobName": "Exact startup appearance on macOS arm64",
+            "artifact": {
+              "id": 16370406068,
+              "name": "exact-mac-startup-appearance-arm64",
+              "digest": "sha256:f644232990d46d9cc4df0bfabf1b28f4c520783eb1f283827e2123c886bc527f",
+              "reportPath": "exact-mac-evidence/core-journeys.json"
+            }
+          }
+        },
+        {
+          "path": "docs/qa/release-gates/v0.6.1/core-journeys-darwin-x64.json",
+          "workflowRun": {
+            "repository": "railwise-cn/railwise-ai",
+            "workflowPath": ".github/workflows/windows-install-smoke.yml",
+            "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+            "runId": 48479321197,
+            "runAttempt": 1,
+            "jobName": "Exact startup appearance on macOS x64",
+            "artifact": {
+              "id": 16370041405,
+              "name": "exact-mac-startup-appearance-x64",
+              "digest": "sha256:326e58e53b7fe67f2ff6572465e045bfc3984bc85aa392d74abddd2354b8488f",
+              "reportPath": "exact-mac-evidence/core-journeys.json"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

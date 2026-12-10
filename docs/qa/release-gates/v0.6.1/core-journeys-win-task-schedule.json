@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.6.1",
+  "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "e2f4d2f882da9912cddfaaa2d0cc4f17b6dd4217ad2c4678dce2c7c9a7c83b5a",
+  "installedAsarSha256": "338d749e5b399a1f53f056d8f36c77cc0d37e8260b0688bae1d7b3ef89837b04",
+  "buildRunId": 48470414393,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "conversation-task",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-install-smoke.json records a completed task, valid HTML and automatic and manual previews from the installed conversation.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "374f26eef5f9b937186f8d089453391e405728719afecdebd57ebfa93b38b24b"
+    },
+    {
+      "id": "daily-schedule",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-install-smoke.json records a real-clock due run, one verified artifact and its durable result in the original conversation.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "374f26eef5f9b937186f8d089453391e405728719afecdebd57ebfa93b38b24b"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+    "runId": 48473111561,
+    "runAttempt": 1
+  }
+}
