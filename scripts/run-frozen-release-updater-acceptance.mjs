@@ -337,14 +337,72 @@ function startCapturedProcess(command, args, { env, logPath, timeoutMs }) {
   return { child, completed, stop: () => { try { process.kill(-child.pid, 'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error } } }
 }
 
+const TUNNEL_PROVISIONING_RETRY_DELAYS_MS = Object.freeze([15_000, 30_000, 45_000, 60_000, 75_000, 90_000, 120_000, 120_000, 120_000])
+
+export function isRetryableTunnelProvisioningFailure(log) {
+  const text = String(log ?? '')
+  return /quick tunnel provisioning failed with status (?:429|500|502|503|504)\b/i.test(text)
+    || /\[10000\]\s*Tunnelstore request failed/i.test(text)
+    || /failed to request quick Tunnel:/i.test(text)
+}
+
+export async function startTunnelWithRetry(launchAttempt, {
+  progress = () => {},
+  sleep = delay,
+  delaysMs = TUNNEL_PROVISIONING_RETRY_DELAYS_MS
+} = {}) {
+  const maxAttempts = delaysMs.length + 1
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const started = await launchAttempt(attempt)
+    try {
+      const ready = await started.waitForConnection()
+      return {
+        ...started.processRun,
+        url: ready.origin,
+        isRunning: started.isRunning,
+        connectionReadiness: { attempts: ready.attempts, elapsedMs: ready.elapsedMs, provisioningAttempts: attempt }
+      }
+    } catch (error) {
+      started.processRun.stop()
+      await started.processRun.completed.catch(() => {})
+      const log = started.readLog()
+      const retryable = error?.readinessCategory === 'tunnel-stopped' && isRetryableTunnelProvisioningFailure(log)
+      if (!retryable || attempt >= maxAttempts) throw error
+      const waitMs = delaysMs[attempt - 1]
+      progress({ operation: 'tunnel-provisioning-retry', status: 'retrying', category: 'tunnel-rate-limited', attempt, maxAttempts, waitMs })
+      await sleep(waitMs)
+    }
+  }
+  throw readinessFailure('tunnel-stopped')
+}
+
 async function startTunnel(executable, origin, root, env, progress) {
-  const logPath = join(root, 'cloudflared.log')
-  const processRun = startCapturedProcess(executable, ['tunnel', '--url', origin, '--no-autoupdate', '--loglevel', 'info'], { env, logPath, timeoutMs: 30 * 60_000 })
-  const isRunning = () => processRun.child.exitCode === null && processRun.child.signalCode === null
+  const finalLogPath = join(root, 'cloudflared.log')
+  const attemptLogs = []
+  const persistCombinedLog = () => {
+    const combined = attemptLogs
+      .filter(entry => existsSync(entry.path))
+      .map(entry => `--- attempt ${entry.attempt} ---\n${readFileSync(entry.path, 'utf8')}`)
+      .join('\n')
+    writeFileSync(finalLogPath, combined, { mode: 0o600 })
+  }
   try {
-    const ready = await waitForTunnelConnection({ readLog: () => readFileSync(logPath, 'utf8'), isRunning, progress })
-    return { ...processRun, url: ready.origin, isRunning, connectionReadiness: { attempts: ready.attempts, elapsedMs: ready.elapsedMs } }
-  } catch (error) { processRun.stop(); await processRun.completed.catch(() => {}); throw error }
+    return await startTunnelWithRetry(async (attempt) => {
+      const logPath = join(root, `cloudflared-attempt-${attempt}.log`)
+      attemptLogs.push({ attempt, path: logPath })
+      const processRun = startCapturedProcess(executable, ['tunnel', '--url', origin, '--no-autoupdate', '--loglevel', 'info'], { env, logPath, timeoutMs: 30 * 60_000 })
+      const isRunning = () => processRun.child.exitCode === null && processRun.child.signalCode === null
+      const readLog = () => (existsSync(logPath) ? readFileSync(logPath, 'utf8') : '')
+      return {
+        processRun,
+        isRunning,
+        readLog,
+        waitForConnection: () => waitForTunnelConnection({ readLog, isRunning, progress })
+      }
+    }, { progress })
+  } finally {
+    persistCombinedLog()
+  }
 }
 
 async function downloadFrozenArtifacts(build, root, run, targetVersion) {

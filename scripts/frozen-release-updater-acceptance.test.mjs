@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import { parse, stringify } from 'yaml'
 import { parseByteRange, startFrozenReleaseFeed, validateFrozenFeed } from './frozen-release-updater-feed.mjs'
 import { assertHistoricalRowsPreserved, assertRetainedFiles, fixtureServiceIdentity, persistedJsonValue, prepareCompatibilityService, resolveFixtureService, SERVICE_MODULES, snapshotFiles, validateFixtureExecution } from './frozen-release-updater-data.mjs'
-import { BASELINE_PINS, CLOUDFLARED_PINS, assertFreshProfile, downloadPinned, productPaths, requireExactPackageRunner, requireFrozenRunner, retainNativeUpdaterReport, sanitizeRetainedText, stopOwnedApplications, validateNativeReport, validatePublicBundle, validateTunnelUrl, validateUpdaterBuildProvenance, verifyBundle, verifyExactPackageArtifacts, waitForFrozenManifest, waitForTunnelConnection } from './run-frozen-release-updater-acceptance.mjs'
+import { BASELINE_PINS, CLOUDFLARED_PINS, assertFreshProfile, downloadPinned, isRetryableTunnelProvisioningFailure, productPaths, requireExactPackageRunner, requireFrozenRunner, retainNativeUpdaterReport, sanitizeRetainedText, startTunnelWithRetry, stopOwnedApplications, validateNativeReport, validatePublicBundle, validateTunnelUrl, validateUpdaterBuildProvenance, verifyBundle, verifyExactPackageArtifacts, waitForFrozenManifest, waitForTunnelConnection } from './run-frozen-release-updater-acceptance.mjs'
 import { expectedReleaseFiles, PUBLIC_IDENTITY, RELEASE_REPOSITORY, validateReviewedBuild } from './verify-reviewed-release-artifacts.mjs'
 import { FROZEN_BASE_VERSION, readFrozenSourceVersion, resolveUpdaterBaseline, validateFrozenTargetVersion } from './frozen-release-version.mjs'
 
@@ -531,6 +531,56 @@ test('tunnel readiness terminates on process exit or changing endpoints and resp
   await assert.rejects(waitForTunnelConnection({ readLog: () => `INF Created ${readinessOrigin}`, isRunning: () => true, progress: event => events.push(event) },
     { now: () => clock, sleep: async ms => { clock += ms }, timeoutMs: 5, pollMs: 2 }), /tunnel-deadline/)
   assert.equal(clock, 5); assert.equal(events.at(-1).category, 'deadline')
+})
+
+test('tunnel provisioning retries bounded Cloudflare 429 rate-limit exits and stops failed child processes without retrying terminal errors', async () => {
+  assert.equal(isRetryableTunnelProvisioningFailure('quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed'), true)
+  assert.equal(isRetryableTunnelProvisioningFailure('quick tunnel provisioning failed with status 503: upstream unavailable'), true)
+  assert.equal(isRetryableTunnelProvisioningFailure('INF Registered tunnel connection'), false)
+
+  const events = []; const sleeps = []; const stopped = []
+  let launches = 0
+  const connected = await startTunnelWithRetry(async (attempt) => {
+    launches += 1
+    const processRun = { stop: () => stopped.push(attempt), completed: Promise.resolve() }
+    if (attempt < 3) {
+      return {
+        processRun,
+        isRunning: () => false,
+        readLog: () => 'quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed',
+        waitForConnection: () => waitForTunnelConnection({ readLog: () => '', isRunning: () => false })
+      }
+    }
+    return {
+      processRun,
+      isRunning: () => true,
+      readLog: () => `INF Created ${readinessOrigin}\nINF Registered tunnel connection`,
+      waitForConnection: async () => ({ origin: readinessOrigin, attempts: 2, elapsedMs: 12 })
+    }
+  }, { progress: event => events.push(event), sleep: async ms => sleeps.push(ms), delaysMs: [10, 20, 30] })
+
+  assert.equal(launches, 3)
+  assert.deepEqual(stopped, [1, 2])
+  assert.deepEqual(sleeps, [10, 20])
+  assert.equal(connected.url, readinessOrigin)
+  assert.equal(connected.connectionReadiness.provisioningAttempts, 3)
+  assert.deepEqual(events.map(event => ({ op: event.operation, status: event.status, category: event.category, attempt: event.attempt })), [
+    { op: 'tunnel-provisioning-retry', status: 'retrying', category: 'tunnel-rate-limited', attempt: 1 },
+    { op: 'tunnel-provisioning-retry', status: 'retrying', category: 'tunnel-rate-limited', attempt: 2 }
+  ])
+  assert.doesNotMatch(JSON.stringify(events), /trycloudflare|private-|https/)
+
+  let terminalLaunches = 0
+  await assert.rejects(startTunnelWithRetry(async () => {
+    terminalLaunches += 1
+    return {
+      processRun: { stop: () => {}, completed: Promise.resolve() },
+      isRunning: () => false,
+      readLog: () => 'fatal: invalid configuration',
+      waitForConnection: () => waitForTunnelConnection({ readLog: () => '', isRunning: () => false })
+    }
+  }, { sleep: async () => {}, delaysMs: [10, 20] }), /tunnel-stopped/)
+  assert.equal(terminalLaunches, 1)
 })
 
 test('frozen manifest readiness retries allowlisted DNS, connection and gateway startup failures then verifies exact bytes', async () => {
