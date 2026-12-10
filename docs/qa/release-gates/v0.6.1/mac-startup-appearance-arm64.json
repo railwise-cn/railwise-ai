@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "source": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflow": ".github/workflows/release.yml",
+    "packageMode": "frozen-public-identity",
+    "runId": 48470414393,
+    "runAttempt": 1,
+    "sourceHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+    "driverHead": "f5c5809cf269c4b4fecb5df9f1037826498c2556",
+    "buildConclusion": "success",
+    "artifactName": "release-mac",
+    "artifactId": 16368582251,
+    "artifactDigest": "sha256:61c80cf090e6f2cd6d1eceeec8328d817b741aa4bf5e428f3a601ef6bb40ef62",
+    "artifactExpired": false,
+    "changedFiles": []
+  },
+  "packageMode": "frozen-public-identity",
+  "arch": "arm64",
+  "version": "0.6.1",
+  "installer": {
+    "name": "RailWise-AI-0.6.1-mac-arm64.dmg",
+    "sha256": "03c311c048d28cf4732991a24ce8162422081ba9abce3b640e257e1f219a1270",
+    "size": 405699423
+  },
+  "installed": {
+    "bundleId": "com.wangjiawei508.workgpt",
+    "installedArch": "arm64",
+    "signature": "verified",
+    "notarization": "staple-verified",
+    "asarSha256": "48a829bcf3cb9bb3f04d6267dc76b360d66cbbb75641f0c957959b90f4d36728"
+  },
+  "observations": [
+    {
+      "title": "RailWise AI",
+      "subtitle": "基于本地优先架构的智能协同工作台",
+      "subtitleLang": "zh-CN",
+      "theme": "light",
+      "locale": "en",
+      "viewport": {
+        "width": 360,
+        "height": 248,
+        "scale": 1
+      },
+      "versionVisible": false,
+      "progress": 18,
+      "status": "Preparing workspace",
+      "geometry": {
+        "logo": {
+          "left": 124.203125,
+          "top": 22.078125,
+          "right": 235.796875,
+          "bottom": 84.078125,
+          "width": 111.59375,
+          "height": 62
+        },
+        "title": {
+          "left": 122.484375,
+          "top": 93.984375,
+          "right": 237.5,
+          "bottom": 119.890625,
+          "width": 115.015625,
+          "height": 25.90625
+        },
+        "subtitle": {
+          "left": 76,
+          "top": 124.890625,
+          "right": 284,
+          "bottom": 143.078125,
+          "width": 208,
+          "height": 18.1875
+        },
+        "bar": {
+          "left": 50,
+          "top": 201.53125,
+          "right": 310,
+          "bottom": 203.53125,
+          "width": 260,
+          "height": 2
+        },
+        "status": {
+          "left": 50,
+          "top": 210.53125,
+          "right": 310,
+          "bottom": 225.921875,
+          "width": 260,
+          "height": 15.390625
+        },
+        "textLines": [
+          {
+            "left": 76,
+            "top": 123.890625,
+            "right": 284,
+            "bottom": 142.890625,
+            "width": 208,
+            "height": 19
+          }
+        ]
+      },
+      "workbenchTypography": {
+        "fontFamily": "\"RailWise UI\", system-ui, sans-serif",
+        "fontSize": "13px",
+        "lineHeight": "19.5px",
+        "devicePixelRatio": 1,
+        "window": {
+          "width": 1024,
+          "height": 684
+        },
+        "fonts": [
+          {
+            "familyName": "Noto Sans SC Thin",
+            "postScriptName": "NotoSansSC-Thin_Regular",
+            "isCustomFont": true,
+            "glyphCount": 10
+          }
+        ]
+      },
+      "workbenchOpened": true,
+      "processExit": {
+        "code": null,
+        "signal": "SIGTERM"
+      },
+      "captureAttempts": 1
+    },
+    {
+      "title": "RailWise AI",
+      "subtitle": "基于本地优先架构的智能协同工作台",
+      "subtitleLang": "zh-CN",
+      "theme": "dark",
+      "locale": "zh-CN",
+      "viewport": {
+        "width": 360,
+        "height": 248,
+        "scale": 1
+      },
+      "versionVisible": false,
+      "progress": 34,
+      "status": "正在启动本地服务",
+      "geometry": {
+        "logo": {
+          "left": 124.203125,
+          "top": 22.078125,
+          "right": 235.796875,
+          "bottom": 84.078125,
+          "width": 111.59375,
+          "height": 62
+        },
+        "title": {
+          "left": 122.484375,
+          "top": 93.984375,
+          "right": 237.5,
+          "bottom": 119.890625,
+          "width": 115.015625,
+          "height": 25.90625
+        },
+        "subtitle": {
+          "left": 76,
+          "top": 124.890625,
+          "right": 284,
+          "bottom": 143.078125,
+          "width": 208,
+          "height": 18.1875
+        },
+        "bar": {
+          "left": 50,
+          "top": 201.53125,
+          "right": 310,
+          "bottom": 203.53125,
+          "width": 260,
+          "height": 2
+        },
+        "status": {
+          "left": 50,
+          "top": 210.53125,
+          "right": 310,
+          "bottom": 225.921875,
+          "width": 260,
+          "height": 15.390625
+        },
+        "textLines": [
+          {
+            "left": 76,
+            "top": 123.890625,
+            "right": 284,
+            "bottom": 142.890625,
+            "width": 208,
+            "height": 19
+          }
+        ]
+      },
+      "workbenchTypography": {
+        "fontFamily": "\"RailWise UI\", system-ui, sans-serif",
+        "fontSize": "13px",
+        "lineHeight": "19.5px",
+        "devicePixelRatio": 1,
+        "window": {
+          "width": 1024,
+          "height": 684
+        },
+        "fonts": [
+          {
+            "familyName": "Noto Sans SC Thin",
+            "postScriptName": "NotoSansSC-Thin_Regular",
+            "isCustomFont": true,
+            "glyphCount": 4
+          }
+        ]
+      },
+      "workbenchOpened": true,
+      "processExit": {
+        "code": null,
+        "signal": "SIGTERM"
+      },
+      "captureAttempts": 1,
+      "screenshot": {
+        "name": "mac-startup-zh-dark.png",
+        "sha256": "82908f4d58c18474ce41ca14502498160bc0c000eb799ecba3848095130420e1",
+        "size": 18045
+      }
+    }
+  ],
+  "offlineSpreadsheet": {
+    "status": "passed",
+    "file": "mac-offline-spreadsheet.json"
+  }
+}
