@@ -9,6 +9,14 @@ export type RequestHistoryHygieneOptions = {
   maxToolArgumentStringBytes?: number
   maxToolArgumentStringTokens?: number
   maxArrayItems?: number
+  /**
+   * Maximum total tool screenshots retained before an epochal prune fires.
+   * Keeping earlier screenshots stable up to this watermark preserves
+   * DeepSeek KV prefix caching across steps instead of mutating every step.
+   */
+  maxRetainedScreenshots?: number
+  /** Number of most recent tool screenshots kept when an epochal prune fires. */
+  keepRecentScreenshots?: number
 }
 
 const DEFAULT_MAX_TOOL_RESULT_LINES = 320
@@ -17,6 +25,8 @@ const DEFAULT_MAX_TOOL_RESULT_TOKENS = 8_000
 const DEFAULT_MAX_TOOL_ARGUMENT_STRING_BYTES = 8 * 1024
 const DEFAULT_MAX_TOOL_ARGUMENT_STRING_TOKENS = 2_000
 const DEFAULT_MAX_ARRAY_ITEMS = 80
+const DEFAULT_MAX_RETAINED_SCREENSHOTS = 6
+const DEFAULT_KEEP_RECENT_SCREENSHOTS = 2
 const MAX_SIGNAL_LINES = 48
 const MAX_LINE_CHARS = 280
 const LONG_ARGUMENT_PREVIEW_CHARS = 160
@@ -83,10 +93,87 @@ export function applyRequestHistoryHygiene(
     }
     return item
   })
+  const pruned = applyEpochalScreenshotRetention(changed ? next : items, limits)
+  if (pruned.changed) return pruned.items
   return changed ? next : items
 }
 
+function applyEpochalScreenshotRetention(
+  items: TurnItem[],
+  limits: Required<RequestHistoryHygieneOptions>
+): { items: TurnItem[]; changed: boolean } {
+  let totalImages = 0
+  for (const item of items) {
+    if (item.kind === 'tool_result' && item.images?.length) {
+      totalImages += item.images.length
+    }
+  }
+  if (totalImages <= limits.maxRetainedScreenshots) {
+    return { items, changed: false }
+  }
+  let remainingBudget = limits.keepRecentScreenshots
+  const keptCounts = new Map<number, number>()
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]
+    if (!item || item.kind !== 'tool_result' || !item.images?.length) continue
+    const keep = Math.min(item.images.length, remainingBudget)
+    keptCounts.set(index, keep)
+    remainingBudget -= keep
+  }
+  let changed = false
+  const out = items.map((item, index) => {
+    if (item.kind !== 'tool_result' || !item.images?.length) return item
+    const keep = keptCounts.get(index) ?? 0
+    if (keep >= item.images.length) return item
+    changed = true
+    const omitted = item.images.slice(0, item.images.length - keep)
+    const retained = keep > 0 ? item.images.slice(item.images.length - keep) : undefined
+    const omittedSummary = omitted.map((img) => ({
+      sha256: img.sha256.slice(0, 12),
+      mimeType: img.mimeType,
+      bytes: img.bytes,
+      ...(img.label ? { label: img.label } : {}),
+      note: '[screenshot omitted from earlier step to preserve token budget]'
+    }))
+    const nextOutput = appendOmittedScreenshotSummary(item.output, omittedSummary)
+    const { images: _dropped, ...rest } = item
+    return {
+      ...rest,
+      output: nextOutput,
+      ...(retained?.length ? { images: retained } : {})
+    }
+  })
+  return { items: out, changed }
+}
+
+function appendOmittedScreenshotSummary(
+  output: unknown,
+  omitted: Array<{ sha256: string; mimeType: string; bytes: number; label?: string; note: string }>
+): unknown {
+  const markerText = omitted
+    .map((entry) => `[screenshot omitted from earlier step; sha256=${entry.sha256}; ${entry.mimeType}; ${formatBytes(entry.bytes)}]`)
+    .join('\n')
+  if (typeof output === 'string') {
+    return output ? `${output}\n${markerText}` : markerText
+  }
+  if (isRecord(output)) {
+    return {
+      ...output,
+      omittedScreenshots: omitted
+    }
+  }
+  return { result: output, omittedScreenshots: omitted }
+}
+
 function normalizeOptions(options: RequestHistoryHygieneOptions): Required<RequestHistoryHygieneOptions> {
+  const maxRetainedScreenshots = Math.max(
+    1,
+    Math.floor(options.maxRetainedScreenshots ?? DEFAULT_MAX_RETAINED_SCREENSHOTS)
+  )
+  const keepRecentScreenshots = Math.min(
+    maxRetainedScreenshots,
+    Math.max(0, Math.floor(options.keepRecentScreenshots ?? DEFAULT_KEEP_RECENT_SCREENSHOTS))
+  )
   return {
     maxToolResultLines: Math.min(
       DEFAULT_MAX_TOOL_RESULT_LINES,
@@ -104,7 +191,9 @@ function normalizeOptions(options: RequestHistoryHygieneOptions): Required<Reque
       Math.max(512, Math.floor(options.maxToolArgumentStringBytes ?? DEFAULT_MAX_TOOL_ARGUMENT_STRING_BYTES)),
     maxToolArgumentStringTokens:
       Math.max(128, Math.floor(options.maxToolArgumentStringTokens ?? DEFAULT_MAX_TOOL_ARGUMENT_STRING_TOKENS)),
-    maxArrayItems: Math.max(1, Math.floor(options.maxArrayItems ?? DEFAULT_MAX_ARRAY_ITEMS))
+    maxArrayItems: Math.max(1, Math.floor(options.maxArrayItems ?? DEFAULT_MAX_ARRAY_ITEMS)),
+    maxRetainedScreenshots,
+    keepRecentScreenshots
   }
 }
 

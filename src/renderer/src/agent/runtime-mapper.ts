@@ -23,6 +23,8 @@ import type {
 } from './types'
 import { terminalReasonForFailure } from '../store/terminal-notification-projection'
 import { safeMediaPreviewUrl } from '../lib/safe-media-preview-url'
+import { cuaActivityStore } from '../lib/cua-activity-store'
+import type { CuaActivitySnapshot } from '@shared/managed-cua-driver'
 import { describeRuntimeError, hasLocalizedRuntimeSummary } from '../lib/format-runtime-error'
 import { redactSecrets, redactSecretText } from '@shared/secret-redaction'
 import { isConversationReceiptItem } from '@shared/agent-workbench'
@@ -1495,6 +1497,7 @@ export async function dispatchRuntimeEvent(
       return
     case 'turn_completed':
     case 'turn_aborted':
+      if (event.threadId) cuaActivityStore.clearThread(event.threadId)
       sink.onTurnComplete({
         reason: event.reason === 'aborted' ? 'aborted' : event.kind === 'turn_aborted' ? 'aborted' : 'completed',
         threadId: event.threadId,
@@ -1502,6 +1505,7 @@ export async function dispatchRuntimeEvent(
       })
       return
     case 'turn_failed': {
+      if (event.threadId) cuaActivityStore.clearThread(event.threadId)
       const responseInterrupted = event.reason === 'response_interrupted'
       const payload = runtimeErrorFromEvent(responseInterrupted ? { ...event, code: event.reason } : event, 'RailWise AI Runtime turn failed')
       // The interruption itself is already recorded as a runtime event.
@@ -1520,6 +1524,11 @@ export async function dispatchRuntimeEvent(
     case 'attachment_evidence_failed': {
       const evidence = attachmentEvidenceFromEvent(event)
       if (evidence) sink.onAttachmentEvidence?.(evidence)
+      return
+    }
+    case 'cua_activity': {
+      const activity = (event as { activity?: CuaActivitySnapshot }).activity
+      if (activity) cuaActivityStore.setActivity(activity)
       return
     }
     case 'error':

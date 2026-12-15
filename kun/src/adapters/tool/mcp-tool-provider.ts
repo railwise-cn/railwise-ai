@@ -15,6 +15,7 @@ import type { ToolHostContext } from '../../ports/tool-host.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import { LocalToolHost, type LocalTool } from './local-tool-host.js'
 import { assertGrantAllowsNetwork } from './sandbox-policy.js'
+import { extractAndPersistMcpImages } from '../../services/tool-result-image-store.js'
 import {
   createMcpSearchProvider,
   mcpSearchDiagnostic,
@@ -89,6 +90,8 @@ export type McpToolProviderOptions = {
   readOnlyTools?: Readonly<Record<string, readonly string[]>>
   clientFactory?: (serverId: string, server: McpServerConfig) => Promise<McpClientLike>
   nowIso?: () => string
+  /** Optional runtime data directory for persisting durable MCP image results. */
+  dataDir?: string
   /**
    * Upper bound for connect + initial tool listing per server during startup.
    * A slow or hung server (e.g. an npx-based stdio server resolving packages)
@@ -110,6 +113,7 @@ type McpConnectionState = {
   readOnlyTools: ReadonlySet<string>
   serverId: string
   server: McpServerConfig
+  dataDir?: string
   client: McpClientLike
   clientFactory: (serverId: string, server: McpServerConfig) => Promise<McpClientLike>
   nowIso: () => string
@@ -191,6 +195,7 @@ export async function buildMcpToolProviders(
           readOnlyTools: new Set(server.toolPolicy?.readOnlyTools ?? options.readOnlyTools?.[serverId] ?? []),
           serverId,
           server,
+          ...(options.dataDir ? { dataDir: options.dataDir } : {}),
           client,
           clientFactory,
           nowIso,
@@ -458,16 +463,24 @@ function createMcpLocalTool(
         }
       }
       if (state.server.url) assertGrantAllowsNetwork(state.server.url, context)
-      const result = await executionContext.run(context, () => callMcpToolWithReconnect(
+      const rawResult = await executionContext.run(context, () => callMcpToolWithReconnect(
         state, { name: descriptor.name, arguments: args }, context.abortSignal
       ))
+      const extracted = state.dataDir
+        ? await extractAndPersistMcpImages({
+            dataDir: state.dataDir,
+            threadId: context.threadId,
+            result: rawResult
+          })
+        : { sanitizedResult: rawResult, images: [] }
       return {
         output: {
           serverId: state.serverId,
           toolName: descriptor.name,
-          result
+          result: extracted.sanitizedResult
         },
-        isError: typeof result === 'object' && result !== null && (result as { isError?: boolean }).isError === true
+        ...(extracted.images.length ? { images: extracted.images } : {}),
+        isError: typeof rawResult === 'object' && rawResult !== null && (rawResult as { isError?: boolean }).isError === true
       }
     }
   })

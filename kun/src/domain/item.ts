@@ -1,4 +1,4 @@
-import type { TurnItem } from '../contracts/items.js'
+import type { ToolResultImageRef, TurnItem } from '../contracts/items.js'
 import type { ReviewOutput, ReviewTarget } from '../contracts/review.js'
 import type { WorkspaceReference } from '../contracts/workspace-references.js'
 import type { DshUiBlock } from '../contracts/dsh-ui.js'
@@ -136,6 +136,7 @@ export function makeToolResultItem(input: {
   toolName: string
   toolKind?: 'tool_call' | 'command_execution' | 'file_change'
   output: unknown
+  images?: ToolResultImageRef[]
   isError?: boolean
   status?: 'pending' | 'running' | 'completed' | 'failed' | 'aborted'
   finishedAt?: string
@@ -158,6 +159,7 @@ export function makeToolResultItem(input: {
     callId: input.callId,
     toolKind: input.toolKind ?? 'tool_call',
     output: input.output,
+    ...(input.images?.length ? { images: input.images } : {}),
     isError: input.isError ?? false
   }
 }

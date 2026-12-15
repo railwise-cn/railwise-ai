@@ -114,12 +114,24 @@ export const ToolCallTurnItem = TurnItemBase.extend({
 })
 export type ToolCallTurnItem = z.infer<typeof ToolCallTurnItem>
 
+export const ToolResultImageRefSchema = z.object({
+  path: z.string().min(1),
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  bytes: z.number().int().positive(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  label: z.string().max(240).optional()
+})
+export type ToolResultImageRef = z.infer<typeof ToolResultImageRefSchema>
+
 export const ToolResultTurnItem = TurnItemBase.extend({
   kind: z.literal('tool_result'),
   toolName: z.string().min(1),
   callId: z.string().min(1),
   toolKind: z.enum(['tool_call', 'command_execution', 'file_change']),
   output: z.unknown(),
+  images: z.array(ToolResultImageRefSchema).max(8).optional(),
   isError: z.boolean().default(false)
 })
 export type ToolResultTurnItem = z.infer<typeof ToolResultTurnItem>

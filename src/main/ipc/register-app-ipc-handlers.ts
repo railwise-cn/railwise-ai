@@ -11,8 +11,11 @@ import { tmpdir } from 'node:os'
 import { startWorkspaceFileWatch, type WorkspaceFileWatch } from '../services/workspace-file-watch-service'
 import { z } from 'zod'
 import { BrowserOrigin } from '../../../kun/src/contracts/browser-skill.js'
+import { CuaActivitySnapshotSchema, CuaAppGrantDecision, CuaDriverDeliveryPreferenceSchema, CuaDriverExecutionModeSchema, CuaDriverSourceSchema } from '../../../kun/src/contracts/cua-driver.js'
 import { chunkAttachmentText } from '../../../kun/src/attachments/attachment-chunker.js'
 import { BROWSER_EXTENSION_URLS, getManagedBrowserSkillService } from '../services/managed-browser-skill-service'
+import { getManagedCuaDriverService } from '../services/managed-cua-driver-service'
+import { getCuaOverlayService } from '../services/cua-overlay-service'
 import {
   type AppSettingsPatch,
   type AppSettingsV1,
@@ -352,6 +355,8 @@ type RegisterAppIpcHandlersOptions = {
   onMcpServersChanged?: (snapshot: import('../services/mcp-config-service').McpRuntimeSnapshotV1) => Promise<void>
   onSkillsChanged?: (options?: { enable: true }) => Promise<RuntimeRequestResult | void>
   refreshBrowserSkill?: (status: import('../../../kun/src/contracts/browser-skill.js').BrowserCapabilityConfig) => Promise<void>
+  refreshCuaDriver?: (status: import('../../../kun/src/contracts/cua-driver.js').CuaDriverCapabilityConfig) => Promise<void>
+  emergencyStopCuaDriver?: (threadId?: string) => Promise<import('../../shared/managed-cua-driver').CuaDriverEmergencyStopResult>
   onRuntimeMcpConfigWritten?: (path: string, content: string) => Promise<void> | void
   showTurnCompleteNotification: (
     payload: TurnCompleteNotificationPayload
@@ -1993,6 +1998,101 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
         message: `BrowserSkill 配套技能安装失败，CLI 已保留，可稍后重试。${detail ? `（${detail}）` : ''}`
       }
     }
+  })
+
+  const refreshCua = async (result: import('../../shared/managed-cua-driver').ManagedCuaDriverResult) => {
+    const { permissions: _permissions, systemInstallation: _sys, ...status } = result.status
+    getCuaOverlayService().setEnabled(status.enabled && status.showVisualOverlay)
+    try { await options.refreshCuaDriver?.(status) }
+    catch { return { ...result, ok: false, message: '电脑操控配置已保存，Runtime 刷新失败。请重新检查状态。' } }
+    return result
+  }
+  ipcMain.handle('tool:cua-driver:diagnose', async () => refreshCua(await getManagedCuaDriverService().diagnose()))
+  ipcMain.handle('tool:cua-driver:install', async () => refreshCua(await getManagedCuaDriverService().install()))
+  ipcMain.handle('tool:cua-driver:configure', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:configure', z.object({
+      enabled: z.boolean(),
+      source: CuaDriverSourceSchema.optional(),
+      executionMode: CuaDriverExecutionModeSchema,
+      deliveryPreference: CuaDriverDeliveryPreferenceSchema,
+      showVisualOverlay: z.boolean(),
+      showLivePreview: z.boolean(),
+      blockedAppIds: z.array(z.string().trim().min(1).max(512)).max(128),
+      expectedRevision: z.number().int().nonnegative()
+    }).strict(), payload)
+    return refreshCua(await getManagedCuaDriverService().configure(request))
+  })
+  ipcMain.handle('tool:cua-driver:check-permissions', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:check-permissions', z.object({ prompt: z.boolean().optional() }).strict(), payload ?? {})
+    return getManagedCuaDriverService().checkPermissions(request.prompt === true)
+  })
+  ipcMain.handle('tool:cua-driver:open-permission-settings', async (_, payload: unknown) => {
+    const pane = parseIpcPayload('tool:cua-driver:open-permission-settings', z.enum(['accessibility', 'screen']), payload)
+    await getManagedCuaDriverService().openPermissionSettings(pane)
+  })
+  ipcMain.handle('tool:cua-driver:upsert-app-grant', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:upsert-app-grant', z.object({
+      appId: z.string().trim().min(1).max(512),
+      displayName: z.string().trim().min(1).max(240),
+      executablePath: z.string().trim().min(1).max(1024).optional(),
+      decision: CuaAppGrantDecision,
+      expectedRevision: z.number().int().nonnegative().optional()
+    }).strict(), payload)
+    return refreshCua(await getManagedCuaDriverService().upsertAppGrant(request))
+  })
+  ipcMain.handle('tool:cua-driver:revoke-app-grant', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:revoke-app-grant', z.object({
+      appId: z.string().trim().min(1).max(512),
+      expectedRevision: z.number().int().nonnegative().optional()
+    }).strict(), payload)
+    return refreshCua(await getManagedCuaDriverService().revokeAppGrant(request))
+  })
+  ipcMain.handle('tool:cua-driver:app-icons', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:app-icons', z.object({
+      paths: z.array(z.string().max(1024)).max(64)
+    }).strict(), payload)
+    return getManagedCuaDriverService().resolveAppIcons(request.paths)
+  })
+  ipcMain.handle('tool:cua-driver:apply-overlay', async (_, payload: unknown) => {
+    if (payload === null || payload === undefined) {
+      getCuaOverlayService().clear()
+      return
+    }
+    const snapshot = parseIpcPayload('tool:cua-driver:apply-overlay', CuaActivitySnapshotSchema, payload)
+    await getCuaOverlayService().applyActivity(snapshot)
+  })
+  ipcMain.handle('tool:cua-driver:read-preview', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:read-preview', z.object({
+      filePath: z.string().min(1).max(1024)
+    }).strict(), payload)
+    const runtimeRoot = dirname(resolve(options.resolveRuntimeConfigPath()))
+    const allowedRoot = resolve(join(runtimeRoot, 'tool-images'))
+    const resolvedFile = resolve(request.filePath)
+    const rel = relative(allowedRoot, resolvedFile)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null
+    try {
+      const canonicalRoot = await realpath(allowedRoot)
+      const canonicalFile = await realpath(resolvedFile)
+      const canonicalRel = relative(canonicalRoot, canonicalFile)
+      if (!canonicalRel || canonicalRel.startsWith('..') || isAbsolute(canonicalRel)) return null
+      const bytes = await readFile(canonicalFile)
+      if (!bytes.length || bytes.length > 6 * 1024 * 1024) return null
+      const ext = extname(canonicalFile).toLowerCase()
+      const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : ext === '.gif' ? 'image/gif' : 'image/png'
+      return `data:${mime};base64,${bytes.toString('base64')}`
+    } catch {
+      return null
+    }
+  })
+  ipcMain.handle('tool:cua-driver:emergency-stop', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:emergency-stop', z.object({
+      threadId: z.string().min(1).max(256).optional()
+    }).strict(), payload ?? {})
+    getCuaOverlayService().clear()
+    if (options.emergencyStopCuaDriver) {
+      return options.emergencyStopCuaDriver(request.threadId)
+    }
+    return { ok: true, stopped: true }
   })
   ipcMain.handle('tool:dingtalk:diagnose', async () => refreshDingTalk(await diagnoseManagedDingTalk()))
   let taskAccessCheck: Promise<import('../../shared/managed-dws').ManagedDwsTaskAccessResult> | undefined

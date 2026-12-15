@@ -44,6 +44,7 @@ import type { ManagedDwsStatus } from '../shared/managed-dws'
 import { DwsCapabilityConfig } from '../../kun/src/contracts/dws.js'
 import { DingTalkCapabilityConfig } from '../../kun/src/contracts/dingtalk.js'
 import { BrowserCapabilityConfig } from '../../kun/src/contracts/browser-skill.js'
+import { CuaDriverCapabilityConfig } from '../../kun/src/contracts/cua-driver.js'
 import { EgoBrowserCapabilityConfig } from '../../kun/src/contracts/ego-browser.js'
 import {
   isManagedRuntimeShutdownReady,
@@ -51,6 +52,7 @@ import {
 } from '../../kun/src/contracts/managed-runtime-ipc.js'
 import { diagnoseEgoBrowser } from './services/managed-ego-browser-service'
 import { getManagedBrowserSkillService } from './services/managed-browser-skill-service'
+import { getManagedCuaDriverService } from './services/managed-cua-driver-service'
 import { resolveLarkCliEnvironment } from '../../kun/src/services/lark-cli-environment.js'
 import { resolveDwsEnvironment } from '../../kun/src/services/dws-cli-environment.js'
 import {
@@ -109,6 +111,7 @@ const DEFAULT_DEEPSEEK_COMPACTION_SOFT_THRESHOLD = 820_000
 const DEFAULT_DEEPSEEK_COMPACTION_HARD_THRESHOLD = 920_000
 const DEFAULT_MANAGED_RUNTIME_MODEL_PROFILES: Record<string, Record<string, unknown>> = {
   'deepseek-flash': {
+    aliases: ['deepseek-flash-1214'],
     contextWindowTokens: 1_000_000,
     maxOutputTokens: 384_000,
     contextCompaction: {
@@ -524,6 +527,10 @@ export async function startManagedRuntimeChild(
       const { ownedDaemon: _owned, skillInstalled: _skill, ...status } = result.status
       return BrowserCapabilityConfig.parse(status)
     }),
+    cuaDriver: await getManagedCuaDriverService().diagnose().then(result => {
+      const { permissions: _permissions, systemInstallation: _sys, ...status } = result.status
+      return CuaDriverCapabilityConfig.parse(status)
+    }).catch(() => CuaDriverCapabilityConfig.parse({})),
     scheduleMcp: {
       settings,
       launch: {
@@ -800,6 +807,11 @@ export async function syncManagedBrowserSkillCapability(dataDir: string, status:
     capabilities: { ...objectValue(existing.capabilities), browserSkill: BrowserCapabilityConfig.parse(status) } }))
 }
 
+export async function syncManagedCuaDriverCapability(dataDir: string, status: CuaDriverCapabilityConfig): Promise<void> {
+  await updateManagedConnectorConfig(dataDir, existing => ({ ...existing,
+    capabilities: { ...objectValue(existing.capabilities), cuaDriver: CuaDriverCapabilityConfig.parse(status) } }))
+}
+
 export async function syncManagedSkillCapability(
   dataDir: string,
   settings: AppSettingsV1,
@@ -855,6 +867,7 @@ export async function syncManagedRuntimeConfig(
     dws?:ManagedDwsStatus
     egoBrowser?: EgoBrowserCapabilityConfig
     browserSkill?: BrowserCapabilityConfig
+    cuaDriver?: CuaDriverCapabilityConfig
     larkCli?: {
       state: 'not_installed' | 'needs_login' | 'installed' | 'error'
       executablePath?: string
@@ -944,6 +957,7 @@ export async function syncManagedRuntimeConfig(
       dws: dwsCapabilityFromStatus(options?.dws ?? { state: 'not_installed' }, managedDwsEnabled(capabilities)),
       ...(options?.egoBrowser ? { egoBrowser: options.egoBrowser } : capabilities.egoBrowser ? { egoBrowser: EgoBrowserCapabilityConfig.parse(capabilities.egoBrowser) } : {}),
       browserSkill: options?.browserSkill ?? BrowserCapabilityConfig.parse(capabilities.browserSkill ?? {}),
+      cuaDriver: options?.cuaDriver ?? CuaDriverCapabilityConfig.parse(capabilities.cuaDriver ?? {}),
       lark: {
         ...lark,
         enabled: lark.enabled === false ? false : true,
@@ -1476,6 +1490,7 @@ function sanitizeRuntimeCapabilitiesConfig(value: unknown): Record<string, unkno
   if ('dws' in raw) next.dws=parseRuntimeConfigSection(DwsCapabilityConfig,raw.dws)
   if ('egoBrowser' in raw) next.egoBrowser = parseRuntimeConfigSection(EgoBrowserCapabilityConfig, raw.egoBrowser)
   if ('browserSkill' in raw) next.browserSkill = parseRuntimeConfigSection(BrowserCapabilityConfig, raw.browserSkill)
+  if ('cuaDriver' in raw) next.cuaDriver = parseRuntimeConfigSection(CuaDriverCapabilityConfig, raw.cuaDriver)
   if ('dingtalk' in raw) next.dingtalk=parseRuntimeConfigSection(DingTalkCapabilityConfig,raw.dingtalk)
   return next
 }

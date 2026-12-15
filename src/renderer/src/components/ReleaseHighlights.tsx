@@ -26,6 +26,10 @@ const releaseHighlights = {
   '0.6.1': {
     zh: '新增测绘方案预设计与精度预估、内置国标行标库与确定性现场工具、出版级工程 DOCX/PDF 与评审意见闭环、测绘矢量符号与 DXF 互通、现场指导/隧道离线包/钉钉双向流与三维扫描收敛专项。',
     en: 'Adds pre-field survey scheme & precision design, offline standards catalog & deterministic NE field tools, publication-grade engineering DOCX/PDF & review loop, survey symbols/DXF interop, field guidance, offline tunnel PWA packet, DingTalk bidirectional stream, and 3D laser scan convergence.'
+  },
+  '0.6.2': {
+    zh: '全面适配 DeepSeek-V4.1-Flash-1214，新增 CUA Driver 自主操控电脑能力：支持按需托管安装、持久脚本模式（cua_run_code）、辅助功能树增量差分省 Token、按应用粒度图标授权、桌面目标窗口高亮边框与对话区实时小窗急停接管。',
+    en: 'Full DeepSeek-V4.1-Flash-1214 support plus native CUA Driver computer use: on-demand verified driver install, persistent cua_run_code sandbox, incremental accessibility-tree diffs, per-app icon authorization, target window highlight overlay, and live preview with one-click emergency stop.'
   }
 } satisfies Record<string, { zh: string; en: string }>
 

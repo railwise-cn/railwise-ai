@@ -100,6 +100,8 @@ export function formatComposerModelDisplayName(modelId: string): string {
   switch (shortName) {
     case 'deepseek-flash':
       return 'DeepSeek V4.1 Flash'
+    case 'deepseek-flash-1214':
+      return 'DeepSeek V4.1 Flash (1214)'
     case 'deepseek-pro':
     case 'deepseek-v4-pro':
       return 'DeepSeek V4 Pro'
@@ -125,6 +127,7 @@ function describeComposerModel(
   const tags: string[] = []
   if (
     shortName === 'deepseek-flash' ||
+    shortName === 'deepseek-flash-1214' ||
     shortName === 'deepseek-pro' ||
     shortName === 'deepseek-v4-pro' ||
     shortName === 'deepseek-v4-flash'

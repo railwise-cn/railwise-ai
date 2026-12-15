@@ -143,6 +143,7 @@ import { ManagedLarkRuntime } from '../services/managed-lark-runtime.js'
 import { ManagedDwsRuntime } from '../services/managed-dws-runtime.js'
 import { EgoBrowserRuntime } from '../services/ego-browser-runtime.js'
 import { ManagedBrowserSkillRuntime } from '../services/managed-browser-skill-runtime.js'
+import { ManagedCuaDriverRuntime } from '../services/managed-cua-driver-runtime.js'
 import { isBrowserTask } from '../contracts/browser-skill.js'
 import { taskReadOnlySourceOrigins, taskReadOnlySourceUrls, taskUserProvidedSourceUrls } from '../contracts/task-source-intent.js'
 import { verifiedWebSearchResultUrls } from '../services/web-search-result-authority.js'
@@ -393,7 +394,7 @@ export async function createKunServeRuntime(
     ...(options.runtime ? { runtime: options.runtime } : {})
   })
   const mcpProviders = await traceRuntimeStartupPhase('mcp-connect', () =>
-    buildMcpToolProviders(options.capabilities?.mcp))
+    buildMcpToolProviders(options.capabilities?.mcp, { dataDir: options.dataDir }))
   const deepSeekWebSearch = isDeepSeekResponsesWebSearchConfig(options)
     ? new DeepSeekResponsesWebProvider({
         baseUrl: options.baseUrl,
@@ -587,6 +588,24 @@ export async function createKunServeRuntime(
     resolveSchedule: (context, sourceActionId) => taskScheduleService?.resolveBrowserActions(context, sourceActionId) ?? Promise.resolve(undefined),
     hasActiveAttempt: turnId => Boolean(taskController.tokenForTurn(turnId)),
     apply: provider => { activeToolRegistry?.replaceProvider('browser-skill', provider); activeChildToolRegistry?.replaceProvider('browser-skill', provider) } })
+  const cuaDriverRuntime = new ManagedCuaDriverRuntime({
+    config: options.capabilities?.cuaDriver,
+    configPath: options.configPath ?? join(options.dataDir, 'config.json'),
+    dataDir: options.dataDir,
+    nowIso,
+    apply: provider => {
+      activeToolRegistry?.replaceProvider('cua-driver', provider)
+      activeChildToolRegistry?.replaceProvider('cua-driver', provider)
+    },
+    onActivity: activity => {
+      void events.record({
+        kind: 'cua_activity',
+        threadId: activity.threadId,
+        ...(activity.turnId ? { turnId: activity.turnId } : {}),
+        activity
+      }).catch(() => undefined)
+    }
+  })
   const larkRuntime = new ManagedLarkRuntime(options.capabilities?.lark, options.configPath ?? join(options.dataDir, 'config.json'), provider => {
     activeToolRegistry?.replaceProvider('lark-cli', provider)
     activeChildToolRegistry?.replaceProvider('lark-cli', provider)
@@ -728,6 +747,7 @@ export async function createKunServeRuntime(
     ...(larkProvider ? [larkProvider] : []),
     ...(dingtalkProvider ? [dingtalkProvider] : []),
     browserRuntime.provider(),
+    cuaDriverRuntime.provider(),
     egoRuntime.provider(),
     ...buildRailwiseToolProviders(engineeringService, surveyService, () => engineeringAi)
   ]
@@ -1229,6 +1249,7 @@ export async function createKunServeRuntime(
     },
     cancelChildRuns(parentThreadId, reason) {
       void browserRuntime.stopThread(parentThreadId)
+      void cuaDriverRuntime.stopThread(parentThreadId)
       return delegationRuntime?.abortParent(parentThreadId, reason) ?? 0
     },
     runReview(input) {
@@ -1242,6 +1263,9 @@ export async function createKunServeRuntime(
     refreshLark() { return larkRuntime.refresh() },
     refreshDws() { return dwsRuntime.refresh() },
     refreshBrowserSkill() { return browserRuntime.refresh() },
+    refreshCuaDriver() { return cuaDriverRuntime.refresh() },
+    emergencyStopCuaDriver(threadId) { return cuaDriverRuntime.emergencyStop(threadId) },
+    cuaDriverActivity() { return cuaDriverRuntime.activity() },
     browserTaskBinding(taskId) { return browserRuntime.bindingSnapshot(taskId) },
     confirmBrowserTaskBinding(taskId, input) { return browserRuntime.confirmBinding(taskId, input) },
     async refreshSkills() {
@@ -1293,6 +1317,16 @@ export async function createKunServeRuntime(
         credentialState: dingtalkRuntime.state().credentialState,
         identityVerified: dingtalkRuntime.state().identityVerified,
         scopes: dingtalkRuntime.state().scopes
+      }, cuaDriver: {
+        status: cuaDriverRuntime.state().enabled
+          ? cuaDriverRuntime.state().state === 'ready' ? 'available' : 'unavailable'
+          : 'disabled',
+        enabled: cuaDriverRuntime.state().enabled,
+        available: cuaDriverRuntime.state().enabled && cuaDriverRuntime.state().state === 'ready',
+        ...(cuaDriverRuntime.state().message ? { reason: cuaDriverRuntime.state().message } : {}),
+        state: cuaDriverRuntime.state().state,
+        executionMode: cuaDriverRuntime.state().executionMode,
+        ...(cuaDriverRuntime.state().version ? { version: cuaDriverRuntime.state().version } : {})
       }, workspaces: {
         flow: { status: 'available', enabled: true, available: Boolean(flowService) },
         design: { status: designProviders.available ? 'available' : 'unavailable', enabled: true, available: designProviders.available, ...(designProviders.reason?{reason:designProviders.reason}:{}) },
@@ -1353,6 +1387,7 @@ export async function createKunServeRuntime(
       approvalGate.expireAll('application_exit')
       userInputGate.reset()
       await browserRuntime.close()
+      await cuaDriverRuntime.close()
       await stopAllBashSessions('application_exit')
       await flowService.awaitSourceDispatch()
       await deliveryCoordinator.awaitIdle()

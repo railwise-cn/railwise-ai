@@ -190,6 +190,7 @@ function knownModelContextProfile(input: string | undefined): BuiltInModelContex
   const shortName = normalized.includes('/') ? normalized.slice(normalized.lastIndexOf('/') + 1) : normalized
   const deepseekExact = [
     'deepseek-flash',
+    'deepseek-flash-1214',
     'deepseek-pro',
     'deepseek-v4-pro',
     'deepseek-v4-flash',

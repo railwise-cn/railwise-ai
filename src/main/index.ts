@@ -71,8 +71,9 @@ import {
   runtimeAuthHeaders,
   runtimeRequestViaHost
 } from './runtime/managed-runtime-adapter'
-import { getManagedRuntimeActualPort, resolveManagedRuntimeDataDir, setManagedDwsEnabled, syncManagedDwsCapability, syncManagedLarkCapability, syncManagedBrowserSkillCapability, syncManagedSkillCapability } from './managed-runtime-process'
+import { getManagedRuntimeActualPort, resolveManagedRuntimeDataDir, setManagedDwsEnabled, syncManagedDwsCapability, syncManagedLarkCapability, syncManagedBrowserSkillCapability, syncManagedCuaDriverCapability, syncManagedSkillCapability } from './managed-runtime-process'
 import { getManagedBrowserSkillService } from './services/managed-browser-skill-service'
+import { getCuaOverlayService } from './services/cua-overlay-service'
 import { disposeBrowserAfterRuntimeStop } from './runtime/browser-daemon-preservation'
 import { createConfirmedQuit, stopRuntimeAfterCleanup } from './runtime/confirmed-shutdown'
 import { readGuiUpdateRuntimeOwnership } from './runtime/gui-update-ownership'
@@ -479,6 +480,7 @@ function emitClawChannelActivity(payload: { channelId: string; threadId: string 
 }
 
 async function stopManagedRuntimes(): Promise<void> {
+  getCuaOverlayService().dispose()
   if (managedRuntimesStoppedForQuit) return
   if (!gracefulShutdownPromise) {
     gracefulShutdownPromise = (async () => {
@@ -1744,6 +1746,28 @@ app.whenReady().then(async () => {
       await syncManagedBrowserSkillCapability(dataDir, status)
       const response = await runtimeRequest(settings, '/v1/connectors/browser-skill/refresh', { method: 'POST' })
       if (!response.ok) throw new Error('浏览器状态已保存，Runtime 刷新失败。')
+    },
+    refreshCuaDriver: async status => {
+      const settings = await store.load()
+      const dataDir = candidateRuntimePaths ? join(candidateRuntimePaths.workwiseHome, 'runtime') : resolveManagedRuntimeDataDir(resolveManagedRuntimeSettings(settings))
+      await syncManagedCuaDriverCapability(dataDir, status)
+      const response = await runtimeRequest(settings, '/v1/connectors/cua-driver/refresh', { method: 'POST' })
+      if (!response.ok) throw new Error('电脑操控状态已保存，Runtime 刷新失败。')
+    },
+    emergencyStopCuaDriver: async threadId => {
+      getCuaOverlayService().clear()
+      const settings = await store.load()
+      const response = await runtimeRequest(settings, '/v1/connectors/cua-driver/emergency-stop', {
+        method: 'POST',
+        body: JSON.stringify(threadId ? { threadId } : {})
+      })
+      if (!response.ok) return { ok: false, stopped: false, message: '急停指令下发失败，请手动取消当前任务。' }
+      try {
+        const body = JSON.parse(response.body) as { stopped?: boolean; clearedThreadId?: string; clearedTurnId?: string }
+        return { ok: true, stopped: body.stopped !== false, clearedThreadId: body.clearedThreadId, clearedTurnId: body.clearedTurnId }
+      } catch {
+        return { ok: true, stopped: true }
+      }
     },
     guiUpdateRuntime: {
       isPrepared: () => updateRuntimePrepared,
