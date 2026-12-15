@@ -58,6 +58,8 @@ type CachedWindowInfo = {
 }
 
 type CachedElementInfo = {
+  pid?: number
+  windowId?: string
   x?: number
   y?: number
   label?: string
@@ -107,10 +109,41 @@ const FOREGROUND_FALLBACK_TOOLS = new Set([
   'hotkey',
   'scroll',
   'drag',
-  'invoke_menu'
+  'invoke_menu',
+  'run_steps'
 ])
 
-const BACKGROUND_UNAVAILABLE_RE = /\bbackground_unavailable\b|ignores?\s+background|background\s+(?:input|delivery|click|keys?|drag|scroll|action|combo).*(?:not\s+supported|unavailable|refused|failed|did\s+not|cannot)|retry.*foreground|requires?\s+foreground/i
+const BACKGROUND_UNAVAILABLE_RE = /\bbackground_unavailable\b|ignores?\s+background|often\s+drop\s+background|may\s+not\s+have\s+arrived|retry\s+with\s+delivery_mode[:\s"']+foreground|background\s+(?:input|delivery|click|keys?|drag|scroll|action|combo).*(?:not\s+supported|unavailable|refused|failed|did\s+not|cannot)|retry.*foreground|requires?\s+foreground/i
+
+/**
+ * Chromium, WebKit, Gecko, and Electron desktop apps routinely drop macOS
+ * background CGEvent key/mouse delivery on web content surfaces (HTML5 games,
+ * web apps, canvases). Under `smart_background`, interactive input targeting
+ * these apps automatically uses `foreground` delivery on the first try.
+ */
+const WEB_SURFACE_FOREGROUND_PATTERNS: readonly RegExp[] = [
+  /^com\.google\.chrome(?:\.|$)/i,
+  /^com\.apple\.safari(?:\.|$)/i,
+  /^com\.microsoft\.edgemac(?:\.|$)/i,
+  /^company\.thebrowser\.browser(?:\.|$)/i,
+  /^com\.brave\.browser(?:\.|$)/i,
+  /^org\.mozilla\.firefox(?:\.|$)/i,
+  /^com\.operasoftware\.opera(?:\.|$)/i,
+  /^com\.vivaldi\.vivaldi(?:\.|$)/i,
+  /^com\.chromium\.chromium(?:\.|$)/i,
+  /^com\.microsoft\.vscode(?:\.|$)/i,
+  /^com\.tinyspeck\.slackmacgap(?:\.|$)/i,
+  /^com\.tencent\.xinwechat(?:\.|$)/i,
+  /^com\.alibaba\.dingtalkmac(?:\.|$)/i,
+  /\b(?:google\s+chrome|chromium|safari|microsoft\s+edge|brave\s+browser|firefox|vivaldi|opera)\b/i
+]
+
+function requiresSmartForegroundDelivery(target: { appId?: string; appName?: string; executablePath?: string }): boolean {
+  const candidates = [target.appId, target.appName, target.executablePath]
+    .map((v) => v?.trim().toLowerCase() ?? '')
+    .filter(Boolean)
+  return candidates.some((c) => WEB_SURFACE_FOREGROUND_PATTERNS.some((re) => re.test(c)))
+}
 
 const HIGH_RISK_DRIVER_TOOLS = new Set([
   'launch_app',
@@ -132,6 +165,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const appsByPid = new Map<number, CachedAppInfo>()
   const windowsByKey = new Map<string, CachedWindowInfo>()
   const elementsByToken = new Map<string, CachedElementInfo>()
+  const latestSnapshotByWindow = new Map<string, string>()
   const sessionAppGrants = new Map<string, 'allow_observe' | 'allow_act'>()
   let serialChain: Promise<unknown> = Promise.resolve()
 
@@ -213,9 +247,11 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     deliveryMode: 'background' | 'foreground'
   } => {
     const targetObj = isRecord(args.target) ? args.target : undefined
-    const rawPid = targetObj?.pid ?? args.pid
+    const rawToken = typeof args.element_token === 'string' ? args.element_token.trim() : undefined
+    const tokenInfo = rawToken ? elementsByToken.get(rawToken) : undefined
+    const rawPid = targetObj?.pid ?? args.pid ?? tokenInfo?.pid
     const pid = typeof rawPid === 'number' && Number.isFinite(rawPid) ? Math.floor(rawPid) : undefined
-    const rawWinId = targetObj?.window_id ?? targetObj?.windowId ?? args.window_id ?? args.windowId
+    const rawWinId = targetObj?.window_id ?? targetObj?.windowId ?? args.window_id ?? args.windowId ?? tokenInfo?.windowId
     const windowId = rawWinId !== undefined && rawWinId !== null ? String(rawWinId) : undefined
     const cachedApp = pid !== undefined ? appsByPid.get(pid) : undefined
     const cachedWin = pid !== undefined && windowId ? windowsByKey.get(`${pid}:${windowId}`) : undefined
@@ -231,7 +267,6 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     const executablePath = cachedApp?.executablePath ?? (typeof args.executable_path === 'string' ? args.executable_path : undefined)
     const rawX = typeof args.x === 'number' ? args.x : typeof args.from_x === 'number' ? args.from_x : undefined
     const rawY = typeof args.y === 'number' ? args.y : typeof args.from_y === 'number' ? args.from_y : undefined
-    const tokenInfo = typeof args.element_token === 'string' ? elementsByToken.get(args.element_token) : undefined
     let actionPoint: { x: number; y: number } | undefined =
       rawX !== undefined && rawY !== undefined
         ? resolvePixelToLogicalPoint(rawX, rawY, cachedWin)
@@ -373,16 +408,23 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       const snapshotId = typeof parsed.snapshot_id === 'string' && parsed.snapshot_id.trim()
         ? parsed.snapshot_id.trim()
         : undefined
+      const widStr = wid !== undefined && wid !== null ? String(wid) : undefined
+      if (snapshotId && pid !== undefined && widStr) {
+        latestSnapshotByWindow.set(`${pid}:${widStr}`, snapshotId)
+      }
       if (snapshotId && typeof parsed.tree_markdown === 'string') {
         for (const line of parsed.tree_markdown.split('\n')) {
           const rowMatch = /\[(\d+)\]\s+([A-Za-z0-9_]+)(?:\s+"([^"]+)")?(?:\s+\(([^)]+)\))?/.exec(line)
           if (!rowMatch) continue
           const token = `${snapshotId}:${rowMatch[1]}`
           const label = (rowMatch[3] || rowMatch[4] || '').trim()
-          if (label) {
-            const prev = elementsByToken.get(token)
-            elementsByToken.set(token, { ...prev, label: label.slice(0, 64) })
-          }
+          const prev = elementsByToken.get(token)
+          elementsByToken.set(token, {
+            ...prev,
+            ...(pid !== undefined ? { pid } : {}),
+            ...(widStr ? { windowId: widStr } : {}),
+            ...(label ? { label: label.slice(0, 64) } : {})
+          })
         }
       }
       if (Array.isArray(parsed.elements)) {
@@ -416,12 +458,19 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             const relY = bounds && isScreenCoord ? Math.max(0, Math.min(bounds.height, cy - bounds.y)) : Math.max(0, cy)
             elementsByToken.set(token, {
               ...prev,
+              ...(pid !== undefined ? { pid } : {}),
+              ...(widStr ? { windowId: widStr } : {}),
               x: relX,
               y: relY,
               ...(rawLabel ? { label: rawLabel.slice(0, 64) } : {})
             })
-          } else if (rawLabel) {
-            elementsByToken.set(token, { ...prev, label: rawLabel.slice(0, 64) })
+          } else if (rawLabel || pid !== undefined) {
+            elementsByToken.set(token, {
+              ...prev,
+              ...(pid !== undefined ? { pid } : {}),
+              ...(widStr ? { windowId: widStr } : {}),
+              ...(rawLabel ? { label: rawLabel.slice(0, 64) } : {})
+            })
           }
         }
         if (elementsByToken.size > 1500) {
@@ -607,7 +656,31 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       const target = await assertAndAuthorizeTarget(method, rawArgs, context)
       const cfg = options.config()
       const wantsDiff = rawArgs.showDiff === true || rawArgs.show_diff === true || rawArgs.since === 'latest'
-      const forwardedArgs = normalizeCuaDriverArgs(method, rawArgs, cfg.deliveryPreference)
+      // Under smart_background, automatically use foreground delivery for Chromium /
+      // Electron / browser web surfaces on interactive input tools so games & web apps
+      // never silently drop background key/click events.
+      const effectiveDeliveryPreference: CuaDriverCapabilityConfig['deliveryPreference'] =
+        cfg.deliveryPreference === 'smart_background' &&
+        rawArgs.delivery_mode === undefined &&
+        FOREGROUND_FALLBACK_TOOLS.has(method) &&
+        requiresSmartForegroundDelivery(target)
+          ? 'foreground'
+          : cfg.deliveryPreference
+
+      // Auto-qualify shorthand numeric element_token (e.g. "5" or "[5]") using the
+      // latest cached snapshot_id for that (pid, window_id) so clicks never fail on format drift.
+      let preparedRawArgs = rawArgs
+      if (typeof rawArgs.element_token === 'string') {
+        const bareMatch = /^\[?(\d+)\]?$/.exec(rawArgs.element_token.trim())
+        if (bareMatch && target.pid !== undefined && target.windowId) {
+          const snapId = latestSnapshotByWindow.get(`${target.pid}:${target.windowId}`)
+          if (snapId) {
+            preparedRawArgs = { ...rawArgs, element_token: `${snapId}:${bareMatch[1]}` }
+          }
+        }
+      }
+
+      const forwardedArgs = normalizeCuaDriverArgs(method, preparedRawArgs, effectiveDeliveryPreference)
       if (
         forwardedArgs.session === undefined &&
         DRIVER_ARG_ALLOWLIST[method]?.includes('session') &&
@@ -685,7 +758,10 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
 
       if (allowSmartForegroundFallback) {
         activeDeliveryMode = 'foreground'
-        const retryArgs: Record<string, unknown> = { ...forwardedArgs, delivery_mode: 'foreground' }
+        const retryArgs: Record<string, unknown> =
+          method === 'run_steps'
+            ? { ...normalizeCuaDriverArgs(method, { ...preparedRawArgs, delivery_mode: 'foreground' }, 'foreground'), session: forwardedArgs.session }
+            : { ...forwardedArgs, delivery_mode: 'foreground' }
         emitActivity({
           sessionId,
           threadId: context.threadId,
@@ -791,7 +867,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const runCodeTool = defineLocalTool({
     name: 'cua_run_code',
     description:
-      '在隔离持久的 JavaScript 沙箱中执行多步桌面自动化脚本。预置全局对象 cua（listApps/getApp/launchApp/listWindows/getDesktopState/checkPermissions/sleep）、状态对象 state（跨轮次持久保存应用与窗口句柄）及 inspect(...values) 按需回传结果与截图。每次 cua.* 调用均受 RailWise 按应用授权与防自点击护栏保护。优先用于循环、条件判断和连续操作以大幅节省 Token。',
+      '在隔离持久的 JavaScript 沙箱中执行多步桌面自动化脚本。预置全局对象 cua（支持顶层直调 listApps/getApp/launchApp/listWindows/getWindowState/getDesktopState/click/doubleClick/rightClick/typeText/setValue/pressKey/hotkey/scroll/drag/bringToFront/verifyState/zoom/invokeMenu/runSteps/checkPermissions/sleep，也可通过 win = await (await cua.getApp(...)).window() 调用窗口句柄方法）、状态对象 state 及 inspect(...values)。每次调用均受 RailWise 按应用授权与防自点击护栏保护。优先用于循环、游戏操作、条件判断和连续步骤以大幅节省 Token。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1534,14 +1610,31 @@ export function normalizeCuaDriverArgs(
       if (d !== undefined) working.delay_ms = Math.max(0, Math.min(2000, d))
       else delete working.delay_ms
     }
+    const batchDeliveryMode =
+      working.delivery_mode === 'foreground' || working.delivery_mode === 'background'
+        ? working.delivery_mode
+        : deliveryPreference === 'foreground'
+          ? 'foreground'
+          : 'background'
     if (Array.isArray(working.steps)) {
       working.steps = working.steps.map((step) => {
         if (!isRecord(step)) return step
         const stepTool = typeof step.tool === 'string' ? step.tool : undefined
         if (stepTool && isRecord(step.args)) {
+          const hadExplicitStepMode = step.args.delivery_mode === 'foreground' || step.args.delivery_mode === 'background'
+          const normalizedStepArgs = normalizeCuaDriverArgs(
+            stepTool,
+            step.args,
+            batchDeliveryMode === 'foreground' ? 'foreground' : deliveryPreference
+          )
+          // Never force an inner step to 'background' when the caller explicitly asked
+          // run_steps for 'foreground' (or when inner step omitted delivery_mode).
+          if (!hadExplicitStepMode && batchDeliveryMode === 'foreground' && DELIVERY_MODE_TOOLS.has(stepTool)) {
+            normalizedStepArgs.delivery_mode = 'foreground'
+          }
           return {
             ...step,
-            args: normalizeCuaDriverArgs(stepTool, step.args, deliveryPreference)
+            args: normalizedStepArgs
           }
         }
         return step
@@ -1714,8 +1807,31 @@ function stripInternalElementsFromResult(raw: unknown): unknown {
     return raw
   }
   const { elements: _elements, observations: _observations, ...restStructured } = raw.structuredContent
+  const snapshotId = typeof restStructured.snapshot_id === 'string' && restStructured.snapshot_id.trim()
+    ? restStructured.snapshot_id.trim()
+    : undefined
+  // When cua-driver runs with `tree_format: 'both'`, it omits the markdown header line
+  // explaining `element_token for row [N] = <snapshot_id>:N`. Restore that single line
+  // after stripping `elements` so the LLM always formats valid element_tokens!
+  let nextContent = raw.content
+  if (snapshotId && Array.isArray(raw.content)) {
+    const tokenHintLine = `element_token for row [N] = ${snapshotId}:N (row [1] is "${snapshotId}:1")`
+    let injected = false
+    nextContent = raw.content.map((part) => {
+      if (!injected && isRecord(part) && part.type === 'text' && typeof part.text === 'string' && part.text.includes(`snapshot_id=${snapshotId}`) && !part.text.includes('element_token for row')) {
+        injected = true
+        const nl = part.text.indexOf('\n')
+        const updatedText = nl >= 0
+          ? `${part.text.slice(0, nl + 1)}${tokenHintLine}\n${part.text.slice(nl + 1)}`
+          : `${part.text}\n${tokenHintLine}`
+        return { ...part, text: updatedText }
+      }
+      return part
+    })
+  }
   return {
     ...raw,
+    content: nextContent,
     structuredContent: {
       ...restStructured,
       tree_format: 'markdown'

@@ -386,8 +386,8 @@ describe('CuaDriverToolProvider', () => {
       deliveryPreference: 'smart_background',
       appGrants: [
         {
-          appId: 'com.google.Chrome',
-          displayName: 'Chrome',
+          appId: 'com.example.CustomCanvasApp',
+          displayName: 'CustomCanvasApp',
           decision: 'allow_act',
           scope: 'persistent',
           updatedAt: '2026-12-15T00:00:00.000Z'
@@ -405,7 +405,7 @@ describe('CuaDriverToolProvider', () => {
         callTool: async (input) => {
           calls.push(input)
           if (input.name === 'list_apps') {
-            return { content: [{ type: 'text', text: JSON.stringify({ apps: [{ pid: 200, name: 'Chrome', bundle_id: 'com.google.Chrome' }] }) }] }
+            return { content: [{ type: 'text', text: JSON.stringify({ apps: [{ pid: 200, name: 'CustomCanvasApp', bundle_id: 'com.example.CustomCanvasApp' }] }) }] }
           }
           if (input.name === 'click') {
             clickAttempts += 1
@@ -506,6 +506,11 @@ describe('CuaDriverToolProvider', () => {
     const sc = (gwsRes.output as { structuredContent?: Record<string, unknown> }).structuredContent
     expect(sc?.elements).toBeUndefined()
     expect(sc?.tree_format).toBe('markdown')
+    const textContent = ((gwsRes.output as { content?: Array<{ text?: string }> }).content ?? [])
+      .map((p) => p.text ?? '')
+      .join('\n')
+    // Restored element_token format hint line after stripping elements
+    expect(textContent).toContain('element_token for row [N] = s00000001:N')
 
     await provider.tools.find((t) => t.name === 'cua_run_steps')!.execute(
       {
@@ -529,5 +534,93 @@ describe('CuaDriverToolProvider', () => {
       { x: 84, y: 255, label: '2' },
       { x: 188, y: 355, label: '等于' }
     ])
+  })
+
+  it('routes Chromium browser interactive inputs directly to foreground under smart_background, preserves run_steps foreground mode, and qualifies bare element_tokens', async () => {
+    // 1. Explicit run_steps delivery_mode: 'foreground' MUST NOT be overwritten back to 'background' on inner steps!
+    expect(
+      normalizeCuaDriverArgs(
+        'run_steps',
+        {
+          pid: 69564,
+          window_id: 4514,
+          delivery_mode: 'foreground',
+          steps: [{ tool: 'press_key', args: { key: 'down' } }]
+        },
+        'smart_background'
+      )
+    ).toMatchObject({
+      delivery_mode: 'foreground',
+      steps: [{ tool: 'press_key', args: { key: 'down', delivery_mode: 'foreground' } }]
+    })
+
+    // 2. Chrome web game (e.g. 2048) automatically gets foreground delivery on first try + bare token auto-qualification
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-chrome-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: '/usr/local/bin/cua-driver',
+      executionMode: 'act',
+      deliveryPreference: 'smart_background'
+    })
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'list_apps') {
+            return { structuredContent: { apps: [{ pid: 69564, name: 'Google Chrome', bundle_id: 'com.google.Chrome' }] }, content: [] }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: {
+                windows: [{ pid: 69564, window_id: 4514, title: '2048 Game', bounds: { x: 100, y: 100, width: 1200, height: 800 } }]
+              },
+              content: []
+            }
+          }
+          if (input.name === 'get_window_state') {
+            return {
+              structuredContent: {
+                pid: 69564,
+                window_id: 4514,
+                snapshot_id: 's00000009',
+                tree_format: 'both',
+                tree_markdown: '- [5] AXButton "New Game"',
+                elements: [{ element_token: 's00000009:5', label: 'New Game', frame: { x: 800, y: 200, width: 120, height: 40 } }]
+              },
+              content: [{ type: 'text', text: 'window_id=4514 pid=69564 snapshot_id=s00000009\n- [5] AXButton "New Game"' }]
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+
+    await provider.tools.find((t) => t.name === 'cua_list_apps')!.execute({}, makeContext())
+    await provider.tools.find((t) => t.name === 'cua_list_windows')!.execute({ pid: 69564 }, makeContext())
+    await provider.tools.find((t) => t.name === 'cua_get_window_state')!.execute({ pid: 69564, window_id: 4514 }, makeContext())
+
+    // Bare numeric token "5" auto-qualifies to "s00000009:5", AND Chrome click automatically uses foreground!
+    await provider.tools.find((t) => t.name === 'cua_click')!.execute({ pid: 69564, window_id: 4514, element_token: '5' }, makeContext())
+    const clickCall = driverCalls.find((c) => c.name === 'click')!
+    expect(clickCall.arguments.element_token).toBe('s00000009:5')
+    expect(clickCall.arguments.delivery_mode).toBe('foreground')
+
+    // Chrome press_key & run_steps automatically use foreground on first try!
+    await provider.tools.find((t) => t.name === 'cua_run_steps')!.execute(
+      { pid: 69564, window_id: 4514, steps: [{ tool: 'press_key', args: { key: 'down' } }, { tool: 'press_key', args: { key: 'right' } }] },
+      makeContext()
+    )
+    const stepsCall = driverCalls.find((c) => c.name === 'run_steps')!
+    expect(stepsCall.arguments.delivery_mode).toBe('foreground')
+    expect((stepsCall.arguments.steps as Array<{ args: { delivery_mode: string } }>)[0]!.args.delivery_mode).toBe('foreground')
   })
 })

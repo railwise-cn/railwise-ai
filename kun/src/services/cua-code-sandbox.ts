@@ -162,6 +162,27 @@ const cuaApi = Object.freeze({
     return rpc('launch_app', app || {});
   },
   getDesktopState: (opts) => rpc('get_desktop_state', opts || {}),
+  getWindowState: (opts) => rpc('get_window_state', opts || {}),
+  click: (opts) => rpc('click', opts || {}),
+  doubleClick: (opts) => rpc('double_click', opts || {}),
+  rightClick: (opts) => rpc('right_click', opts || {}),
+  setValue: (opts) => rpc('set_value', opts || {}),
+  typeText: (opts) => rpc('type_text', opts || {}),
+  pressKey: (keyOrOpts, extra) => typeof keyOrOpts === 'string'
+    ? rpc('press_key', { key: keyOrOpts, ...(extra || {}) })
+    : rpc('press_key', keyOrOpts || {}),
+  hotkey: (keysOrOpts, extra) => Array.isArray(keysOrOpts)
+    ? rpc('hotkey', { keys: keysOrOpts, ...(extra || {}) })
+    : rpc('hotkey', keysOrOpts || {}),
+  scroll: (opts) => rpc('scroll', opts || {}),
+  drag: (opts) => rpc('drag', opts || {}),
+  bringToFront: (opts) => rpc('bring_to_front', opts || {}),
+  verifyState: (opts) => rpc('verify_state', opts || {}),
+  zoom: (opts) => rpc('zoom', opts || {}),
+  invokeMenu: (opts) => rpc('invoke_menu', opts || {}),
+  runSteps: (stepsOrOpts, extra) => Array.isArray(stepsOrOpts)
+    ? rpc('run_steps', { steps: stepsOrOpts, ...(extra || {}) })
+    : rpc('run_steps', stepsOrOpts || {}),
   getApp: async (query) => {
     const listed = await rpc('list_apps', {});
     const apps = Array.isArray(listed?.apps) ? listed.apps : Array.isArray(listed) ? listed : [];

@@ -5,9 +5,10 @@ const BORDER_IDLE_HIDE_MS = 15_000
 const POINTER_IDLE_HIDE_MS = 4_000
 const GLOBAL_STOP_SHORTCUT = 'CommandOrControl+Shift+Escape'
 const MOUSE_POLL_INTERVAL_MS = 120
-const MOUSE_OVERRIDE_GRACE_MS = 350
-const MOUSE_OVERRIDE_DISTANCE_PX = 110
+const MOUSE_OVERRIDE_GRACE_MS = 400
+const MOUSE_OVERRIDE_DISTANCE_PX = 140
 const MOUSE_OVERRIDE_CONSECUTIVE_HITS = 2
+const POINTER_ACTION_KINDS = new Set(['click', 'double_click', 'right_click', 'drag', 'scroll', 'run_steps', 'move_cursor'])
 
 export const MAC_OVERLAY_WORKSPACE_OPTIONS = {
   visibleOnFullScreen: true,
@@ -350,8 +351,11 @@ export class CuaOverlayService {
       }
     }
 
-    // Physical mouse takeover detection during foreground actions (Skydive-style human priority).
-    if (snapshot.phase === 'acting' && snapshot.deliveryMode === 'foreground') {
+    // Physical mouse takeover detection during foreground pointer actions (Skydive-style human priority).
+    // Skip arming on pure keyboard-only actions (press_key / hotkey / type_text) so resting a hand on
+    // the mouse while watching AI press arrow keys never falsely aborts the session.
+    const isPointerAction = !snapshot.actionKind || POINTER_ACTION_KINDS.has(snapshot.actionKind)
+    if (snapshot.phase === 'acting' && snapshot.deliveryMode === 'foreground' && isPointerAction) {
       const now = (this.deps.nowMs ?? Date.now)()
       const anchorX = snapshot.windowBounds && snapshot.actionPoint
         ? snapshot.windowBounds.x + snapshot.actionPoint.x
