@@ -66,12 +66,21 @@ function pricingTierForModel(model: string): keyof typeof DEEPSEEK_V4_PRICES | n
   return null
 }
 
-// DeepSeek-V4.1-Flash (official API id deepseek-flash), verified 2026-09-10.
+// DeepSeek-V4.1-Flash (official API id deepseek-flash, snapshot deepseek-flash-1214).
 // Peak: weekdays 01:00–04:00 and 06:00–10:00 UTC. This is a local estimate;
 // the provider's billing timestamp remains authoritative.
+function isDeepSeekV41FlashModel(normalized: string): boolean {
+  return (
+    normalized === 'deepseek-flash' ||
+    normalized.endsWith('/deepseek-flash') ||
+    normalized === 'deepseek-flash-1214' ||
+    normalized.endsWith('/deepseek-flash-1214')
+  )
+}
+
 function pricesForModel(model: string, at: Date = new Date()): DeepseekPriceSet | null {
   const normalized = model.trim().toLowerCase()
-  if (normalized === 'deepseek-flash' || normalized.endsWith('/deepseek-flash')) {
+  if (isDeepSeekV41FlashModel(normalized)) {
     const weekday = at.getUTCDay()
     const hour = at.getUTCHours()
     const multiplier = weekday >= 1 && weekday <= 5 &&

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import type { ToolResultImageRef } from '../../contracts/items.js'
 import type { ToolCallLike, ToolHostContext } from '../../ports/tool-host.js'
 import { terminateSpawnTree } from './builtin-tool-utils.js'
 import { sanitizeToolSubprocessEnv } from './builtin-tool-operations.js'
@@ -69,14 +70,15 @@ export function applyPreToolHookResults(
   return { call: next }
 }
 
-export function applyPostToolHookResults(
-  result: { output: unknown; isError?: boolean },
+export function applyPostToolHookResults<T extends { output: unknown; isError?: boolean; images?: ToolResultImageRef[] }>(
+  result: T,
   results: readonly ToolHookResult[]
-): { output: unknown; isError?: boolean } {
+): T {
   let next = result
   for (const hookResult of results) {
     if ('output' in hookResult) {
       next = {
+        ...next,
         output: hookResult.output,
         isError: hookResult.isError ?? next.isError
       }

@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import type { ApprovalRequest } from '../../domain/approval.js'
 import { createApprovalRequest } from '../../domain/approval.js'
 import { buildToolArgumentSummary } from '../../security/tool-persistence-security.js'
-import type { TurnItem } from '../../contracts/items.js'
+import type { ToolResultImageRef, TurnItem } from '../../contracts/items.js'
 import { makeToolResultItem, makeApprovalItem } from '../../domain/item.js'
 import { buildBuiltinLocalTools } from './builtin-tools.js'
 import type { BuiltinLocalToolsOptions } from './builtin-tool-types.js'
@@ -109,7 +109,7 @@ export type LocalTool = {
     args: Record<string, unknown>,
     context: ToolHostContext,
     onUpdate?: (update: ToolExecutionUpdate) => Promise<void> | void
-  ) => Promise<{ output: unknown; isError?: boolean }>
+  ) => Promise<{ output: unknown; isError?: boolean; images?: ToolResultImageRef[] }>
 }
 
 export type LocalToolHostOptions = {
@@ -415,6 +415,7 @@ export class LocalToolHost implements ToolHost {
       toolName: activeCall.toolName,
       toolKind: activeCall.toolKind ?? tool.toolKind,
       output,
+      ...(hookedResult.images?.length ? { images: hookedResult.images } : {}),
       isError
     })
     return { item, approved: true }
