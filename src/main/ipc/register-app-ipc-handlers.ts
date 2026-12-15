@@ -783,6 +783,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       channel: string,
       listener: (event: Electron.IpcMainEvent, ...args: any[]) => void
     ): void => {
+      if (typeof electronIpcMain.on !== 'function') return
       electronIpcMain.on(channel, (event, ...args) => {
         assertTrustedIpcSender(event as unknown as IpcMainInvokeEvent, getMainWindow)
         listener(event, ...args)
