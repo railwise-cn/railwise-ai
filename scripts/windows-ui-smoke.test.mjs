@@ -1513,7 +1513,7 @@ test('the query fixture reads session and DOM HTML using the production model cl
     const { DeepseekCompatModelClient } = await import(pathToFileURL(output).href)
     const client = new DeepseekCompatModelClient({ baseUrl: fixture.baseUrl, apiKey: 'synthetic', model: 'synthetic' })
     const framed = (id, name, value) => client.toolResultToMessage({ kind: 'tool_result', callId: `smoke-${id}`, output: value },
-      { kind: 'tool_call', callId: `smoke-${id}`, toolName: name, arguments: {}, argumentSummary: 'Original arguments omitted' })
+      { kind: 'tool_call', callId: `smoke-${id}`, toolName: name, arguments: {}, argumentSummary: 'Original arguments omitted' }).message
     const first = fixtureMessages('start', 'browser_session_start')
     const session = framed('start', 'browser_session_start', { sessionId: 'synthetic-framed-session' })
     assert.throws(() => JSON.parse(session.content))
