@@ -6,7 +6,8 @@
     "pythonBuildStandalone": "6b6905a3fe672117cff7563e2c0a375a92fd1c5a",
     "lark": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
     "officecli": "c56512c8c7b76fe284f09940e4cd492470099d3e",
-    "browserSkill": "361da1d75798b99b358dfb434b8ce1921fb90d9e"
+    "browserSkill": "361da1d75798b99b358dfb434b8ce1921fb90d9e",
+    "cuaDriver": "cua-driver-rs-v0.76.1"
   },
   "files": [
     {
@@ -598,6 +599,42 @@
       "size": 13195314,
       "sha256": "8e15b21a4ce3729c13216a4447bb97fdc8a59f0656183da9d104f9d2477e27bd",
       "mirrorPath": "browser-skill/0.5.0/8e15b21a4ce3729c13216a4447bb97fdc8a59f0656183da9d104f9d2477e27bd/browser-skill-source-361da1d7.zip"
+    },
+    {
+      "id": "cua-driver-darwin-universal",
+      "component": "cua-driver",
+      "version": "0.76.1",
+      "role": "binary",
+      "name": "cua-driver-rs-0.76.1-darwin-universal-binary.tar.gz",
+      "sourceUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.76.1/cua-driver-rs-0.76.1-darwin-universal-binary.tar.gz",
+      "license": "MIT",
+      "size": 45629346,
+      "sha256": "1417a2bd4a42f87506a17176ae18420916cdf8b857154b44bd260472b19f6a09",
+      "mirrorPath": "cua-driver/0.76.1/1417a2bd4a42f87506a17176ae18420916cdf8b857154b44bd260472b19f6a09/cua-driver-rs-0.76.1-darwin-universal-binary.tar.gz"
+    },
+    {
+      "id": "cua-driver-win32-x64",
+      "component": "cua-driver",
+      "version": "0.76.1",
+      "role": "binary",
+      "name": "cua-driver-rs-0.76.1-windows-x86_64-binary.zip",
+      "sourceUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.76.1/cua-driver-rs-0.76.1-windows-x86_64-binary.zip",
+      "license": "MIT",
+      "size": 33416454,
+      "sha256": "98a350161dc8a81472e1c8f70cd914ffdfba48eaa202a93412501317058f72e0",
+      "mirrorPath": "cua-driver/0.76.1/98a350161dc8a81472e1c8f70cd914ffdfba48eaa202a93412501317058f72e0/cua-driver-rs-0.76.1-windows-x86_64-binary.zip"
+    },
+    {
+      "id": "cua-driver-license",
+      "component": "cua-driver",
+      "version": "0.76.1",
+      "role": "license",
+      "name": "LICENSE.md",
+      "sourceUrl": "https://raw.githubusercontent.com/trycua/cua/cua-driver-rs-v0.76.1/LICENSE.md",
+      "license": "MIT",
+      "size": 1069,
+      "sha256": "c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9",
+      "mirrorPath": "cua-driver/0.76.1/c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9/LICENSE.md"
     }
   ],
   "pythonDownloads": {

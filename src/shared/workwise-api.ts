@@ -2,6 +2,16 @@ import type { WorkspaceMigrationReport, WorkspaceImportRequest, WorkspaceImportR
 import type { ManagedDwsResult, ManagedDwsTaskAccessResult } from './managed-dws'
 import type { BrowserSkillConfigureRequest, ManagedBrowserSkillResult } from './managed-browser-skill'
 import type {
+  CuaActivitySnapshot,
+  CuaDriverConfigureRequest,
+  CuaDriverEmergencyStopResult,
+  CuaDriverPermissionPane,
+  CuaDriverRevokeAppGrantRequest,
+  CuaDriverUpsertAppGrantRequest,
+  CuaOsPermissionStatus,
+  ManagedCuaDriverResult
+} from './managed-cua-driver'
+import type {
   AppSettingsPatch,
   WorkWiseSettingsV2,
   ClawRunResult,
@@ -572,6 +582,17 @@ export type WorkWiseApi = {
   connectBrowserSkill: () => Promise<ManagedBrowserSkillResult>
   configureBrowserSkill: (request: BrowserSkillConfigureRequest) => Promise<ManagedBrowserSkillResult>
   openBrowserSkillExtension: (browser: 'chrome' | 'edge') => Promise<void>
+  diagnoseCuaDriver: () => Promise<ManagedCuaDriverResult>
+  installCuaDriver: () => Promise<ManagedCuaDriverResult>
+  configureCuaDriver: (request: CuaDriverConfigureRequest) => Promise<ManagedCuaDriverResult>
+  checkCuaDriverPermissions: (prompt?: boolean) => Promise<CuaOsPermissionStatus>
+  openCuaDriverPermissionSettings: (pane: CuaDriverPermissionPane) => Promise<void>
+  upsertCuaDriverAppGrant: (request: CuaDriverUpsertAppGrantRequest) => Promise<ManagedCuaDriverResult>
+  revokeCuaDriverAppGrant: (request: CuaDriverRevokeAppGrantRequest) => Promise<ManagedCuaDriverResult>
+  resolveCuaDriverAppIcons: (paths: string[]) => Promise<Record<string, string | null>>
+  applyCuaDriverOverlay: (snapshot: CuaActivitySnapshot | null) => Promise<void>
+  readCuaDriverPreviewImage: (filePath: string) => Promise<string | null>
+  emergencyStopCuaDriver: (threadId?: string) => Promise<CuaDriverEmergencyStopResult>
   checkManagedDingTalkTaskAccess: () => Promise<ManagedDwsTaskAccessResult>
   installManagedDingTalk: () => Promise<ManagedDwsResult>
   beginManagedDingTalkLogin: () => Promise<ManagedDwsResult>

@@ -314,6 +314,9 @@ const builderConfig = {
     gatekeeperAssess: false,
     entitlements: macEntitlementsPath,
     entitlementsInherit: macEntitlementsInheritPath,
+    extendInfo: {
+      NSAppleEventsUsageDescription: 'RailWise AI uses Accessibility and Automation permissions only when you explicitly enable Computer Use (Cua Driver) to inspect and operate desktop applications.'
+    },
     icon: './src/asset/img/workwise.icns',
     // arm64 (Apple Silicon) + x64 (Intel). On M 系列 Mac 本地打包会各出一组 dmg/zip。
     target: [

@@ -99,6 +99,7 @@ import {
   FloatingComposerQueuedMessages,
   type QueuedComposerMessage
 } from './FloatingComposerQueuedMessages'
+import { CuaLiveControlBar } from './CuaLiveControlBar'
 import {
   type ComposerExecutionSettings
 } from './FloatingComposerExecutionPicker'
@@ -1810,6 +1811,11 @@ export function FloatingComposer({
         ? `ds-floating-composer ds-no-drag pointer-events-auto w-full pb-0 pt-0${forceToolbarRow ? ' ds-composer-toolbar-row' : ''}`
         : `ds-floating-composer ds-no-drag ds-chat-column-inset pointer-events-auto w-full max-w-4xl pb-3 pt-0${forceToolbarRow ? ' ds-composer-toolbar-row' : ''}`}
     >
+      <CuaLiveControlBar
+        threadId={activeThreadId ?? undefined}
+        selectedModel={composerModel}
+        onSwitchToVisionModel={onComposerModelChange ? () => { onComposerModelChange('deepseek-flash') } : undefined}
+      />
       <FloatingComposerQueuedMessages
         messages={queuedMessages}
         onRemove={onRemoveQueuedMessage}

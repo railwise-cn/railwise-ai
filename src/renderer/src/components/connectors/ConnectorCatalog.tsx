@@ -1,7 +1,7 @@
 import { ReadonlyConnectorSetup } from './ReadonlyConnectorSetup'
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, CheckCircle2, Link2, PlugZap, RefreshCw, X } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Link2, Monitor, PlugZap, RefreshCw, X } from 'lucide-react'
 import type { MarketplaceCatalogPackageEntryV1 } from '@shared/marketplace'
 import type { ManagedToolStatus } from '@shared/workwise-api'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
@@ -9,9 +9,11 @@ import { DingTalkConnectorSettingsCard } from '../dingtalk-connector-settings-ca
 import { ManagedLarkConnection } from './ManagedLarkConnection'
 import { ManagedDingTalkConnection } from './ManagedDingTalkConnection'
 import { ManagedBrowserSkillConnection } from './ManagedBrowserSkillConnection'
+import { ManagedCuaDriverConnection } from './ManagedCuaDriverConnection'
 import type { ManagedBrowserSkillStatus } from '@shared/managed-browser-skill'
+import type { ManagedCuaDriverStatus } from '@shared/managed-cua-driver'
 
-type NativeConnector = 'lark' | 'dingtalk' | 'browser-skill'
+type NativeConnector = 'lark' | 'dingtalk' | 'browser-skill' | 'cua-driver'
 type ConnectorState = { available?: boolean; enabled?: boolean; authState?: string; credentialState?: string; identityVerified?: boolean }
 type RuntimeConnections = Partial<Record<NativeConnector, ConnectorState>>
 type Props = {
@@ -30,7 +32,7 @@ type Props = {
 
 // These are existing first-party execution adapters, not catalog packages or
 // claims of remote authorization. Keep their setup reachable when catalogs fail.
-const nativeConnectors = ['lark', 'dingtalk', 'browser-skill'] as const
+const nativeConnectors = ['lark', 'dingtalk', 'browser-skill', 'cua-driver'] as const
 const larkCatalogIds = new Set(['lark-cli', 'lark-openapi-mcp'])
 
 export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetOpened, name, summary, status, onDetails, onInstall, onRefresh }: Props): ReactElement {
@@ -38,6 +40,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
   const [connections, setConnections] = useState<RuntimeConnections>({})
   const [lark, setLark] = useState<ManagedToolStatus | undefined>()
   const [browser, setBrowser] = useState<ManagedBrowserSkillStatus>()
+  const [cuaDriver, setCuaDriver] = useState<ManagedCuaDriverStatus>()
   const [checking, setChecking] = useState(false)
   const [readonlyEntry, setReadonlyEntry] = useState<MarketplaceCatalogPackageEntryV1 | null>(null)
   const [selected, setSelected] = useState<NativeConnector | null>(null)
@@ -60,10 +63,11 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
     const results = await Promise.allSettled([
       Promise.resolve().then(() => rendererRuntimeClient.runtimeRequest('/v1/runtime/info')),
       Promise.resolve().then(() => window.workwise.diagnoseManagedTool('lark-cli')),
-      Promise.resolve().then(() => window.workwise.diagnoseBrowserSkill())
+      Promise.resolve().then(() => window.workwise.diagnoseBrowserSkill()),
+      Promise.resolve().then(() => window.workwise.diagnoseCuaDriver?.())
     ])
     if (current !== generation.current) return
-    const [runtime, tool, browserCheck] = results
+    const [runtime, tool, browserCheck, cuaCheck] = results
     // Clear stale success when Runtime/diagnostics cannot be read. Existing
     // installation records are never changed by this display-only check.
     let next: RuntimeConnections = {}
@@ -76,6 +80,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
     setConnections(next)
     setLark(tool.status === 'fulfilled' && tool.value.ok ? tool.value.status : undefined)
     setBrowser(browserCheck.status === 'fulfilled' ? browserCheck.value.status : undefined)
+    setCuaDriver(cuaCheck.status === 'fulfilled' && cuaCheck.value ? cuaCheck.value.status : undefined)
     setChecking(false)
   }, [])
 
@@ -109,10 +114,11 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
     await refreshConnections()
     await onRefresh()
   }
-  const nativeName = (id: NativeConnector): string => t(({ lark: 'connectorHubLark', dingtalk: 'connectorHubDingTalk', 'browser-skill': 'connectorHubBrowserSkill' })[id])
-  const nativeSummary = (id: NativeConnector): string => t(({ lark: 'connectorHubLarkSummary', dingtalk: 'connectorHubDingTalkSummary', 'browser-skill': 'connectorHubBrowserSkillSummary' })[id])
+  const nativeName = (id: NativeConnector): string => t(({ lark: 'connectorHubLark', dingtalk: 'connectorHubDingTalk', 'browser-skill': 'connectorHubBrowserSkill', 'cua-driver': 'connectorHubCuaDriver' })[id])
+  const nativeSummary = (id: NativeConnector): string => t(({ lark: 'connectorHubLarkSummary', dingtalk: 'connectorHubDingTalkSummary', 'browser-skill': 'connectorHubBrowserSkillSummary', 'cua-driver': 'connectorHubCuaDriverSummary' })[id])
   const isAvailable = (id: NativeConnector): boolean => {
     if (id === 'browser-skill') return browser?.enabled === true && browser.state === 'ready'
+    if (id === 'cua-driver') return cuaDriver?.enabled === true && cuaDriver.state === 'ready'
     const state = connections[id]
     return Boolean(state?.enabled && state.available && (id === 'lark'
       ? state.authState === 'installed' && (lark?.state === 'installed' || lark?.state === 'update_available')
@@ -120,6 +126,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
   }
   const nativeStatus = (id: NativeConnector): string => {
     if (id === 'browser-skill') return browser?.enabled === false && browser.state === 'ready' ? t('connectorHubDisabled') : t(`browserSkillState_${browser?.state ?? 'checking'}`)
+    if (id === 'cua-driver') return cuaDriver?.enabled === false && cuaDriver.state === 'ready' ? t('connectorHubDisabled') : t(`cuaDriverState_${cuaDriver?.state ?? 'checking'}`)
     if (checking && !connections[id]) return t('connectorHubChecking')
     if (isAvailable(id)) return t(id === 'dingtalk' ? 'connectorHubDingTalkConnected' : 'connectorHubAvailable')
     if (id === 'lark' && lark?.state === 'not_installed') return t('connectorHubNotInstalled')
@@ -136,7 +143,9 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
       ? 'feishu 飞书 lark'
       : id === 'dingtalk'
         ? 'dingtalk 钉钉'
-        : 'browser 浏览器 browser-skill'
+        : id === 'cua-driver'
+          ? 'cua computer use 电脑操控 桌面 自动化 cua-driver'
+          : 'browser 浏览器 browser-skill'
   )
   const needle = query.trim().toLocaleLowerCase()
   const larkPackages = entries.filter(entry => larkCatalogIds.has(entry.package.id))
@@ -162,7 +171,9 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
     <div className="connector-catalog-grid gap-3">
       {natives.map(id => <article key={id} className="flex min-h-[164px] flex-col rounded-xl border border-ds-border bg-ds-card p-4">
         <button type="button" onClick={() => open(id)} aria-label={t('connectorHubViewDetails', { name: nativeName(id) })} className="flex flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ds-subtle text-accent"><Link2 className="h-5 w-5" /></span>
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ds-subtle text-accent">
+            {id === 'cua-driver' ? <Monitor className="h-5 w-5" /> : <Link2 className="h-5 w-5" />}
+          </span>
           <span className="min-w-0"><span className="block text-[14px] font-semibold">{nativeName(id)}</span><span className="mt-1 block text-[12px] leading-5 text-ds-muted">{nativeSummary(id)}</span></span>
         </button>
         <div className="mt-4 flex items-center justify-between gap-3">
@@ -186,9 +197,10 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
           <p className="mt-5 text-sm leading-6 text-ds-muted">{nativeSummary(selected)}</p>
           {selected === 'dingtalk' ? <div className="mt-4"><ManagedDingTalkConnection onChanged={changed} autoConnect={autoConnect} /></div> : null}
           {selected === 'browser-skill' ? <ManagedBrowserSkillConnection onChanged={changed} /> : null}
-          <p className="mt-3 rounded-lg border border-ds-border bg-ds-subtle px-3 py-2 text-[12px] leading-5 text-ds-muted">{t('connectorHubWriteBoundary')}</p>
+          {selected === 'cua-driver' ? <ManagedCuaDriverConnection onChanged={changed} /> : null}
+          <p className="mt-3 rounded-lg border border-ds-border bg-ds-subtle px-3 py-2 text-[12px] leading-5 text-ds-muted">{t(selected === 'cua-driver' ? 'connectorHubCuaWriteBoundary' : 'connectorHubWriteBoundary')}</p>
           <h3 className="mt-5 text-[13px] font-semibold">{t('connectorHubTry')}</h3>
-          <ul className="mt-2 list-inside list-disc space-y-2 text-[12px] text-ds-muted"><li>{t(selected === 'lark' ? 'connectorHubLarkExampleRead' : selected === 'browser-skill' ? 'connectorHubBrowserExampleRead' : 'connectorHubDingTalkExampleRead')}</li><li>{t(selected === 'lark' ? 'connectorHubLarkExampleWrite' : selected === 'browser-skill' ? 'connectorHubBrowserExampleWrite' : 'connectorHubDingTalkExampleWrite')}</li></ul>
+          <ul className="mt-2 list-inside list-disc space-y-2 text-[12px] text-ds-muted"><li>{t(selected === 'lark' ? 'connectorHubLarkExampleRead' : selected === 'browser-skill' ? 'connectorHubBrowserExampleRead' : selected === 'cua-driver' ? 'connectorHubCuaExampleRead' : 'connectorHubDingTalkExampleRead')}</li><li>{t(selected === 'lark' ? 'connectorHubLarkExampleWrite' : selected === 'browser-skill' ? 'connectorHubBrowserExampleWrite' : selected === 'cua-driver' ? 'connectorHubCuaExampleWrite' : 'connectorHubDingTalkExampleWrite')}</li></ul>
           {selected === 'lark' ? <>
             <div className="mt-5"><ManagedLarkConnection onChanged={changed} autoConnect={autoConnect} initialState={lark?.state} initialSkillWarning={lark?.skillWarning} /></div>
             {larkPackages.length ? <details className="mt-6">

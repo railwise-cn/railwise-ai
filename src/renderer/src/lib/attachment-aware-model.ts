@@ -39,7 +39,7 @@ export function resolveAttachmentAwareModel(input: {
     return { ok: true, model: DEEPSEEK_VISION_MODEL_ID }
   }
   // Keep explicitly configured/discovered third-party legacy model IDs intact.
-  for (const model of [DEEPSEEK_VISION_MODEL_ID, LEGACY_DEEPSEEK_VISION_MODEL_ID]) {
+  for (const model of [DEEPSEEK_VISION_MODEL_ID, 'deepseek-flash-1214', LEGACY_DEEPSEEK_VISION_MODEL_ID]) {
     const configuredByCustomProvider =
       input.activeProvider.id !== DEFAULT_MODEL_PROVIDER_ID &&
       includesModel(input.activeProvider.models, model)
