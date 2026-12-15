@@ -128,6 +128,25 @@ function ensureBundledMarkItDownExecutable(context) {
   }
 }
 
+function ensureBundledCuaDriverExecutable(context) {
+  const platform = normalizePlatform(context.electronPlatformName)
+  const executableName = platform === 'win32' ? 'cua-driver.exe' : 'cua-driver'
+  const sidecarRoot = join(unpackedAppRoot(context), 'sidecars', 'cua-driver')
+  const executablePath = join(sidecarRoot, executableName)
+  if (!existsSync(executablePath)) return
+  const info = statSync(executablePath)
+  if (!info.isFile() || info.size === 0) {
+    throw new Error(`[after-pack] Bundled CUA Driver sidecar is empty or not a file: ${executablePath}`)
+  }
+  if (platform !== 'win32') {
+    chmodSync(executablePath, 0o755)
+    if (!hasDeveloperIdSigning()) {
+      adHocSignMacSidecar(sidecarRoot)
+    }
+  }
+  console.log(`[after-pack] Bundled MIT CUA Driver sidecar verified: ${executableName} (${(info.size / (1024 * 1024)).toFixed(1)} MB).`)
+}
+
 function validateBundledMarkItDownSidecar(context) {
   const platform = normalizePlatform(context.electronPlatformName)
   const sidecarRoot = join(unpackedAppRoot(context), 'sidecars', 'markitdown')
@@ -231,6 +250,7 @@ async function afterPack(context) {
   validateBundledKunRuntime(context)
   ensureBundledMarkItDownExecutable(context)
   validateBundledMarkItDownSidecar(context)
+  ensureBundledCuaDriverExecutable(context)
   copyBundledMarkdownConverters(context)
   const univerLicenses = validateBundledUniverLicenseResources(context)
   console.log(`[after-pack] Univer license resources verified: ${univerLicenses.files} files.`)

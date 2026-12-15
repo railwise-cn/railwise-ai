@@ -15,6 +15,7 @@ import { CuaActivitySnapshotSchema, CuaAppGrantDecision, CuaDriverDeliveryPrefer
 import { chunkAttachmentText } from '../../../kun/src/attachments/attachment-chunker.js'
 import { BROWSER_EXTENSION_URLS, getManagedBrowserSkillService } from '../services/managed-browser-skill-service'
 import { getManagedCuaDriverService } from '../services/managed-cua-driver-service'
+import { getCuaDragHelperService } from '../services/cua-drag-helper-service'
 import { getCuaOverlayService } from '../services/cua-overlay-service'
 import {
   type AppSettingsPatch,
@@ -2061,11 +2062,31 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const request = parseIpcPayload('tool:cua-driver:set-guide-pinned', z.object({ pinned: z.boolean() }).strict(), payload)
     const win = BrowserWindow.fromWebContents(event.sender) ?? getMainWindow()
     if (!win || win.isDestroyed()) return
-    if (request.pinned) {
-      win.setAlwaysOnTop(true, 'floating')
-    } else {
+    // Never pin the large main window over System Settings; only allow unpinning.
+    if (!request.pinned) {
       win.setAlwaysOnTop(false)
     }
+  })
+  const dragHelper = getCuaDragHelperService({
+    getCuaService: getManagedCuaDriverService,
+    getMainWindow,
+    getLocale: async () => ((await store.load()).locale === 'en' ? 'en' : 'zh'),
+    onStatusUpdated: async (status) => {
+      if (options.refreshCuaDriver) {
+        await options.refreshCuaDriver(status).catch(() => undefined)
+      }
+    }
+  })
+  ipcMain.handle('tool:cua-driver:open-drag-helper', async (_, payload: unknown) => {
+    const request = parseIpcPayload(
+      'tool:cua-driver:open-drag-helper',
+      z.object({ pane: z.enum(['accessibility', 'screen']).optional() }).strict(),
+      payload ?? {}
+    )
+    await dragHelper.open(request.pane)
+  })
+  ipcMain.handle('tool:cua-driver:close-drag-helper', async () => {
+    dragHelper.close()
   })
   ipcMain.handle('tool:cua-driver:reveal-app', async () => {
     await getManagedCuaDriverService().revealAppInFinder()

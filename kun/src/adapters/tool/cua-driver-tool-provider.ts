@@ -122,6 +122,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const toolTimeoutMs = options.toolTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS
   const appsByPid = new Map<number, CachedAppInfo>()
   const windowsByKey = new Map<string, CachedWindowInfo>()
+  const elementsByToken = new Map<string, { x: number; y: number }>()
   const sessionAppGrants = new Map<string, 'allow_observe' | 'allow_act'>()
   let serialChain: Promise<unknown> = Promise.resolve()
 
@@ -200,7 +201,11 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     const executablePath = cachedApp?.executablePath ?? (typeof args.executable_path === 'string' ? args.executable_path : undefined)
     const rawX = typeof args.x === 'number' ? args.x : typeof args.from_x === 'number' ? args.from_x : undefined
     const rawY = typeof args.y === 'number' ? args.y : typeof args.from_y === 'number' ? args.from_y : undefined
-    const actionPoint = rawX !== undefined && rawY !== undefined ? { x: rawX, y: rawY } : undefined
+    const tokenPoint = typeof args.element_token === 'string' ? elementsByToken.get(args.element_token) : undefined
+    const actionPoint =
+      rawX !== undefined && rawY !== undefined
+        ? { x: rawX, y: rawY }
+        : tokenPoint
     const cfg = options.config()
     const explicitMode = args.delivery_mode === 'foreground' || args.delivery_mode === 'background'
       ? args.delivery_mode
@@ -272,15 +277,38 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     } else if (method === 'get_window_state' && isRecord(parsed)) {
       const pid = typeof parsed.pid === 'number' ? parsed.pid : undefined
       const wid = parsed.window_id ?? parsed.windowId
+      const winObj = isRecord(parsed.window) ? parsed.window : undefined
+      const bounds = parseBounds(parsed.bounds ?? parsed.frame ?? winObj?.bounds ?? winObj?.frame)
       if (pid !== undefined && wid !== undefined && wid !== null) {
-        const bounds = parseBounds(parsed.bounds ?? parsed.frame)
         const existing = windowsByKey.get(`${pid}:${String(wid)}`)
         windowsByKey.set(`${pid}:${String(wid)}`, {
           pid,
           windowId: String(wid),
-          title: typeof parsed.title === 'string' ? parsed.title : existing?.title,
+          title: typeof parsed.title === 'string' ? parsed.title : typeof winObj?.title === 'string' ? winObj.title : existing?.title,
           bounds: bounds ?? existing?.bounds
         })
+      }
+      if (Array.isArray(parsed.elements)) {
+        for (const el of parsed.elements) {
+          if (!isRecord(el) || typeof el.element_token !== 'string') continue
+          const b = parseBounds(el.bounds ?? el.frame ?? el.rect)
+          if (b) {
+            const cx = Math.round(b.x + b.width / 2)
+            const cy = Math.round(b.y + b.height / 2)
+            elementsByToken.set(el.element_token, {
+              x: bounds ? Math.max(0, cx - bounds.x) : cx,
+              y: bounds ? Math.max(0, cy - bounds.y) : cy
+            })
+          }
+        }
+        if (elementsByToken.size > 1200) {
+          const excess = elementsByToken.size - 800
+          let dropped = 0
+          for (const key of elementsByToken.keys()) {
+            elementsByToken.delete(key)
+            if (++dropped >= excess) break
+          }
+        }
       }
     }
   }
@@ -455,6 +483,13 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       const cfg = options.config()
       const wantsDiff = rawArgs.showDiff === true || rawArgs.show_diff === true || rawArgs.since === 'latest'
       const forwardedArgs = normalizeCuaDriverArgs(method, rawArgs, cfg.deliveryPreference)
+      if (
+        forwardedArgs.session === undefined &&
+        DRIVER_ARG_ALLOWLIST[method]?.includes('session') &&
+        method !== 'check_permissions'
+      ) {
+        forwardedArgs.session = 'RailWise AI'
+      }
 
       const sessionId = `cua_${context.threadId}`
       const phase = isMutationTool(method) ? 'acting' : 'observing'

@@ -16,6 +16,8 @@ const mockResetPerm = vi.fn()
 const mockCheckPerm = vi.fn()
 const mockStartDrag = vi.fn()
 const mockSetPinned = vi.fn()
+const mockOpenDragHelper = vi.fn()
+const mockCloseDragHelper = vi.fn()
 const mockReveal = vi.fn()
 const mockRelaunch = vi.fn()
 const mockSelfTest = vi.fn()
@@ -68,6 +70,8 @@ beforeEach(async () => {
   mockResetPerm.mockResolvedValue(macResult().status.permissions)
   mockCheckPerm.mockResolvedValue(macResult().status.permissions)
   mockSetPinned.mockResolvedValue(undefined)
+  mockOpenDragHelper.mockResolvedValue(undefined)
+  mockCloseDragHelper.mockResolvedValue(undefined)
   mockReveal.mockResolvedValue(undefined)
   mockRelaunch.mockResolvedValue(undefined)
   mockSelfTest.mockResolvedValue({
@@ -102,6 +106,8 @@ beforeEach(async () => {
       checkCuaDriverPermissions: mockCheckPerm,
       startCuaDriverAppDrag: mockStartDrag,
       setCuaDriverGuidePinned: mockSetPinned,
+      openCuaDriverDragHelper: mockOpenDragHelper,
+      closeCuaDriverDragHelper: mockCloseDragHelper,
       revealCuaDriverAppInFinder: mockReveal,
       relaunchForCuaDriverPermissions: mockRelaunch,
       runCuaDriverSelfTest: mockSelfTest,
@@ -121,7 +127,7 @@ afterEach(async () => {
 })
 
 describe('CuaSetupWizardModal', () => {
-  it('renders native macOS drag-to-System-Settings card, pins window on open settings, starts native drag, and resets stale TCC', async () => {
+  it('hides driver install step when bundled, opens floating side-car drag helper without pinning main window, starts native drag, and resets stale TCC', async () => {
     const onClose = vi.fn()
     await act(async () => {
       root.render(createElement(CuaSetupWizardModal, { open: true, onClose }))
@@ -131,6 +137,8 @@ describe('CuaSetupWizardModal', () => {
 
     const modal = container.querySelector('[data-testid="cua-setup-wizard-modal"]')
     expect(modal).not.toBeNull()
+    // Zero-download UX: bundled/installed driver hides the driver install step
+    expect(modal?.textContent).not.toContain('安装驱动')
     const dragTile = container.querySelector<HTMLDivElement>('[data-testid="cua-drag-tile-accessibility"]')
     expect(dragTile).not.toBeNull()
     expect(dragTile?.getAttribute('draggable')).toBe('true')
@@ -143,17 +151,18 @@ describe('CuaSetupWizardModal', () => {
     })
     expect(mockStartDrag).toHaveBeenCalledTimes(1)
 
-    // Clicking Open Settings pins the window above System Settings and triggers native permission request
+    // Clicking Open Settings NEVER pins the large main window; instead launches the compact floating drag helper
     const openBtn = container.querySelector<HTMLButtonElement>('[data-testid="cua-open-settings-accessibility"]')!
     await act(async () => {
       openBtn.click()
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(mockSetPinned).toHaveBeenCalledWith(true)
-    expect(mockRequestPerm).toHaveBeenCalledWith('accessibility')
+    expect(mockSetPinned).toHaveBeenCalledWith(false)
+    expect(mockSetPinned).not.toHaveBeenCalledWith(true)
+    expect(mockOpenDragHelper).toHaveBeenCalledWith('accessibility')
 
-    // Stale TCC reset button works
+    // Stale TCC reset button works without pinning main window
     const resetBtn = container.querySelector<HTMLButtonElement>('[data-testid="cua-reset-tcc-accessibility"]')!
     await act(async () => {
       resetBtn.click()

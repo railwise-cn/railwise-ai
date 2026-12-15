@@ -31,6 +31,7 @@ export type ManagedCuaDriverRuntimeOptions = {
 }
 
 const DEFAULT_MAC_HOST_BUNDLE_ID = 'com.wangjiawei508.workgpt'
+export const DEFAULT_CUA_CURSOR_SESSION = 'RailWise AI'
 
 /**
  * Owns the managed `cua-driver mcp` subprocess lifecycle, isolated persistent
@@ -117,6 +118,7 @@ export class ManagedCuaDriverRuntime {
       this.options.onActivity?.(idleSnapshot)
     }
     await this.bestEffortEndSession(`cua_${threadId}`)
+    await this.bestEffortEndSession(DEFAULT_CUA_CURSOR_SESSION)
   }
 
   async emergencyStop(threadId?: string): Promise<{ stopped: boolean; clearedThreadId?: string; clearedTurnId?: string }> {
@@ -142,6 +144,7 @@ export class ManagedCuaDriverRuntime {
     if (targetThreadId) {
       await this.bestEffortEndSession(`cua_${targetThreadId}`)
     }
+    await this.bestEffortEndSession(DEFAULT_CUA_CURSOR_SESSION)
     await this.closeClient()
     return {
       stopped: true,
@@ -214,12 +217,50 @@ export class ManagedCuaDriverRuntime {
       if (this.client === handle) this.client = undefined
     }
     await client.connect(transport)
+    // Activate cua-driver's native animated virtual cursor overlay with the
+    // "RailWise AI" session badge so the user always sees smooth pointer glide & clicks.
+    try {
+      await client.callTool(
+        {
+          name: 'start_session',
+          arguments: {
+            session: DEFAULT_CUA_CURSOR_SESSION,
+            cursor_badge: { show_session_label: true },
+            cursor_motion: {
+              style: 'signature_arc',
+              timing: 'steady',
+              idle_hide_ms: 15_000,
+              effects: { glow: 'on', ripple: 'on', squish: 'on', trail: 'on' }
+            }
+          }
+        },
+        undefined,
+        { timeout: 4_000 }
+      )
+      await client.callTool(
+        {
+          name: 'set_agent_cursor_enabled',
+          arguments: {
+            session: DEFAULT_CUA_CURSOR_SESSION,
+            enabled: cfg.showVisualOverlay !== false
+          }
+        },
+        undefined,
+        { timeout: 3_000 }
+      )
+    } catch { /* best-effort virtual cursor initialization */ }
     return handle
   }
 
   private async bestEffortEndSession(session: string): Promise<void> {
     const activeClient = this.client
     if (!activeClient) return
+    try {
+      await activeClient.callTool(
+        { name: 'set_agent_cursor_enabled', arguments: { session, enabled: false } },
+        { timeout: 1_500 }
+      )
+    } catch { /* best-effort cursor hide */ }
     try {
       await activeClient.callTool({ name: 'end_session', arguments: { session } }, { timeout: 2_000 })
     } catch { /* best-effort cleanup */ }
@@ -258,6 +299,7 @@ function fingerprintConfig(config: CuaDriverCapabilityConfig): string {
       version: config.version,
       executionMode: config.executionMode,
       deliveryPreference: config.deliveryPreference,
+      showVisualOverlay: config.showVisualOverlay,
       blockedAppIds: config.blockedAppIds,
       appGrants: config.appGrants,
       revision: config.revision

@@ -11,8 +11,6 @@ import {
   Keyboard,
   Monitor,
   MousePointerClick,
-  Pin,
-  PinOff,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -56,7 +54,6 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
   const [step, setStep] = useState<WizardStep>('install')
   const [busy, setBusy] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
-  const [pinned, setPinned] = useState(false)
   const [openedPaneAt, setOpenedPaneAt] = useState<number | null>(null)
   const [showTroubleshoot, setShowTroubleshoot] = useState(false)
   const [selfTest, setSelfTest] = useState<CuaDriverSelfTestResult | null>(null)
@@ -69,7 +66,6 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
   onCloseRef.current = onClose
 
   const setGuidePinned = useCallback(async (nextPinned: boolean): Promise<void> => {
-    setPinned(nextPinned)
     try {
       await window.workwise?.setCuaDriverGuidePinned?.(nextPinned)
     } catch { /* ignore headless */ }
@@ -77,6 +73,7 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
 
   const handleClose = useCallback((): void => {
     void setGuidePinned(false)
+    void window.workwise?.closeCuaDriverDragHelper?.()
     onCloseRef.current()
   }, [setGuidePinned])
 
@@ -237,9 +234,14 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
   const handleRequestPermission = async (pane: CuaDriverPermissionPane): Promise<void> => {
     setErrorMsg('')
     setOpenedPaneAt(Date.now())
-    // Pin window on top so macOS System Settings doesn't cover the draggable icon card!
-    await setGuidePinned(true)
+    // Never pin the large main window above System Settings; instead open System Settings
+    // cleanly in front and float a compact 344x304 side-car drag helper beside it.
+    await setGuidePinned(false)
     try {
+      if (window.workwise?.openCuaDriverDragHelper) {
+        await window.workwise.openCuaDriverDragHelper(pane)
+        return
+      }
       const perms = window.workwise.requestCuaDriverPermission
         ? await window.workwise.requestCuaDriverPermission(pane)
         : (await window.workwise.openCuaDriverPermissionSettings(pane), await window.workwise.checkCuaDriverPermissions(false))
@@ -247,7 +249,6 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
       if (pane === 'accessibility' && perms.accessibility === 'granted') {
         setStep(perms.screenRecording === 'granted' ? 'selftest' : 'screen')
       } else if (pane === 'screen' && perms.screenRecording === 'granted') {
-        await setGuidePinned(false)
         setStep('selftest')
       }
     } catch (error) {
@@ -260,9 +261,12 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
     setBusy(true)
     setErrorMsg('')
     try {
-      await setGuidePinned(true)
+      await setGuidePinned(false)
       const perms = await window.workwise.resetCuaDriverMacPermission(pane)
       setStatus((prev) => (prev ? { ...prev, permissions: perms } : prev))
+      if (window.workwise?.openCuaDriverDragHelper) {
+        await window.workwise.openCuaDriverDragHelper(pane)
+      }
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
     } finally {
@@ -309,55 +313,47 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
   }
 
   const stepsMeta: Array<{ id: WizardStep; label: string; done: boolean }> = isMac
-    ? [
-        { id: 'install', label: zh ? '1. 安装驱动' : '1. Driver', done: installed },
-        { id: 'accessibility', label: zh ? '2. 辅助功能' : '2. Accessibility', done: accessibilityOk },
-        { id: 'screen', label: zh ? '3. 屏幕录制' : '3. Screen', done: screenOk },
-        { id: 'selftest', label: zh ? '4. 自检启用' : '4. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
-      ]
-    : [
-        { id: 'install', label: zh ? '1. 安装驱动' : '1. Driver', done: installed },
-        { id: 'selftest', label: zh ? '2. 自检启用' : '2. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
-      ]
+    ? installed
+      ? [
+          { id: 'accessibility', label: zh ? '1. 辅助功能' : '1. Accessibility', done: accessibilityOk },
+          { id: 'screen', label: zh ? '2. 屏幕录制' : '2. Screen', done: screenOk },
+          { id: 'selftest', label: zh ? '3. 自检启用' : '3. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
+        ]
+      : [
+          { id: 'install', label: zh ? '1. 安装驱动' : '1. Driver', done: installed },
+          { id: 'accessibility', label: zh ? '2. 辅助功能' : '2. Accessibility', done: accessibilityOk },
+          { id: 'screen', label: zh ? '3. 屏幕录制' : '3. Screen', done: screenOk },
+          { id: 'selftest', label: zh ? '4. 自检启用' : '4. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
+        ]
+    : installed
+      ? [{ id: 'selftest', label: zh ? '1. 自检启用' : '1. Verify', done: Boolean(selfTest?.ok && status?.enabled) }]
+      : [
+          { id: 'install', label: zh ? '1. 安装驱动' : '1. Driver', done: installed },
+          { id: 'selftest', label: zh ? '2. 自检启用' : '2. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
+        ]
 
   const renderMacDragPermissionStep = (pane: CuaDriverPermissionPane): ReactElement => {
     const isAccessibility = pane === 'accessibility'
     const granted = isAccessibility ? accessibilityOk : screenOk
     const paneTitle = isAccessibility
-      ? (zh ? '将应用图标拖入「辅助功能」列表' : 'Drag app icon into Accessibility')
-      : (zh ? '将应用图标拖入「屏幕录制」列表' : 'Drag app icon into Screen Recording')
+      ? (zh ? '授予「辅助功能」权限（控制鼠标与键盘）' : 'Grant Accessibility (Mouse & Keyboard)')
+      : (zh ? '授予「屏幕录制」权限（识别窗口与按钮）' : 'Grant Screen Recording (Window Vision)')
     const paneSubtitle = isAccessibility
       ? (zh
-          ? '先点下方按钮打开系统设置，再直接按住左侧图标卡片拖进系统设置右侧列表并打开开关。'
-          : 'Click Open System Settings below, then drag the app card on the left directly into the Accessibility list and toggle it on.')
+          ? '点下方按钮后，系统设置会直接置前显示，屏幕右侧同步浮出小巧的拖入卡片（绝不遮挡系统设置）；把卡片里的应用图标拖进系统设置列表并打开开关即可。'
+          : 'Click below to open System Settings in front alongside a compact floating drag card on the right—never covering System Settings.')
       : (zh
-          ? '先点下方按钮打开系统设置，再按住左侧图标卡片拖进「屏幕与系统音频录制」列表并打开开关。'
-          : 'Click Open System Settings below, then drag the app card into Screen & System Audio Recording and toggle it on.')
+          ? '点下方按钮打开「屏幕与系统音频录制」，从右侧小卡片把应用图标拖进列表并打开开关，勾选后点重启立即生效。'
+          : 'Click below to open Screen Recording alongside the compact floating drag card, drag the icon in, toggle it on, and restart to apply.')
     const targetPathHint = isAccessibility
       ? (zh ? '隐私与安全性 → 辅助功能' : 'Privacy & Security → Accessibility')
       : (zh ? '隐私与安全性 → 屏幕与系统音频录制' : 'Privacy & Security → Screen Recording')
 
     return (
       <div className="space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h3 className="text-[14px] font-semibold text-ds-ink">{paneTitle}</h3>
-            <p className="text-[12px] leading-5 text-ds-muted">{paneSubtitle}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void setGuidePinned(!pinned)}
-            data-testid="cua-wizard-pin-toggle"
-            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
-              pinned
-                ? 'border-accent/40 bg-accent/10 text-accent'
-                : 'border-ds-border bg-ds-subtle text-ds-muted hover:text-ds-ink'
-            }`}
-            title={zh ? '置顶窗口以便在系统设置旁边直接拖拽图标' : 'Keep window pinned above System Settings for drag-and-drop'}
-          >
-            {pinned ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-            <span>{pinned ? (zh ? '已置顶防遮挡' : 'Pinned') : (zh ? '置顶窗口' : 'Pin')}</span>
-          </button>
+        <div className="space-y-1">
+          <h3 className="text-[14px] font-semibold text-ds-ink">{paneTitle}</h3>
+          <p className="text-[12px] leading-5 text-ds-muted">{paneSubtitle}</p>
         </div>
 
         {/* Native Drag-to-System-Settings Hero Stage */}
@@ -474,8 +470,8 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
             <ExternalLink className="h-3.5 w-3.5" />
             <span>
               {isAccessibility
-                ? (zh ? '1. 打开系统设置 · 辅助功能' : '1. Open Accessibility Settings')
-                : (zh ? '1. 打开系统设置 · 屏幕录制' : '1. Open Screen Recording Settings')}
+                ? (zh ? '打开「辅助功能」并浮出右侧拖入小卡片' : 'Open Accessibility + Floating Drag Card')
+                : (zh ? '打开「屏幕录制」并浮出右侧拖入小卡片' : 'Open Screen Recording + Floating Drag Card')}
             </span>
           </button>
 

@@ -43,22 +43,45 @@ const OVERLAY_HTML = `<!doctype html>
     white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis;
   }
   #pointer {
-    position: fixed; display: none; width: 22px; height: 22px; margin: -11px 0 0 -11px;
-    border-radius: 9999px; border: 2px solid #2563eb; background: rgba(37, 99, 235, 0.18);
-    box-shadow: 0 0 12px rgba(37, 99, 235, 0.45);
+    position: fixed; display: none; left: 0; top: 0;
+    transition: left 180ms cubic-bezier(0.22, 1, 0.36, 1), top 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  #pointer.pulse { animation: cua-ripple 480ms ease-out; }
-  body.reduced-motion #border { transition: none; }
-  body.reduced-motion #pointer.pulse { animation: none; }
+  #pointer-ring {
+    position: absolute; left: -14px; top: -14px; width: 28px; height: 28px;
+    border-radius: 9999px; border: 2px solid rgba(37, 99, 235, 0.85);
+    background: rgba(37, 99, 235, 0.14);
+    box-shadow: 0 0 14px rgba(37, 99, 235, 0.45);
+    opacity: 0;
+  }
+  #pointer.pulse #pointer-ring { animation: cua-ripple 520ms ease-out; }
+  #pointer-arrow {
+    position: absolute; left: -2px; top: -2px; width: 24px; height: 24px;
+    filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.42));
+  }
+  #pointer-tag {
+    position: absolute; left: 16px; top: 16px;
+    padding: 2px 7px; border-radius: 999px;
+    background: #2563eb; color: #ffffff;
+    font-size: 10.5px; font-weight: 700; white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.38);
+  }
+  body.reduced-motion #border, body.reduced-motion #pointer { transition: none; }
+  body.reduced-motion #pointer.pulse #pointer-ring { animation: none; }
   @keyframes cua-ripple {
-    0% { transform: scale(0.6); opacity: 1; }
-    100% { transform: scale(1.9); opacity: 0.15; }
+    0% { transform: scale(0.45); opacity: 1; }
+    100% { transform: scale(2.1); opacity: 0; }
   }
 </style>
 </head>
 <body>
   <div id="border"><span id="label"></span></div>
-  <div id="pointer"></div>
+  <div id="pointer">
+    <div id="pointer-ring"></div>
+    <svg id="pointer-arrow" viewBox="0 0 24 24" fill="none">
+      <path d="M4 2.5L19.5 12.2L12.6 13.7L9.3 20.5L4 2.5Z" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+    </svg>
+    <span id="pointer-tag">RailWise AI</span>
+  </div>
   <script>
     window.__applyCuaOverlay = function(payload) {
       document.body.classList.toggle('reduced-motion', Boolean(payload && payload.reducedMotion));
@@ -149,33 +172,40 @@ export class CuaOverlayService {
     this.activeThreadId = snapshot.threadId
     await this.armSafetyInterrupts(snapshot)
 
-    if (!this.enabled || !snapshot.windowBounds) {
+    if (!this.enabled || (!snapshot.windowBounds && !snapshot.actionPoint)) {
       this.clearVisualOnly()
       return
     }
-    const targetRect = snapshot.windowBounds
-    if (targetRect.width < 16 || targetRect.height < 16) {
-      this.clearVisualOnly()
-      return
-    }
+    const hasWindowBounds = Boolean(snapshot.windowBounds && snapshot.windowBounds.width >= 16 && snapshot.windowBounds.height >= 16)
+    const targetRect = hasWindowBounds
+      ? snapshot.windowBounds!
+      : { x: snapshot.actionPoint!.x, y: snapshot.actionPoint!.y, width: 1, height: 1 }
 
     const displayBounds = await this.resolveDisplayBounds(targetRect)
-    const relativeBorder = {
-      x: targetRect.x - displayBounds.x,
-      y: targetRect.y - displayBounds.y,
-      width: targetRect.width,
-      height: targetRect.height,
-      label: snapshot.appName
-        ? `RailWise CUA · ${snapshot.appName}${snapshot.deliveryMode === 'background' ? '（后台）' : '（短暂前置 · 动鼠标即接管）'}`
-        : 'RailWise CUA'
-    }
-    const relativePointer = snapshot.actionPoint
+    const relativeBorder = hasWindowBounds
       ? {
-          x: relativeBorder.x + snapshot.actionPoint.x,
-          y: relativeBorder.y + snapshot.actionPoint.y,
-          clickPulse: snapshot.phase === 'acting'
+          x: targetRect.x - displayBounds.x,
+          y: targetRect.y - displayBounds.y,
+          width: targetRect.width,
+          height: targetRect.height,
+          label: snapshot.appName
+            ? `RailWise CUA · ${snapshot.appName}${snapshot.deliveryMode === 'background' ? '（后台）' : '（短暂前置 · 动鼠标即接管）'}`
+            : 'RailWise CUA'
         }
       : null
+    const relativePointer = snapshot.actionPoint
+      ? {
+          x: (relativeBorder ? relativeBorder.x : -displayBounds.x) + snapshot.actionPoint.x,
+          y: (relativeBorder ? relativeBorder.y : -displayBounds.y) + snapshot.actionPoint.y,
+          clickPulse: snapshot.phase === 'acting'
+        }
+      : relativeBorder
+        ? {
+            x: relativeBorder.x + Math.round(relativeBorder.width * 0.5),
+            y: relativeBorder.y + Math.round(relativeBorder.height * 0.35),
+            clickPulse: snapshot.phase === 'acting'
+          }
+        : null
 
     const reducedMotion = await this.checkReducedMotion()
     const payload: CuaOverlayRenderPayload = {

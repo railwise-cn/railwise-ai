@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JSZip from 'jszip'
@@ -44,6 +44,7 @@ describe('ManagedCuaDriverService', () => {
     const svc = new ManagedCuaDriverService({
       root: dir,
       target: { platform: 'win32', arch: 'x64' },
+      resolveBundled: () => null,
       asset: customAsset,
       download: async (asset) => (asset.id === 'cua-driver-license' ? licenseBytes : archiveBytes),
       version: async () => `cua-driver ${CUA_DRIVER_VERSION}`,
@@ -116,6 +117,7 @@ describe('ManagedCuaDriverService', () => {
     const badSvc = new ManagedCuaDriverService({
       root: makeTempDir(),
       target: { platform: 'win32', arch: 'x64' },
+      resolveBundled: () => null,
       asset: customAsset,
       download: async () => Buffer.from('TAMPERED'),
       version: async () => `cua-driver ${CUA_DRIVER_VERSION}`,
@@ -186,6 +188,7 @@ describe('ManagedCuaDriverService', () => {
     const svc = new ManagedCuaDriverService({
       root: dir,
       target: { platform: 'win32', arch: 'x64' },
+      resolveBundled: () => null,
       asset: customAsset,
       download: async (a) => (a.id === 'cua-driver-license' ? Buffer.from('MIT') : archiveBytes),
       version: async () => `cua-driver ${CUA_DRIVER_VERSION}`,
@@ -246,5 +249,56 @@ describe('ManagedCuaDriverService', () => {
     const nonMacMeta = resolveMacDragTargetMeta('win32', 'managed', { found: false })
     expect(nonMacMeta.supported).toBe(false)
     expect(nonMacMeta.bundleId).toBe(MAC_PACKAGE_BUNDLE_ID)
+  })
+
+  it('uses bundled MIT sidecar out of the box without downloading and pre-enables before relaunch', async () => {
+    const dir = makeTempDir()
+    const fakeBin = join(dir, 'cua-driver')
+    writeFileSync(fakeBin, Buffer.from('BUNDLED-CUA-DRIVER'))
+    const fakeHash = createHash('sha256').update(Buffer.from('BUNDLED-CUA-DRIVER')).digest('hex')
+    let relaunched = false
+
+    const winSvc = new ManagedCuaDriverService({
+      root: makeTempDir(),
+      target: { platform: 'win32', arch: 'x64' },
+      resolveBundled: () => ({ executablePath: fakeBin, executableHash: fakeHash, version: CUA_DRIVER_VERSION }),
+      checkPermissions: async () => ({
+        platform: 'win32',
+        accessibility: 'not_applicable',
+        screenRecording: 'not_applicable',
+        uiAutomationReady: true,
+        ready: true
+      }),
+      detectSystem: async () => ({ found: false })
+    })
+    const winDiag = await winSvc.diagnose()
+    expect(winDiag.status.state).toBe('ready')
+    expect(winDiag.status.enabled).toBe(true)
+    expect(winDiag.status.executionMode).toBe('act')
+    expect(winDiag.status.executablePath).toBe(fakeBin)
+
+    const macSvc = new ManagedCuaDriverService({
+      root: makeTempDir(),
+      target: { platform: 'darwin', arch: 'arm64' },
+      resolveBundled: () => ({ executablePath: fakeBin, executableHash: fakeHash, version: CUA_DRIVER_VERSION }),
+      checkPermissions: async () => ({
+        platform: 'darwin',
+        accessibility: 'granted',
+        screenRecording: 'denied',
+        uiAutomationReady: true,
+        ready: false
+      }),
+      relaunchApp: async () => { relaunched = true },
+      detectSystem: async () => ({ found: false })
+    })
+    const macDiag = await macSvc.diagnose()
+    expect(macDiag.status.state).toBe('needs_permissions')
+    expect(macDiag.status.executablePath).toBe(fakeBin)
+
+    await macSvc.relaunchForPermissions()
+    expect(relaunched).toBe(true)
+    const afterRelaunchConfig = await macSvc.diagnose()
+    expect(afterRelaunchConfig.status.enabled).toBe(true)
+    expect(afterRelaunchConfig.status.executionMode).toBe('act')
   })
 })
