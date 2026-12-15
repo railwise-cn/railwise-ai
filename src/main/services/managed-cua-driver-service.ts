@@ -1,9 +1,11 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import JSZip from 'jszip'
 import {
@@ -12,22 +14,28 @@ import {
   normalizeCuaAppId
 } from '../../../kun/src/contracts/cua-driver.js'
 import type {
+  CuaDragTargetInfo,
   CuaDriverConfigureRequest,
   CuaDriverPermissionPane,
   CuaDriverRevokeAppGrantRequest,
+  CuaDriverSelfTestResult,
   CuaDriverUpsertAppGrantRequest,
   CuaOsPermissionStatus,
   ManagedCuaDriverResult,
   ManagedCuaDriverStatus,
   SystemCuaDriverInstallation
 } from '../../shared/managed-cua-driver'
+import { MAC_PACKAGE_BUNDLE_ID } from '../compat/legacy-metadata'
 import { atomicWriteFile, runSerialized } from './durable-file'
 import { downloadManagedDependency, managedDependency, type ManagedDependency } from './managed-dependency-download'
 
 const executeFile = promisify(execFile)
 
 export const CUA_DRIVER_VERSION = '0.76.1'
+const DEFAULT_MAC_HOST_BUNDLE_ID = MAC_PACKAGE_BUNDLE_ID
 const MAX_EXTRACTED_BINARY_BYTES = 180 * 1024 * 1024
+const FALLBACK_DRAG_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAACXBIWXMAAAsTAAALEwEAmpwYAAAAYUlEQVRYhe3WMQrAMAxDUc9/6S5doVCoaSBYxH4bT+WBAJ1S0v27z2/7gB4gB8gBcoAcIAfIAXKAHAAGwAEYAAdgAByAAXAA9h6253cA5AA5QA6QA+QAOUAOkAPAAOzj9A8g4hH6p7V8cQAAAABJRU5ErkJggg=='
 
 type Dependencies = {
   root?: string
@@ -35,9 +43,14 @@ type Dependencies = {
   download?: (asset: ManagedDependency) => Promise<Buffer>
   version?: (path: string) => Promise<string>
   checkPermissions?: (prompt: boolean) => Promise<CuaOsPermissionStatus>
+  requestPermission?: (pane: CuaDriverPermissionPane) => Promise<CuaOsPermissionStatus>
+  resetMacPermission?: (pane: CuaDriverPermissionPane, bundleId: string) => Promise<void>
   openPermissionPane?: (pane: CuaDriverPermissionPane) => Promise<void>
   detectSystem?: () => Promise<SystemCuaDriverInstallation>
   resolveIcon?: (executablePath: string) => Promise<string | null>
+  revealPath?: (targetPath: string) => Promise<void>
+  relaunchApp?: () => Promise<void>
+  probeSelfTest?: (input: { executablePath: string; source: 'managed' | 'system'; bundleId: string }) => Promise<CuaDriverSelfTestResult>
   asset?: ManagedDependency
   nowIso?: () => string
 }
@@ -55,12 +68,18 @@ export class ManagedCuaDriverService {
   private readonly download: (asset: ManagedDependency) => Promise<Buffer>
   private readonly version: NonNullable<Dependencies['version']>
   private readonly checkPermissionsImpl: NonNullable<Dependencies['checkPermissions']>
+  private readonly requestPermissionImpl: NonNullable<Dependencies['requestPermission']>
+  private readonly resetMacPermissionImpl: NonNullable<Dependencies['resetMacPermission']>
   private readonly openPermissionPaneImpl: NonNullable<Dependencies['openPermissionPane']>
   private readonly detectSystemImpl: NonNullable<Dependencies['detectSystem']>
   private readonly resolveIconImpl: NonNullable<Dependencies['resolveIcon']>
+  private readonly revealPathImpl: NonNullable<Dependencies['revealPath']>
+  private readonly relaunchAppImpl: NonNullable<Dependencies['relaunchApp']>
+  private readonly probeSelfTestImpl: NonNullable<Dependencies['probeSelfTest']>
   private readonly asset?: ManagedDependency
   private readonly nowIso: () => string
   private readonly iconCache = new Map<string, string | null>()
+  private cachedDragPayload: { file: string; icon: import('electron').NativeImage | null; bundleId: string } | null = null
 
   constructor(deps: Dependencies = {}) {
     this.root = resolve(deps.root ?? join(process.env.WORKWISE_TOOLS_ROOT || join(homedir(), '.workwise', 'tools'), 'cua-driver'))
@@ -70,9 +89,14 @@ export class ManagedCuaDriverService {
       String((await executeFile(path, ['--version'], { shell: false, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024 })).stdout).trim()
     )
     this.checkPermissionsImpl = deps.checkPermissions ?? ((prompt) => defaultCheckOsPermissions(this.target.platform, prompt))
+    this.requestPermissionImpl = deps.requestPermission ?? ((pane) => defaultRequestOsPermission(this.target.platform, pane))
+    this.resetMacPermissionImpl = deps.resetMacPermission ?? ((pane, bundleId) => defaultResetMacTccPermission(this.target.platform, pane, bundleId))
     this.openPermissionPaneImpl = deps.openPermissionPane ?? ((pane) => defaultOpenPermissionPane(this.target.platform, pane))
     this.detectSystemImpl = deps.detectSystem ?? (() => defaultDetectSystemInstallation(this.target.platform, this.version))
     this.resolveIconImpl = deps.resolveIcon ?? defaultResolveAppIcon
+    this.revealPathImpl = deps.revealPath ?? defaultRevealPathInFinder
+    this.relaunchAppImpl = deps.relaunchApp ?? defaultRelaunchApp
+    this.probeSelfTestImpl = deps.probeSelfTest ?? ((input) => defaultRunDriverSelfTest(input, this.target.platform, this.nowIso))
     this.asset = deps.asset
     this.nowIso = deps.nowIso ?? (() => new Date().toISOString())
   }
@@ -96,11 +120,145 @@ export class ManagedCuaDriverService {
   }
 
   async checkPermissions(prompt = false): Promise<CuaOsPermissionStatus> {
-    return this.checkPermissionsImpl(prompt)
+    const [raw, config, sys] = await Promise.all([
+      this.checkPermissionsImpl(prompt),
+      this.configuration().catch(() => CuaDriverCapabilityConfig.parse({})),
+      this.detectSystemImpl().catch(() => ({ found: false }))
+    ])
+    return this.attachDragTarget(raw, config.source, sys)
   }
 
   async openPermissionSettings(pane: CuaDriverPermissionPane): Promise<void> {
     await this.openPermissionPaneImpl(pane)
+  }
+
+  async requestPermission(pane: CuaDriverPermissionPane): Promise<CuaOsPermissionStatus> {
+    const [config, sys] = await Promise.all([
+      this.configuration().catch(() => CuaDriverCapabilityConfig.parse({})),
+      this.detectSystemImpl().catch(() => ({ found: false }))
+    ])
+    const raw = await this.requestPermissionImpl(pane)
+    return this.attachDragTarget(raw, config.source, sys)
+  }
+
+  async resetMacPermission(pane: CuaDriverPermissionPane): Promise<CuaOsPermissionStatus> {
+    const [config, sys] = await Promise.all([
+      this.configuration().catch(() => CuaDriverCapabilityConfig.parse({})),
+      this.detectSystemImpl().catch(() => ({ found: false }))
+    ])
+    const dragInfo = resolveMacDragTargetMeta(this.target.platform, config.source, sys)
+    await this.resetMacPermissionImpl(pane, dragInfo.bundleId)
+    const raw = await this.requestPermissionImpl(pane)
+    return this.attachDragTarget(raw, config.source, sys)
+  }
+
+  getDragPayloadSync(): { file: string; icon: import('electron').NativeImage } | null {
+    if (!this.cachedDragPayload || !this.cachedDragPayload.file || !this.cachedDragPayload.icon) {
+      return null
+    }
+    return { file: this.cachedDragPayload.file, icon: this.cachedDragPayload.icon }
+  }
+
+  async revealAppInFinder(): Promise<void> {
+    const [config, sys] = await Promise.all([
+      this.configuration().catch(() => CuaDriverCapabilityConfig.parse({})),
+      this.detectSystemImpl().catch(() => ({ found: false }))
+    ])
+    const meta = resolveMacDragTargetMeta(this.target.platform, config.source, sys)
+    if (meta.appPath) {
+      await this.revealPathImpl(meta.appPath)
+    }
+  }
+
+  async relaunchForPermissions(): Promise<void> {
+    await this.relaunchAppImpl()
+  }
+
+  async completeSetup(): Promise<ManagedCuaDriverResult> {
+    await runSerialized(`cua-config:${this.root}`, async () => {
+      const current = await this.configuration()
+      const next = CuaDriverCapabilityConfig.parse({
+        ...current,
+        enabled: true,
+        executionMode: 'act',
+        deliveryPreference: current.deliveryPreference || 'smart_background',
+        revision: current.revision + 1
+      })
+      await this.save(next)
+    })
+    return this.diagnose()
+  }
+
+  async runSelfTest(): Promise<CuaDriverSelfTestResult> {
+    const diag = await this.diagnose()
+    const cfg = diag.status
+    if (!cfg.executablePath || !existsSync(cfg.executablePath)) {
+      return {
+        ok: false,
+        checkedAt: this.nowIso(),
+        accessibility: cfg.permissions.accessibility === 'granted',
+        screenRecording: cfg.permissions.screenRecording === 'granted',
+        screenRecordingNeedsRestart: false,
+        message: '尚未安装 CUA Driver，请先完成第 1 步驱动下载与校验。'
+      }
+    }
+    const dragInfo = resolveMacDragTargetMeta(this.target.platform, cfg.source, cfg.systemInstallation)
+    const result = await this.probeSelfTestImpl({
+      executablePath: cfg.executablePath,
+      source: cfg.source,
+      bundleId: dragInfo.bundleId
+    })
+    // Detect classic macOS Screen Recording grant-requires-relaunch mismatch.
+    const mainScreenGranted = cfg.permissions.screenRecording === 'granted'
+    const needsRestart =
+      this.target.platform === 'darwin' &&
+      (result.screenRecordingNeedsRestart || (mainScreenGranted && !result.screenRecording))
+    return {
+      ...result,
+      screenRecordingNeedsRestart: needsRestart,
+      ok: result.ok && !needsRestart
+    }
+  }
+
+  private async attachDragTarget(
+    raw: CuaOsPermissionStatus,
+    source: 'managed' | 'system',
+    sys: SystemCuaDriverInstallation
+  ): Promise<CuaOsPermissionStatus> {
+    if (this.target.platform !== 'darwin') return raw
+    const meta = resolveMacDragTargetMeta(this.target.platform, source, sys)
+    let iconDataUrl: string | null = null
+    if (meta.appPath && existsSync(meta.appPath)) {
+      iconDataUrl = await this.resolveAppIcons([meta.appPath]).then((map) => map[meta.appPath!] ?? null).catch(() => null)
+      await this.warmDragIconCache(meta.appPath, meta.bundleId, iconDataUrl)
+    }
+    const dragTarget: CuaDragTargetInfo = {
+      ...meta,
+      iconDataUrl
+    }
+    return { ...raw, dragTarget }
+  }
+
+  private async warmDragIconCache(file: string, bundleId: string, iconDataUrl: string | null): Promise<void> {
+    try {
+      const electron = await import('electron')
+      let img: import('electron').NativeImage | null = null
+      if (iconDataUrl) {
+        img = electron.nativeImage.createFromDataURL(iconDataUrl)
+      }
+      if (!img || img.isEmpty()) {
+        try {
+          img = await electron.app.getFileIcon(file, { size: 'normal' })
+        } catch { /* fallback below */ }
+      }
+      if (!img || img.isEmpty()) {
+        img = electron.nativeImage.createFromDataURL(FALLBACK_DRAG_ICON_DATA_URL)
+      }
+      const resized = img.resize({ width: 48, height: 48 })
+      this.cachedDragPayload = { file, icon: resized.isEmpty() ? img : resized, bundleId }
+    } catch {
+      // Headless unit test environments without Electron nativeImage safely skip drag cache.
+    }
   }
 
   async resolveAppIcons(paths: readonly string[]): Promise<Record<string, string | null>> {
@@ -218,10 +376,9 @@ export class ManagedCuaDriverService {
   async diagnose(): Promise<ManagedCuaDriverResult> {
     return runSerialized(`cua-config:${this.root}`, async () => {
       const config = await this.configuration()
-      const [permissions, systemInstallation] = await Promise.all([
-        this.checkPermissionsImpl(false),
-        this.detectSystemImpl()
-      ])
+      const rawPermissions = await this.checkPermissionsImpl(false)
+      const systemInstallation = await this.detectSystemImpl()
+      const permissions = await this.attachDragTarget(rawPermissions, config.source, systemInstallation)
       const checkedAt = this.nowIso()
 
       let executablePath = config.executablePath
@@ -480,6 +637,245 @@ async function defaultOpenPermissionPane(platform: string, pane: CuaDriverPermis
     ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
     : 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
   await electron.shell.openExternal(url)
+}
+
+async function defaultRequestOsPermission(
+  platform: string,
+  pane: CuaDriverPermissionPane
+): Promise<CuaOsPermissionStatus> {
+  if (platform !== 'darwin') {
+    return defaultCheckOsPermissions(platform, false)
+  }
+  try {
+    const electron = await import('electron')
+    if (pane === 'accessibility') {
+      // Passing prompt=true invokes AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: true}),
+      // which both registers RailWise AI in Privacy -> Accessibility and shows Apple's native prompt.
+      const trusted = electron.systemPreferences.isTrustedAccessibilityClient(true)
+      if (!trusted) {
+        await defaultOpenPermissionPane(platform, 'accessibility')
+      }
+    } else {
+      // Trigger a lightweight 1x1 screen capture probe so macOS registers RailWise AI in
+      // Privacy -> Screen & System Audio Recording and shows the native consent sheet.
+      try {
+        await electron.desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } })
+      } catch {
+        // Expected before user grants permission.
+      }
+      const status = electron.systemPreferences.getMediaAccessStatus('screen')
+      if (status !== 'granted') {
+        await defaultOpenPermissionPane(platform, 'screen')
+      }
+    }
+  } catch {
+    await defaultOpenPermissionPane(platform, pane).catch(() => undefined)
+  }
+  return defaultCheckOsPermissions(platform, false)
+}
+
+async function defaultResetMacTccPermission(
+  platform: string,
+  pane: CuaDriverPermissionPane,
+  bundleId: string
+): Promise<void> {
+  if (platform !== 'darwin') return
+  const cleaned = bundleId.trim()
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/.test(cleaned)) {
+    throw new Error('invalid_bundle_id')
+  }
+  const serviceName = pane === 'accessibility' ? 'Accessibility' : 'ScreenCapture'
+  await executeFile('/usr/bin/tccutil', ['reset', serviceName, cleaned], {
+    shell: false,
+    timeout: 10_000,
+    maxBuffer: 64 * 1024
+  })
+}
+
+async function defaultRevealPathInFinder(targetPath: string): Promise<void> {
+  if (!targetPath || !existsSync(targetPath)) return
+  const electron = await import('electron')
+  electron.shell.showItemInFolder(targetPath)
+}
+
+async function defaultRelaunchApp(): Promise<void> {
+  const electron = await import('electron')
+  electron.app.relaunch()
+  electron.app.exit(0)
+}
+
+export function resolveMacDragTargetMeta(
+  platform: string,
+  source: 'managed' | 'system',
+  sys: SystemCuaDriverInstallation,
+  execPath = process.execPath
+): Omit<CuaDragTargetInfo, 'iconDataUrl'> {
+  if (platform !== 'darwin') {
+    return {
+      supported: false,
+      appName: 'RailWise AI',
+      bundleId: DEFAULT_MAC_HOST_BUNDLE_ID,
+      isPackagedApp: false
+    }
+  }
+  if (source === 'system' && sys.appBundleFound && existsSync('/Applications/CuaDriver.app')) {
+    return {
+      supported: true,
+      appPath: '/Applications/CuaDriver.app',
+      appName: 'CuaDriver.app',
+      bundleId: 'ai.cua.driver',
+      isPackagedApp: true
+    }
+  }
+
+  // Walk upwards from process.execPath to locate the enclosing `.app` bundle
+  // (e.g. /Applications/RailWise AI.app/Contents/MacOS/RailWise AI -> /Applications/RailWise AI.app).
+  let current = resolve(execPath)
+  let enclosingApp: string | undefined
+  for (let i = 0; i < 8; i += 1) {
+    if (current.toLowerCase().endsWith('.app')) {
+      enclosingApp = current
+      break
+    }
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+
+  const isPackagedRailWise = Boolean(enclosingApp && !/electron\.app$/i.test(basename(enclosingApp)))
+  if (isPackagedRailWise && enclosingApp && existsSync(enclosingApp)) {
+    return {
+      supported: true,
+      appPath: enclosingApp,
+      appName: basename(enclosingApp),
+      bundleId: DEFAULT_MAC_HOST_BUNDLE_ID,
+      isPackagedApp: true
+    }
+  }
+
+  if (existsSync('/Applications/RailWise AI.app')) {
+    return {
+      supported: true,
+      appPath: '/Applications/RailWise AI.app',
+      appName: 'RailWise AI.app',
+      bundleId: DEFAULT_MAC_HOST_BUNDLE_ID,
+      isPackagedApp: true
+    }
+  }
+
+  return {
+    supported: Boolean(enclosingApp && existsSync(enclosingApp)),
+    ...(enclosingApp && existsSync(enclosingApp) ? { appPath: enclosingApp } : {}),
+    appName: enclosingApp ? basename(enclosingApp) : 'RailWise AI.app',
+    bundleId: DEFAULT_MAC_HOST_BUNDLE_ID,
+    isPackagedApp: false
+  }
+}
+
+async function defaultRunDriverSelfTest(
+  input: { executablePath: string; source: 'managed' | 'system'; bundleId: string },
+  platform: string,
+  nowIso: () => string
+): Promise<CuaDriverSelfTestResult> {
+  const isMac = platform === 'darwin'
+  const args = isMac && input.source === 'managed'
+    ? ['mcp', '--direct', '--embedded', '--host-bundle-id', input.bundleId]
+    : ['mcp']
+  const env: Record<string, string> = {}
+  for (const key of ['PATH', 'Path', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL']) {
+    if (process.env[key] !== undefined) env[key] = process.env[key]!
+  }
+  if (isMac && input.source === 'managed') {
+    env.CUA_DRIVER_EMBEDDED = '1'
+    env.CUA_DRIVER_HOST_BUNDLE_ID = input.bundleId
+  }
+
+  const transport = new StdioClientTransport({
+    command: input.executablePath,
+    args,
+    env
+  })
+  const client = new Client({ name: 'railwise-cua-selftest', version: '0.6.3' }, { capabilities: {} })
+  try {
+    await client.connect(transport)
+    const permRaw = await client.callTool(
+      { name: 'check_permissions', arguments: { prompt: false, probe_direct_capture: false } },
+      undefined,
+      { timeout: 10_000 }
+    )
+    const appsRaw = await client.callTool(
+      { name: 'list_apps', arguments: {} },
+      undefined,
+      { timeout: 10_000 }
+    )
+
+    const structured = (permRaw && typeof permRaw === 'object' && 'structuredContent' in permRaw
+      ? (permRaw as { structuredContent?: Record<string, unknown> }).structuredContent
+      : undefined) ?? {}
+    const sourceInfo = (structured.source && typeof structured.source === 'object'
+      ? structured.source as Record<string, unknown>
+      : {})
+    const accessibility = isMac ? structured.accessibility === true : true
+    const screenRecording = isMac ? structured.screen_recording === true : true
+    const responsibleBundleId = typeof sourceInfo.responsible_bundle_id === 'string' && sourceInfo.responsible_bundle_id
+      ? sourceInfo.responsible_bundle_id
+      : undefined
+    const responsibleExecutable = typeof sourceInfo.responsible_executable === 'string' && sourceInfo.responsible_executable
+      ? sourceInfo.responsible_executable
+      : undefined
+
+    let appCount: number | undefined
+    if (appsRaw && typeof appsRaw === 'object' && 'structuredContent' in appsRaw) {
+      const sc = (appsRaw as { structuredContent?: Record<string, unknown> }).structuredContent
+      if (sc && Array.isArray(sc.apps)) appCount = sc.apps.length
+    }
+    if (appCount === undefined && appsRaw && typeof appsRaw === 'object' && 'content' in appsRaw) {
+      const content = (appsRaw as { content?: Array<{ type?: string; text?: string }> }).content
+      const txt = content?.find((c) => c.type === 'text' && typeof c.text === 'string')?.text
+      if (txt) {
+        try {
+          const parsed = JSON.parse(txt) as { apps?: unknown[] } | unknown[]
+          appCount = Array.isArray(parsed) ? parsed.length : Array.isArray(parsed.apps) ? parsed.apps.length : undefined
+        } catch {
+          const lines = txt.split('\n').filter((line) => /\bpid\b|\d+/.test(line))
+          if (lines.length) appCount = lines.length
+        }
+      }
+    }
+
+    const ok = accessibility && screenRecording
+    const missing: string[] = []
+    if (!accessibility) missing.push('辅助功能（Accessibility）')
+    if (!screenRecording) missing.push('屏幕录制（Screen Recording）')
+    const message = ok
+      ? `实机自检通过：子进程已继承宿主权限${responsibleBundleId ? `（${responsibleBundleId}）` : ''}${appCount !== undefined ? `，已识别 ${appCount} 个桌面应用` : ''}。`
+      : `实机自检未通过：CUA Driver 子进程尚未获得 ${missing.join('、')}${responsibleBundleId ? `（当前责任进程：${responsibleBundleId}）` : ''}。请确认将应用图标拖入系统设置列表并开启开关。`
+
+    return {
+      ok,
+      checkedAt: nowIso(),
+      executablePath: input.executablePath,
+      responsibleBundleId,
+      responsibleExecutable,
+      accessibility,
+      screenRecording,
+      screenRecordingNeedsRestart: false,
+      appCount,
+      message
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      checkedAt: nowIso(),
+      executablePath: input.executablePath,
+      accessibility: false,
+      screenRecording: false,
+      screenRecordingNeedsRestart: false,
+      message: `CUA Driver 自检启动失败：${error instanceof Error ? error.message : String(error)}`
+    }
+  } finally {
+    try { await client.close() } catch { /* ignore */ }
+  }
 }
 
 async function defaultDetectSystemInstallation(

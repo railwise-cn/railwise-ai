@@ -86,31 +86,39 @@ function makeWindowHandle(meta) {
       ...(opts || {})
     }),
     click: (posOrToken, opts) => {
-      const base = { target, ...(opts || {}) };
-      if (typeof posOrToken === 'string') base.element_token = posOrToken;
+      const base = { pid, window_id, ...(opts || {}) };
+      if (typeof posOrToken === 'string') { base.element_token = posOrToken; delete base.window_id; }
       else if (Array.isArray(posOrToken)) { base.x = posOrToken[0]; base.y = posOrToken[1]; }
       else if (posOrToken && typeof posOrToken === 'object') Object.assign(base, posOrToken);
       return rpc('click', base);
     },
     doubleClick: (posOrToken, opts) => {
-      const base = { target, click_count: 2, ...(opts || {}) };
-      if (typeof posOrToken === 'string') base.element_token = posOrToken;
+      const base = { pid, window_id, ...(opts || {}) };
+      if (typeof posOrToken === 'string') { base.element_token = posOrToken; delete base.window_id; }
       else if (Array.isArray(posOrToken)) { base.x = posOrToken[0]; base.y = posOrToken[1]; }
       else if (posOrToken && typeof posOrToken === 'object') Object.assign(base, posOrToken);
-      return rpc('click', base);
+      return rpc('double_click', base);
     },
     rightClick: (posOrToken, opts) => {
-      const base = { target, button: 'right', ...(opts || {}) };
-      if (typeof posOrToken === 'string') base.element_token = posOrToken;
+      const base = { pid, window_id, ...(opts || {}) };
+      if (typeof posOrToken === 'string') { base.element_token = posOrToken; delete base.window_id; }
       else if (Array.isArray(posOrToken)) { base.x = posOrToken[0]; base.y = posOrToken[1]; }
       else if (posOrToken && typeof posOrToken === 'object') Object.assign(base, posOrToken);
-      return rpc('click', base);
+      return rpc('right_click', base);
     },
-    typeText: (text, opts) => rpc('type_text', { target, pid, window_id, text: String(text), ...(opts || {}) }),
-    pressKey: (key, opts) => rpc('press_key', { target, pid, window_id, key: String(key), ...(opts || {}) }),
-    hotkey: (keys, opts) => rpc('hotkey', { target, pid, window_id, keys: Array.isArray(keys) ? keys : [String(keys)], ...(opts || {}) }),
-    scroll: (opts) => rpc('scroll', { target, pid, window_id, ...(opts || {}) }),
-    drag: (from, to, opts) => rpc('drag', { target, pid, window_id, from, to, ...(opts || {}) }),
+    setValue: (element_token, value, opts) => rpc('set_value', { pid, element_token: String(element_token), value: String(value), ...(opts || {}) }),
+    typeText: (text, opts) => rpc('type_text', { pid, window_id, text: String(text), ...(opts || {}) }),
+    pressKey: (key, opts) => rpc('press_key', { pid, window_id, key: String(key), ...(opts || {}) }),
+    hotkey: (keys, opts) => rpc('hotkey', { pid, window_id, keys: Array.isArray(keys) ? keys : [String(keys)], ...(opts || {}) }),
+    scroll: (opts) => rpc('scroll', { pid, window_id, ...(opts || {}) }),
+    drag: (from, to, opts) => {
+      const fromPt = Array.isArray(from) ? { from_x: from[0], from_y: from[1] } : (from && typeof from === 'object' ? { from_x: from.x, from_y: from.y } : {});
+      const toPt = Array.isArray(to) ? { to_x: to[0], to_y: to[1] } : (to && typeof to === 'object' ? { to_x: to.x, to_y: to.y } : {});
+      return rpc('drag', { pid, window_id, ...fromPt, ...toPt, ...(opts || {}) });
+    },
+    bringToFront: () => rpc('bring_to_front', { pid, window_id }),
+    verifyState: (expect, opts) => rpc('verify_state', { pid, window_id, expect: Array.isArray(expect) ? expect : [expect], ...(opts || {}) }),
+    zoom: (x1, y1, x2, y2) => rpc('zoom', { pid, window_id, x1, y1, x2, y2 }),
     invokeMenu: (path) => rpc('invoke_menu', { pid, window_id, path }),
     runSteps: (steps, opts) => rpc('run_steps', { pid, window_id, steps, observe: {}, ...(opts || {}) })
   });
@@ -145,7 +153,14 @@ const cuaApi = Object.freeze({
   checkPermissions: () => rpc('check_permissions', { prompt: false }),
   listApps: (opts) => rpc('list_apps', opts || {}),
   listWindows: (opts) => rpc('list_windows', typeof opts === 'number' ? { pid: opts } : (opts || {})),
-  launchApp: (app, opts) => rpc('launch_app', typeof app === 'string' ? { app, ...(opts || {}) } : (app || {})),
+  launchApp: (app, opts) => {
+    if (typeof app === 'string') {
+      const trimmed = app.trim();
+      const isBundle = /^[a-z0-9-]+(?:\.[a-z0-9-]+){2,}$/i.test(trimmed);
+      return rpc('launch_app', { ...(isBundle ? { bundle_id: trimmed } : { name: trimmed }), ...(opts || {}) });
+    }
+    return rpc('launch_app', app || {});
+  },
   getDesktopState: (opts) => rpc('get_desktop_state', opts || {}),
   getApp: async (query) => {
     const listed = await rpc('list_apps', {});

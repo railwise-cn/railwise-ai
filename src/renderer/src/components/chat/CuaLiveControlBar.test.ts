@@ -91,4 +91,51 @@ describe('CuaLiveControlBar', () => {
     expect(mockEmergencyStop).toHaveBeenCalledWith('thr_live_1')
     expect(container.querySelector('[data-testid="cua-live-control-bar"]')).toBeNull()
   })
+
+  it('renders interactive setup-needed banner and stops on double Escape', async () => {
+    const onOpenWizard = vi.fn()
+    await act(async () => {
+      root.render(
+        createElement(CuaLiveControlBar, {
+          threadId: 'thr_setup_1',
+          onOpenSetupWizard: onOpenWizard
+        })
+      )
+    })
+
+    await act(async () => {
+      cuaActivityStore.setActivity({
+        sessionId: 'cua_thr_setup_1',
+        threadId: 'thr_setup_1',
+        phase: 'setup_needed',
+        actionKind: 'needs_permissions',
+        actionSummary: '需要拖入辅助功能权限',
+        updatedAt: '2026-12-15T00:00:00.000Z'
+      })
+    })
+    const setupBar = container.querySelector('[data-testid="cua-setup-needed-bar"]')
+    expect(setupBar).not.toBeNull()
+    const openBtn = container.querySelector<HTMLButtonElement>('[data-testid="cua-open-setup-wizard-btn"]')!
+    await act(async () => { openBtn.click() })
+    expect(onOpenWizard).toHaveBeenCalledTimes(1)
+
+    // Switch to acting and press Escape twice within 500ms -> triggers emergency stop
+    await act(async () => {
+      cuaActivityStore.setActivity({
+        sessionId: 'cua_thr_setup_1',
+        threadId: 'thr_setup_1',
+        phase: 'acting',
+        appName: 'Calculator',
+        deliveryMode: 'foreground',
+        updatedAt: '2026-12-15T00:00:02.000Z'
+      })
+    })
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await Promise.resolve()
+    })
+    expect(mockEmergencyStop).toHaveBeenCalledWith('thr_setup_1')
+    expect(container.querySelector('[data-testid="cua-interrupt-notice"]')).not.toBeNull()
+  })
 })

@@ -186,25 +186,35 @@ export class ManagedCuaDriverRuntime {
   private async spawnSdkMcpClient(cfg: CuaDriverCapabilityConfig): Promise<ManagedCuaDriverClientHandle> {
     const executable = cfg.executablePath!
     const isMac = process.platform === 'darwin'
-    const args = isMac && cfg.source === 'managed' ? ['mcp', '--direct'] : ['mcp']
+    const hostBundleId = this.options.hostBundleId || DEFAULT_MAC_HOST_BUNDLE_ID
+    const args = isMac && cfg.source === 'managed'
+      ? ['mcp', '--direct', '--embedded', '--host-bundle-id', hostBundleId]
+      : ['mcp']
     const env: Record<string, string> = scrubbedDriverEnv()
     if (isMac && cfg.source === 'managed') {
       env.CUA_DRIVER_EMBEDDED = '1'
-      env.CUA_DRIVER_HOST_BUNDLE_ID = this.options.hostBundleId || DEFAULT_MAC_HOST_BUNDLE_ID
+      env.CUA_DRIVER_HOST_BUNDLE_ID = hostBundleId
     }
     const transport = new StdioClientTransport({
       command: executable,
       args,
       env
     })
-    const client = new Client({ name: 'railwise-cua-driver', version: '0.6.2' }, { capabilities: {} })
-    await client.connect(transport)
-    return {
+    const client = new Client({ name: 'railwise-cua-driver', version: '0.6.3' }, { capabilities: {} })
+    const handle: ManagedCuaDriverClientHandle = {
       callTool: (input, options) => client.callTool(input, undefined, options),
       close: async () => {
         try { await client.close() } catch { /* ignore */ }
       }
     }
+    transport.onclose = () => {
+      if (this.client === handle) this.client = undefined
+    }
+    transport.onerror = () => {
+      if (this.client === handle) this.client = undefined
+    }
+    await client.connect(transport)
+    return handle
   }
 
   private async bestEffortEndSession(session: string): Promise<void> {

@@ -74,4 +74,71 @@ describe('CuaOverlayService', () => {
     expect(service.lastRenderedPayload()).toBeNull()
     service.dispose()
   })
+
+  it('arms global emergency stop hotkey and triggers mouse_override when user moves cursor during foreground action', async () => {
+    const fake = makeFakeWindow()
+    let registeredHandler: (() => void) | undefined
+    const unregistered: string[] = []
+    let cursor = { x: 340, y: 280 }
+    let now = 1_000
+    const interrupts: Array<{ threadId?: string; reason: string }> = []
+
+    const service = new CuaOverlayService({
+      createWindow: async () => fake.win,
+      displayBoundsFor: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
+      isReducedMotion: () => false,
+      getCursorPoint: () => cursor,
+      nowMs: () => now,
+      registerGlobalStop: (_accel, handler) => {
+        registeredHandler = handler
+        return true
+      },
+      unregisterGlobalStop: (accel) => {
+        unregistered.push(accel)
+        registeredHandler = undefined
+      }
+    })
+    service.setInterruptHandler((evt) => { interrupts.push(evt) })
+
+    await service.applyActivity({
+      sessionId: 'cua_2',
+      threadId: 'thr_fg',
+      phase: 'acting',
+      appName: 'Chrome',
+      windowBounds: { x: 300, y: 200, width: 600, height: 400 },
+      deliveryMode: 'foreground',
+      actionPoint: { x: 40, y: 80 },
+      updatedAt: '2026-12-15T00:00:00.000Z'
+    })
+    expect(registeredHandler).toBeDefined()
+
+    // Trigger global shortcut interrupt
+    registeredHandler!()
+    expect(interrupts).toEqual([{ threadId: 'thr_fg', reason: 'hotkey' }])
+    expect(unregistered).toHaveLength(1)
+
+    // Re-arm and simulate physical mouse takeover after grace period
+    vi.useFakeTimers()
+    try {
+      await service.applyActivity({
+        sessionId: 'cua_2',
+        threadId: 'thr_fg2',
+        phase: 'acting',
+        appName: 'Chrome',
+        windowBounds: { x: 300, y: 200, width: 600, height: 400 },
+        deliveryMode: 'foreground',
+        actionPoint: { x: 40, y: 80 },
+        updatedAt: '2026-12-15T00:00:05.000Z'
+      })
+      now += 500
+      cursor = { x: 600, y: 500 }
+      await vi.advanceTimersByTimeAsync(130)
+      cursor = { x: 750, y: 620 }
+      await vi.advanceTimersByTimeAsync(130)
+      expect(interrupts).toContainEqual({ threadId: 'thr_fg2', reason: 'mouse_override' })
+    } finally {
+      vi.useRealTimers()
+      service.dispose()
+    }
+  })
 })

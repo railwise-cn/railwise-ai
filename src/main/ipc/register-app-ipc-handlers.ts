@@ -778,6 +778,15 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
         assertTrustedIpcSender(event, getMainWindow)
         return listener(event, ...args)
       })
+    },
+    on: (
+      channel: string,
+      listener: (event: Electron.IpcMainEvent, ...args: any[]) => void
+    ): void => {
+      electronIpcMain.on(channel, (event, ...args) => {
+        assertTrustedIpcSender(event as unknown as IpcMainInvokeEvent, getMainWindow)
+        listener(event, ...args)
+      })
     }
   }
   const taskArtifactPreview = new TaskArtifactPreviewService(runtimeRequest)
@@ -2030,6 +2039,47 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const pane = parseIpcPayload('tool:cua-driver:open-permission-settings', z.enum(['accessibility', 'screen']), payload)
     await getManagedCuaDriverService().openPermissionSettings(pane)
   })
+  ipcMain.handle('tool:cua-driver:request-permission', async (_, payload: unknown) => {
+    const pane = parseIpcPayload('tool:cua-driver:request-permission', z.enum(['accessibility', 'screen']), payload)
+    return getManagedCuaDriverService().requestPermission(pane)
+  })
+  ipcMain.handle('tool:cua-driver:reset-mac-permission', async (_, payload: unknown) => {
+    const pane = parseIpcPayload('tool:cua-driver:reset-mac-permission', z.enum(['accessibility', 'screen']), payload)
+    return getManagedCuaDriverService().resetMacPermission(pane)
+  })
+  ipcMain.on('tool:cua-driver:start-app-drag', (event) => {
+    const payload = getManagedCuaDriverService().getDragPayloadSync()
+    if (!payload) return
+    try {
+      event.sender.startDrag({ file: payload.file, icon: payload.icon })
+    } catch (error) {
+      logError('cua-driver', 'Native drag-to-System-Settings failed', error)
+    }
+  })
+  ipcMain.handle('tool:cua-driver:set-guide-pinned', async (event, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:set-guide-pinned', z.object({ pinned: z.boolean() }).strict(), payload)
+    const win = BrowserWindow.fromWebContents(event.sender) ?? getMainWindow()
+    if (!win || win.isDestroyed()) return
+    if (request.pinned) {
+      win.setAlwaysOnTop(true, 'floating')
+    } else {
+      win.setAlwaysOnTop(false)
+    }
+  })
+  ipcMain.handle('tool:cua-driver:reveal-app', async () => {
+    await getManagedCuaDriverService().revealAppInFinder()
+  })
+  ipcMain.handle('tool:cua-driver:relaunch-for-permissions', async () => {
+    const win = getMainWindow()
+    if (win && !win.isDestroyed()) win.setAlwaysOnTop(false)
+    await getManagedCuaDriverService().relaunchForPermissions()
+  })
+  ipcMain.handle('tool:cua-driver:self-test', async () => {
+    return getManagedCuaDriverService().runSelfTest()
+  })
+  ipcMain.handle('tool:cua-driver:complete-setup', async () => {
+    return refreshCua(await getManagedCuaDriverService().completeSetup())
+  })
   ipcMain.handle('tool:cua-driver:upsert-app-grant', async (_, payload: unknown) => {
     const request = parseIpcPayload('tool:cua-driver:upsert-app-grant', z.object({
       appId: z.string().trim().min(1).max(512),
@@ -2093,6 +2143,16 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       return options.emergencyStopCuaDriver(request.threadId)
     }
     return { ok: true, stopped: true }
+  })
+  getCuaOverlayService().setInterruptHandler(async ({ threadId, reason }) => {
+    try {
+      await options.emergencyStopCuaDriver?.(threadId)
+    } finally {
+      const win = getMainWindow()
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('tool:cua-driver:interrupted', { threadId, reason })
+      }
+    }
   })
   ipcMain.handle('tool:dingtalk:diagnose', async () => refreshDingTalk(await diagnoseManagedDingTalk()))
   let taskAccessCheck: Promise<import('../../shared/managed-dws').ManagedDwsTaskAccessResult> | undefined

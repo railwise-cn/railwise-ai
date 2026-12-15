@@ -8,6 +8,28 @@ import type {
   CuaDriverSource
 } from '../../kun/src/contracts/cua-driver.js'
 
+export type CuaDragTargetInfo = {
+  supported: boolean
+  appPath?: string
+  appName: string
+  bundleId: string
+  iconDataUrl?: string | null
+  isPackagedApp: boolean
+}
+
+export type CuaDriverSelfTestResult = {
+  ok: boolean
+  checkedAt: string
+  executablePath?: string
+  responsibleBundleId?: string
+  responsibleExecutable?: string
+  accessibility: boolean
+  screenRecording: boolean
+  screenRecordingNeedsRestart: boolean
+  appCount?: number
+  message: string
+}
+
 export type CuaOsPermissionStatus = {
   platform: 'darwin' | 'win32' | 'linux' | 'other'
   accessibility: 'granted' | 'denied' | 'not_applicable' | 'unknown'
@@ -15,6 +37,8 @@ export type CuaOsPermissionStatus = {
   uiAutomationReady: boolean
   ready: boolean
   guidance?: string
+  screenRecordingNeedsRestart?: boolean
+  dragTarget?: CuaDragTargetInfo
 }
 
 export type SystemCuaDriverInstallation = {

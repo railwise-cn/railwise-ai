@@ -30,6 +30,10 @@ const releaseHighlights = {
   '0.6.2': {
     zh: '全面适配 DeepSeek-V4.1-Flash-1214，新增 CUA Driver 自主操控电脑能力：支持按需托管安装、持久脚本模式（cua_run_code）、辅助功能树增量差分省 Token、按应用粒度图标授权、桌面目标窗口高亮边框与对话区实时小窗急停接管。',
     en: 'Full DeepSeek-V4.1-Flash-1214 support plus native CUA Driver computer use: on-demand verified driver install, persistent cua_run_code sandbox, incremental accessibility-tree diffs, per-app icon authorization, target window highlight overlay, and live preview with one-click emergency stop.'
+  },
+  '0.6.3': {
+    zh: '全面修复并升级 macOS/Windows 电脑操控（CUA Driver）体验：新增输入框一键入口与首次启用四步拖拽权限向导（支持直接按住应用图标拖入系统设置、自动置顶防遮挡、失效权限一键重置与实机子进程自检），全面对齐 cua-driver 0.76.1 全套协议参数，支持智能后台→短暂前置自动升级、已授权应用免重复弹窗，以及 Cmd+Shift+Esc / 双按 Esc / 动鼠标随时接管急停。',
+    en: 'Major Computer Use (CUA Driver) reliability & onboarding overhaul: one-click composer button and 4-step drag-to-System-Settings macOS permission wizard with auto-pinning, stale TCC reset, and live subprocess self-test; full cua-driver 0.76.1 strict schema alignment, smart background-to-foreground fallback, smoother per-app authorization, and Cmd+Shift+Esc / double-Esc / physical mouse takeover emergency stop.'
   }
 } satisfies Record<string, { zh: string; en: string }>
 
