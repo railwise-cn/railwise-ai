@@ -9,13 +9,42 @@ const MOUSE_OVERRIDE_GRACE_MS = 350
 const MOUSE_OVERRIDE_DISTANCE_PX = 110
 const MOUSE_OVERRIDE_CONSECUTIVE_HITS = 2
 
+export const MAC_OVERLAY_WORKSPACE_OPTIONS = {
+  visibleOnFullScreen: true,
+  // CRITICAL: prevents Electron on macOS from calling TransformProcessType(UIElement),
+  // which removes RailWise AI's Dock icon and pushes its main window behind other apps!
+  skipTransformProcessType: true
+} as const
+
 export type CuaSafetyInterruptReason = 'hotkey' | 'mouse_override'
 export type CuaSafetyInterruptHandler = (event: { threadId?: string; reason: CuaSafetyInterruptReason }) => void | Promise<void>
 
+export type CuaOverlayPointerPoint = {
+  x: number
+  y: number
+  clickPulse: boolean
+  label?: string
+}
+
 export type CuaOverlayRenderPayload = {
   border: { x: number; y: number; width: number; height: number; label?: string } | null
-  pointer: { x: number; y: number; clickPulse: boolean } | null
+  pointer: CuaOverlayPointerPoint | null
+  waypoints?: CuaOverlayPointerPoint[]
   reducedMotion: boolean
+}
+
+export function computeRectOverlapRatio(
+  target: { x: number; y: number; width: number; height: number },
+  occluder: { x: number; y: number; width: number; height: number }
+): number {
+  const area = target.width * target.height
+  if (area <= 0) return 0
+  const x1 = Math.max(target.x, occluder.x)
+  const y1 = Math.max(target.y, occluder.y)
+  const x2 = Math.min(target.x + target.width, occluder.x + occluder.width)
+  const y2 = Math.min(target.y + target.height, occluder.y + occluder.height)
+  if (x2 <= x1 || y2 <= y1) return 0
+  return ((x2 - x1) * (y2 - y1)) / area
 }
 
 const OVERLAY_HTML = `<!doctype html>
@@ -83,11 +112,30 @@ const OVERLAY_HTML = `<!doctype html>
     <span id="pointer-tag">RailWise AI</span>
   </div>
   <script>
+    window.__cuaWaypointTimer = null;
+    function applyPointerPoint(pointer, tag, pt, reducedMotion) {
+      pointer.style.display = 'block';
+      pointer.style.left = Math.round(pt.x) + 'px';
+      pointer.style.top = Math.round(pt.y) + 'px';
+      if (tag) {
+        tag.textContent = pt.label ? ('RailWise AI · ' + pt.label) : 'RailWise AI';
+      }
+      pointer.classList.remove('pulse');
+      if (pt.clickPulse && !reducedMotion) {
+        void pointer.offsetWidth;
+        pointer.classList.add('pulse');
+      }
+    }
     window.__applyCuaOverlay = function(payload) {
+      if (window.__cuaWaypointTimer) {
+        clearTimeout(window.__cuaWaypointTimer);
+        window.__cuaWaypointTimer = null;
+      }
       document.body.classList.toggle('reduced-motion', Boolean(payload && payload.reducedMotion));
       var border = document.getElementById('border');
       var label = document.getElementById('label');
       var pointer = document.getElementById('pointer');
+      var tag = document.getElementById('pointer-tag');
       if (payload && payload.border && payload.border.width > 0 && payload.border.height > 0) {
         border.style.display = 'block';
         border.style.left = Math.round(payload.border.x) + 'px';
@@ -103,15 +151,23 @@ const OVERLAY_HTML = `<!doctype html>
       } else {
         border.style.display = 'none';
       }
-      if (payload && payload.pointer) {
-        pointer.style.display = 'block';
-        pointer.style.left = Math.round(payload.pointer.x) + 'px';
-        pointer.style.top = Math.round(payload.pointer.y) + 'px';
-        pointer.classList.remove('pulse');
-        if (payload.pointer.clickPulse && !payload.reducedMotion) {
-          void pointer.offsetWidth;
-          pointer.classList.add('pulse');
-        }
+      var waypoints = payload && Array.isArray(payload.waypoints) && payload.waypoints.length > 1
+        ? payload.waypoints
+        : null;
+      if (waypoints) {
+        var idx = 0;
+        var reduced = Boolean(payload.reducedMotion);
+        var step = function() {
+          if (idx >= waypoints.length) return;
+          applyPointerPoint(pointer, tag, waypoints[idx], reduced);
+          idx += 1;
+          if (idx < waypoints.length) {
+            window.__cuaWaypointTimer = setTimeout(step, reduced ? 120 : 240);
+          }
+        };
+        step();
+      } else if (payload && payload.pointer) {
+        applyPointerPoint(pointer, tag, payload.pointer, Boolean(payload.reducedMotion));
       } else {
         pointer.style.display = 'none';
       }
@@ -123,6 +179,7 @@ const OVERLAY_HTML = `<!doctype html>
 type OverlayDependencies = {
   createWindow?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<BrowserWindow>
   displayBoundsFor?: (rect: { x: number; y: number; width: number; height: number }) => { x: number; y: number; width: number; height: number }
+  getMainWindowBounds?: () => { x: number; y: number; width: number; height: number } | null
   isReducedMotion?: () => boolean
   getCursorPoint?: () => { x: number; y: number }
   registerGlobalStop?: (accelerator: string, handler: () => void) => boolean
@@ -145,6 +202,7 @@ export class CuaOverlayService {
   private enabled = true
   private activeThreadId: string | undefined
   private interruptHandler?: CuaSafetyInterruptHandler
+  private mainWindowBoundsProvider?: () => { x: number; y: number; width: number; height: number } | null
   private shortcutRegistered = false
   private mousePollTimer?: ReturnType<typeof setInterval>
   private lastActionAnchor?: { x: number; y: number; startedAt: number; consecutiveDrift: number; prevCursor?: { x: number; y: number } }
@@ -153,6 +211,10 @@ export class CuaOverlayService {
 
   setInterruptHandler(handler: CuaSafetyInterruptHandler | undefined): void {
     this.interruptHandler = handler
+  }
+
+  setMainWindowBoundsProvider(provider: (() => { x: number; y: number; width: number; height: number } | null) | undefined): void {
+    this.mainWindowBoundsProvider = provider
   }
 
   setEnabled(enabled: boolean): void {
@@ -172,14 +234,31 @@ export class CuaOverlayService {
     this.activeThreadId = snapshot.threadId
     await this.armSafetyInterrupts(snapshot)
 
-    if (!this.enabled || (!snapshot.windowBounds && !snapshot.actionPoint)) {
+    if (!this.enabled || (!snapshot.windowBounds && !snapshot.actionPoint && !snapshot.actionWaypoints?.length)) {
       this.clearVisualOnly()
       return
     }
     const hasWindowBounds = Boolean(snapshot.windowBounds && snapshot.windowBounds.width >= 16 && snapshot.windowBounds.height >= 16)
+    const firstWaypoint = snapshot.actionWaypoints?.[0]
     const targetRect = hasWindowBounds
       ? snapshot.windowBounds!
-      : { x: snapshot.actionPoint!.x, y: snapshot.actionPoint!.y, width: 1, height: 1 }
+      : {
+          x: (snapshot.actionPoint ?? firstWaypoint)!.x,
+          y: (snapshot.actionPoint ?? firstWaypoint)!.y,
+          width: 1,
+          height: 1
+        }
+
+    // In background mode, never draw a ghost border/pointer on top of RailWise AI's
+    // own main window when the target app is hidden behind it — the in-app Live Mirror
+    // card displays the annotated live view cleanly instead.
+    if (snapshot.deliveryMode === 'background' && hasWindowBounds) {
+      const mainBounds = (this.mainWindowBoundsProvider ?? this.deps.getMainWindowBounds)?.() ?? null
+      if (mainBounds && computeRectOverlapRatio(targetRect, mainBounds) >= 0.45) {
+        this.clearVisualOnly()
+        return
+      }
+    }
 
     const displayBounds = await this.resolveDisplayBounds(targetRect)
     const relativeBorder = hasWindowBounds
@@ -189,28 +268,42 @@ export class CuaOverlayService {
           width: targetRect.width,
           height: targetRect.height,
           label: snapshot.appName
-            ? `RailWise CUA · ${snapshot.appName}${snapshot.deliveryMode === 'background' ? '（后台）' : '（短暂前置 · 动鼠标即接管）'}`
-            : 'RailWise CUA'
+            ? `RailWise AI · ${snapshot.appName}${snapshot.deliveryMode === 'background' ? '（后台）' : '（动鼠标即接管）'}`
+            : 'RailWise AI'
         }
       : null
-    const relativePointer = snapshot.actionPoint
-      ? {
-          x: (relativeBorder ? relativeBorder.x : -displayBounds.x) + snapshot.actionPoint.x,
-          y: (relativeBorder ? relativeBorder.y : -displayBounds.y) + snapshot.actionPoint.y,
-          clickPulse: snapshot.phase === 'acting'
-        }
-      : relativeBorder
+    const originX = relativeBorder ? relativeBorder.x : -displayBounds.x
+    const originY = relativeBorder ? relativeBorder.y : -displayBounds.y
+    const relativeWaypoints: CuaOverlayPointerPoint[] | undefined =
+      snapshot.actionWaypoints && snapshot.actionWaypoints.length > 0
+        ? snapshot.actionWaypoints.map((pt) => ({
+            x: originX + pt.x,
+            y: originY + pt.y,
+            clickPulse: snapshot.phase === 'acting',
+            ...(pt.label ? { label: pt.label } : {})
+          }))
+        : undefined
+    const relativePointer: CuaOverlayPointerPoint | null =
+      relativeWaypoints?.[relativeWaypoints.length - 1] ??
+      (snapshot.actionPoint
         ? {
-            x: relativeBorder.x + Math.round(relativeBorder.width * 0.5),
-            y: relativeBorder.y + Math.round(relativeBorder.height * 0.35),
+            x: originX + snapshot.actionPoint.x,
+            y: originY + snapshot.actionPoint.y,
             clickPulse: snapshot.phase === 'acting'
           }
-        : null
+        : relativeBorder
+          ? {
+              x: relativeBorder.x + Math.round(relativeBorder.width * 0.5),
+              y: relativeBorder.y + Math.round(relativeBorder.height * 0.35),
+              clickPulse: snapshot.phase === 'acting'
+            }
+          : null)
 
     const reducedMotion = await this.checkReducedMotion()
     const payload: CuaOverlayRenderPayload = {
       border: relativeBorder,
       pointer: relativePointer,
+      ...(relativeWaypoints && relativeWaypoints.length > 1 ? { waypoints: relativeWaypoints } : {}),
       reducedMotion
     }
     this.lastPayload = payload
@@ -445,6 +538,7 @@ async function defaultCreateOverlayWindow(bounds: {
 }): Promise<BrowserWindow> {
   const { BrowserWindow } = await import('electron')
   const win = new BrowserWindow({
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
@@ -469,7 +563,7 @@ async function defaultCreateOverlayWindow(bounds: {
   win.setIgnoreMouseEvents(true)
   win.setAlwaysOnTop(true, 'floating')
   if (process.platform === 'darwin') {
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    win.setVisibleOnAllWorkspaces(true, MAC_OVERLAY_WORKSPACE_OPTIONS)
   }
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_HTML)}`)
   return win

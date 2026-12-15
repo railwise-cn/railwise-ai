@@ -258,6 +258,7 @@ const baseApi = {
   revokeCuaDriverAppGrant: (request) => ipcRenderer.invoke('tool:cua-driver:revoke-app-grant', request),
   resolveCuaDriverAppIcons: (paths) => ipcRenderer.invoke('tool:cua-driver:app-icons', { paths }),
   applyCuaDriverOverlay: (snapshot) => ipcRenderer.invoke('tool:cua-driver:apply-overlay', snapshot),
+  focusCuaTargetApp: (request) => ipcRenderer.invoke('tool:cua-driver:focus-target-app', request),
   readCuaDriverPreviewImage: (filePath) => ipcRenderer.invoke('tool:cua-driver:read-preview', { filePath }),
   emergencyStopCuaDriver: (threadId?: string) => ipcRenderer.invoke('tool:cua-driver:emergency-stop', threadId ? { threadId } : {}),
   checkManagedDingTalkTaskAccess: () => ipcRenderer.invoke('tool:dingtalk:check-task-access'),

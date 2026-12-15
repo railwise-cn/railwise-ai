@@ -372,6 +372,7 @@ export class CuaDragHelperService {
     if (!this.win || this.win.isDestroyed()) {
       const preloadPath = join(dirname(fileURLToPath(import.meta.url)), '../preload/cua-drag-helper.cjs')
       const win = new BrowserWindow({
+        ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
         x: bounds.x,
         y: bounds.y,
         width: bounds.width,
@@ -393,7 +394,9 @@ export class CuaDragHelperService {
         }
       })
       win.setAlwaysOnTop(true, 'floating')
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+      // CRITICAL: skipTransformProcessType: true avoids macOS hiding RailWise's Dock icon
+      // and pushing the main window behind other apps.
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
       win.on('closed', () => {
         this.stopPolling()
         this.win = null

@@ -608,6 +608,48 @@ function builtInToolLabel(
       return t('toolBuiltinPptCheck')
     case 'ppt_master_export':
       return t('toolBuiltinPptExport')
+    case 'cua_setup_status':
+      return t('toolBuiltinCuaSetupStatus')
+    case 'cua_check_permissions':
+      return t('toolBuiltinCuaCheckPermissions')
+    case 'cua_list_apps':
+      return t('toolBuiltinCuaListApps')
+    case 'cua_list_windows':
+      return t('toolBuiltinCuaListWindows')
+    case 'cua_launch_app':
+      return t('toolBuiltinCuaLaunchApp')
+    case 'cua_bring_to_front':
+      return t('toolBuiltinCuaBringToFront')
+    case 'cua_get_window_state':
+      return t('toolBuiltinCuaGetWindowState')
+    case 'cua_get_desktop_state':
+      return t('toolBuiltinCuaGetDesktopState')
+    case 'cua_click':
+    case 'cua_double_click':
+    case 'cua_right_click':
+      return t('toolBuiltinCuaClick')
+    case 'cua_type_text':
+    case 'cua_set_value':
+      return t('toolBuiltinCuaType')
+    case 'cua_press_key':
+    case 'cua_hotkey':
+      return t('toolBuiltinCuaKey')
+    case 'cua_scroll':
+      return t('toolBuiltinCuaScroll')
+    case 'cua_drag':
+      return t('toolBuiltinCuaDrag')
+    case 'cua_invoke_menu':
+      return t('toolBuiltinCuaMenu')
+    case 'cua_verify_state':
+      return t('toolBuiltinCuaVerify')
+    case 'cua_zoom':
+      return t('toolBuiltinCuaZoom')
+    case 'cua_run_steps':
+      return t('toolBuiltinCuaRunSteps')
+    case 'cua_run_code':
+      return t('toolBuiltinCuaRunCode')
+    case 'cua_reset':
+      return t('toolBuiltinCuaReset')
     default:
       return undefined
   }

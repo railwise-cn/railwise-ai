@@ -138,4 +138,51 @@ describe('CuaLiveControlBar', () => {
     expect(mockEmergencyStop).toHaveBeenCalledWith('thr_setup_1')
     expect(container.querySelector('[data-testid="cua-interrupt-notice"]')).not.toBeNull()
   })
+
+  it('renders live annotated virtual cursor inside preview and transitions cleanly to a dismissible completed card', async () => {
+    const mockFocus = vi.fn().mockResolvedValue(true)
+    Object.assign(window.workwise, { focusCuaTargetApp: mockFocus })
+
+    await act(async () => {
+      root.render(createElement(CuaLiveControlBar, { threadId: 'thr_cursor_1' }))
+    })
+
+    await act(async () => {
+      cuaActivityStore.setActivity({
+        sessionId: 'cua_thr_cursor_1',
+        threadId: 'thr_cursor_1',
+        turnId: 'turn_1',
+        phase: 'acting',
+        appName: '计算器',
+        appId: 'com.apple.calculator',
+        windowBounds: { x: 510, y: 507, width: 230, height: 408 },
+        deliveryMode: 'background',
+        actionKind: 'run_steps',
+        actionSummary: '操作「计算器」：1 → 2 → 8',
+        actionWaypoints: [
+          { x: 40, y: 260, label: '1' },
+          { x: 90, y: 260, label: '2' }
+        ],
+        previewImagePath: '/tmp/runtime/tool-images/thr_cursor_1/calc.png',
+        updatedAt: '2026-12-16T00:00:00.000Z'
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const cursor = container.querySelector('[data-testid="cua-preview-virtual-cursor"]')
+    expect(cursor).not.toBeNull()
+    expect(cursor?.textContent).toContain('1')
+
+    const focusBtn = container.querySelector<HTMLButtonElement>('[data-testid="cua-focus-target-btn"]')!
+    await act(async () => { focusBtn.click() })
+    expect(mockFocus).toHaveBeenCalledWith({ appId: 'com.apple.calculator' })
+
+    // Turn completes -> desktop overlay clears, in-app card transitions to completed summary
+    await act(async () => {
+      cuaActivityStore.completeThread('thr_cursor_1')
+    })
+    expect(mockOverlay).toHaveBeenLastCalledWith(null)
+    expect(container.querySelector('[data-testid="cua-completed-bar"]')).not.toBeNull()
+  })
 })

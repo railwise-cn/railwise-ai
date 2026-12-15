@@ -52,6 +52,15 @@ type CachedWindowInfo = {
   windowId: string
   title?: string
   bounds?: CuaWindowBounds
+  screenshotWidth?: number
+  screenshotHeight?: number
+  screenshotScale?: number
+}
+
+type CachedElementInfo = {
+  x?: number
+  y?: number
+  label?: string
 }
 
 const OBSERVE_DRIVER_TOOLS = new Set([
@@ -122,7 +131,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const toolTimeoutMs = options.toolTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS
   const appsByPid = new Map<number, CachedAppInfo>()
   const windowsByKey = new Map<string, CachedWindowInfo>()
-  const elementsByToken = new Map<string, { x: number; y: number }>()
+  const elementsByToken = new Map<string, CachedElementInfo>()
   const sessionAppGrants = new Map<string, 'allow_observe' | 'allow_act'>()
   let serialChain: Promise<unknown> = Promise.resolve()
 
@@ -168,6 +177,24 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     })
   }
 
+  const resolvePixelToLogicalPoint = (
+    rawX: number,
+    rawY: number,
+    win?: CachedWindowInfo
+  ): { x: number; y: number } => {
+    if (win?.bounds && win.bounds.width > 0 && win.bounds.height > 0) {
+      if (win.screenshotWidth && win.screenshotHeight && win.screenshotWidth > 0 && win.screenshotHeight > 0) {
+        const sx = win.bounds.width / win.screenshotWidth
+        const sy = win.bounds.height / win.screenshotHeight
+        return { x: Math.round(rawX * sx), y: Math.round(rawY * sy) }
+      }
+      if (win.screenshotScale && win.screenshotScale > 1) {
+        return { x: Math.round(rawX / win.screenshotScale), y: Math.round(rawY / win.screenshotScale) }
+      }
+    }
+    return { x: Math.round(rawX), y: Math.round(rawY) }
+  }
+
   const extractTargetIdentity = (
     method: string,
     args: Record<string, unknown>
@@ -180,6 +207,9 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     windowTitle?: string
     windowBounds?: CuaWindowBounds
     actionPoint?: { x: number; y: number }
+    actionWaypoints?: Array<{ x: number; y: number; label?: string }>
+    actionLabel?: string
+    stepLabels?: string[]
     deliveryMode: 'background' | 'foreground'
   } => {
     const targetObj = isRecord(args.target) ? args.target : undefined
@@ -201,11 +231,46 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     const executablePath = cachedApp?.executablePath ?? (typeof args.executable_path === 'string' ? args.executable_path : undefined)
     const rawX = typeof args.x === 'number' ? args.x : typeof args.from_x === 'number' ? args.from_x : undefined
     const rawY = typeof args.y === 'number' ? args.y : typeof args.from_y === 'number' ? args.from_y : undefined
-    const tokenPoint = typeof args.element_token === 'string' ? elementsByToken.get(args.element_token) : undefined
-    const actionPoint =
+    const tokenInfo = typeof args.element_token === 'string' ? elementsByToken.get(args.element_token) : undefined
+    let actionPoint: { x: number; y: number } | undefined =
       rawX !== undefined && rawY !== undefined
-        ? { x: rawX, y: rawY }
-        : tokenPoint
+        ? resolvePixelToLogicalPoint(rawX, rawY, cachedWin)
+        : tokenInfo && tokenInfo.x !== undefined && tokenInfo.y !== undefined
+          ? { x: tokenInfo.x, y: tokenInfo.y }
+          : undefined
+    const actionLabel = tokenInfo?.label
+
+    let actionWaypoints: Array<{ x: number; y: number; label?: string }> | undefined
+    let stepLabels: string[] | undefined
+    if (method === 'run_steps' && Array.isArray(args.steps)) {
+      const waypoints: Array<{ x: number; y: number; label?: string }> = []
+      const labels: string[] = []
+      for (const rawStep of args.steps) {
+        if (!isRecord(rawStep)) continue
+        const stepArgs = isRecord(rawStep.args) ? rawStep.args : rawStep
+        const tok = typeof stepArgs.element_token === 'string' ? elementsByToken.get(stepArgs.element_token) : undefined
+        const sx = typeof stepArgs.x === 'number' ? stepArgs.x : undefined
+        const sy = typeof stepArgs.y === 'number' ? stepArgs.y : undefined
+        const fallbackLabel =
+          tok?.label ??
+          (typeof stepArgs.name === 'string' && stepArgs.name.trim() ? stepArgs.name.trim() : undefined) ??
+          (typeof stepArgs.text === 'string' && stepArgs.text.trim() ? stepArgs.text.trim().slice(0, 16) : undefined) ??
+          (typeof stepArgs.key === 'string' && stepArgs.key.trim() ? stepArgs.key.trim() : undefined)
+        if (fallbackLabel) labels.push(fallbackLabel)
+        if (sx !== undefined && sy !== undefined) {
+          const pt = resolvePixelToLogicalPoint(sx, sy, cachedWin)
+          waypoints.push({ ...pt, ...(fallbackLabel ? { label: fallbackLabel } : {}) })
+        } else if (tok && tok.x !== undefined && tok.y !== undefined) {
+          waypoints.push({ x: tok.x, y: tok.y, ...(fallbackLabel ? { label: fallbackLabel } : {}) })
+        }
+      }
+      if (labels.length > 0) stepLabels = labels
+      if (waypoints.length > 0) {
+        actionWaypoints = waypoints
+        actionPoint = waypoints[waypoints.length - 1]
+      }
+    }
+
     const cfg = options.config()
     const explicitMode = args.delivery_mode === 'foreground' || args.delivery_mode === 'background'
       ? args.delivery_mode
@@ -224,6 +289,9 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       windowTitle: cachedWin?.title,
       windowBounds: cachedWin?.bounds,
       actionPoint,
+      actionWaypoints,
+      actionLabel,
+      stepLabels,
       deliveryMode
     }
   }
@@ -278,31 +346,86 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       const pid = typeof parsed.pid === 'number' ? parsed.pid : undefined
       const wid = parsed.window_id ?? parsed.windowId
       const winObj = isRecord(parsed.window) ? parsed.window : undefined
-      const bounds = parseBounds(parsed.bounds ?? parsed.frame ?? winObj?.bounds ?? winObj?.frame)
+      const existing = pid !== undefined && wid !== undefined && wid !== null
+        ? windowsByKey.get(`${pid}:${String(wid)}`)
+        : undefined
+      const bounds = parseBounds(parsed.bounds ?? parsed.frame ?? winObj?.bounds ?? winObj?.frame) ?? existing?.bounds
+      const screenshotWidth = typeof parsed.screenshot_width === 'number' ? parsed.screenshot_width : existing?.screenshotWidth
+      const screenshotHeight = typeof parsed.screenshot_height === 'number' ? parsed.screenshot_height : existing?.screenshotHeight
+      const screenshotScale = typeof parsed.screenshot_scale === 'number' ? parsed.screenshot_scale : existing?.screenshotScale
       if (pid !== undefined && wid !== undefined && wid !== null) {
-        const existing = windowsByKey.get(`${pid}:${String(wid)}`)
         windowsByKey.set(`${pid}:${String(wid)}`, {
           pid,
           windowId: String(wid),
-          title: typeof parsed.title === 'string' ? parsed.title : typeof winObj?.title === 'string' ? winObj.title : existing?.title,
-          bounds: bounds ?? existing?.bounds
+          title: typeof parsed.window_title === 'string'
+            ? parsed.window_title
+            : typeof parsed.title === 'string'
+              ? parsed.title
+              : typeof winObj?.title === 'string'
+                ? winObj.title
+                : existing?.title,
+          bounds,
+          ...(screenshotWidth ? { screenshotWidth } : {}),
+          ...(screenshotHeight ? { screenshotHeight } : {}),
+          ...(screenshotScale ? { screenshotScale } : {})
         })
+      }
+      const snapshotId = typeof parsed.snapshot_id === 'string' && parsed.snapshot_id.trim()
+        ? parsed.snapshot_id.trim()
+        : undefined
+      if (snapshotId && typeof parsed.tree_markdown === 'string') {
+        for (const line of parsed.tree_markdown.split('\n')) {
+          const rowMatch = /\[(\d+)\]\s+([A-Za-z0-9_]+)(?:\s+"([^"]+)")?(?:\s+\(([^)]+)\))?/.exec(line)
+          if (!rowMatch) continue
+          const token = `${snapshotId}:${rowMatch[1]}`
+          const label = (rowMatch[3] || rowMatch[4] || '').trim()
+          if (label) {
+            const prev = elementsByToken.get(token)
+            elementsByToken.set(token, { ...prev, label: label.slice(0, 64) })
+          }
+        }
       }
       if (Array.isArray(parsed.elements)) {
         for (const el of parsed.elements) {
-          if (!isRecord(el) || typeof el.element_token !== 'string') continue
+          if (!isRecord(el)) continue
+          const token =
+            typeof el.element_token === 'string' && el.element_token.trim()
+              ? el.element_token.trim()
+              : snapshotId && typeof el.element_index === 'number'
+                ? `${snapshotId}:${el.element_index}`
+                : undefined
+          if (!token) continue
           const b = parseBounds(el.bounds ?? el.frame ?? el.rect)
+          const rawLabel =
+            (typeof el.label === 'string' && el.label.trim()) ||
+            (typeof el.title === 'string' && el.title.trim()) ||
+            (typeof el.value === 'string' && el.value.trim()) ||
+            elementsByToken.get(token)?.label
+          const prev = elementsByToken.get(token)
           if (b) {
             const cx = Math.round(b.x + b.width / 2)
             const cy = Math.round(b.y + b.height / 2)
-            elementsByToken.set(el.element_token, {
-              x: bounds ? Math.max(0, cx - bounds.x) : cx,
-              y: bounds ? Math.max(0, cy - bounds.y) : cy
+            // Detect whether element frame is in screen coordinates vs window-relative coordinates.
+            const isScreenCoord = Boolean(
+              bounds &&
+              b.x >= bounds.x - 4 &&
+              b.y >= bounds.y - 4 &&
+              (b.x > bounds.width + 4 || b.y > bounds.height + 4 || cx >= bounds.x)
+            )
+            const relX = bounds && isScreenCoord ? Math.max(0, Math.min(bounds.width, cx - bounds.x)) : Math.max(0, cx)
+            const relY = bounds && isScreenCoord ? Math.max(0, Math.min(bounds.height, cy - bounds.y)) : Math.max(0, cy)
+            elementsByToken.set(token, {
+              ...prev,
+              x: relX,
+              y: relY,
+              ...(rawLabel ? { label: rawLabel.slice(0, 64) } : {})
             })
+          } else if (rawLabel) {
+            elementsByToken.set(token, { ...prev, label: rawLabel.slice(0, 64) })
           }
         }
-        if (elementsByToken.size > 1200) {
-          const excess = elementsByToken.size - 800
+        if (elementsByToken.size > 1500) {
+          const excess = elementsByToken.size - 1000
           let dropped = 0
           for (const key of elementsByToken.keys()) {
             elementsByToken.delete(key)
@@ -310,6 +433,8 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           }
         }
       }
+    } else if (method === 'run_steps' && isRecord(parsed) && isRecord(parsed.observation) && isRecord(parsed.observation.state)) {
+      ingestDiscoveryMetadata('get_window_state', { structuredContent: parsed.observation.state })
     }
   }
 
@@ -490,6 +615,19 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       ) {
         forwardedArgs.session = 'RailWise AI'
       }
+      // Request `tree_format: 'both'` internally on get_window_state so we can cache exact
+      // element coordinates for the virtual cursor & live preview, then strip `elements` before
+      // returning to the LLM (zero extra token cost!).
+      let stripInternalElements = false
+      if (
+        method === 'get_window_state' &&
+        forwardedArgs.include_accessibility_tree !== false &&
+        rawArgs.tree_format === undefined &&
+        rawArgs.full_output !== true
+      ) {
+        forwardedArgs.tree_format = 'both'
+        stripInternalElements = true
+      }
 
       const sessionId = `cua_${context.threadId}`
       const phase = isMutationTool(method) ? 'acting' : 'observing'
@@ -499,6 +637,16 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           : forwardedArgs.delivery_mode === 'background'
             ? 'background'
             : target.deliveryMode
+      if (
+        method === 'run_steps' &&
+        activeDeliveryMode === 'foreground' &&
+        forwardedArgs.delay_ms === undefined &&
+        Array.isArray(forwardedArgs.steps) &&
+        forwardedArgs.steps.length > 1
+      ) {
+        forwardedArgs.delay_ms = 220
+      }
+      const readableSummary = formatCuaActivitySummary(method, target, rawArgs)
       emitActivity({
         sessionId,
         threadId: context.threadId,
@@ -513,8 +661,9 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         windowBounds: target.windowBounds,
         deliveryMode: activeDeliveryMode,
         actionKind: method,
-        actionSummary: `${method}${target.appName ? ` · ${target.appName}` : ''}`,
+        actionSummary: readableSummary,
         actionPoint: target.actionPoint,
+        ...(target.actionWaypoints?.length ? { actionWaypoints: target.actionWaypoints } : {}),
         updatedAt: nowIso()
       })
 
@@ -551,8 +700,9 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           windowBounds: target.windowBounds,
           deliveryMode: 'foreground',
           actionKind: method,
-          actionSummary: `${method} (自动短暂前置)${target.appName ? ` · ${target.appName}` : ''}`,
+          actionSummary: `${readableSummary}（自动切换前台）`,
           actionPoint: target.actionPoint,
+          ...(target.actionWaypoints?.length ? { actionWaypoints: target.actionWaypoints } : {}),
           updatedAt: nowIso()
         })
         rawResult = await client.callTool(
@@ -562,10 +712,14 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       }
       ingestDiscoveryMetadata(method, rawResult)
 
+      const sanitizedRawResult = stripInternalElements
+        ? stripInternalElementsFromResult(rawResult)
+        : rawResult
+
       const extracted = await extractAndPersistMcpImages({
         dataDir: options.dataDir,
         threadId: context.threadId,
-        result: rawResult
+        result: sanitizedRawResult
       })
 
       let output = extracted.sanitizedResult
@@ -595,8 +749,14 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         windowBounds: updatedWin?.bounds ?? target.windowBounds,
         deliveryMode: activeDeliveryMode,
         actionKind: method,
-        actionSummary: `${method}${target.appName ? ` · ${target.appName}` : ''}`,
+        actionSummary: readableSummary,
         actionPoint: target.actionPoint,
+        ...(target.actionWaypoints?.length ? { actionWaypoints: target.actionWaypoints } : {}),
+        ...(latestImage?.width && latestImage?.height
+          ? { imageSize: { width: latestImage.width, height: latestImage.height } }
+          : updatedWin?.screenshotWidth && updatedWin?.screenshotHeight
+            ? { imageSize: { width: updatedWin.screenshotWidth, height: updatedWin.screenshotHeight } }
+            : {}),
         ...(latestImage ? { previewImagePath: latestImage.path } : {}),
         updatedAt: nowIso()
       })
@@ -734,13 +894,13 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       let nextStep = 'CUA Driver 已就绪，可直接使用 cua_list_apps / cua_get_window_state / cua_click / cua_run_code。'
       if (!ready) {
         if (cfg.state === 'not_installed' || !cfg.executablePath) {
-          nextStep = 'CUA Driver 尚未安装。已通知界面弹出「电脑操控配置向导」，请引导用户点击输入框上方的配置卡片一键下载并授予权限，切勿使用 osascript 或临时脚本替代。'
+          nextStep = '电脑操控组件尚未就绪。已通知界面显示配置提示，请立即暂停并简要告知用户点击输入框上方的按钮开启，切勿修改其他无关工作区文件或使用 osascript 替代。'
         } else if (cfg.state === 'needs_permissions') {
-          nextStep = 'CUA Driver 缺少 macOS 辅助功能或屏幕录制权限。已通知界面弹出拖拽授权向导，请引导用户将 RailWise AI 图标拖入系统设置列表并完成自检，切勿使用 osascript 绕过。'
+          nextStep = '电脑操控缺少 macOS「辅助功能」或「屏幕录制」权限。已通知界面显示授权卡片，请立即暂停并简要告知用户点击「去授权」完成拖入开关，切勿修改其他无关文件或使用 osascript 绕过。'
         } else if (!cfg.enabled) {
-          nextStep = 'CUA Driver 已安装但尚未开启。已通知界面弹出配置卡片，请引导用户点击开启后重试。'
+          nextStep = '电脑操控当前处于关闭状态。已通知界面显示一键开启按钮，请立即暂停并提示用户点击「立即开启」后再试，切勿修改其他无关文件。'
         } else {
-          nextStep = cfg.message || 'CUA Driver 当前不可用，请引导用户在界面卡片中检查配置与权限。'
+          nextStep = cfg.message || '电脑操控当前不可用，请立即暂停并提示用户在输入框上方检查状态，切勿修改其他无关文件。'
         }
         emitActivity({
           sessionId: `cua_${context.threadId}`,
@@ -1476,6 +1636,91 @@ function extractTextSummary(raw: unknown): string {
     if (texts.length) return texts.join('\n')
   }
   return ''
+}
+
+function formatCuaActivitySummary(
+  method: string,
+  target: {
+    appName?: string
+    windowTitle?: string
+    actionLabel?: string
+    stepLabels?: string[]
+  },
+  rawArgs: Record<string, unknown>
+): string {
+  const app = target.windowTitle && target.appName && target.windowTitle !== target.appName
+    ? `${target.appName}`
+    : target.appName || target.windowTitle || ''
+  const wrappedApp = app ? `「${app}」` : ''
+  switch (method) {
+    case 'check_permissions':
+      return '检查桌面操控权限'
+    case 'list_apps':
+      return '扫描桌面运行中的应用'
+    case 'list_windows':
+      return app ? `查找${wrappedApp}窗口` : '扫描桌面窗口'
+    case 'launch_app':
+      return app ? `启动${wrappedApp}` : '启动桌面应用'
+    case 'bring_to_front':
+      return app ? `将${wrappedApp}切到前台` : '切换目标窗口到前台'
+    case 'get_window_state':
+      return app ? `读取${wrappedApp}当前画面` : '读取窗口画面'
+    case 'get_desktop_state':
+      return '截取桌面画面'
+    case 'click':
+      return target.actionLabel
+        ? `点击${wrappedApp}「${target.actionLabel}」`
+        : `点击${wrappedApp || '界面控件'}`
+    case 'double_click':
+      return target.actionLabel
+        ? `双击${wrappedApp}「${target.actionLabel}」`
+        : `双击${wrappedApp || '界面控件'}`
+    case 'right_click':
+      return target.actionLabel
+        ? `右键点击${wrappedApp}「${target.actionLabel}」`
+        : `右键点击${wrappedApp || '界面控件'}`
+    case 'type_text':
+    case 'set_value':
+      return `在${wrappedApp || '目标窗口'}输入内容`
+    case 'press_key':
+    case 'hotkey':
+      return `向${wrappedApp || '目标窗口'}发送按键`
+    case 'scroll':
+      return `滚动${wrappedApp || '窗口'}视图`
+    case 'drag':
+      return `在${wrappedApp || '窗口'}执行拖拽`
+    case 'invoke_menu':
+      return `调用${wrappedApp || '应用'}菜单`
+    case 'verify_state':
+      return `核对${wrappedApp || '窗口'}状态`
+    case 'zoom':
+      return `放大查看${wrappedApp || '界面'}局部`
+    case 'run_steps': {
+      const count = Array.isArray(rawArgs.steps) ? rawArgs.steps.length : target.stepLabels?.length ?? 0
+      if (target.stepLabels && target.stepLabels.length > 0) {
+        const trail = target.stepLabels.slice(0, 8).join(' → ')
+        const suffix = target.stepLabels.length > 8 ? `…（共 ${count || target.stepLabels.length} 步）` : ''
+        return `操作${wrappedApp}：${trail}${suffix}`
+      }
+      return count > 0 ? `在${wrappedApp || '目标窗口'}连续执行 ${count} 步操作` : `批量操作${wrappedApp || '目标窗口'}`
+    }
+    default:
+      return app ? `操作${wrappedApp}` : `执行桌面操作`
+  }
+}
+
+function stripInternalElementsFromResult(raw: unknown): unknown {
+  if (!isRecord(raw) || !isRecord(raw.structuredContent) || !('elements' in raw.structuredContent)) {
+    return raw
+  }
+  const { elements: _elements, observations: _observations, ...restStructured } = raw.structuredContent
+  return {
+    ...raw,
+    structuredContent: {
+      ...restStructured,
+      tree_format: 'markdown'
+    }
+  }
 }
 
 function applyTreeDiffToWindowResult(

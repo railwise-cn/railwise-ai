@@ -101,6 +101,7 @@ import {
   type QueuedComposerMessage
 } from './FloatingComposerQueuedMessages'
 import { CuaLiveControlBar } from './CuaLiveControlBar'
+import { CuaComposerPopover } from './CuaComposerPopover'
 import { CuaSetupWizardModal, CUA_WIZARD_RESUME_STORAGE_KEY } from '../connectors/CuaSetupWizardModal'
 import type { ManagedCuaDriverStatus } from '@shared/managed-cua-driver'
 import {
@@ -806,6 +807,7 @@ export function FloatingComposer({
   const [compactingThread, setCompactingThread] = useState(false)
   const [sessionAutoApprove, setSessionAutoApprove] = useState(false)
   const [sessionAutoApproveBusy, setSessionAutoApproveBusy] = useState(false)
+  const [cuaPopoverOpen, setCuaPopoverOpen] = useState(false)
   const [cuaWizardOpen, setCuaWizardOpen] = useState(false)
   const [cuaDriverStatus, setCuaDriverStatus] = useState<ManagedCuaDriverStatus>()
 
@@ -1836,6 +1838,8 @@ export function FloatingComposer({
       <CuaLiveControlBar
         threadId={activeThreadId ?? undefined}
         selectedModel={composerModel}
+        cuaDriverStatus={cuaDriverStatus}
+        onDriverStatusChanged={(next) => setCuaDriverStatus(next)}
         onSwitchToVisionModel={onComposerModelChange ? () => { onComposerModelChange('deepseek-flash') } : undefined}
         onOpenSetupWizard={() => setCuaWizardOpen(true)}
       />
@@ -1844,6 +1848,13 @@ export function FloatingComposer({
         onRemove={onRemoveQueuedMessage}
       />
       <div ref={suggestionAnchorRef} className="relative">
+        <CuaComposerPopover
+          open={cuaPopoverOpen}
+          status={cuaDriverStatus}
+          onClose={() => setCuaPopoverOpen(false)}
+          onStatusChanged={(next) => setCuaDriverStatus(next)}
+          onOpenPermissionGuide={() => setCuaWizardOpen(true)}
+        />
         {!compact && activeThreadGoal && slashQuery == null && !goalPanelOpen && !composerMenuOpen ? (
           <div className="pointer-events-none absolute inset-x-3 bottom-full z-20 mb-2 flex justify-center">
             <div className="pointer-events-auto flex min-h-11 w-full max-w-[46rem] items-center gap-2 rounded-full border border-ds-border bg-ds-card/95 px-3 py-1.5 text-ds-muted shadow-[0_12px_34px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:bg-ds-card/90">
@@ -2464,14 +2475,21 @@ export function FloatingComposer({
                         <button
                           type="button"
                           data-testid="composer-cua-setup-btn"
-                          onClick={() => setCuaWizardOpen(true)}
+                          aria-expanded={cuaPopoverOpen}
+                          aria-haspopup="dialog"
+                          onClick={() => {
+                            setComposerMenu(null)
+                            setCuaPopoverOpen((prev) => !prev)
+                          }}
                           title={cuaReady ? t('cuaComposerReadyTitle') : t('cuaComposerSetupTitle')}
                           className={`ds-no-drag ds-composer-pill-btn inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium whitespace-nowrap transition ${
-                            cuaReady
-                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:border-emerald-400/30 dark:text-emerald-300'
-                              : cuaNeedsPerm
-                                ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300'
-                                : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                            cuaPopoverOpen
+                              ? 'border-accent/50 bg-accent/12 text-accent'
+                              : cuaReady
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:border-emerald-400/30 dark:text-emerald-300'
+                                : cuaNeedsPerm
+                                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300'
+                                  : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
                           }`}
                         >
                           <Monitor className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />

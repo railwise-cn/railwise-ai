@@ -189,6 +189,7 @@ export class ManagedCuaDriverService {
             }
           : {}),
         enabled: true,
+        userDisabled: false,
         executionMode: 'act',
         deliveryPreference: current.deliveryPreference || 'smart_background',
         revision: current.revision + 1
@@ -204,6 +205,7 @@ export class ManagedCuaDriverService {
       const next = CuaDriverCapabilityConfig.parse({
         ...current,
         enabled: true,
+        userDisabled: false,
         executionMode: 'act',
         deliveryPreference: current.deliveryPreference || 'smart_background',
         revision: current.revision + 1
@@ -211,6 +213,37 @@ export class ManagedCuaDriverService {
       await this.save(next)
     })
     return this.diagnose()
+  }
+
+  async focusTargetApp(input: { appId?: string; executablePath?: string }): Promise<boolean> {
+    const execPath = input.executablePath?.trim()
+    const appId = input.appId?.trim()
+    if (this.target.platform === 'darwin') {
+      if (execPath && execPath.toLowerCase().endsWith('.app') && existsSync(execPath)) {
+        try {
+          const electron = await import('electron')
+          const err = await electron.shell.openPath(execPath)
+          if (!err) return true
+        } catch { /* fallback to open -b */ }
+      }
+      if (appId && /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/.test(appId)) {
+        try {
+          await executeFile('/usr/bin/open', ['-b', appId], { shell: false, timeout: 5_000 })
+          return true
+        } catch { /* ignore */ }
+      }
+      return false
+    }
+    if (this.target.platform === 'win32' && execPath && existsSync(execPath)) {
+      try {
+        const electron = await import('electron')
+        const err = await electron.shell.openPath(execPath)
+        return !err
+      } catch {
+        return false
+      }
+    }
+    return false
   }
 
   async runSelfTest(): Promise<CuaDriverSelfTestResult> {
@@ -442,9 +475,9 @@ export class ManagedCuaDriverService {
           executablePath = bundled.executablePath
           executableHash = bundled.executableHash
           version = bundled.version
-          // Auto-enable out-of-the-box on first launch (Windows) or when macOS permissions
-          // transition from `needs_permissions` to `ready` (never overriding an explicit user disable).
-          if (permissions.ready && ((config.revision === 0 && this.target.platform !== 'darwin') || config.state === 'needs_permissions')) {
+          // Auto-enable out-of-the-box whenever bundled driver + OS permissions are ready
+          // and the user has not explicitly turned Computer Use off.
+          if (permissions.ready && !config.userDisabled && !enabled) {
             enabled = true
             executionMode = 'act'
           }
@@ -514,6 +547,7 @@ export class ManagedCuaDriverService {
       const next = CuaDriverCapabilityConfig.parse({
         ...current,
         enabled: request.enabled,
+        userDisabled: !request.enabled,
         ...(request.source ? { source: request.source } : {}),
         executionMode: request.executionMode,
         deliveryPreference: request.deliveryPreference,

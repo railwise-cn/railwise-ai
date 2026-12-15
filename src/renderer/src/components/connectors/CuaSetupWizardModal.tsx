@@ -9,6 +9,7 @@ import {
   FolderOpen,
   GripVertical,
   Keyboard,
+  Loader2,
   Monitor,
   MousePointerClick,
   RefreshCw,
@@ -654,10 +655,10 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-[14px] font-semibold text-ds-ink">
-                    {zh ? '实机子进程自检与一键启用' : 'Live Driver Self-Test & Enable'}
+                    {zh ? '验证权限连通并开启电脑操控' : 'Verify & Enable Computer Use'}
                   </h3>
                   <p className="text-[12px] text-ds-muted">
-                    {zh ? '真实启动底层 CUA Driver 验证权限继承与桌面应用枚举，确认可用后再启用。' : 'Verifies real subprocess TCC inheritance and desktop app enumeration before enabling.'}
+                    {zh ? '自动检测「辅助功能」与「屏幕录制」是否已对底层操控生效。' : 'Automatically verifies Accessibility and Screen Recording access before enabling.'}
                   </p>
                 </div>
                 <button
@@ -667,38 +668,79 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
                   className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-subtle px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${selfTesting ? 'animate-spin' : ''}`} />
-                  <span>{zh ? '重新自检' : 'Re-test'}</span>
+                  <span>{zh ? '重新检测' : 'Re-test'}</span>
                 </button>
               </div>
 
-              <div className="rounded-xl border border-ds-border bg-ds-subtle p-3.5 space-y-2 text-[12px]">
+              <div
+                data-testid="cua-selftest-panel"
+                className={`rounded-xl border p-4 space-y-3 text-[12px] transition ${
+                  selfTesting
+                    ? 'border-accent/35 bg-accent/5'
+                    : selfTest?.ok
+                      ? 'border-emerald-500/35 bg-emerald-500/8'
+                      : selfTest
+                        ? 'border-amber-500/40 bg-amber-500/8'
+                        : 'border-ds-border bg-ds-subtle'
+                }`}
+              >
                 {selfTesting ? (
-                  <p className="text-ds-muted">{zh ? '正在验证 CUA Driver 子进程权限链与窗口访问…' : 'Testing live CUA Driver subprocess permissions…'}</p>
+                  <div className="flex items-center gap-3">
+                    <Loader2 className="h-5 w-5 shrink-0 animate-spin text-accent" />
+                    <div>
+                      <p className="font-semibold text-ds-ink">
+                        {zh ? '正在实机检测权限与桌面连通性…' : 'Verifying system permissions and desktop access…'}
+                      </p>
+                      <p className="mt-0.5 text-[11.5px] text-ds-muted">
+                        {zh ? '通常只需 1–2 秒，正在检查辅助功能、屏幕录制与应用窗口识别。' : 'Checking Accessibility, Screen Recording, and desktop window enumeration…'}
+                      </p>
+                    </div>
+                  </div>
                 ) : selfTest ? (
                   <>
-                    <div className="flex items-start gap-2">
+                    <div className="flex items-start gap-2.5">
                       {selfTest.ok ? (
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                       ) : (
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
                       )}
-                      <span className="font-medium text-ds-ink">{selfTest.message}</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-ds-ink">
+                          {selfTest.ok
+                            ? (zh
+                                ? `实机自检通过${selfTest.appCount ? ` · 已识别 ${selfTest.appCount} 个桌面应用` : ''}`
+                                : `Verification passed${selfTest.appCount ? ` · ${selfTest.appCount} desktop apps detected` : ''}`)
+                            : selfTest.screenRecordingNeedsRestart
+                              ? (zh ? '屏幕录制权限需重启一次 RailWise AI 才能生效' : 'Restart RailWise AI once to activate Screen Recording')
+                              : (zh ? '权限尚未完全生效，请核对下方两项状态' : 'Permissions are not active yet')}
+                        </p>
+                        <p className="mt-0.5 text-[11.5px] text-ds-muted">{selfTest.message}</p>
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 pt-1 text-[11.5px] text-ds-muted">
-                      <span>{zh ? '辅助功能（子进程实测）：' : 'Accessibility (live): '}{selfTest.accessibility ? '✅' : '❌'}</span>
-                      <span>{zh ? '屏幕录制（子进程实测）：' : 'Screen Recording (live): '}{selfTest.screenRecording ? '✅' : '❌'}</span>
-                      {selfTest.responsibleBundleId ? (
-                        <span className="col-span-2 truncate font-mono text-[11px]">
-                          {zh ? '责任进程：' : 'Responsible app: '}{selfTest.responsibleBundleId}
-                        </span>
-                      ) : null}
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <div className={`flex items-center justify-between rounded-lg border px-3 py-2 text-[11.5px] ${
+                        selfTest.accessibility
+                          ? 'border-emerald-500/30 bg-ds-card text-emerald-700 dark:text-emerald-300'
+                          : 'border-amber-500/35 bg-ds-card text-amber-700 dark:text-amber-300'
+                      }`}>
+                        <span className="font-medium">{zh ? '辅助功能（鼠标键盘）' : 'Accessibility'}</span>
+                        <span className="font-semibold">{selfTest.accessibility ? (zh ? '已生效 ✓' : 'OK ✓') : (zh ? '未生效' : 'Missing')}</span>
+                      </div>
+                      <div className={`flex items-center justify-between rounded-lg border px-3 py-2 text-[11.5px] ${
+                        selfTest.screenRecording
+                          ? 'border-emerald-500/30 bg-ds-card text-emerald-700 dark:text-emerald-300'
+                          : 'border-amber-500/35 bg-ds-card text-amber-700 dark:text-amber-300'
+                      }`}>
+                        <span className="font-medium">{zh ? '屏幕录制（画面识别）' : 'Screen Recording'}</span>
+                        <span className="font-semibold">{selfTest.screenRecording ? (zh ? '已生效 ✓' : 'OK ✓') : (zh ? '未生效' : 'Missing')}</span>
+                      </div>
                     </div>
                     {selfTest.screenRecordingNeedsRestart ? (
-                      <div className="pt-2">
+                      <div className="pt-1">
                         <button
                           type="button"
                           onClick={() => void handleRelaunch()}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-[12px] font-semibold text-white hover:bg-amber-700"
+                          className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 text-[12px] font-semibold text-white hover:bg-amber-700"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>{zh ? '立即重启 RailWise AI 使屏幕录制生效' : 'Relaunch RailWise AI to apply Screen Recording'}</span>
@@ -707,7 +749,16 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
                     ) : null}
                   </>
                 ) : (
-                  <p className="text-ds-muted">{zh ? '点击右上角「重新自检」开始验证。' : 'Click Re-test to verify.'}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ds-muted">{zh ? '准备检测辅助功能与屏幕录制权限状态。' : 'Ready to verify Accessibility & Screen Recording.'}</span>
+                    <button
+                      type="button"
+                      onClick={() => void executeSelfTest()}
+                      className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2.5 text-[11.5px] font-semibold text-white hover:brightness-105"
+                    >
+                      <span>{zh ? '开始检测' : 'Run Check'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 

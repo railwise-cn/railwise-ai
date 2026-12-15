@@ -300,5 +300,41 @@ describe('ManagedCuaDriverService', () => {
     const afterRelaunchConfig = await macSvc.diagnose()
     expect(afterRelaunchConfig.status.enabled).toBe(true)
     expect(afterRelaunchConfig.status.executionMode).toBe('act')
+
+    // On macOS when permissions are ALREADY granted and user hasn't opted out, bundled driver auto-enables cleanly without wizard friction.
+    const macReadySvc = new ManagedCuaDriverService({
+      root: makeTempDir(),
+      target: { platform: 'darwin', arch: 'arm64' },
+      resolveBundled: () => ({ executablePath: fakeBin, executableHash: fakeHash, version: CUA_DRIVER_VERSION }),
+      checkPermissions: async () => ({
+        platform: 'darwin',
+        accessibility: 'granted',
+        screenRecording: 'granted',
+        uiAutomationReady: true,
+        ready: true
+      }),
+      detectSystem: async () => ({ found: false })
+    })
+    const autoReady = await macReadySvc.diagnose()
+    expect(autoReady.status.state).toBe('ready')
+    expect(autoReady.status.enabled).toBe(true)
+    expect(autoReady.status.userDisabled).toBe(false)
+
+    // Explicit user toggle OFF sets userDisabled=true and diagnose() respects it.
+    const disabled = await macReadySvc.configure({
+      enabled: false,
+      executionMode: 'act',
+      deliveryPreference: 'smart_background',
+      showVisualOverlay: true,
+      showLivePreview: true,
+      blockedAppIds: [],
+      expectedRevision: autoReady.status.revision
+    })
+    expect(disabled.status.enabled).toBe(false)
+    expect(disabled.status.userDisabled).toBe(true)
+    expect(disabled.status.state).toBe('disabled')
+    const rediagnosed = await macReadySvc.diagnose()
+    expect(rediagnosed.status.enabled).toBe(false)
+    expect(rediagnosed.status.state).toBe('disabled')
   })
 })

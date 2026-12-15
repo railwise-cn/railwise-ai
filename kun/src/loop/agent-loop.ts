@@ -3352,14 +3352,19 @@ export class AgentLoop {
     changeKind: 'additive' | 'breaking'
     message: string
   }): Promise<void> {
-    await this.opts.turns.applyItem(input.threadId, makeErrorItem({
-      id: `item_${input.turnId}_tool_catalog_changed_${input.fingerprint}`,
-      threadId: input.threadId,
-      turnId: input.turnId,
-      message: input.message,
-      code: 'tool_catalog_changed',
-      severity: 'info'
-    }))
+    // Only emit a user-visible error item when a breaking catalog drift stops the turn;
+    // benign additive additions (such as enabling Computer Use or a Skill) record the
+    // telemetry event silently without surfacing a scary red failure block in chat.
+    if (input.changeKind === 'breaking') {
+      await this.opts.turns.applyItem(input.threadId, makeErrorItem({
+        id: `item_${input.turnId}_tool_catalog_changed_${input.fingerprint}`,
+        threadId: input.threadId,
+        turnId: input.turnId,
+        message: input.message,
+        code: 'tool_catalog_changed',
+        severity: 'error'
+      }))
+    }
     await this.opts.events.record({
       kind: 'tool_catalog_changed',
       threadId: input.threadId,

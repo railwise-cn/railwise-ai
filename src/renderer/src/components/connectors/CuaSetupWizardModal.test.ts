@@ -28,6 +28,7 @@ function macResult(overrides: Partial<ManagedCuaDriverResult['status']> = {}): M
     ok: true,
     status: {
       enabled: false,
+      userDisabled: false,
       source: 'managed',
       executablePath: '/Users/test/.workwise/tools/cua-driver/cua-driver',
       version: '0.76.1',

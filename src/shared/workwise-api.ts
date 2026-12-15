@@ -603,6 +603,7 @@ export type WorkWiseApi = {
   revokeCuaDriverAppGrant: (request: CuaDriverRevokeAppGrantRequest) => Promise<ManagedCuaDriverResult>
   resolveCuaDriverAppIcons: (paths: string[]) => Promise<Record<string, string | null>>
   applyCuaDriverOverlay: (snapshot: CuaActivitySnapshot | null) => Promise<void>
+  focusCuaTargetApp?: (request: { appId?: string; executablePath?: string }) => Promise<boolean>
   readCuaDriverPreviewImage: (filePath: string) => Promise<string | null>
   emergencyStopCuaDriver: (threadId?: string) => Promise<CuaDriverEmergencyStopResult>
   checkManagedDingTalkTaskAccess: () => Promise<ManagedDwsTaskAccessResult>

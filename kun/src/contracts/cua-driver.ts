@@ -35,6 +35,7 @@ export type CuaDriverState = z.infer<typeof CuaDriverStateSchema>
 
 export const CuaDriverCapabilityConfig = z.object({
   enabled: z.boolean().default(false),
+  userDisabled: z.boolean().default(false),
   source: CuaDriverSourceSchema.default('managed'),
   executablePath: z.string().min(1).optional(),
   executableHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -67,6 +68,19 @@ export const CuaActionPointSchema = z.object({
 })
 export type CuaActionPoint = z.infer<typeof CuaActionPointSchema>
 
+export const CuaActionWaypointSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  label: z.string().max(80).optional()
+})
+export type CuaActionWaypoint = z.infer<typeof CuaActionWaypointSchema>
+
+export const CuaImageSizeSchema = z.object({
+  width: z.number().finite().positive(),
+  height: z.number().finite().positive()
+})
+export type CuaImageSize = z.infer<typeof CuaImageSizeSchema>
+
 export const CuaActivitySnapshotSchema = z.object({
   sessionId: z.string().min(1),
   threadId: z.string().min(1),
@@ -83,6 +97,8 @@ export const CuaActivitySnapshotSchema = z.object({
   actionKind: z.string().max(80).optional(),
   actionSummary: z.string().max(320).optional(),
   actionPoint: CuaActionPointSchema.optional(),
+  actionWaypoints: z.array(CuaActionWaypointSchema).max(64).optional(),
+  imageSize: CuaImageSizeSchema.optional(),
   previewImagePath: z.string().max(1024).optional(),
   updatedAt: z.string().min(1)
 })

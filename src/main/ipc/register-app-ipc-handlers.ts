@@ -2125,6 +2125,11 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }).strict(), payload)
     return getManagedCuaDriverService().resolveAppIcons(request.paths)
   })
+  getCuaOverlayService().setMainWindowBoundsProvider(() => {
+    const win = getMainWindow()
+    if (!win || win.isDestroyed() || !win.isVisible()) return null
+    return win.getBounds()
+  })
   ipcMain.handle('tool:cua-driver:apply-overlay', async (_, payload: unknown) => {
     if (payload === null || payload === undefined) {
       getCuaOverlayService().clear()
@@ -2132,6 +2137,13 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }
     const snapshot = parseIpcPayload('tool:cua-driver:apply-overlay', CuaActivitySnapshotSchema, payload)
     await getCuaOverlayService().applyActivity(snapshot)
+  })
+  ipcMain.handle('tool:cua-driver:focus-target-app', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:focus-target-app', z.object({
+      appId: z.string().trim().min(1).max(256).optional(),
+      executablePath: z.string().trim().min(1).max(1024).optional()
+    }).strict(), payload ?? {})
+    return getManagedCuaDriverService().focusTargetApp(request)
   })
   ipcMain.handle('tool:cua-driver:read-preview', async (_, payload: unknown) => {
     const request = parseIpcPayload('tool:cua-driver:read-preview', z.object({

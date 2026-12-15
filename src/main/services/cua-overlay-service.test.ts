@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
-import { CuaOverlayService } from './cua-overlay-service'
+import { CuaOverlayService, MAC_OVERLAY_WORKSPACE_OPTIONS, computeRectOverlapRatio } from './cua-overlay-service'
 
 function makeFakeWindow() {
   let visible = false
@@ -46,7 +46,7 @@ describe('CuaOverlayService', () => {
       y: 150,
       width: 400,
       height: 500,
-      label: 'RailWise CUA · Calculator（后台）'
+      label: 'RailWise AI · Calculator（后台）'
     })
     expect(payload?.pointer).toEqual({ x: 240, y: 230, clickPulse: true })
     expect(fake.win.showInactive).toHaveBeenCalledTimes(1)
@@ -140,5 +140,55 @@ describe('CuaOverlayService', () => {
       vi.useRealTimers()
       service.dispose()
     }
+  })
+
+  it('uses skipTransformProcessType on macOS, suppresses occluded background borders over RailWise, and animates multi-step waypoints in foreground', async () => {
+    // Regression guard: macOS setVisibleOnAllWorkspaces MUST skip process type transform so RailWise never loses its Dock icon or drops behind other windows.
+    expect(MAC_OVERLAY_WORKSPACE_OPTIONS.skipTransformProcessType).toBe(true)
+    expect(computeRectOverlapRatio({ x: 510, y: 507, width: 230, height: 408 }, { x: 320, y: 56, width: 1280, height: 840 })).toBeGreaterThan(0.9)
+
+    const fake = makeFakeWindow()
+    const service = new CuaOverlayService({
+      createWindow: async () => fake.win,
+      displayBoundsFor: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
+      getMainWindowBounds: () => ({ x: 320, y: 56, width: 1280, height: 840 }),
+      isReducedMotion: () => false
+    })
+
+    // Background target occluded underneath RailWise AI main window -> suppress ghost box!
+    await service.applyActivity({
+      sessionId: 'cua_bg',
+      threadId: 'thr_bg',
+      phase: 'acting',
+      appName: '计算器',
+      windowBounds: { x: 510, y: 507, width: 230, height: 408 },
+      deliveryMode: 'background',
+      actionPoint: { x: 50, y: 120 },
+      updatedAt: '2026-12-16T00:00:00.000Z'
+    })
+    expect(service.lastRenderedPayload()).toBeNull()
+    expect(fake.win.showInactive).not.toHaveBeenCalled()
+
+    // Foreground target with multi-step waypoints -> renders border + waypoints animation!
+    await service.applyActivity({
+      sessionId: 'cua_fg',
+      threadId: 'thr_fg',
+      phase: 'acting',
+      appName: '计算器',
+      windowBounds: { x: 510, y: 507, width: 230, height: 408 },
+      deliveryMode: 'foreground',
+      actionWaypoints: [
+        { x: 40, y: 260, label: '1' },
+        { x: 90, y: 260, label: '2' },
+        { x: 190, y: 360, label: '等于' }
+      ],
+      updatedAt: '2026-12-16T00:00:02.000Z'
+    })
+    const payload = service.lastRenderedPayload()
+    expect(payload?.waypoints).toHaveLength(3)
+    expect(payload?.waypoints?.[0]).toEqual({ x: 550, y: 767, clickPulse: true, label: '1' })
+    expect(payload?.pointer).toEqual({ x: 700, y: 867, clickPulse: true, label: '等于' })
+    expect(fake.win.showInactive).toHaveBeenCalledTimes(1)
+    service.dispose()
   })
 })

@@ -1496,10 +1496,17 @@ export async function dispatchRuntimeEvent(
       if (event.usage) sink.onUsage?.(usageFromCore(event.usage), event.seq, event.turnId)
       return
     case 'turn_completed':
+      if (event.threadId) cuaActivityStore.completeThread(event.threadId)
+      sink.onTurnComplete({
+        reason: event.reason === 'aborted' ? 'aborted' : 'completed',
+        threadId: event.threadId,
+        turnId: event.turnId
+      })
+      return
     case 'turn_aborted':
       if (event.threadId) cuaActivityStore.clearThread(event.threadId)
       sink.onTurnComplete({
-        reason: event.reason === 'aborted' ? 'aborted' : event.kind === 'turn_aborted' ? 'aborted' : 'completed',
+        reason: 'aborted',
         threadId: event.threadId,
         turnId: event.turnId
       })

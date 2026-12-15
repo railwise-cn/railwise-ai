@@ -440,4 +440,94 @@ describe('CuaDriverToolProvider', () => {
     )
     expect(prompts).toBe(1)
   })
+
+  it('enriches get_window_state with tree_format=both internally, strips bulky elements before returning to LLM, and emits waypoints + readable step labels on run_steps', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-waypoints-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: '/usr/local/bin/cua-driver',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+    const activities: CuaActivitySnapshot[] = []
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      onActivity: (snap) => activities.push(snap),
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'list_apps') {
+            return { structuredContent: { apps: [{ pid: 48913, name: '计算器', bundle_id: 'com.apple.calculator' }] }, content: [] }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: {
+                windows: [{ pid: 48913, window_id: 4266, title: '计算器', bounds: { x: 510, y: 507, width: 230, height: 408 } }]
+              },
+              content: []
+            }
+          }
+          if (input.name === 'get_window_state') {
+            return {
+              structuredContent: {
+                pid: 48913,
+                window_id: 4266,
+                snapshot_id: 's00000001',
+                tree_format: 'both',
+                tree_markdown: '- [14] AXButton (1)\n- [15] AXButton (2)\n- [21] AXButton (等于)',
+                elements: [
+                  { element_token: 's00000001:14', label: '1', frame: { x: 520, y: 740, width: 44, height: 44 } },
+                  { element_token: 's00000001:15', label: '2', frame: { x: 572, y: 740, width: 44, height: 44 } },
+                  { element_token: 's00000001:21', label: '等于', frame: { x: 676, y: 840, width: 44, height: 44 } }
+                ]
+              },
+              content: [{ type: 'text', text: 'snapshot_id=s00000001' }]
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'run_steps: 3/3 ok' }] }
+        }
+      })
+    })
+
+    await provider.tools.find((t) => t.name === 'cua_list_apps')!.execute({}, makeContext())
+    await provider.tools.find((t) => t.name === 'cua_list_windows')!.execute({ pid: 48913 }, makeContext())
+    const gwsRes = await provider.tools.find((t) => t.name === 'cua_get_window_state')!.execute({ pid: 48913, window_id: 4266 }, makeContext())
+    // Driver received tree_format: 'both', but LLM result stripped `elements` to save tokens!
+    const gwsCall = driverCalls.find((c) => c.name === 'get_window_state')!
+    expect(gwsCall.arguments.tree_format).toBe('both')
+    const sc = (gwsRes.output as { structuredContent?: Record<string, unknown> }).structuredContent
+    expect(sc?.elements).toBeUndefined()
+    expect(sc?.tree_format).toBe('markdown')
+
+    await provider.tools.find((t) => t.name === 'cua_run_steps')!.execute(
+      {
+        pid: 48913,
+        window_id: 4266,
+        steps: [
+          { tool: 'click', args: { element_token: 's00000001:14' } },
+          { tool: 'click', args: { element_token: 's00000001:15' } },
+          { tool: 'click', args: { element_token: 's00000001:21' } }
+        ]
+      },
+      makeContext()
+    )
+    const runStepsCall = driverCalls.find((c) => c.name === 'run_steps')!
+    // Foreground multi-step defaults to smooth 220ms pacing so user sees cursor click each button
+    expect(runStepsCall.arguments.delay_ms).toBe(220)
+    const runStepActivity = activities.find((a) => a.actionKind === 'run_steps')
+    expect(runStepActivity?.actionSummary).toContain('1 → 2 → 等于')
+    expect(runStepActivity?.actionWaypoints).toEqual([
+      { x: 32, y: 255, label: '1' },
+      { x: 84, y: 255, label: '2' },
+      { x: 188, y: 355, label: '等于' }
+    ])
+  })
 })
