@@ -740,7 +740,7 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
                         <button
                           type="button"
                           onClick={() => void handleRelaunch()}
-                          className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 text-[12px] font-semibold text-white hover:bg-amber-700"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 text-[12px] font-semibold text-white hover:bg-amber-700"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>{zh ? '立即重启 RailWise AI 使屏幕录制生效' : 'Relaunch RailWise AI to apply Screen Recording'}</span>

@@ -248,13 +248,13 @@ export function CuaComposerPopover({
           data-testid="cua-popover-toggle"
           disabled={busy}
           onClick={() => void handleToggleEnabled()}
-          className={`relative inline-flex h-6 w-10.5 shrink-0 items-center rounded-full p-0.5 transition disabled:opacity-50 ${
+          className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full p-0.5 transition disabled:opacity-50 ${
             isReady ? 'bg-emerald-500' : 'bg-ds-border'
           }`}
         >
           <span
-            className={`h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
-              isReady ? 'translate-x-4.5' : 'translate-x-0'
+            className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+              isReady ? 'translate-x-4' : 'translate-x-0'
             }`}
           />
         </button>
@@ -403,7 +403,7 @@ export function CuaComposerPopover({
             <button
               type="button"
               onClick={() => void handleRelaunch()}
-              className="inline-flex h-6.5 shrink-0 items-center gap-1 rounded-md bg-amber-600 px-2 text-[11px] font-semibold text-white hover:bg-amber-700"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-amber-600 px-2 text-[11px] font-semibold text-white hover:bg-amber-700"
             >
               <RotateCcw className="h-3 w-3" />
               <span>{zh ? '重启生效' : 'Restart'}</span>
@@ -414,7 +414,7 @@ export function CuaComposerPopover({
               disabled={testing}
               data-testid="cua-popover-selftest-btn"
               onClick={() => void handleRunSelfTest()}
-              className="inline-flex h-6.5 shrink-0 items-center gap-1 rounded-md border border-ds-border bg-ds-subtle px-2 text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-ds-border bg-ds-subtle px-2 text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${testing ? 'animate-spin' : ''}`} />
               <span>{zh ? '连接检测' : 'Test'}</span>

@@ -297,7 +297,7 @@ export function CuaLiveControlBar({
                 type="button"
                 data-testid="cua-focus-target-btn"
                 onClick={handleFocusTarget}
-                className="inline-flex h-6.5 items-center gap-1 rounded-md border border-ds-border bg-ds-subtle px-2 text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-subtle px-2 text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover"
               >
                 <ExternalLink className="h-3 w-3" />
                 <span>{zh ? '切到窗口' : 'Show App'}</span>
@@ -307,7 +307,7 @@ export function CuaLiveControlBar({
               <button
                 type="button"
                 onClick={() => setCompletedPreviewExpanded((prev) => !prev)}
-                className="inline-flex h-6.5 items-center gap-1 rounded-md border border-ds-border bg-ds-subtle px-2 text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border bg-ds-subtle px-2 text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover"
               >
                 <span>{zh ? '最终画面' : 'Snapshot'}</span>
                 {completedPreviewExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
@@ -317,7 +317,7 @@ export function CuaLiveControlBar({
               type="button"
               aria-label={t('close')}
               onClick={() => cuaActivityStore.clearThread(activity.threadId)}
-              className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
