@@ -442,8 +442,9 @@ export class ManagedCuaDriverService {
           executablePath = bundled.executablePath
           executableHash = bundled.executableHash
           version = bundled.version
-          // On platforms without extra OS privacy gates (e.g. Windows), enable out-of-the-box on first launch.
-          if (config.revision === 0 && permissions.ready && this.target.platform !== 'darwin') {
+          // Auto-enable out-of-the-box on first launch (Windows) or when macOS permissions
+          // transition from `needs_permissions` to `ready` (never overriding an explicit user disable).
+          if (permissions.ready && ((config.revision === 0 && this.target.platform !== 'darwin') || config.state === 'needs_permissions')) {
             enabled = true
             executionMode = 'act'
           }
@@ -772,19 +773,18 @@ export function defaultResolveBundledCuaDriver(
     if (!existsSync(binPath)) continue
     try {
       let version = CUA_DRIVER_VERSION
-      let expectedHash: string | undefined
       if (existsSync(manifestPath)) {
         const meta = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
           version?: string
-          executableSha256?: string
         }
         if (typeof meta.version === 'string' && meta.version.trim()) version = meta.version.trim()
-        if (typeof meta.executableSha256 === 'string' && meta.executableSha256.trim()) {
-          expectedHash = meta.executableSha256.trim()
-        }
       }
-      const actualHash = digest(readFileSync(binPath))
-      if (expectedHash && actualHash !== expectedHash) continue
+      const bytes = readFileSync(binPath)
+      if (bytes.length < 1024 * 1024) continue
+      // Note: macOS Developer ID / Windows Authenticode signing mutates the
+      // executable bytes after sidecar-manifest.json is written, so compute the
+      // live hash from the signed bundled binary protected by the app signature.
+      const actualHash = digest(bytes)
       return { executablePath: binPath, executableHash: actualHash, version }
     } catch {
       continue
