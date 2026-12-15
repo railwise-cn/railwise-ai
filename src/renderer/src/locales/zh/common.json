@@ -5435,8 +5435,9 @@
   "cuaDriverModeObserve": "仅观察截屏（只读安全）",
   "cuaDriverModeAct": "允许键鼠操控（受权限与按应用授权约束）",
   "cuaDriverDeliveryLabel": "窗口投递策略",
-  "cuaDriverDeliveryBackground": "后台静默优先（不抢焦点）",
-  "cuaDriverDeliveryForeground": "允许前台激活操控",
+  "cuaDriverDeliverySmart": "智能后台优先（不支持时自动短暂前置并还原焦点 · 推荐）",
+  "cuaDriverDeliveryBackground": "严格纯后台（不激活窗口）",
+  "cuaDriverDeliveryForeground": "始终前台激活操控",
   "cuaDriverShowVisualOverlay": "在目标桌面窗口显示钴蓝高亮边框与点击提示（鼠标可穿透）",
   "cuaDriverShowLivePreview": "在对话区上方显示实时操作画面小窗与急停接管条",
   "cuaDriverBlockedAppsLabel": "额外屏蔽应用列表（可选）",
@@ -5457,5 +5458,9 @@
   "cuaLiveVisionModelHint": "当前模型不支持查看桌面截图，建议切换为 DeepSeek V4.1 Flash 以获得完整视觉操控能力。",
   "cuaLiveSwitchFlash": "切换 DeepSeek V4.1 Flash",
   "cuaApprovalRememberApp": "始终允许此应用",
-  "cuaApprovalRemembered": "已记住该应用授权"
+  "cuaApprovalRemembered": "已记住该应用授权",
+  "cuaComposerLabel": "电脑操控",
+  "cuaComposerReadyTitle": "电脑操控（CUA Driver）已就绪，点击查看自检或调整设置",
+  "cuaComposerSetupTitle": "首次启用电脑操控：打开驱动安装与拖入权限引导向导",
+  "cuaWizardInstallFailed": "CUA Driver 安装失败，请检查网络或重试。"
 }

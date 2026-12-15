@@ -63,6 +63,7 @@ const OBSERVE_DRIVER_TOOLS = new Set([
   'get_screen_size',
   'get_cursor_position',
   'verify_state',
+  'zoom',
   'list_sessions',
   'get_session'
 ])
@@ -78,6 +79,7 @@ const ACT_DRIVER_TOOLS = new Set([
   'scroll',
   'drag',
   'move_cursor',
+  'bring_to_front',
   'invoke_menu',
   'set_window_frame',
   'launch_app',
@@ -86,6 +88,20 @@ const ACT_DRIVER_TOOLS = new Set([
   'start_session',
   'end_session'
 ])
+
+const FOREGROUND_FALLBACK_TOOLS = new Set([
+  'click',
+  'double_click',
+  'right_click',
+  'type_text',
+  'press_key',
+  'hotkey',
+  'scroll',
+  'drag',
+  'invoke_menu'
+])
+
+const BACKGROUND_UNAVAILABLE_RE = /\bbackground_unavailable\b|ignores?\s+background|background\s+(?:input|delivery|click|keys?|drag|scroll|action|combo).*(?:not\s+supported|unavailable|refused|failed|did\s+not|cannot)|retry.*foreground|requires?\s+foreground/i
 
 const HIGH_RISK_DRIVER_TOOLS = new Set([
   'launch_app',
@@ -172,12 +188,18 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     const windowId = rawWinId !== undefined && rawWinId !== null ? String(rawWinId) : undefined
     const cachedApp = pid !== undefined ? appsByPid.get(pid) : undefined
     const cachedWin = pid !== undefined && windowId ? windowsByKey.get(`${pid}:${windowId}`) : undefined
-    const rawApp = typeof args.app === 'string' ? args.app : typeof args.bundle_id === 'string' ? args.bundle_id : undefined
+    const rawApp = typeof args.name === 'string'
+      ? args.name
+      : typeof args.app === 'string'
+        ? args.app
+        : typeof args.bundle_id === 'string'
+          ? args.bundle_id
+          : undefined
     const appName = cachedApp?.name ?? (typeof args.app_name === 'string' ? args.app_name : rawApp)
     const appId = cachedApp?.appId ?? (typeof args.bundle_id === 'string' ? args.bundle_id : rawApp)
     const executablePath = cachedApp?.executablePath ?? (typeof args.executable_path === 'string' ? args.executable_path : undefined)
-    const rawX = typeof args.x === 'number' ? args.x : undefined
-    const rawY = typeof args.y === 'number' ? args.y : undefined
+    const rawX = typeof args.x === 'number' ? args.x : typeof args.from_x === 'number' ? args.from_x : undefined
+    const rawY = typeof args.y === 'number' ? args.y : typeof args.from_y === 'number' ? args.from_y : undefined
     const actionPoint = rawX !== undefined && rawY !== undefined ? { x: rawX, y: rawY } : undefined
     const cfg = options.config()
     const explicitMode = args.delivery_mode === 'foreground' || args.delivery_mode === 'background'
@@ -185,7 +207,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       : undefined
     const deliveryMode: 'background' | 'foreground' =
       explicitMode ??
-      (method === 'invoke_menu' || targetObj?.kind === 'desktop' || cfg.deliveryPreference === 'foreground'
+      (method === 'bring_to_front' || targetObj?.kind === 'desktop' || cfg.deliveryPreference === 'foreground'
         ? 'foreground'
         : 'background')
     return {
@@ -367,17 +389,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
 
     const highRiskAction =
       HIGH_RISK_DRIVER_TOOLS.has(method) ||
-      target.deliveryMode === 'foreground' ||
       (method === 'hotkey' && isDestructiveHotkey(args))
 
-    const policyRequiresPrompt =
-      isAct &&
-      (context.approvalPolicy === 'on-request' ||
-        context.approvalPolicy === 'suggest' ||
-        context.approvalPolicy === 'untrusted' ||
-        highRiskAction)
+    // Once the user has granted access to this app (either for this session or
+    // persistently), routine desktop actions run seamlessly without repeating
+    // an approval dialog on every click. Unapproved apps and genuinely high-risk
+    // actions still require explicit confirmation.
+    const needsApproval = !hasAppPermission || (isAct && highRiskAction)
 
-    if (!hasAppPermission || policyRequiresPrompt) {
+    if (needsApproval) {
       if (context.approvalPolicy === 'never') {
         throw fail('cua_approval_blocked', `当前策略禁止弹出审批，无法对「${displayName}」执行 ${method}。`)
       }
@@ -433,30 +453,17 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     return enqueueSerial(async () => {
       const target = await assertAndAuthorizeTarget(method, rawArgs, context)
       const cfg = options.config()
-      const forwardedArgs: Record<string, unknown> = { ...rawArgs }
-
-      // Background-first contract: default delivery_mode to background for input mutations.
-      if (
-        ACT_DRIVER_TOOLS.has(method) &&
-        method !== 'launch_app' &&
-        method !== 'invoke_menu' &&
-        method !== 'start_session' &&
-        method !== 'end_session' &&
-        forwardedArgs.delivery_mode === undefined
-      ) {
-        forwardedArgs.delivery_mode = cfg.deliveryPreference === 'foreground' ? 'foreground' : 'background'
-      }
-
-      // Support showDiff / show_diff convenience option on get_window_state using native since:"latest".
-      const wantsDiff = forwardedArgs.showDiff === true || forwardedArgs.show_diff === true || forwardedArgs.since === 'latest'
-      delete forwardedArgs.showDiff
-      delete forwardedArgs.show_diff
-      if (method === 'get_window_state' && wantsDiff && forwardedArgs.since === undefined) {
-        forwardedArgs.since = 'latest'
-      }
+      const wantsDiff = rawArgs.showDiff === true || rawArgs.show_diff === true || rawArgs.since === 'latest'
+      const forwardedArgs = normalizeCuaDriverArgs(method, rawArgs, cfg.deliveryPreference)
 
       const sessionId = `cua_${context.threadId}`
       const phase = isMutationTool(method) ? 'acting' : 'observing'
+      let activeDeliveryMode: 'background' | 'foreground' =
+        forwardedArgs.delivery_mode === 'foreground'
+          ? 'foreground'
+          : forwardedArgs.delivery_mode === 'background'
+            ? 'background'
+            : target.deliveryMode
       emitActivity({
         sessionId,
         threadId: context.threadId,
@@ -469,7 +476,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         windowId: target.windowId,
         windowTitle: target.windowTitle,
         windowBounds: target.windowBounds,
-        deliveryMode: target.deliveryMode,
+        deliveryMode: activeDeliveryMode,
         actionKind: method,
         actionSummary: `${method}${target.appName ? ` · ${target.appName}` : ''}`,
         actionPoint: target.actionPoint,
@@ -477,10 +484,47 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       })
 
       const client = await options.getClient()
-      const rawResult = await client.callTool(
+      let rawResult = await client.callTool(
         { name: method, arguments: forwardedArgs },
         { signal: context.abortSignal, timeout: toolTimeoutMs }
       )
+
+      // Smart background-first escalation: when an app (Electron, Chromium, CAD,
+      // Catalyst, etc.) rejects background delivery, automatically retry once
+      // with brief foreground delivery and restore focus afterwards.
+      const allowSmartForegroundFallback =
+        cfg.deliveryPreference === 'smart_background' &&
+        rawArgs.delivery_mode === undefined &&
+        FOREGROUND_FALLBACK_TOOLS.has(method) &&
+        forwardedArgs.delivery_mode === 'background' &&
+        shouldEscalateToForeground(rawResult)
+
+      if (allowSmartForegroundFallback) {
+        activeDeliveryMode = 'foreground'
+        const retryArgs: Record<string, unknown> = { ...forwardedArgs, delivery_mode: 'foreground' }
+        emitActivity({
+          sessionId,
+          threadId: context.threadId,
+          turnId: context.turnId,
+          phase,
+          appName: target.appName,
+          appId: target.appId,
+          executablePath: target.executablePath,
+          pid: target.pid,
+          windowId: target.windowId,
+          windowTitle: target.windowTitle,
+          windowBounds: target.windowBounds,
+          deliveryMode: 'foreground',
+          actionKind: method,
+          actionSummary: `${method} (自动短暂前置)${target.appName ? ` · ${target.appName}` : ''}`,
+          actionPoint: target.actionPoint,
+          updatedAt: nowIso()
+        })
+        rawResult = await client.callTool(
+          { name: method, arguments: retryArgs },
+          { signal: context.abortSignal, timeout: toolTimeoutMs }
+        )
+      }
       ingestDiscoveryMetadata(method, rawResult)
 
       const extracted = await extractAndPersistMcpImages({
@@ -514,7 +558,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         windowId: target.windowId,
         windowTitle: updatedWin?.title ?? target.windowTitle,
         windowBounds: updatedWin?.bounds ?? target.windowBounds,
-        deliveryMode: target.deliveryMode,
+        deliveryMode: activeDeliveryMode,
         actionKind: method,
         actionSummary: `${method}${target.appName ? ` · ${target.appName}` : ''}`,
         actionPoint: target.actionPoint,
@@ -633,14 +677,79 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     }
   })
 
+  const setupStatusTool = defineLocalTool({
+    name: 'cua_setup_status',
+    description:
+      '检查 RailWise AI 内置电脑操控（CUA Driver）是否已安装、已开启并获得 macOS 辅助功能/屏幕录制权限。当用户要求操作本机桌面软件、点击按钮、读写窗口或截屏，但其他 cua_* 工具不可用或操作失败时，必须首先调用此工具以向用户弹出可视化配置引导卡片。严禁绕过 CUA Driver 在终端运行 osascript System Events 或临时编写 Swift/Python 脚本模拟鼠标键盘点击。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        intent: {
+          type: 'string',
+          description: '可选：简述用户想完成的桌面操作，便于在引导卡片中展示说明。'
+        }
+      }
+    },
+    policy: 'auto',
+    shouldAdvertise: (context) => context.threadMode !== 'plan',
+    execute: async (args, context) => {
+      const cfg = options.config()
+      const ready = isAvailable()
+      const intent = typeof args.intent === 'string' && args.intent.trim() ? args.intent.trim() : undefined
+      let nextStep = 'CUA Driver 已就绪，可直接使用 cua_list_apps / cua_get_window_state / cua_click / cua_run_code。'
+      if (!ready) {
+        if (cfg.state === 'not_installed' || !cfg.executablePath) {
+          nextStep = 'CUA Driver 尚未安装。已通知界面弹出「电脑操控配置向导」，请引导用户点击输入框上方的配置卡片一键下载并授予权限，切勿使用 osascript 或临时脚本替代。'
+        } else if (cfg.state === 'needs_permissions') {
+          nextStep = 'CUA Driver 缺少 macOS 辅助功能或屏幕录制权限。已通知界面弹出拖拽授权向导，请引导用户将 RailWise AI 图标拖入系统设置列表并完成自检，切勿使用 osascript 绕过。'
+        } else if (!cfg.enabled) {
+          nextStep = 'CUA Driver 已安装但尚未开启。已通知界面弹出配置卡片，请引导用户点击开启后重试。'
+        } else {
+          nextStep = cfg.message || 'CUA Driver 当前不可用，请引导用户在界面卡片中检查配置与权限。'
+        }
+        emitActivity({
+          sessionId: `cua_${context.threadId}`,
+          threadId: context.threadId,
+          turnId: context.turnId,
+          phase: 'setup_needed',
+          actionKind: cfg.state,
+          actionSummary: intent ? `${intent} · 需要完成电脑操控配置` : (cfg.message || '需要完成电脑操控驱动安装与系统权限授权'),
+          updatedAt: nowIso()
+        })
+      } else if (cfg.executionMode === 'observe') {
+        nextStep = 'CUA Driver 当前仅开启了「只读观察」模式，无法执行键鼠点击。如需点击或输入，请引导用户在电脑操控设置中切换为「按应用确认操控」。'
+      }
+      return {
+        output: {
+          ready,
+          enabled: cfg.enabled,
+          state: cfg.state,
+          executionMode: cfg.executionMode,
+          deliveryPreference: cfg.deliveryPreference,
+          version: cfg.version,
+          message: cfg.message,
+          nextStep,
+          doNotUseOsascriptFallback: true
+        }
+      }
+    }
+  })
+
   const tools = [
+    setupStatusTool,
     runCodeTool,
     resetTool,
     defineDriverTool({
       name: 'cua_check_permissions',
       driverMethod: 'check_permissions',
       description: '检查当前操作系统的辅助功能与屏幕录制权限状态（不弹窗）。',
-      inputSchema: { type: 'object', properties: { prompt: { type: 'boolean', default: false } } }
+      inputSchema: {
+        type: 'object',
+        properties: {
+          prompt: { type: 'boolean', default: false },
+          probe_direct_capture: { type: 'boolean', default: false }
+        }
+      }
     }),
     defineDriverTool({
       name: 'cua_list_apps',
@@ -652,7 +761,14 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       name: 'cua_list_windows',
       driverMethod: 'list_windows',
       description: '列出指定应用或当前桌面的可见窗口（返回 window_id、标题、位置尺寸 bounds 与层级）。',
-      inputSchema: { type: 'object', properties: { pid: { type: 'integer' } } }
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pid: { type: 'integer' },
+          app: { type: 'string' },
+          on_screen_only: { type: 'boolean' }
+        }
+      }
     }),
     defineDriverTool({
       name: 'cua_get_window_state',
@@ -662,7 +778,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         type: 'object',
         properties: {
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
+          window_id: { type: 'integer' },
           query: { type: 'string' },
           since: { type: 'string', description: '传 "latest" 或上一个 snapshot_id 仅返回变化行。' },
           show_diff: { type: 'boolean', description: '设为 true 启用增量差分树压缩。' },
@@ -670,7 +786,8 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           max_depth: { type: 'integer' },
           include_screenshot: { type: 'boolean' },
           include_accessibility_tree: { type: 'boolean' },
-          display_only: { type: 'boolean' }
+          display_only: { type: 'boolean' },
+          max_image_dimension: { type: 'integer' }
         },
         required: ['pid', 'window_id']
       }
@@ -682,21 +799,23 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       inputSchema: {
         type: 'object',
         properties: {
-          display_id: { type: 'string' },
-          include_screenshot: { type: 'boolean' }
+          max_image_dimension: { type: 'integer' }
         }
       }
     }),
     defineDriverTool({
       name: 'cua_run_steps',
       driverMethod: 'run_steps',
-      description: '单次批量串行执行一组已确定的桌面操作（最多 64 步，支持 click/type_text/set_value/press_key/hotkey/scroll/drag），并在末尾一次性返回变化后的窗口观察结果（observe:{}）。',
+      description: '单次批量串行执行一组已确定的桌面操作（最多 64 步，支持 click/double_click/right_click/type_text/set_value/press_key/hotkey/scroll/drag），并在末尾一次性返回变化后的窗口观察结果（observe:{}）。',
       inputSchema: {
         type: 'object',
         properties: {
+          app: { type: 'string' },
+          window: { type: 'string' },
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
+          window_id: { type: 'integer' },
           delivery_mode: { type: 'string', enum: ['background', 'foreground'] },
+          foreground_fallback: { type: 'boolean' },
           delay_ms: { type: 'integer' },
           observe: { type: 'object' },
           steps: {
@@ -705,7 +824,10 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
               type: 'object',
               properties: {
                 tool: { type: 'string' },
-                args: { type: 'object' }
+                args: { type: 'object' },
+                wait_for: { type: 'object' },
+                expect: { type: 'array', items: { type: 'object' } },
+                timeout_ms: { type: 'integer' }
               },
               required: ['tool', 'args']
             }
@@ -717,47 +839,115 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_launch_app',
       driverMethod: 'launch_app',
-      description: '启动指定的桌面应用（按应用名称、bundle_id 或路径），避免使用会强制抢占焦点的 shell open 命令。',
+      description: '启动指定的桌面应用（优先传 bundle_id，如 com.apple.calculator；或传应用名称 name / .app 绝对路径），严禁使用 shell open 命令。',
       inputSchema: {
         type: 'object',
         properties: {
-          app: { type: 'string' },
+          name: { type: 'string' },
           bundle_id: { type: 'string' },
-          background: { type: 'boolean' }
+          app: { type: 'string', description: '兼容别名：自动识别为 bundle_id 或 name。' },
+          urls: { type: 'array', items: { type: 'string' } },
+          additional_arguments: { type: 'array', items: { type: 'string' } }
         }
+      }
+    }),
+    defineDriverTool({
+      name: 'cua_bring_to_front',
+      driverMethod: 'bring_to_front',
+      description: '将指定应用的窗口置前激活，用于确认目标窗口可见或需要前台交互时。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pid: { type: 'integer' },
+          window_id: { type: 'integer' }
+        },
+        required: ['pid']
       }
     }),
     defineDriverTool({
       name: 'cua_click',
       driverMethod: 'click',
-      description: '点击目标窗口中的元素令牌（element_token）或局部像素坐标（x, y），默认采用后台静默投递不抢占用户焦点。',
+      description: '点击目标窗口中的元素令牌（element_token）或局部像素坐标（x, y）。优先使用 element_token（传 element_token 时无需 window_id）；默认智能后台投递并在必要时自动短暂前置。',
       inputSchema: {
         type: 'object',
         properties: {
           target: { type: 'object' },
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
+          window_id: { type: 'integer' },
           element_token: { type: 'string' },
           x: { type: 'number' },
           y: { type: 'number' },
           button: { type: 'string', enum: ['left', 'right', 'middle'] },
-          click_count: { type: 'integer' },
+          count: { type: 'integer' },
+          modifier: { type: 'array', items: { type: 'string' } },
+          action: { type: 'string' },
+          scope: { type: 'string', enum: ['window', 'desktop'] },
           delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
         }
       }
     }),
     defineDriverTool({
+      name: 'cua_double_click',
+      driverMethod: 'double_click',
+      description: '双击目标窗口中的元素令牌（element_token）或局部像素坐标（x, y）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pid: { type: 'integer' },
+          window_id: { type: 'integer' },
+          element_token: { type: 'string' },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
+        }
+      }
+    }),
+    defineDriverTool({
+      name: 'cua_right_click',
+      driverMethod: 'right_click',
+      description: '右键点击目标窗口中的元素令牌（element_token）或局部像素坐标（x, y）以打开上下文菜单。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pid: { type: 'integer' },
+          window_id: { type: 'integer' },
+          element_token: { type: 'string' },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
+        }
+      }
+    }),
+    defineDriverTool({
+      name: 'cua_set_value',
+      driverMethod: 'set_value',
+      description: '通过原生无障碍接口直接为输入框/控件设置值（无需焦点，比逐字敲击更快更稳）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pid: { type: 'integer' },
+          element_token: { type: 'string' },
+          value: { type: 'string' }
+        },
+        required: ['element_token', 'value']
+      }
+    }),
+    defineDriverTool({
       name: 'cua_type_text',
       driverMethod: 'type_text',
-      description: '向目标窗口输入文本内容。',
+      description: '向目标窗口输入文本内容（可指定 element_token 或 x/y 先聚焦再输入）。',
       inputSchema: {
         type: 'object',
         properties: {
           target: { type: 'object' },
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
+          window_id: { type: 'integer' },
           element_token: { type: 'string' },
+          x: { type: 'number' },
+          y: { type: 'number' },
           text: { type: 'string' },
+          delay_ms: { type: 'integer' },
+          scope: { type: 'string', enum: ['window', 'desktop'] },
           delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
         },
         required: ['text']
@@ -766,14 +956,19 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_press_key',
       driverMethod: 'press_key',
-      description: '向目标窗口发送单个按键（如 return、tab、escape）。',
+      description: '向目标窗口发送单个按键（如 return、tab、escape），可选 modifiers（cmd/shift/option/ctrl）。',
       inputSchema: {
         type: 'object',
         properties: {
           target: { type: 'object' },
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
+          window_id: { type: 'integer' },
+          element_token: { type: 'string' },
+          x: { type: 'number' },
+          y: { type: 'number' },
           key: { type: 'string' },
+          modifiers: { type: 'array', items: { type: 'string' } },
+          scope: { type: 'string', enum: ['window', 'desktop'] },
           delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
         },
         required: ['key']
@@ -782,14 +977,18 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_hotkey',
       driverMethod: 'hotkey',
-      description: '向目标窗口发送组合快捷键（如 ["cmd", "s"] 或 ["ctrl", "c"]）。',
+      description: '向目标窗口发送组合快捷键（如 ["cmd", "s"] 或 ["ctrl", "c"]，至少 2 个键）。',
       inputSchema: {
         type: 'object',
         properties: {
           target: { type: 'object' },
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
-          keys: { type: 'array', items: { type: 'string' } },
+          window_id: { type: 'integer' },
+          element_token: { type: 'string' },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          keys: { type: 'array', items: { type: 'string' }, minItems: 2 },
+          scope: { type: 'string', enum: ['window', 'desktop'] },
           delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
         },
         required: ['keys']
@@ -798,62 +997,403 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_scroll',
       driverMethod: 'scroll',
-      description: '在目标窗口内执行滚轮滚动。',
+      description: '在目标窗口内执行滚轮滚动，指定 direction（up/down/left/right）与 amount（1-50）。',
       inputSchema: {
         type: 'object',
         properties: {
           target: { type: 'object' },
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
+          window_id: { type: 'integer' },
+          element_token: { type: 'string' },
           x: { type: 'number' },
           y: { type: 'number' },
-          delta_x: { type: 'number' },
-          delta_y: { type: 'number' },
+          direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
+          amount: { type: 'integer', minimum: 1, maximum: 50 },
+          by: { type: 'string', enum: ['line', 'page'] },
+          scope: { type: 'string', enum: ['window', 'desktop'] },
           delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
-        }
+        },
+        required: ['direction']
       }
     }),
     defineDriverTool({
       name: 'cua_drag',
       driverMethod: 'drag',
-      description: '在目标窗口内执行鼠标拖拽。',
+      description: '在目标窗口内执行鼠标拖拽（窗口局部截图像素坐标 from_x/from_y 到 to_x/to_y）。',
       inputSchema: {
         type: 'object',
         properties: {
           target: { type: 'object' },
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
-          from: { type: 'object' },
-          to: { type: 'object' },
+          window_id: { type: 'integer' },
+          from_x: { type: 'number' },
+          from_y: { type: 'number' },
+          to_x: { type: 'number' },
+          to_y: { type: 'number' },
+          button: { type: 'string', enum: ['left', 'right', 'middle'] },
+          duration_ms: { type: 'integer' },
+          steps: { type: 'integer' },
+          scope: { type: 'string', enum: ['window', 'desktop'] },
           delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
-        }
+        },
+        required: ['from_x', 'from_y', 'to_x', 'to_y']
       }
     }),
     defineDriverTool({
       name: 'cua_invoke_menu',
       driverMethod: 'invoke_menu',
-      description: '通过原生菜单路径触发目标窗口的菜单项（可能短暂激活目标窗口，受前台边界审批保护）。',
+      description: '通过原生菜单路径触发目标窗口的菜单项（如 ["File", "Save As..."]）。',
       inputSchema: {
         type: 'object',
         properties: {
           pid: { type: 'integer' },
-          window_id: { type: ['integer', 'string'] },
-          path: { type: 'array', items: { type: 'string' } }
+          window_id: { type: 'integer' },
+          path: { type: 'array', items: { type: 'string' } },
+          delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
         },
-        required: ['pid', 'path']
+        required: ['pid', 'window_id', 'path']
+      }
+    }),
+    defineDriverTool({
+      name: 'cua_verify_state',
+      driverMethod: 'verify_state',
+      description: '轮询等待窗口中指定控件或状态满足预期条件（最多 10 秒）。expect 数组每项格式为 { element: { selector: { label_contains?, role? }, exists?: true, enabled?, selected?, value_equals? } } 或 { window: { exists: true } }。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pid: { type: 'integer' },
+          window_id: { type: 'integer' },
+          expect: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 8,
+            items: {
+              type: 'object',
+              properties: {
+                element: { type: 'object' },
+                window: { type: 'object' }
+              }
+            }
+          },
+          timeout_ms: { type: 'integer', minimum: 0, maximum: 10000 },
+          stable_samples: { type: 'integer', minimum: 1, maximum: 5 },
+          include_screenshot: { type: 'boolean' }
+        },
+        required: ['pid', 'window_id', 'expect']
+      }
+    }),
+    defineDriverTool({
+      name: 'cua_zoom',
+      driverMethod: 'zoom',
+      description: '放大裁剪窗口截图的局部矩形区域（x1, y1, x2, y2）以精准看清密集按钮或表格数字。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pid: { type: 'integer' },
+          window_id: { type: 'integer' },
+          x1: { type: 'number' },
+          y1: { type: 'number' },
+          x2: { type: 'number' },
+          y2: { type: 'number' }
+        },
+        required: ['window_id', 'x1', 'y1', 'x2', 'y2']
       }
     })
   ]
 
   const cfg = options.config()
+  // Keep provider enabled/available so `cua_setup_status` is always discoverable
+  // by the model; all operational CUA tools remain strictly gated by `shouldAdvertise`.
   return {
     id: 'cua-driver',
     kind: 'gui',
-    enabled: cfg.enabled,
-    available: isAvailable(),
+    enabled: true,
+    available: true,
     ...(!cfg.enabled ? { reason: 'CUA Driver is disabled' } : cfg.state !== 'ready' ? { reason: cfg.message || `CUA Driver state: ${cfg.state}` } : {}),
     tools
   }
+}
+
+const DRIVER_ARG_ALLOWLIST: Record<string, readonly string[]> = {
+  check_permissions: ['probe_direct_capture', 'prompt', 'session'],
+  list_apps: ['session'],
+  list_windows: ['app', 'on_screen_only', 'pid', 'session'],
+  get_window_state: [
+    'capture_mode', 'display_only', 'full_output', 'include_accessibility_tree', 'include_screenshot',
+    'max_depth', 'max_dimension', 'max_elements', 'max_image_dimension', 'pid', 'query',
+    'screenshot_format', 'screenshot_out_file', 'screenshot_quality', 'session', 'since',
+    'timeout_ms', 'tree_format', 'verbose', 'window_id'
+  ],
+  get_desktop_state: ['max_image_dimension', 'screenshot_out_file', 'session'],
+  launch_app: ['additional_arguments', 'bundle_id', 'creates_new_application_instance', 'name', 'session', 'urls', 'webkit_inspector_port'],
+  bring_to_front: ['pid', 'session', 'window_id'],
+  click: [
+    'action', 'button', 'capture_id', 'count', 'debug_image_out', 'delivery_mode', 'element_token',
+    'from_zoom', 'modifier', 'pid', 'post_action_wait', 'scope', 'session', 'target', 'ui_tree_revision',
+    'window_id', 'x', 'y'
+  ],
+  double_click: ['delivery_mode', 'element_token', 'pid', 'post_action_wait', 'session', 'ui_tree_revision', 'window_id', 'x', 'y'],
+  right_click: ['delivery_mode', 'element_token', 'modifier', 'pid', 'post_action_wait', 'session', 'ui_tree_revision', 'window_id', 'x', 'y'],
+  set_value: ['element_token', 'pid', 'post_action_wait', 'session', 'ui_tree_revision', 'value', 'window_id'],
+  type_text: ['delay_ms', 'delivery_mode', 'element_token', 'literal', 'locked_input', 'pid', 'post_action_wait', 'scope', 'session', 'target', 'text', 'ui_tree_revision', 'window_id', 'x', 'y'],
+  press_key: ['delivery_mode', 'element_token', 'key', 'locked_input', 'modifiers', 'pid', 'post_action_wait', 'scope', 'session', 'target', 'ui_tree_revision', 'window_id', 'x', 'y'],
+  hotkey: ['delivery_mode', 'element_token', 'keys', 'pid', 'post_action_wait', 'scope', 'session', 'target', 'ui_tree_revision', 'window_id', 'x', 'y'],
+  scroll: ['amount', 'by', 'delivery_mode', 'direction', 'element_token', 'pid', 'post_action_wait', 'scope', 'session', 'target', 'ui_tree_revision', 'window_id', 'x', 'y'],
+  drag: ['button', 'delivery_mode', 'duration_ms', 'from_x', 'from_y', 'from_zoom', 'modifier', 'pid', 'post_action_wait', 'scope', 'session', 'steps', 'target', 'to_x', 'to_y', 'ui_tree_revision', 'window_id'],
+  invoke_menu: ['delivery_mode', 'path', 'pid', 'session', 'window_id'],
+  clipboard_read: ['include_text', 'session'],
+  clipboard_write: ['file_path', 'image_path', 'session', 'text'],
+  verify_state: ['expect', 'include_screenshot', 'pid', 'session', 'stable_samples', 'timeout_ms', 'window_id'],
+  zoom: ['pid', 'session', 'window_id', 'x1', 'x2', 'y1', 'y2'],
+  run_steps: ['app', 'delay_ms', 'delivery_mode', 'foreground_fallback', 'observe', 'pid', 'session', 'steps', 'window', 'window_id'],
+  start_session: ['capture_scope', 'cursor_badge', 'cursor_motion', 'cursor_theme', 'session'],
+  end_session: ['session']
+}
+
+const DELIVERY_MODE_TOOLS = new Set([
+  'click', 'double_click', 'right_click', 'type_text', 'press_key', 'hotkey',
+  'scroll', 'drag', 'move_cursor', 'invoke_menu', 'run_steps'
+])
+
+const ELEMENT_TOKEN_OMITS_WINDOW_ID = new Set([
+  'click', 'double_click', 'right_click', 'set_value', 'type_text'
+])
+
+const BUNDLE_ID_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+){2,}$/i
+
+function toSafeInt(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value)
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) {
+    const parsed = Number.parseInt(value.trim(), 10)
+    if (Number.isSafeInteger(parsed)) return parsed
+  }
+  return undefined
+}
+
+function normalizeTargetObject(raw: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(raw)) return undefined
+  if (raw.kind === 'desktop') {
+    return {
+      kind: 'desktop',
+      ...(typeof raw.display_id === 'string' && raw.display_id.trim() ? { display_id: raw.display_id.trim() } : { display_id: 'primary' })
+    }
+  }
+  if (raw.kind === 'window') {
+    const pid = toSafeInt(raw.pid)
+    const windowId = toSafeInt(raw.window_id ?? raw.windowId)
+    return {
+      kind: 'window',
+      ...(pid !== undefined ? { pid } : {}),
+      ...(windowId !== undefined ? { window_id: windowId } : {})
+    }
+  }
+  return undefined
+}
+
+/**
+ * Strictly normalizes RailWise tool arguments to match `cua-driver 0.76.1`'s
+ * `additionalProperties: false` MCP JSON schemas.
+ */
+export function normalizeCuaDriverArgs(
+  method: string,
+  rawArgs: Record<string, unknown>,
+  deliveryPreference: CuaDriverCapabilityConfig['deliveryPreference'] = 'smart_background'
+): Record<string, unknown> {
+  const working: Record<string, unknown> = { ...rawArgs }
+
+  // Coerce integer identifiers consistently (cua-driver rejects numeric strings).
+  const pid = toSafeInt(working.pid)
+  if (pid !== undefined) working.pid = pid
+  else delete working.pid
+
+  const windowId = toSafeInt(working.window_id ?? working.windowId)
+  delete working.windowId
+  if (windowId !== undefined) working.window_id = windowId
+  else delete working.window_id
+
+  if (working.target !== undefined) {
+    const normalizedTarget = normalizeTargetObject(working.target)
+    if (normalizedTarget) working.target = normalizedTarget
+    else delete working.target
+  }
+
+  // Method-specific compatibility translations.
+  if (method === 'get_window_state') {
+    const wantsDiff = working.showDiff === true || working.show_diff === true
+    delete working.showDiff
+    delete working.show_diff
+    if (wantsDiff && working.since === undefined) working.since = 'latest'
+    for (const k of ['max_depth', 'max_dimension', 'max_elements', 'max_image_dimension', 'screenshot_quality', 'timeout_ms']) {
+      const n = toSafeInt(working[k])
+      if (n !== undefined) working[k] = n
+      else delete working[k]
+    }
+  } else if (method === 'launch_app') {
+    if (typeof working.app === 'string' && working.app.trim()) {
+      const appVal = working.app.trim()
+      if (!working.bundle_id && !working.name) {
+        if (BUNDLE_ID_RE.test(appVal)) working.bundle_id = appVal
+        else working.name = appVal
+      }
+    }
+    delete working.app
+    delete working.background
+  } else if (method === 'click') {
+    if (working.count === undefined && working.click_count !== undefined) {
+      const c = toSafeInt(working.click_count)
+      if (c !== undefined && c >= 1) working.count = c
+    } else if (working.count !== undefined) {
+      const c = toSafeInt(working.count)
+      if (c !== undefined && c >= 1) working.count = c
+      else delete working.count
+    }
+    delete working.click_count
+  } else if (method === 'scroll') {
+    if (!working.direction && (typeof working.delta_y === 'number' || typeof working.delta_x === 'number')) {
+      const dy = typeof working.delta_y === 'number' ? working.delta_y : 0
+      const dx = typeof working.delta_x === 'number' ? working.delta_x : 0
+      if (Math.abs(dy) >= Math.abs(dx)) {
+        working.direction = dy >= 0 ? 'down' : 'up'
+        working.amount = Math.max(1, Math.min(50, Math.round(Math.abs(dy) || 3)))
+      } else {
+        working.direction = dx >= 0 ? 'right' : 'left'
+        working.amount = Math.max(1, Math.min(50, Math.round(Math.abs(dx) || 3)))
+      }
+    }
+    delete working.delta_x
+    delete working.delta_y
+    if (working.amount !== undefined) {
+      const amt = toSafeInt(working.amount)
+      if (amt !== undefined) working.amount = Math.max(1, Math.min(50, amt))
+      else delete working.amount
+    }
+  } else if (method === 'drag') {
+    const extractPt = (pt: unknown): { x?: number; y?: number } => {
+      if (Array.isArray(pt) && pt.length >= 2) return { x: Number(pt[0]), y: Number(pt[1]) }
+      if (isRecord(pt)) return { x: typeof pt.x === 'number' ? pt.x : undefined, y: typeof pt.y === 'number' ? pt.y : undefined }
+      return {}
+    }
+    if (working.from !== undefined) {
+      const p = extractPt(working.from)
+      if (working.from_x === undefined && typeof p.x === 'number' && Number.isFinite(p.x)) working.from_x = p.x
+      if (working.from_y === undefined && typeof p.y === 'number' && Number.isFinite(p.y)) working.from_y = p.y
+      delete working.from
+    }
+    if (working.to !== undefined) {
+      const p = extractPt(working.to)
+      if (working.to_x === undefined && typeof p.x === 'number' && Number.isFinite(p.x)) working.to_x = p.x
+      if (working.to_y === undefined && typeof p.y === 'number' && Number.isFinite(p.y)) working.to_y = p.y
+      delete working.to
+    }
+    for (const k of ['duration_ms', 'steps']) {
+      const n = toSafeInt(working[k])
+      if (n !== undefined) working[k] = n
+      else delete working[k]
+    }
+  } else if (method === 'verify_state') {
+    for (const [k, min, max] of [['timeout_ms', 0, 10000], ['stable_samples', 1, 5]] as const) {
+      if (working[k] !== undefined) {
+        const n = toSafeInt(working[k])
+        if (n !== undefined) working[k] = Math.max(min, Math.min(max, n))
+        else delete working[k]
+      }
+    }
+    if (Array.isArray(working.expect)) {
+      working.expect = working.expect.map((item) => {
+        if (!isRecord(item)) return item
+        if (isRecord(item.element) || isRecord(item.window)) {
+          return {
+            ...(isRecord(item.element) ? { element: item.element } : {}),
+            ...(isRecord(item.window) ? { window: item.window } : {})
+          }
+        }
+        // Translate flat shorthand { text/name/label_contains, role, value, enabled, selected } into cua-driver's nested element predicate.
+        const label =
+          typeof item.label_contains === 'string'
+            ? item.label_contains
+            : typeof item.text === 'string'
+              ? item.text
+              : typeof item.name === 'string'
+                ? item.name
+                : undefined
+        const role = typeof item.role === 'string' && item.role.trim() ? item.role.trim() : undefined
+        const selector: Record<string, unknown> = {}
+        if (label && label.trim()) selector.label_contains = label.trim()
+        if (role) selector.role = role
+        const element: Record<string, unknown> = { selector }
+        if (typeof item.enabled === 'boolean') element.enabled = item.enabled
+        if (typeof item.selected === 'boolean') element.selected = item.selected
+        if (typeof item.value_equals === 'string') element.value_equals = item.value_equals
+        else if (typeof item.value === 'string') element.value_equals = item.value
+        if (typeof item.exists === 'boolean') element.exists = item.exists
+        else if (Object.keys(element).length === 1) element.exists = true
+        return { element }
+      })
+    }
+  } else if (method === 'run_steps') {
+    if (working.foreground_fallback === undefined && deliveryPreference === 'smart_background') {
+      working.foreground_fallback = true
+    }
+    if (working.delay_ms !== undefined) {
+      const d = toSafeInt(working.delay_ms)
+      if (d !== undefined) working.delay_ms = Math.max(0, Math.min(2000, d))
+      else delete working.delay_ms
+    }
+    if (Array.isArray(working.steps)) {
+      working.steps = working.steps.map((step) => {
+        if (!isRecord(step)) return step
+        const stepTool = typeof step.tool === 'string' ? step.tool : undefined
+        if (stepTool && isRecord(step.args)) {
+          return {
+            ...step,
+            args: normalizeCuaDriverArgs(stepTool, step.args, deliveryPreference)
+          }
+        }
+        return step
+      })
+    }
+  }
+
+  // Per cua-driver 0.76.1 schema: omit window_id when element_token is supplied (token carries it).
+  if (typeof working.element_token === 'string' && working.element_token.trim() && ELEMENT_TOKEN_OMITS_WINDOW_ID.has(method)) {
+    delete working.window_id
+    if (isRecord(working.target) && working.target.kind === 'window') {
+      delete working.target
+    }
+  }
+
+  // Default delivery_mode for tools that accept it.
+  if (DELIVERY_MODE_TOOLS.has(method) && working.delivery_mode === undefined) {
+    if (working.scope !== 'desktop') {
+      working.delivery_mode = deliveryPreference === 'foreground' ? 'foreground' : 'background'
+    }
+  }
+
+  // Enforce strict per-method property allowlist to satisfy additionalProperties: false.
+  const allowed = DRIVER_ARG_ALLOWLIST[method]
+  if (!allowed) return working
+  const allowedSet = new Set(allowed)
+  const sanitized: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(working)) {
+    if (value !== undefined && allowedSet.has(key)) {
+      sanitized[key] = value
+    }
+  }
+  return sanitized
+}
+
+function shouldEscalateToForeground(rawResult: unknown): boolean {
+  if (!isRecord(rawResult)) return false
+  const isErr = rawResult.isError === true
+  const text = extractTextSummary(rawResult)
+  if (!isErr && !text) return false
+  if (BACKGROUND_UNAVAILABLE_RE.test(text)) return true
+  const structured = isRecord(rawResult.structuredContent) ? rawResult.structuredContent : undefined
+  if (structured) {
+    const code = String(structured.error_code ?? structured.code ?? structured.error ?? '')
+    if (BACKGROUND_UNAVAILABLE_RE.test(code)) return true
+  }
+  return false
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

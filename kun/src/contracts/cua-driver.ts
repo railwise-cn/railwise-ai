@@ -20,7 +20,7 @@ export type CuaDriverSource = z.infer<typeof CuaDriverSourceSchema>
 export const CuaDriverExecutionModeSchema = z.enum(['observe', 'act'])
 export type CuaDriverExecutionMode = z.infer<typeof CuaDriverExecutionModeSchema>
 
-export const CuaDriverDeliveryPreferenceSchema = z.enum(['background_first', 'foreground'])
+export const CuaDriverDeliveryPreferenceSchema = z.enum(['smart_background', 'background_first', 'foreground'])
 export type CuaDriverDeliveryPreference = z.infer<typeof CuaDriverDeliveryPreferenceSchema>
 
 export const CuaDriverStateSchema = z.enum([
@@ -40,7 +40,7 @@ export const CuaDriverCapabilityConfig = z.object({
   executableHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   version: z.string().min(1).optional(),
   executionMode: CuaDriverExecutionModeSchema.default('observe'),
-  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('background_first'),
+  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('smart_background'),
   showVisualOverlay: z.boolean().default(true),
   showLivePreview: z.boolean().default(true),
   blockedAppIds: z.array(z.string().trim().min(1).max(512)).max(128).default([]),
@@ -71,7 +71,7 @@ export const CuaActivitySnapshotSchema = z.object({
   sessionId: z.string().min(1),
   threadId: z.string().min(1),
   turnId: z.string().min(1).optional(),
-  phase: z.enum(['observing', 'acting', 'idle']),
+  phase: z.enum(['observing', 'acting', 'idle', 'setup_needed']),
   appName: z.string().max(240).optional(),
   appId: z.string().max(512).optional(),
   executablePath: z.string().max(1024).optional(),
@@ -90,7 +90,7 @@ export type CuaActivitySnapshot = z.infer<typeof CuaActivitySnapshotSchema>
 
 export const CuaExecutionScopeSchema = z.object({
   executionMode: CuaDriverExecutionModeSchema.default('observe'),
-  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('background_first'),
+  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('smart_background'),
   allowedAppIds: z.array(z.string().min(1)).optional(),
   revision: z.number().int().nonnegative().default(0)
 })

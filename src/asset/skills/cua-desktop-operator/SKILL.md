@@ -7,25 +7,30 @@ description: 通过 RailWise 内置 CUA Driver（自主操控电脑）观察并�
 
 本技能用于指导 DeepSeek-V4.1-Flash-1214 与其他视觉模型通过 RailWise AI 一方 `cua_*` 工具集高效、省 Token 且安全地操作本机桌面软件。
 
+## 0. 启动前必查与严禁替代规则
+
+- **先检查就绪状态**：当用户要求操作本机桌面软件、点击按钮、读写窗口或截屏，但当前工具列表中尚未出现 `cua_list_apps` / `cua_click` 等工具时，**必须立即调用 `cua_setup_status`**，让界面弹出「首次启用与拖入权限引导向导」供用户 1 分钟完成配置。
+- **严禁绕过 CUA Driver 退化到终端模拟点击**：严禁在 `bash` / 终端中调用 `osascript`（`System Events` 会触发 macOS `-25211` 权限拒绝）或临时编译 Swift / Python `CGEvent` 脚本来模拟鼠标键盘点击。所有桌面观察与键鼠交互一律走一方 `cua_*` 原生工具链。
+
 ## 1. 高效省 Token 循环（默认优先策略）
 
 1. **先发现，再窄读取**：
-   - 使用 `cua_list_apps` 和 `cua_list_windows` 锁定精确的 `pid` 与 `window_id`，严禁盲猜窗口。
+   - 使用 `cua_list_apps` 和 `cua_list_windows` 锁定精确的整数 `pid` 与 `window_id`，严禁盲猜窗口。
    - 首次读取大窗口使用 `cua_get_window_state({ pid, window_id, query: "...", max_elements: 120 })` 缩小树体积；后续重读同一窗口**务必传 `since: "latest"` 或 `show_diff: true`**，只获取变化行，极大节省上下文与 KV 缓存。
-2. **多步逻辑优先用 `cua_run_code`**：
+   - 遇到密集表格或小图标时，用 `cua_zoom({ pid, window_id, x1, y1, x2, y2 })` 放大局部核对后再点击。
+2. **多步逻辑优先用 `cua_run_code` / `cua_run_steps`**：
    - 当任务包含循环、分支判断、跨窗口拷贝或需要连续操作 3 步以上时，优先使用 **`cua_run_code`** 在持久隔离沙箱中一次性编写脚本执行。
    - 在脚本中把高频句柄存入 `state`（如 `state.win = await (await cua.getApp('Excel')).window()`），仅通过 `inspect(...)` 返回关键文字和核验截图。
-   - 对于已确定顺序的固定多步操作（如填 3 个框 + 点提交），可使用 `cua_run_steps({ pid, window_id, steps: [...], observe: {} })` 单次完成并获取变化摘要。
-3. **元素令牌优先，像素坐标兜底**：
-   - 优先使用最新快照中的 `element_token`（如 `s0000002a:11`）操作原生控件；仅在画布/自绘控件缺少辅助功能节点时，基于同一快照的窗口截图使用局部像素坐标 `(x, y)`。
+   - 对于已确定顺序的固定多步操作（如填 3 个框 + 点提交），可使用 `cua_run_steps({ pid, window_id, steps: [...], observe: {} })` 单次完成并获取变化摘要；等待界面状态变化时优先使用 `cua_verify_state` 而非盲等 `sleep`。
+3. **元素令牌与原生设值优先，像素坐标兜底**：
+   - 优先使用最新快照中的 `element_token`（如 `s0000002a:11`）执行 `cua_click` / `cua_double_click` / `cua_right_click` / `cua_set_value`（传 `element_token` 时无需传 `window_id`）；仅在画布/自绘控件缺少辅助功能节点时，基于同一快照的窗口截图使用局部像素坐标 `(x, y)`。
 4. **关键检查点核验**：
    - 在每个关键状态切换（提交、导出、切换标签页、保存前）做一次增量读树或截屏核验；已送达的点击本身不等于业务生效，需以新状态为准。
 
-## 2. 后台优先与零打扰原则
+## 2. 智能后台优先与自动短暂前置原则
 
-- 默认保持 `delivery_mode: "background"`（后台静默投递），尽量不抢占用户当前正在输入的窗口和鼠标焦点。
-- **严禁**通过终端 `open -a`、`osascript activate` 等命令强行把应用拉到前台；需要启动应用时统一使用 `cua_launch_app`。
-- 仅在目标控件确实不支持后台投递且用户授权时，才显式升级为 `delivery_mode: "foreground"`。
+- 默认采用智能后台优先策略：优先无打扰后台投递；当目标软件（如 Electron、Chrome、微信、钉钉、Qt/CAD）不响应后台输入时，RailWise 会自动升级为短暂前置执行并在动作后还原原窗口焦点，无需手动切前台。
+- **严禁**通过终端 `open -a`、`osascript activate` 等命令强行把应用拉到前台；需要启动应用时统一使用 `cua_launch_app({ name | bundle_id })`，确需激活窗口时使用 `cua_bring_to_front`。
 
 ## 3. 安全红线（不可绕过）
 

@@ -29,6 +29,7 @@ import {
   Loader2,
   MessageCircleMore,
   Minimize2,
+  Monitor,
   PauseCircle,
   Pencil,
   Plus,
@@ -100,6 +101,8 @@ import {
   type QueuedComposerMessage
 } from './FloatingComposerQueuedMessages'
 import { CuaLiveControlBar } from './CuaLiveControlBar'
+import { CuaSetupWizardModal, CUA_WIZARD_RESUME_STORAGE_KEY } from '../connectors/CuaSetupWizardModal'
+import type { ManagedCuaDriverStatus } from '@shared/managed-cua-driver'
 import {
   type ComposerExecutionSettings
 } from './FloatingComposerExecutionPicker'
@@ -803,6 +806,25 @@ export function FloatingComposer({
   const [compactingThread, setCompactingThread] = useState(false)
   const [sessionAutoApprove, setSessionAutoApprove] = useState(false)
   const [sessionAutoApproveBusy, setSessionAutoApproveBusy] = useState(false)
+  const [cuaWizardOpen, setCuaWizardOpen] = useState(false)
+  const [cuaDriverStatus, setCuaDriverStatus] = useState<ManagedCuaDriverStatus>()
+
+  const showCuaComposerButton = !compact && (route === 'chat' || route === 'engineering')
+  useEffect(() => {
+    if (!showCuaComposerButton) return
+    let active = true
+    void window.workwise?.diagnoseCuaDriver?.()
+      .then((res) => {
+        if (active && res?.status) setCuaDriverStatus(res.status)
+      })
+      .catch(() => undefined)
+    try {
+      if (window.localStorage.getItem(CUA_WIZARD_RESUME_STORAGE_KEY)) {
+        setCuaWizardOpen(true)
+      }
+    } catch { /* ignore */ }
+    return () => { active = false }
+  }, [showCuaComposerButton])
   useEffect(() => {
     let active = true
     if (!runtimeReady || !activeThreadId || typeof window.workwise?.runtimeRequest !== 'function') {
@@ -1815,6 +1837,7 @@ export function FloatingComposer({
         threadId={activeThreadId ?? undefined}
         selectedModel={composerModel}
         onSwitchToVisionModel={onComposerModelChange ? () => { onComposerModelChange('deepseek-flash') } : undefined}
+        onOpenSetupWizard={() => setCuaWizardOpen(true)}
       />
       <FloatingComposerQueuedMessages
         messages={queuedMessages}
@@ -2434,6 +2457,34 @@ export function FloatingComposer({
                         <span className="ds-composer-skills-label">/{t('composerMenuSkills')}</span>
                       </button>
                     ) : null}
+                    {showCuaComposerButton ? (() => {
+                      const cuaReady = Boolean(cuaDriverStatus?.enabled && cuaDriverStatus.state === 'ready')
+                      const cuaNeedsPerm = cuaDriverStatus?.state === 'needs_permissions'
+                      return (
+                        <button
+                          type="button"
+                          data-testid="composer-cua-setup-btn"
+                          onClick={() => setCuaWizardOpen(true)}
+                          title={cuaReady ? t('cuaComposerReadyTitle') : t('cuaComposerSetupTitle')}
+                          className={`ds-no-drag ds-composer-pill-btn inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium whitespace-nowrap transition ${
+                            cuaReady
+                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:border-emerald-400/30 dark:text-emerald-300'
+                              : cuaNeedsPerm
+                                ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300'
+                                : 'border-ds-border-muted bg-ds-card text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                          }`}
+                        >
+                          <Monitor className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} />
+                          <span className="hidden sm:inline">{t('cuaComposerLabel')}</span>
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              cuaReady ? 'bg-emerald-500' : cuaNeedsPerm ? 'bg-amber-500' : 'bg-ds-faint'
+                            }`}
+                          />
+                        </button>
+                      )
+                    })() : null}
                     {mode === 'plan' ? (
                       <span
                         className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-ds-hover font-medium text-ds-muted ${
@@ -2732,6 +2783,12 @@ export function FloatingComposer({
           ) : null}
         </div>
       )}
+      <CuaSetupWizardModal
+        open={cuaWizardOpen}
+        initialStatus={cuaDriverStatus}
+        onClose={() => setCuaWizardOpen(false)}
+        onReadyChanged={(next) => setCuaDriverStatus(next)}
+      />
     </div>
   )
 }

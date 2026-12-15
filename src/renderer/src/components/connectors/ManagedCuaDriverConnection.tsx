@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2, AlertTriangle, Monitor, ShieldAlert, ExternalLink, Trash2, RefreshCw, Download } from 'lucide-react'
+import { CheckCircle2, AlertTriangle, Monitor, ShieldAlert, ExternalLink, Trash2, RefreshCw, Download, Sparkles } from 'lucide-react'
 import type {
   CuaAppGrantDecision,
   CuaDriverDeliveryPreference,
   CuaDriverExecutionMode,
+  CuaDriverPermissionPane,
   CuaDriverSource,
   ManagedCuaDriverResult,
   ManagedCuaDriverStatus
 } from '@shared/managed-cua-driver'
 import { TechnicalDetails } from '../ui/TechnicalDetails'
 import { AccessibleSelect } from '../ui/AccessibleSelect'
+import { CuaSetupWizardModal } from './CuaSetupWizardModal'
 import { useConnectionNotice } from './use-connection-notice'
 
 export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => void | Promise<void> }): ReactElement {
@@ -22,12 +24,13 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
 
   const [source, setSource] = useState<CuaDriverSource>('managed')
   const [executionMode, setExecutionMode] = useState<CuaDriverExecutionMode>('observe')
-  const [deliveryPreference, setDeliveryPreference] = useState<CuaDriverDeliveryPreference>('background_first')
+  const [deliveryPreference, setDeliveryPreference] = useState<CuaDriverDeliveryPreference>('smart_background')
   const [showVisualOverlay, setShowVisualOverlay] = useState(true)
   const [showLivePreview, setShowLivePreview] = useState(true)
   const [blockedAppsText, setBlockedAppsText] = useState('')
   const [enabled, setEnabled] = useState(false)
   const [appIcons, setAppIcons] = useState<Record<string, string | null>>({})
+  const [wizardOpen, setWizardOpen] = useState(false)
 
   const apply = useCallback((result: ManagedCuaDriverResult): void => {
     const next = result.status
@@ -125,6 +128,19 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
     await run(() => window.workwise.revokeCuaDriverAppGrant({ appId, expectedRevision: status?.revision }))
   }
 
+  const openOrRequestPermission = async (pane: CuaDriverPermissionPane): Promise<void> => {
+    try {
+      if (window.workwise.requestCuaDriverPermission) {
+        const perms = await window.workwise.requestCuaDriverPermission(pane)
+        setStatus((prev) => (prev ? { ...prev, permissions: perms } : prev))
+        return
+      }
+      await window.workwise.openCuaDriverPermissionSettings(pane)
+    } catch (error) {
+      reportError(error)
+    }
+  }
+
   const perms = status?.permissions
   const isMac = perms?.platform === 'darwin'
   const isWin = perms?.platform === 'win32'
@@ -141,8 +157,18 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
           <button
             type="button"
             disabled={busy}
-            onClick={() => void run(() => window.workwise.installCuaDriver())}
+            data-testid="cua-open-wizard-from-settings"
+            onClick={() => setWizardOpen(true)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 font-medium text-white transition hover:brightness-105 disabled:opacity-50"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>{zh ? '一键引导向导（含拖入权限与自检）' : 'Guided Setup Wizard'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(() => window.workwise.installCuaDriver())}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
           >
             <Download className="h-3.5 w-3.5" />
             {t('cuaDriverInstall')}
@@ -185,7 +211,7 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
               </span>
               <button
                 type="button"
-                onClick={() => void window.workwise.openCuaDriverPermissionSettings('accessibility')}
+                onClick={() => void openOrRequestPermission('accessibility')}
                 className="inline-flex items-center gap-1 text-accent hover:underline"
               >
                 <span>{t('cuaDriverOpenSettings')}</span>
@@ -201,7 +227,7 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
               </span>
               <button
                 type="button"
-                onClick={() => void window.workwise.openCuaDriverPermissionSettings('screen')}
+                onClick={() => void openOrRequestPermission('screen')}
                 className="inline-flex items-center gap-1 text-accent hover:underline"
               >
                 <span>{t('cuaDriverOpenSettings')}</span>
@@ -246,6 +272,7 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
               disabled={busy}
               className="h-8 w-full text-[12px]"
               options={[
+                { value: 'smart_background', label: t('cuaDriverDeliverySmart') },
                 { value: 'background_first', label: t('cuaDriverDeliveryBackground') },
                 { value: 'foreground', label: t('cuaDriverDeliveryForeground') }
               ]}
@@ -355,6 +382,14 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
 
       {message ? <p role="alert" className="whitespace-pre-wrap break-words text-ds-muted">{message}</p> : null}
       <TechnicalDetails detail={detail} />
+      <CuaSetupWizardModal
+        open={wizardOpen}
+        onClose={() => setWizardOpen(false)}
+        onReadyChanged={(next) => {
+          apply({ ok: true, status: next })
+          void onChanged?.()
+        }}
+      />
     </section>
   )
 }

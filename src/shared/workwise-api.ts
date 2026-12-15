@@ -7,6 +7,7 @@ import type {
   CuaDriverEmergencyStopResult,
   CuaDriverPermissionPane,
   CuaDriverRevokeAppGrantRequest,
+  CuaDriverSelfTestResult,
   CuaDriverUpsertAppGrantRequest,
   CuaOsPermissionStatus,
   ManagedCuaDriverResult
@@ -587,6 +588,15 @@ export type WorkWiseApi = {
   configureCuaDriver: (request: CuaDriverConfigureRequest) => Promise<ManagedCuaDriverResult>
   checkCuaDriverPermissions: (prompt?: boolean) => Promise<CuaOsPermissionStatus>
   openCuaDriverPermissionSettings: (pane: CuaDriverPermissionPane) => Promise<void>
+  requestCuaDriverPermission: (pane: CuaDriverPermissionPane) => Promise<CuaOsPermissionStatus>
+  resetCuaDriverMacPermission: (pane: CuaDriverPermissionPane) => Promise<CuaOsPermissionStatus>
+  startCuaDriverAppDrag: () => void
+  setCuaDriverGuidePinned: (pinned: boolean) => Promise<void>
+  revealCuaDriverAppInFinder: () => Promise<void>
+  relaunchForCuaDriverPermissions: () => Promise<void>
+  runCuaDriverSelfTest: () => Promise<CuaDriverSelfTestResult>
+  completeCuaDriverSetup: () => Promise<ManagedCuaDriverResult>
+  onCuaDriverInterrupted?: (listener: (event: { threadId?: string; reason: 'hotkey' | 'mouse_override' }) => void) => () => void
   upsertCuaDriverAppGrant: (request: CuaDriverUpsertAppGrantRequest) => Promise<ManagedCuaDriverResult>
   revokeCuaDriverAppGrant: (request: CuaDriverRevokeAppGrantRequest) => Promise<ManagedCuaDriverResult>
   resolveCuaDriverAppIcons: (paths: string[]) => Promise<Record<string, string | null>>

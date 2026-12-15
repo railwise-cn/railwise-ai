@@ -235,6 +235,23 @@ const baseApi = {
   configureCuaDriver: request => ipcRenderer.invoke('tool:cua-driver:configure', request),
   checkCuaDriverPermissions: (prompt?: boolean) => ipcRenderer.invoke('tool:cua-driver:check-permissions', { prompt: Boolean(prompt) }),
   openCuaDriverPermissionSettings: (pane) => ipcRenderer.invoke('tool:cua-driver:open-permission-settings', pane),
+  requestCuaDriverPermission: (pane) => ipcRenderer.invoke('tool:cua-driver:request-permission', pane),
+  resetCuaDriverMacPermission: (pane) => ipcRenderer.invoke('tool:cua-driver:reset-mac-permission', pane),
+  startCuaDriverAppDrag: () => { ipcRenderer.send('tool:cua-driver:start-app-drag') },
+  setCuaDriverGuidePinned: (pinned) => ipcRenderer.invoke('tool:cua-driver:set-guide-pinned', { pinned: Boolean(pinned) }),
+  revealCuaDriverAppInFinder: () => ipcRenderer.invoke('tool:cua-driver:reveal-app'),
+  relaunchForCuaDriverPermissions: () => ipcRenderer.invoke('tool:cua-driver:relaunch-for-permissions'),
+  runCuaDriverSelfTest: () => ipcRenderer.invoke('tool:cua-driver:self-test'),
+  completeCuaDriverSetup: () => ipcRenderer.invoke('tool:cua-driver:complete-setup'),
+  onCuaDriverInterrupted: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { threadId?: string; reason: 'hotkey' | 'mouse_override' }) => {
+      listener(payload)
+    }
+    ipcRenderer.on('tool:cua-driver:interrupted', handler)
+    return () => {
+      ipcRenderer.removeListener('tool:cua-driver:interrupted', handler)
+    }
+  },
   upsertCuaDriverAppGrant: (request) => ipcRenderer.invoke('tool:cua-driver:upsert-app-grant', request),
   revokeCuaDriverAppGrant: (request) => ipcRenderer.invoke('tool:cua-driver:revoke-app-grant', request),
   resolveCuaDriverAppIcons: (paths) => ipcRenderer.invoke('tool:cua-driver:app-icons', { paths }),

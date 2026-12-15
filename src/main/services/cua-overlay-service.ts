@@ -3,6 +3,14 @@ import type { CuaActivitySnapshot } from '../../shared/managed-cua-driver'
 
 const BORDER_IDLE_HIDE_MS = 15_000
 const POINTER_IDLE_HIDE_MS = 4_000
+const GLOBAL_STOP_SHORTCUT = 'CommandOrControl+Shift+Escape'
+const MOUSE_POLL_INTERVAL_MS = 120
+const MOUSE_OVERRIDE_GRACE_MS = 350
+const MOUSE_OVERRIDE_DISTANCE_PX = 110
+const MOUSE_OVERRIDE_CONSECUTIVE_HITS = 2
+
+export type CuaSafetyInterruptReason = 'hotkey' | 'mouse_override'
+export type CuaSafetyInterruptHandler = (event: { threadId?: string; reason: CuaSafetyInterruptReason }) => void | Promise<void>
 
 export type CuaOverlayRenderPayload = {
   border: { x: number; y: number; width: number; height: number; label?: string } | null
@@ -93,6 +101,10 @@ type OverlayDependencies = {
   createWindow?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<BrowserWindow>
   displayBoundsFor?: (rect: { x: number; y: number; width: number; height: number }) => { x: number; y: number; width: number; height: number }
   isReducedMotion?: () => boolean
+  getCursorPoint?: () => { x: number; y: number }
+  registerGlobalStop?: (accelerator: string, handler: () => void) => boolean
+  unregisterGlobalStop?: (accelerator: string) => void
+  nowMs?: () => number
 }
 
 /**
@@ -108,8 +120,17 @@ export class CuaOverlayService {
   private pointerTimer?: ReturnType<typeof setTimeout>
   private lastPayload: CuaOverlayRenderPayload | null = null
   private enabled = true
+  private activeThreadId: string | undefined
+  private interruptHandler?: CuaSafetyInterruptHandler
+  private shortcutRegistered = false
+  private mousePollTimer?: ReturnType<typeof setInterval>
+  private lastActionAnchor?: { x: number; y: number; startedAt: number; consecutiveDrift: number; prevCursor?: { x: number; y: number } }
 
   constructor(private readonly deps: OverlayDependencies = {}) {}
+
+  setInterruptHandler(handler: CuaSafetyInterruptHandler | undefined): void {
+    this.interruptHandler = handler
+  }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled
@@ -121,13 +142,20 @@ export class CuaOverlayService {
   }
 
   async applyActivity(snapshot: CuaActivitySnapshot | null): Promise<void> {
-    if (!this.enabled || !snapshot || snapshot.phase === 'idle' || !snapshot.windowBounds) {
+    if (!snapshot || snapshot.phase === 'idle' || snapshot.phase === 'setup_needed') {
       this.clear()
+      return
+    }
+    this.activeThreadId = snapshot.threadId
+    await this.armSafetyInterrupts(snapshot)
+
+    if (!this.enabled || !snapshot.windowBounds) {
+      this.clearVisualOnly()
       return
     }
     const targetRect = snapshot.windowBounds
     if (targetRect.width < 16 || targetRect.height < 16) {
-      this.clear()
+      this.clearVisualOnly()
       return
     }
 
@@ -138,7 +166,7 @@ export class CuaOverlayService {
       width: targetRect.width,
       height: targetRect.height,
       label: snapshot.appName
-        ? `RailWise CUA · ${snapshot.appName}${snapshot.deliveryMode === 'background' ? '（后台）' : ''}`
+        ? `RailWise CUA · ${snapshot.appName}${snapshot.deliveryMode === 'background' ? '（后台）' : '（短暂前置 · 动鼠标即接管）'}`
         : 'RailWise CUA'
     }
     const relativePointer = snapshot.actionPoint
@@ -166,6 +194,12 @@ export class CuaOverlayService {
   }
 
   clear(): void {
+    this.disarmSafetyInterrupts()
+    this.activeThreadId = undefined
+    this.clearVisualOnly()
+  }
+
+  private clearVisualOnly(): void {
     if (this.borderTimer) {
       clearTimeout(this.borderTimer)
       this.borderTimer = undefined
@@ -178,6 +212,110 @@ export class CuaOverlayService {
     if (this.window && !this.window.isDestroyed()) {
       void this.pushPayload(this.window, { border: null, pointer: null, reducedMotion: true })
       this.window.hide()
+    }
+  }
+
+  private async armSafetyInterrupts(snapshot: CuaActivitySnapshot): Promise<void> {
+    if (!this.shortcutRegistered) {
+      try {
+        const ok = this.deps.registerGlobalStop
+          ? this.deps.registerGlobalStop(GLOBAL_STOP_SHORTCUT, () => this.triggerInterrupt('hotkey'))
+          : (await import('electron')).globalShortcut.register(GLOBAL_STOP_SHORTCUT, () => this.triggerInterrupt('hotkey'))
+        this.shortcutRegistered = Boolean(ok)
+      } catch {
+        this.shortcutRegistered = false
+      }
+    }
+
+    // Physical mouse takeover detection during foreground actions (Skydive-style human priority).
+    if (snapshot.phase === 'acting' && snapshot.deliveryMode === 'foreground') {
+      const now = (this.deps.nowMs ?? Date.now)()
+      const anchorX = snapshot.windowBounds && snapshot.actionPoint
+        ? snapshot.windowBounds.x + snapshot.actionPoint.x
+        : undefined
+      const anchorY = snapshot.windowBounds && snapshot.actionPoint
+        ? snapshot.windowBounds.y + snapshot.actionPoint.y
+        : undefined
+      const initialCursor = await this.readCursorPoint()
+      if (initialCursor) {
+        this.lastActionAnchor = {
+          x: anchorX ?? initialCursor.x,
+          y: anchorY ?? initialCursor.y,
+          startedAt: now,
+          consecutiveDrift: 0,
+          prevCursor: initialCursor
+        }
+        if (!this.mousePollTimer) {
+          this.mousePollTimer = setInterval(() => {
+            void this.pollMouseOverride()
+          }, MOUSE_POLL_INTERVAL_MS)
+          this.mousePollTimer.unref?.()
+        }
+      }
+    } else {
+      this.stopMousePolling()
+    }
+  }
+
+  private async pollMouseOverride(): Promise<void> {
+    const anchor = this.lastActionAnchor
+    if (!anchor || !this.activeThreadId) return
+    const now = (this.deps.nowMs ?? Date.now)()
+    if (now - anchor.startedAt < MOUSE_OVERRIDE_GRACE_MS) return
+    const cursor = await this.readCursorPoint()
+    if (!cursor) return
+    const distFromAnchor = Math.hypot(cursor.x - anchor.x, cursor.y - anchor.y)
+    const stepMove = anchor.prevCursor ? Math.hypot(cursor.x - anchor.prevCursor.x, cursor.y - anchor.prevCursor.y) : 0
+    anchor.prevCursor = cursor
+    if (distFromAnchor >= MOUSE_OVERRIDE_DISTANCE_PX && stepMove >= 25) {
+      anchor.consecutiveDrift += 1
+      if (anchor.consecutiveDrift >= MOUSE_OVERRIDE_CONSECUTIVE_HITS) {
+        this.triggerInterrupt('mouse_override')
+      }
+    } else {
+      anchor.consecutiveDrift = 0
+    }
+  }
+
+  private async readCursorPoint(): Promise<{ x: number; y: number } | null> {
+    try {
+      if (this.deps.getCursorPoint) return this.deps.getCursorPoint()
+      const electron = await import('electron')
+      return electron.screen.getCursorScreenPoint()
+    } catch {
+      return null
+    }
+  }
+
+  private triggerInterrupt(reason: CuaSafetyInterruptReason): void {
+    const threadId = this.activeThreadId
+    this.clear()
+    if (this.interruptHandler) {
+      void Promise.resolve(this.interruptHandler({ threadId, reason })).catch(() => undefined)
+    }
+  }
+
+  private stopMousePolling(): void {
+    if (this.mousePollTimer) {
+      clearInterval(this.mousePollTimer)
+      this.mousePollTimer = undefined
+    }
+    this.lastActionAnchor = undefined
+  }
+
+  private disarmSafetyInterrupts(): void {
+    this.stopMousePolling()
+    if (this.shortcutRegistered) {
+      this.shortcutRegistered = false
+      try {
+        if (this.deps.unregisterGlobalStop) {
+          this.deps.unregisterGlobalStop(GLOBAL_STOP_SHORTCUT)
+        } else {
+          void import('electron').then((electron) => {
+            try { electron.globalShortcut.unregister(GLOBAL_STOP_SHORTCUT) } catch { /* ignore */ }
+          })
+        }
+      } catch { /* ignore */ }
     }
   }
 

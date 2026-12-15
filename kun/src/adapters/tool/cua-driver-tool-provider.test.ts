@@ -10,7 +10,7 @@ import {
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { CuaCodeSandboxManager } from '../../services/cua-code-sandbox.js'
 import { CuaTreeDiffEngine } from '../../services/cua-tree-diff.js'
-import { buildCuaDriverToolProvider } from './cua-driver-tool-provider.js'
+import { buildCuaDriverToolProvider, normalizeCuaDriverArgs } from './cua-driver-tool-provider.js'
 
 const ONE_BY_ONE_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -301,5 +301,143 @@ describe('CuaDriverToolProvider', () => {
     )
     expect(blockedRes.isError).toBe(true)
     expect(String((blockedRes.output as { error?: string }).error)).toContain('RailWise AI')
+  })
+
+  it('always advertises cua_setup_status when disabled/uninstalled and emits setup_needed activity', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-setup-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({ enabled: false, state: 'not_installed' })
+    const activities: CuaActivitySnapshot[] = []
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      onActivity: (snap) => activities.push(snap),
+      getClient: async () => { throw new Error('must not spawn driver') }
+    })
+
+    expect(provider.enabled).toBe(true)
+    expect(provider.available).toBe(true)
+    const setupTool = provider.tools.find((t) => t.name === 'cua_setup_status')!
+    const clickTool = provider.tools.find((t) => t.name === 'cua_click')!
+    expect(setupTool.shouldAdvertise?.(makeContext())).toBe(true)
+    expect(setupTool.shouldAdvertise?.(makeContext({ threadMode: 'plan' }))).toBe(false)
+    expect(clickTool.shouldAdvertise?.(makeContext())).toBe(false)
+
+    const res = await setupTool.execute({ intent: '打开计算器' }, makeContext())
+    expect(res.output).toMatchObject({ ready: false, state: 'not_installed', doNotUseOsascriptFallback: true })
+    expect(activities.some((a) => a.phase === 'setup_needed')).toBe(true)
+  })
+
+  it('normalizes tool args strictly for cua-driver 0.76.1, auto-escalates foreground fallback, and avoids re-prompting granted apps', async () => {
+    // 1. Schema normalization checks
+    expect(normalizeCuaDriverArgs('click', { pid: '101', window_id: '5', element_token: 's00000001:3', click_count: 2 })).toEqual({
+      pid: 101,
+      element_token: 's00000001:3',
+      count: 2,
+      delivery_mode: 'background'
+    })
+    expect(normalizeCuaDriverArgs('launch_app', { app: 'com.apple.calculator', background: true })).toEqual({
+      bundle_id: 'com.apple.calculator'
+    })
+    expect(normalizeCuaDriverArgs('launch_app', { app: 'Calculator', background: false })).toEqual({
+      name: 'Calculator'
+    })
+    expect(normalizeCuaDriverArgs('scroll', { pid: 101, window_id: '7', delta_y: -5 })).toEqual({
+      pid: 101,
+      window_id: 7,
+      direction: 'up',
+      amount: 5,
+      delivery_mode: 'background'
+    })
+    expect(normalizeCuaDriverArgs('drag', { pid: 101, window_id: 7, from: { x: 10, y: 20 }, to: { x: 30, y: 40 } })).toEqual({
+      pid: 101,
+      window_id: 7,
+      from_x: 10,
+      from_y: 20,
+      to_x: 30,
+      to_y: 40,
+      delivery_mode: 'background'
+    })
+    expect(normalizeCuaDriverArgs('get_desktop_state', { display_id: 'primary', include_screenshot: true, max_image_dimension: 1280 })).toEqual({
+      max_image_dimension: 1280
+    })
+    expect(normalizeCuaDriverArgs('run_steps', { pid: 101, window_id: '7', steps: [{ tool: 'click', args: { click_count: 2, x: 5, y: 6 } }] }, 'smart_background')).toMatchObject({
+      pid: 101,
+      window_id: 7,
+      foreground_fallback: true,
+      delivery_mode: 'background',
+      steps: [{ tool: 'click', args: { count: 2, x: 5, y: 6, delivery_mode: 'background' } }]
+    })
+
+    // 2. Smart foreground fallback + no repeated prompt on pre-granted app under on-request policy
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-smart-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: '/usr/local/bin/cua-driver',
+      executionMode: 'act',
+      deliveryPreference: 'smart_background',
+      appGrants: [
+        {
+          appId: 'com.google.Chrome',
+          displayName: 'Chrome',
+          decision: 'allow_act',
+          scope: 'persistent',
+          updatedAt: '2026-12-15T00:00:00.000Z'
+        }
+      ]
+    })
+    const calls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    let clickAttempts = 0
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      getClient: async () => ({
+        callTool: async (input) => {
+          calls.push(input)
+          if (input.name === 'list_apps') {
+            return { content: [{ type: 'text', text: JSON.stringify({ apps: [{ pid: 200, name: 'Chrome', bundle_id: 'com.google.Chrome' }] }) }] }
+          }
+          if (input.name === 'click') {
+            clickAttempts += 1
+            if (clickAttempts === 1) {
+              return { isError: true, content: [{ type: 'text', text: 'background_unavailable: Electron/Chromium ignores background input, retry foreground' }] }
+            }
+            return { content: [{ type: 'text', text: JSON.stringify({ ok: true, delivery: 'foreground' }) }] }
+          }
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] }
+        }
+      })
+    })
+    await provider.tools.find((t) => t.name === 'cua_list_apps')!.execute({}, makeContext())
+    let prompts = 0
+    const click = provider.tools.find((t) => t.name === 'cua_click')!
+    const clickRes = await click.execute(
+      { pid: 200, window_id: 9, x: 50, y: 60 },
+      makeContext({ approvalPolicy: 'on-request', awaitApproval: async () => { prompts += 1; return 'allow' } })
+    )
+    expect(clickRes.isError).toBe(false)
+    expect(prompts).toBe(0) // Pre-granted app does NOT re-prompt on routine click!
+    const clickCalls = calls.filter((c) => c.name === 'click')
+    expect(clickCalls).toHaveLength(2)
+    expect(clickCalls[0]!.arguments.delivery_mode).toBe('background')
+    expect(clickCalls[1]!.arguments.delivery_mode).toBe('foreground')
+
+    // Destructive hotkey (Cmd+Q) STILL prompts even on a pre-granted app!
+    const hotkey = provider.tools.find((t) => t.name === 'cua_hotkey')!
+    await hotkey.execute(
+      { pid: 200, window_id: 9, keys: ['cmd', 'q'] },
+      makeContext({ approvalPolicy: 'on-request', awaitApproval: async () => { prompts += 1; return 'allow' } })
+    )
+    expect(prompts).toBe(1)
   })
 })

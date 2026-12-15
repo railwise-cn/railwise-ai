@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JSZip from 'jszip'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ManagedCuaDriverService, CUA_DRIVER_VERSION } from './managed-cua-driver-service'
+import { MAC_PACKAGE_BUNDLE_ID } from '../compat/legacy-metadata'
+import { ManagedCuaDriverService, CUA_DRIVER_VERSION, resolveMacDragTargetMeta } from './managed-cua-driver-service'
 import type { ManagedDependency } from './managed-dependency-download'
 
 const tempDirs: string[] = []
@@ -160,5 +161,90 @@ describe('ManagedCuaDriverService', () => {
     })
     expect(switched.status.state).toBe('needs_permissions')
     expect(switched.status.permissions.accessibility).toBe('denied')
+  })
+
+  it('supports macOS drag target resolution, permission request/reset, self-test restart detection, and completeSetup()', async () => {
+    const dir = makeTempDir()
+    const zip = new JSZip()
+    zip.file('cua-driver.exe', Buffer.from('FAKE-CUA-BINARY'))
+    const archiveBytes = await zip.generateAsync({ type: 'nodebuffer' })
+    const archiveSha = createHash('sha256').update(archiveBytes).digest('hex')
+    const customAsset: ManagedDependency = {
+      id: 'cua-driver-win32-x64',
+      component: 'cua-driver',
+      version: CUA_DRIVER_VERSION,
+      role: 'binary',
+      name: 'cua-driver-rs-0.76.1-windows-x86_64-binary.zip',
+      sourceUrl: 'https://example.invalid/cua.zip',
+      license: 'MIT',
+      size: archiveBytes.length,
+      sha256: archiveSha,
+      mirrorPath: `cua-driver/${CUA_DRIVER_VERSION}/${archiveSha}/cua.zip`
+    }
+
+    const calls: string[] = []
+    const svc = new ManagedCuaDriverService({
+      root: dir,
+      target: { platform: 'win32', arch: 'x64' },
+      asset: customAsset,
+      download: async (a) => (a.id === 'cua-driver-license' ? Buffer.from('MIT') : archiveBytes),
+      version: async () => `cua-driver ${CUA_DRIVER_VERSION}`,
+      checkPermissions: async () => ({
+        platform: 'win32',
+        accessibility: 'not_applicable',
+        screenRecording: 'not_applicable',
+        uiAutomationReady: true,
+        ready: true
+      }),
+      requestPermission: async (pane) => {
+        calls.push(`request:${pane}`)
+        return {
+          platform: 'win32',
+          accessibility: 'not_applicable',
+          screenRecording: 'not_applicable',
+          uiAutomationReady: true,
+          ready: true
+        }
+      },
+      resetMacPermission: async (pane, bundleId) => {
+        calls.push(`reset:${pane}:${bundleId}`)
+      },
+      detectSystem: async () => ({ found: false }),
+      probeSelfTest: async ({ executablePath }) => ({
+        ok: true,
+        checkedAt: '2026-12-15T00:00:00.000Z',
+        executablePath,
+        accessibility: true,
+        screenRecording: true,
+        screenRecordingNeedsRestart: false,
+        appCount: 42,
+        message: 'ok'
+      })
+    })
+
+    await svc.install()
+    await svc.requestPermission('accessibility')
+    await svc.resetMacPermission('accessibility')
+    expect(calls).toEqual([
+      'request:accessibility',
+      `reset:accessibility:${MAC_PACKAGE_BUNDLE_ID}`,
+      'request:accessibility'
+    ])
+
+    const selfTest = await svc.runSelfTest()
+    expect(selfTest.ok).toBe(true)
+    expect(selfTest.appCount).toBe(42)
+
+    const completed = await svc.completeSetup()
+    expect(completed.ok).toBe(true)
+    expect(completed.status.enabled).toBe(true)
+    expect(completed.status.executionMode).toBe('act')
+    expect(completed.status.deliveryPreference).toBe('smart_background')
+    expect(completed.status.state).toBe('ready')
+
+    // Drag target meta resolves non-darwin gracefully
+    const nonMacMeta = resolveMacDragTargetMeta('win32', 'managed', { found: false })
+    expect(nonMacMeta.supported).toBe(false)
+    expect(nonMacMeta.bundleId).toBe(MAC_PACKAGE_BUNDLE_ID)
   })
 })
