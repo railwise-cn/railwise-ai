@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { DingTalkCapabilityConfig } from './dingtalk.js'
 import { DwsCapabilityConfig } from './dws.js'
 import { BrowserCapabilityConfig } from './browser-skill.js'
+import { CuaDriverCapabilityConfig, CuaDriverExecutionModeSchema, CuaDriverStateSchema } from './cua-driver.js'
 import { EgoBrowserCapabilityConfig } from './ego-browser.js'
 
 export const RUNTIME_CAPABILITY_CONTRACT_VERSION = 1
@@ -262,7 +263,8 @@ export const KunCapabilitiesConfig = z.preprocess(input => {
   dingtalk: DingTalkCapabilityConfig.default(() => DingTalkCapabilityConfig.parse({})),
   dws: DwsCapabilityConfig.default(() => DwsCapabilityConfig.parse({})),
   egoBrowser: EgoBrowserCapabilityConfig.optional(),
-  browserSkill: BrowserCapabilityConfig.default(() => BrowserCapabilityConfig.parse({}))
+  browserSkill: BrowserCapabilityConfig.default(() => BrowserCapabilityConfig.parse({})),
+  cuaDriver: CuaDriverCapabilityConfig.default(() => CuaDriverCapabilityConfig.parse({}))
 }).strict())
 
 export type KunCapabilitiesConfig = z.infer<typeof KunCapabilitiesConfig>
@@ -330,6 +332,11 @@ export const RuntimeCapabilityManifest = z
       credentialState: z.enum(['missing', 'invalid', 'valid']),
       identityVerified: z.boolean(),
       scopes: z.array(z.string())
+    }).optional(),
+    cuaDriver: RuntimeCapabilityState.extend({
+      state: CuaDriverStateSchema,
+      executionMode: CuaDriverExecutionModeSchema,
+      version: z.string().optional()
     }).optional(),
     uiActions: RuntimeCapabilityState
   })

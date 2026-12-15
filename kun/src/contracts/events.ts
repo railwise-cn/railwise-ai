@@ -5,6 +5,7 @@ import { UsageSnapshotSchema } from './usage.js'
 import { RuntimeErrorSeverity } from './errors.js'
 import { ApprovalPolicySchema, SandboxModeSchema } from './policy.js'
 import { AttachmentEvidence } from './vision-evidence.js'
+import { CuaActivitySnapshotSchema } from './cua-driver.js'
 
 /**
  * Persisted runtime events. Every event has a per-thread `seq` so the
@@ -45,6 +46,7 @@ export const RuntimeEventKind = z.enum([
   'usage',
   'attachment_evidence_ready',
   'attachment_evidence_failed',
+  'cua_activity',
   'error',
   'heartbeat'
 ])
@@ -273,6 +275,12 @@ export const AttachmentEvidenceEvent = RuntimeEventBase.extend({
 })
 export type AttachmentEvidenceEvent = z.infer<typeof AttachmentEvidenceEvent>
 
+export const CuaActivityEvent = RuntimeEventBase.extend({
+  kind: z.literal('cua_activity'),
+  activity: CuaActivitySnapshotSchema
+})
+export type CuaActivityEvent = z.infer<typeof CuaActivityEvent>
+
 export const HeartbeatEvent = RuntimeEventBase.extend({
   kind: z.literal('heartbeat')
 })
@@ -296,6 +304,7 @@ export const RuntimeEvent = z.discriminatedUnion('kind', [
   PipelineStageEvent,
   UsageEvent,
   AttachmentEvidenceEvent,
+  CuaActivityEvent,
   ErrorEvent,
   HeartbeatEvent
 ])

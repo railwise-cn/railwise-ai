@@ -2,6 +2,7 @@ import { BrowserPublicQueryRecoveryBindingSchema } from './browser-public-query-
 import { z } from 'zod'
 import { ApprovalPolicySchema, SandboxModeSchema } from './policy.js'
 import { BrowserExecutionScope } from './browser-skill.js'
+import { CuaExecutionScopeSchema } from './cua-driver.js'
 import { BrowserScheduleBindingSchema, type BrowserScheduleAction } from './browser-schedule-actions.js'
 
 export const WorkspaceTrustLevelSchema = z.enum(['read-only', 'workspace-write', 'trusted', 'full-access'])
@@ -38,6 +39,7 @@ export const ExecutionGrantSchema = z.object({
   managedArtifactRoot: z.string().min(1).optional(),
   scheduleScopeHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   browserScope: BrowserExecutionScope.optional(),
+  cuaScope: CuaExecutionScopeSchema.optional(),
   browserPublicQueryRecovery: BrowserPublicQueryRecoveryBindingSchema.optional(),
   browserScheduleBinding: BrowserScheduleBindingSchema.optional(),
   workspaceWriteException: z.boolean().optional(),
@@ -96,7 +98,7 @@ export const TaskPermissionConfirmationSchema = z.object({
 export type TaskPermissionConfirmation = z.infer<typeof TaskPermissionConfirmationSchema>
 
 export type ExecutionScope = Pick<ExecutionGrant, 'networkAllowlist' | 'connectorScopes' | 'externalTargets'> &
-  Pick<Partial<ExecutionGrant>, 'connectorIdentityFingerprints' | 'connectorBackends' | 'browserScope' | 'browserScheduleBinding' | 'scheduleScopeHash' | 'browserPublicQueryRecovery'> &
+  Pick<Partial<ExecutionGrant>, 'connectorIdentityFingerprints' | 'connectorBackends' | 'browserScope' | 'cuaScope' | 'browserScheduleBinding' | 'scheduleScopeHash' | 'browserPublicQueryRecovery'> &
   Pick<Partial<ExecutionGrant>, 'allowedToolNames'> &
   Pick<Partial<ExecutionGrant>, 'allowedProviderIds' | 'pathAllowlist' | 'readPathAllowlist' | 'writePathAllowlist' | 'expiresAt' | 'taskPermissionId' | 'permissionDuration'> &
   { permissionScope?: TaskPermissionScope; workspaceWriteException?: boolean; browserScheduleActions?: BrowserScheduleAction[] }

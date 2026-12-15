@@ -216,6 +216,7 @@ export function buildRouter(runtime: ServerRuntime): Router {
   })
   for (const [path, refresh] of [
     ['/v1/connectors/browser-skill/refresh', runtime.refreshBrowserSkill],
+    ['/v1/connectors/cua-driver/refresh', runtime.refreshCuaDriver],
     ['/v1/runtime/skills/refresh', runtime.refreshSkills]
   ] as const) {
     router.add('POST', path, async request => {
@@ -226,6 +227,30 @@ export function buildRouter(runtime: ServerRuntime): Router {
       catch { return jsonResponse({ code: 'runtime_refresh_failed', message: '配置已保存，Runtime 刷新失败。请重试检查。' }, 409) }
     })
   }
+  router.add('GET', '/v1/connectors/cua-driver/activity', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    return jsonResponse({ activity: runtime.cuaDriverActivity?.() ?? null })
+  })
+  router.add('POST', '/v1/connectors/cua-driver/emergency-stop', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    if (!runtime.emergencyStopCuaDriver) return ERRORS.unavailable('CUA Driver emergency stop is unavailable')
+    let threadId: string | undefined
+    if (request.body) {
+      try {
+        const parsed = await request.json() as { threadId?: unknown }
+        if (typeof parsed?.threadId === 'string' && parsed.threadId.trim()) threadId = parsed.threadId.trim()
+      } catch { /* ignore empty/non-json */ }
+    }
+    const result = await runtime.emergencyStopCuaDriver(threadId)
+    if (result.clearedTurnId) {
+      runtime.turnService.abortTurn(result.clearedTurnId, 'cua_emergency_stop')
+    } else if (threadId) {
+      const thread = await runtime.threadService.get(threadId)
+      const running = thread?.turns.find((turn) => turn.status === 'running')
+      if (running) runtime.turnService.abortTurn(running.id, 'cua_emergency_stop')
+    }
+    return jsonResponse({ ok: true, ...result })
+  })
   router.add('POST', '/v1/connectors/lark/refresh', async (request) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
     if (!runtime.refreshLark) return ERRORS.unavailable('managed Lark connector refresh is unavailable')
