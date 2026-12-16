@@ -1,6 +1,11 @@
 import type { TaskRunV1 } from '@shared/agent-workbench'
 import type { WorkspaceFileTarget } from '@shared/workspace-file'
 import type { ChatBlock } from '../agent/types'
+import {
+  canonicalFileTargetKey,
+  canonicalWorkspaceRelativePath,
+  normalizeWorkspaceSlash
+} from './workspace-file-key'
 
 const PRIMARY_DELIVERABLE_EXTENSIONS = new Set([
   'pptx',
@@ -51,7 +56,7 @@ const SLIDE_DECK_SVG_PATTERN = /^(?:(.+?)\/)?(svg_final|svg_output)\/[^/]+\.svg$
 const SLIDE_DECK_TARGET_PATTERN = /^(?:(.+?)\/)?(svg_final|svg_output)$/i
 
 function normalizeSlash(value: string): string {
-  return value.replaceAll('\\', '/').replace(/\/+$/, '').trim()
+  return normalizeWorkspaceSlash(value)
 }
 
 function fileExtension(filePath: string): string {
@@ -130,8 +135,15 @@ function belongsToConversation(task: TaskRunV1, threadId: string | null): boolea
   return task.threadId === threadId || (task.originThreadId ?? task.threadId) === threadId
 }
 
+export type SessionDeliverableEntry = {
+  key: string
+  versionKey: string
+  target: WorkspaceFileTarget
+}
+
 export type SessionDeliverablesResult = {
   deliverables: WorkspaceFileTarget[]
+  deliverableEntries: SessionDeliverableEntry[]
   latestAutoOpen: { key: string; target: WorkspaceFileTarget } | null
 }
 
@@ -167,9 +179,9 @@ export function extractSessionDeliverables({
     rawRoot: string | undefined,
     versionToken: string
   ): void => {
-    const cleanedPath = normalizeSlash(rawPath ?? '')
-    if (!cleanedPath) return
     const resolvedRoot = normalizeSlash(rawRoot ?? '') || normalizedDefaultRoot
+    const cleanedPath = canonicalWorkspaceRelativePath(rawPath ?? '', resolvedRoot)
+    if (!cleanedPath) return
 
     const deck = slideDeckTargetFromSvgPath(cleanedPath)
     if (deck) {
@@ -202,7 +214,7 @@ export function extractSessionDeliverables({
       path: cleanedPath,
       ...(resolvedRoot ? { workspaceRoot: resolvedRoot } : {})
     }
-    const dedupeKey = `${resolvedRoot.toLowerCase()}::${cleanedPath.toLowerCase()}`
+    const dedupeKey = canonicalFileTargetKey(target, resolvedRoot).toLowerCase()
     ordered.push({
       dedupeKey,
       autoOpenKey: `${dedupeKey}::${versionToken}`,
@@ -282,6 +294,11 @@ export function extractSessionDeliverables({
   const latestAutoEntry = prioritized.find((entry) => entry.autoOpen) ?? null
   return {
     deliverables: prioritized.map((entry) => entry.target),
+    deliverableEntries: prioritized.map((entry) => ({
+      key: canonicalFileTargetKey(entry.target, normalizedDefaultRoot),
+      versionKey: entry.autoOpenKey,
+      target: entry.target
+    })),
     latestAutoOpen: latestAutoEntry
       ? { key: latestAutoEntry.autoOpenKey, target: latestAutoEntry.target }
       : null

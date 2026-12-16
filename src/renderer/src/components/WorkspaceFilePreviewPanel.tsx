@@ -34,6 +34,11 @@ import { formatFilePathForDisplay } from '../lib/diff-stats'
 import { openWorkspacePathInEditor } from '../lib/open-workspace-path'
 import { languageFromFilePath } from '../lib/code-highlighting'
 import { isSlideDeckTargetPath, slideDeckDisplayName } from '../lib/session-deliverables'
+import {
+  canonicalFileTargetKey,
+  sameWorkspaceFileTarget,
+  stripWorkspacePathPrefix
+} from '../lib/workspace-file-key'
 import { formatWorkspacePathForDisplay } from '../lib/workspace-label'
 import { confirmDialog } from '../lib/confirm-dialog'
 import { WorkbenchPanelLoader } from './workbench-panel-loader'
@@ -46,6 +51,7 @@ type Props = {
   target: WorkspaceFileTarget | null
   openTabs?: WorkspaceFileTarget[]
   onCloseTab?: (target: WorkspaceFileTarget) => void
+  onCloseAllTabs?: () => void
   workspaceRoot: string
   className?: string
   deliverables?: WorkspaceFileTarget[]
@@ -74,10 +80,9 @@ function splitPath(path: string): string[] {
 }
 
 function relativePathSegments(path: string, workspaceRoot: string): string[] {
-  const normalizedPath = path.replaceAll('\\', '/')
-  const normalizedRoot = workspaceRoot.replaceAll('\\', '/').replace(/\/+$/, '')
-  if (normalizedRoot && normalizedPath.startsWith(`${normalizedRoot}/`)) {
-    return splitPath(normalizedPath.slice(normalizedRoot.length + 1))
+  const stripped = workspaceRoot ? stripWorkspacePathPrefix(path, workspaceRoot) : null
+  if (stripped !== null) {
+    return splitPath(stripped)
   }
   return splitPath(path)
 }
@@ -90,15 +95,14 @@ function extensionBadge(path: string, language: string): string {
 }
 
 function previewTabIdentity(item: WorkspaceFileTarget, fallbackWorkspaceRoot: string): string {
-  const root = (item.workspaceRoot ?? fallbackWorkspaceRoot).replaceAll('\\', '/').replace(/\/+$/, '')
-  const path = item.path.replaceAll('\\', '/')
-  return `${root}::${path}`
+  return canonicalFileTargetKey(item, fallbackWorkspaceRoot)
 }
 
 export function WorkspaceFilePreviewPanel({
   target,
   openTabs,
   onCloseTab,
+  onCloseAllTabs,
   workspaceRoot,
   className,
   deliverables,
@@ -149,7 +153,11 @@ export function WorkspaceFilePreviewPanel({
     const parseId = activeParseIdRef.current
     if (!parseId) return
     activeParseIdRef.current = null
-    void window.workwise.cancelDocumentParse(parseId).catch(() => undefined)
+    try {
+      void window.workwise?.cancelDocumentParse?.(parseId)?.catch?.(() => undefined)
+    } catch {
+      // Never allow parse cancellation errors to block tab closing or switching.
+    }
   }
 
   const closePreview = async (): Promise<void> => {
@@ -282,6 +290,23 @@ export function WorkspaceFilePreviewPanel({
     }
     return base
   }, [openTabs, target, workspaceRoot])
+  const effectiveTabIds = useMemo(
+    () => new Set(effectiveTabs.map((item) => previewTabIdentity(item, workspaceRoot))),
+    [effectiveTabs, workspaceRoot]
+  )
+  const totalClosableCount = useMemo(() => {
+    const ids = new Set(effectiveTabIds)
+    for (const item of deliverables ?? []) {
+      ids.add(previewTabIdentity(item, workspaceRoot))
+    }
+    return ids.size
+  }, [deliverables, effectiveTabIds, workspaceRoot])
+  const showDeliverableStrip = Boolean(
+    deliverables &&
+    deliverables.length > 0 &&
+    onSelectTarget &&
+    (deliverables.length > 1 || deliverables.some((item) => !effectiveTabIds.has(previewTabIdentity(item, workspaceRoot))))
+  )
   const activeTabId = target ? previewTabIdentity(target, workspaceRoot) : null
   const activeTabElRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -298,6 +323,13 @@ export function WorkspaceFilePreviewPanel({
     } else {
       onClose()
     }
+  }
+
+  const handleCloseAllTabs = async (): Promise<void> => {
+    if (!onCloseAllTabs) return
+    if (!(await confirmDiscardUnsavedInlineEdit())) return
+    cancelActiveParse()
+    onCloseAllTabs()
   }
 
   const handleSelectTab = async (tab: WorkspaceFileTarget): Promise<void> => {
@@ -497,6 +529,17 @@ export function WorkspaceFilePreviewPanel({
               <span className="truncate">{t('filePreviewTitle')}</span>
             </div>
           )}
+          {!showDeliverableStrip && onCloseAllTabs && effectiveTabs.length > 1 ? (
+            <button
+              type="button"
+              onClick={() => void handleCloseAllTabs()}
+              className="ds-no-drag ml-0.5 shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-medium text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+              title={zh ? '关闭全部文件' : 'Close all files'}
+              aria-label={zh ? '关闭全部文件' : 'Close all files'}
+            >
+              {zh ? '全部关闭' : 'Close all'}
+            </button>
+          ) : null}
         </div>
 
         <div className="ds-code-sidebar-actions">
@@ -606,29 +649,60 @@ export function WorkspaceFilePreviewPanel({
         ) : null}
       </div>
 
-      {deliverables && deliverables.length > 1 && onSelectTarget ? (
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-ds-border-muted bg-ds-subtle/60 px-2.5 py-1.5">
+      {showDeliverableStrip && deliverables && onSelectTarget ? (
+        <div className="ds-no-drag flex shrink-0 items-center gap-1 overflow-x-auto border-b border-ds-border-muted bg-ds-subtle/60 px-2.5 py-1.5">
           {deliverables.map((item) => {
-            const active = target?.path === item.path
+            const itemId = previewTabIdentity(item, workspaceRoot)
+            const active = sameWorkspaceFileTarget(target, item, workspaceRoot)
             const name = isSlideDeckTargetPath(item.path)
               ? slideDeckDisplayName(item.path, zh)
               : fileNameFromPath(item.path)
+            const closeLabel = zh ? `关闭 ${name}` : `Close ${name}`
             return (
-              <button
-                key={`${item.workspaceRoot ?? workspaceRoot}:${item.path}`}
-                type="button"
-                onClick={() => onSelectTarget(item)}
-                title={item.path}
-                className={`max-w-[180px] shrink-0 truncate rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+              <div
+                key={itemId}
+                className={`inline-flex max-w-[200px] shrink-0 items-center rounded-md border text-[11px] font-medium transition ${
                   active
                     ? 'border-accent/40 bg-accent/10 text-accent'
                     : 'border-ds-border-muted bg-ds-card text-ds-muted hover:text-ds-ink'
                 }`}
               >
-                {name}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSelectTab(item)}
+                  title={item.path}
+                  className="min-w-0 truncate py-0.5 pl-2 pr-1.5 text-left"
+                >
+                  {name}
+                </button>
+                {onCloseTab ? (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void handleCloseTab(item)
+                    }}
+                    className="mr-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-70 transition hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10"
+                    title={closeLabel}
+                    aria-label={closeLabel}
+                  >
+                    <X className="h-3 w-3" strokeWidth={2.1} />
+                  </button>
+                ) : null}
+              </div>
             )
           })}
+          {onCloseAllTabs && totalClosableCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => void handleCloseAllTabs()}
+              className="ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+              title={zh ? '关闭全部文件' : 'Close all files'}
+              aria-label={zh ? '关闭全部文件' : 'Close all files'}
+            >
+              {zh ? '全部关闭' : 'Close all'}
+            </button>
+          ) : null}
         </div>
       ) : null}
 

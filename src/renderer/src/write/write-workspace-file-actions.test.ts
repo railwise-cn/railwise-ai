@@ -311,6 +311,47 @@ describe('write workspace file actions', () => {
     expect(get()).toMatchObject({ activeFilePath: '/tmp/write/missing.md', fileContent: 'draft', fileError: 'Path is outside the workspace.', fileLoading: false })
   })
 
+  it('closes, deduplicates, and restores Windows tabs across drive-letter case and slash differences', async () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('localStorage', storage)
+    // Legacy case-preserved key stored under C:/Write must still be read for c:\Write
+    storage.setItem(
+      'workwise.write.document-session.v1:C:/Write',
+      JSON.stringify({
+        version: 1,
+        tabs: [
+          { path: 'C:\\Write\\One.md', pinned: false, openedAt: 1 },
+          { path: 'c:/write/one.md', pinned: false, openedAt: 2 },
+          { path: 'C:\\Write\\Two.md', pinned: false, openedAt: 3 }
+        ],
+        activeTabId: 'c:/Write/Two.md',
+        recentlyClosedTabs: [],
+        recentlyOpenedTabs: []
+      })
+    )
+    const restored = readWorkspaceSession('c:\\Write')
+    expect(restored?.tabs.map((tab) => tab.path)).toEqual(['C:/Write/One.md', 'C:/Write/Two.md'])
+    expect(restored?.activeTabId).toBe('C:/Write/Two.md')
+
+    installDsGui({
+      readWorkspaceFile: vi.fn(async ({ path }) => textFile(path, `body:${path}`))
+    })
+    const { actions, get } = createHarness({
+      workspaceRoot: 'C:/Write',
+      tabs: restored!.tabs,
+      activeTabId: 'C:/Write/Two.md',
+      activeFilePath: 'C:\\Write\\Two.md',
+      activeFileKind: 'text'
+    })
+    // Closing via a Windows case/slash variant must close Two.md and switch to One.md
+    expect(await actions.closeFile('c:\\write', 'c:/write/two.md')).toBe(true)
+    expect(get().tabs.map((tab) => tab.path)).toEqual(['C:/Write/One.md'])
+    expect(get().activeFilePath).toBe('C:/Write/One.md')
+    expect(await actions.closeFile('C:\\Write', 'C:\\Write\\ONE.MD')).toBe(true)
+    expect(get().tabs).toEqual([])
+    expect(get().activeFilePath).toBeNull()
+  })
+
 })
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {

@@ -274,4 +274,58 @@ describe('WorkspaceFilePreviewPanel PDF retries', () => {
     expect(onCloseTab).toHaveBeenCalledWith(tabs[1])
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('closes deliverable chips, supports close-all, and still closes tabs when cancelDocumentParse is absent', async () => {
+    const onSelectTarget = vi.fn()
+    const onCloseTab = vi.fn()
+    const onCloseAllTabs = vi.fn()
+    const onClose = vi.fn()
+    vi.stubGlobal('window', Object.assign(window, {
+      workwise: {
+        previewWorkspaceFile: vi.fn(() => new Promise(() => undefined)),
+        // Deliberately omit cancelDocumentParse to prove missing IPC never blocks tab close
+        readWorkspaceFile: vi.fn(async () => ({ ok: true as const, path: 'out/notes.md', content: '# hi', size: 4, truncated: false })),
+        openWorkspacePathInEditor: vi.fn(),
+        logError: vi.fn()
+      }
+    }))
+
+    const activePdf = { path: 'C:\\Proj\\out\\Report.pdf', workspaceRoot: 'C:\\Proj' }
+    const unopenedDeliverable = { path: 'out/summary.md', workspaceRoot: 'c:/proj' }
+
+    await act(async () => {
+      root.render(createElement(WorkspaceFilePreviewPanel, {
+        target: activePdf,
+        openTabs: [activePdf],
+        deliverables: [
+          { path: 'out/report.pdf', workspaceRoot: 'c:/proj' },
+          unopenedDeliverable
+        ],
+        onSelectTarget,
+        onCloseTab,
+        onCloseAllTabs,
+        workspaceRoot: 'C:\\Proj',
+        onClose
+      }))
+    })
+    await settle()
+
+    // Active tab closes even while PDF preview is pending and cancelDocumentParse is undefined
+    const closeActiveTabBtn = container.querySelector<HTMLButtonElement>('.ds-code-sidebar-tab-close[aria-label="关闭 Report.pdf"]')
+    expect(closeActiveTabBtn).toBeTruthy()
+    await act(async () => closeActiveTabBtn?.click())
+    expect(onCloseTab).toHaveBeenCalledWith(activePdf)
+
+    // Unopened deliverable chip can be closed directly
+    const closeDeliverableBtn = container.querySelector<HTMLButtonElement>('button[aria-label="关闭 summary.md"]')
+    expect(closeDeliverableBtn).toBeTruthy()
+    await act(async () => closeDeliverableBtn?.click())
+    expect(onCloseTab).toHaveBeenCalledWith(unopenedDeliverable)
+
+    // Close-all button clears all tabs and deliverables
+    const closeAllBtn = container.querySelector<HTMLButtonElement>('button[aria-label="关闭全部文件"]')
+    expect(closeAllBtn).toBeTruthy()
+    await act(async () => closeAllBtn?.click())
+    expect(onCloseAllTabs).toHaveBeenCalledTimes(1)
+  })
 })

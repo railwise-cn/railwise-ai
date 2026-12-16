@@ -3,28 +3,36 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { previewWorkspaceFile } from '../lib/workspace-file-preview'
+import type { SessionDeliverableEntry } from '../lib/session-deliverables'
 import { useWorkbenchLayout } from './workbench-layout'
 
 let host: HTMLDivElement, root: Root, width: number, notifyResize: () => void
 function Harness(props: {
   route?: 'chat' | 'plugins' | 'engineering' | 'write'
   threadId?: string
+  workspaceRoot?: string
   latestAutoOpenFileDeliverable?: { key: string; target: { path: string; workspaceRoot?: string } } | null
+  sessionDeliverables?: SessionDeliverableEntry[]
   defaultFilePreviewTarget?: { path: string; workspaceRoot?: string } | null
+  closeTargetOverride?: { path: string; workspaceRoot?: string } | null
 }) {
   const {
     route = 'chat',
     threadId = 'thread',
+    workspaceRoot = '/workspace',
     latestAutoOpenFileDeliverable = null,
-    defaultFilePreviewTarget = null
+    sessionDeliverables,
+    defaultFilePreviewTarget = null,
+    closeTargetOverride = null
   } = props
   const layout = useWorkbenchLayout({
     route,
-    workspaceRoot: '/workspace',
+    workspaceRoot,
     activeThreadId: threadId,
     latestAutoOpenDevPreviewUrl: null,
     latestDevPreviewUrl: 'http://127.0.0.1/report.html',
     latestAutoOpenFileDeliverable,
+    sessionDeliverables,
     defaultFilePreviewTarget,
     writeAssistantOpen: false
   })
@@ -33,6 +41,8 @@ function Harness(props: {
       collapsed: layout.leftSidebarCollapsed, overlay: layout.activeOverlay, rightVisible: layout.rightPanelVisible,
       rightPanelMode: layout.rightPanelMode, filePath: layout.filePreviewTarget?.path ?? null,
       openTabs: layout.filePreviewTabs.map((item) => item.path),
+      visibleDeliverables: layout.visibleDeliverables.map((item) => item.path),
+      badgeCount: layout.fileSidebarBadgeCount,
       pendingNotice: layout.pendingDeliverableNotice?.key ?? null })),
     createElement('button', { id: 'navigation', onClick: layout.toggleLeftSidebar }, 'navigation'),
     createElement('button', { id: 'preview', onClick: layout.openDevPreview }, 'preview'),
@@ -42,9 +52,11 @@ function Harness(props: {
     createElement('button', {
       id: 'close-active-tab',
       onClick: () => {
-        if (layout.filePreviewTarget) layout.closeFilePreviewTab(layout.filePreviewTarget)
+        const target = closeTargetOverride ?? layout.filePreviewTarget
+        if (target) layout.closeFilePreviewTab(target)
       }
     }, 'close-active-tab'),
+    createElement('button', { id: 'close-all-tabs', onClick: layout.closeAllFilePreviewTabs }, 'close-all-tabs'),
     createElement('button', { id: 'wide-inspector', onClick: () => layout.setRightSidebarWidth(700) }, 'wide'),
     createElement('div', { id: 'resize-left', onPointerDown: layout.beginLeftResize }))
 }
@@ -291,6 +303,148 @@ describe('measured workbench resize and navigation preferences', () => {
     expect(read()).toMatchObject({
       rightVisible: true,
       rightPanelMode: 'sdd-ai'
+    })
+  })
+
+  it('closes Windows path-variant tabs, clears the corner badge, and never resurrects closed deliverables on reopen or remount', async () => {
+    const winRoot = 'C:\\Users\\Alice\\Proj'
+    const deliverables: SessionDeliverableEntry[] = [
+      {
+        key: 'c:/users/alice/proj::output/report.docx',
+        versionKey: 'c:/users/alice/proj::output/report.docx::v1',
+        target: { path: 'output/report.docx', workspaceRoot: 'C:/Users/Alice/Proj' }
+      },
+      {
+        key: 'c:/users/alice/proj::output/summary.md',
+        versionKey: 'c:/users/alice/proj::output/summary.md::v1',
+        target: { path: 'output/summary.md', workspaceRoot: 'C:/Users/Alice/Proj' }
+      }
+    ]
+
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          threadId: 'thread-win',
+          workspaceRoot: winRoot,
+          sessionDeliverables: deliverables,
+          defaultFilePreviewTarget: deliverables[0].target,
+          closeTargetOverride: {
+            path: 'c:\\users\\alice\\proj\\output\\REPORT.DOCX',
+            workspaceRoot: 'c:/users/alice/proj/'
+          }
+        })
+      )
+    )
+    expect(read()).toMatchObject({
+      rightVisible: false,
+      badgeCount: 2,
+      visibleDeliverables: ['output/report.docx', 'output/summary.md']
+    })
+
+    // Open file sidebar -> opens first deliverable
+    await click('file-panel')
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      rightPanelMode: 'file',
+      filePath: 'output/report.docx',
+      openTabs: ['output/report.docx'],
+      badgeCount: 2
+    })
+
+    // Close using a Windows case/slash/absolute variant of the same file -> must close and decrement badge to 1
+    await click('close-active-tab')
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      filePath: null,
+      openTabs: [],
+      visibleDeliverables: ['output/summary.md'],
+      badgeCount: 1
+    })
+
+    // Close all remaining deliverables -> badge drops to 0
+    await click('close-all-tabs')
+    expect(read()).toMatchObject({
+      filePath: null,
+      openTabs: [],
+      visibleDeliverables: [],
+      badgeCount: 0
+    })
+
+    // Collapsing and reopening the file sidebar must NOT resurrect closed deliverables
+    await click('file-panel')
+    expect(read()).toMatchObject({ rightVisible: false, badgeCount: 0 })
+    await click('file-panel')
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      filePath: null,
+      openTabs: [],
+      visibleDeliverables: [],
+      badgeCount: 0
+    })
+
+    // Unmount and remount (simulating app restart) -> closed files stay dismissed, badge stays 0, no auto-open
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          threadId: 'thread-win',
+          workspaceRoot: winRoot,
+          sessionDeliverables: deliverables,
+          latestAutoOpenFileDeliverable: {
+            key: deliverables[0].versionKey,
+            target: deliverables[0].target
+          },
+          defaultFilePreviewTarget: deliverables[0].target
+        })
+      )
+    )
+    expect(read()).toMatchObject({
+      rightVisible: false,
+      filePath: null,
+      visibleDeliverables: [],
+      badgeCount: 0
+    })
+
+    // A newer version of the same deliverable cleanly re-surfaces
+    const v2Deliverables: SessionDeliverableEntry[] = [
+      {
+        key: 'c:/users/alice/proj::output/report.docx',
+        versionKey: 'c:/users/alice/proj::output/report.docx::v2',
+        target: { path: 'output/report.docx', workspaceRoot: 'C:/Users/Alice/Proj' }
+      }
+    ]
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          threadId: 'thread-win',
+          workspaceRoot: winRoot,
+          sessionDeliverables: v2Deliverables,
+          latestAutoOpenFileDeliverable: {
+            key: v2Deliverables[0].versionKey,
+            target: v2Deliverables[0].target
+          },
+          defaultFilePreviewTarget: v2Deliverables[0].target
+        })
+      )
+    )
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      filePath: 'output/report.docx',
+      visibleDeliverables: ['output/report.docx'],
+      badgeCount: 1
+    })
+
+    // Explicitly re-opening a previously dismissed file from chat un-dismisses it
+    await click('close-all-tabs')
+    expect(read()).toMatchObject({ badgeCount: 0, openTabs: [] })
+    await act(async () => {
+      previewWorkspaceFile({ path: 'C:\\Users\\Alice\\Proj\\output\\report.docx', workspaceRoot: 'c:/users/alice/proj' })
+    })
+    expect(read()).toMatchObject({
+      rightVisible: true,
+      filePath: 'C:\\Users\\Alice\\Proj\\output\\report.docx',
+      badgeCount: 1
     })
   })
 })

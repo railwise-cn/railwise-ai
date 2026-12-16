@@ -24,6 +24,13 @@ import { isWriteImageFilePath, isWriteWorkspaceEntry, isWriteWorkspaceFilePath }
 import i18n from '../i18n'
 import type { WriteEditorSelectionState } from '../components/write/WriteMarkdownEditor'
 import {
+  canonicalComparablePath,
+  normalizeWorkspaceSlash,
+  stripWorkspacePathPrefix,
+  workspacePathsEqual,
+  workspacePathStartsWith
+} from '../lib/workspace-file-key'
+import {
   readBrowserStorageItem,
   removeBrowserStorageItem,
   writeBrowserStorageItem
@@ -74,11 +81,11 @@ export function readStoredAssistantSelection(): { model: string; providerId?: st
 }
 
 export function normalizePath(value: string): string {
-  return value.replaceAll('\\', '/').replace(/\/+$/, '')
+  return normalizeWorkspaceSlash(value)
 }
 
 export function pathsEqual(a: string, b: string): boolean {
-  return normalizePath(a) === normalizePath(b)
+  return workspacePathsEqual(a, b)
 }
 
 export function commonPrefixLength(a: string, b: string): number {
@@ -94,8 +101,9 @@ export function compactWorkspaceRoots(values: string[]): string[] {
   const roots: string[] = []
   for (const value of values) {
     const normalized = normalizePath(value.trim())
-    if (!normalized || seen.has(normalized)) continue
-    seen.add(normalized)
+    const key = canonicalComparablePath(normalized)
+    if (!normalized || seen.has(key)) continue
+    seen.add(key)
     roots.push(normalized)
   }
   return roots
@@ -217,62 +225,101 @@ export function writeJoinPath(base: string, next: string): string {
 }
 
 export function writeRelativeToWorkspace(workspaceRoot: string, filePath: string): string {
-  const normalizedRoot = normalizePath(workspaceRoot)
-  const normalizedFile = normalizePath(filePath)
-  const prefix = `${normalizedRoot}/`
-  if (normalizedRoot && normalizedFile.startsWith(prefix)) return normalizedFile.slice(prefix.length)
+  const stripped = workspaceRoot ? stripWorkspacePathPrefix(filePath, workspaceRoot) : null
+  if (stripped !== null) return stripped
   return writeBasenameFromPath(filePath)
 }
 
+function legacyKeyVariants(prefix: string, workspaceRoot: string): string[] {
+  const canonical = `${prefix}${canonicalComparablePath(workspaceRoot)}`
+  const normalized = normalizePath(workspaceRoot)
+  const variants = new Set<string>([canonical, `${prefix}${normalized}`])
+  if (/^[a-zA-Z]:\//.test(normalized)) {
+    const upper = `${normalized[0]!.toUpperCase()}${normalized.slice(1)}`
+    const lower = `${normalized[0]!.toLowerCase()}${normalized.slice(1)}`
+    variants.add(`${prefix}${upper}`)
+    variants.add(`${prefix}${lower}`)
+  }
+  return [...variants]
+}
+
 export function activeFileStorageKey(workspaceRoot: string): string {
-  return `kun.write.active-file:${normalizePath(workspaceRoot)}`
+  return `kun.write.active-file:${canonicalComparablePath(workspaceRoot)}`
 }
 
 export function rememberActiveFile(workspaceRoot: string, nextPath: string | null): void {
   if (!workspaceRoot.trim()) return
+  const key = activeFileStorageKey(workspaceRoot)
+  const allKeys = legacyKeyVariants('kun.write.active-file:', workspaceRoot)
   if (nextPath) {
-    writeBrowserStorageItem(activeFileStorageKey(workspaceRoot), nextPath)
+    writeBrowserStorageItem(key, nextPath)
+    for (const candidate of allKeys) {
+      if (candidate !== key) removeBrowserStorageItem(candidate)
+    }
   } else {
-    removeBrowserStorageItem(activeFileStorageKey(workspaceRoot))
+    for (const candidate of allKeys) {
+      removeBrowserStorageItem(candidate)
+    }
   }
 }
 
 export function readRememberedActiveFile(workspaceRoot: string): string {
-  return readBrowserStorageItem(activeFileStorageKey(workspaceRoot)) ?? ''
+  for (const candidate of legacyKeyVariants('kun.write.active-file:', workspaceRoot)) {
+    const value = readBrowserStorageItem(candidate)
+    if (value) return value
+  }
+  return ''
 }
 
 type WriteWorkspaceSession = Pick<WriteWorkspaceState, 'tabs' | 'activeTabId' | 'recentlyClosedTabs' | 'recentlyOpenedTabs'>
 
 export function workspaceSessionStorageKey(workspaceRoot: string): string {
-  return `workwise.write.document-session.v1:${normalizePath(workspaceRoot)}`
+  return `workwise.write.document-session.v1:${canonicalComparablePath(workspaceRoot)}`
 }
 
 export function rememberWorkspaceSession(workspaceRoot: string, state: WriteWorkspaceSession): void {
   if (!workspaceRoot.trim()) return
   // Persist document identities only. Markdown remains authoritative on disk.
-  writeBrowserStorageItem(workspaceSessionStorageKey(workspaceRoot), JSON.stringify({ version: 1, ...state }))
+  const key = workspaceSessionStorageKey(workspaceRoot)
+  writeBrowserStorageItem(key, JSON.stringify({ version: 1, ...state }))
+  for (const candidate of legacyKeyVariants('workwise.write.document-session.v1:', workspaceRoot)) {
+    if (candidate !== key) removeBrowserStorageItem(candidate)
+  }
 }
 
 export function readWorkspaceSession(workspaceRoot: string): WriteWorkspaceSession | null {
   try {
-    const raw = JSON.parse(readBrowserStorageItem(workspaceSessionStorageKey(workspaceRoot)) || 'null')
+    let serialized: string | null = null
+    for (const candidate of legacyKeyVariants('workwise.write.document-session.v1:', workspaceRoot)) {
+      const value = readBrowserStorageItem(candidate)
+      if (value) {
+        serialized = value
+        break
+      }
+    }
+    const raw = JSON.parse(serialized || 'null')
     if (raw?.version !== 1 || !Array.isArray(raw.tabs)) return null
     const safePath = (value: unknown): value is string => typeof value === 'string' &&
-      normalizePath(value).startsWith(`${normalizePath(workspaceRoot)}/`) &&
+      workspacePathStartsWith(value, workspaceRoot) &&
       !normalizePath(value).split('/').some((part) => part === '.' || part === '..') && isWriteWorkspaceFilePath(value)
     const kindForPath = (path: string): 'text' | 'image' => isWriteImageFilePath(path) ? 'image' : 'text'
     const seen = new Set<string>()
     const tabs = raw.tabs.filter((tab: { path?: unknown }) => {
-      if (!safePath(tab?.path) || seen.has(normalizePath(tab.path))) return false
-      seen.add(normalizePath(tab.path))
+      if (!safePath(tab?.path)) return false
+      const keyForTab = canonicalComparablePath(tab.path)
+      if (seen.has(keyForTab)) return false
+      seen.add(keyForTab)
       return true
     }).map((tab: { path: string; pinned?: boolean; openedAt?: number }) => ({
       id: normalizePath(tab.path), path: normalizePath(tab.path), kind: kindForPath(tab.path),
       pinned: tab.pinned === true, openedAt: Number.isFinite(tab.openedAt) ? tab.openedAt! : 0
     }))
+    const matchedActiveTab = typeof raw.activeTabId === 'string'
+      ? tabs.find((tab: { id: string }) => pathsEqual(tab.id, raw.activeTabId))
+      : undefined
     return {
       tabs,
-      activeTabId: typeof raw.activeTabId === 'string' && tabs.some((tab: { id: string }) => tab.id === raw.activeTabId) ? raw.activeTabId : tabs[0]?.id ?? null,
+      activeTabId: matchedActiveTab?.id ?? tabs[0]?.id ?? null,
       recentlyClosedTabs: Array.isArray(raw.recentlyClosedTabs) ? raw.recentlyClosedTabs
         .filter((tab: { path?: unknown }) => safePath(tab?.path)).slice(0, 12)
         .map((tab: { path: string; closedAt?: number }) => ({ path: normalizePath(tab.path), kind: kindForPath(tab.path), closedAt: Number.isFinite(tab.closedAt) ? tab.closedAt! : 0 })) : [],

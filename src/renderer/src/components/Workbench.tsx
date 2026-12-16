@@ -615,8 +615,10 @@ export function Workbench(): ReactElement {
   const taskArtifactPreview = useTaskArtifactPreview(activeThreadId, runtimeConnection === 'ready')
   const latestDevPreviewUrl = taskArtifactPreview.url ?? detectedDevPreviewUrls[0] ?? null
   const latestAutoOpenDevPreviewUrl = taskArtifactPreview.url ?? autoOpenDevPreviewUrls[0] ?? null
+  const effectiveFileWorkspaceRoot = activeSkillWorkspace || workspaceRoot
   const {
     deliverables: sessionDeliverables,
+    deliverableEntries: sessionDeliverableEntries,
     latestAutoOpen: latestAutoOpenFileDeliverable
   } = useMemo(
     () =>
@@ -624,16 +626,15 @@ export function Workbench(): ReactElement {
         blocks: timelineBlocks,
         tasks: taskLiveState.tasks,
         threadId: activeThreadId,
-        workspaceRoot: activeSkillWorkspace || workspaceRoot,
+        workspaceRoot: effectiveFileWorkspaceRoot,
         hasDevPreview: Boolean(latestAutoOpenDevPreviewUrl)
       }),
     [
-      activeSkillWorkspace,
       activeThreadId,
+      effectiveFileWorkspaceRoot,
       latestAutoOpenDevPreviewUrl,
       taskLiveState.tasks,
-      timelineBlocks,
-      workspaceRoot
+      timelineBlocks
     ]
   )
   const currentSideConversations = useMemo(
@@ -717,7 +718,10 @@ export function Workbench(): ReactElement {
     resizeRightBy,
     filePreviewTabs,
     filePreviewTarget,
+    visibleDeliverables,
+    fileSidebarBadgeCount,
     closeFilePreviewTab,
+    closeAllFilePreviewTabs,
     leftSidebarCollapsed,
     leftSidebarWidth,
     openDevPreview,
@@ -736,9 +740,10 @@ export function Workbench(): ReactElement {
     latestAutoOpenDevPreviewUrl,
     latestDevPreviewUrl,
     latestAutoOpenFileDeliverable,
+    sessionDeliverables: sessionDeliverableEntries,
     defaultFilePreviewTarget: sessionDeliverables[0] ?? null,
     route,
-    workspaceRoot,
+    workspaceRoot: effectiveFileWorkspaceRoot,
     writeAssistantOpen
   })
   const {
@@ -2504,8 +2509,9 @@ export function Workbench(): ReactElement {
           target={filePreviewTarget}
           openTabs={filePreviewTabs}
           onCloseTab={closeFilePreviewTab}
-          workspaceRoot={workspaceRoot}
-          deliverables={sessionDeliverables}
+          onCloseAllTabs={closeAllFilePreviewTabs}
+          workspaceRoot={effectiveFileWorkspaceRoot}
+          deliverables={visibleDeliverables}
           onSelectTarget={setFilePreviewTarget}
           onOpenPptxInDesign={async (target: WorkspaceFileTarget) => {
             const targetWorkspace = target.workspaceRoot || activeSkillWorkspace || workspaceRoot
@@ -2803,7 +2809,7 @@ export function Workbench(): ReactElement {
                     rightPanelMode={rightPanelMode}
                     onToggleRightPanelMode={toggleRightPanelMode}
                     planPanelEnabled={Boolean(activeGuiPlan)}
-                    deliverableCount={sessionDeliverables.length}
+                    deliverableCount={fileSidebarBadgeCount}
                     sideChatCount={currentSideConversations.length}
                     sideChatRunningCount={currentSideRunningCount}
                     sideChatOpen={sidePanel.open}
