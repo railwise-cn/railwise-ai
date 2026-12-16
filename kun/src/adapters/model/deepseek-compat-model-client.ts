@@ -615,6 +615,12 @@ export class DeepseekCompatModelClient implements ModelClient {
   ): ChatMessage[] {
     const out: ChatMessage[] = []
     const omitted = new Set(availability.filter(item => item.state === 'omitted').map(item => JSON.stringify([item.turnId, item.callId])))
+    const retainedImageResultIds = visionOptions.supportsVision
+      ? selectRetainedToolImageResultIds(items, currentTurnId)
+      : undefined
+    const effectiveVisionOptions = retainedImageResultIds
+      ? { ...visionOptions, retainedImageResultIds }
+      : visionOptions
     const includeReasoningForTurn = (itemTurnId: string): boolean =>
       thinkingMode && (!currentTurnId || itemTurnId === currentTurnId)
     for (let index = 0; index < items.length; index += 1) {
@@ -647,7 +653,7 @@ export class DeepseekCompatModelClient implements ModelClient {
           omitted,
           currentTurnId,
           activeTurnMessages,
-          visionOptions
+          effectiveVisionOptions
         )
         if (block) {
           out.push(...block.messages)
@@ -656,7 +662,7 @@ export class DeepseekCompatModelClient implements ModelClient {
         continue
       }
       if (item?.kind === 'tool_result') continue
-      const message = this.itemToMessage(item, thinkingMode, currentTurnId, activeTurnMessages, visionOptions)
+      const message = this.itemToMessage(item, thinkingMode, currentTurnId, activeTurnMessages, effectiveVisionOptions)
       if (message) out.push(message)
     }
     return out
@@ -669,7 +675,7 @@ export class DeepseekCompatModelClient implements ModelClient {
     omitted: ReadonlySet<string>,
     currentTurnId?: string,
     activeTurnMessages?: WeakSet<ChatMessage>,
-    visionOptions: { model: string; supportsVision: boolean; flattenToolImagesToUserBridge: boolean } = {
+    visionOptions: { model: string; supportsVision: boolean; flattenToolImagesToUserBridge: boolean; retainedImageResultIds?: ReadonlySet<string> } = {
       model: this.model,
       supportsVision: false,
       flattenToolImagesToUserBridge: false
@@ -791,7 +797,7 @@ export class DeepseekCompatModelClient implements ModelClient {
   private toolResultToMessage(
     item: Extract<TurnItem, { kind: 'tool_result' }>,
     call?: Extract<TurnItem, { kind: 'tool_call' }>,
-    visionOptions: { model: string; supportsVision: boolean; flattenToolImagesToUserBridge: boolean } = {
+    visionOptions: { model: string; supportsVision: boolean; flattenToolImagesToUserBridge: boolean; retainedImageResultIds?: ReadonlySet<string> } = {
       model: this.model,
       supportsVision: false,
       flattenToolImagesToUserBridge: false
@@ -826,6 +832,16 @@ export class DeepseekCompatModelClient implements ModelClient {
       textContent = [
         textContent,
         `[${images.length} tool screenshot(s) omitted because model "${visionOptions.model}" does not declare vision input; switch to DeepSeek V4.1 Flash (deepseek-flash) to inspect desktop screenshots.]`
+      ].filter(Boolean).join('\n')
+      return {
+        message: { role: 'tool', content: textContent, tool_call_id: item.callId },
+        bridgedImages: []
+      }
+    }
+    if (visionOptions.retainedImageResultIds && !visionOptions.retainedImageResultIds.has(item.id)) {
+      textContent = [
+        textContent,
+        `[${images.length} earlier desktop screenshot(s) omitted to save context; rely on the most recent screenshots.]`
       ].filter(Boolean).join('\n')
       return {
         message: { role: 'tool', content: textContent, tool_call_id: item.callId },
@@ -874,7 +890,7 @@ export class DeepseekCompatModelClient implements ModelClient {
     thinkingMode: boolean,
     currentTurnId?: string,
     activeTurnMessages?: WeakSet<ChatMessage>,
-    visionOptions?: { model: string; supportsVision: boolean; flattenToolImagesToUserBridge: boolean }
+    visionOptions?: { model: string; supportsVision: boolean; flattenToolImagesToUserBridge: boolean; retainedImageResultIds?: ReadonlySet<string> }
   ): ChatMessage | null {
     const includeTurnReasoning = thinkingMode && (!currentTurnId || item.turnId === currentTurnId)
     switch (item.kind) {
@@ -2692,4 +2708,44 @@ function abortableDelay(delayMs: number, signal: AbortSignal): Promise<boolean> 
     }, delayMs)
     signal.addEventListener('abort', onAbort, { once: true })
   })
+}
+
+const MAX_PRIOR_TURN_TOOL_IMAGES = 1
+const MAX_CURRENT_TURN_TOOL_IMAGES = 8
+const CURRENT_TURN_IMAGE_PRUNE_BUCKET = 4
+
+/**
+ * Selects which image-bearing `tool_result` items retain full base64 screenshots
+ * in the model request. Prior turns retain at most the single latest screenshot
+ * (stable prefix across the entire current turn). Within the current turn, pruning
+ * happens in fixed buckets of 4 (retaining 5..8 latest screenshots) so multi-step
+ * CUA sessions avoid quadratic token blowup while preserving KV prompt-cache hits.
+ */
+export function selectRetainedToolImageResultIds(
+  items: readonly TurnItem[],
+  currentTurnId?: string
+): Set<string> {
+  const priorIds: string[] = []
+  const currentIds: string[] = []
+  for (const item of items) {
+    if (item.kind !== 'tool_result' || !item.images?.length) continue
+    if (currentTurnId && item.turnId !== currentTurnId) {
+      priorIds.push(item.id)
+    } else {
+      currentIds.push(item.id)
+    }
+  }
+  const retained = new Set<string>()
+  for (const id of priorIds.slice(-MAX_PRIOR_TURN_TOOL_IMAGES)) {
+    retained.add(id)
+  }
+  let dropCount = 0
+  if (currentIds.length > MAX_CURRENT_TURN_TOOL_IMAGES) {
+    const excess = currentIds.length - (MAX_CURRENT_TURN_TOOL_IMAGES - CURRENT_TURN_IMAGE_PRUNE_BUCKET + 1)
+    dropCount = Math.floor(excess / CURRENT_TURN_IMAGE_PRUNE_BUCKET) * CURRENT_TURN_IMAGE_PRUNE_BUCKET
+  }
+  for (const id of currentIds.slice(dropCount)) {
+    retained.add(id)
+  }
+  return retained
 }

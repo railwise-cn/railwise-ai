@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DeepseekCompatModelClient } from './deepseek-compat-model-client.js'
+import { DeepseekCompatModelClient, selectRetainedToolImageResultIds } from './deepseek-compat-model-client.js'
 import { estimateDeepseekCacheSavings, estimateDeepseekCost } from './deepseek-pricing.js'
 import { resolveModelContextProfile } from '../../loop/model-context-profile.js'
 import { applyRequestHistoryHygiene } from '../../loop/request-history-hygiene.js'
@@ -319,5 +319,44 @@ describe('DeepSeek-V4.1-Flash-1214 & multimodal tool_result pipeline', () => {
     }
     expect(results[5]!.images).toHaveLength(1)
     expect(results[6]!.images).toHaveLength(1)
+  })
+
+  it('retains at most one screenshot from prior turns and prunes current-turn screenshots in cache-friendly buckets', async () => {
+    const dir = makeTempDir()
+    const img = await persistToolResultImage({
+      dataDir: dir,
+      threadId: 'thr_1',
+      image: { dataBase64: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' }
+    })
+    const makeImgResult = (id: string, turnId: string): TurnItem => ({
+      id,
+      turnId,
+      threadId: 'thr_1',
+      role: 'tool',
+      status: 'completed',
+      createdAt: '2026-12-16T00:00:00.000Z',
+      kind: 'tool_result',
+      callId: `call_${id}`,
+      toolName: 'cua_get_window_state',
+      toolKind: 'tool_call',
+      isError: false,
+      output: { ok: true },
+      images: [img!]
+    })
+
+    const items: TurnItem[] = [
+      makeImgResult('old_1', 'turn_prev_1'),
+      makeImgResult('old_2', 'turn_prev_1'),
+      makeImgResult('old_3', 'turn_prev_2'),
+      ...Array.from({ length: 10 }, (_, idx) => makeImgResult(`cur_${idx + 1}`, 'turn_now'))
+    ]
+    const retained = selectRetainedToolImageResultIds(items, 'turn_now')
+    // Only the latest prior-turn screenshot (`old_3`) is retained
+    expect(retained.has('old_1')).toBe(false)
+    expect(retained.has('old_2')).toBe(false)
+    expect(retained.has('old_3')).toBe(true)
+    // Current turn (10 images > 8) drops the oldest bucket of 4 (`cur_1`..`cur_4`) and retains `cur_5`..`cur_10`
+    for (let i = 1; i <= 4; i += 1) expect(retained.has(`cur_${i}`)).toBe(false)
+    for (let i = 5; i <= 10; i += 1) expect(retained.has(`cur_${i}`)).toBe(true)
   })
 })

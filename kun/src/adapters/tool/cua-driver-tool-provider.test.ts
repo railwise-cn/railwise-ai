@@ -751,5 +751,44 @@ describe('CuaDriverToolProvider', () => {
     )
     const keyActivity = activities.find((a) => a.actionKind === 'press_key')
     expect(keyActivity?.actionSummary).toContain('按下 ↓')
+
+    // 7. clipboard_write blocks javascript: injection too, while set_window_frame + get_screen_size + readable run_steps work
+    await expect(
+      provider.tools.find((t) => t.name === 'cua_clipboard_write')!.execute(
+        { text: 'javascript:document.title=1' },
+        makeContext()
+      )
+    ).rejects.toMatchObject({ code: 'cua_script_injection_blocked' })
+
+    await provider.tools.find((t) => t.name === 'cua_get_screen_size')!.execute({}, makeContext())
+    expect(driverCalls.some((c) => c.name === 'get_screen_size')).toBe(true)
+
+    await provider.tools.find((t) => t.name === 'cua_set_window_frame')!.execute(
+      { pid: 69564, window_id: 4514, x: 0, y: 40, width: 720, height: 860 },
+      makeContext()
+    )
+    expect(driverCalls.some((c) => c.name === 'set_window_frame' && c.arguments.width === 720)).toBe(true)
+
+    expect(normalizeCuaDriverArgs('get_window_state', { pid: 69564, window_id: 4514 })).toMatchObject({
+      max_image_dimension: 1280
+    })
+
+    await provider.tools.find((t) => t.name === 'cua_run_steps')!.execute(
+      {
+        pid: 69564,
+        window_id: 4514,
+        steps: [
+          { tool: 'press_key', args: { key: 'left' } },
+          { tool: 'drag', args: { from_x: 100, from_y: 200, to_x: 400, to_y: 200 } }
+        ]
+      },
+      makeContext()
+    )
+    const runStepsActivity = [...activities].reverse().find((a) => a.actionKind === 'run_steps')
+    expect(runStepsActivity?.actionSummary).toContain('←')
+    expect(runStepsActivity?.actionWaypoints).toEqual([
+      { x: 100, y: 200, label: '拖拽起点' },
+      { x: 400, y: 200, label: '拖拽终点' }
+    ])
   })
 })

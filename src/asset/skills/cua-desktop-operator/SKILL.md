@@ -37,7 +37,9 @@ description: 通过 RailWise 内置 CUA Driver（自主操控电脑）像真人�
    - 首次读取大窗口使用 `cua_get_window_state({ pid, window_id, query: "...", max_elements: 120 })` 缩小树体积；常规原生控件二次重读同一窗口传 `since: "latest"` 或 `show_diff: true` 只获取变化行。
 2. **元素令牌与批量步骤的适用边界**：
    - 常规原生按钮与输入框优先使用最新快照中的 `element_token`（如 `s0000002a:11`）执行 `cua_click` / `cua_set_value`（传 `element_token` 时无需传 `window_id`）。
-   - 对于已确定顺序的固定多步原生表单操作（如填 3 个框 + 点提交），可用 `cua_run_steps({ pid, window_id, steps: [...], observe: {} })`；仅在确定的原生桌面软件循环/批量填表场景下使用 `cua_run_code`，切勿用 `cua_run_code` 替代需要逐步看图决策的可视化交互。
+   - 需要左右分屏对比或放大窗口以便观察时，先用 `cua_get_screen_size` 获取主屏尺寸，再用 `cua_set_window_frame` 精准排版窗口。
+   - 需要向不支持直接合成中文按键的应用输入大段中文或复杂公式时，可优先用 `cua_set_value`，或在用户授权后配合 `cua_clipboard_write` + `Cmd+V` 精准粘贴。
+   - 对于已确定顺序的固定多步原生表单操作（如填 3 个框 + 点提交）或“动作 + 立即截屏观察”闭环，可用 `cua_run_steps({ pid, window_id, steps: [...], observe: { include_accessibility_tree: false, include_screenshot: true, max_image_dimension: 800 } })` 单次完成并直接拿回最新画面；仅在确定的原生桌面软件循环/批量填表场景下使用 `cua_run_code`，切勿用 `cua_run_code` 替代需要逐步看图决策的可视化交互。
 3. **关键检查点核验**：
    - 在每个关键状态切换（提交、导出、切换标签页、保存前）做一次读树或截屏核验；已送达的点击本身不等于业务生效，需以新状态为准。
 

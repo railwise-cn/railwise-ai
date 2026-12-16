@@ -32,8 +32,8 @@ const releaseHighlights = {
     en: 'Full DeepSeek-V4.1-Flash-1214 support plus native CUA Driver computer use: on-demand verified driver install, persistent cua_run_code sandbox, incremental accessibility-tree diffs, per-app icon authorization, target window highlight overlay, and live preview with one-click emergency stop.'
   },
   '0.6.3': {
-    zh: '全面修复并升级 macOS/Windows 电脑操控（CUA Driver）体验：新增输入框一键入口与首次启用四步拖拽权限向导（支持直接按住应用图标拖入系统设置、自动置顶防遮挡、失效权限一键重置与实机子进程自检），全面对齐 cua-driver 0.76.1 全套协议参数，支持智能后台→短暂前置自动升级、已授权应用免重复弹窗，以及 Cmd+Shift+Esc / 双按 Esc / 动鼠标随时接管急停。',
-    en: 'Major Computer Use (CUA Driver) reliability & onboarding overhaul: one-click composer button and 4-step drag-to-System-Settings macOS permission wizard with auto-pinning, stale TCC reset, and live subprocess self-test; full cua-driver 0.76.1 strict schema alignment, smart background-to-foreground fallback, smoother per-app authorization, and Cmd+Shift+Esc / double-Esc / physical mouse takeover emergency stop.'
+    zh: '电脑操控（CUA Driver）全面升级：内置零下载 MIT 签名驱动（cua-driver 0.76.1），输入框新增一键状态开关与「后台静默 / 前台虚拟鼠标」切换，支持直接拖入应用图标完成 macOS 系统权限授权；桌面虚拟光标升级为跨步记忆 + 虚线拖拽轨迹 + 实时动作标签，并新增窗口分屏排版、剪贴板协同、浏览器脚本注入硬护栏、交互循环防误拦截与缓存友好型截图精简。',
+    en: 'Major Computer Use (CUA Driver) upgrade: zero-download bundled signed driver (cua-driver 0.76.1), one-click composer toggle with Background vs. Foreground Virtual Cursor modes, drag-to-System-Settings macOS permission onboarding, persistent virtual cursor with drag trajectory & live mirror, window tiling & clipboard tools, browser script-injection guardrails, storm-free observe-act loops, and cache-aware screenshot pruning.'
   }
 } satisfies Record<string, { zh: string; en: string }>
 

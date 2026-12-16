@@ -640,6 +640,14 @@ function builtInToolLabel(
       return t('toolBuiltinCuaDrag')
     case 'cua_move_cursor':
       return t('toolBuiltinCuaMoveCursor')
+    case 'cua_get_screen_size':
+      return t('toolBuiltinCuaScreenSize')
+    case 'cua_set_window_frame':
+      return t('toolBuiltinCuaWindowFrame')
+    case 'cua_clipboard_read':
+      return t('toolBuiltinCuaClipboardRead')
+    case 'cua_clipboard_write':
+      return t('toolBuiltinCuaClipboardWrite')
     case 'cua_invoke_menu':
       return t('toolBuiltinCuaMenu')
     case 'cua_verify_state':

@@ -19,7 +19,27 @@ type BrowserRecoveryBudget = { pending: Set<string>; spent: Map<string, number>;
 
 const DEFAULT_WINDOW_SIZE = 8
 const DEFAULT_THRESHOLD = 3
+const CUA_CONSECUTIVE_ACT_THRESHOLD = 8
 const MUTATING_TOOL_NAMES = new Set(['write', 'edit', 'edit_diff', 'apply_patch', 'delete', 'move'])
+const CUA_ACTING_TOOL_NAMES = new Set([
+  'cua_click',
+  'cua_double_click',
+  'cua_right_click',
+  'cua_type_text',
+  'cua_set_value',
+  'cua_press_key',
+  'cua_hotkey',
+  'cua_scroll',
+  'cua_drag',
+  'cua_move_cursor',
+  'cua_bring_to_front',
+  'cua_invoke_menu',
+  'cua_set_window_frame',
+  'cua_launch_app',
+  'cua_run_steps',
+  'cua_run_code',
+  'cua_clipboard_write'
+])
 const STORM_EXEMPT_TOOL_NAMES = new Set(['request_user_input', 'user_input'])
 const BROWSER_READS = new Set(['browser_observe', 'browser_get_html', 'browser_read', 'browser_extract', 'browser_screenshot'])
 const EGO_READS = new Set(['ego_browser_observe', 'ego_browser_read'])
@@ -61,6 +81,32 @@ export class ToolStormBreaker {
       reason: 'browser_observe exhausted two fresh recovery observations without a successful action in this owned browser session. Preserve the real stale/ref error; do not replay the action or restart sessions to evade the bound.' }
     const credited = Boolean(session && recovery?.pending.delete(session))
     if (credited) recovery!.spent.set(session!, (recovery!.spent.get(session!) ?? 0) + 1)
+
+    if (CUA_ACTING_TOOL_NAMES.has(name)) {
+      // Interactive desktop GUI actions (pressing arrow keys, scrolling, stepping
+      // through menus/games) legitimately repeat across an observe-act loop.
+      // Check consecutive duplicates BEFORE clearing intervening observations so
+      // `act -> observe -> act` resets the consecutive streak while truly stuck
+      // back-to-back identical calls (8+) are still suppressed.
+      let consecutive = 0
+      for (let i = this.recent.length - 1; i >= 0; i -= 1) {
+        const entry = this.recent[i]
+        if (entry && entry.name === name && entry.args === args) consecutive += 1
+        else break
+      }
+      if (consecutive >= CUA_CONSECUTIVE_ACT_THRESHOLD - 1) {
+        return {
+          suppress: true,
+          reason:
+            `${name} was called with identical arguments ${consecutive + 1} times consecutively in this turn; ` +
+            'repeat-loop guard suppressed the stuck loop. Observe the current window state or choose a different action.'
+        }
+      }
+      this.clearReadOnlyEntries()
+      this.recent.push({ callId: call.callId, name, args, readOnly })
+      while (this.recent.length > Math.max(this.windowSize, CUA_CONSECUTIVE_ACT_THRESHOLD)) this.recent.shift()
+      return { suppress: false }
+    }
 
     if (!readOnly) {
       this.clearReadOnlyEntries()
@@ -166,7 +212,7 @@ export class ToolStormBreaker {
 
 function isMutatingToolCall(call: ToolCallLike): boolean {
   if (call.toolKind === 'file_change') return true
-  return MUTATING_TOOL_NAMES.has(call.toolName)
+  return MUTATING_TOOL_NAMES.has(call.toolName) || CUA_ACTING_TOOL_NAMES.has(call.toolName)
 }
 
 function stableStringify(value: unknown): string {

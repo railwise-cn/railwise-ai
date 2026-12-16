@@ -199,6 +199,9 @@ function assertNoBrowserScriptInjection(method: string, args: Record<string, unk
   if (method === 'set_value' && typeof args.value === 'string' && isBlockedBrowserScriptPayload(args.value)) {
     reject()
   }
+  if (method === 'clipboard_write' && typeof args.text === 'string' && isBlockedBrowserScriptPayload(args.text)) {
+    reject()
+  }
   if (method === 'launch_app' && Array.isArray(args.urls)) {
     for (const url of args.urls) {
       if (typeof url === 'string' && isBlockedBrowserScriptPayload(url)) reject()
@@ -362,17 +365,30 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       const labels: string[] = []
       for (const rawStep of args.steps) {
         if (!isRecord(rawStep)) continue
+        const stepTool = typeof rawStep.tool === 'string' ? rawStep.tool : ''
         const stepArgs = isRecord(rawStep.args) ? rawStep.args : rawStep
         const tok = typeof stepArgs.element_token === 'string' ? elementsByToken.get(stepArgs.element_token) : undefined
         const sx = typeof stepArgs.x === 'number' ? stepArgs.x : undefined
         const sy = typeof stepArgs.y === 'number' ? stepArgs.y : undefined
+        const keyLabel = typeof stepArgs.key === 'string' && stepArgs.key.trim()
+          ? formatReadableKeyName(stepArgs.key)
+          : Array.isArray(stepArgs.keys)
+            ? stepArgs.keys.map((k) => formatReadableKeyName(String(k))).filter(Boolean).join('+')
+            : undefined
         const fallbackLabel =
           tok?.label ??
           (typeof stepArgs.name === 'string' && stepArgs.name.trim() ? stepArgs.name.trim() : undefined) ??
           (typeof stepArgs.text === 'string' && stepArgs.text.trim() ? stepArgs.text.trim().slice(0, 16) : undefined) ??
-          (typeof stepArgs.key === 'string' && stepArgs.key.trim() ? stepArgs.key.trim() : undefined)
+          (keyLabel || undefined)
         if (fallbackLabel) labels.push(fallbackLabel)
-        if (sx !== undefined && sy !== undefined) {
+        if (
+          stepTool === 'drag' &&
+          typeof stepArgs.from_x === 'number' && typeof stepArgs.from_y === 'number' &&
+          typeof stepArgs.to_x === 'number' && typeof stepArgs.to_y === 'number'
+        ) {
+          waypoints.push({ ...resolvePixelToLogicalPoint(stepArgs.from_x, stepArgs.from_y, cachedWin), label: '拖拽起点' })
+          waypoints.push({ ...resolvePixelToLogicalPoint(stepArgs.to_x, stepArgs.to_y, cachedWin), label: '拖拽终点' })
+        } else if (sx !== undefined && sy !== undefined) {
           const pt = resolvePixelToLogicalPoint(sx, sy, cachedWin)
           waypoints.push({ ...pt, ...(fallbackLabel ? { label: fallbackLabel } : {}) })
         } else if (tok && tok.x !== undefined && tok.y !== undefined) {
@@ -564,6 +580,20 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       }
     } else if (method === 'run_steps' && isRecord(parsed) && isRecord(parsed.observation) && isRecord(parsed.observation.state)) {
       ingestDiscoveryMetadata('get_window_state', { structuredContent: parsed.observation.state })
+    } else if (method === 'set_window_frame' && isRecord(parsed)) {
+      const pid = typeof parsed.pid === 'number' ? parsed.pid : undefined
+      const wid = parsed.window_id ?? parsed.windowId
+      const bounds = parseBounds(parsed.bounds ?? parsed.frame ?? parsed.actual_frame ?? parsed.requested_frame)
+      if (pid !== undefined && wid !== undefined && wid !== null && bounds) {
+        const key = `${pid}:${String(wid)}`
+        const existing = windowsByKey.get(key)
+        windowsByKey.set(key, {
+          pid,
+          windowId: String(wid),
+          ...(existing?.title ? { title: existing.title } : {}),
+          bounds
+        })
+      }
     }
   }
 
@@ -1470,6 +1500,53 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         },
         required: ['window_id', 'x1', 'y1', 'x2', 'y2']
       }
+    }),
+    defineDriverTool({
+      name: 'cua_get_screen_size',
+      driverMethod: 'get_screen_size',
+      description: '读取主显示器的逻辑分辨率（宽×高）与 Retina 缩放倍率，便于精准分屏摆放窗口。',
+      inputSchema: { type: 'object', properties: {} }
+    }),
+    defineDriverTool({
+      name: 'cua_set_window_frame',
+      driverMethod: 'set_window_frame',
+      description: '调整指定桌面窗口的位置和尺寸（x, y, width, height，坐标系与 cua_list_windows 一致），可用于左右分屏排版或放大窗口便于观察。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pid: { type: 'integer' },
+          window_id: { type: 'integer' },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          width: { type: 'number', minimum: 1 },
+          height: { type: 'number', minimum: 1 }
+        },
+        required: ['pid', 'window_id', 'x', 'y', 'width', 'height']
+      }
+    }),
+    defineDriverTool({
+      name: 'cua_clipboard_read',
+      driverMethod: 'clipboard_read',
+      description: '读取系统剪贴板中的文本或类型信息（高敏操作，需用户授权确认）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          include_text: { type: 'boolean', default: true }
+        }
+      }
+    }),
+    defineDriverTool({
+      name: 'cua_clipboard_write',
+      driverMethod: 'clipboard_write',
+      description: '将纯文本、本地图片或文件路径写入系统剪贴板（高敏操作，需用户授权确认；适合向对中文输入法不兼容的应用通过 Cmd+V 精准粘贴多行中文或公式）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          image_path: { type: 'string' },
+          file_path: { type: 'string' }
+        }
+      }
     })
   ]
 
@@ -1490,6 +1567,9 @@ const DRIVER_ARG_ALLOWLIST: Record<string, readonly string[]> = {
   check_permissions: ['probe_direct_capture', 'prompt', 'session'],
   list_apps: ['session'],
   list_windows: ['app', 'on_screen_only', 'pid', 'session'],
+  get_screen_size: ['session'],
+  get_cursor_position: ['session'],
+  set_window_frame: ['height', 'pid', 'session', 'width', 'window_id', 'x', 'y'],
   get_window_state: [
     'capture_mode', 'display_only', 'full_output', 'include_accessibility_tree', 'include_screenshot',
     'max_depth', 'max_dimension', 'max_elements', 'max_image_dimension', 'pid', 'query',
@@ -1600,6 +1680,9 @@ export function normalizeCuaDriverArgs(
       const n = toSafeInt(working[k])
       if (n !== undefined) working[k] = n
       else delete working[k]
+    }
+    if (working.include_screenshot !== false && working.max_image_dimension === undefined) {
+      working.max_image_dimension = 1280
     }
   } else if (method === 'launch_app') {
     if (typeof working.app === 'string' && working.app.trim()) {
@@ -1941,6 +2024,14 @@ function formatCuaActivitySummary(
       return `在${wrappedApp || '窗口'}执行鼠标拖拽`
     case 'move_cursor':
       return `移动鼠标到${wrappedApp || '目标位置'}`
+    case 'get_screen_size':
+      return '读取屏幕分辨率'
+    case 'set_window_frame':
+      return app ? `调整${wrappedApp}窗口位置与尺寸` : '调整窗口位置与尺寸'
+    case 'clipboard_read':
+      return '读取系统剪贴板'
+    case 'clipboard_write':
+      return '写入系统剪贴板'
     case 'invoke_menu':
       return `调用${wrappedApp || '应用'}菜单`
     case 'verify_state':
