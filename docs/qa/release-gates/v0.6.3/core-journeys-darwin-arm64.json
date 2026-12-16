@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.6.3",
+  "sourceHead": "95c6aac5c3d76b1f018f15bca16e95e0e061712d",
+  "platform": "darwin",
+  "arch": "arm64",
+  "installerSha256": "309f463697e03e1eb9ef6801eb92682b902f01b2becdd861cff018dd94c18194",
+  "installedAsarSha256": "68e03d920b3e49d72bc0fde1dfe48c26c74178bda692a2220de354baf6397447",
+  "buildRunId": 49701489083,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "startup-branding",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "mac-startup-appearance.json records the actual cold startup appearance and transition to the installed workbench.",
+      "proofFile": "mac-startup-appearance.json",
+      "proofSha256": "52350995045d49fb3f9a98c6470246802eb6f0e115539804a39093e6b26a8195"
+    },
+    {
+      "id": "offline-spreadsheet",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "darwin/arm64 ran the offline workbook workflow in the exact installed package and recorded the workbook and read-only XLSX assertions.",
+      "proofFile": "mac-offline-spreadsheet.json",
+      "proofSha256": "1da6a0edfb523c2daf600ddf1e043b06d83144eee9aaf182a6b3a7a11669a3b7"
+    },
+    {
+      "id": "website-pptx",
+      "method": "live-model-ui",
+      "status": "passed",
+      "evidence": "mac-ppt-journey-live.json shows the real model completing the original installed GUI conversation from the public website and opening the editable PPTX.",
+      "proofFile": "mac-ppt-journey-live.json",
+      "proofSha256": "1201a4764765c98d95d35aca5a552686057f3749b638d54710eb21dc2e99353a"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "2e404ee621a35b8e52432f1aad98d6c576a9bc1f",
+    "runId": 49729721065,
+    "runAttempt": 1
+  }
+}
