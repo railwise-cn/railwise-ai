@@ -345,6 +345,13 @@ export function CuaLiveControlBar({
       : activity.actionPoint
         ? { x: activity.actionPoint.x, y: activity.actionPoint.y }
         : undefined
+  const previewWaypointsPct =
+    activity.actionWaypoints && activity.actionWaypoints.length > 1 && effectiveBounds && effectiveBounds.width > 0 && effectiveBounds.height > 0
+      ? activity.actionWaypoints.map((pt) => ({
+          left: clampPercent((pt.x / effectiveBounds.width) * 100),
+          top: clampPercent((pt.y / effectiveBounds.height) * 100)
+        }))
+      : null
   const previewPointerPct =
     activeWaypoint && effectiveBounds && effectiveBounds.width > 0 && effectiveBounds.height > 0
       ? {
@@ -484,6 +491,23 @@ export function CuaLiveControlBar({
               alt={activity.windowTitle || activity.appName || 'CUA window preview'}
               className="block max-h-52 w-auto max-w-full rounded object-contain shadow-xs"
             />
+            {previewWaypointsPct ? (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-0 h-full w-full"
+              >
+                <polyline
+                  points={previewWaypointsPct.map((p) => `${p.left},${p.top}`).join(' ')}
+                  fill="none"
+                  stroke="rgba(37, 99, 235, 0.78)"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : null}
             {previewPointerPct ? (
               <div
                 data-testid="cua-preview-virtual-cursor"

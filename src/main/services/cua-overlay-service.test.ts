@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
-import { CuaOverlayService, MAC_OVERLAY_WORKSPACE_OPTIONS, computeRectOverlapRatio } from './cua-overlay-service'
+import {
+  CuaOverlayService,
+  MAC_OVERLAY_ALWAYS_ON_TOP_LEVEL,
+  MAC_OVERLAY_WORKSPACE_OPTIONS,
+  computeRectOverlapRatio,
+  distanceToPolyline
+} from './cua-overlay-service'
 
 function makeFakeWindow() {
   let visible = false
@@ -190,5 +196,112 @@ describe('CuaOverlayService', () => {
     expect(payload?.pointer).toEqual({ x: 700, y: 867, clickPulse: true, label: '等于' })
     expect(fake.win.showInactive).toHaveBeenCalledTimes(1)
     service.dispose()
+  })
+
+  it('persists pointer position across observing/key steps on the same window, uses pop-up-menu z-order, and does not false-abort along drag trajectory', async () => {
+    expect(MAC_OVERLAY_ALWAYS_ON_TOP_LEVEL).toBe('pop-up-menu')
+    expect(distanceToPolyline({ x: 500, y: 400 }, [{ x: 300, y: 400 }, { x: 700, y: 400 }])).toBe(0)
+    expect(distanceToPolyline({ x: 500, y: 600 }, [{ x: 300, y: 400 }, { x: 700, y: 400 }])).toBe(200)
+
+    const fake = makeFakeWindow()
+    let cursor = { x: 400, y: 500 }
+    let now = 2_000
+    const interrupts: Array<{ threadId?: string; reason: string }> = []
+    const service = new CuaOverlayService({
+      createWindow: async () => fake.win,
+      displayBoundsFor: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
+      isReducedMotion: () => false,
+      getCursorPoint: () => cursor,
+      nowMs: () => now,
+      registerGlobalStop: () => true,
+      unregisterGlobalStop: () => undefined
+    })
+    service.setInterruptHandler((evt) => { interrupts.push(evt) })
+
+    // 1. Click at (180, 220) inside Chrome window -> remembers (180, 220)
+    await service.applyActivity({
+      sessionId: 'cua_chrome',
+      threadId: 'thr_chrome',
+      phase: 'acting',
+      pid: 69564,
+      windowId: '4514',
+      appName: 'Google Chrome',
+      windowBounds: { x: 100, y: 100, width: 1200, height: 800 },
+      deliveryMode: 'foreground',
+      actionKind: 'click',
+      actionPoint: { x: 180, y: 220 },
+      updatedAt: '2026-12-16T01:00:00.000Z'
+    })
+    expect(service.lastRenderedPayload()?.pointer).toEqual({ x: 280, y: 320, clickPulse: true, label: '点击' })
+
+    // 2. Subsequent observing step without actionPoint keeps pointer at (280, 320) instead of snapping to center!
+    await service.applyActivity({
+      sessionId: 'cua_chrome',
+      threadId: 'thr_chrome',
+      phase: 'observing',
+      pid: 69564,
+      windowId: '4514',
+      appName: 'Google Chrome',
+      windowBounds: { x: 100, y: 100, width: 1200, height: 800 },
+      deliveryMode: 'background',
+      actionKind: 'get_window_state',
+      updatedAt: '2026-12-16T01:00:01.000Z'
+    })
+    expect(service.lastRenderedPayload()?.pointer).toEqual({ x: 280, y: 320, clickPulse: false, label: '观察画面' })
+
+    // 3. Subsequent press_key keeps pointer at (280, 320) and displays key tag
+    await service.applyActivity({
+      sessionId: 'cua_chrome',
+      threadId: 'thr_chrome',
+      phase: 'acting',
+      pid: 69564,
+      windowId: '4514',
+      appName: 'Google Chrome',
+      windowBounds: { x: 100, y: 100, width: 1200, height: 800 },
+      deliveryMode: 'foreground',
+      actionKind: 'press_key',
+      actionSummary: '在「Google Chrome」按下 ↓',
+      updatedAt: '2026-12-16T01:00:02.000Z'
+    })
+    expect(service.lastRenderedPayload()?.pointer).toEqual({ x: 280, y: 320, clickPulse: true, label: '按 ↓' })
+
+    // 4. Foreground drag from (300, 400) -> (700, 400) (screen (400, 500) -> (800, 500)):
+    // AI moving cursor along the drag segment MUST NOT falsely trip mouse_override!
+    vi.useFakeTimers()
+    try {
+      await service.applyActivity({
+        sessionId: 'cua_chrome',
+        threadId: 'thr_chrome',
+        phase: 'acting',
+        pid: 69564,
+        windowId: '4514',
+        appName: 'Google Chrome',
+        windowBounds: { x: 100, y: 100, width: 1200, height: 800 },
+        deliveryMode: 'foreground',
+        actionKind: 'drag',
+        actionWaypoints: [
+          { x: 300, y: 400, label: '拖拽起点' },
+          { x: 700, y: 400, label: '拖拽终点' }
+        ],
+        actionPoint: { x: 700, y: 400 },
+        updatedAt: '2026-12-16T01:00:03.000Z'
+      })
+      now += 600
+      cursor = { x: 600, y: 500 } // Right on the drag segment!
+      await vi.advanceTimersByTimeAsync(130)
+      cursor = { x: 780, y: 500 } // Still on the drag segment!
+      await vi.advanceTimersByTimeAsync(130)
+      expect(interrupts).toHaveLength(0)
+
+      // Human pulls physical mouse far off the drag path -> immediate takeover!
+      cursor = { x: 780, y: 760 }
+      await vi.advanceTimersByTimeAsync(130)
+      cursor = { x: 860, y: 840 }
+      await vi.advanceTimersByTimeAsync(130)
+      expect(interrupts).toContainEqual({ threadId: 'thr_chrome', reason: 'mouse_override' })
+    } finally {
+      vi.useRealTimers()
+      service.dispose()
+    }
   })
 })

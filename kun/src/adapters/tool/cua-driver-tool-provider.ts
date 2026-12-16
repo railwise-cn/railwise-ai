@@ -109,6 +109,7 @@ const FOREGROUND_FALLBACK_TOOLS = new Set([
   'hotkey',
   'scroll',
   'drag',
+  'move_cursor',
   'invoke_menu',
   'run_steps'
 ])
@@ -153,7 +154,47 @@ const HIGH_RISK_DRIVER_TOOLS = new Set([
 ])
 
 const DESTRUCTIVE_HOTKEY_RE = /^(?:(?:cmd|command|meta|ctrl|control)\+(?:q|w|backspace|delete)|alt\+f4|shift\+delete)$/i
+const BLOCKED_SCRIPT_SCHEME_RE = /^\s*(?:(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|text\/javascript|application\/javascript)\b)/i
 const DEFAULT_CALL_TIMEOUT_MS = 30_000
+
+/**
+ * Blocks browser-omnibox / Self-XSS script injection payloads (`javascript:...`,
+ * `vbscript:...`, `data:text/html...`). Desktop CUA must interact with web apps
+ * through visible mouse/keyboard actions and lightweight screenshots instead.
+ */
+export function isBlockedBrowserScriptPayload(value: string): boolean {
+  const compact = value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\ufeff]/g, '')
+  if (BLOCKED_SCRIPT_SCHEME_RE.test(compact)) return true
+  return value
+    .split(/\r?\n/)
+    .some((line) => BLOCKED_SCRIPT_SCHEME_RE.test(line.replace(/[\u0000-\u001f\u007f\u200b-\u200f\ufeff]/g, '')))
+}
+
+function assertNoBrowserScriptInjection(method: string, args: Record<string, unknown>): void {
+  const reject = (): never => {
+    throw fail(
+      'cua_script_injection_blocked',
+      '安全与交互护栏已拦截：禁止在浏览器地址栏或输入框中注入 javascript:/data: 脚本来读取页面状态或篡改网页对象。请像真人一样直接使用鼠标点击（cua_click）、鼠标拖拽（cua_drag）、方向键/按键（cua_press_key）并配合轻量窗口截图（cua_get_window_state，设 include_accessibility_tree=false, include_screenshot=true, max_image_dimension=800）观察画面变化。'
+    )
+  }
+  if (method === 'type_text' && typeof args.text === 'string' && isBlockedBrowserScriptPayload(args.text)) {
+    reject()
+  }
+  if (method === 'set_value' && typeof args.value === 'string' && isBlockedBrowserScriptPayload(args.value)) {
+    reject()
+  }
+  if (method === 'launch_app' && Array.isArray(args.urls)) {
+    for (const url of args.urls) {
+      if (typeof url === 'string' && isBlockedBrowserScriptPayload(url)) reject()
+    }
+  }
+  if (method === 'run_steps' && Array.isArray(args.steps)) {
+    for (const step of args.steps) {
+      if (!isRecord(step) || !isRecord(step.args)) continue
+      assertNoBrowserScriptInjection(String(step.tool || ''), step.args)
+    }
+  }
+}
 
 function fail(code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
@@ -273,11 +314,34 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         : tokenInfo && tokenInfo.x !== undefined && tokenInfo.y !== undefined
           ? { x: tokenInfo.x, y: tokenInfo.y }
           : undefined
-    const actionLabel = tokenInfo?.label
+    const actionLabel =
+      tokenInfo?.label ??
+      (method === 'drag' ? '拖拽' : method === 'move_cursor' ? '移动鼠标' : undefined)
 
     let actionWaypoints: Array<{ x: number; y: number; label?: string }> | undefined
     let stepLabels: string[] | undefined
-    if (method === 'run_steps' && Array.isArray(args.steps)) {
+    if (method === 'drag') {
+      const fromObj = isRecord(args.from) ? args.from : undefined
+      const toObj = isRecord(args.to) ? args.to : undefined
+      const fx = typeof args.from_x === 'number' ? args.from_x : typeof fromObj?.x === 'number' ? fromObj.x : Array.isArray(args.from) ? Number(args.from[0]) : undefined
+      const fy = typeof args.from_y === 'number' ? args.from_y : typeof fromObj?.y === 'number' ? fromObj.y : Array.isArray(args.from) ? Number(args.from[1]) : undefined
+      const tx = typeof args.to_x === 'number' ? args.to_x : typeof toObj?.x === 'number' ? toObj.x : Array.isArray(args.to) ? Number(args.to[0]) : undefined
+      const ty = typeof args.to_y === 'number' ? args.to_y : typeof toObj?.y === 'number' ? toObj.y : Array.isArray(args.to) ? Number(args.to[1]) : undefined
+      if (
+        typeof fx === 'number' && Number.isFinite(fx) &&
+        typeof fy === 'number' && Number.isFinite(fy) &&
+        typeof tx === 'number' && Number.isFinite(tx) &&
+        typeof ty === 'number' && Number.isFinite(ty)
+      ) {
+        const fromPt = resolvePixelToLogicalPoint(fx, fy, cachedWin)
+        const toPt = resolvePixelToLogicalPoint(tx, ty, cachedWin)
+        actionWaypoints = [
+          { ...fromPt, label: '拖拽起点' },
+          { ...toPt, label: '拖拽终点' }
+        ]
+        actionPoint = toPt
+      }
+    } else if (method === 'run_steps' && Array.isArray(args.steps)) {
       const waypoints: Array<{ x: number; y: number; label?: string }> = []
       const labels: string[] = []
       for (const rawStep of args.steps) {
@@ -523,6 +587,9 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       await refreshAppCacheBestEffort(context.abortSignal)
       target = extractTargetIdentity(method, args)
     }
+
+    // 0. Hard browser-omnibox script injection guardrail (blocks javascript:/data: hacks).
+    assertNoBrowserScriptInjection(method, args)
 
     // 1. Non-overridable anti-self-click guardrail.
     if (
@@ -867,7 +934,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const runCodeTool = defineLocalTool({
     name: 'cua_run_code',
     description:
-      '在隔离持久的 JavaScript 沙箱中执行多步桌面自动化脚本。预置全局对象 cua（支持顶层直调 listApps/getApp/launchApp/listWindows/getWindowState/getDesktopState/click/doubleClick/rightClick/typeText/setValue/pressKey/hotkey/scroll/drag/bringToFront/verifyState/zoom/invokeMenu/runSteps/checkPermissions/sleep，也可通过 win = await (await cua.getApp(...)).window() 调用窗口句柄方法）、状态对象 state 及 inspect(...values)。每次调用均受 RailWise 按应用授权与防自点击护栏保护。优先用于循环、游戏操作、条件判断和连续步骤以大幅节省 Token。',
+      '在隔离持久的 JavaScript 沙箱中执行原生桌面软件的多步批量控件自动化（预置全局对象 cua，支持顶层直调 listApps/getApp/launchApp/listWindows/getWindowState/getDesktopState/click/doubleClick/rightClick/moveCursor/typeText/setValue/pressKey/hotkey/scroll/drag/bringToFront/verifyState/zoom/invokeMenu/runSteps/checkPermissions/sleep 及 state/inspect）。仅用于确定的原生桌面软件循环或批量填表；严禁向浏览器地址栏注入 javascript: 脚本，也不要在用户要求演示鼠标/键盘交互或指导网页游戏时用脚本替代真实逐步操作。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1044,7 +1111,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_get_window_state',
       driverMethod: 'get_window_state',
-      description: '读取指定窗口的辅助功能控件树与截图。二次读取务必传 since="latest" 或 show_diff=true 仅获取增量差分行，大幅节省 Token；使用 query 或 max_elements 可缩小初次读取范围。',
+      description: '读取指定窗口的辅助功能控件树与截图。常规原生控件界面二次读取传 since="latest" 或 show_diff=true 仅获取增量差分行省 Token；对于网页游戏（如 2048）、画布、图表或 CAD 视口等控件树读不到内部画面的应用，请直接传 include_accessibility_tree=false, include_screenshot=true, max_image_dimension=800 快速轻量看图决策，严禁用地址栏脚本读取页面变量。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1138,7 +1205,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_click',
       driverMethod: 'click',
-      description: '点击目标窗口中的元素令牌（element_token）或局部像素坐标（x, y）。优先使用 element_token（传 element_token 时无需 window_id）；默认智能后台投递并在必要时自动短暂前置。',
+      description: '点击目标窗口中的元素令牌（element_token）或截图像素坐标（x, y）。常规原生按钮优先用 element_token（传 element_token 时无需 window_id）；若目标为网页画布/游戏/自绘控件，或用户明确要求可视化演示鼠标操作，直接基于最新截图传入窗口局部像素坐标 (x, y) 执行真实鼠标点击。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1206,7 +1273,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_type_text',
       driverMethod: 'type_text',
-      description: '向目标窗口输入文本内容（可指定 element_token 或 x/y 先聚焦再输入）。',
+      description: '向目标窗口输入普通文本或正常 http(s) 网址（可指定 element_token 或 x/y 先聚焦再输入）。严禁向浏览器地址栏输入 javascript: 等注入脚本。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1227,7 +1294,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_press_key',
       driverMethod: 'press_key',
-      description: '向目标窗口发送单个按键（如 return、tab、escape），可选 modifiers（cmd/shift/option/ctrl）。',
+      description: '向目标窗口发送单个按键（如 up、down、left、right、return、tab、escape），可选 modifiers（cmd/shift/option/ctrl）。操作浏览器网页或游戏前可先用 cua_click 点击画面确保焦点。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1290,7 +1357,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_drag',
       driverMethod: 'drag',
-      description: '在目标窗口内执行鼠标拖拽（窗口局部截图像素坐标 from_x/from_y 到 to_x/to_y）。',
+      description: '在目标窗口内执行真实鼠标按下-拖拽-释放（截图像素坐标 from_x/from_y 到 to_x/to_y，默认 duration_ms=350）。适用于画布滑动、滑块、框选、拖拽排序等可视化鼠标操作。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1308,6 +1375,24 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
         },
         required: ['from_x', 'from_y', 'to_x', 'to_y']
+      }
+    }),
+    defineDriverTool({
+      name: 'cua_move_cursor',
+      driverMethod: 'move_cursor',
+      description: '将鼠标光标移动到目标窗口的指定截图像素坐标 (x, y)（用于悬停触发菜单或向用户直观指示界面位置；传 scope="desktop", delivery_mode="foreground" 可移动真实系统光标）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          target: { type: 'object' },
+          pid: { type: 'integer' },
+          window_id: { type: 'integer' },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          scope: { type: 'string', enum: ['window', 'desktop'] },
+          delivery_mode: { type: 'string', enum: ['background', 'foreground'] }
+        },
+        required: ['x', 'y']
       }
     }),
     defineDriverTool({
@@ -1411,6 +1496,7 @@ const DRIVER_ARG_ALLOWLIST: Record<string, readonly string[]> = {
   hotkey: ['delivery_mode', 'element_token', 'keys', 'pid', 'post_action_wait', 'scope', 'session', 'target', 'ui_tree_revision', 'window_id', 'x', 'y'],
   scroll: ['amount', 'by', 'delivery_mode', 'direction', 'element_token', 'pid', 'post_action_wait', 'scope', 'session', 'target', 'ui_tree_revision', 'window_id', 'x', 'y'],
   drag: ['button', 'delivery_mode', 'duration_ms', 'from_x', 'from_y', 'from_zoom', 'modifier', 'pid', 'post_action_wait', 'scope', 'session', 'steps', 'target', 'to_x', 'to_y', 'ui_tree_revision', 'window_id'],
+  move_cursor: ['cursor_id', 'delivery_mode', 'scope', 'session', 'target', 'x', 'y'],
   invoke_menu: ['delivery_mode', 'path', 'pid', 'session', 'window_id'],
   clipboard_read: ['include_text', 'session'],
   clipboard_write: ['file_path', 'image_path', 'session', 'text'],
@@ -1731,6 +1817,50 @@ function extractTextSummary(raw: unknown): string {
   return ''
 }
 
+function formatReadableKeyName(raw: string): string {
+  const k = raw.trim().toLowerCase()
+  if (!k) return ''
+  switch (k) {
+    case 'up':
+    case 'arrowup':
+      return '↑'
+    case 'down':
+    case 'arrowdown':
+      return '↓'
+    case 'left':
+    case 'arrowleft':
+      return '←'
+    case 'right':
+    case 'arrowright':
+      return '→'
+    case 'return':
+    case 'enter':
+      return '回车'
+    case 'space':
+      return '空格'
+    case 'escape':
+    case 'esc':
+      return 'Esc'
+    case 'tab':
+      return 'Tab'
+    case 'cmd':
+    case 'command':
+    case 'meta':
+      return 'Cmd'
+    case 'ctrl':
+    case 'control':
+      return 'Ctrl'
+    case 'opt':
+    case 'option':
+    case 'alt':
+      return 'Option'
+    case 'shift':
+      return 'Shift'
+    default:
+      return k.length === 1 ? k.toUpperCase() : raw.trim()
+  }
+}
+
 function formatCuaActivitySummary(
   method: string,
   target: {
@@ -1775,13 +1905,26 @@ function formatCuaActivitySummary(
     case 'type_text':
     case 'set_value':
       return `在${wrappedApp || '目标窗口'}输入内容`
-    case 'press_key':
-    case 'hotkey':
-      return `向${wrappedApp || '目标窗口'}发送按键`
+    case 'press_key': {
+      const keyLabel = formatReadableKeyName(typeof rawArgs.key === 'string' ? rawArgs.key : '')
+      return keyLabel
+        ? `在${wrappedApp || '目标窗口'}按下 ${keyLabel}`
+        : `向${wrappedApp || '目标窗口'}发送按键`
+    }
+    case 'hotkey': {
+      const combo = Array.isArray(rawArgs.keys)
+        ? rawArgs.keys.map((k) => formatReadableKeyName(String(k))).filter(Boolean).join('+')
+        : ''
+      return combo
+        ? `在${wrappedApp || '目标窗口'}按下 ${combo}`
+        : `向${wrappedApp || '目标窗口'}发送快捷键`
+    }
     case 'scroll':
       return `滚动${wrappedApp || '窗口'}视图`
     case 'drag':
-      return `在${wrappedApp || '窗口'}执行拖拽`
+      return `在${wrappedApp || '窗口'}执行鼠标拖拽`
+    case 'move_cursor':
+      return `移动鼠标到${wrappedApp || '目标位置'}`
     case 'invoke_menu':
       return `调用${wrappedApp || '应用'}菜单`
     case 'verify_state':

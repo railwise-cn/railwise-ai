@@ -3496,6 +3496,7 @@
   "toolBuiltinCuaKey": "发送桌面按键",
   "toolBuiltinCuaScroll": "滚动窗口画面",
   "toolBuiltinCuaDrag": "拖拽桌面控件",
+  "toolBuiltinCuaMoveCursor": "移动桌面光标",
   "toolBuiltinCuaMenu": "调用应用菜单",
   "toolBuiltinCuaVerify": "核对窗口状态",
   "toolBuiltinCuaZoom": "放大局部画面",

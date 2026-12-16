@@ -638,6 +638,8 @@ function builtInToolLabel(
       return t('toolBuiltinCuaScroll')
     case 'cua_drag':
       return t('toolBuiltinCuaDrag')
+    case 'cua_move_cursor':
+      return t('toolBuiltinCuaMoveCursor')
     case 'cua_invoke_menu':
       return t('toolBuiltinCuaMenu')
     case 'cua_verify_state':

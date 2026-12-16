@@ -176,6 +176,7 @@ const cuaApi = Object.freeze({
     : rpc('hotkey', keysOrOpts || {}),
   scroll: (opts) => rpc('scroll', opts || {}),
   drag: (opts) => rpc('drag', opts || {}),
+  moveCursor: (opts) => rpc('move_cursor', opts || {}),
   bringToFront: (opts) => rpc('bring_to_front', opts || {}),
   verifyState: (opts) => rpc('verify_state', opts || {}),
   zoom: (opts) => rpc('zoom', opts || {}),

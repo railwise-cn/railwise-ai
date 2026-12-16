@@ -3497,6 +3497,7 @@
   "toolBuiltinCuaKey": "Send desktop shortcut",
   "toolBuiltinCuaScroll": "Scroll window",
   "toolBuiltinCuaDrag": "Drag UI control",
+  "toolBuiltinCuaMoveCursor": "Move desktop cursor",
   "toolBuiltinCuaMenu": "Invoke app menu",
   "toolBuiltinCuaVerify": "Verify window state",
   "toolBuiltinCuaZoom": "Zoom UI region",

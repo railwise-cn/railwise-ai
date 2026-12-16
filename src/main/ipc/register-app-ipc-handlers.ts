@@ -2127,7 +2127,10 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
   getCuaOverlayService().setMainWindowBoundsProvider(() => {
     const win = getMainWindow()
-    if (!win || win.isDestroyed() || !win.isVisible()) return null
+    // Only treat RailWise's main window as an occluder when RailWise itself is focused/frontmost.
+    // When the target app (e.g. Chrome) is frontmost, RailWise sits behind it and must never
+    // suppress the live desktop overlay border or virtual cursor.
+    if (!win || win.isDestroyed() || !win.isVisible() || !win.isFocused()) return null
     return win.getBounds()
   })
   ipcMain.handle('tool:cua-driver:apply-overlay', async (_, payload: unknown) => {
