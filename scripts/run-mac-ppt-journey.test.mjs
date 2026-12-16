@@ -110,3 +110,70 @@ test('Mac PPT journey hands off from the built-in PPTX preview panel via the rea
   assert.equal(clicked, '系统打开')
   assert.deepEqual(clicks, [{ selector: '#workbench-inspector button', label: '系统打开' }])
 })
+
+test('Mac PPT system-open waits until WorkspacePptxViewer finishes loading before clicking 系统打开', async () => {
+  let probeExpression = ''
+  const clicks = []
+  const cdp = {
+    async wait(expr) {
+      if (expr.includes('系统打开')) {
+        probeExpression = expr
+        return '系统打开'
+      }
+      return true
+    },
+    async click(selector, label) {
+      clicks.push({ selector, label })
+    }
+  }
+  await openPreviewedPptxInSystemApp(cdp)
+  assert.ok(probeExpression)
+  const makeDoc = buttons => ({
+    querySelector(selector) {
+      if (selector !== '#workbench-inspector') return null
+      return {
+        getClientRects: () => [{ width: 500, height: 680 }],
+        querySelectorAll: () => buttons.map(button => ({
+          disabled: Boolean(button.disabled),
+          textContent: button.text,
+          getClientRects: () => button.hidden ? [] : [{ width: 80, height: 25 }]
+        }))
+      }
+    }
+  })
+  // While loading, 编辑幻灯片 is disabled and 导出 has not mounted yet — do not click early.
+  assert.equal(
+    vm.runInNewContext(probeExpression, {
+      document: makeDoc([
+        { text: '编辑幻灯片', disabled: true },
+        { text: '在设计中打开', disabled: true },
+        { text: '系统打开', disabled: false }
+      ])
+    }),
+    null
+  )
+  // Once loaded, 编辑幻灯片 is enabled and the toolbar layout has settled — click 系统打开.
+  assert.equal(
+    vm.runInNewContext(probeExpression, {
+      document: makeDoc([
+        { text: '编辑幻灯片', disabled: false },
+        { text: '导出', disabled: false },
+        { text: '在设计中打开', disabled: false },
+        { text: '系统打开', disabled: false }
+      ])
+    }),
+    '系统打开'
+  )
+  // Error fallback remains clickable even if 编辑幻灯片 stays disabled.
+  assert.equal(
+    vm.runInNewContext(probeExpression, {
+      document: makeDoc([
+        { text: '编辑幻灯片', disabled: true },
+        { text: '系统打开', disabled: false },
+        { text: '使用系统 PowerPoint / Keynote 打开', disabled: false }
+      ])
+    }),
+    '使用系统 PowerPoint / Keynote 打开'
+  )
+  assert.deepEqual(clicks, [{ selector: '#workbench-inspector button', label: '系统打开' }])
+})

@@ -201,12 +201,22 @@ export async function openPreviewedPptxInSystemApp(cdp) {
   const inspectorVisible = await cdp.wait(`Boolean(document.querySelector('#workbench-inspector')?.getClientRects().length)`,
     'the built-in PPTX preview inspector', 5_000).catch(() => false)
   if (!inspectorVisible) return null
+  // Wait for WorkspacePptxViewer to finish initial loading before clicking 系统打开:
+  // on 1024px macOS runners, mounting the post-load 导出 button wraps the toolbar onto a
+  // second row, which can shift 系统打开 between hit-testing and mouse dispatch.
   const buttonLabel = await cdp.wait(`(() => {
     const inspector = document.querySelector('#workbench-inspector')
     if (!inspector || !inspector.getClientRects().length) return null
-    const button = [...inspector.querySelectorAll('button')].find(item =>
+    const buttons = [...inspector.querySelectorAll('button')]
+    const fallback = buttons.find(item =>
       item.getClientRects().length && !item.disabled &&
-      ['系统打开', '使用系统 PowerPoint / Keynote 打开'].includes(item.textContent.trim()))
+      item.textContent.trim() === '使用系统 PowerPoint / Keynote 打开')
+    if (fallback) return fallback.textContent.trim()
+    const editButton = buttons.find(item => item.textContent.trim() === '编辑幻灯片')
+    if (editButton && editButton.disabled) return null
+    const button = buttons.find(item =>
+      item.getClientRects().length && !item.disabled &&
+      item.textContent.trim() === '系统打开')
     return button ? button.textContent.trim() : null
   })()`, 'the built-in PPTX preview system-open control', 25_000)
   await cdp.click('#workbench-inspector button', buttonLabel)
