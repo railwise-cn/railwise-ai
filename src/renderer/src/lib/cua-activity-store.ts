@@ -1,11 +1,34 @@
 import { useSyncExternalStore } from 'react'
 import type { CuaActivitySnapshot } from '@shared/managed-cua-driver'
 
+export type CuaStepTrailEntry = {
+  id: string
+  summary: string
+  phase: 'observing' | 'acting'
+  at: string
+}
+
+export type CuaThreadSessionState = {
+  current: CuaActivitySnapshot | null
+  completed: boolean
+  steps: CuaStepTrailEntry[]
+  lastPreviewImagePath?: string
+  lastWindowBounds?: CuaActivitySnapshot['windowBounds']
+  lastImageSize?: CuaActivitySnapshot['imageSize']
+}
+
 type Listener = () => void
 
+const MAX_TRAIL_STEPS = 6
+
+function syncDesktopOverlay(snapshot: CuaActivitySnapshot | null): void {
+  if (typeof window === 'undefined') return
+  void window.workwise?.applyCuaDriverOverlay?.(snapshot)?.catch?.(() => undefined)
+}
+
 class CuaActivityStore {
-  private readonly byThread = new Map<string, CuaActivitySnapshot>()
-  private latestGlobal: CuaActivitySnapshot | null = null
+  private readonly byThread = new Map<string, CuaThreadSessionState>()
+  private latestGlobalThreadId: string | null = null
   private readonly listeners = new Set<Listener>()
   private version = 0
 
@@ -16,43 +39,109 @@ class CuaActivityStore {
     }
   }
 
+  getSession = (threadId?: string): CuaThreadSessionState | null => {
+    const id = threadId ?? this.latestGlobalThreadId ?? undefined
+    if (!id) return null
+    return this.byThread.get(id) ?? null
+  }
+
   getSnapshot = (threadId?: string): CuaActivitySnapshot | null => {
-    if (threadId) return this.byThread.get(threadId) ?? null
-    return this.latestGlobal
+    const session = this.getSession(threadId)
+    if (!session || session.completed) return null
+    return session.current
   }
 
   getVersion = (): number => this.version
 
   setActivity(snapshot: CuaActivitySnapshot): void {
     if (snapshot.phase === 'idle') {
-      this.byThread.delete(snapshot.threadId)
-      if (this.latestGlobal?.threadId === snapshot.threadId) {
-        this.latestGlobal = null
-      }
-      this.emit()
-      void window.workwise?.applyCuaDriverOverlay?.(null)?.catch?.(() => undefined)
+      this.clearThread(snapshot.threadId)
       return
     }
-    this.byThread.set(snapshot.threadId, snapshot)
-    this.latestGlobal = snapshot
+    const prev = this.byThread.get(snapshot.threadId)
+    const resetTrail = Boolean(
+      !prev ||
+      prev.completed ||
+      (prev.current?.turnId && snapshot.turnId && prev.current.turnId !== snapshot.turnId) ||
+      snapshot.phase === 'setup_needed'
+    )
+    const steps: CuaStepTrailEntry[] = resetTrail ? [] : [...(prev?.steps ?? [])]
+    if ((snapshot.phase === 'observing' || snapshot.phase === 'acting') && snapshot.actionSummary) {
+      const last = steps[steps.length - 1]
+      if (!last || last.summary !== snapshot.actionSummary) {
+        steps.push({
+          id: `${snapshot.updatedAt}-${steps.length}`,
+          summary: snapshot.actionSummary,
+          phase: snapshot.phase,
+          at: snapshot.updatedAt
+        })
+        if (steps.length > MAX_TRAIL_STEPS) {
+          steps.splice(0, steps.length - MAX_TRAIL_STEPS)
+        }
+      }
+    }
+    const sameWindow = !prev?.current?.windowId || !snapshot.windowId || prev.current.windowId === snapshot.windowId
+    const lastPreviewImagePath =
+      snapshot.previewImagePath ??
+      (!resetTrail && sameWindow ? prev?.lastPreviewImagePath : undefined)
+    const lastWindowBounds =
+      snapshot.windowBounds ??
+      (!resetTrail && sameWindow ? prev?.lastWindowBounds : undefined)
+    const lastImageSize =
+      snapshot.imageSize ??
+      (!resetTrail && sameWindow ? prev?.lastImageSize : undefined)
+
+    this.byThread.set(snapshot.threadId, {
+      current: snapshot,
+      completed: false,
+      steps,
+      ...(lastPreviewImagePath ? { lastPreviewImagePath } : {}),
+      ...(lastWindowBounds ? { lastWindowBounds } : {}),
+      ...(lastImageSize ? { lastImageSize } : {})
+    })
+    this.latestGlobalThreadId = snapshot.threadId
     this.emit()
-    void window.workwise?.applyCuaDriverOverlay?.(snapshot)?.catch?.(() => undefined)
+    syncDesktopOverlay(snapshot)
+  }
+
+  /**
+   * Called when a turn finishes normally: immediately dismisses any desktop
+   * overlay (preventing stale ghost cursors) while keeping a clean, dismissible
+   * completed-session card inside the thread so the user can inspect the result.
+   */
+  completeThread(threadId: string): void {
+    const prev = this.byThread.get(threadId)
+    if (!prev || !prev.current) return
+    syncDesktopOverlay(null)
+    if (prev.current.phase === 'setup_needed') {
+      return
+    }
+    this.byThread.set(threadId, {
+      ...prev,
+      completed: true
+    })
+    this.emit()
   }
 
   clearThread(threadId: string): void {
-    if (!this.byThread.has(threadId) && this.latestGlobal?.threadId !== threadId) return
-    this.byThread.delete(threadId)
-    if (this.latestGlobal?.threadId === threadId) this.latestGlobal = null
-    this.emit()
-    void window.workwise?.applyCuaDriverOverlay?.(null)?.catch?.(() => undefined)
+    const existed = this.byThread.delete(threadId)
+    if (this.latestGlobalThreadId === threadId) {
+      this.latestGlobalThreadId = null
+    }
+    if (existed) {
+      syncDesktopOverlay(null)
+      this.emit()
+    }
   }
 
   clearAll(): void {
-    if (this.byThread.size === 0 && !this.latestGlobal) return
+    const hadEntries = this.byThread.size > 0 || this.latestGlobalThreadId !== null
     this.byThread.clear()
-    this.latestGlobal = null
-    this.emit()
-    void window.workwise?.applyCuaDriverOverlay?.(null)?.catch?.(() => undefined)
+    this.latestGlobalThreadId = null
+    if (hadEntries) {
+      syncDesktopOverlay(null)
+      this.emit()
+    }
   }
 
   private emit(): void {
@@ -68,4 +157,9 @@ export const cuaActivityStore = new CuaActivityStore()
 export function useCuaActivity(threadId?: string): CuaActivitySnapshot | null {
   useSyncExternalStore(cuaActivityStore.subscribe, cuaActivityStore.getVersion, cuaActivityStore.getVersion)
   return cuaActivityStore.getSnapshot(threadId)
+}
+
+export function useCuaSessionState(threadId?: string): CuaThreadSessionState | null {
+  useSyncExternalStore(cuaActivityStore.subscribe, cuaActivityStore.getVersion, cuaActivityStore.getVersion)
+  return cuaActivityStore.getSession(threadId)
 }

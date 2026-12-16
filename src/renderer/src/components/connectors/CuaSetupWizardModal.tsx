@@ -9,10 +9,9 @@ import {
   FolderOpen,
   GripVertical,
   Keyboard,
+  Loader2,
   Monitor,
   MousePointerClick,
-  Pin,
-  PinOff,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -56,7 +55,6 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
   const [step, setStep] = useState<WizardStep>('install')
   const [busy, setBusy] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
-  const [pinned, setPinned] = useState(false)
   const [openedPaneAt, setOpenedPaneAt] = useState<number | null>(null)
   const [showTroubleshoot, setShowTroubleshoot] = useState(false)
   const [selfTest, setSelfTest] = useState<CuaDriverSelfTestResult | null>(null)
@@ -69,7 +67,6 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
   onCloseRef.current = onClose
 
   const setGuidePinned = useCallback(async (nextPinned: boolean): Promise<void> => {
-    setPinned(nextPinned)
     try {
       await window.workwise?.setCuaDriverGuidePinned?.(nextPinned)
     } catch { /* ignore headless */ }
@@ -77,6 +74,7 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
 
   const handleClose = useCallback((): void => {
     void setGuidePinned(false)
+    void window.workwise?.closeCuaDriverDragHelper?.()
     onCloseRef.current()
   }, [setGuidePinned])
 
@@ -237,9 +235,14 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
   const handleRequestPermission = async (pane: CuaDriverPermissionPane): Promise<void> => {
     setErrorMsg('')
     setOpenedPaneAt(Date.now())
-    // Pin window on top so macOS System Settings doesn't cover the draggable icon card!
-    await setGuidePinned(true)
+    // Never pin the large main window above System Settings; instead open System Settings
+    // cleanly in front and float a compact 344x304 side-car drag helper beside it.
+    await setGuidePinned(false)
     try {
+      if (window.workwise?.openCuaDriverDragHelper) {
+        await window.workwise.openCuaDriverDragHelper(pane)
+        return
+      }
       const perms = window.workwise.requestCuaDriverPermission
         ? await window.workwise.requestCuaDriverPermission(pane)
         : (await window.workwise.openCuaDriverPermissionSettings(pane), await window.workwise.checkCuaDriverPermissions(false))
@@ -247,7 +250,6 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
       if (pane === 'accessibility' && perms.accessibility === 'granted') {
         setStep(perms.screenRecording === 'granted' ? 'selftest' : 'screen')
       } else if (pane === 'screen' && perms.screenRecording === 'granted') {
-        await setGuidePinned(false)
         setStep('selftest')
       }
     } catch (error) {
@@ -260,9 +262,12 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
     setBusy(true)
     setErrorMsg('')
     try {
-      await setGuidePinned(true)
+      await setGuidePinned(false)
       const perms = await window.workwise.resetCuaDriverMacPermission(pane)
       setStatus((prev) => (prev ? { ...prev, permissions: perms } : prev))
+      if (window.workwise?.openCuaDriverDragHelper) {
+        await window.workwise.openCuaDriverDragHelper(pane)
+      }
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
     } finally {
@@ -309,55 +314,47 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
   }
 
   const stepsMeta: Array<{ id: WizardStep; label: string; done: boolean }> = isMac
-    ? [
-        { id: 'install', label: zh ? '1. 安装驱动' : '1. Driver', done: installed },
-        { id: 'accessibility', label: zh ? '2. 辅助功能' : '2. Accessibility', done: accessibilityOk },
-        { id: 'screen', label: zh ? '3. 屏幕录制' : '3. Screen', done: screenOk },
-        { id: 'selftest', label: zh ? '4. 自检启用' : '4. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
-      ]
-    : [
-        { id: 'install', label: zh ? '1. 安装驱动' : '1. Driver', done: installed },
-        { id: 'selftest', label: zh ? '2. 自检启用' : '2. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
-      ]
+    ? installed
+      ? [
+          { id: 'accessibility', label: zh ? '1. 辅助功能' : '1. Accessibility', done: accessibilityOk },
+          { id: 'screen', label: zh ? '2. 屏幕录制' : '2. Screen', done: screenOk },
+          { id: 'selftest', label: zh ? '3. 自检启用' : '3. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
+        ]
+      : [
+          { id: 'install', label: zh ? '1. 安装驱动' : '1. Driver', done: installed },
+          { id: 'accessibility', label: zh ? '2. 辅助功能' : '2. Accessibility', done: accessibilityOk },
+          { id: 'screen', label: zh ? '3. 屏幕录制' : '3. Screen', done: screenOk },
+          { id: 'selftest', label: zh ? '4. 自检启用' : '4. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
+        ]
+    : installed
+      ? [{ id: 'selftest', label: zh ? '1. 自检启用' : '1. Verify', done: Boolean(selfTest?.ok && status?.enabled) }]
+      : [
+          { id: 'install', label: zh ? '1. 安装驱动' : '1. Driver', done: installed },
+          { id: 'selftest', label: zh ? '2. 自检启用' : '2. Verify', done: Boolean(selfTest?.ok && status?.enabled) }
+        ]
 
   const renderMacDragPermissionStep = (pane: CuaDriverPermissionPane): ReactElement => {
     const isAccessibility = pane === 'accessibility'
     const granted = isAccessibility ? accessibilityOk : screenOk
     const paneTitle = isAccessibility
-      ? (zh ? '将应用图标拖入「辅助功能」列表' : 'Drag app icon into Accessibility')
-      : (zh ? '将应用图标拖入「屏幕录制」列表' : 'Drag app icon into Screen Recording')
+      ? (zh ? '授予「辅助功能」权限（控制鼠标与键盘）' : 'Grant Accessibility (Mouse & Keyboard)')
+      : (zh ? '授予「屏幕录制」权限（识别窗口与按钮）' : 'Grant Screen Recording (Window Vision)')
     const paneSubtitle = isAccessibility
       ? (zh
-          ? '先点下方按钮打开系统设置，再直接按住左侧图标卡片拖进系统设置右侧列表并打开开关。'
-          : 'Click Open System Settings below, then drag the app card on the left directly into the Accessibility list and toggle it on.')
+          ? '点下方按钮后，系统设置会直接置前显示，屏幕右侧同步浮出小巧的拖入卡片（绝不遮挡系统设置）；把卡片里的应用图标拖进系统设置列表并打开开关即可。'
+          : 'Click below to open System Settings in front alongside a compact floating drag card on the right—never covering System Settings.')
       : (zh
-          ? '先点下方按钮打开系统设置，再按住左侧图标卡片拖进「屏幕与系统音频录制」列表并打开开关。'
-          : 'Click Open System Settings below, then drag the app card into Screen & System Audio Recording and toggle it on.')
+          ? '点下方按钮打开「屏幕与系统音频录制」，从右侧小卡片把应用图标拖进列表并打开开关，勾选后点重启立即生效。'
+          : 'Click below to open Screen Recording alongside the compact floating drag card, drag the icon in, toggle it on, and restart to apply.')
     const targetPathHint = isAccessibility
       ? (zh ? '隐私与安全性 → 辅助功能' : 'Privacy & Security → Accessibility')
       : (zh ? '隐私与安全性 → 屏幕与系统音频录制' : 'Privacy & Security → Screen Recording')
 
     return (
       <div className="space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h3 className="text-[14px] font-semibold text-ds-ink">{paneTitle}</h3>
-            <p className="text-[12px] leading-5 text-ds-muted">{paneSubtitle}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void setGuidePinned(!pinned)}
-            data-testid="cua-wizard-pin-toggle"
-            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
-              pinned
-                ? 'border-accent/40 bg-accent/10 text-accent'
-                : 'border-ds-border bg-ds-subtle text-ds-muted hover:text-ds-ink'
-            }`}
-            title={zh ? '置顶窗口以便在系统设置旁边直接拖拽图标' : 'Keep window pinned above System Settings for drag-and-drop'}
-          >
-            {pinned ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-            <span>{pinned ? (zh ? '已置顶防遮挡' : 'Pinned') : (zh ? '置顶窗口' : 'Pin')}</span>
-          </button>
+        <div className="space-y-1">
+          <h3 className="text-[14px] font-semibold text-ds-ink">{paneTitle}</h3>
+          <p className="text-[12px] leading-5 text-ds-muted">{paneSubtitle}</p>
         </div>
 
         {/* Native Drag-to-System-Settings Hero Stage */}
@@ -474,8 +471,8 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
             <ExternalLink className="h-3.5 w-3.5" />
             <span>
               {isAccessibility
-                ? (zh ? '1. 打开系统设置 · 辅助功能' : '1. Open Accessibility Settings')
-                : (zh ? '1. 打开系统设置 · 屏幕录制' : '1. Open Screen Recording Settings')}
+                ? (zh ? '打开「辅助功能」并浮出右侧拖入小卡片' : 'Open Accessibility + Floating Drag Card')
+                : (zh ? '打开「屏幕录制」并浮出右侧拖入小卡片' : 'Open Screen Recording + Floating Drag Card')}
             </span>
           </button>
 
@@ -658,10 +655,10 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-[14px] font-semibold text-ds-ink">
-                    {zh ? '实机子进程自检与一键启用' : 'Live Driver Self-Test & Enable'}
+                    {zh ? '验证权限连通并开启电脑操控' : 'Verify & Enable Computer Use'}
                   </h3>
                   <p className="text-[12px] text-ds-muted">
-                    {zh ? '真实启动底层 CUA Driver 验证权限继承与桌面应用枚举，确认可用后再启用。' : 'Verifies real subprocess TCC inheritance and desktop app enumeration before enabling.'}
+                    {zh ? '自动检测「辅助功能」与「屏幕录制」是否已对底层操控生效。' : 'Automatically verifies Accessibility and Screen Recording access before enabling.'}
                   </p>
                 </div>
                 <button
@@ -671,38 +668,79 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
                   className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-subtle px-2.5 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${selfTesting ? 'animate-spin' : ''}`} />
-                  <span>{zh ? '重新自检' : 'Re-test'}</span>
+                  <span>{zh ? '重新检测' : 'Re-test'}</span>
                 </button>
               </div>
 
-              <div className="rounded-xl border border-ds-border bg-ds-subtle p-3.5 space-y-2 text-[12px]">
+              <div
+                data-testid="cua-selftest-panel"
+                className={`rounded-xl border p-4 space-y-3 text-[12px] transition ${
+                  selfTesting
+                    ? 'border-accent/35 bg-accent/5'
+                    : selfTest?.ok
+                      ? 'border-emerald-500/35 bg-emerald-500/8'
+                      : selfTest
+                        ? 'border-amber-500/40 bg-amber-500/8'
+                        : 'border-ds-border bg-ds-subtle'
+                }`}
+              >
                 {selfTesting ? (
-                  <p className="text-ds-muted">{zh ? '正在验证 CUA Driver 子进程权限链与窗口访问…' : 'Testing live CUA Driver subprocess permissions…'}</p>
+                  <div className="flex items-center gap-3">
+                    <Loader2 className="h-5 w-5 shrink-0 animate-spin text-accent" />
+                    <div>
+                      <p className="font-semibold text-ds-ink">
+                        {zh ? '正在实机检测权限与桌面连通性…' : 'Verifying system permissions and desktop access…'}
+                      </p>
+                      <p className="mt-0.5 text-[11.5px] text-ds-muted">
+                        {zh ? '通常只需 1–2 秒，正在检查辅助功能、屏幕录制与应用窗口识别。' : 'Checking Accessibility, Screen Recording, and desktop window enumeration…'}
+                      </p>
+                    </div>
+                  </div>
                 ) : selfTest ? (
                   <>
-                    <div className="flex items-start gap-2">
+                    <div className="flex items-start gap-2.5">
                       {selfTest.ok ? (
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                       ) : (
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
                       )}
-                      <span className="font-medium text-ds-ink">{selfTest.message}</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-ds-ink">
+                          {selfTest.ok
+                            ? (zh
+                                ? `实机自检通过${selfTest.appCount ? ` · 已识别 ${selfTest.appCount} 个桌面应用` : ''}`
+                                : `Verification passed${selfTest.appCount ? ` · ${selfTest.appCount} desktop apps detected` : ''}`)
+                            : selfTest.screenRecordingNeedsRestart
+                              ? (zh ? '屏幕录制权限需重启一次 RailWise AI 才能生效' : 'Restart RailWise AI once to activate Screen Recording')
+                              : (zh ? '权限尚未完全生效，请核对下方两项状态' : 'Permissions are not active yet')}
+                        </p>
+                        <p className="mt-0.5 text-[11.5px] text-ds-muted">{selfTest.message}</p>
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 pt-1 text-[11.5px] text-ds-muted">
-                      <span>{zh ? '辅助功能（子进程实测）：' : 'Accessibility (live): '}{selfTest.accessibility ? '✅' : '❌'}</span>
-                      <span>{zh ? '屏幕录制（子进程实测）：' : 'Screen Recording (live): '}{selfTest.screenRecording ? '✅' : '❌'}</span>
-                      {selfTest.responsibleBundleId ? (
-                        <span className="col-span-2 truncate font-mono text-[11px]">
-                          {zh ? '责任进程：' : 'Responsible app: '}{selfTest.responsibleBundleId}
-                        </span>
-                      ) : null}
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <div className={`flex items-center justify-between rounded-lg border px-3 py-2 text-[11.5px] ${
+                        selfTest.accessibility
+                          ? 'border-emerald-500/30 bg-ds-card text-emerald-700 dark:text-emerald-300'
+                          : 'border-amber-500/35 bg-ds-card text-amber-700 dark:text-amber-300'
+                      }`}>
+                        <span className="font-medium">{zh ? '辅助功能（鼠标键盘）' : 'Accessibility'}</span>
+                        <span className="font-semibold">{selfTest.accessibility ? (zh ? '已生效 ✓' : 'OK ✓') : (zh ? '未生效' : 'Missing')}</span>
+                      </div>
+                      <div className={`flex items-center justify-between rounded-lg border px-3 py-2 text-[11.5px] ${
+                        selfTest.screenRecording
+                          ? 'border-emerald-500/30 bg-ds-card text-emerald-700 dark:text-emerald-300'
+                          : 'border-amber-500/35 bg-ds-card text-amber-700 dark:text-amber-300'
+                      }`}>
+                        <span className="font-medium">{zh ? '屏幕录制（画面识别）' : 'Screen Recording'}</span>
+                        <span className="font-semibold">{selfTest.screenRecording ? (zh ? '已生效 ✓' : 'OK ✓') : (zh ? '未生效' : 'Missing')}</span>
+                      </div>
                     </div>
                     {selfTest.screenRecordingNeedsRestart ? (
-                      <div className="pt-2">
+                      <div className="pt-1">
                         <button
                           type="button"
                           onClick={() => void handleRelaunch()}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-[12px] font-semibold text-white hover:bg-amber-700"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 text-[12px] font-semibold text-white hover:bg-amber-700"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           <span>{zh ? '立即重启 RailWise AI 使屏幕录制生效' : 'Relaunch RailWise AI to apply Screen Recording'}</span>
@@ -711,7 +749,16 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
                     ) : null}
                   </>
                 ) : (
-                  <p className="text-ds-muted">{zh ? '点击右上角「重新自检」开始验证。' : 'Click Re-test to verify.'}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ds-muted">{zh ? '准备检测辅助功能与屏幕录制权限状态。' : 'Ready to verify Accessibility & Screen Recording.'}</span>
+                    <button
+                      type="button"
+                      onClick={() => void executeSelfTest()}
+                      className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2.5 text-[11.5px] font-semibold text-white hover:brightness-105"
+                    >
+                      <span>{zh ? '开始检测' : 'Run Check'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 

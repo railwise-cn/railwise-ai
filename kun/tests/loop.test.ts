@@ -999,7 +999,9 @@ describe('AgentLoop', () => {
 	      kind: 'tool_catalog_changed',
 	      changeKind: 'additive'
 	    })
-	    expect(items.some((item) => item.kind === 'error' && item.code === 'tool_catalog_changed')).toBe(true)
+	    // Additive catalog expansion (e.g. enabling CUA tools mid-session) notifies
+	    // the model and SSE listeners without rendering a red error card in chat.
+	    expect(items.some((item) => item.kind === 'error' && item.code === 'tool_catalog_changed')).toBe(false)
 	    expect(seenInstructions[1]?.some((text) => text.includes('Tool catalog changed'))).toBe(true)
 	  })
 

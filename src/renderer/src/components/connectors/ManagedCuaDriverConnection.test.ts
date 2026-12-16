@@ -23,6 +23,7 @@ function baseResult(overrides: Partial<ManagedCuaDriverResult['status']> = {}): 
     ok: true,
     status: {
       enabled: false,
+      userDisabled: false,
       source: 'managed',
       version: '0.76.1',
       executionMode: 'observe',

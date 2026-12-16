@@ -130,6 +130,10 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
 
   const openOrRequestPermission = async (pane: CuaDriverPermissionPane): Promise<void> => {
     try {
+      if (window.workwise.openCuaDriverDragHelper) {
+        await window.workwise.openCuaDriverDragHelper(pane)
+        return
+      }
       if (window.workwise.requestCuaDriverPermission) {
         const perms = await window.workwise.requestCuaDriverPermission(pane)
         setStatus((prev) => (prev ? { ...prev, permissions: perms } : prev))

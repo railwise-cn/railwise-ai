@@ -723,6 +723,11 @@ jobs:
           WORKWISE_SIDECAR_ARCH=arm64 node scripts/build-markitdown-sidecar.mjs --verify-only
           WORKWISE_SIDECAR_ARCH=x64 node scripts/build-markitdown-sidecar.mjs --verify-only
 
+      - name: Prepare bundled MIT CUA Driver sidecars (arm64 & x64)
+        run: |
+          node scripts/prepare-cua-driver-sidecar.mjs --platform darwin --arch arm64
+          node scripts/prepare-cua-driver-sidecar.mjs --platform darwin --arch x64
+
       - name: Verify managed CLI upstreams on macOS
         run: npm run test:managed-tools:live
 
@@ -875,6 +880,9 @@ jobs:
         run: node scripts/build-markitdown-sidecar.mjs --verify-only
         env:
           WORKWISE_SIDECAR_ARCH: x64
+
+      - name: Prepare bundled MIT CUA Driver sidecar (win32-x64)
+        run: node scripts/prepare-cua-driver-sidecar.mjs --platform win32 --arch x64
 
       - name: Verify managed CLI upstreams on Windows
         run: npm run test:managed-tools:live

@@ -36,6 +36,10 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {
+        input: {
+          index: resolve('src/preload/index.ts'),
+          'cua-drag-helper': resolve('src/preload/cua-drag-helper.ts')
+        },
         output: {
           format: 'cjs',
           entryFileNames: '[name].cjs'

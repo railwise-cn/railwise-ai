@@ -1,21 +1,117 @@
 import type { BrowserWindow } from 'electron'
 import type { CuaActivitySnapshot } from '../../shared/managed-cua-driver'
 
-const BORDER_IDLE_HIDE_MS = 15_000
-const POINTER_IDLE_HIDE_MS = 4_000
+const BORDER_IDLE_HIDE_MS = 18_000
+const POINTER_IDLE_HIDE_MS = 12_000
 const GLOBAL_STOP_SHORTCUT = 'CommandOrControl+Shift+Escape'
 const MOUSE_POLL_INTERVAL_MS = 120
-const MOUSE_OVERRIDE_GRACE_MS = 350
-const MOUSE_OVERRIDE_DISTANCE_PX = 110
+const MOUSE_OVERRIDE_GRACE_MS = 450
+const MOUSE_OVERRIDE_DISTANCE_PX = 140
 const MOUSE_OVERRIDE_CONSECUTIVE_HITS = 2
+const POINTER_ACTION_KINDS = new Set(['click', 'double_click', 'right_click', 'drag', 'scroll', 'run_steps', 'move_cursor'])
+
+export const MAC_OVERLAY_ALWAYS_ON_TOP_LEVEL = 'pop-up-menu' as const
+
+export const MAC_OVERLAY_WORKSPACE_OPTIONS = {
+  visibleOnFullScreen: true,
+  // CRITICAL: prevents Electron on macOS from calling TransformProcessType(UIElement),
+  // which removes RailWise AI's Dock icon and pushes its main window behind other apps!
+  skipTransformProcessType: true
+} as const
 
 export type CuaSafetyInterruptReason = 'hotkey' | 'mouse_override'
 export type CuaSafetyInterruptHandler = (event: { threadId?: string; reason: CuaSafetyInterruptReason }) => void | Promise<void>
 
+export type CuaOverlayPointerPoint = {
+  x: number
+  y: number
+  clickPulse: boolean
+  label?: string
+}
+
 export type CuaOverlayRenderPayload = {
   border: { x: number; y: number; width: number; height: number; label?: string } | null
-  pointer: { x: number; y: number; clickPulse: boolean } | null
+  pointer: CuaOverlayPointerPoint | null
+  waypoints?: CuaOverlayPointerPoint[]
   reducedMotion: boolean
+}
+
+export function computeRectOverlapRatio(
+  target: { x: number; y: number; width: number; height: number },
+  occluder: { x: number; y: number; width: number; height: number }
+): number {
+  const area = target.width * target.height
+  if (area <= 0) return 0
+  const x1 = Math.max(target.x, occluder.x)
+  const y1 = Math.max(target.y, occluder.y)
+  const x2 = Math.min(target.x + target.width, occluder.x + occluder.width)
+  const y2 = Math.min(target.y + target.height, occluder.y + occluder.height)
+  if (x2 <= x1 || y2 <= y1) return 0
+  return ((x2 - x1) * (y2 - y1)) / area
+}
+
+/**
+ * Computes minimum Euclidean distance from a point to a polyline (sequence of
+ * waypoints). Used to ensure foreground AI mouse drags / multi-step paths never
+ * falsely trip `mouse_override`, while real human deviation away from the path
+ * triggers immediate handoff.
+ */
+export function distanceToPolyline(
+  point: { x: number; y: number },
+  polyline: ReadonlyArray<{ x: number; y: number }>
+): number {
+  if (polyline.length === 0) return Number.POSITIVE_INFINITY
+  if (polyline.length === 1) {
+    return Math.hypot(point.x - polyline[0]!.x, point.y - polyline[0]!.y)
+  }
+  let best = Number.POSITIVE_INFINITY
+  for (let i = 0; i < polyline.length - 1; i += 1) {
+    const a = polyline[i]!
+    const b = polyline[i + 1]!
+    const abx = b.x - a.x
+    const aby = b.y - a.y
+    const lenSq = abx * abx + aby * aby
+    const t = lenSq > 0
+      ? Math.max(0, Math.min(1, ((point.x - a.x) * abx + (point.y - a.y) * aby) / lenSq))
+      : 0
+    const projX = a.x + t * abx
+    const projY = a.y + t * aby
+    const dist = Math.hypot(point.x - projX, point.y - projY)
+    if (dist < best) best = dist
+  }
+  return best
+}
+
+function resolveOverlayPointerLabel(snapshot: CuaActivitySnapshot): string | undefined {
+  switch (snapshot.actionKind) {
+    case 'click':
+      return '点击'
+    case 'double_click':
+      return '双击'
+    case 'right_click':
+      return '右键'
+    case 'drag':
+      return '拖拽'
+    case 'move_cursor':
+      return '移动鼠标'
+    case 'scroll':
+      return '滚动'
+    case 'type_text':
+    case 'set_value':
+      return '输入'
+    case 'press_key':
+    case 'hotkey': {
+      const m = /按下\s+([^\s，。]+)/.exec(snapshot.actionSummary ?? '')
+      return m?.[1] ? `按 ${m[1]}` : '按键'
+    }
+    case 'bring_to_front':
+      return '前置窗口'
+    case 'get_window_state':
+    case 'zoom':
+      return '观察画面'
+    default:
+      return undefined
+  }
 }
 
 const OVERLAY_HTML = `<!doctype html>
@@ -42,29 +138,78 @@ const OVERLAY_HTML = `<!doctype html>
     font-size: 11px; font-weight: 600; letter-spacing: 0.01em;
     white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis;
   }
-  #pointer {
-    position: fixed; display: none; width: 22px; height: 22px; margin: -11px 0 0 -11px;
-    border-radius: 9999px; border: 2px solid #2563eb; background: rgba(37, 99, 235, 0.18);
-    box-shadow: 0 0 12px rgba(37, 99, 235, 0.45);
+  #trail-svg {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; overflow: visible;
   }
-  #pointer.pulse { animation: cua-ripple 480ms ease-out; }
-  body.reduced-motion #border { transition: none; }
-  body.reduced-motion #pointer.pulse { animation: none; }
+  #pointer {
+    position: fixed; display: none; left: 0; top: 0;
+    transition: left 210ms cubic-bezier(0.22, 1, 0.36, 1), top 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #pointer-ring {
+    position: absolute; left: -14px; top: -14px; width: 28px; height: 28px;
+    border-radius: 9999px; border: 2px solid rgba(37, 99, 235, 0.85);
+    background: rgba(37, 99, 235, 0.14);
+    box-shadow: 0 0 14px rgba(37, 99, 235, 0.45);
+    opacity: 0;
+  }
+  #pointer.pulse #pointer-ring { animation: cua-ripple 520ms ease-out; }
+  #pointer-arrow {
+    position: absolute; left: -2px; top: -2px; width: 24px; height: 24px;
+    filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.42));
+  }
+  #pointer-tag {
+    position: absolute; left: 16px; top: 16px;
+    padding: 2px 7px; border-radius: 999px;
+    background: #2563eb; color: #ffffff;
+    font-size: 10.5px; font-weight: 700; white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.38);
+  }
+  body.reduced-motion #border, body.reduced-motion #pointer { transition: none; }
+  body.reduced-motion #pointer.pulse #pointer-ring { animation: none; }
   @keyframes cua-ripple {
-    0% { transform: scale(0.6); opacity: 1; }
-    100% { transform: scale(1.9); opacity: 0.15; }
+    0% { transform: scale(0.45); opacity: 1; }
+    100% { transform: scale(2.1); opacity: 0; }
   }
 </style>
 </head>
 <body>
   <div id="border"><span id="label"></span></div>
-  <div id="pointer"></div>
+  <svg id="trail-svg"></svg>
+  <div id="pointer">
+    <div id="pointer-ring"></div>
+    <svg id="pointer-arrow" viewBox="0 0 24 24" fill="none">
+      <path d="M4 2.5L19.5 12.2L12.6 13.7L9.3 20.5L4 2.5Z" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+    </svg>
+    <span id="pointer-tag">RailWise AI</span>
+  </div>
   <script>
+    window.__cuaWaypointTimer = null;
+    function applyPointerPoint(pointer, tag, pt, reducedMotion) {
+      pointer.style.display = 'block';
+      pointer.style.left = Math.round(pt.x) + 'px';
+      pointer.style.top = Math.round(pt.y) + 'px';
+      if (tag) {
+        tag.textContent = pt.label ? ('RailWise AI · ' + pt.label) : 'RailWise AI';
+      }
+      pointer.classList.remove('pulse');
+      if (pt.clickPulse && !reducedMotion) {
+        void pointer.offsetWidth;
+        pointer.classList.add('pulse');
+      }
+    }
     window.__applyCuaOverlay = function(payload) {
+      if (window.__cuaWaypointTimer) {
+        clearTimeout(window.__cuaWaypointTimer);
+        window.__cuaWaypointTimer = null;
+      }
       document.body.classList.toggle('reduced-motion', Boolean(payload && payload.reducedMotion));
       var border = document.getElementById('border');
       var label = document.getElementById('label');
+      var trailSvg = document.getElementById('trail-svg');
       var pointer = document.getElementById('pointer');
+      var tag = document.getElementById('pointer-tag');
+      if (trailSvg) trailSvg.innerHTML = '';
       if (payload && payload.border && payload.border.width > 0 && payload.border.height > 0) {
         border.style.display = 'block';
         border.style.left = Math.round(payload.border.x) + 'px';
@@ -80,15 +225,47 @@ const OVERLAY_HTML = `<!doctype html>
       } else {
         border.style.display = 'none';
       }
-      if (payload && payload.pointer) {
-        pointer.style.display = 'block';
-        pointer.style.left = Math.round(payload.pointer.x) + 'px';
-        pointer.style.top = Math.round(payload.pointer.y) + 'px';
-        pointer.classList.remove('pulse');
-        if (payload.pointer.clickPulse && !payload.reducedMotion) {
-          void pointer.offsetWidth;
-          pointer.classList.add('pulse');
+      var waypoints = payload && Array.isArray(payload.waypoints) && payload.waypoints.length > 1
+        ? payload.waypoints
+        : null;
+      if (waypoints && trailSvg) {
+        var pts = waypoints.map(function(p) { return Math.round(p.x) + ',' + Math.round(p.y); }).join(' ');
+        var ns = 'http://www.w3.org/2000/svg';
+        var poly = document.createElementNS(ns, 'polyline');
+        poly.setAttribute('points', pts);
+        poly.setAttribute('fill', 'none');
+        poly.setAttribute('stroke', 'rgba(37, 99, 235, 0.72)');
+        poly.setAttribute('stroke-width', '3');
+        poly.setAttribute('stroke-linecap', 'round');
+        poly.setAttribute('stroke-linejoin', 'round');
+        poly.setAttribute('stroke-dasharray', '7 5');
+        trailSvg.appendChild(poly);
+        for (var wi = 0; wi < waypoints.length; wi++) {
+          var dot = document.createElementNS(ns, 'circle');
+          dot.setAttribute('cx', String(Math.round(waypoints[wi].x)));
+          dot.setAttribute('cy', String(Math.round(waypoints[wi].y)));
+          dot.setAttribute('r', wi === 0 ? '4.5' : '5.5');
+          dot.setAttribute('fill', wi === 0 ? '#FFFFFF' : '#2563EB');
+          dot.setAttribute('stroke', '#2563EB');
+          dot.setAttribute('stroke-width', '2');
+          trailSvg.appendChild(dot);
         }
+      }
+      if (waypoints) {
+        var idx = 0;
+        var reduced = Boolean(payload.reducedMotion);
+        var stepDelay = waypoints.length === 2 ? (reduced ? 120 : 320) : (reduced ? 120 : 240);
+        var step = function() {
+          if (idx >= waypoints.length) return;
+          applyPointerPoint(pointer, tag, waypoints[idx], reduced);
+          idx += 1;
+          if (idx < waypoints.length) {
+            window.__cuaWaypointTimer = setTimeout(step, stepDelay);
+          }
+        };
+        step();
+      } else if (payload && payload.pointer) {
+        applyPointerPoint(pointer, tag, payload.pointer, Boolean(payload.reducedMotion));
       } else {
         pointer.style.display = 'none';
       }
@@ -100,6 +277,7 @@ const OVERLAY_HTML = `<!doctype html>
 type OverlayDependencies = {
   createWindow?: (bounds: { x: number; y: number; width: number; height: number }) => Promise<BrowserWindow>
   displayBoundsFor?: (rect: { x: number; y: number; width: number; height: number }) => { x: number; y: number; width: number; height: number }
+  getMainWindowBounds?: () => { x: number; y: number; width: number; height: number } | null
   isReducedMotion?: () => boolean
   getCursorPoint?: () => { x: number; y: number }
   registerGlobalStop?: (accelerator: string, handler: () => void) => boolean
@@ -122,14 +300,25 @@ export class CuaOverlayService {
   private enabled = true
   private activeThreadId: string | undefined
   private interruptHandler?: CuaSafetyInterruptHandler
+  private mainWindowBoundsProvider?: () => { x: number; y: number; width: number; height: number } | null
   private shortcutRegistered = false
   private mousePollTimer?: ReturnType<typeof setInterval>
-  private lastActionAnchor?: { x: number; y: number; startedAt: number; consecutiveDrift: number; prevCursor?: { x: number; y: number } }
+  private lastActionAnchor?: {
+    trajectory: Array<{ x: number; y: number }>
+    startedAt: number
+    consecutiveDrift: number
+    prevCursor?: { x: number; y: number }
+  }
+  private readonly lastPointerByWindow = new Map<string, { x: number; y: number }>()
 
   constructor(private readonly deps: OverlayDependencies = {}) {}
 
   setInterruptHandler(handler: CuaSafetyInterruptHandler | undefined): void {
     this.interruptHandler = handler
+  }
+
+  setMainWindowBoundsProvider(provider: (() => { x: number; y: number; width: number; height: number } | null) | undefined): void {
+    this.mainWindowBoundsProvider = provider
   }
 
   setEnabled(enabled: boolean): void {
@@ -149,38 +338,98 @@ export class CuaOverlayService {
     this.activeThreadId = snapshot.threadId
     await this.armSafetyInterrupts(snapshot)
 
-    if (!this.enabled || !snapshot.windowBounds) {
+    if (!this.enabled || (!snapshot.windowBounds && !snapshot.actionPoint && !snapshot.actionWaypoints?.length)) {
       this.clearVisualOnly()
       return
     }
-    const targetRect = snapshot.windowBounds
-    if (targetRect.width < 16 || targetRect.height < 16) {
-      this.clearVisualOnly()
-      return
+    const hasWindowBounds = Boolean(snapshot.windowBounds && snapshot.windowBounds.width >= 16 && snapshot.windowBounds.height >= 16)
+    const firstWaypoint = snapshot.actionWaypoints?.[0]
+    const targetRect = hasWindowBounds
+      ? snapshot.windowBounds!
+      : {
+          x: (snapshot.actionPoint ?? firstWaypoint)!.x,
+          y: (snapshot.actionPoint ?? firstWaypoint)!.y,
+          width: 1,
+          height: 1
+        }
+
+    // In background mode, never draw a ghost border/pointer on top of RailWise AI's
+    // own main window when the target app is hidden behind it — the in-app Live Mirror
+    // card displays the annotated live view cleanly instead.
+    if (snapshot.deliveryMode === 'background' && hasWindowBounds) {
+      const mainBounds = (this.mainWindowBoundsProvider ?? this.deps.getMainWindowBounds)?.() ?? null
+      if (mainBounds && computeRectOverlapRatio(targetRect, mainBounds) >= 0.45) {
+        this.clearVisualOnly()
+        return
+      }
     }
 
     const displayBounds = await this.resolveDisplayBounds(targetRect)
-    const relativeBorder = {
-      x: targetRect.x - displayBounds.x,
-      y: targetRect.y - displayBounds.y,
-      width: targetRect.width,
-      height: targetRect.height,
-      label: snapshot.appName
-        ? `RailWise CUA · ${snapshot.appName}${snapshot.deliveryMode === 'background' ? '（后台）' : '（短暂前置 · 动鼠标即接管）'}`
-        : 'RailWise CUA'
-    }
-    const relativePointer = snapshot.actionPoint
+    const relativeBorder = hasWindowBounds
       ? {
-          x: relativeBorder.x + snapshot.actionPoint.x,
-          y: relativeBorder.y + snapshot.actionPoint.y,
-          clickPulse: snapshot.phase === 'acting'
+          x: targetRect.x - displayBounds.x,
+          y: targetRect.y - displayBounds.y,
+          width: targetRect.width,
+          height: targetRect.height,
+          label: snapshot.appName
+            ? `RailWise AI · ${snapshot.appName}${snapshot.deliveryMode === 'background' ? '（后台）' : '（动鼠标即接管）'}`
+            : 'RailWise AI'
         }
       : null
+    const originX = relativeBorder ? relativeBorder.x : -displayBounds.x
+    const originY = relativeBorder ? relativeBorder.y : -displayBounds.y
+    const windowKey =
+      snapshot.pid !== undefined && snapshot.windowId
+        ? `${snapshot.pid}:${snapshot.windowId}`
+        : snapshot.windowId || snapshot.appId || snapshot.appName || undefined
+    const actionTag = resolveOverlayPointerLabel(snapshot)
+    const relativeWaypoints: CuaOverlayPointerPoint[] | undefined =
+      snapshot.actionWaypoints && snapshot.actionWaypoints.length > 0
+        ? snapshot.actionWaypoints.map((pt) => ({
+            x: originX + pt.x,
+            y: originY + pt.y,
+            clickPulse: snapshot.phase === 'acting',
+            ...(pt.label ? { label: pt.label } : actionTag ? { label: actionTag } : {})
+          }))
+        : undefined
+    const explicitLocalPoint =
+      snapshot.actionWaypoints && snapshot.actionWaypoints.length > 0
+        ? snapshot.actionWaypoints[snapshot.actionWaypoints.length - 1]
+        : snapshot.actionPoint
+    if (windowKey && explicitLocalPoint) {
+      this.lastPointerByWindow.set(windowKey, { x: explicitLocalPoint.x, y: explicitLocalPoint.y })
+    }
+    const rememberedLocal = !explicitLocalPoint && windowKey ? this.lastPointerByWindow.get(windowKey) : undefined
+    const relativePointer: CuaOverlayPointerPoint | null =
+      relativeWaypoints?.[relativeWaypoints.length - 1] ??
+      (snapshot.actionPoint
+        ? {
+            x: originX + snapshot.actionPoint.x,
+            y: originY + snapshot.actionPoint.y,
+            clickPulse: snapshot.phase === 'acting',
+            ...(actionTag ? { label: actionTag } : {})
+          }
+        : rememberedLocal && relativeBorder
+          ? {
+              x: relativeBorder.x + Math.max(0, Math.min(relativeBorder.width, rememberedLocal.x)),
+              y: relativeBorder.y + Math.max(0, Math.min(relativeBorder.height, rememberedLocal.y)),
+              clickPulse: snapshot.phase === 'acting',
+              ...(actionTag ? { label: actionTag } : {})
+            }
+          : relativeBorder
+            ? {
+                x: relativeBorder.x + Math.round(relativeBorder.width * 0.5),
+                y: relativeBorder.y + Math.round(relativeBorder.height * 0.35),
+                clickPulse: snapshot.phase === 'acting',
+                ...(actionTag ? { label: actionTag } : {})
+              }
+            : null)
 
     const reducedMotion = await this.checkReducedMotion()
     const payload: CuaOverlayRenderPayload = {
       border: relativeBorder,
       pointer: relativePointer,
+      ...(relativeWaypoints && relativeWaypoints.length > 1 ? { waypoints: relativeWaypoints } : {}),
       reducedMotion
     }
     this.lastPayload = payload
@@ -196,6 +445,7 @@ export class CuaOverlayService {
   clear(): void {
     this.disarmSafetyInterrupts()
     this.activeThreadId = undefined
+    this.lastPointerByWindow.clear()
     this.clearVisualOnly()
   }
 
@@ -227,20 +477,24 @@ export class CuaOverlayService {
       }
     }
 
-    // Physical mouse takeover detection during foreground actions (Skydive-style human priority).
-    if (snapshot.phase === 'acting' && snapshot.deliveryMode === 'foreground') {
+    // Physical mouse takeover detection during foreground pointer actions (Skydive-style human priority).
+    // Skip arming on pure keyboard-only actions (press_key / hotkey / type_text) so resting a hand on
+    // the mouse while watching AI press arrow keys never falsely aborts the session.
+    const isPointerAction = !snapshot.actionKind || POINTER_ACTION_KINDS.has(snapshot.actionKind)
+    if (snapshot.phase === 'acting' && snapshot.deliveryMode === 'foreground' && isPointerAction) {
       const now = (this.deps.nowMs ?? Date.now)()
-      const anchorX = snapshot.windowBounds && snapshot.actionPoint
-        ? snapshot.windowBounds.x + snapshot.actionPoint.x
-        : undefined
-      const anchorY = snapshot.windowBounds && snapshot.actionPoint
-        ? snapshot.windowBounds.y + snapshot.actionPoint.y
-        : undefined
+      const baseScreenX = snapshot.windowBounds?.x ?? 0
+      const baseScreenY = snapshot.windowBounds?.y ?? 0
+      const trajectory: Array<{ x: number; y: number }> =
+        snapshot.actionWaypoints && snapshot.actionWaypoints.length > 0
+          ? snapshot.actionWaypoints.map((pt) => ({ x: baseScreenX + pt.x, y: baseScreenY + pt.y }))
+          : snapshot.actionPoint
+            ? [{ x: baseScreenX + snapshot.actionPoint.x, y: baseScreenY + snapshot.actionPoint.y }]
+            : []
       const initialCursor = await this.readCursorPoint()
       if (initialCursor) {
         this.lastActionAnchor = {
-          x: anchorX ?? initialCursor.x,
-          y: anchorY ?? initialCursor.y,
+          trajectory: trajectory.length > 0 ? trajectory : [initialCursor],
           startedAt: now,
           consecutiveDrift: 0,
           prevCursor: initialCursor
@@ -264,10 +518,10 @@ export class CuaOverlayService {
     if (now - anchor.startedAt < MOUSE_OVERRIDE_GRACE_MS) return
     const cursor = await this.readCursorPoint()
     if (!cursor) return
-    const distFromAnchor = Math.hypot(cursor.x - anchor.x, cursor.y - anchor.y)
+    const distFromPath = distanceToPolyline(cursor, anchor.trajectory)
     const stepMove = anchor.prevCursor ? Math.hypot(cursor.x - anchor.prevCursor.x, cursor.y - anchor.prevCursor.y) : 0
     anchor.prevCursor = cursor
-    if (distFromAnchor >= MOUSE_OVERRIDE_DISTANCE_PX && stepMove >= 25) {
+    if (distFromPath >= MOUSE_OVERRIDE_DISTANCE_PX && stepMove >= 25) {
       anchor.consecutiveDrift += 1
       if (anchor.consecutiveDrift >= MOUSE_OVERRIDE_CONSECUTIVE_HITS) {
         this.triggerInterrupt('mouse_override')
@@ -415,6 +669,7 @@ async function defaultCreateOverlayWindow(bounds: {
 }): Promise<BrowserWindow> {
   const { BrowserWindow } = await import('electron')
   const win = new BrowserWindow({
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
@@ -437,9 +692,9 @@ async function defaultCreateOverlayWindow(bounds: {
     }
   })
   win.setIgnoreMouseEvents(true)
-  win.setAlwaysOnTop(true, 'floating')
+  win.setAlwaysOnTop(true, process.platform === 'darwin' ? MAC_OVERLAY_ALWAYS_ON_TOP_LEVEL : 'floating')
   if (process.platform === 'darwin') {
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    win.setVisibleOnAllWorkspaces(true, MAC_OVERLAY_WORKSPACE_OPTIONS)
   }
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_HTML)}`)
   return win

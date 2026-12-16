@@ -103,4 +103,29 @@ describe('CuaCodeSandboxManager', () => {
     })
     expect(evalAttempt.ok).toBe(false)
   })
+
+  it('supports direct top-level cua.pressKey / cua.click / cua.runSteps / cua.getWindowState helpers', async () => {
+    const sandbox = createManager()
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+    const run = await sandbox.run({
+      threadId: 'thr_sandbox_flat',
+      code: `
+        await cua.bringToFront({ pid: 69564, window_id: 4514 });
+        await cua.click({ pid: 69564, window_id: 4514, x: 500, y: 400 });
+        await cua.pressKey({ pid: 69564, window_id: 4514, key: 'down' });
+        await cua.pressKey('right', { pid: 69564, window_id: 4514 });
+        await cua.runSteps([{ tool: 'press_key', args: { key: 'left' } }], { pid: 69564, window_id: 4514 });
+        return 'played';
+      `,
+      rpcHandler: async (method, params) => {
+        calls.push({ method, params })
+        return { result: { ok: true } }
+      }
+    })
+    expect(run.ok).toBe(true)
+    expect(run.value).toBe('played')
+    expect(calls.map((c) => c.method)).toEqual(['bring_to_front', 'click', 'press_key', 'press_key', 'run_steps'])
+    expect(calls[2]!.params).toEqual({ pid: 69564, window_id: 4514, key: 'down' })
+    expect(calls[3]!.params).toEqual({ pid: 69564, window_id: 4514, key: 'right' })
+  })
 })

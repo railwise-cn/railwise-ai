@@ -15,6 +15,7 @@ import { CuaActivitySnapshotSchema, CuaAppGrantDecision, CuaDriverDeliveryPrefer
 import { chunkAttachmentText } from '../../../kun/src/attachments/attachment-chunker.js'
 import { BROWSER_EXTENSION_URLS, getManagedBrowserSkillService } from '../services/managed-browser-skill-service'
 import { getManagedCuaDriverService } from '../services/managed-cua-driver-service'
+import { getCuaDragHelperService } from '../services/cua-drag-helper-service'
 import { getCuaOverlayService } from '../services/cua-overlay-service'
 import {
   type AppSettingsPatch,
@@ -2061,11 +2062,31 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const request = parseIpcPayload('tool:cua-driver:set-guide-pinned', z.object({ pinned: z.boolean() }).strict(), payload)
     const win = BrowserWindow.fromWebContents(event.sender) ?? getMainWindow()
     if (!win || win.isDestroyed()) return
-    if (request.pinned) {
-      win.setAlwaysOnTop(true, 'floating')
-    } else {
+    // Never pin the large main window over System Settings; only allow unpinning.
+    if (!request.pinned) {
       win.setAlwaysOnTop(false)
     }
+  })
+  const dragHelper = getCuaDragHelperService({
+    getCuaService: getManagedCuaDriverService,
+    getMainWindow,
+    getLocale: async () => ((await store.load()).locale === 'en' ? 'en' : 'zh'),
+    onStatusUpdated: async (status) => {
+      if (options.refreshCuaDriver) {
+        await options.refreshCuaDriver(status).catch(() => undefined)
+      }
+    }
+  })
+  ipcMain.handle('tool:cua-driver:open-drag-helper', async (_, payload: unknown) => {
+    const request = parseIpcPayload(
+      'tool:cua-driver:open-drag-helper',
+      z.object({ pane: z.enum(['accessibility', 'screen']).optional() }).strict(),
+      payload ?? {}
+    )
+    await dragHelper.open(request.pane)
+  })
+  ipcMain.handle('tool:cua-driver:close-drag-helper', async () => {
+    dragHelper.close()
   })
   ipcMain.handle('tool:cua-driver:reveal-app', async () => {
     await getManagedCuaDriverService().revealAppInFinder()
@@ -2104,6 +2125,14 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }).strict(), payload)
     return getManagedCuaDriverService().resolveAppIcons(request.paths)
   })
+  getCuaOverlayService().setMainWindowBoundsProvider(() => {
+    const win = getMainWindow()
+    // Only treat RailWise's main window as an occluder when RailWise itself is focused/frontmost.
+    // When the target app (e.g. Chrome) is frontmost, RailWise sits behind it and must never
+    // suppress the live desktop overlay border or virtual cursor.
+    if (!win || win.isDestroyed() || !win.isVisible() || !win.isFocused()) return null
+    return win.getBounds()
+  })
   ipcMain.handle('tool:cua-driver:apply-overlay', async (_, payload: unknown) => {
     if (payload === null || payload === undefined) {
       getCuaOverlayService().clear()
@@ -2111,6 +2140,13 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }
     const snapshot = parseIpcPayload('tool:cua-driver:apply-overlay', CuaActivitySnapshotSchema, payload)
     await getCuaOverlayService().applyActivity(snapshot)
+  })
+  ipcMain.handle('tool:cua-driver:focus-target-app', async (_, payload: unknown) => {
+    const request = parseIpcPayload('tool:cua-driver:focus-target-app', z.object({
+      appId: z.string().trim().min(1).max(256).optional(),
+      executablePath: z.string().trim().min(1).max(1024).optional()
+    }).strict(), payload ?? {})
+    return getManagedCuaDriverService().focusTargetApp(request)
   })
   ipcMain.handle('tool:cua-driver:read-preview', async (_, payload: unknown) => {
     const request = parseIpcPayload('tool:cua-driver:read-preview', z.object({

@@ -84,6 +84,23 @@ if (process.env.WORKWISE_REQUIRE_DOCUMENT_SIDECAR === '1' && markitdownExtraReso
   throw new Error(`Required MarkItDown sidecar is missing for ${process.platform}-${sidecarArch}: ${markitdownSidecarRoot}`)
 }
 
+const cuaDriverSidecarRoot = join(
+  __dirname,
+  'build',
+  'sidecars',
+  `cua-driver-${process.platform}-${sidecarArch}`
+)
+const cuaDriverExtraResources = existsSync(cuaDriverSidecarRoot)
+  ? [{
+      from: cuaDriverSidecarRoot,
+      to: 'app.asar.unpacked/sidecars/cua-driver',
+      filter: ['cua-driver', 'cua-driver.exe', 'LICENSE.md', 'sidecar-manifest.json']
+    }]
+  : []
+if (process.env.WORKWISE_REQUIRE_CUA_SIDECAR === '1' && cuaDriverExtraResources.length === 0) {
+  throw new Error(`Required MIT CUA Driver sidecar is missing for ${process.platform}-${sidecarArch}: ${cuaDriverSidecarRoot}`)
+}
+
 const hasExplicitMacSigningIdentity = Boolean(
   process.env.CSC_LINK ||
     process.env.CSC_NAME ||
@@ -234,6 +251,7 @@ const builderConfig = {
   ],
   extraResources: [
     ...markitdownExtraResources,
+    ...cuaDriverExtraResources,
     {
       from: 'src/asset/markdown-rendering',
       to: 'third-party/markdown-rendering',

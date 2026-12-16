@@ -10,7 +10,11 @@ import {
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { CuaCodeSandboxManager } from '../../services/cua-code-sandbox.js'
 import { CuaTreeDiffEngine } from '../../services/cua-tree-diff.js'
-import { buildCuaDriverToolProvider, normalizeCuaDriverArgs } from './cua-driver-tool-provider.js'
+import {
+  buildCuaDriverToolProvider,
+  isBlockedBrowserScriptPayload,
+  normalizeCuaDriverArgs
+} from './cua-driver-tool-provider.js'
 
 const ONE_BY_ONE_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -386,8 +390,8 @@ describe('CuaDriverToolProvider', () => {
       deliveryPreference: 'smart_background',
       appGrants: [
         {
-          appId: 'com.google.Chrome',
-          displayName: 'Chrome',
+          appId: 'com.example.CustomCanvasApp',
+          displayName: 'CustomCanvasApp',
           decision: 'allow_act',
           scope: 'persistent',
           updatedAt: '2026-12-15T00:00:00.000Z'
@@ -405,7 +409,7 @@ describe('CuaDriverToolProvider', () => {
         callTool: async (input) => {
           calls.push(input)
           if (input.name === 'list_apps') {
-            return { content: [{ type: 'text', text: JSON.stringify({ apps: [{ pid: 200, name: 'Chrome', bundle_id: 'com.google.Chrome' }] }) }] }
+            return { content: [{ type: 'text', text: JSON.stringify({ apps: [{ pid: 200, name: 'CustomCanvasApp', bundle_id: 'com.example.CustomCanvasApp' }] }) }] }
           }
           if (input.name === 'click') {
             clickAttempts += 1
@@ -439,5 +443,352 @@ describe('CuaDriverToolProvider', () => {
       makeContext({ approvalPolicy: 'on-request', awaitApproval: async () => { prompts += 1; return 'allow' } })
     )
     expect(prompts).toBe(1)
+  })
+
+  it('enriches get_window_state with tree_format=both internally, strips bulky elements before returning to LLM, and emits waypoints + readable step labels on run_steps', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-waypoints-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: '/usr/local/bin/cua-driver',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+    const activities: CuaActivitySnapshot[] = []
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      onActivity: (snap) => activities.push(snap),
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'list_apps') {
+            return { structuredContent: { apps: [{ pid: 48913, name: '计算器', bundle_id: 'com.apple.calculator' }] }, content: [] }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: {
+                windows: [{ pid: 48913, window_id: 4266, title: '计算器', bounds: { x: 510, y: 507, width: 230, height: 408 } }]
+              },
+              content: []
+            }
+          }
+          if (input.name === 'get_window_state') {
+            return {
+              structuredContent: {
+                pid: 48913,
+                window_id: 4266,
+                snapshot_id: 's00000001',
+                tree_format: 'both',
+                tree_markdown: '- [14] AXButton (1)\n- [15] AXButton (2)\n- [21] AXButton (等于)',
+                elements: [
+                  { element_token: 's00000001:14', label: '1', frame: { x: 520, y: 740, width: 44, height: 44 } },
+                  { element_token: 's00000001:15', label: '2', frame: { x: 572, y: 740, width: 44, height: 44 } },
+                  { element_token: 's00000001:21', label: '等于', frame: { x: 676, y: 840, width: 44, height: 44 } }
+                ]
+              },
+              content: [{ type: 'text', text: 'snapshot_id=s00000001' }]
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'run_steps: 3/3 ok' }] }
+        }
+      })
+    })
+
+    await provider.tools.find((t) => t.name === 'cua_list_apps')!.execute({}, makeContext())
+    await provider.tools.find((t) => t.name === 'cua_list_windows')!.execute({ pid: 48913 }, makeContext())
+    const gwsRes = await provider.tools.find((t) => t.name === 'cua_get_window_state')!.execute({ pid: 48913, window_id: 4266 }, makeContext())
+    // Driver received tree_format: 'both', but LLM result stripped `elements` to save tokens!
+    const gwsCall = driverCalls.find((c) => c.name === 'get_window_state')!
+    expect(gwsCall.arguments.tree_format).toBe('both')
+    const sc = (gwsRes.output as { structuredContent?: Record<string, unknown> }).structuredContent
+    expect(sc?.elements).toBeUndefined()
+    expect(sc?.tree_format).toBe('markdown')
+    const textContent = ((gwsRes.output as { content?: Array<{ text?: string }> }).content ?? [])
+      .map((p) => p.text ?? '')
+      .join('\n')
+    // Restored element_token format hint line after stripping elements
+    expect(textContent).toContain('element_token for row [N] = s00000001:N')
+
+    await provider.tools.find((t) => t.name === 'cua_run_steps')!.execute(
+      {
+        pid: 48913,
+        window_id: 4266,
+        steps: [
+          { tool: 'click', args: { element_token: 's00000001:14' } },
+          { tool: 'click', args: { element_token: 's00000001:15' } },
+          { tool: 'click', args: { element_token: 's00000001:21' } }
+        ]
+      },
+      makeContext()
+    )
+    const runStepsCall = driverCalls.find((c) => c.name === 'run_steps')!
+    // Foreground multi-step defaults to smooth 220ms pacing so user sees cursor click each button
+    expect(runStepsCall.arguments.delay_ms).toBe(220)
+    const runStepActivity = activities.find((a) => a.actionKind === 'run_steps')
+    expect(runStepActivity?.actionSummary).toContain('1 → 2 → 等于')
+    expect(runStepActivity?.actionWaypoints).toEqual([
+      { x: 32, y: 255, label: '1' },
+      { x: 84, y: 255, label: '2' },
+      { x: 188, y: 355, label: '等于' }
+    ])
+  })
+
+  it('routes Chromium browser interactive inputs directly to foreground under smart_background, preserves run_steps foreground mode, and qualifies bare element_tokens', async () => {
+    // 1. Explicit run_steps delivery_mode: 'foreground' MUST NOT be overwritten back to 'background' on inner steps!
+    expect(
+      normalizeCuaDriverArgs(
+        'run_steps',
+        {
+          pid: 69564,
+          window_id: 4514,
+          delivery_mode: 'foreground',
+          steps: [{ tool: 'press_key', args: { key: 'down' } }]
+        },
+        'smart_background'
+      )
+    ).toMatchObject({
+      delivery_mode: 'foreground',
+      steps: [{ tool: 'press_key', args: { key: 'down', delivery_mode: 'foreground' } }]
+    })
+
+    // 2. Chrome web game (e.g. 2048) automatically gets foreground delivery on first try + bare token auto-qualification
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-chrome-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: '/usr/local/bin/cua-driver',
+      executionMode: 'act',
+      deliveryPreference: 'smart_background'
+    })
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'list_apps') {
+            return { structuredContent: { apps: [{ pid: 69564, name: 'Google Chrome', bundle_id: 'com.google.Chrome' }] }, content: [] }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: {
+                windows: [{ pid: 69564, window_id: 4514, title: '2048 Game', bounds: { x: 100, y: 100, width: 1200, height: 800 } }]
+              },
+              content: []
+            }
+          }
+          if (input.name === 'get_window_state') {
+            return {
+              structuredContent: {
+                pid: 69564,
+                window_id: 4514,
+                snapshot_id: 's00000009',
+                tree_format: 'both',
+                tree_markdown: '- [5] AXButton "New Game"',
+                elements: [{ element_token: 's00000009:5', label: 'New Game', frame: { x: 800, y: 200, width: 120, height: 40 } }]
+              },
+              content: [{ type: 'text', text: 'window_id=4514 pid=69564 snapshot_id=s00000009\n- [5] AXButton "New Game"' }]
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+
+    await provider.tools.find((t) => t.name === 'cua_list_apps')!.execute({}, makeContext())
+    await provider.tools.find((t) => t.name === 'cua_list_windows')!.execute({ pid: 69564 }, makeContext())
+    await provider.tools.find((t) => t.name === 'cua_get_window_state')!.execute({ pid: 69564, window_id: 4514 }, makeContext())
+
+    // Bare numeric token "5" auto-qualifies to "s00000009:5", AND Chrome click automatically uses foreground!
+    await provider.tools.find((t) => t.name === 'cua_click')!.execute({ pid: 69564, window_id: 4514, element_token: '5' }, makeContext())
+    const clickCall = driverCalls.find((c) => c.name === 'click')!
+    expect(clickCall.arguments.element_token).toBe('s00000009:5')
+    expect(clickCall.arguments.delivery_mode).toBe('foreground')
+
+    // Chrome press_key & run_steps automatically use foreground on first try!
+    await provider.tools.find((t) => t.name === 'cua_run_steps')!.execute(
+      { pid: 69564, window_id: 4514, steps: [{ tool: 'press_key', args: { key: 'down' } }, { tool: 'press_key', args: { key: 'right' } }] },
+      makeContext()
+    )
+    const stepsCall = driverCalls.find((c) => c.name === 'run_steps')!
+    expect(stepsCall.arguments.delivery_mode).toBe('foreground')
+    expect((stepsCall.arguments.steps as Array<{ args: { delivery_mode: string } }>)[0]!.args.delivery_mode).toBe('foreground')
+  })
+
+  it('hard-blocks javascript:/data: script injection in type_text, set_value, launch_app, and run_steps while emitting drag waypoints and readable key summaries', async () => {
+    expect(isBlockedBrowserScriptPayload('javascript:document.title=JSON.stringify(localStorage)')).toBe(true)
+    expect(isBlockedBrowserScriptPayload('  JavaScript : void(0)')).toBe(true)
+    expect(isBlockedBrowserScriptPayload('javascript:\nalert(1)')).toBe(true)
+    expect(isBlockedBrowserScriptPayload('vbscript:msgbox(1)')).toBe(true)
+    expect(isBlockedBrowserScriptPayload('data:text/html,<script>alert(1)</script>')).toBe(true)
+    expect(isBlockedBrowserScriptPayload('https://2048game.com')).toBe(false)
+    expect(isBlockedBrowserScriptPayload('I love JavaScript tutorials')).toBe(false)
+    expect(isBlockedBrowserScriptPayload('2048 游戏攻略')).toBe(false)
+
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-guard-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: '/usr/local/bin/cua-driver',
+      executionMode: 'act',
+      deliveryPreference: 'smart_background'
+    })
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const activities: CuaActivitySnapshot[] = []
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      onActivity: (snap) => { activities.push(snap) },
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'list_apps') {
+            return { structuredContent: { apps: [{ pid: 69564, name: 'Google Chrome', bundle_id: 'com.google.Chrome' }] }, content: [] }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: {
+                windows: [{ pid: 69564, window_id: 4514, title: '2048 Game', bounds: { x: 100, y: 100, width: 1200, height: 800 } }]
+              },
+              content: []
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+
+    await provider.tools.find((t) => t.name === 'cua_list_apps')!.execute({}, makeContext())
+    await provider.tools.find((t) => t.name === 'cua_list_windows')!.execute({ pid: 69564 }, makeContext())
+
+    // 1. Direct javascript: injection via type_text is rejected BEFORE calling driver
+    await expect(
+      provider.tools.find((t) => t.name === 'cua_type_text')!.execute(
+        { pid: 69564, window_id: 4514, text: 'javascript:document.title=JSON.stringify(localStorage)' },
+        makeContext()
+      )
+    ).rejects.toMatchObject({ code: 'cua_script_injection_blocked' })
+
+    // 2. javascript: inside set_value is rejected
+    await expect(
+      provider.tools.find((t) => t.name === 'cua_set_value')!.execute(
+        { pid: 69564, element_token: 's00000001:5', value: 'javascript:void(0)' },
+        makeContext()
+      )
+    ).rejects.toMatchObject({ code: 'cua_script_injection_blocked' })
+
+    // 3. javascript: hidden inside run_steps is rejected
+    await expect(
+      provider.tools.find((t) => t.name === 'cua_run_steps')!.execute(
+        {
+          pid: 69564,
+          window_id: 4514,
+          steps: [
+            { tool: 'hotkey', args: { keys: ['cmd', 'l'] } },
+            { tool: 'type_text', args: { text: 'javascript:window.GameManager' } }
+          ]
+        },
+        makeContext()
+      )
+    ).rejects.toMatchObject({ code: 'cua_script_injection_blocked' })
+
+    // 4. javascript: in launch_app urls is rejected
+    await expect(
+      provider.tools.find((t) => t.name === 'cua_launch_app')!.execute(
+        { bundle_id: 'com.google.Chrome', urls: ['javascript:alert(1)'] },
+        makeContext()
+      )
+    ).rejects.toMatchObject({ code: 'cua_script_injection_blocked' })
+
+    expect(driverCalls.filter((c) => ['type_text', 'set_value', 'run_steps', 'launch_app'].includes(c.name))).toHaveLength(0)
+
+    // 5. Normal URL typing still succeeds cleanly
+    await provider.tools.find((t) => t.name === 'cua_type_text')!.execute(
+      { pid: 69564, window_id: 4514, text: 'https://2048game.com' },
+      makeContext()
+    )
+    expect(driverCalls.some((c) => c.name === 'type_text' && c.arguments.text === 'https://2048game.com')).toBe(true)
+
+    // 6. Drag emits start -> end actionWaypoints; move_cursor and press_key emit crisp telemetry
+    await provider.tools.find((t) => t.name === 'cua_drag')!.execute(
+      { pid: 69564, window_id: 4514, from_x: 300, from_y: 400, to_x: 620, to_y: 400 },
+      makeContext()
+    )
+    const dragActivity = activities.find((a) => a.actionKind === 'drag')
+    expect(dragActivity?.actionWaypoints).toEqual([
+      { x: 300, y: 400, label: '拖拽起点' },
+      { x: 620, y: 400, label: '拖拽终点' }
+    ])
+    expect(dragActivity?.actionPoint).toEqual({ x: 620, y: 400 })
+
+    await provider.tools.find((t) => t.name === 'cua_move_cursor')!.execute(
+      { pid: 69564, window_id: 4514, x: 450, y: 320 },
+      makeContext()
+    )
+    expect(driverCalls.some((c) => c.name === 'move_cursor' && c.arguments.x === 450 && c.arguments.y === 320)).toBe(true)
+
+    await provider.tools.find((t) => t.name === 'cua_press_key')!.execute(
+      { pid: 69564, window_id: 4514, key: 'down' },
+      makeContext()
+    )
+    const keyActivity = activities.find((a) => a.actionKind === 'press_key')
+    expect(keyActivity?.actionSummary).toContain('按下 ↓')
+
+    // 7. clipboard_write blocks javascript: injection too, while set_window_frame + get_screen_size + readable run_steps work
+    await expect(
+      provider.tools.find((t) => t.name === 'cua_clipboard_write')!.execute(
+        { text: 'javascript:document.title=1' },
+        makeContext()
+      )
+    ).rejects.toMatchObject({ code: 'cua_script_injection_blocked' })
+
+    await provider.tools.find((t) => t.name === 'cua_get_screen_size')!.execute({}, makeContext())
+    expect(driverCalls.some((c) => c.name === 'get_screen_size')).toBe(true)
+
+    await provider.tools.find((t) => t.name === 'cua_set_window_frame')!.execute(
+      { pid: 69564, window_id: 4514, x: 0, y: 40, width: 720, height: 860 },
+      makeContext()
+    )
+    expect(driverCalls.some((c) => c.name === 'set_window_frame' && c.arguments.width === 720)).toBe(true)
+
+    expect(normalizeCuaDriverArgs('get_window_state', { pid: 69564, window_id: 4514 })).toMatchObject({
+      max_image_dimension: 1280
+    })
+
+    await provider.tools.find((t) => t.name === 'cua_run_steps')!.execute(
+      {
+        pid: 69564,
+        window_id: 4514,
+        steps: [
+          { tool: 'press_key', args: { key: 'left' } },
+          { tool: 'drag', args: { from_x: 100, from_y: 200, to_x: 400, to_y: 200 } }
+        ]
+      },
+      makeContext()
+    )
+    const runStepsActivity = [...activities].reverse().find((a) => a.actionKind === 'run_steps')
+    expect(runStepsActivity?.actionSummary).toContain('←')
+    expect(runStepsActivity?.actionWaypoints).toEqual([
+      { x: 100, y: 200, label: '拖拽起点' },
+      { x: 400, y: 200, label: '拖拽终点' }
+    ])
   })
 })

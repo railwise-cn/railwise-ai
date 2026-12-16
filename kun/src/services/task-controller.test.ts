@@ -1207,4 +1207,33 @@ describe('TaskController reliability boundaries', () => {
     })
     repository.close()
   })
+
+  it('completes interactive browser CUA tasks cleanly without demanding web-scraping origin evidence', async () => {
+    const { repository, sessionStore, controller, task } = await fixture(
+      '打开电脑操控，帮我在 Chrome 浏览器里面打开一个 2048 游戏，动手玩 5 步指导我怎么玩'
+    )
+    await sessionStore.appendItem(task.threadId, makeToolResultItem({
+      id: 'item_cua_obs',
+      threadId: task.threadId,
+      turnId: 'turn_cua_browser',
+      callId: 'call_cua_1',
+      toolName: 'cua_get_window_state',
+      output: { ok: true, window_id: 4514 }
+    }))
+    await sessionStore.appendItem(task.threadId, makeAssistantTextItem({
+      id: 'item_cua_done',
+      threadId: task.threadId,
+      turnId: 'turn_cua_browser',
+      text: '已为您演示 5 步 2048 操作，得分达到 48，核心策略是将最大数字稳住在一个角落。',
+      status: 'completed'
+    }))
+
+    controller.beginAttempt(task.threadId, 'turn_cua_browser')
+    await expect(controller.assessCandidate(task.threadId, 'turn_cua_browser'))
+      .resolves.toMatchObject({
+        kind: 'completed',
+        task: { status: 'completed' }
+      })
+    repository.close()
+  })
 })

@@ -1098,7 +1098,14 @@ export class TaskController {
         'web_access_exhausted: 在线搜索连续失败，无法核实当前资讯。'
       )
     }
-    if (task.acceptance.requiresWebEvidence) {
+    if (
+      task.acceptance.requiresWebEvidence &&
+      !(
+        task.acceptance.kind !== 'files' &&
+        !(task.acceptance.requiredSourceOrigins?.length) &&
+        hasVerifiedCuaDesktopEvidence(items, taskTurns)
+      )
+    ) {
       const origins = new Set<string>()
       const reads = this.repository.operations(task.id, 'tool').filter(receipt => receipt.status === 'succeeded')
       for (const item of items) {
@@ -2832,6 +2839,17 @@ function nodeBlueprint(taskId: string, acceptance: TaskAcceptance): TaskRun['nod
     evidence: [],
     revision: 0
   }))
+}
+
+const CUA_INTERACTION_EVIDENCE_RE = /^cua_(?:get_window_state|get_desktop_state|click|double_click|right_click|drag|move_cursor|type_text|set_value|press_key|hotkey|scroll|run_steps|run_code|invoke_menu|bring_to_front|set_window_frame|launch_app)$/
+
+function hasVerifiedCuaDesktopEvidence(items: readonly TurnItem[], taskTurns: ReadonlySet<string>): boolean {
+  return items.some((item) =>
+    taskTurns.has(item.turnId) &&
+    item.kind === 'tool_result' &&
+    item.isError !== true &&
+    CUA_INTERACTION_EVIDENCE_RE.test(item.toolName)
+  )
 }
 
 function pendingWorkReason(items: TurnItem[]): string | null {

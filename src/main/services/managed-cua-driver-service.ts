@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -51,6 +51,7 @@ type Dependencies = {
   revealPath?: (targetPath: string) => Promise<void>
   relaunchApp?: () => Promise<void>
   probeSelfTest?: (input: { executablePath: string; source: 'managed' | 'system'; bundleId: string }) => Promise<CuaDriverSelfTestResult>
+  resolveBundled?: () => { executablePath: string; executableHash: string; version: string } | null
   asset?: ManagedDependency
   nowIso?: () => string
 }
@@ -76,6 +77,7 @@ export class ManagedCuaDriverService {
   private readonly revealPathImpl: NonNullable<Dependencies['revealPath']>
   private readonly relaunchAppImpl: NonNullable<Dependencies['relaunchApp']>
   private readonly probeSelfTestImpl: NonNullable<Dependencies['probeSelfTest']>
+  private readonly resolveBundledImpl: NonNullable<Dependencies['resolveBundled']>
   private readonly asset?: ManagedDependency
   private readonly nowIso: () => string
   private readonly iconCache = new Map<string, string | null>()
@@ -97,6 +99,7 @@ export class ManagedCuaDriverService {
     this.revealPathImpl = deps.revealPath ?? defaultRevealPathInFinder
     this.relaunchAppImpl = deps.relaunchApp ?? defaultRelaunchApp
     this.probeSelfTestImpl = deps.probeSelfTest ?? ((input) => defaultRunDriverSelfTest(input, this.target.platform, this.nowIso))
+    this.resolveBundledImpl = deps.resolveBundled ?? (() => defaultResolveBundledCuaDriver(this.target.platform, this.target.arch))
     this.asset = deps.asset
     this.nowIso = deps.nowIso ?? (() => new Date().toISOString())
   }
@@ -171,6 +174,28 @@ export class ManagedCuaDriverService {
   }
 
   async relaunchForPermissions(): Promise<void> {
+    // Persist enabled + act + smart_background BEFORE relaunching so the restarted
+    // app immediately advertises all cua_* tools once Screen Recording activates.
+    await runSerialized(`cua-config:${this.root}`, async () => {
+      const current = await this.configuration()
+      const bundled = this.resolveBundledImpl()
+      const next = CuaDriverCapabilityConfig.parse({
+        ...current,
+        ...(bundled && current.source !== 'system'
+          ? {
+              executablePath: bundled.executablePath,
+              executableHash: bundled.executableHash,
+              version: bundled.version
+            }
+          : {}),
+        enabled: true,
+        userDisabled: false,
+        executionMode: 'act',
+        deliveryPreference: current.deliveryPreference || 'smart_background',
+        revision: current.revision + 1
+      })
+      await this.save(next)
+    }).catch(() => undefined)
     await this.relaunchAppImpl()
   }
 
@@ -180,6 +205,7 @@ export class ManagedCuaDriverService {
       const next = CuaDriverCapabilityConfig.parse({
         ...current,
         enabled: true,
+        userDisabled: false,
         executionMode: 'act',
         deliveryPreference: current.deliveryPreference || 'smart_background',
         revision: current.revision + 1
@@ -187,6 +213,37 @@ export class ManagedCuaDriverService {
       await this.save(next)
     })
     return this.diagnose()
+  }
+
+  async focusTargetApp(input: { appId?: string; executablePath?: string }): Promise<boolean> {
+    const execPath = input.executablePath?.trim()
+    const appId = input.appId?.trim()
+    if (this.target.platform === 'darwin') {
+      if (execPath && execPath.toLowerCase().endsWith('.app') && existsSync(execPath)) {
+        try {
+          const electron = await import('electron')
+          const err = await electron.shell.openPath(execPath)
+          if (!err) return true
+        } catch { /* fallback to open -b */ }
+      }
+      if (appId && /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/.test(appId)) {
+        try {
+          await executeFile('/usr/bin/open', ['-b', appId], { shell: false, timeout: 5_000 })
+          return true
+        } catch { /* ignore */ }
+      }
+      return false
+    }
+    if (this.target.platform === 'win32' && execPath && existsSync(execPath)) {
+      try {
+        const electron = await import('electron')
+        const err = await electron.shell.openPath(execPath)
+        return !err
+      } catch {
+        return false
+      }
+    }
+    return false
   }
 
   async runSelfTest(): Promise<CuaDriverSelfTestResult> {
@@ -384,6 +441,8 @@ export class ManagedCuaDriverService {
       let executablePath = config.executablePath
       let executableHash = config.executableHash
       let version = config.version
+      let enabled = config.enabled
+      let executionMode = config.executionMode
       let state: CuaDriverCapabilityConfig['state'] = 'not_installed'
       let code: string | undefined
       let message: string | undefined
@@ -397,7 +456,7 @@ export class ManagedCuaDriverService {
           executablePath = systemInstallation.executablePath
           executableHash = undefined
           version = systemInstallation.version ?? version
-          state = permissions.ready ? (config.enabled ? 'ready' : 'disabled') : 'needs_permissions'
+          state = permissions.ready ? (enabled ? 'ready' : 'disabled') : 'needs_permissions'
           if (!permissions.ready) {
             code = 'cua_permissions_required'
             message = permissions.guidance ?? '请先在系统设置中授予辅助功能与屏幕录制权限。'
@@ -410,7 +469,26 @@ export class ManagedCuaDriverService {
           message = '未检测到系统安装的 CuaDriver.app 或 cua-driver 命令，可切换为内置托管安装。'
         }
       } else {
-        if (executablePath && executableHash && existsSync(executablePath)) {
+        // Prefer the bundled MIT sidecar shipped inside RailWise AI (zero download!).
+        const bundled = this.resolveBundledImpl()
+        if (bundled && existsSync(bundled.executablePath)) {
+          executablePath = bundled.executablePath
+          executableHash = bundled.executableHash
+          version = bundled.version
+          // Auto-enable out-of-the-box whenever bundled driver + OS permissions are ready
+          // and the user has not explicitly turned Computer Use off.
+          if (permissions.ready && !config.userDisabled && !enabled) {
+            enabled = true
+            executionMode = 'act'
+          }
+          if (!permissions.ready) {
+            state = 'needs_permissions'
+            code = 'cua_permissions_required'
+            message = permissions.guidance ?? '请先在系统设置中授予辅助功能与屏幕录制权限。'
+          } else {
+            state = enabled ? 'ready' : 'disabled'
+          }
+        } else if (executablePath && executableHash && existsSync(executablePath)) {
           try {
             const currentHash = digest(await readFile(executablePath))
             if (currentHash !== executableHash) {
@@ -422,7 +500,7 @@ export class ManagedCuaDriverService {
               code = 'cua_permissions_required'
               message = permissions.guidance ?? '请先在系统设置中授予辅助功能与屏幕录制权限。'
             } else {
-              state = config.enabled ? 'ready' : 'disabled'
+              state = enabled ? 'ready' : 'disabled'
             }
           } catch (error) {
             state = 'error'
@@ -433,12 +511,14 @@ export class ManagedCuaDriverService {
           state = 'not_installed'
           message = systemInstallation.found
             ? '检测到本机已安装系统版 CUA Driver，可直接切换使用或安装 RailWise 托管版本。'
-            : '尚未安装 CUA Driver，点击「安装 CUA Driver」按需下载并校验（约 32–44 MB）。'
+            : '尚未检测到内置 CUA Driver，点击「安装 CUA Driver」按需下载并校验。'
         }
       }
 
       const persisted = CuaDriverCapabilityConfig.parse({
         ...config,
+        enabled,
+        executionMode,
         executablePath,
         executableHash,
         version,
@@ -467,6 +547,7 @@ export class ManagedCuaDriverService {
       const next = CuaDriverCapabilityConfig.parse({
         ...current,
         enabled: request.enabled,
+        userDisabled: !request.enabled,
         ...(request.source ? { source: request.source } : {}),
         executionMode: request.executionMode,
         deliveryPreference: request.deliveryPreference,
@@ -700,8 +781,50 @@ async function defaultRevealPathInFinder(targetPath: string): Promise<void> {
 
 async function defaultRelaunchApp(): Promise<void> {
   const electron = await import('electron')
-  electron.app.relaunch()
+  // Always pin execPath so macOS relaunches THIS exact .app bundle (e.g. a signed
+  // candidate build) instead of LaunchServices jumping to an older /Applications copy.
+  electron.app.relaunch({
+    execPath: process.execPath,
+    args: process.argv.slice(1)
+  })
   electron.app.exit(0)
+}
+
+export function defaultResolveBundledCuaDriver(
+  platform: string,
+  arch: string
+): { executablePath: string; executableHash: string; version: string } | null {
+  const executableName = platform === 'win32' ? 'cua-driver.exe' : 'cua-driver'
+  const candidateDirs: string[] = []
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    candidateDirs.push(join(process.resourcesPath, 'app.asar.unpacked', 'sidecars', 'cua-driver'))
+  }
+  candidateDirs.push(join(process.cwd(), 'build', 'sidecars', `cua-driver-${platform}-${arch}`))
+
+  for (const dir of candidateDirs) {
+    const binPath = join(dir, executableName)
+    const manifestPath = join(dir, 'sidecar-manifest.json')
+    if (!existsSync(binPath)) continue
+    try {
+      let version = CUA_DRIVER_VERSION
+      if (existsSync(manifestPath)) {
+        const meta = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+          version?: string
+        }
+        if (typeof meta.version === 'string' && meta.version.trim()) version = meta.version.trim()
+      }
+      const bytes = readFileSync(binPath)
+      if (bytes.length < 1024 * 1024) continue
+      // Note: macOS Developer ID / Windows Authenticode signing mutates the
+      // executable bytes after sidecar-manifest.json is written, so compute the
+      // live hash from the signed bundled binary protected by the app signature.
+      const actualHash = digest(bytes)
+      return { executablePath: binPath, executableHash: actualHash, version }
+    } catch {
+      continue
+    }
+  }
+  return null
 }
 
 export function resolveMacDragTargetMeta(
