@@ -157,17 +157,33 @@ const DESTRUCTIVE_HOTKEY_RE = /^(?:(?:cmd|command|meta|ctrl|control)\+(?:q|w|bac
 const BLOCKED_SCRIPT_SCHEME_RE = /^\s*(?:(?:javascript|vbscript)\s*:|data\s*:\s*(?:text\/html|text\/javascript|application\/javascript)\b)/i
 const DEFAULT_CALL_TIMEOUT_MS = 30_000
 
+function stripInvisibleControlChars(value: string): string {
+  let out = ''
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (
+      code <= 0x1f ||
+      code === 0x7f ||
+      (code >= 0x200b && code <= 0x200f) ||
+      code === 0xfeff
+    ) {
+      continue
+    }
+    out += value[i]!
+  }
+  return out
+}
+
 /**
  * Blocks browser-omnibox / Self-XSS script injection payloads (`javascript:...`,
  * `vbscript:...`, `data:text/html...`). Desktop CUA must interact with web apps
  * through visible mouse/keyboard actions and lightweight screenshots instead.
  */
 export function isBlockedBrowserScriptPayload(value: string): boolean {
-  const compact = value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\ufeff]/g, '')
-  if (BLOCKED_SCRIPT_SCHEME_RE.test(compact)) return true
+  if (BLOCKED_SCRIPT_SCHEME_RE.test(stripInvisibleControlChars(value))) return true
   return value
     .split(/\r?\n/)
-    .some((line) => BLOCKED_SCRIPT_SCHEME_RE.test(line.replace(/[\u0000-\u001f\u007f\u200b-\u200f\ufeff]/g, '')))
+    .some((line) => BLOCKED_SCRIPT_SCHEME_RE.test(stripInvisibleControlChars(line)))
 }
 
 function assertNoBrowserScriptInjection(method: string, args: Record<string, unknown>): void {
