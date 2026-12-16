@@ -1,5 +1,6 @@
 import type { WriteEditorSelectionState } from '../components/write/WriteMarkdownEditor'
 import type { WriteKnowledgeSearchResult } from '@shared/workwise-api'
+import { normalizeWorkspaceSlash, stripWorkspacePathPrefix } from '../lib/workspace-file-key'
 
 export const WRITE_QUOTE_ORIGINAL_START = '[引用原文]'
 export const WRITE_QUOTE_ORIGINAL_END = '[/引用原文]'
@@ -23,7 +24,7 @@ export type WriteQuotedSelection = {
 }
 
 function normalizePath(value: string): string {
-  return value.replaceAll('\\', '/').replace(/\/+$/, '')
+  return normalizeWorkspaceSlash(value)
 }
 
 function basenameFromPath(value: string): string {
@@ -33,10 +34,8 @@ function basenameFromPath(value: string): string {
 }
 
 export function relativeWritePath(workspaceRoot: string, filePath: string): string {
-  const root = normalizePath(workspaceRoot)
-  const file = normalizePath(filePath)
-  const prefix = `${root}/`
-  if (root && file.startsWith(prefix)) return file.slice(prefix.length)
+  const stripped = workspaceRoot ? stripWorkspacePathPrefix(filePath, workspaceRoot) : null
+  if (stripped !== null) return stripped
   return basenameFromPath(filePath)
 }
 

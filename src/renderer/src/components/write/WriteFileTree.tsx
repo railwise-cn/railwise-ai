@@ -4,6 +4,11 @@ import { useTranslation } from 'react-i18next'
 import type { WorkspaceEntry } from '@shared/workspace-file'
 import { isWriteImageFileExtension, isWriteWorkspaceEntry } from '@shared/write-text-file'
 import {
+  normalizeWorkspaceSlash,
+  stripWorkspacePathPrefix,
+  workspacePathsEqual
+} from '../../lib/workspace-file-key'
+import {
   SidebarIconButton,
   SidebarSectionHeader,
   SidebarTreeRow
@@ -30,7 +35,7 @@ type Props = {
 }
 
 function normalizePath(value: string): string {
-  return value.replaceAll('\\', '/').replace(/\/+$/, '')
+  return normalizeWorkspaceSlash(value)
 }
 
 function basenameFromPath(value: string): string {
@@ -40,14 +45,10 @@ function basenameFromPath(value: string): string {
 }
 
 function relativeDisplayPath(root: string, target: string): string {
-  const normalizedRoot = normalizePath(root)
-  const normalizedTarget = normalizePath(target)
-  if (normalizedTarget === normalizedRoot) return basenameFromPath(normalizedTarget)
-  const prefix = `${normalizedRoot}/`
-  if (normalizedTarget.startsWith(prefix)) {
-    return normalizedTarget.slice(prefix.length)
-  }
-  return basenameFromPath(normalizedTarget)
+  if (workspacePathsEqual(root, target)) return basenameFromPath(target)
+  const stripped = stripWorkspacePathPrefix(target, root)
+  if (stripped !== null) return stripped
+  return basenameFromPath(target)
 }
 
 function isAssistantInternalDirectory(entry: WorkspaceEntry): boolean {
@@ -116,7 +117,7 @@ export function WriteFileTree({
       const isDirectory = entry.type === 'directory'
       const expanded = isDirectory && expandedDirs.has(entry.path)
       const loading = isDirectory && loadingDirs[entry.path]
-      const selected = !isDirectory && selectedFilePath === entry.path
+      const selected = !isDirectory && Boolean(selectedFilePath && workspacePathsEqual(selectedFilePath, entry.path))
       const imageEntry = isImageEntry(entry)
       const row = (
         <div key={entry.path}>

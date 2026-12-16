@@ -206,4 +206,47 @@ describe('extractSessionDeliverables', () => {
       { path: 'output/地保监测日报_第08期.docx', workspaceRoot: '/workspace' }
     ])
   })
+
+  it('deduplicates Windows absolute, dot-relative, and drive-case deliverable paths into one entry', () => {
+    const blocks: ChatBlock[] = [
+      {
+        kind: 'tool',
+        id: 'win_write_1',
+        summary: 'write_file',
+        status: 'success',
+        filePath: 'C:\\Users\\Survey\\Proj\\output\\Report.docx'
+      },
+      {
+        kind: 'tool',
+        id: 'win_write_2',
+        summary: 'docx_export',
+        status: 'success',
+        meta: {
+          generatedFiles: [
+            {
+              relativePath: '.\\output\\report.docx',
+              path: 'c:/users/survey/proj/output/report.docx',
+              name: 'report.docx',
+              kind: 'document'
+            }
+          ]
+        }
+      }
+    ]
+
+    const result = extractSessionDeliverables({
+      blocks,
+      tasks: [],
+      threadId: 'thr_win',
+      workspaceRoot: 'C:\\Users\\Survey\\Proj'
+    })
+
+    expect(result.deliverables).toHaveLength(1)
+    expect(result.deliverables[0]).toEqual({
+      path: 'output/report.docx',
+      workspaceRoot: 'C:/Users/Survey/Proj'
+    })
+    expect(result.deliverableEntries).toHaveLength(1)
+    expect(result.deliverableEntries[0]?.key).toBe('c:/users/survey/proj::output/report.docx')
+  })
 })

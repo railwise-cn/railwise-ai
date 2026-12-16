@@ -5,6 +5,11 @@ import type { WriteWorkspaceGet, WriteWorkspaceSet, WriteWorkspaceState } from '
 import type { WriteActiveFileKind } from './write-workspace-store-types'
 import { readWriteDocument } from './write-document-reader'
 import {
+  canonicalComparablePath,
+  stripWorkspacePathPrefix,
+  workspacePathStartsWith
+} from '../lib/workspace-file-key'
+import {
   emptySelection,
   filterWriteEntries,
   formatWriteImageLoadError,
@@ -12,6 +17,7 @@ import {
   initialState,
   isMissingImageIpc,
   normalizePath,
+  pathsEqual,
   readRememberedActiveFile,
   readWorkspaceSession,
   rememberActiveFile,
@@ -67,7 +73,7 @@ function withoutLoadingDirs(
 }
 
 function tabIdForPath(path: string): string {
-  return path.replaceAll('\\', '/').trim()
+  return normalizePath(path)
 }
 
 function upsertActiveTab(
@@ -79,17 +85,19 @@ function upsertActiveTab(
   const id = tabIdForPath(path)
   const now = Date.now()
   set((state) => {
-    const existing = state.tabs.find((tab) => tab.id === id)
+    const existing = state.tabs.find((tab) => pathsEqual(tab.id, id) || pathsEqual(tab.path, path))
+    const resolvedId = existing ? existing.id : id
     const tabs = existing
-      ? state.tabs.map((tab) => tab.id === id ? { ...tab, kind, openedAt: tab.openedAt } : tab)
+      ? state.tabs.map((tab) => pathsEqual(tab.id, resolvedId) ? { ...tab, path, kind, openedAt: tab.openedAt } : tab)
       : [...state.tabs, { id, path, kind, pinned: false, openedAt: now }]
     return {
-      tabs, activeTabId: id,
-      recentlyOpenedTabs: [{ path, kind, openedAt: now }, ...state.recentlyOpenedTabs.filter((tab) => tab.path !== path)].slice(0, 50)
+      tabs, activeTabId: resolvedId,
+      recentlyOpenedTabs: [{ path, kind, openedAt: now }, ...state.recentlyOpenedTabs.filter((tab) => !pathsEqual(tab.path, path))].slice(0, 50)
     }
   })
   // Keep the legacy active path as the source of truth for existing consumers.
-  if (get().activeTabId !== id) set({ activeTabId: id })
+  const currentActiveTabId = get().activeTabId
+  if (!currentActiveTabId || !pathsEqual(currentActiveTabId, id)) set({ activeTabId: id })
 }
 
 export function createWriteFileActions({
@@ -194,7 +202,7 @@ export function createWriteFileActions({
         return
       }
       const current = get()
-      if (current.workspaceRoot === normalized && current.rootDirectory) return
+      if (pathsEqual(current.workspaceRoot, normalized) && current.rootDirectory) return
 
       if (current.activeFilePath && !await get().flushSave(current.workspaceRoot)) return
       openRequest += 1
@@ -210,27 +218,26 @@ export function createWriteFileActions({
         // (keep nested paths unless opening them fails, and prune missing root files right away).
         const rootEntries = get().entriesByDir[root] ?? []
         const rootFilePaths = new Set(
-          rootEntries.filter((entry) => entry.type === 'file').map((entry) => normalizePath(entry.path))
+          rootEntries.filter((entry) => entry.type === 'file').map((entry) => canonicalComparablePath(entry.path))
         )
-        const normalizedRootPrefix = `${normalizePath(root)}/`
         const filteredTabs = session.tabs.filter((tab) => {
-          const norm = normalizePath(tab.path)
-          if (!norm.startsWith(normalizedRootPrefix)) return true
-          const rel = norm.slice(normalizedRootPrefix.length)
+          const rel = stripWorkspacePathPrefix(tab.path, root)
+          if (rel === null) return true
           if (rel.includes('/')) return true
-          return rootFilePaths.size === 0 || rootFilePaths.has(norm)
+          return rootFilePaths.size === 0 || rootFilePaths.has(canonicalComparablePath(tab.path))
         })
         set({ ...session, tabs: filteredTabs, activeTabId: null })
       }
       const remembered = session?.activeTabId ?? readRememberedActiveFile(normalized)
       if (remembered.trim() && isWriteWorkspaceFilePath(remembered)) {
         await get().openFile(normalized, remembered)
-        const opened = get().activeFilePath === remembered && !get().fileError
+        const activeAfterOpen = get().activeFilePath
+        const opened = Boolean(activeAfterOpen && pathsEqual(activeAfterOpen, remembered) && !get().fileError)
         if (!opened) {
           // Prune unreadable ghost tab on boot so user doesn't stare at a broken tab.
           const ghostId = tabIdForPath(remembered)
           set((state) => ({
-            tabs: state.tabs.filter((tab) => tab.id !== ghostId),
+            tabs: state.tabs.filter((tab) => !pathsEqual(tab.id, ghostId) && !pathsEqual(tab.path, remembered)),
             fileError: null
           }))
           rememberActiveFile(normalized, null)
@@ -318,8 +325,9 @@ export function createWriteFileActions({
     openFile: async (workspaceRoot, path) => { await open(workspaceRoot, path) },
 
     selectTab: async (workspaceRoot, tabId) => {
-      const tab = get().tabs.find((candidate) => candidate.id === tabId)
-      if (tab && get().activeTabId !== tab.id) await open(workspaceRoot, tab.path)
+      const tab = get().tabs.find((candidate) => pathsEqual(candidate.id, tabId) || pathsEqual(candidate.path, tabId))
+      const activeTabId = get().activeTabId
+      if (tab && (!activeTabId || !pathsEqual(activeTabId, tab.id))) await open(workspaceRoot, tab.path)
     },
 
     relocateActiveDocument: async (workspaceRoot, path) => {
@@ -348,8 +356,10 @@ export function createWriteFileActions({
           documentConflict: conflict, fileSize: destination.size,
           fileLoading: false, saveStatus: conflict || latest.fileContent !== destination.content ? 'dirty' : 'saved',
           fileError: conflict ? '目标文档与原文档基线不同，已保留双方内容，请确认后继续。' : null,
-          tabs: latest.tabs.filter((tab) => tab.path !== destination.path || tab.id === source.activeTabId).map((tab) =>
-            tab.id === source.activeTabId ? { ...tab, id: nextId, path: destination.path } : tab)
+          tabs: latest.tabs
+            .filter((tab) => !pathsEqual(tab.path, destination.path) || Boolean(source.activeTabId && pathsEqual(tab.id, source.activeTabId)))
+            .map((tab) =>
+              source.activeTabId && pathsEqual(tab.id, source.activeTabId) ? { ...tab, id: nextId, path: destination.path } : tab)
         })
         if (baselineMatches) setLastSavedContent(destination.content)
         saveWriteThreadRegistry(moveWriteFileContext(workspaceRoot, source.activeFilePath, destination.path, readWriteThreadRegistry()))
@@ -368,11 +378,19 @@ export function createWriteFileActions({
       const targetPath = path ?? state.activeFilePath
       if (!targetPath) return true
       const targetId = tabIdForPath(targetPath)
-      const target = state.tabs.find((tab) => tab.id === targetId)
+      const index = state.tabs.findIndex(
+        (tab) => pathsEqual(tab.id, targetId) || pathsEqual(tab.path, targetPath)
+      )
+      const target = index >= 0 ? state.tabs[index] : undefined
       if (!target) return true
-      const index = state.tabs.findIndex((tab) => tab.id === targetId)
-      const remaining = state.tabs.filter((tab) => tab.id !== targetId)
-      if (state.activeTabId === targetId) {
+      const remaining = state.tabs.filter(
+        (tab) => !pathsEqual(tab.id, target.id) && !pathsEqual(tab.path, target.path)
+      )
+      const closingActive = Boolean(
+        (state.activeTabId && pathsEqual(state.activeTabId, target.id)) ||
+        (state.activeFilePath && pathsEqual(state.activeFilePath, target.path))
+      )
+      if (closingActive) {
         if (intent === 'save' && !await get().flushSave(workspaceRoot)) return false
         let openedReplacement = false
         const candidates = [
@@ -393,10 +411,12 @@ export function createWriteFileActions({
         }
       }
       set((latest) => ({
-        tabs: latest.tabs.filter((tab) => tab.id !== targetId),
+        tabs: latest.tabs.filter(
+          (tab) => !pathsEqual(tab.id, target.id) && !pathsEqual(tab.path, target.path)
+        ),
         recentlyClosedTabs: [
           { path: target.path, kind: target.kind, closedAt: Date.now() },
-          ...latest.recentlyClosedTabs.filter((item) => item.path !== target.path)
+          ...latest.recentlyClosedTabs.filter((item) => !pathsEqual(item.path, target.path))
         ].slice(0, 12)
       }))
       persist(workspaceRoot)
@@ -406,12 +426,12 @@ export function createWriteFileActions({
     restoreClosedFile: async (workspaceRoot) => {
       const recent = get().recentlyClosedTabs[0]
       if (!recent || !await open(workspaceRoot, recent.path)) return
-      set((state) => ({ recentlyClosedTabs: state.recentlyClosedTabs.filter((tab) => tab.path !== recent.path) }))
+      set((state) => ({ recentlyClosedTabs: state.recentlyClosedTabs.filter((tab) => !pathsEqual(tab.path, recent.path)) }))
       persist(workspaceRoot)
     },
 
     toggleTabPinned: (tabId) => {
-      set((state) => ({ tabs: state.tabs.map((tab) => tab.id === tabId ? { ...tab, pinned: !tab.pinned } : tab) }))
+      set((state) => ({ tabs: state.tabs.map((tab) => pathsEqual(tab.id, tabId) ? { ...tab, pinned: !tab.pinned } : tab) }))
       persist(get().workspaceRoot)
     },
 
@@ -469,14 +489,14 @@ export function createWriteFileActions({
         set({ fileError: result.message })
         return null
       }
+      const movedPath = (value: string): string => {
+        if (pathsEqual(value, result.previousPath)) return result.path
+        const suffix = stripWorkspacePathPrefix(value, result.previousPath)
+        return suffix !== null ? `${result.path}/${suffix}` : value
+      }
       if (activeFileBeforeRename) {
-        const previousPrefixForContext = `${normalizePath(result.previousPath)}/`
-        const nextActiveContext = activeFileBeforeRename === result.previousPath
-          ? result.path
-          : activeFileBeforeRename.startsWith(previousPrefixForContext)
-            ? `${result.path}/${activeFileBeforeRename.slice(previousPrefixForContext.length)}`
-            : null
-        if (nextActiveContext) {
+        const nextActiveContext = movedPath(activeFileBeforeRename)
+        if (!pathsEqual(nextActiveContext, activeFileBeforeRename)) {
           saveWriteThreadRegistry(
             moveWriteFileContext(
               workspaceRoot,
@@ -487,29 +507,16 @@ export function createWriteFileActions({
           )
         }
       }
-      const previousPrefix = `${normalizePath(result.previousPath)}/`
-      const movedPath = (value: string): string => value === result.previousPath ? result.path :
-        value.startsWith(previousPrefix) ? `${result.path}/${value.slice(previousPrefix.length)}` : value
       set((state) => {
-        const normalizedActive = state.activeFilePath ? normalizePath(state.activeFilePath) : null
-        const normalizedPrev = normalizePath(result.previousPath)
-        const nextActiveFilePath = normalizedActive === normalizedPrev
-          ? result.path
-          : normalizedActive?.startsWith(previousPrefix)
-            ? `${result.path}/${normalizedActive.slice(previousPrefix.length)}`
-            : state.activeFilePath
+        const nextActiveFilePath = state.activeFilePath ? movedPath(state.activeFilePath) : state.activeFilePath
         const keepActiveFile = nextActiveFilePath ? isWriteWorkspaceFilePath(nextActiveFilePath) : false
         const nextActiveFileKind = keepActiveFile && nextActiveFilePath
           ? isWriteImageFilePath(nextActiveFilePath) ? 'image' : 'text'
           : null
         const nextTabs = state.tabs
           .map((tab) => {
-            const normalizedTab = normalizePath(tab.path)
-            if (normalizedTab === normalizePath(result.previousPath)) {
-              return { ...tab, id: tabIdForPath(result.path), path: result.path }
-            }
-            if (normalizedTab.startsWith(previousPrefix)) {
-              const nextPath = `${result.path}/${normalizedTab.slice(previousPrefix.length)}`
+            const nextPath = movedPath(tab.path)
+            if (!pathsEqual(nextPath, tab.path)) {
               return { ...tab, id: tabIdForPath(nextPath), path: nextPath }
             }
             return tab
@@ -517,13 +524,7 @@ export function createWriteFileActions({
           .filter((tab) => isWriteWorkspaceFilePath(tab.path))
         const expandedDirs = new Set<string>()
         for (const dirPath of state.expandedDirs) {
-          if (dirPath === result.previousPath) {
-            expandedDirs.add(result.path)
-          } else if (dirPath.startsWith(previousPrefix)) {
-            expandedDirs.add(`${result.path}/${dirPath.slice(previousPrefix.length)}`)
-          } else {
-            expandedDirs.add(dirPath)
-          }
+          expandedDirs.add(movedPath(dirPath))
         }
         return {
           activeFilePath: keepActiveFile ? nextActiveFilePath ?? null : null,
@@ -556,7 +557,10 @@ export function createWriteFileActions({
 
     deleteEntry: async (workspaceRoot, path) => {
       const initial = get()
-      const affectsActive = initial.activeFilePath === path || initial.activeFilePath?.startsWith(`${normalizePath(path)}/`)
+      const affectsActive = Boolean(
+        initial.activeFilePath &&
+        (pathsEqual(initial.activeFilePath, path) || workspacePathStartsWith(initial.activeFilePath, path))
+      )
       if (affectsActive && initial.saveStatus === 'dirty' && !initial.documentConflict) {
         await get().flushSave(workspaceRoot).catch(() => false)
       }
@@ -576,7 +580,8 @@ export function createWriteFileActions({
       }
       saveWriteThreadRegistry(archiveWriteFileContext(workspaceRoot, result.path, readWriteThreadRegistry()))
       const deletedPath = normalizePath(result.path)
-      const deleted = (candidate: string): boolean => normalizePath(candidate) === deletedPath || normalizePath(candidate).startsWith(`${deletedPath}/`)
+      const deleted = (candidate: string): boolean =>
+        pathsEqual(candidate, deletedPath) || workspacePathStartsWith(candidate, deletedPath)
       const latest = get()
       const activeDeleted = latest.activeFilePath && deleted(latest.activeFilePath)
       // Keep new edits if the user typed while deletion was in flight; checked save will detect the missing file.

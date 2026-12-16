@@ -3,6 +3,7 @@ import { Pin, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WriteDocumentTab, WriteRecentlyOpenedTab } from '../../write/write-workspace-store-types'
 import { writeBasenameFromPath, writeRelativeToWorkspace } from '../../write/write-workspace-store'
+import { workspacePathsEqual } from '../../lib/workspace-file-key'
 
 export function WriteDocumentTabs({ tabs, activeTabId, workspaceRoot, canRestore, recent, dirty, onSelect, onClose, onPin, onRestore, onOpenRecent }: {
   tabs: WriteDocumentTab[]; activeTabId: string | null; workspaceRoot: string
@@ -38,7 +39,7 @@ export function WriteDocumentTabs({ tabs, activeTabId, workspaceRoot, canRestore
   if (!tabs.length && !canRestore && !recent.length) return null
   if (tabs.length === 1 && !tabs[0]?.pinned && !canRestore && recent.length <= 1) return null
   return (
-    <div className="relative flex h-9 min-w-0 shrink-0 items-center gap-1 border-b border-ds-border-muted/75 bg-ds-main/30 px-2.5">
+    <div className="ds-no-drag relative flex h-9 min-w-0 shrink-0 items-center gap-1 border-b border-ds-border-muted/75 bg-ds-main/30 px-2.5">
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={label('打开的文档', 'Open documents')} onKeyDown={(event) => {
         const target = event.target as HTMLElement
         if (target.getAttribute('role') !== 'tab' || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -48,14 +49,14 @@ export function WriteDocumentTabs({ tabs, activeTabId, workspaceRoot, canRestore
         event.preventDefault(); buttons[next]?.focus(); buttons[next]?.click()
       }}>
         {[...tabs].sort((a, b) => Number(b.pinned) - Number(a.pinned)).map((tab) => {
-          const active = tab.id === activeTabId
+          const active = Boolean(activeTabId && (workspacePathsEqual(tab.id, activeTabId) || workspacePathsEqual(tab.path, activeTabId)))
           const name = writeBasenameFromPath(tab.path)
           return (
             <div key={tab.id} ref={active ? activeTabRef : null} className={`group inline-flex h-7 max-w-[190px] shrink-0 items-center rounded-md transition ${active ? 'bg-ds-card text-ds-ink shadow-2xs ring-1 ring-ds-border-muted/80' : 'text-ds-muted hover:bg-ds-hover/80 hover:text-ds-ink'}`}>
               <button type="button" role="tab" tabIndex={active ? 0 : -1} aria-selected={active} className="min-w-0 truncate px-2.5 text-[12px] font-medium" title={writeRelativeToWorkspace(workspaceRoot, tab.path)} onClick={() => onSelect(tab.id)}>{name}{active && dirty ? ' •' : ''}</button>
-              <button type="button" className={`shrink-0 rounded p-0.5 text-ds-faint hover:text-accent focus:opacity-100 ${tab.pinned ? 'mr-1 text-accent' : 'opacity-0 group-hover:opacity-100'}`} aria-label={`${tab.pinned ? label('取消固定', 'Unpin') : label('固定', 'Pin')} ${name}`} title={tab.pinned ? label('取消固定', 'Unpin') : label('固定', 'Pin')} onClick={() => onPin(tab.id)}><Pin className="h-3 w-3" fill={tab.pinned ? 'currentColor' : 'none'} /></button>
+              <button type="button" className={`shrink-0 rounded p-0.5 text-ds-faint hover:text-accent focus:opacity-100 ${tab.pinned ? 'mr-1 text-accent' : 'opacity-0 group-hover:opacity-100'}`} aria-label={`${tab.pinned ? label('取消固定', 'Unpin') : label('固定', 'Pin')} ${name}`} title={tab.pinned ? label('取消固定', 'Unpin') : label('固定', 'Pin')} onClick={(event) => { event.stopPropagation(); onPin(tab.id) }}><Pin className="h-3 w-3" fill={tab.pinned ? 'currentColor' : 'none'} /></button>
               {!tab.pinned ? (
-                <button type="button" className="mr-1 shrink-0 rounded p-0.5 text-ds-faint opacity-60 hover:bg-ds-hover hover:text-ds-ink group-hover:opacity-100" aria-label={`${label('关闭', 'Close')} ${name}`} onClick={() => onClose(tab.path)}><X className="h-3 w-3" /></button>
+                <button type="button" className="mr-1 shrink-0 rounded p-0.5 text-ds-faint opacity-60 hover:bg-ds-hover hover:text-ds-ink group-hover:opacity-100" aria-label={`${label('关闭', 'Close')} ${name}`} onClick={(event) => { event.stopPropagation(); onClose(tab.path) }}><X className="h-3 w-3" /></button>
               ) : null}
             </div>
           )

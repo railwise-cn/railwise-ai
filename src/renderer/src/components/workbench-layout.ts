@@ -1,5 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { WorkspaceFileTarget } from '@shared/workspace-file'
 import type { AppRoute } from '../store/chat-store-types'
 import {
@@ -7,6 +7,8 @@ import {
   removeBrowserStorageItem,
   writeBrowserStorageItem
 } from '../lib/browser-storage'
+import type { SessionDeliverableEntry } from '../lib/session-deliverables'
+import { canonicalFileTargetKey } from '../lib/workspace-file-key'
 import { WORKSPACE_FILE_PREVIEW_EVENT, type WorkspaceFilePreviewDetail } from '../lib/workspace-file-preview'
 import type { RightPanelMode } from './chat/WorkbenchTopBar'
 import { clampPanelWidth, computeWorkbenchLayout, WORKBENCH_NAV_DRAWER_BELOW, WORKBENCH_NAV_MIN, WORKBENCH_NAV_MAX, WORKBENCH_INSPECTOR_MIN, WORKBENCH_INSPECTOR_MAX } from './workbench-layout-model'
@@ -15,6 +17,7 @@ const LEFT_PANEL_WIDTH_KEY = 'workwise.layout.leftSidebarWidth'
 const LEFT_PANEL_COLLAPSED_KEY = 'workwise.layout.leftSidebarCollapsed'
 const RIGHT_PANEL_WIDTH_KEY = 'workwise.layout.rightInspectorWidth'
 const RIGHT_PANEL_MODE_KEY = 'workwise.layout.rightPanelMode'
+const DISMISSED_DELIVERABLES_KEY = 'workwise.layout.dismissedFileDeliverables.v1'
 const LEFT_PANEL_DEFAULT = 264
 const RIGHT_PANEL_DEFAULT = 360
 const WRITE_ASSISTANT_MIN = 320
@@ -23,6 +26,58 @@ export const CODE_PANEL_PREFERRED = 560
 const ENGINEERING_FILE_PANEL_PREFERRED = 480
 const ENGINEERING_AUTO_TUCK_NAV_BELOW = 1680
 const MAX_FILE_PREVIEW_TABS = 24
+const MAX_DISMISSED_THREADS = 80
+const MAX_DISMISSED_FILES_PER_THREAD = 80
+
+type DismissedDeliverablesStore = Record<string, Record<string, string>>
+
+const EMPTY_DISMISSED_MAP: Record<string, string> = {}
+
+function threadDismissalKey(threadId: string | null): string {
+  return threadId ?? '__no_thread__'
+}
+
+function readDismissedDeliverablesStore(): DismissedDeliverablesStore {
+  const raw = readBrowserStorageItem(DISMISSED_DELIVERABLES_KEY)
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const sanitized: DismissedDeliverablesStore = {}
+    for (const [threadKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+      const entries: Record<string, string> = {}
+      for (const [fileKey, version] of Object.entries(value as Record<string, unknown>)) {
+        if (typeof version === 'string' && fileKey) {
+          entries[fileKey] = version
+        }
+      }
+      if (Object.keys(entries).length > 0) {
+        sanitized[threadKey] = entries
+      }
+    }
+    return sanitized
+  } catch {
+    return {}
+  }
+}
+
+function persistDismissedDeliverablesStore(store: DismissedDeliverablesStore): void {
+  const threadKeys = Object.keys(store)
+  if (threadKeys.length === 0) {
+    removeBrowserStorageItem(DISMISSED_DELIVERABLES_KEY)
+    return
+  }
+  const bounded: DismissedDeliverablesStore = {}
+  const keptThreadKeys = threadKeys.slice(-MAX_DISMISSED_THREADS)
+  for (const threadKey of keptThreadKeys) {
+    const entries = Object.entries(store[threadKey] ?? {}).slice(-MAX_DISMISSED_FILES_PER_THREAD)
+    if (entries.length > 0) {
+      bounded[threadKey] = Object.fromEntries(entries)
+    }
+  }
+  writeBrowserStorageItem(DISMISSED_DELIVERABLES_KEY, JSON.stringify(bounded))
+}
 
 function normalizeFilePreviewTarget(
   target: WorkspaceFileTarget,
@@ -30,7 +85,7 @@ function normalizeFilePreviewTarget(
 ): WorkspaceFileTarget {
   return {
     ...target,
-    workspaceRoot: target.workspaceRoot ?? fallbackWorkspaceRoot
+    workspaceRoot: target.workspaceRoot || fallbackWorkspaceRoot
   }
 }
 
@@ -38,9 +93,7 @@ export function filePreviewTabKey(
   target: WorkspaceFileTarget,
   fallbackWorkspaceRoot = ''
 ): string {
-  const root = (target.workspaceRoot ?? fallbackWorkspaceRoot).replaceAll('\\', '/').replace(/\/+$/, '')
-  const path = target.path.replaceAll('\\', '/')
-  return `${root}::${path}`
+  return canonicalFileTargetKey(target, fallbackWorkspaceRoot)
 }
 function clampWidth(value: number, min: number, max: number): number {
   return clampPanelWidth(value, min, max)
@@ -92,6 +145,7 @@ export function useWorkbenchLayout({
   latestAutoOpenDevPreviewUrl,
   latestDevPreviewUrl,
   latestAutoOpenFileDeliverable,
+  sessionDeliverables,
   defaultFilePreviewTarget,
   route,
   workspaceRoot,
@@ -102,6 +156,7 @@ export function useWorkbenchLayout({
   latestAutoOpenDevPreviewUrl: string | null
   latestDevPreviewUrl: string | null
   latestAutoOpenFileDeliverable?: { key: string; target: WorkspaceFileTarget } | null
+  sessionDeliverables?: SessionDeliverableEntry[]
   defaultFilePreviewTarget?: WorkspaceFileTarget | null
   route: AppRoute
   workspaceRoot: string
@@ -111,6 +166,113 @@ export function useWorkbenchLayout({
   const [filePreviewTarget, setFilePreviewTargetState] = useState<WorkspaceFileTarget | null>(null)
   const [filePreviewTabs, setFilePreviewTabs] = useState<WorkspaceFileTarget[]>([])
   const filePreviewTabsRef = useRef<WorkspaceFileTarget[]>([])
+  const [dismissedDeliverablesStore, setDismissedDeliverablesStore] = useState<DismissedDeliverablesStore>(
+    readDismissedDeliverablesStore
+  )
+  const dismissedDeliverablesStoreRef = useRef<DismissedDeliverablesStore>(dismissedDeliverablesStore)
+
+  const markDeliverablesDismissed = useCallback(
+    (items: Array<{ key: string; versionKey?: string }>): void => {
+      if (items.length === 0) return
+      const tKey = threadDismissalKey(activeThreadId)
+      const currentStore = dismissedDeliverablesStoreRef.current
+      const prevThreadMap = currentStore[tKey] ?? {}
+      const nextThreadMap = { ...prevThreadMap }
+      let changed = false
+      for (const item of items) {
+        const nextToken = item.versionKey ?? '*'
+        if (nextThreadMap[item.key] !== nextToken) {
+          nextThreadMap[item.key] = nextToken
+          changed = true
+        }
+      }
+      if (!changed) return
+      const nextStore: DismissedDeliverablesStore = {
+        ...currentStore,
+        [tKey]: nextThreadMap
+      }
+      dismissedDeliverablesStoreRef.current = nextStore
+      setDismissedDeliverablesStore(nextStore)
+      persistDismissedDeliverablesStore(nextStore)
+    },
+    [activeThreadId]
+  )
+
+  const unmarkDeliverableDismissed = useCallback(
+    (fileKey: string): void => {
+      const tKey = threadDismissalKey(activeThreadId)
+      const currentStore = dismissedDeliverablesStoreRef.current
+      const prevThreadMap = currentStore[tKey]
+      if (!prevThreadMap || !(fileKey in prevThreadMap)) return
+      const nextThreadMap = { ...prevThreadMap }
+      delete nextThreadMap[fileKey]
+      const nextStore: DismissedDeliverablesStore = { ...currentStore }
+      if (Object.keys(nextThreadMap).length > 0) {
+        nextStore[tKey] = nextThreadMap
+      } else {
+        delete nextStore[tKey]
+      }
+      dismissedDeliverablesStoreRef.current = nextStore
+      setDismissedDeliverablesStore(nextStore)
+      persistDismissedDeliverablesStore(nextStore)
+    },
+    [activeThreadId]
+  )
+
+  const threadDismissedMap =
+    dismissedDeliverablesStore[threadDismissalKey(activeThreadId)] ?? EMPTY_DISMISSED_MAP
+
+  const visibleDeliverableEntries = useMemo(() => {
+    if (!sessionDeliverables?.length) return []
+    return sessionDeliverables.filter((entry) => {
+      const key = filePreviewTabKey(entry.target, workspaceRoot)
+      const dismissedToken = threadDismissedMap[key]
+      if (!dismissedToken) return true
+      return dismissedToken !== '*' && dismissedToken !== entry.versionKey
+    })
+  }, [sessionDeliverables, threadDismissedMap, workspaceRoot])
+
+  const visibleDeliverables = useMemo(
+    () => visibleDeliverableEntries.map((entry) => entry.target),
+    [visibleDeliverableEntries]
+  )
+
+  const effectiveDefaultFilePreviewTarget = useMemo(() => {
+    if (sessionDeliverables) {
+      return visibleDeliverables[0] ?? null
+    }
+    if (!defaultFilePreviewTarget) return null
+    const key = filePreviewTabKey(defaultFilePreviewTarget, workspaceRoot)
+    const dismissedToken = threadDismissedMap[key]
+    if (!dismissedToken) return defaultFilePreviewTarget
+    if (dismissedToken === '*') return null
+    if (
+      latestAutoOpenFileDeliverable &&
+      filePreviewTabKey(latestAutoOpenFileDeliverable.target, workspaceRoot) === key &&
+      dismissedToken === latestAutoOpenFileDeliverable.key
+    ) {
+      return null
+    }
+    return defaultFilePreviewTarget
+  }, [
+    defaultFilePreviewTarget,
+    latestAutoOpenFileDeliverable,
+    sessionDeliverables,
+    threadDismissedMap,
+    visibleDeliverables,
+    workspaceRoot
+  ])
+
+  const fileSidebarBadgeCount = useMemo(() => {
+    const keys = new Set<string>()
+    for (const item of visibleDeliverables) {
+      keys.add(filePreviewTabKey(item, workspaceRoot))
+    }
+    for (const tab of filePreviewTabs) {
+      keys.add(filePreviewTabKey(tab, workspaceRoot))
+    }
+    return keys.size
+  }, [filePreviewTabs, visibleDeliverables, workspaceRoot])
 
   const setFilePreviewTarget = useCallback((next: WorkspaceFileTarget | null): void => {
     if (!next) {
@@ -119,6 +281,7 @@ export function useWorkbenchLayout({
     }
     const normalized = normalizeFilePreviewTarget(next, workspaceRoot)
     const nextKey = filePreviewTabKey(normalized, workspaceRoot)
+    unmarkDeliverableDismissed(nextKey)
     setFilePreviewTargetState(normalized)
     const current = filePreviewTabsRef.current
     const existingIndex = current.findIndex(
@@ -136,19 +299,32 @@ export function useWorkbenchLayout({
     }
     filePreviewTabsRef.current = nextTabs
     setFilePreviewTabs(nextTabs)
-  }, [workspaceRoot])
+  }, [unmarkDeliverableDismissed, workspaceRoot])
 
   const closeFilePreviewTab = useCallback((targetToClose: WorkspaceFileTarget): void => {
     const closeKey = filePreviewTabKey(targetToClose, workspaceRoot)
-    if (
+    const matchingDeliverable = sessionDeliverables?.find(
+      (entry) => filePreviewTabKey(entry.target, workspaceRoot) === closeKey
+    )
+    const matchesLatestAutoOpen = Boolean(
       latestAutoOpenFileDeliverable &&
       filePreviewTabKey(latestAutoOpenFileDeliverable.target, workspaceRoot) === closeKey
-    ) {
+    )
+    const versionKey =
+      matchingDeliverable?.versionKey ??
+      (matchesLatestAutoOpen ? latestAutoOpenFileDeliverable?.key : undefined)
+    markDeliverablesDismissed([{ key: closeKey, versionKey }])
+    if (matchesLatestAutoOpen && latestAutoOpenFileDeliverable) {
       dismissedFileDeliverables.current.set(activeThreadId, latestAutoOpenFileDeliverable.key)
     }
+    setPendingDeliverableNotice((current) =>
+      current?.kind === 'file' && filePreviewTabKey(current.target, workspaceRoot) === closeKey
+        ? null
+        : current
+    )
     const current = filePreviewTabsRef.current
-    const idx = current.findIndex((item) => filePreviewTabKey(item, workspaceRoot) === closeKey)
-    const nextTabs = idx >= 0 ? current.filter((_, index) => index !== idx) : current
+    const firstIdx = current.findIndex((item) => filePreviewTabKey(item, workspaceRoot) === closeKey)
+    const nextTabs = current.filter((item) => filePreviewTabKey(item, workspaceRoot) !== closeKey)
     filePreviewTabsRef.current = nextTabs
     setFilePreviewTabs(nextTabs)
     setFilePreviewTargetState((active) => {
@@ -156,10 +332,56 @@ export function useWorkbenchLayout({
         return active
       }
       if (nextTabs.length === 0) return null
-      const fallbackIndex = idx >= 0 ? Math.min(idx, nextTabs.length - 1) : nextTabs.length - 1
+      const fallbackIndex = firstIdx >= 0 ? Math.min(firstIdx, nextTabs.length - 1) : nextTabs.length - 1
       return nextTabs[fallbackIndex] ?? null
     })
-  }, [activeThreadId, latestAutoOpenFileDeliverable, workspaceRoot])
+  }, [activeThreadId, latestAutoOpenFileDeliverable, markDeliverablesDismissed, sessionDeliverables, workspaceRoot])
+
+  const closeAllFilePreviewTabs = useCallback((): void => {
+    const toDismiss: Array<{ key: string; versionKey?: string }> = []
+    const seen = new Set<string>()
+    for (const entry of visibleDeliverableEntries) {
+      const key = filePreviewTabKey(entry.target, workspaceRoot)
+      if (seen.has(key)) continue
+      seen.add(key)
+      toDismiss.push({ key, versionKey: entry.versionKey })
+    }
+    for (const tab of filePreviewTabsRef.current) {
+      const key = filePreviewTabKey(tab, workspaceRoot)
+      if (seen.has(key)) continue
+      seen.add(key)
+      toDismiss.push({ key })
+    }
+    if (defaultFilePreviewTarget && !sessionDeliverables) {
+      const key = filePreviewTabKey(defaultFilePreviewTarget, workspaceRoot)
+      if (!seen.has(key)) {
+        seen.add(key)
+        const matchesLatest = Boolean(
+          latestAutoOpenFileDeliverable &&
+          filePreviewTabKey(latestAutoOpenFileDeliverable.target, workspaceRoot) === key
+        )
+        toDismiss.push({ key, versionKey: matchesLatest ? latestAutoOpenFileDeliverable?.key : undefined })
+      }
+    }
+    if (toDismiss.length > 0) {
+      markDeliverablesDismissed(toDismiss)
+    }
+    if (latestAutoOpenFileDeliverable) {
+      dismissedFileDeliverables.current.set(activeThreadId, latestAutoOpenFileDeliverable.key)
+    }
+    setPendingDeliverableNotice((current) => (current?.kind === 'file' ? null : current))
+    filePreviewTabsRef.current = []
+    setFilePreviewTabs([])
+    setFilePreviewTargetState(null)
+  }, [
+    activeThreadId,
+    defaultFilePreviewTarget,
+    latestAutoOpenFileDeliverable,
+    markDeliverablesDismissed,
+    sessionDeliverables,
+    visibleDeliverableEntries,
+    workspaceRoot
+  ])
   const [preferredLeftWidth, setLeftSidebarWidth] = useState(() =>
     readStoredWidth(LEFT_PANEL_WIDTH_KEY, LEFT_PANEL_DEFAULT)
   )
@@ -227,7 +449,7 @@ export function useWorkbenchLayout({
       if (!detail?.path) return
       setFilePreviewTarget({
         ...detail,
-        workspaceRoot: detail.workspaceRoot ?? workspaceRoot
+        workspaceRoot: detail.workspaceRoot || workspaceRoot
       })
       const targetWidth = route === 'engineering' ? ENGINEERING_FILE_PANEL_PREFERRED : CODE_PANEL_PREFERRED
       setRightSidebarWidth((width) => Math.max(width, targetWidth))
@@ -254,12 +476,15 @@ export function useWorkbenchLayout({
   useEffect(() => {
     if (!latestAutoOpenFileDeliverable || (route !== 'chat' && route !== 'engineering')) return
     const { key, target } = latestAutoOpenFileDeliverable
+    const targetKey = filePreviewTabKey(target, workspaceRoot)
+    const persistedDismissal = dismissedDeliverablesStoreRef.current[threadDismissalKey(activeThreadId)]?.[targetKey]
+    if (persistedDismissal === '*' || persistedDismissal === key) return
     if (dismissedFileDeliverables.current.get(activeThreadId) === key) return
     if (autoOpenedFileKeyRef.current === key) return
     autoOpenedFileKeyRef.current = key
     const normalizedTarget = {
       ...target,
-      workspaceRoot: target.workspaceRoot ?? workspaceRoot
+      workspaceRoot: target.workspaceRoot || workspaceRoot
     }
     setFilePreviewTarget(normalizedTarget)
     // On narrow windows (< 1280px) where the right panel renders as a blocking
@@ -307,12 +532,14 @@ export function useWorkbenchLayout({
       dismissedFileDeliverables.current.set(activeThreadId, latestAutoOpenFileDeliverable.key)
     }
     if (nextMode === 'file' && rightPanelMode !== 'file') {
-      dismissedFileDeliverables.current.delete(activeThreadId)
-      if (!filePreviewTarget && defaultFilePreviewTarget) {
-        setFilePreviewTarget({
-          ...defaultFilePreviewTarget,
-          workspaceRoot: defaultFilePreviewTarget.workspaceRoot ?? workspaceRoot
-        })
+      if (!filePreviewTarget) {
+        const nextTarget = filePreviewTabsRef.current[0] ?? effectiveDefaultFilePreviewTarget
+        if (nextTarget) {
+          setFilePreviewTarget({
+            ...nextTarget,
+            workspaceRoot: nextTarget.workspaceRoot || workspaceRoot
+          })
+        }
       }
       const targetWidth = route === 'engineering' ? ENGINEERING_FILE_PANEL_PREFERRED : CODE_PANEL_PREFERRED
       setRightSidebarWidth((width) => Math.max(width, targetWidth))
@@ -440,7 +667,10 @@ export function useWorkbenchLayout({
     rightSidebarOverlay,
     filePreviewTabs,
     filePreviewTarget,
+    visibleDeliverables,
+    fileSidebarBadgeCount,
     closeFilePreviewTab,
+    closeAllFilePreviewTabs,
     leftSidebarCollapsed,
     leftSidebarWidth,
     openDevPreview,

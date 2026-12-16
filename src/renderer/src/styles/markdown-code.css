@@ -368,6 +368,7 @@ html[data-theme='dark'] .ds-code-sidebar {
   border-bottom: 1px solid var(--ds-border-muted);
   background: color-mix(in srgb, var(--ds-bg-canvas) 92%, var(--ds-surface-subtle));
   padding: 0 0.65rem;
+  -webkit-app-region: no-drag;
 }
 
 .ds-code-sidebar-tabs {
@@ -379,6 +380,7 @@ html[data-theme='dark'] .ds-code-sidebar {
   overflow-x: auto;
   scrollbar-width: none;
   padding: 0.25rem 0;
+  -webkit-app-region: no-drag;
 }
 
 .ds-code-sidebar-tabs::-webkit-scrollbar {
@@ -464,6 +466,8 @@ html[data-theme='dark'] .ds-code-sidebar {
   background: transparent;
   color: var(--ds-text-faint);
   cursor: pointer;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
   opacity: 0.78;
   transition:
     background 120ms ease,

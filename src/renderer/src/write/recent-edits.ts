@@ -3,6 +3,7 @@ import type {
   WriteInlineEditRecentEditSource,
   WriteInlineEditScopeKind
 } from '@shared/write-inline-edit'
+import { workspacePathsEqual } from '../lib/workspace-file-key'
 
 export type WriteRecentEdit = Omit<WriteInlineEditRecentEdit, 'ageMs'> & {
   id: string
@@ -32,12 +33,8 @@ const RECENT_EDIT_PROMPT_LIMIT = 8
 const SAME_AREA_DISTANCE = 2_400
 const MERGE_TYPING_WINDOW_MS = 3_000
 
-function normalizePath(value = ''): string {
-  return value.replaceAll('\\', '/').replace(/\/+$/, '')
-}
-
 function pathsEqual(a = '', b = ''): boolean {
-  return normalizePath(a) === normalizePath(b)
+  return workspacePathsEqual(a, b)
 }
 
 function clampOffset(value: number): number {
