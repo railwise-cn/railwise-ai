@@ -55,7 +55,7 @@ class CuaActivityStore {
 
   setActivity(snapshot: CuaActivitySnapshot): void {
     if (snapshot.phase === 'idle') {
-      this.clearThread(snapshot.threadId)
+      this.clearThread(snapshot.threadId, snapshot.turnId)
       return
     }
     const prev = this.byThread.get(snapshot.threadId)
@@ -109,11 +109,18 @@ class CuaActivityStore {
    * overlay (preventing stale ghost cursors) while keeping a clean, dismissible
    * completed-session card inside the thread so the user can inspect the result.
    */
-  completeThread(threadId: string): void {
-    // Always clear any desktop HUD pill when a turn settles, even if local store
-    // state was already cleared or belongs to another view.
-    syncDesktopOverlay(null)
+  completeThread(threadId: string, turnId?: string): void {
     const prev = this.byThread.get(threadId)
+    const effectiveTurnId = turnId ?? prev?.current?.turnId
+    // Always clear any desktop HUD pill when a turn settles, passing turnId so
+    // Main suppresses any delayed/buffered SSE frames from this completed turn.
+    syncDesktopOverlay({
+      sessionId: prev?.current?.sessionId ?? `cua_${threadId}`,
+      threadId,
+      ...(effectiveTurnId ? { turnId: effectiveTurnId } : {}),
+      phase: 'idle',
+      updatedAt: new Date().toISOString()
+    })
     if (!prev || !prev.current) return
     if (prev.current.phase === 'setup_needed') {
       return
@@ -125,12 +132,20 @@ class CuaActivityStore {
     this.emit()
   }
 
-  clearThread(threadId: string): void {
+  clearThread(threadId: string, turnId?: string): void {
+    const prev = this.byThread.get(threadId)
+    const effectiveTurnId = turnId ?? prev?.current?.turnId
     const existed = this.byThread.delete(threadId)
     if (this.latestGlobalThreadId === threadId) {
       this.latestGlobalThreadId = null
     }
-    syncDesktopOverlay(null)
+    syncDesktopOverlay({
+      sessionId: prev?.current?.sessionId ?? `cua_${threadId}`,
+      threadId,
+      ...(effectiveTurnId ? { turnId: effectiveTurnId } : {}),
+      phase: 'idle',
+      updatedAt: new Date().toISOString()
+    })
     if (existed) {
       this.emit()
     }

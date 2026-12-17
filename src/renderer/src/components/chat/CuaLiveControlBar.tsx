@@ -435,7 +435,7 @@ export function CuaLiveControlBar({
             disabled={stopping}
             data-testid="cua-emergency-stop-button"
             onClick={() => void handleEmergencyStop()}
-            title={zh ? '快捷键：Cmd+Shift+Esc 或连按两次 Esc；前台操作时移动物理鼠标亦可接管' : 'Shortcut: Cmd+Shift+Esc or press Esc twice; move mouse to take over'}
+            title={zh ? '点击立即停止，或按急停快捷键（macOS: Cmd+Shift+Esc；Windows: Ctrl+Shift+Backspace）或应用内连按两次 Esc' : 'Click to stop immediately, or use emergency shortcut (macOS: Cmd+Shift+Esc; Windows: Ctrl+Shift+Backspace) or Esc×2'}
             className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-red-600 px-2.5 text-[11px] font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
           >
             <OctagonX className="h-3.5 w-3.5" />

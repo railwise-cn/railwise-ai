@@ -9,6 +9,8 @@ import {
   computeHudBounds,
   computeRectOverlapRatio,
   distanceToPolyline,
+  formatGlobalStopShortcutLabel,
+  globalStopShortcutCandidates,
   shouldEnableContentProtection
 } from './cua-overlay-service'
 
@@ -158,112 +160,124 @@ describe('CuaOverlayService (clickable top HUD pill)', () => {
     service.dispose()
   })
 
-  it('triggers mouse_override in BOTH observing and acting phases with Windows 150% DPI mapping, while ignoring HUD hover and drag path', async () => {
-    const fake = makeFakeWindow()
-    let cursorDip = { x: 600, y: 400 }
-    let now = 1_000
+  it('never false-aborts on cursor movement, uses non-reserved Windows global shortcut, and suppresses stale stopped-turn HUD resurrection', async () => {
+    // 1. Platform shortcuts avoid Windows Task Manager's reserved Ctrl+Shift+Esc
+    expect(globalStopShortcutCandidates('darwin')[0]).toBe('CommandOrControl+Shift+Escape')
+    expect(globalStopShortcutCandidates('win32')[0]).toBe('CommandOrControl+Shift+Backspace')
+    expect(globalStopShortcutCandidates('win32')).not.toContain('CommandOrControl+Shift+Escape')
+    expect(formatGlobalStopShortcutLabel('darwin')).toBe('Cmd+Shift+Esc')
+    expect(formatGlobalStopShortcutLabel('win32')).toBe('Ctrl+Shift+Backspace')
+
+    // 2. Windows fallback shortcut succeeds when primary is claimed, and cursor moves do NOT abort
+    const registered: string[] = []
+    const unregistered: string[] = []
+    let registeredHandler: (() => void) | undefined
     const interrupts: Array<{ threadId?: string; reason: string }> = []
+    const fake = makeFakeWindow()
+    let now = 1_700_000_000_000
 
     const service = new CuaOverlayService({
       createWindow: async () => fake.win,
       displayWorkAreaFor: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
-      isReducedMotion: () => false,
       platform: 'win32',
-      // Simulate 150% Windows DPI: physical pixels / 1.5 -> logical DIPs
-      screenToDipPoint: (pt) => ({ x: Math.round(pt.x / 1.5), y: Math.round(pt.y / 1.5) }),
-      getCursorPoint: () => cursorDip,
+      nowMs: () => now,
+      registerGlobalStop: (accel, handler) => {
+        registered.push(accel)
+        if (accel === 'CommandOrControl+Shift+Backspace') return false
+        registeredHandler = handler
+        return true
+      },
+      unregisterGlobalStop: (accel) => { unregistered.push(accel) },
+      enableIpc: false
+    })
+    service.setInterruptHandler((evt) => { interrupts.push(evt) })
+
+    await service.applyActivity({
+      sessionId: 'cua_win',
+      threadId: 'thr_win',
+      turnId: 'turn_1',
+      phase: 'acting',
+      appName: '画图',
+      deliveryMode: 'foreground',
+      actionKind: 'draw_path',
+      actionSummary: '绘制「马背」',
+      updatedAt: new Date(now).toISOString()
+    })
+    expect(registered).toEqual(['CommandOrControl+Shift+Backspace', 'Alt+Shift+X'])
+    expect(service.registeredGlobalStopShortcut()).toBe('Alt+Shift+X')
+    expect(interrupts).toHaveLength(0)
+
+    // Trigger explicit hotkey stop -> destroys HUD, unregisters exact fallback shortcut, marks turn_1 stopped
+    now += 500
+    registeredHandler?.()
+    expect(interrupts).toEqual([{ threadId: 'thr_win', reason: 'hotkey' }])
+    expect(unregistered).toEqual(['Alt+Shift+X'])
+    expect(fake.isDestroyed()).toBe(true)
+
+    // 3. Stale/delayed SSE event from stopped turn_1 MUST NOT resurrect the HUD!
+    const fakeStale = makeFakeWindow()
+    const createSpy = vi.fn(async () => fakeStale.win)
+    const service2 = new CuaOverlayService({
+      createWindow: createSpy,
+      displayWorkAreaFor: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
       nowMs: () => now,
       registerGlobalStop: () => true,
       unregisterGlobalStop: () => undefined,
       enableIpc: false
     })
-    service.setInterruptHandler((evt) => { interrupts.push(evt) })
+    await service2.applyActivity({
+      sessionId: 'cua_stale',
+      threadId: 'thr_stale',
+      turnId: 'turn_old',
+      phase: 'observing',
+      actionSummary: '截取桌面画面',
+      deliveryMode: 'foreground',
+      updatedAt: new Date(now).toISOString()
+    })
+    expect(createSpy).toHaveBeenCalledTimes(1)
 
-    vi.useFakeTimers()
-    try {
-      // 1. OBSERVING phase: moving physical mouse must trigger mouse_override (fixing v0.6.3 bug!)
-      await service.applyActivity({
-        sessionId: 'cua_obs',
-        threadId: 'thr_obs',
-        phase: 'observing',
-        appName: 'chrome.exe',
-        deliveryMode: 'foreground',
-        actionKind: 'get_desktop_state',
-        updatedAt: '2026-12-17T00:00:00.000Z'
-      })
-      now += 300
-      cursorDip = { x: 650, y: 420 }
-      await vi.advanceTimersByTimeAsync(60)
-      cursorDip = { x: 710, y: 460 }
-      await vi.advanceTimersByTimeAsync(60)
-      expect(interrupts).toContainEqual({ threadId: 'thr_obs', reason: 'mouse_override' })
-      expect(fake.isDestroyed()).toBe(true)
+    now += 200
+    service2.handleHudStop('hud_stop')
+    expect(fakeStale.isDestroyed()).toBe(true)
 
-      // 2. ACTING phase (Windows 150% DPI): drag from physical (900, 600) -> (1500, 600)
-      // maps to DIP (600, 400) -> (1000, 400). Cursor along DIP path must NOT false-abort!
-      const fake2 = makeFakeWindow()
-      const service2 = new CuaOverlayService({
-        createWindow: async () => fake2.win,
-        displayWorkAreaFor: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
-        platform: 'win32',
-        screenToDipPoint: (pt) => ({ x: Math.round(pt.x / 1.5), y: Math.round(pt.y / 1.5) }),
-        getCursorPoint: () => cursorDip,
-        nowMs: () => now,
-        registerGlobalStop: () => true,
-        unregisterGlobalStop: () => undefined,
-        enableIpc: false
-      })
-      const interrupts2: Array<{ threadId?: string; reason: string }> = []
-      service2.setInterruptHandler((evt) => { interrupts2.push(evt) })
+    // Delayed SSE packet for turn_old arrives 100ms later -> strictly ignored!
+    await service2.applyActivity({
+      sessionId: 'cua_stale',
+      threadId: 'thr_stale',
+      turnId: 'turn_old',
+      phase: 'observing',
+      actionSummary: '截取桌面画面',
+      deliveryMode: 'foreground',
+      updatedAt: new Date(now + 100).toISOString()
+    })
+    expect(createSpy).toHaveBeenCalledTimes(1)
+    expect(service2.lastRenderedPayload()).toBeNull()
 
-      cursorDip = { x: 600, y: 400 }
-      await service2.applyActivity({
-        sessionId: 'cua_act',
-        threadId: 'thr_act',
-        phase: 'acting',
-        appName: '画图',
-        deliveryMode: 'foreground',
-        actionKind: 'draw_path',
-        actionWaypoints: [
-          { x: 900, y: 600, label: '起笔' },
-          { x: 1500, y: 600, label: '收笔' }
-        ],
-        actionPoint: { x: 1500, y: 600 },
-        updatedAt: '2026-12-17T00:00:05.000Z'
-      })
-      now += 400
-      cursorDip = { x: 800, y: 400 } // Exact DIP midpoint on trajectory!
-      await vi.advanceTimersByTimeAsync(60)
-      cursorDip = { x: 980, y: 400 } // Near DIP endpoint on trajectory!
-      await vi.advanceTimersByTimeAsync(60)
-      expect(interrupts2).toHaveLength(0)
+    // Fresh turn_new opens HUD normally!
+    const fakeFresh = makeFakeWindow()
+    createSpy.mockResolvedValueOnce(fakeFresh.win)
+    await service2.applyActivity({
+      sessionId: 'cua_stale',
+      threadId: 'thr_stale',
+      turnId: 'turn_new',
+      phase: 'acting',
+      actionSummary: '绘制「骏马」',
+      deliveryMode: 'foreground',
+      updatedAt: new Date(now + 500).toISOString()
+    })
+    expect(createSpy).toHaveBeenCalledTimes(2)
+    expect(service2.lastRenderedPayload()?.hud.statusText).toBe('绘制「骏马」')
 
-      // Hovering inside top HUD pill bounds must NOT trip mouse_override either (lets user click 回到应用!)
-      const hudRect = service2.lastRenderedPayload()!.bounds
-      cursorDip = { x: hudRect.x + 80, y: hudRect.y + 20 }
-      await vi.advanceTimersByTimeAsync(60)
-      cursorDip = { x: hudRect.x + 120, y: hudRect.y + 20 }
-      await vi.advanceTimersByTimeAsync(60)
-      expect(interrupts2).toHaveLength(0)
-
-      // Pulling mouse far away from path outside HUD pill -> immediate takeover!
-      cursorDip = { x: 980, y: 760 }
-      await vi.advanceTimersByTimeAsync(60)
-      cursorDip = { x: 1060, y: 840 }
-      await vi.advanceTimersByTimeAsync(60)
-      expect(interrupts2).toContainEqual({ threadId: 'thr_act', reason: 'mouse_override' })
-      service2.dispose()
-    } finally {
-      vi.useRealTimers()
-      service.dispose()
-    }
+    service.dispose()
+    service2.dispose()
   })
 
-  it('auto-hides main window on foreground start, restores on completion/stop/button, and cleans up on 45s watchdog', async () => {
+  it('auto-hides main window with unthrottled renderer during CUA, restores throttling & window on stop/button/watchdog', async () => {
     const fake = makeFakeWindow()
     let minimized = false
     const hideForCua = vi.fn(() => { minimized = true })
     const restoreAfterCua = vi.fn(() => { minimized = false })
+    const setBackgroundThrottling = vi.fn()
     const interrupts: Array<{ threadId?: string; reason: string }> = []
 
     const service = new CuaOverlayService({
@@ -273,7 +287,8 @@ describe('CuaOverlayService (clickable top HUD pill)', () => {
         isVisible: () => true,
         isMinimized: () => minimized,
         hideForCua,
-        restoreAfterCua
+        restoreAfterCua,
+        setBackgroundThrottling
       },
       registerGlobalStop: () => true,
       unregisterGlobalStop: () => undefined,
@@ -282,21 +297,24 @@ describe('CuaOverlayService (clickable top HUD pill)', () => {
     })
     service.setInterruptHandler((evt) => { interrupts.push(evt) })
 
-    // Foreground activity tucks main window
+    // Foreground activity tucks main window and disables renderer throttling
     await service.applyActivity({
       sessionId: 'cua_mw',
       threadId: 'thr_mw',
+      turnId: 'turn_mw',
       phase: 'observing',
       deliveryMode: 'foreground',
       updatedAt: '2026-12-17T00:00:00.000Z'
     })
+    expect(setBackgroundThrottling).toHaveBeenCalledWith(false)
     expect(hideForCua).toHaveBeenCalledTimes(1)
     expect(service.isMainWindowAutoHidden()).toBe(true)
 
-    // Clicking HUD close (×) stops takeover, destroys HUD, and restores main window
+    // Clicking HUD close (×) stops takeover, destroys HUD, restores main window & throttling
     service.handleHudStop('hud_dismiss')
     expect(interrupts).toEqual([{ threadId: 'thr_mw', reason: 'hud_dismiss' }])
     expect(restoreAfterCua).toHaveBeenCalledTimes(1)
+    expect(setBackgroundThrottling).toHaveBeenLastCalledWith(true)
     expect(service.isMainWindowAutoHidden()).toBe(false)
     expect(fake.isDestroyed()).toBe(true)
 

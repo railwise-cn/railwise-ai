@@ -2154,6 +2154,13 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       if (win.isMinimized()) win.restore()
       if (!win.isVisible()) win.show()
       win.focus()
+    },
+    setBackgroundThrottling: (throttled: boolean) => {
+      const win = getMainWindow()
+      if (!win || win.isDestroyed()) return
+      try {
+        win.webContents.setBackgroundThrottling(throttled)
+      } catch { /* ignore */ }
     }
   })
   ipcMain.handle('tool:cua-driver:apply-overlay', async (_, payload: unknown) => {
@@ -2198,7 +2205,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const request = parseIpcPayload('tool:cua-driver:emergency-stop', z.object({
       threadId: z.string().min(1).max(256).optional()
     }).strict(), payload ?? {})
-    getCuaOverlayService().clear()
+    getCuaOverlayService().clear({ threadId: request.threadId, markStopped: true })
     if (options.emergencyStopCuaDriver) {
       return options.emergencyStopCuaDriver(request.threadId)
     }

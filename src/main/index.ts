@@ -1756,7 +1756,7 @@ app.whenReady().then(async () => {
       if (!response.ok) throw new Error('电脑操控状态已保存，Runtime 刷新失败。')
     },
     emergencyStopCuaDriver: async threadId => {
-      getCuaOverlayService().clear()
+      getCuaOverlayService().clear({ threadId, markStopped: true })
       const settings = await store.load()
       const response = await runtimeRequest(settings, '/v1/connectors/cua-driver/emergency-stop', {
         method: 'POST',

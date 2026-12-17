@@ -58,4 +58,4 @@ description: 通过 RailWise 内置 CUA Driver（自主操控电脑）像真人�
 
 - **禁止触碰自身与安全凭据窗口**：严禁操作 RailWise AI 自身窗口、密码管理器（1Password / Bitwarden / KeePass）、macOS 钥匙串、Windows 凭据管理器 / UAC 弹窗。
 - **工程测绘软件保护**：在操作 AutoCAD / 徕卡 / 天宝 / 科傻平差（COSA） / 监测 Excel 原始观测台账时，严禁未经用户明确确认覆盖原文件、批量删除或正式签发提交；优先引导「另存为」新版本副本。
-- **中断恢复规范**：遇到用户点击顶部小胶囊「停止接管」/「×」、物理晃动鼠标接管或按 `Ctrl/Cmd+Shift+Esc` 急停后，下一次重新启动前必须先 `cua_get_desktop_state()` 观察桌面最新实际状态，绝不盲目重放旧操作。
+- **中断恢复规范**：遇到用户点击顶部小胶囊「停止接管」/「×」或按急停快捷键（macOS `Cmd+Shift+Esc` / Windows `Ctrl+Shift+Backspace`）后，下一次重新启动前必须先 `cua_get_desktop_state()` 观察桌面最新实际状态，绝不盲目重放旧操作。

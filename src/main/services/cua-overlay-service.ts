@@ -5,33 +5,31 @@ import type { BrowserWindow } from 'electron'
 import type { CuaActivitySnapshot } from '../../shared/managed-cua-driver'
 import type { CuaHudState } from '../../preload/cua-hud'
 
-export const HUD_WIDTH = 396
-export const HUD_HEIGHT = 48
+export const HUD_WIDTH = 456
+export const HUD_HEIGHT = 52
 const HUD_EDGE_MARGIN = 12
 const HUD_DODGE_PADDING = 28
-const HUD_CURSOR_SAFE_PADDING = 16
 
-const WATCHDOG_IDLE_MS = 45_000
-const GLOBAL_STOP_SHORTCUT = 'CommandOrControl+Shift+Escape'
-const MOUSE_POLL_INTERVAL_MS = 50
-const OBSERVE_MOUSE_GRACE_MS = 220
-const OBSERVE_MOUSE_DISTANCE_DIP = 24
-const OBSERVE_MOUSE_STEP_DIP = 10
-const ACT_MOUSE_GRACE_MS = 280
-const ACT_MOUSE_DISTANCE_DIP = 64
-const ACT_MOUSE_STEP_DIP = 16
-const MOUSE_OVERRIDE_CONSECUTIVE_HITS = 2
+const WATCHDOG_IDLE_MS = 35_000
+const STOPPED_TURN_HISTORY_MAX = 64
+const STOPPED_THREAD_GRACE_MS = 4_000
 
-const POINTER_ACTION_KINDS = new Set([
-  'click',
-  'double_click',
-  'right_click',
-  'drag',
-  'draw_path',
-  'scroll',
-  'run_steps',
-  'move_cursor'
-])
+/**
+ * Windows reserves `Ctrl+Shift+Esc` at the kernel level for Task Manager, so
+ * registering it via Electron `globalShortcut` always fails on Windows.
+ * Use `Cmd+Shift+Esc` on macOS and `Ctrl+Shift+Backspace` (fallback `Alt+Shift+X`)
+ * on Windows/Linux so emergency stop actually works everywhere.
+ */
+export function globalStopShortcutCandidates(platform: string = process.platform): readonly string[] {
+  if (platform === 'darwin') {
+    return ['CommandOrControl+Shift+Escape', 'CommandOrControl+Shift+Backspace']
+  }
+  return ['CommandOrControl+Shift+Backspace', 'Alt+Shift+X']
+}
+
+export function formatGlobalStopShortcutLabel(platform: string = process.platform): string {
+  return platform === 'darwin' ? 'Cmd+Shift+Esc' : 'Ctrl+Shift+Backspace'
+}
 
 export const MAC_OVERLAY_ALWAYS_ON_TOP_LEVEL = 'pop-up-menu' as const
 
@@ -63,6 +61,8 @@ export type CuaMainWindowCoordinator = {
   isFocused?: () => boolean
   hideForCua: () => void
   restoreAfterCua: () => void
+  /** Disables Chromium background throttling while minimized for CUA so SSE status & idle teardown never lag. */
+  setBackgroundThrottling?: (throttled: boolean) => void
 }
 
 export type CuaOverlayRenderPayload = {
@@ -219,43 +219,51 @@ function formatHudStatusText(snapshot: CuaActivitySnapshot): string {
   return app ? `${app} · ${verb}` : verb
 }
 
-const HUD_HTML = `<!doctype html>
+function buildHudHtml(shortcutLabel: string): string {
+  const escapedShortcut = shortcutLabel.replace(/"/g, '&quot;')
+  return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <style>
   * { box-sizing: border-box; }
-  html, body {
-    margin: 0; padding: 4px; width: 100%; height: 100%; overflow: hidden;
+  html {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: transparent;
+  }
+  body {
+    margin: 0; padding: 6px; width: 100%; height: 100%; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
     background: transparent; user-select: none; -webkit-user-select: none;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
+  /* NOTE: Intentionally NO -webkit-app-region: drag and NO backdrop-filter.
+     On Windows 10/11 frameless transparent windows, combining app-region drag
+     or backdrop-filter causes WM_NCHITTEST click-swallowing and blurry borders. */
   #pill {
     width: 100%; height: 40px;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 0 8px 0 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 0 7px 0 14px;
     border-radius: 999px;
-    background: rgba(15, 23, 42, 0.90);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 6px 20px rgba(2, 6, 23, 0.36);
+    background: #131823;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
     color: #f8fafc;
-    -webkit-app-region: drag;
   }
   .status-wrap {
-    display: flex; align-items: center; gap: 8px;
+    display: flex; align-items: center; gap: 9px;
     min-width: 0; flex: 1;
   }
   #dot {
     width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0;
     background: #38bdf8;
-    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.24);
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.26);
     animation: pulse 1.6s ease-in-out infinite;
   }
   body.acting #dot {
     background: #34d399;
-    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.26);
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.28);
   }
   body.reduced-motion #dot { animation: none; }
   @keyframes pulse {
@@ -263,40 +271,42 @@ const HUD_HTML = `<!doctype html>
     50% { opacity: 0.55; transform: scale(0.88); }
   }
   #status {
-    font-size: 12px; font-weight: 600; line-height: 1;
+    font-size: 12.5px; font-weight: 600; line-height: 1.2;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    color: #f8fafc; letter-spacing: 0.01em;
+    color: #f8fafc;
   }
   .actions {
-    display: flex; align-items: center; gap: 5px; flex-shrink: 0;
-    -webkit-app-region: no-drag;
+    display: flex; align-items: center; gap: 6px; flex-shrink: 0;
   }
   button {
-    appearance: none; border: none; outline: none; cursor: pointer;
-    height: 26px; border-radius: 999px; padding: 0 10px;
-    font-family: inherit; font-size: 11.5px; font-weight: 600; line-height: 1;
+    appearance: none; outline: none; cursor: pointer;
+    height: 28px; border-radius: 999px; padding: 0 11px;
+    font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1;
     display: inline-flex; align-items: center; justify-content: center;
-    transition: background-color 120ms ease, opacity 120ms ease, transform 80ms ease;
-    -webkit-app-region: no-drag;
+    white-space: nowrap; flex-shrink: 0;
+    transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
   }
   button:active { transform: scale(0.96); }
   #btn-restore {
-    background: rgba(255, 255, 255, 0.12);
+    background: #273244;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #f8fafc;
+  }
+  #btn-restore:hover { background: #36455e; border-color: rgba(255, 255, 255, 0.36); }
+  #btn-stop {
+    background: #dc2626;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+  }
+  #btn-stop:hover { background: #b91c1c; }
+  #btn-close {
+    width: 28px; height: 28px; padding: 0;
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.18);
     color: #e2e8f0;
   }
-  #btn-restore:hover { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
-  #btn-stop {
-    background: #ef4444;
-    color: #ffffff;
-    box-shadow: 0 1px 4px rgba(239, 68, 68, 0.38);
-  }
-  #btn-stop:hover { background: #dc2626; }
-  #btn-close {
-    width: 26px; padding: 0;
-    background: rgba(255, 255, 255, 0.08);
-    color: #cbd5e1; font-size: 15px; font-weight: 500;
-  }
-  #btn-close:hover { background: rgba(239, 68, 68, 0.28); color: #ffffff; }
+  #btn-close:hover { background: #b91c1c; border-color: rgba(255, 255, 255, 0.25); color: #ffffff; }
+  #btn-close svg { width: 13px; height: 13px; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -306,9 +316,13 @@ const HUD_HTML = `<!doctype html>
       <span id="status">正在操控电脑</span>
     </div>
     <div class="actions">
-      <button id="btn-restore" type="button" title="回到 RailWise AI">回到应用</button>
-      <button id="btn-stop" type="button" title="立即停止电脑操控（Ctrl/Cmd+Shift+Esc）">停止接管</button>
-      <button id="btn-close" type="button" title="停止并关闭悬浮条" aria-label="关闭">&times;</button>
+      <button id="btn-restore" type="button" title="回到 RailWise AI 窗口">回到应用</button>
+      <button id="btn-stop" type="button" title="立即停止电脑操控（${escapedShortcut}）">停止接管</button>
+      <button id="btn-close" type="button" title="停止并关闭悬浮条" aria-label="关闭">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
     </div>
   </div>
   <script>
@@ -320,7 +334,7 @@ const HUD_HTML = `<!doctype html>
       if (statusEl) statusEl.textContent = state.statusText || '正在操控电脑';
     }
     window.__applyCuaHud = renderState;
-    function bindInstantButton(id, action) {
+    function bindAction(id, action) {
       var el = document.getElementById(id);
       if (!el) return;
       var lastTs = 0;
@@ -331,17 +345,16 @@ const HUD_HTML = `<!doctype html>
         lastTs = now;
         action();
       };
-      // Handle pointerdown so clicks succeed instantaneously even on non-activating HUD windows.
-      el.addEventListener('pointerdown', invoke);
       el.addEventListener('click', invoke);
+      el.addEventListener('mousedown', invoke);
     }
-    bindInstantButton('btn-restore', function() {
+    bindAction('btn-restore', function() {
       if (window.cuaHud && window.cuaHud.restoreApp) window.cuaHud.restoreApp();
     });
-    bindInstantButton('btn-stop', function() {
+    bindAction('btn-stop', function() {
       if (window.cuaHud && window.cuaHud.stop) window.cuaHud.stop();
     });
-    bindInstantButton('btn-close', function() {
+    bindAction('btn-close', function() {
       if (window.cuaHud && window.cuaHud.dismiss) window.cuaHud.dismiss();
     });
     if (window.cuaHud) {
@@ -351,6 +364,7 @@ const HUD_HTML = `<!doctype html>
   </script>
 </body>
 </html>`
+}
 
 export type OverlayDependencies = {
   createWindow?: (bounds: Rect) => Promise<BrowserWindow>
@@ -371,29 +385,14 @@ export type OverlayDependencies = {
   watchdogMs?: number
 }
 
-type MouseAnchorState =
-  | {
-      mode: 'observe'
-      anchor: Point
-      startedAt: number
-      consecutiveDrift: number
-      prevCursor?: Point
-    }
-  | {
-      mode: 'act_pointer'
-      trajectory: Point[]
-      startedAt: number
-      consecutiveDrift: number
-      prevCursor?: Point
-    }
-
 /**
  * Compact, clickable, capture-excluded floating HUD pill for active Computer Use
  * sessions (replacing the legacy click-through full-screen blue border and fake
  * virtual cursor). Guarantees zero ghost residue via monotonic `lifecycleEpoch`
- * checks, hard `BrowserWindow.destroy()` on idle/stop, continuous `observing` +
- * `acting` physical mouse takeover in logical DIPs, and automatic main-window
- * hide/restore coordination.
+ * + stale-turn suppression, hard `BrowserWindow.destroy()` on idle/stop,
+ * focusable native button clicks (shown with `showInactive()` so appearing never
+ * steals focus), unthrottled background renderer delivery during active CUA,
+ * and reliable cross-platform emergency stop shortcuts.
  */
 export class CuaOverlayService {
   private window: BrowserWindow | null = null
@@ -402,16 +401,18 @@ export class CuaOverlayService {
   private lastPayload: CuaOverlayRenderPayload | null = null
   private enabled = true
   private activeThreadId: string | undefined
+  private activeTurnId: string | undefined
   private lifecycleEpoch = 0
   private ipcRegistered = false
   private interruptHandler?: CuaSafetyInterruptHandler
   private mainWindowBoundsProvider?: () => Rect | null
   private mainWindowCoordinator?: CuaMainWindowCoordinator
   private autoHiddenMainWindow = false
-  private shortcutRegistered = false
-  private mousePollTimer?: ReturnType<typeof setInterval>
+  private backgroundUnthrottled = false
+  private registeredShortcut: string | null = null
   private watchdogTimer?: ReturnType<typeof setTimeout>
-  private mouseAnchor?: MouseAnchorState
+  private readonly stoppedTurnIds = new Set<string>()
+  private readonly stoppedAtByThread = new Map<string, number>()
 
   constructor(private readonly deps: OverlayDependencies = {}) {
     this.mainWindowCoordinator = deps.mainWindowCoordinator
@@ -442,26 +443,42 @@ export class CuaOverlayService {
     return this.autoHiddenMainWindow
   }
 
+  registeredGlobalStopShortcut(): string | null {
+    return this.registeredShortcut
+  }
+
   /** Programmatic hook invoked by HUD buttons (`停止接管` / `×`) or tests. */
   handleHudStop(reason: 'hud_stop' | 'hud_dismiss' = 'hud_stop'): void {
     this.triggerInterrupt(reason)
   }
 
-  /** Restores RailWise AI main window on user click (`回到应用`) without killing the HUD unless requested. */
+  /** Restores RailWise AI main window on user click (`回到应用`). If no active session remains, also closes the HUD. */
   handleHudRestoreApp(): void {
     this.autoHiddenMainWindow = false
     try {
       this.mainWindowCoordinator?.restoreAfterCua()
     } catch { /* best-effort restore */ }
+    if (!this.activeThreadId) {
+      this.destroyHudWindow()
+    }
   }
 
   async applyActivity(snapshot: CuaActivitySnapshot | null): Promise<void> {
     if (!snapshot || snapshot.phase === 'idle' || snapshot.phase === 'setup_needed') {
-      this.clear()
+      this.clear({
+        threadId: snapshot?.threadId,
+        turnId: snapshot?.turnId,
+        markStopped: snapshot?.phase === 'idle'
+      })
       return
     }
+    if (this.isStaleStoppedActivity(snapshot)) {
+      return
+    }
+
     const epoch = this.lifecycleEpoch
     this.activeThreadId = snapshot.threadId
+    this.activeTurnId = snapshot.turnId
     this.resetWatchdog(epoch)
 
     const isForeground = snapshot.deliveryMode !== 'background'
@@ -472,7 +489,7 @@ export class CuaOverlayService {
     const avoidPointsDip = await this.extractAvoidPointsDip(snapshot)
     if (epoch !== this.lifecycleEpoch) return
 
-    await this.armSafetyInterrupts(snapshot, avoidPointsDip, epoch)
+    await this.armSafetyInterrupts(epoch)
     if (epoch !== this.lifecycleEpoch) return
 
     if (!this.enabled) {
@@ -526,15 +543,22 @@ export class CuaOverlayService {
     }
   }
 
-  clear(): void {
+  clear(options?: { threadId?: string; turnId?: string; markStopped?: boolean }): void {
+    const targetThreadId = options?.threadId ?? this.activeThreadId
+    const targetTurnId = options?.turnId ?? this.activeTurnId
+    if (options?.markStopped) {
+      this.recordStopped(targetThreadId, targetTurnId)
+    }
     this.lifecycleEpoch += 1
     this.clearWatchdog()
     this.disarmSafetyInterrupts()
     this.activeThreadId = undefined
+    this.activeTurnId = undefined
     this.currentHudState = null
     this.lastPayload = null
     this.destroyHudWindow()
     this.restoreMainWindowIfAutoHidden()
+    this.restoreBackgroundThrottling()
   }
 
   dispose(): void {
@@ -542,10 +566,45 @@ export class CuaOverlayService {
     this.clearWatchdog()
     this.disarmSafetyInterrupts()
     this.activeThreadId = undefined
+    this.activeTurnId = undefined
     this.currentHudState = null
     this.lastPayload = null
     this.autoHiddenMainWindow = false
     this.destroyHudWindow()
+    this.restoreBackgroundThrottling()
+  }
+
+  private recordStopped(threadId?: string, turnId?: string): void {
+    const now = (this.deps.nowMs ?? Date.now)()
+    if (turnId) {
+      this.stoppedTurnIds.add(turnId)
+      while (this.stoppedTurnIds.size > STOPPED_TURN_HISTORY_MAX) {
+        const oldest = this.stoppedTurnIds.values().next().value
+        if (!oldest) break
+        this.stoppedTurnIds.delete(oldest)
+      }
+    }
+    if (threadId) {
+      this.stoppedAtByThread.set(threadId, now)
+    }
+  }
+
+  private isStaleStoppedActivity(snapshot: CuaActivitySnapshot): boolean {
+    if (snapshot.turnId && this.stoppedTurnIds.has(snapshot.turnId)) {
+      return true
+    }
+    const stoppedAt = this.stoppedAtByThread.get(snapshot.threadId)
+    if (stoppedAt !== undefined) {
+      const updatedMs = Date.parse(snapshot.updatedAt)
+      if (Number.isFinite(updatedMs) && updatedMs <= stoppedAt) {
+        return true
+      }
+      // If snapshot has no turnId, require a brief grace window after stop so buffered events without timestamps cannot resurrect HUD.
+      if (!snapshot.turnId && (this.deps.nowMs ?? Date.now)() - stoppedAt < STOPPED_THREAD_GRACE_MS && !Number.isFinite(updatedMs)) {
+        return true
+      }
+    }
+    return false
   }
 
   private destroyHudWindow(): void {
@@ -565,6 +624,10 @@ export class CuaOverlayService {
     if (this.autoHiddenMainWindow || !this.mainWindowCoordinator) return
     try {
       if (this.mainWindowCoordinator.isVisible() && !this.mainWindowCoordinator.isMinimized()) {
+        // Keep renderer unthrottled while minimized so live HUD status updates
+        // and turn_completed/idle teardown never stall in Chromium background timers!
+        this.backgroundUnthrottled = true
+        this.mainWindowCoordinator.setBackgroundThrottling?.(false)
         this.autoHiddenMainWindow = true
         this.mainWindowCoordinator.hideForCua()
       }
@@ -577,6 +640,14 @@ export class CuaOverlayService {
     try {
       this.mainWindowCoordinator?.restoreAfterCua()
     } catch { /* ignore restore failures */ }
+  }
+
+  private restoreBackgroundThrottling(): void {
+    if (!this.backgroundUnthrottled) return
+    this.backgroundUnthrottled = false
+    try {
+      this.mainWindowCoordinator?.setBackgroundThrottling?.(true)
+    } catch { /* ignore */ }
   }
 
   private resetWatchdog(epoch: number): void {
@@ -654,153 +725,52 @@ export class CuaOverlayService {
     return { x: Math.round(point.x), y: Math.round(point.y) }
   }
 
-  private async armSafetyInterrupts(
-    snapshot: CuaActivitySnapshot,
-    trajectoryDip: Point[],
-    epoch: number
-  ): Promise<void> {
-    if (!this.shortcutRegistered) {
-      try {
+  private async armSafetyInterrupts(epoch: number): Promise<void> {
+    if (this.registeredShortcut) return
+    const platform = this.deps.platform ?? process.platform
+    const candidates = globalStopShortcutCandidates(platform)
+    try {
+      const electron = this.deps.registerGlobalStop ? null : await import('electron')
+      if (epoch !== this.lifecycleEpoch) return
+      for (const accel of candidates) {
         const ok = this.deps.registerGlobalStop
-          ? this.deps.registerGlobalStop(GLOBAL_STOP_SHORTCUT, () => this.triggerInterrupt('hotkey'))
-          : (await import('electron')).globalShortcut.register(GLOBAL_STOP_SHORTCUT, () => this.triggerInterrupt('hotkey'))
+          ? this.deps.registerGlobalStop(accel, () => this.triggerInterrupt('hotkey'))
+          : Boolean(electron?.globalShortcut.register(accel, () => this.triggerInterrupt('hotkey')))
         if (epoch !== this.lifecycleEpoch) {
-          if (ok && !this.deps.registerGlobalStop) {
-            void import('electron').then((el) => {
-              try { el.globalShortcut.unregister(GLOBAL_STOP_SHORTCUT) } catch { /* ignore */ }
-            })
+          if (ok && electron) {
+            try { electron.globalShortcut.unregister(accel) } catch { /* ignore */ }
           }
           return
         }
-        this.shortcutRegistered = Boolean(ok)
-      } catch {
-        this.shortcutRegistered = false
-      }
-    }
-
-    // Physical mouse takeover is armed throughout foreground CUA sessions —
-    // BOTH during `observing` (screenshot / model thinking) AND during `acting`!
-    if (snapshot.deliveryMode === 'background') {
-      this.stopMousePolling()
-      return
-    }
-
-    const initialCursor = await this.readCursorPoint()
-    if (epoch !== this.lifecycleEpoch || !initialCursor) return
-
-    const now = (this.deps.nowMs ?? Date.now)()
-    const isPointerAct =
-      snapshot.phase === 'acting' &&
-      (!snapshot.actionKind || POINTER_ACTION_KINDS.has(snapshot.actionKind)) &&
-      trajectoryDip.length > 0
-
-    if (isPointerAct) {
-      this.mouseAnchor = {
-        mode: 'act_pointer',
-        trajectory: trajectoryDip,
-        startedAt: now,
-        consecutiveDrift: 0,
-        prevCursor: initialCursor
-      }
-    } else {
-      this.mouseAnchor = {
-        mode: 'observe',
-        anchor: initialCursor,
-        startedAt: now,
-        consecutiveDrift: 0,
-        prevCursor: initialCursor
-      }
-    }
-
-    if (!this.mousePollTimer) {
-      this.mousePollTimer = setInterval(() => {
-        void this.pollMouseOverride()
-      }, MOUSE_POLL_INTERVAL_MS)
-      this.mousePollTimer.unref?.()
-    }
-  }
-
-  private async pollMouseOverride(): Promise<void> {
-    const anchor = this.mouseAnchor
-    if (!anchor || !this.activeThreadId) return
-    const epoch = this.lifecycleEpoch
-    const now = (this.deps.nowMs ?? Date.now)()
-    const graceMs = anchor.mode === 'act_pointer' ? ACT_MOUSE_GRACE_MS : OBSERVE_MOUSE_GRACE_MS
-    if (now - anchor.startedAt < graceMs) return
-
-    const cursor = await this.readCursorPoint()
-    if (!cursor || epoch !== this.lifecycleEpoch) return
-
-    // Never trip mouse_override when the user is hovering/clicking our own HUD pill!
-    if (this.currentHudBounds && isPointInsideRect(cursor, this.currentHudBounds, HUD_CURSOR_SAFE_PADDING)) {
-      anchor.prevCursor = cursor
-      anchor.consecutiveDrift = 0
-      return
-    }
-
-    const stepMove = anchor.prevCursor ? Math.hypot(cursor.x - anchor.prevCursor.x, cursor.y - anchor.prevCursor.y) : 0
-    anchor.prevCursor = cursor
-
-    if (anchor.mode === 'act_pointer') {
-      const distFromPath = distanceToPolyline(cursor, anchor.trajectory)
-      if (distFromPath >= ACT_MOUSE_DISTANCE_DIP && (anchor.consecutiveDrift > 0 || stepMove >= ACT_MOUSE_STEP_DIP)) {
-        anchor.consecutiveDrift += 1
-        if (anchor.consecutiveDrift >= MOUSE_OVERRIDE_CONSECUTIVE_HITS) {
-          this.triggerInterrupt('mouse_override')
+        if (ok) {
+          this.registeredShortcut = accel
+          break
         }
-      } else {
-        anchor.consecutiveDrift = 0
       }
-      return
-    }
-
-    const distFromAnchor = Math.hypot(cursor.x - anchor.anchor.x, cursor.y - anchor.anchor.y)
-    if (distFromAnchor >= OBSERVE_MOUSE_DISTANCE_DIP && (anchor.consecutiveDrift > 0 || stepMove >= OBSERVE_MOUSE_STEP_DIP)) {
-      anchor.consecutiveDrift += 1
-      if (anchor.consecutiveDrift >= MOUSE_OVERRIDE_CONSECUTIVE_HITS) {
-        this.triggerInterrupt('mouse_override')
-      }
-    } else {
-      anchor.consecutiveDrift = 0
-    }
-  }
-
-  private async readCursorPoint(): Promise<Point | null> {
-    try {
-      if (this.deps.getCursorPoint) return this.deps.getCursorPoint()
-      const electron = await import('electron')
-      return electron.screen.getCursorScreenPoint()
     } catch {
-      return null
+      this.registeredShortcut = null
     }
   }
 
   private triggerInterrupt(reason: CuaSafetyInterruptReason): void {
     const threadId = this.activeThreadId
-    this.clear()
+    const turnId = this.activeTurnId
+    this.clear({ threadId, turnId, markStopped: true })
     if (this.interruptHandler) {
       void Promise.resolve(this.interruptHandler({ threadId, reason })).catch(() => undefined)
     }
   }
 
-  private stopMousePolling(): void {
-    if (this.mousePollTimer) {
-      clearInterval(this.mousePollTimer)
-      this.mousePollTimer = undefined
-    }
-    this.mouseAnchor = undefined
-  }
-
   private disarmSafetyInterrupts(): void {
-    this.stopMousePolling()
-    if (this.shortcutRegistered) {
-      this.shortcutRegistered = false
+    const accel = this.registeredShortcut
+    if (accel) {
+      this.registeredShortcut = null
       try {
         if (this.deps.unregisterGlobalStop) {
-          this.deps.unregisterGlobalStop(GLOBAL_STOP_SHORTCUT)
+          this.deps.unregisterGlobalStop(accel)
         } else {
           void import('electron').then((electron) => {
-            try { electron.globalShortcut.unregister(GLOBAL_STOP_SHORTCUT) } catch { /* ignore */ }
+            try { electron.globalShortcut.unregister(accel) } catch { /* ignore */ }
           })
         }
       } catch { /* ignore */ }
@@ -820,18 +790,25 @@ export class CuaOverlayService {
         if (!this.isTrustedHudSender(event.sender.id)) throw new Error('Untrusted CUA HUD sender')
         return this.currentHudState
       })
-      ipcMain.handle('cua-hud:stop', (event) => {
-        if (!this.isTrustedHudSender(event.sender.id)) throw new Error('Untrusted CUA HUD sender')
+      const onStop = (senderId: number): void => {
+        if (!this.isTrustedHudSender(senderId)) return
         this.handleHudStop('hud_stop')
-      })
-      ipcMain.handle('cua-hud:dismiss', (event) => {
-        if (!this.isTrustedHudSender(event.sender.id)) throw new Error('Untrusted CUA HUD sender')
+      }
+      const onDismiss = (senderId: number): void => {
+        if (!this.isTrustedHudSender(senderId)) return
         this.handleHudStop('hud_dismiss')
-      })
-      ipcMain.handle('cua-hud:restore', (event) => {
-        if (!this.isTrustedHudSender(event.sender.id)) throw new Error('Untrusted CUA HUD sender')
+      }
+      const onRestore = (senderId: number): void => {
+        if (!this.isTrustedHudSender(senderId)) return
         this.handleHudRestoreApp()
-      })
+      }
+      // Support fire-and-forget send() (primary) AND invoke() for maximum resilience.
+      ipcMain.on('cua-hud:stop', (event) => onStop(event.sender.id))
+      ipcMain.on('cua-hud:dismiss', (event) => onDismiss(event.sender.id))
+      ipcMain.on('cua-hud:restore', (event) => onRestore(event.sender.id))
+      ipcMain.handle('cua-hud:stop', (event) => onStop(event.sender.id))
+      ipcMain.handle('cua-hud:dismiss', (event) => onDismiss(event.sender.id))
+      ipcMain.handle('cua-hud:restore', (event) => onRestore(event.sender.id))
     } catch {
       this.ipcRegistered = false
     }
@@ -860,6 +837,14 @@ export class CuaOverlayService {
           try { win.destroy() } catch { /* ignore */ }
         }
         return null
+      }
+      if (typeof win.on === 'function') {
+        win.on('closed', () => {
+          if (this.window === win) {
+            this.window = null
+            this.currentHudBounds = null
+          }
+        })
       }
       this.window = win
       this.currentHudBounds = bounds
@@ -927,9 +912,11 @@ async function defaultCreateHudWindow(
     height: bounds.height,
     transparent: true,
     frame: false,
-    focusable: false,
+    // CRITICAL: Keep default focusable: true and show via win.showInactive()!
+    // Setting focusable: false on Windows creates WS_EX_NOACTIVATE, which breaks
+    // interactive button clicks on frameless transparent BrowserWindows.
     resizable: false,
-    movable: true,
+    movable: false,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -945,7 +932,7 @@ async function defaultCreateHudWindow(
   })
 
   // CRITICAL: NEVER call win.setIgnoreMouseEvents(true) — the compact pill MUST
-  // remain clickable & draggable at all times so users can click Stop / × / Restore!
+  // remain clickable at all times so users can click Stop / × / Restore!
   if (shouldEnableContentProtection(platform, release) && typeof win.setContentProtection === 'function') {
     win.setContentProtection(true)
   }
@@ -953,7 +940,8 @@ async function defaultCreateHudWindow(
   if (platform === 'darwin') {
     win.setVisibleOnAllWorkspaces(true, MAC_OVERLAY_WORKSPACE_OPTIONS)
   }
-  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HUD_HTML)}`)
+  const html = buildHudHtml(formatGlobalStopShortcutLabel(platform))
+  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
   return win
 }
 

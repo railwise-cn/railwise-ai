@@ -347,7 +347,7 @@ export function CuaComposerPopover({
           </div>
           <p className="text-[11px] leading-4 text-ds-muted">
             {mode === 'foreground'
-              ? (zh ? '像真人一样直接操控前台桌面，主窗口自动避让；屏幕顶部显示可点击「停止接管 / ×」的小胶囊，晃动鼠标随时接管。' : 'Operates the live desktop like a human while auto-tucking RailWise. Click Stop/× on the top pill or move the mouse anytime to take over.')
+              ? (zh ? '像真人一样直接操控前台桌面，主窗口自动避让；屏幕顶部显示可随时点击的「回到应用 / 停止接管 / ×」悬浮条。' : 'Operates the live desktop like a human while auto-tucking RailWise. Click Restore / Stop / × on the top HUD bar anytime.')
               : (zh ? '高级选项：尽量在后台操作原生控件，并在聊天栏查看实时画面镜像（部分画布/Win11 应用需前台）。' : 'Advanced: keeps native app actions in the background with a chat preview mirror.')}
           </p>
         </div>
@@ -482,7 +482,11 @@ export function CuaComposerPopover({
       <div className="flex items-center justify-between gap-2 border-t border-ds-border-muted bg-ds-subtle/60 px-3.5 py-2 text-[11px] text-ds-muted">
         <span className="inline-flex items-center gap-1">
           <Keyboard className="h-3 w-3 shrink-0" />
-          <span>{zh ? '晃鼠标或 Ctrl/Cmd+Shift+Esc 急停' : 'Move mouse or Ctrl/Cmd+Shift+Esc to stop'}</span>
+          <span>
+            {zh
+              ? (isMac ? '顶部停止按钮或 Cmd+Shift+Esc 急停' : '顶部停止按钮或 Ctrl+Shift+Backspace 急停')
+              : (isMac ? 'Top Stop pill or Cmd+Shift+Esc' : 'Top Stop pill or Ctrl+Shift+Backspace')}
+          </span>
         </span>
         <button
           type="button"

@@ -1385,31 +1385,33 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       const updatedWin = target.pid !== undefined && target.windowId
         ? windowsByKey.get(`${target.pid}:${target.windowId}`)
         : undefined
-      emitActivity({
-        sessionId,
-        threadId: context.threadId,
-        turnId: context.turnId,
-        phase,
-        appName: effectiveTarget.appName,
-        appId: effectiveTarget.appId,
-        executablePath: effectiveTarget.executablePath,
-        pid: effectiveTarget.pid,
-        windowId: effectiveTarget.windowId,
-        windowTitle: updatedWin?.title ?? effectiveTarget.windowTitle,
-        windowBounds: wantsDesktopScope ? undefined : (updatedWin?.bounds ?? effectiveTarget.windowBounds),
-        deliveryMode: activeDeliveryMode,
-        actionKind: method,
-        actionSummary: readableSummary,
-        actionPoint: effectiveTarget.actionPoint,
-        ...(effectiveTarget.actionWaypoints?.length ? { actionWaypoints: effectiveTarget.actionWaypoints } : {}),
-        ...(latestImage?.width && latestImage?.height
-          ? { imageSize: { width: latestImage.width, height: latestImage.height } }
-          : updatedWin?.screenshotWidth && updatedWin?.screenshotHeight
-            ? { imageSize: { width: updatedWin.screenshotWidth, height: updatedWin.screenshotHeight } }
-            : {}),
-        ...(latestImage ? { previewImagePath: latestImage.path } : {}),
-        updatedAt: nowIso()
-      })
+      if (!context.abortSignal.aborted) {
+        emitActivity({
+          sessionId,
+          threadId: context.threadId,
+          turnId: context.turnId,
+          phase,
+          appName: effectiveTarget.appName,
+          appId: effectiveTarget.appId,
+          executablePath: effectiveTarget.executablePath,
+          pid: effectiveTarget.pid,
+          windowId: effectiveTarget.windowId,
+          windowTitle: updatedWin?.title ?? effectiveTarget.windowTitle,
+          windowBounds: wantsDesktopScope ? undefined : (updatedWin?.bounds ?? effectiveTarget.windowBounds),
+          deliveryMode: activeDeliveryMode,
+          actionKind: method,
+          actionSummary: readableSummary,
+          actionPoint: effectiveTarget.actionPoint,
+          ...(effectiveTarget.actionWaypoints?.length ? { actionWaypoints: effectiveTarget.actionWaypoints } : {}),
+          ...(latestImage?.width && latestImage?.height
+            ? { imageSize: { width: latestImage.width, height: latestImage.height } }
+            : updatedWin?.screenshotWidth && updatedWin?.screenshotHeight
+              ? { imageSize: { width: updatedWin.screenshotWidth, height: updatedWin.screenshotHeight } }
+              : {}),
+          ...(latestImage ? { previewImagePath: latestImage.path } : {}),
+          updatedAt: nowIso()
+        })
+      }
 
       const isError = isRecord(rawResult) && rawResult.isError === true
       return { output, images: extracted.images, isError }

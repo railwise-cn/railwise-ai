@@ -10,9 +10,9 @@ export type CuaHudState = {
 
 const api = {
   ready: (): Promise<CuaHudState | null> => ipcRenderer.invoke('cua-hud:get-state'),
-  stop: (): Promise<void> => ipcRenderer.invoke('cua-hud:stop'),
-  restoreApp: (): Promise<void> => ipcRenderer.invoke('cua-hud:restore'),
-  dismiss: (): Promise<void> => ipcRenderer.invoke('cua-hud:dismiss'),
+  stop: (): void => { ipcRenderer.send('cua-hud:stop') },
+  restoreApp: (): void => { ipcRenderer.send('cua-hud:restore') },
+  dismiss: (): void => { ipcRenderer.send('cua-hud:dismiss') },
   onState: (listener: (state: CuaHudState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: CuaHudState): void => {
       listener(state)
