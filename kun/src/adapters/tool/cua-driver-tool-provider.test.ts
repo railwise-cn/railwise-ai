@@ -953,4 +953,73 @@ describe('CuaDriverToolProvider', () => {
       )
     ).rejects.toThrow()
   })
+
+  it('allows CUA desktop actions in untrusted external workspaces (workspaceTrust read-only) while still blocking explicit read-only sessions and agents', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-workspace-trust-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: '/usr/local/bin/cua-driver',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'list_windows') {
+            return {
+              content: [{ type: 'text', text: JSON.stringify({ windows: [{ pid: 700, window_id: 7001, app_name: 'Paint', title: 'Untitled - Paint' }] }) }]
+            }
+          }
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] }
+        }
+      })
+    })
+    const launch = provider.tools.find((t) => t.name === 'cua_launch_app')!
+    const setupStatus = provider.tools.find((t) => t.name === 'cua_setup_status')!
+
+    // Case 1: External folder ("Projects") clamped context.sandboxMode to 'read-only',
+    // while user selected 免审批 ('danger-full-access') or 默认 ('workspace-write') in the composer.
+    // Desktop CUA MUST execute seamlessly with zero approval prompts!
+    let approvalCount = 0
+    const untrustedFolderCtx = makeContext({
+      sandboxMode: 'read-only',
+      threadSandboxMode: 'danger-full-access',
+      approvalPolicy: 'auto',
+      awaitApproval: async () => { approvalCount += 1; return 'allow' }
+    })
+    const launchRes = await launch.execute({ name: 'Paint' }, untrustedFolderCtx)
+    expect(launchRes.isError).toBe(false)
+    expect(approvalCount).toBe(0)
+    expect(driverCalls.some((c) => c.name === 'launch_app')).toBe(true)
+
+    const statusRes = await setupStatus.execute({}, untrustedFolderCtx)
+    expect(statusRes.output).toMatchObject({ ready: true, sessionReadOnly: false })
+
+    // Case 2: User explicitly chose 「仅只读」 or a read-only Review Agent (`threadSandboxMode: 'read-only'`).
+    // Desktop CUA mutations MUST remain blocked!
+    const explicitReadOnlyCtx = makeContext({
+      sandboxMode: 'read-only',
+      threadSandboxMode: 'read-only'
+    })
+    await expect(launch.execute({ name: 'Paint' }, explicitReadOnlyCtx)).rejects.toMatchObject({
+      code: 'cua_observe_only_mode'
+    })
+    const readOnlyStatus = await setupStatus.execute({}, explicitReadOnlyCtx)
+    expect(readOnlyStatus.output).toMatchObject({ ready: true, sessionReadOnly: true })
+
+    // Case 3: Legacy caller without threadSandboxMode still respects sandboxMode === 'read-only'.
+    await expect(launch.execute({ name: 'Paint' }, makeContext({ sandboxMode: 'read-only' }))).rejects.toMatchObject({
+      code: 'cua_observe_only_mode'
+    })
+  })
 })

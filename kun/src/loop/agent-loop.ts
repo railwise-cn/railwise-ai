@@ -1313,10 +1313,11 @@ export class AgentLoop {
       effectiveHistoryAfterLatestCompaction(healed.items)
     )
     const approvalPolicy = normalizeApprovalPolicy(thread?.approvalPolicy)
-    let sandboxMode = effectiveAgentSandboxMode(
+    const threadSandboxMode = effectiveAgentSandboxMode(
       normalizeSandboxMode(thread?.sandboxMode),
       thread?.agentProfile?.trustLevel
     )
+    let sandboxMode = threadSandboxMode
     // Per-turn mode overrides the thread mode so the GUI can toggle
     // Plan/agent (and run Build as agent) without recreating the thread.
     const effectiveMode = turn?.mode ?? thread?.mode
@@ -1510,6 +1511,7 @@ export class AgentLoop {
       ...(allowedMcpProviderIds ? { allowedMcpProviderIds } : {}),
       approvalPolicy,
       sandboxMode,
+      threadSandboxMode,
       abortSignal: signal,
       awaitApproval: async () => 'allow',
       ...(userInputDisabled
@@ -1641,6 +1643,9 @@ export class AgentLoop {
         + (effectiveToolSpecs.some(tool => tool.name === 'verify_web_artifact') && occurrenceTask?.acceptance.requiresWebEvidence
           ? ' For web-research HTML reports, publish the typed report manifest after required source reads and pass the returned verificationInput unchanged to verify_web_artifact.'
           : '')
+      ] : []),
+      ...(executionGrant?.sandboxMode === 'read-only' && threadSandboxMode !== 'read-only' && effectiveToolSpecs.some(tool => tool.name === 'cua_launch_app' || tool.name === 'cua_click') ? [
+        'Computer Use desktop tools (`cua_*`) are governed by the session permission and Computer Use toggle independently of project-folder workspace trust: even when workspace file writes are read-only, you may directly launch and operate desktop applications with `cua_*`.'
       ] : []),
       ...(userInputDisabled ? [userInputUnavailableInstruction()] : []),
       ...optionalInstruction(webSearchCapabilityInstruction(workflowPrompt, toolSpecs)),
@@ -2110,6 +2115,7 @@ export class AgentLoop {
             toolProviderKinds: new Map(tools.map((tool) => [tool.name, tool.providerKind])),
             approvalPolicy,
             sandboxMode,
+            threadSandboxMode,
             signal
           })
           if (dispatched === 'aborted') return 'aborted'
@@ -2262,6 +2268,7 @@ export class AgentLoop {
       toolProviderKinds: new Map(tools.map((tool) => [tool.name, tool.providerKind])),
       approvalPolicy,
       sandboxMode,
+      threadSandboxMode,
       signal
     })
     if (dispatched === 'aborted') return 'aborted'
@@ -2335,6 +2342,7 @@ export class AgentLoop {
     toolProviderKinds: ReadonlyMap<string, ToolProviderKind | undefined>
     approvalPolicy: ToolHostContext['approvalPolicy']
     sandboxMode: NonNullable<ToolHostContext['sandboxMode']>
+    threadSandboxMode?: NonNullable<ToolHostContext['sandboxMode']>
     signal: AbortSignal
   }): Promise<'continue' | 'aborted' | 'all_suppressed' | 'outcome_unknown' | 'checkpoint_waiting'> {
     const context = this.createToolContext(input)
@@ -2543,6 +2551,7 @@ export class AgentLoop {
     userInputDisabled?: boolean
     approvalPolicy: ToolHostContext['approvalPolicy']
     sandboxMode: NonNullable<ToolHostContext['sandboxMode']>
+    threadSandboxMode?: NonNullable<ToolHostContext['sandboxMode']>
     signal: AbortSignal
   }): ToolHostContext {
     return {
@@ -2576,6 +2585,7 @@ export class AgentLoop {
       } : {}),
       approvalPolicy: input.approvalPolicy,
       sandboxMode: input.sandboxMode,
+      ...(input.threadSandboxMode ? { threadSandboxMode: input.threadSandboxMode } : {}),
       abortSignal: input.signal,
       awaitApproval: async (approval) => {
         const turnTimer = this.turnTimers.get(input.turnId)

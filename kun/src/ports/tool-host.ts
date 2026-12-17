@@ -154,8 +154,15 @@ export type ToolHostContext = {
    */
   hasAttachments?: boolean
   approvalPolicy: ApprovalPolicy
-  /** Filesystem/command sandbox selected for this turn. Defaults at execution time for old callers. */
+  /** Filesystem/command sandbox selected for this turn (includes workspaceTrust clamping). Defaults at execution time for old callers. */
   sandboxMode?: SandboxMode
+  /**
+   * User/thread + agent-trust sandbox mode prior to project-folder `workspaceTrust` clamping.
+   * Non-filesystem OS capabilities (such as Computer Use) check this so they still honor
+   * explicit read-only sessions and read-only agents without being falsely blocked by an
+   * unregistered external project folder's default read-only filesystem trust.
+   */
+  threadSandboxMode?: SandboxMode
   /** Immutable effective workspace/agent grant for this execution attempt. */
   executionGrant?: ExecutionGrant
   /** Check whether this active task has a persisted read-only approval for an exact web origin. */

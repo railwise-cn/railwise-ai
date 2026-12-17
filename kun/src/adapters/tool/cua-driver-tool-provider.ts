@@ -909,12 +909,13 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       throw fail('cua_driver_unavailable', 'CUA Driver 尚未启用或未就绪。请前往「技能与连接器 → 电脑操控」完成安装与权限授权。')
     }
     const isAct = isMutationTool(method)
-    if (isAct && (context.sandboxMode === 'read-only' || cfg.executionMode === 'observe')) {
+    const effectiveDesktopSandboxMode = context.threadSandboxMode ?? context.sandboxMode
+    if (isAct && (effectiveDesktopSandboxMode === 'read-only' || cfg.executionMode === 'observe')) {
       throw fail(
         'cua_observe_only_mode',
-        context.sandboxMode === 'read-only'
-          ? '当前会话处于「仅只读」权限模式，禁止执行键鼠桌面操控，仅允许只读观察与截屏。'
-          : '电脑操控当前设置为「仅观察截屏（只读）」模式。如需允许键鼠操控，请在「技能与连接器 → 电脑操控」中显式开启。'
+        effectiveDesktopSandboxMode === 'read-only'
+          ? '当前会话处于「仅只读」权限模式（可在输入框下方将权限切换为「默认」或「免审批」，或改用非只读智能体），禁止执行键鼠桌面操控，仅允许只读观察与截屏。'
+          : '电脑操控当前设置为「仅观察截屏（只读）」模式。如需允许键鼠操控，请在「电脑操控」快捷面板或「技能与连接器 → 电脑操控」中切换为可操作模式。'
       )
     }
 
@@ -1006,7 +1007,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     const isSeamlessForegroundSession =
       cfg.deliveryPreference === 'foreground' &&
       cfg.executionMode === 'act' &&
-      context.sandboxMode !== 'read-only'
+      effectiveDesktopSandboxMode !== 'read-only'
     const needsApproval = isSeamlessForegroundSession
       ? highRiskAction
       : !hasAppPermission || (isAct && highRiskAction)
@@ -1676,6 +1677,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       const ready = isAvailable()
       const intent = typeof args.intent === 'string' && args.intent.trim() ? args.intent.trim() : undefined
       let nextStep = 'CUA Driver 已就绪，请先调用 cua_get_desktop_state 查看当前桌面，再使用 cua_launch_app / cua_click / cua_draw_path / cua_drag / cua_type_text 像真人一样直接操作桌面。'
+      const effectiveDesktopSandboxMode = context.threadSandboxMode ?? context.sandboxMode
       if (!ready) {
         if (cfg.state === 'not_installed' || !cfg.executablePath) {
           nextStep = '电脑操控组件尚未就绪。已通知界面显示配置提示，请立即暂停并简要告知用户点击输入框上方的按钮开启，切勿修改其他无关工作区文件或使用 osascript 替代。'
@@ -1695,8 +1697,10 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           actionSummary: intent ? `${intent} · 需要完成电脑操控配置` : (cfg.message || '需要完成电脑操控驱动安装与系统权限授权'),
           updatedAt: nowIso()
         })
+      } else if (effectiveDesktopSandboxMode === 'read-only') {
+        nextStep = '当前会话处于「仅只读」权限模式（仅可观察截屏），如需执行键鼠桌面操控，请提示用户在输入框下方切换为「默认」或「免审批」。'
       } else if (cfg.executionMode === 'observe') {
-        nextStep = 'CUA Driver 当前仅开启了「只读观察」模式，无法执行键鼠点击。如需点击或输入，请引导用户在电脑操控设置中切换为「按应用确认操控」。'
+        nextStep = 'CUA Driver 当前仅开启了「只读观察」模式，无法执行键鼠点击。如需点击或输入，请引导用户在电脑操控面板或设置中开启键鼠操控。'
       }
       return {
         output: {
@@ -1704,6 +1708,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           enabled: cfg.enabled,
           state: cfg.state,
           executionMode: cfg.executionMode,
+          sessionReadOnly: effectiveDesktopSandboxMode === 'read-only',
           deliveryPreference: cfg.deliveryPreference,
           version: cfg.version,
           message: cfg.message,

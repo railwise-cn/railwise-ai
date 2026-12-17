@@ -139,7 +139,8 @@ export function CuaComposerPopover({
   }
 
   const handleModeChange = async (nextPref: CuaDriverDeliveryPreference): Promise<void> => {
-    if (busy || !status || status.deliveryPreference === nextPref) return
+    if (busy || !status) return
+    if (status.deliveryPreference === nextPref && status.executionMode !== 'observe') return
     setBusy(true)
     setErrorMsg('')
     try {
@@ -150,6 +151,29 @@ export function CuaComposerPopover({
         deliveryPreference: nextPref,
         showVisualOverlay: true,
         showLivePreview: true,
+        blockedAppIds: status.blockedAppIds,
+        expectedRevision: status.revision
+      })
+      if (res?.status) onStatusChanged(res.status)
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleEnableActMode = async (): Promise<void> => {
+    if (busy || !status) return
+    setBusy(true)
+    setErrorMsg('')
+    try {
+      const res = await window.workwise.configureCuaDriver({
+        enabled: true,
+        source: status.source,
+        executionMode: 'act',
+        deliveryPreference: status.deliveryPreference || 'foreground',
+        showVisualOverlay: status.showVisualOverlay,
+        showLivePreview: status.showLivePreview,
         blockedAppIds: status.blockedAppIds,
         expectedRevision: status.revision
       })
@@ -263,6 +287,29 @@ export function CuaComposerPopover({
       </div>
 
       <div className="space-y-3 p-3.5 text-[12px]">
+        {isReady && status?.executionMode === 'observe' ? (
+          <div
+            data-testid="cua-popover-observe-only-banner"
+            className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-[11.5px]"
+          >
+            <div className="flex min-w-0 items-center gap-1.5 text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="truncate">
+                {zh ? '当前为只读观察模式，暂不能点击桌面' : 'Observe-only mode: desktop actions paused'}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="cua-popover-enable-act-btn"
+              onClick={() => void handleEnableActMode()}
+              className="inline-flex h-6 shrink-0 items-center rounded-md bg-amber-600 px-2 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+            >
+              {zh ? '开启操控' : 'Enable Act'}
+            </button>
+          </div>
+        ) : null}
+
         {/* Mode selector: Background vs Foreground Live Cursor */}
         <div className="space-y-1.5">
           <div className="text-[11px] font-medium text-ds-muted">

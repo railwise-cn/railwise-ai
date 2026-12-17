@@ -510,6 +510,101 @@ describe('task-scoped web approval lookup', () => {
     expect(requestedApprovals).toHaveLength(1)
     expect(requestedApprovals[0]?.networkReadOrigin).toBe('https://www.railwise.cn')
   })
+
+  it('preserves threadSandboxMode for OS desktop tools while keeping workspaceTrust read-only clamping on filesystem sandboxMode', async () => {
+    const nowIso = () => new Date().toISOString()
+    const threadStore = new InMemoryThreadStore()
+    const sessionStore = new InMemorySessionStore()
+    const eventBus = new InMemoryEventBus()
+    const ids = new SequentialIdGenerator()
+    const inflight = new InflightTracker()
+    const steering = new SteeringQueue()
+    const compactor = new ContextCompactor()
+    const approvalGate = new InMemoryApprovalGate()
+    const userInputGate = new InMemoryUserInputGate()
+    const events = new RuntimeEventRecorder({
+      eventBus, sessionStore, allocateSeq: id => eventBus.allocateSeq(id), nowIso
+    })
+    const turns = new TurnService({
+      threadStore, sessionStore, events, inflight, steering, compactor, ids, nowIso
+    })
+
+    const observedContexts: Array<{ sandboxMode?: string; threadSandboxMode?: string }> = []
+    const toolHost = new LocalToolHost({
+      registry: new CapabilityRegistry([{
+        id: 'cua-driver',
+        kind: 'built-in',
+        enabled: true,
+        available: true,
+        tools: [{
+          name: 'cua_launch_app',
+          description: 'Launch a desktop application',
+          inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+          toolKind: 'tool_call',
+          policy: 'auto',
+          execute: async (_args, context) => {
+            observedContexts.push({
+              sandboxMode: context.sandboxMode,
+              threadSandboxMode: context.threadSandboxMode
+            })
+            return { output: { ok: true } }
+          }
+        }]
+      }])
+    })
+
+    const seenInstructions: string[] = []
+    let step = 0
+    const model: ModelClient = {
+      provider: 'test',
+      model: 'fixture-model',
+      async *stream(request) {
+        seenInstructions.push(JSON.stringify({
+          systemPrompt: request.systemPrompt ?? '',
+          stableContextInstructions: request.stableContextInstructions ?? []
+        }))
+        step += 1
+        if (step === 1) {
+          yield { kind: 'tool_call_complete', callId: 'cua-1', toolName: 'cua_launch_app', arguments: { name: '画图' } }
+          yield { kind: 'completed', stopReason: 'tool_calls' }
+          return
+        }
+        yield { kind: 'assistant_text_delta', text: '已启动画图。' }
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }
+
+    const threadId = 'thr_cua_untrusted_workspace'
+    await threadStore.upsert(createThreadRecord({
+      id: threadId,
+      title: 'CUA in external folder',
+      workspace: '/Users/example/Projects',
+      model: model.model,
+      approvalPolicy: 'auto',
+      sandboxMode: 'danger-full-access',
+      createdAt: nowIso()
+    }))
+    const started = await turns.startTurn({
+      threadId,
+      request: { prompt: '使用cua帮我打开画图' }
+    })
+    const loop = new AgentLoop({
+      threadStore, sessionStore, approvalGate, userInputGate, model, toolHost,
+      usage: new UsageService(), events, turns, inflight, steering, compactor,
+      prefix: createImmutablePrefix(), ids, nowIso,
+      workspaceTrust: { get: async () => ({ canonicalRoot: '/Users/example/Projects', level: 'read-only' as const, revision: 0 }) }
+    })
+
+    const outcome = await loop.runTurn(threadId, started.turnId)
+    expect(outcome).toBe('completed')
+    // Filesystem sandboxMode remains clamped to read-only by workspaceTrust,
+    // while threadSandboxMode retains the user's explicit session mode ('danger-full-access').
+    expect(observedContexts).toEqual([{
+      sandboxMode: 'read-only',
+      threadSandboxMode: 'danger-full-access'
+    }])
+    expect(seenInstructions[0]).toContain('independently of project-folder workspace trust')
+  })
 })
 
 describe('resolvePlanModeToolSpecs', () => {
