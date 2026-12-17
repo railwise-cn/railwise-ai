@@ -100,7 +100,9 @@ export function CuaComposerPopover({
   const scrOk = !isMac || status?.permissions.screenRecording === 'granted'
   const isReady = Boolean(status?.enabled && status.state === 'ready')
   const mode: 'background' | 'foreground' =
-    status?.deliveryPreference === 'foreground' ? 'foreground' : 'background'
+    status?.deliveryPreference === 'smart_background' || status?.deliveryPreference === 'background_first'
+      ? 'background'
+      : 'foreground'
 
   const handleToggleEnabled = async (): Promise<void> => {
     if (busy) return
@@ -121,7 +123,7 @@ export function CuaComposerPopover({
             enabled: nextEnabled,
             source: current.source,
             executionMode: nextEnabled ? 'act' : current.executionMode,
-            deliveryPreference: current.deliveryPreference || 'smart_background',
+            deliveryPreference: current.deliveryPreference || 'foreground',
             showVisualOverlay: current.showVisualOverlay,
             showLivePreview: current.showLivePreview,
             blockedAppIds: current.blockedAppIds,
@@ -270,6 +272,20 @@ export function CuaComposerPopover({
             <button
               type="button"
               disabled={busy}
+              data-testid="cua-mode-foreground"
+              onClick={() => void handleModeChange('foreground')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition ${
+                mode === 'foreground'
+                  ? 'bg-ds-card text-ds-ink shadow-xs'
+                  : 'text-ds-muted hover:text-ds-ink'
+              }`}
+            >
+              <MousePointer2 className="h-3.5 w-3.5 shrink-0" />
+              <span>{zh ? '前台直操（推荐）' : 'Foreground'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
               data-testid="cua-mode-background"
               onClick={() => void handleModeChange('smart_background')}
               className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition ${
@@ -281,25 +297,11 @@ export function CuaComposerPopover({
               <Eye className="h-3.5 w-3.5 shrink-0" />
               <span>{zh ? '后台静默' : 'Background'}</span>
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              data-testid="cua-mode-foreground"
-              onClick={() => void handleModeChange('foreground')}
-              className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition ${
-                mode === 'foreground'
-                  ? 'bg-ds-card text-ds-ink shadow-xs'
-                  : 'text-ds-muted hover:text-ds-ink'
-              }`}
-            >
-              <MousePointer2 className="h-3.5 w-3.5 shrink-0" />
-              <span>{zh ? '前台虚拟鼠标' : 'Live Cursor'}</span>
-            </button>
           </div>
           <p className="text-[11px] leading-4 text-ds-muted">
-            {mode === 'background'
-              ? (zh ? '不抢占当前焦点，聊天栏内实时镜像查看操作画面与点击轨迹。' : 'Works quietly in the background with a live annotated mirror in chat.')
-              : (zh ? '将目标应用置于前台，桌面上实时显示 RailWise AI 蓝色虚拟鼠标逐步点击。' : 'Brings target apps forward with an animated desktop virtual cursor.')}
+            {mode === 'foreground'
+              ? (zh ? '像真人一样直接操控前台桌面，主窗口自动避让；屏幕顶部显示可点击「停止接管 / ×」的小胶囊，晃动鼠标随时接管。' : 'Operates the live desktop like a human while auto-tucking RailWise. Click Stop/× on the top pill or move the mouse anytime to take over.')
+              : (zh ? '高级选项：尽量在后台操作原生控件，并在聊天栏查看实时画面镜像（部分画布/Win11 应用需前台）。' : 'Advanced: keeps native app actions in the background with a chat preview mirror.')}
           </p>
         </div>
 
@@ -433,7 +435,7 @@ export function CuaComposerPopover({
       <div className="flex items-center justify-between gap-2 border-t border-ds-border-muted bg-ds-subtle/60 px-3.5 py-2 text-[11px] text-ds-muted">
         <span className="inline-flex items-center gap-1">
           <Keyboard className="h-3 w-3 shrink-0" />
-          <span>{zh ? '连按两次 Esc 随时急停' : 'Double-Esc to stop'}</span>
+          <span>{zh ? '晃鼠标或 Ctrl/Cmd+Shift+Esc 急停' : 'Move mouse or Ctrl/Cmd+Shift+Esc to stop'}</span>
         </span>
         <button
           type="button"

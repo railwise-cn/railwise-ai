@@ -74,7 +74,9 @@ export function CuaLiveControlBar({
       setInterruptNotice(
         event.reason === 'mouse_override'
           ? (zh ? '检测到您移动了物理鼠标，已立即暂停 AI 桌面操控并将控制权交还给您。' : 'Physical mouse movement detected — AI control paused immediately.')
-          : (zh ? '已通过全局急停快捷键停止 AI 桌面操控。' : 'AI desktop control stopped via emergency shortcut.')
+          : event.reason === 'hud_stop' || event.reason === 'hud_dismiss'
+            ? (zh ? '已通过桌面顶部悬浮条停止 AI 桌面操控。' : 'AI desktop control stopped from the floating HUD bar.')
+            : (zh ? '已通过急停快捷键停止 AI 桌面操控。' : 'AI desktop control stopped via emergency shortcut.')
       )
     })
     return () => { off?.() }

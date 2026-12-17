@@ -242,8 +242,21 @@ describe('ManagedCuaDriverService', () => {
     expect(completed.ok).toBe(true)
     expect(completed.status.enabled).toBe(true)
     expect(completed.status.executionMode).toBe('act')
-    expect(completed.status.deliveryPreference).toBe('smart_background')
+    expect(completed.status.deliveryPreference).toBe('foreground')
     expect(completed.status.state).toBe('ready')
+
+    // Explicit user preference for smart_background is preserved across subsequent diagnose() calls
+    const explicitBg = await svc.configure({
+      enabled: true,
+      executionMode: 'act',
+      deliveryPreference: 'smart_background',
+      showVisualOverlay: true,
+      showLivePreview: true,
+      blockedAppIds: [],
+      expectedRevision: completed.status.revision
+    })
+    expect(explicitBg.status.deliveryPreference).toBe('smart_background')
+    expect((await svc.diagnose()).status.deliveryPreference).toBe('smart_background')
 
     // Drag target meta resolves non-darwin gracefully
     const nonMacMeta = resolveMacDragTargetMeta('win32', 'managed', { found: false })

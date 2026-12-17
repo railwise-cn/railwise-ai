@@ -106,17 +106,19 @@ export class ManagedCuaDriverRuntime {
 
   async stopThread(threadId: string): Promise<void> {
     this.sandbox.abortThread(threadId)
-    if (this.latestActivity?.threadId === threadId) {
-      const idleSnapshot: CuaActivitySnapshot = {
-        sessionId: this.latestActivity.sessionId,
-        threadId,
-        turnId: this.latestActivity.turnId,
-        phase: 'idle',
-        updatedAt: (this.options.nowIso ?? (() => new Date().toISOString()))()
-      }
+    const previous = this.latestActivity?.threadId === threadId ? this.latestActivity : undefined
+    if (previous) {
       this.latestActivity = null
-      this.options.onActivity?.(idleSnapshot)
     }
+    // Always broadcast idle for this thread so Electron HUD & renderer teardown
+    // cannot miss turn completion even after races or reconnects.
+    this.options.onActivity?.({
+      sessionId: previous?.sessionId ?? `cua_${threadId}`,
+      threadId,
+      ...(previous?.turnId ? { turnId: previous.turnId } : {}),
+      phase: 'idle',
+      updatedAt: (this.options.nowIso ?? (() => new Date().toISOString()))()
+    })
     await this.bestEffortEndSession(`cua_${threadId}`)
     await this.bestEffortEndSession(DEFAULT_CUA_CURSOR_SESSION)
   }
@@ -203,7 +205,7 @@ export class ManagedCuaDriverRuntime {
       args,
       env
     })
-    const client = new Client({ name: 'railwise-cua-driver', version: '0.6.3' }, { capabilities: {} })
+    const client = new Client({ name: 'railwise-cua-driver', version: '0.6.4' }, { capabilities: {} })
     const handle: ManagedCuaDriverClientHandle = {
       callTool: (input, options) => client.callTool(input, undefined, options),
       close: async () => {
@@ -217,21 +219,14 @@ export class ManagedCuaDriverRuntime {
       if (this.client === handle) this.client = undefined
     }
     await client.connect(transport)
-    // Activate cua-driver's native animated virtual cursor overlay with the
-    // "RailWise AI" session badge so the user always sees smooth pointer glide & clicks.
+    // Explicitly disable cua-driver's native fake cursor overlay so it NEVER
+    // duplicates or lingers alongside RailWise's real-mouse foreground HUD pill.
     try {
       await client.callTool(
         {
           name: 'start_session',
           arguments: {
-            session: DEFAULT_CUA_CURSOR_SESSION,
-            cursor_badge: { show_session_label: true },
-            cursor_motion: {
-              style: 'signature_arc',
-              timing: 'steady',
-              idle_hide_ms: 15_000,
-              effects: { glow: 'on', ripple: 'on', squish: 'on', trail: 'on' }
-            }
+            session: DEFAULT_CUA_CURSOR_SESSION
           }
         },
         undefined,
@@ -242,13 +237,13 @@ export class ManagedCuaDriverRuntime {
           name: 'set_agent_cursor_enabled',
           arguments: {
             session: DEFAULT_CUA_CURSOR_SESSION,
-            enabled: cfg.showVisualOverlay !== false
+            enabled: false
           }
         },
         undefined,
         { timeout: 3_000 }
       )
-    } catch { /* best-effort virtual cursor initialization */ }
+    } catch { /* best-effort virtual cursor suppression */ }
     return handle
   }
 

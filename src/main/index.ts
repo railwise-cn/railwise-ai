@@ -1273,6 +1273,7 @@ function createWindow(options: { suppressInitialShow?: boolean } = {}): void {
     mainWindow?.hide()
   })
   mainWindow.on('closed', () => {
+    getCuaOverlayService().dispose()
     if (deferredShowTimer) clearTimeout(deferredShowTimer)
     void appCancellationRegistry.cancel(
       { scope: 'window', id: windowCancellationId },

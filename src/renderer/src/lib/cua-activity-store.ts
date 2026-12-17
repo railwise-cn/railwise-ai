@@ -110,9 +110,11 @@ class CuaActivityStore {
    * completed-session card inside the thread so the user can inspect the result.
    */
   completeThread(threadId: string): void {
+    // Always clear any desktop HUD pill when a turn settles, even if local store
+    // state was already cleared or belongs to another view.
+    syncDesktopOverlay(null)
     const prev = this.byThread.get(threadId)
     if (!prev || !prev.current) return
-    syncDesktopOverlay(null)
     if (prev.current.phase === 'setup_needed') {
       return
     }
@@ -128,8 +130,8 @@ class CuaActivityStore {
     if (this.latestGlobalThreadId === threadId) {
       this.latestGlobalThreadId = null
     }
+    syncDesktopOverlay(null)
     if (existed) {
-      syncDesktopOverlay(null)
       this.emit()
     }
   }

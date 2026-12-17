@@ -38,7 +38,8 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/preload/index.ts'),
-          'cua-drag-helper': resolve('src/preload/cua-drag-helper.ts')
+          'cua-drag-helper': resolve('src/preload/cua-drag-helper.ts'),
+          'cua-hud': resolve('src/preload/cua-hud.ts')
         },
         output: {
           format: 'cjs',

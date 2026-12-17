@@ -246,7 +246,7 @@ const baseApi = {
   runCuaDriverSelfTest: () => ipcRenderer.invoke('tool:cua-driver:self-test'),
   completeCuaDriverSetup: () => ipcRenderer.invoke('tool:cua-driver:complete-setup'),
   onCuaDriverInterrupted: (listener) => {
-    const handler = (_event: Electron.IpcRendererEvent, payload: { threadId?: string; reason: 'hotkey' | 'mouse_override' }) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { threadId?: string; reason: 'hotkey' | 'mouse_override' | 'hud_stop' | 'hud_dismiss' | 'double_escape' }) => {
       listener(payload)
     }
     ipcRenderer.on('tool:cua-driver:interrupted', handler)

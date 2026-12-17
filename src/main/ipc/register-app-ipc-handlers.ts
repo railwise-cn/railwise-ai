@@ -2127,11 +2127,34 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
   getCuaOverlayService().setMainWindowBoundsProvider(() => {
     const win = getMainWindow()
-    // Only treat RailWise's main window as an occluder when RailWise itself is focused/frontmost.
-    // When the target app (e.g. Chrome) is frontmost, RailWise sits behind it and must never
-    // suppress the live desktop overlay border or virtual cursor.
     if (!win || win.isDestroyed() || !win.isVisible() || !win.isFocused()) return null
     return win.getBounds()
+  })
+  getCuaOverlayService().setMainWindowCoordinator({
+    isVisible: () => {
+      const win = getMainWindow()
+      return Boolean(win && !win.isDestroyed() && win.isVisible())
+    },
+    isMinimized: () => {
+      const win = getMainWindow()
+      return Boolean(win && !win.isDestroyed() && win.isMinimized())
+    },
+    isFocused: () => {
+      const win = getMainWindow()
+      return Boolean(win && !win.isDestroyed() && win.isFocused())
+    },
+    hideForCua: () => {
+      const win = getMainWindow()
+      if (!win || win.isDestroyed() || win.isMinimized()) return
+      win.minimize()
+    },
+    restoreAfterCua: () => {
+      const win = getMainWindow()
+      if (!win || win.isDestroyed()) return
+      if (win.isMinimized()) win.restore()
+      if (!win.isVisible()) win.show()
+      win.focus()
+    }
   })
   ipcMain.handle('tool:cua-driver:apply-overlay', async (_, payload: unknown) => {
     if (payload === null || payload === undefined) {

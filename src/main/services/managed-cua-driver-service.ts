@@ -174,7 +174,7 @@ export class ManagedCuaDriverService {
   }
 
   async relaunchForPermissions(): Promise<void> {
-    // Persist enabled + act + smart_background BEFORE relaunching so the restarted
+    // Persist enabled + act + foreground BEFORE relaunching so the restarted
     // app immediately advertises all cua_* tools once Screen Recording activates.
     await runSerialized(`cua-config:${this.root}`, async () => {
       const current = await this.configuration()
@@ -191,7 +191,7 @@ export class ManagedCuaDriverService {
         enabled: true,
         userDisabled: false,
         executionMode: 'act',
-        deliveryPreference: current.deliveryPreference || 'smart_background',
+        deliveryPreference: current.deliveryPreferenceExplicit ? current.deliveryPreference : 'foreground',
         revision: current.revision + 1
       })
       await this.save(next)
@@ -207,7 +207,7 @@ export class ManagedCuaDriverService {
         enabled: true,
         userDisabled: false,
         executionMode: 'act',
-        deliveryPreference: current.deliveryPreference || 'smart_background',
+        deliveryPreference: current.deliveryPreferenceExplicit ? current.deliveryPreference : 'foreground',
         revision: current.revision + 1
       })
       await this.save(next)
@@ -515,10 +515,19 @@ export class ManagedCuaDriverService {
         }
       }
 
+      // Gentle v0.6.4 migration: upgrade implicit legacy `smart_background`
+      // default to foreground WYSIWYG without touching explicit user choices,
+      // app grants, or blockedAppIds.
+      const deliveryPreference =
+        !config.deliveryPreferenceExplicit && config.deliveryPreference === 'smart_background'
+          ? 'foreground'
+          : config.deliveryPreference
+
       const persisted = CuaDriverCapabilityConfig.parse({
         ...config,
         enabled,
         executionMode,
+        deliveryPreference,
         executablePath,
         executableHash,
         version,
@@ -551,6 +560,7 @@ export class ManagedCuaDriverService {
         ...(request.source ? { source: request.source } : {}),
         executionMode: request.executionMode,
         deliveryPreference: request.deliveryPreference,
+        deliveryPreferenceExplicit: true,
         showVisualOverlay: request.showVisualOverlay,
         showLivePreview: request.showLivePreview,
         blockedAppIds: [...new Set(request.blockedAppIds.map((v) => v.trim()).filter(Boolean))],

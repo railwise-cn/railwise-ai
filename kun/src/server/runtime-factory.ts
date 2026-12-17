@@ -588,6 +588,14 @@ export async function createKunServeRuntime(
     resolveSchedule: (context, sourceActionId) => taskScheduleService?.resolveBrowserActions(context, sourceActionId) ?? Promise.resolve(undefined),
     hasActiveAttempt: turnId => Boolean(taskController.tokenForTurn(turnId)),
     apply: provider => { activeToolRegistry?.replaceProvider('browser-skill', provider); activeChildToolRegistry?.replaceProvider('browser-skill', provider) } })
+  const cuaTurnCleanupUnsubscribers = new Map<string, () => void>()
+  const clearCuaTurnSubscription = (threadId: string): void => {
+    const unsub = cuaTurnCleanupUnsubscribers.get(threadId)
+    if (unsub) {
+      cuaTurnCleanupUnsubscribers.delete(threadId)
+      unsub()
+    }
+  }
   const cuaDriverRuntime = new ManagedCuaDriverRuntime({
     config: options.capabilities?.cuaDriver,
     configPath: options.configPath ?? join(options.dataDir, 'config.json'),
@@ -598,6 +606,17 @@ export async function createKunServeRuntime(
       activeChildToolRegistry?.replaceProvider('cua-driver', provider)
     },
     onActivity: activity => {
+      if (activity.phase === 'idle') {
+        clearCuaTurnSubscription(activity.threadId)
+      } else if (!cuaTurnCleanupUnsubscribers.has(activity.threadId)) {
+        const unsub = eventBus.subscribe(activity.threadId, (event) => {
+          if (event.kind === 'turn_completed' || event.kind === 'turn_failed' || event.kind === 'turn_aborted') {
+            clearCuaTurnSubscription(activity.threadId)
+            void cuaDriverRuntime.stopThread(activity.threadId).catch(() => undefined)
+          }
+        })
+        cuaTurnCleanupUnsubscribers.set(activity.threadId, unsub)
+      }
       void events.record({
         kind: 'cua_activity',
         threadId: activity.threadId,
@@ -1387,6 +1406,8 @@ export async function createKunServeRuntime(
       approvalGate.expireAll('application_exit')
       userInputGate.reset()
       await browserRuntime.close()
+      for (const unsub of cuaTurnCleanupUnsubscribers.values()) unsub()
+      cuaTurnCleanupUnsubscribers.clear()
       await cuaDriverRuntime.close()
       await stopAllBashSessions('application_exit')
       await flowService.awaitSourceDispatch()

@@ -41,7 +41,8 @@ export const CuaDriverCapabilityConfig = z.object({
   executableHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   version: z.string().min(1).optional(),
   executionMode: CuaDriverExecutionModeSchema.default('observe'),
-  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('smart_background'),
+  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('foreground'),
+  deliveryPreferenceExplicit: z.boolean().optional(),
   showVisualOverlay: z.boolean().default(true),
   showLivePreview: z.boolean().default(true),
   blockedAppIds: z.array(z.string().trim().min(1).max(512)).max(128).default([]),
@@ -106,7 +107,7 @@ export type CuaActivitySnapshot = z.infer<typeof CuaActivitySnapshotSchema>
 
 export const CuaExecutionScopeSchema = z.object({
   executionMode: CuaDriverExecutionModeSchema.default('observe'),
-  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('smart_background'),
+  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('foreground'),
   allowedAppIds: z.array(z.string().min(1)).optional(),
   revision: z.number().int().nonnegative().default(0)
 })
@@ -142,7 +143,9 @@ export const DEFAULT_CUA_SENSITIVE_APP_PATTERNS: readonly RegExp[] = [
   /\bbitwarden\b/i,
   /\bkeepass(?:xc)?\b/i,
   /\bcredentialuibroker(?:\.exe)?\b/i,
-  /\bconsent\.exe\b/i,
+  /\bconsent(?:\.exe)?\b/i,
+  /\blockapp(?:\.exe)?\b/i,
+  /\bwindowssecurityhealthsystray(?:\.exe)?\b/i,
   /\bsecurityagent\b/i
 ]
 

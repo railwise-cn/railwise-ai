@@ -12,8 +12,10 @@ import { CuaCodeSandboxManager } from '../../services/cua-code-sandbox.js'
 import { CuaTreeDiffEngine } from '../../services/cua-tree-diff.js'
 import {
   buildCuaDriverToolProvider,
+  convertRelativeToDeliveredPoint,
   isBlockedBrowserScriptPayload,
-  normalizeCuaDriverArgs
+  normalizeCuaDriverArgs,
+  resolveCrossPlatformAppLaunch
 } from './cua-driver-tool-provider.js'
 
 const ONE_BY_ONE_PNG_BASE64 =
@@ -106,6 +108,7 @@ describe('CuaDriverToolProvider', () => {
       state: 'ready',
       executablePath: '/usr/local/bin/cua-driver',
       executionMode: 'observe',
+      deliveryPreference: 'smart_background',
       appGrants: [
         {
           appId: 'com.blocked.app',
@@ -337,8 +340,14 @@ describe('CuaDriverToolProvider', () => {
   })
 
   it('normalizes tool args strictly for cua-driver 0.76.1, auto-escalates foreground fallback, and avoids re-prompting granted apps', async () => {
-    // 1. Schema normalization checks
+    // 1. Schema normalization checks (default is now foreground; smart_background still maps to background)
     expect(normalizeCuaDriverArgs('click', { pid: '101', window_id: '5', element_token: 's00000001:3', click_count: 2 })).toEqual({
+      pid: 101,
+      element_token: 's00000001:3',
+      count: 2,
+      delivery_mode: 'foreground'
+    })
+    expect(normalizeCuaDriverArgs('click', { pid: '101', window_id: '5', element_token: 's00000001:3', click_count: 2 }, 'smart_background')).toEqual({
       pid: 101,
       element_token: 's00000001:3',
       count: 2,
@@ -350,14 +359,14 @@ describe('CuaDriverToolProvider', () => {
     expect(normalizeCuaDriverArgs('launch_app', { app: 'Calculator', background: false })).toEqual({
       name: 'Calculator'
     })
-    expect(normalizeCuaDriverArgs('scroll', { pid: 101, window_id: '7', delta_y: -5 })).toEqual({
+    expect(normalizeCuaDriverArgs('scroll', { pid: 101, window_id: '7', delta_y: -5 }, 'smart_background')).toEqual({
       pid: 101,
       window_id: 7,
       direction: 'up',
       amount: 5,
       delivery_mode: 'background'
     })
-    expect(normalizeCuaDriverArgs('drag', { pid: 101, window_id: 7, from: { x: 10, y: 20 }, to: { x: 30, y: 40 } })).toEqual({
+    expect(normalizeCuaDriverArgs('drag', { pid: 101, window_id: 7, from: { x: 10, y: 20 }, to: { x: 30, y: 40 } }, 'smart_background')).toEqual({
       pid: 101,
       window_id: 7,
       from_x: 10,
@@ -365,6 +374,13 @@ describe('CuaDriverToolProvider', () => {
       to_x: 30,
       to_y: 40,
       delivery_mode: 'background'
+    })
+    expect(normalizeCuaDriverArgs('drag', { pid: 101, window_id: 7, scope: 'desktop', relative: true, from_x: 10, from_y: 20, to_x: 30, to_y: 40 })).toEqual({
+      scope: 'desktop',
+      from_x: 10,
+      from_y: 20,
+      to_x: 30,
+      to_y: 40
     })
     expect(normalizeCuaDriverArgs('get_desktop_state', { display_id: 'primary', include_screenshot: true, max_image_dimension: 1280 })).toEqual({
       max_image_dimension: 1280
@@ -790,5 +806,151 @@ describe('CuaDriverToolProvider', () => {
       { x: 100, y: 200, label: '拖拽起点' },
       { x: 400, y: 200, label: '拖拽终点' }
     ])
+  })
+
+  it('supports foreground WYSIWYG desktop-first mode: 0..999 relative coords (no double-scale), cua_draw_path with abort safety, Windows Paint launch+bring_to_front, and seamless session auth with hard guardrails', async () => {
+    expect(convertRelativeToDeliveredPoint(500, 500, { deliveredWidth: 1280, deliveredHeight: 720 })).toEqual({ x: 640, y: 360 })
+    expect(resolveCrossPlatformAppLaunch({ name: '画图' }, 'win32')).toMatchObject({
+      displayName: '画图',
+      primaryArgs: { bundle_id: 'Microsoft.Paint_8wekyb3d8bbwe!App' },
+      fallbackArgs: { name: 'mspaint.exe' }
+    })
+
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-fg-win-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: 'C:\\tools\\cua-driver.exe',
+      executionMode: 'act'
+      // default deliveryPreference is now 'foreground'!
+    })
+    expect(cfg.deliveryPreference).toBe('foreground')
+
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const activities: CuaActivitySnapshot[] = []
+    let launchCalls = 0
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'win32',
+      onActivity: (snap) => { activities.push(snap) },
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'get_desktop_state') {
+            return {
+              structuredContent: {
+                screenshot_width: 1280,
+                screenshot_height: 720,
+                screenshot_original_width: 2560,
+                screenshot_original_height: 1440
+              },
+              content: [
+                { type: 'text', text: 'desktop captured 1280x720' },
+                { type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' }
+              ]
+            }
+          }
+          if (input.name === 'launch_app') {
+            launchCalls += 1
+            // Simulate Win11 Paint AUMID launch returning pid with empty initial windows list
+            return {
+              structuredContent: { pid: 4321, name: 'Paint', windows: [] },
+              content: [{ type: 'text', text: JSON.stringify({ pid: 4321, name: 'Paint', windows: [] }) }]
+            }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: { windows: [{ pid: 4321, window_id: 9001, title: '无标题 - 画图' }] },
+              content: [{ type: 'text', text: JSON.stringify({ windows: [{ pid: 4321, window_id: 9001, title: '无标题 - 画图' }] }) }]
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+
+    // Streamlined tool advertisement hides cua_run_code in foreground mode
+    const ctx = makeContext()
+    const runCode = provider.tools.find((t) => t.name === 'cua_run_code')!
+    const drawPath = provider.tools.find((t) => t.name === 'cua_draw_path')!
+    expect(runCode.shouldAdvertise?.(ctx)).toBe(false)
+    expect(drawPath.shouldAdvertise?.(ctx)).toBe(true)
+
+    // 1. Using relative: true BEFORE get_desktop_state returns clear actionable error
+    const click = provider.tools.find((t) => t.name === 'cua_click')!
+    await expect(click.execute({ x: 500, y: 500, relative: true }, ctx)).rejects.toMatchObject({
+      code: 'cua_desktop_screenshot_required'
+    })
+
+    // 2. Routine foreground session needs ZERO approval prompts!
+    let approvalCount = 0
+    const countCtx = makeContext({ awaitApproval: async () => { approvalCount += 1; return 'allow' } })
+
+    const desktopRes = await provider.tools.find((t) => t.name === 'cua_get_desktop_state')!.execute({}, countCtx)
+    expect(approvalCount).toBe(0)
+    expect(driverCalls[0]).toMatchObject({ name: 'get_desktop_state', arguments: { max_image_dimension: 1280 } })
+    expect(JSON.stringify(desktopRes.output)).toContain('[Desktop Coordinate Guide] screenshot=1280x720 (screen=2560x1440)')
+
+    // 3. Windows launch_app("画图") resolves Win11 Paint AUMID, waits for window, and calls bring_to_front!
+    await provider.tools.find((t) => t.name === 'cua_launch_app')!.execute({ name: '画图' }, countCtx)
+    expect(approvalCount).toBe(0)
+    expect(launchCalls).toBe(1)
+    expect(driverCalls.some((c) => c.name === 'launch_app' && c.arguments.bundle_id === 'Microsoft.Paint_8wekyb3d8bbwe!App')).toBe(true)
+    expect(driverCalls.some((c) => c.name === 'bring_to_front' && c.arguments.pid === 4321 && c.arguments.window_id === 9001)).toBe(true)
+
+    // 4. Relative (500, 500) maps ONCE to delivered (640, 360) with scope='desktop', no pid/window_id/relative!
+    await click.execute({ x: 500, y: 500, relative: true }, countCtx)
+    const clickCall = driverCalls.find((c) => c.name === 'click')!
+    expect(clickCall.arguments).toEqual({ x: 640, y: 360, scope: 'desktop', session: 'RailWise AI' })
+    // Activity telemetry maps to true physical screen pixels (1280, 720) for Electron DPI HUD dodge & mouse-override!
+    const clickAct = activities.find((a) => a.actionKind === 'click')
+    expect(clickAct?.actionPoint).toEqual({ x: 1280, y: 720 })
+
+    // 5. Desktop-scope double_click and right_click translate cleanly to `click` with scope='desktop'
+    await provider.tools.find((t) => t.name === 'cua_double_click')!.execute({ x: 250, y: 500, relative: true }, countCtx)
+    await provider.tools.find((t) => t.name === 'cua_right_click')!.execute({ x: 750, y: 500, relative: true }, countCtx)
+    const desktopClicks = driverCalls.filter((c) => c.name === 'click')
+    expect(desktopClicks[1]!.arguments).toMatchObject({ x: 320, y: 360, count: 2, button: 'left', scope: 'desktop' })
+    expect(desktopClicks[2]!.arguments).toMatchObject({ x: 960, y: 360, button: 'right', scope: 'desktop' })
+
+    // 6. cua_draw_path draws closed 3-point triangle (3 segments) cleanly in desktop scope
+    const drawRes = await drawPath.execute({
+      points: [{ x: 400, y: 400 }, { x: 600, y: 400 }, { x: 500, y: 600 }],
+      relative: true,
+      close: true,
+      label: '兔子圆脸'
+    }, countCtx)
+    expect(drawRes.isError).toBe(false)
+    expect(drawRes.output).toMatchObject({ ok: true, segmentsCompleted: 3, closed: true, label: '兔子圆脸' })
+    const dragCalls = driverCalls.filter((c) => c.name === 'drag')
+    expect(dragCalls).toHaveLength(3)
+    expect(dragCalls[0]!.arguments).toMatchObject({ scope: 'desktop', from_x: 512, from_y: 288, to_x: 768, to_y: 288 })
+    expect(dragCalls[2]!.arguments).toMatchObject({ scope: 'desktop', from_x: 640, from_y: 432, to_x: 512, to_y: 288 })
+    expect(approvalCount).toBe(0)
+
+    // 7. Destructive hotkey (Alt+F4) STILL triggers explicit approval even in seamless foreground mode!
+    await provider.tools.find((t) => t.name === 'cua_hotkey')!.execute({ keys: ['alt', 'f4'] }, countCtx)
+    expect(approvalCount).toBe(1)
+
+    // 8. Windows CredentialUIBroker / LockApp are hard-blocked unconditionally
+    await expect(
+      provider.tools.find((t) => t.name === 'cua_launch_app')!.execute({ name: 'CredentialUIBroker.exe' }, countCtx)
+    ).rejects.toMatchObject({ code: 'cua_sensitive_target_blocked' })
+
+    // 9. Mid-path abort stops immediately before executing remaining segments
+    const abortController = new AbortController()
+    abortController.abort(new Error('user_stopped'))
+    await expect(
+      drawPath.execute(
+        { points: [{ x: 100, y: 100 }, { x: 200, y: 200 }, { x: 300, y: 300 }], relative: true },
+        makeContext({ abortSignal: abortController.signal })
+      )
+    ).rejects.toThrow()
   })
 })
