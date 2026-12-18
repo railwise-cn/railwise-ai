@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { CuaDriverCapabilityConfig, isExplicitCuaRequest } from '../contracts/cua-driver.js'
 import { isBrowserTask } from '../contracts/browser-skill.js'
 import { requiresWebSourceEvidence } from '../contracts/task-source-intent.js'
+import type { TaskCommandResult } from '../contracts/execution.js'
 import { parseServeOptions } from '../cli/serve.js'
 import { createKunServeRuntime } from './runtime-factory.js'
 
@@ -21,6 +22,13 @@ type CapturedRequest = {
 type MockResponder = (reqIndex: number, parsed: Record<string, unknown>) => {
   content?: string
   toolCalls?: Array<{ id: string; name: string; arguments: Record<string, unknown> }>
+}
+
+function expectStartedTurn(result: TaskCommandResult): { threadId: string; turnId: string } {
+  if ((result.kind === 'chat_started' || result.kind === 'task_started') && result.turn?.turnId) {
+    return { threadId: result.turn.threadId, turnId: result.turn.turnId }
+  }
+  throw new Error(`Expected started turn, got: ${JSON.stringify(result)}`)
 }
 
 async function startMockOpenAiServer(responder: MockResponder): Promise<{
@@ -166,19 +174,14 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
       '--approval-policy', 'auto'
     ])
     const runtime = await createKunServeRuntime({
-      dataDir: dir,
-      configPath: opts.configPath,
-      model: opts.model,
+      ...opts,
       baseUrl: mock.baseUrl,
       apiKey: 'test-key',
       endpointFormat: 'chat_completions',
       insecure: true,
-      runtimeToken: '',
-      approvalPolicy: 'auto',
-      sandboxMode: 'workspace-write',
-      capabilities: opts.capabilities
+      runtimeToken: ''
     })
-    cleanups.push(() => runtime.shutdown())
+    cleanups.push(async () => { await runtime.shutdown?.() })
 
     const thread = await runtime.threadService.create({
       workspace: dir,
@@ -189,15 +192,15 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
     })
 
     // 1. Test intent='auto' (what FloatingComposer/chat-store sends)
-    const autoRes = await runtime.taskCoordinator.command({
+    const autoRes = await runtime.taskCoordinator!.command({
       threadId: thread.id,
       intent: 'auto',
       idempotencyKey: 'auto-2048',
       request: { prompt: USER_2048_CUA_PROMPT, displayText: USER_2048_CUA_PROMPT, mode: 'agent' }
     })
     expect(autoRes.kind).not.toBe('capability_required')
-    expect(autoRes.turn?.turnId).toBeTruthy()
-    const autoSettled = await waitForTurnSettlement(runtime, autoRes.turn!.threadId, autoRes.turn!.turnId)
+    const autoTurnRef = expectStartedTurn(autoRes)
+    const autoSettled = await waitForTurnSettlement(runtime, autoTurnRef.threadId, autoTurnRef.turnId)
     expect(autoSettled.status).toBe('completed')
     expect(mock.captured).toHaveLength(1)
 
@@ -209,20 +212,21 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
     expect(call1.toolNames).toContain('cua_draw_path')
     expect(call1.messagesText).toContain('[Authoritative CUA Status — Current Turn]')
 
-    const afterAuto = await runtime.threadService.get(autoRes.turn!.threadId)
-    const autoTurn = afterAuto?.turns.find((t) => t.id === autoRes.turn!.turnId)
+    const afterAuto = await runtime.threadService.get(autoTurnRef.threadId)
+    const autoTurn = afterAuto?.turns.find((t) => t.id === autoTurnRef.turnId)
     expect(autoTurn?.executionGrant?.allowedProviderIds).toContain('cua-driver')
     expect(autoTurn?.executionGrant?.networkAllowlist).toContain('*')
 
     // 2. Test intent='new' (must NOT be hijacked by disabled BrowserSkill preflight!)
-    const newRes = await runtime.taskCoordinator.command({
+    const newRes = await runtime.taskCoordinator!.command({
       threadId: thread.id,
       intent: 'new',
       idempotencyKey: 'new-2048',
       request: { prompt: USER_2048_CUA_PROMPT, displayText: USER_2048_CUA_PROMPT, mode: 'agent' }
     })
     expect(newRes.kind).toBe('task_started')
-    const newSettled = await waitForTurnSettlement(runtime, newRes.turn!.threadId, newRes.turn!.turnId)
+    const newTurnRef = expectStartedTurn(newRes)
+    const newSettled = await waitForTurnSettlement(runtime, newTurnRef.threadId, newTurnRef.turnId)
     expect(newSettled.status).toBe('completed')
     expect(mock.captured).toHaveLength(2)
     expect(mock.captured[1]!.toolNames).toContain('cua_get_desktop_state')
@@ -275,21 +279,21 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
       }
     }, null, 2))
 
-    const opts = parseServeOptions(['--data-dir', dir, '--insecure', '--model', 'deepseek-v4-flash'])
+    const opts = parseServeOptions([
+      '--data-dir', dir, '--insecure',
+      '--model', 'deepseek-v4-flash',
+      '--sandbox-mode', 'workspace-write',
+      '--approval-policy', 'auto'
+    ])
     const runtime = await createKunServeRuntime({
-      dataDir: dir,
-      configPath: opts.configPath,
-      model: opts.model,
+      ...opts,
       baseUrl: mock.baseUrl,
       apiKey: 'test-key',
       endpointFormat: 'chat_completions',
       insecure: true,
-      runtimeToken: '',
-      approvalPolicy: 'auto',
-      sandboxMode: 'workspace-write',
-      capabilities: opts.capabilities
+      runtimeToken: ''
     })
-    cleanups.push(() => runtime.shutdown())
+    cleanups.push(async () => { await runtime.shutdown?.() })
 
     const thread = await runtime.threadService.create({
       workspace: dir,
@@ -301,26 +305,26 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
 
     // Turn 1: explicitly activates narrow writing-agent skill (allowed-tools: read/write/edit)
     // and poisons conversation history with an old "当前会话不支持 CUA" assistant message.
-    const t1 = await runtime.taskCoordinator.command({
+    const t1 = await runtime.taskCoordinator!.command({
       threadId: thread.id,
       intent: 'auto',
       idempotencyKey: 'turn-1-writer',
       request: { prompt: '/skill:writing-agent 帮我润色一段 2048 玩法说明', mode: 'agent' }
     })
-    expect(t1.turn?.turnId).toBeTruthy()
-    await waitForTurnSettlement(runtime, t1.turn!.threadId, t1.turn!.turnId)
+    const t1Ref = expectStartedTurn(t1)
+    await waitForTurnSettlement(runtime, t1Ref.threadId, t1Ref.turnId)
     expect(mock.captured[0]!.toolNames).not.toContain('cua_get_desktop_state')
 
     // Turn 2: explicit CUA request in the SAME thread MUST regain all cua_* tools
     // AND inject the post-history authoritative CUA status instruction!
-    const t2 = await runtime.taskCoordinator.command({
+    const t2 = await runtime.taskCoordinator!.command({
       threadId: thread.id,
       intent: 'auto',
       idempotencyKey: 'turn-2-cua',
       request: { prompt: USER_2048_CUA_PROMPT, displayText: USER_2048_CUA_PROMPT, mode: 'agent' }
     })
-    expect(t2.turn?.turnId).toBeTruthy()
-    const settled2 = await waitForTurnSettlement(runtime, t2.turn!.threadId, t2.turn!.turnId)
+    const t2Ref = expectStartedTurn(t2)
+    const settled2 = await waitForTurnSettlement(runtime, t2Ref.threadId, t2Ref.turnId)
     expect(settled2.status).toBe('completed')
 
     const call2 = mock.captured.at(-1)!
@@ -350,21 +354,21 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
       }
     }, null, 2))
 
-    const opts = parseServeOptions(['--data-dir', dir, '--insecure', '--model', 'deepseek-v4-flash'])
+    const opts = parseServeOptions([
+      '--data-dir', dir, '--insecure',
+      '--model', 'deepseek-v4-flash',
+      '--sandbox-mode', 'workspace-write',
+      '--approval-policy', 'auto'
+    ])
     const runtime = await createKunServeRuntime({
-      dataDir: dir,
-      configPath: opts.configPath,
-      model: opts.model,
+      ...opts,
       baseUrl: mock.baseUrl,
       apiKey: 'test-key',
       endpointFormat: 'chat_completions',
       insecure: true,
-      runtimeToken: '',
-      approvalPolicy: 'auto',
-      sandboxMode: 'workspace-write',
-      capabilities: opts.capabilities
+      runtimeToken: ''
     })
-    cleanups.push(() => runtime.shutdown())
+    cleanups.push(async () => { await runtime.shutdown?.() })
 
     const thread = await runtime.threadService.create({
       workspace: dir,
@@ -377,14 +381,14 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
     // Even when a URL is present (triggering requiresWebEvidence=true), a CUA-blocked reply
     // must transition cleanly to waiting_user in 1 attempt — NEVER 7 repeated paragraphs + turn_failed!
     const urlPrompt = '用 cua 打开 https://play2048.co/ 帮我玩一把 2048'
-    const res = await runtime.taskCoordinator.command({
+    const res = await runtime.taskCoordinator!.command({
       threadId: thread.id,
       intent: 'auto',
       idempotencyKey: 'cua-disabled-url',
       request: { prompt: urlPrompt, displayText: urlPrompt, mode: 'agent' }
     })
-    expect(res.turn?.turnId).toBeTruthy()
-    const settled = await waitForTurnSettlement(runtime, res.turn!.threadId, res.turn!.turnId)
+    const turnRef = expectStartedTurn(res)
+    const settled = await waitForTurnSettlement(runtime, turnRef.threadId, turnRef.turnId)
     expect(settled.status).toBe('completed')
     expect(mock.captured).toHaveLength(1)
   })
