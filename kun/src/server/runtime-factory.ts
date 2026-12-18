@@ -145,6 +145,7 @@ import { ManagedDwsRuntime } from '../services/managed-dws-runtime.js'
 import { EgoBrowserRuntime } from '../services/ego-browser-runtime.js'
 import { ManagedBrowserSkillRuntime } from '../services/managed-browser-skill-runtime.js'
 import { ManagedCuaDriverRuntime } from '../services/managed-cua-driver-runtime.js'
+import { isExplicitCuaRequest } from '../contracts/cua-driver.js'
 import { isBrowserTask } from '../contracts/browser-skill.js'
 import { taskReadOnlySourceOrigins, taskReadOnlySourceUrls, taskUserProvidedSourceUrls } from '../contracts/task-source-intent.js'
 import { verifiedWebSearchResultUrls } from '../services/web-search-result-authority.js'
@@ -1017,9 +1018,13 @@ export async function createKunServeRuntime(
     const effects = accepted?.requiredEffects ?? (accepted?.target
       ? [{ provider: accepted.provider, operation: accepted.operation, target: accepted.target }] : [])
     const externalTargets = effects.map(effect => externalTargetGrantKey(effect.provider, effect.operation, effect.target))
-    const egoTask = Boolean(turn && egoRuntime.selectsForPublicRead(turn.prompt, task?.authority?.browserScope,
+    const cuaState = cuaDriverRuntime.state()
+    const cuaReady = cuaState.enabled && cuaState.state === 'ready'
+    const explicitBrowserConnector = Boolean(turn && /(?:browser|broswer|browse)[-_ ]?skill|\bego[-_ ]?browser\b/i.test(turn.prompt))
+    const preferCuaOverBrowser = Boolean(turn && cuaReady && isExplicitCuaRequest(turn.prompt) && !explicitBrowserConnector && !task?.authority?.browserScope)
+    const egoTask = Boolean(!preferCuaOverBrowser && turn && egoRuntime.selectsForPublicRead(turn.prompt, task?.authority?.browserScope,
       Boolean(task?.acceptance.requiresWebEvidence && permittedTaskSourceOrigins.length)))
-    const browserTask = Boolean(turn && (egoTask || isBrowserTask(turn.prompt) || task?.authority?.browserScope))
+    const browserTask = Boolean(!preferCuaOverBrowser && turn && (egoTask || isBrowserTask(turn.prompt) || task?.authority?.browserScope))
     const userSourceUrls = task ? taskUserProvidedSourceUrls(task.goal, taskController.taskInputs(task.id)) : []
     const browserFallback = turn && task?.activeTurnId === turnId && !browserTask && !selectedProviderId && !task.scheduledBy
       ? browserRuntime.sourceReadScope(userSourceUrls)
@@ -1158,7 +1163,10 @@ export async function createKunServeRuntime(
       const scheduled = thread ? await taskScheduleService?.executionScopeForThread(thread.id) : undefined
       const activeBrowserScope=thread?taskRepository.findActiveByThread(thread.id)?.authority?.browserScope:undefined
       const selectedScope=activeBrowserScope??scheduled?.browserScope??sourceTask?.authority?.browserScope
-      const browser = egoRuntime.selected(text,selectedScope) ? await egoRuntime.preflight(text,thread,selectedScope) : await browserRuntime.preflight(text, thread, scheduled?.browserScope, sourceTask)
+      const cuaState = cuaDriverRuntime.state()
+      const explicitBrowserConnector = /(?:browser|broswer|browse)[-_ ]?skill|\bego[-_ ]?browser\b/i.test(text)
+      const preferCuaOverBrowser = Boolean(!selectedScope && !explicitBrowserConnector && cuaState.enabled && cuaState.state === 'ready' && isExplicitCuaRequest(text))
+      const browser = preferCuaOverBrowser ? null : egoRuntime.selected(text,selectedScope) ? await egoRuntime.preflight(text,thread,selectedScope) : await browserRuntime.preflight(text, thread, scheduled?.browserScope, sourceTask)
       if (browser) return browser
       if (externalTaskIntent(text)?.provider === 'dingtalk') {
         return useDws() || !dingtalkRuntime.state().enabled ? dwsRuntime.preflight(text) : dingtalkRuntime.preflight(text)

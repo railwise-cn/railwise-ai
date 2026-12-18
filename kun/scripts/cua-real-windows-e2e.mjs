@@ -24,6 +24,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { CuaDriverCapabilityConfig } from '../dist/contracts/cua-driver.js'
 import { ManagedCuaDriverRuntime } from '../dist/services/managed-cua-driver-runtime.js'
 import { computePngPixelDiff } from '../dist/adapters/tool/cua-driver-tool-provider.js'
+import { parseServeOptions } from '../dist/cli/serve.js'
+import { createKunServeRuntime } from '../dist/server/runtime-factory.js'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(SCRIPT_DIR, '..', '..')
@@ -889,8 +891,164 @@ async function main() {
       return { pid, wid, zoomImages: zoomRes.images?.length ?? 0, screenshot: zoomImg }
     })
 
+    // ──────────────────────────────────────────────────────────────────────────
+    // Scenario 9: Full-Stack App Runtime (config.json -> kun -> TaskCoordinator
+    //             -> AgentLoop -> REAL cua-driver.exe) on User's Exact 2048 Prompt!
+    // ──────────────────────────────────────────────────────────────────────────
+    await runScenario('S9', 'Full-Stack kun Runtime + TaskCoordinator + AgentLoop + Real cua-driver.exe (2048 Prompt)', async () => {
+      const fsDataDir = mkdtempSync(join(tmpdir(), 'railwise-cua-fullstack-e2e-'))
+      const captured = []
+      const mockLlm = createServer((req, res) => {
+        let body = ''
+        req.on('data', (chunk) => { body += String(chunk) })
+        req.on('end', () => {
+          const parsed = JSON.parse(body)
+          const tools = Array.isArray(parsed.tools) ? parsed.tools : []
+          const toolNames = tools.map((t) => t?.function?.name || t?.name).filter(Boolean)
+          const messagesText = JSON.stringify(parsed.messages ?? [])
+          captured.push({ toolNames, messagesText })
+          const step = captured.length
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+          const send = (delta, finishReason) => {
+            res.write(`data: ${JSON.stringify({
+              id: `chatcmpl-s9-${step}`,
+              object: 'chat.completion.chunk',
+              created: 1,
+              model: parsed.model,
+              choices: [{ index: 0, delta, finish_reason: finishReason }]
+            })}\n\n`)
+          }
+          if (step === 1) {
+            send({
+              role: 'assistant',
+              tool_calls: [{
+                index: 0,
+                id: 'call_s9_desktop',
+                type: 'function',
+                function: { name: 'cua_get_desktop_state', arguments: JSON.stringify({ max_image_dimension: 1024 }) }
+              }]
+            }, null)
+            send({}, 'tool_calls')
+          } else if (step === 2) {
+            send({
+              role: 'assistant',
+              tool_calls: [{
+                index: 0,
+                id: 'call_s9_key',
+                type: 'function',
+                function: { name: 'cua_press_key', arguments: JSON.stringify({ key: 'ArrowRight' }) }
+              }]
+            }, null)
+            send({}, 'tool_calls')
+          } else {
+            send({ role: 'assistant', content: '已通过电脑操控实机读取桌面并执行了一步 2048 右移操作。' }, null)
+            send({}, 'stop')
+          }
+          res.write('data: [DONE]\n\n')
+          res.end()
+        })
+      })
+      let kunRuntime = null
+      try {
+        await new Promise((resolveListen) => mockLlm.listen(0, '127.0.0.1', resolveListen))
+        const llmPort = mockLlm.address().port
+        const fullStackCfg = {
+          capabilities: {
+            cuaDriver: CuaDriverCapabilityConfig.parse({
+              enabled: true,
+              userDisabled: false,
+              source: 'managed',
+              executablePath: opts.driverPath,
+              version: '0.76.1',
+              executionMode: 'act',
+              deliveryPreference: 'foreground',
+              state: 'ready',
+              revision: 1
+            }),
+            browserSkill: { enabled: false, state: 'not_installed' },
+            web: { enabled: true, fetchEnabled: true, searchEnabled: true }
+          }
+        }
+        writeFileSync(join(fsDataDir, 'config.json'), `${JSON.stringify(fullStackCfg, null, 2)}\n`, 'utf8')
+        const serveOpts = parseServeOptions([
+          '--data-dir', fsDataDir, '--insecure',
+          '--model', 'deepseek-v4-flash',
+          '--sandbox-mode', 'workspace-write',
+          '--approval-policy', 'auto'
+        ])
+        kunRuntime = await createKunServeRuntime({
+          dataDir: fsDataDir,
+          configPath: serveOpts.configPath,
+          model: serveOpts.model,
+          baseUrl: `http://127.0.0.1:${llmPort}/v1`,
+          apiKey: 'e2e-test-key',
+          endpointFormat: 'chat_completions',
+          insecure: true,
+          runtimeToken: '',
+          approvalPolicy: 'auto',
+          sandboxMode: 'workspace-write',
+          capabilities: serveOpts.capabilities
+        })
+        const thread = await kunRuntime.threadService.create({
+          workspace: fsDataDir,
+          model: 'deepseek-v4-flash',
+          mode: 'agent',
+          approvalPolicy: 'auto',
+          sandboxMode: 'workspace-write'
+        })
+        const exactPrompt = '你会玩 2048 游戏吗？用 cua 给我打开一个网页版的 2048 游戏页面，然后帮我玩一把，一步一步带着我来操作。你来操作，我来看'
+        const cmdRes = await kunRuntime.taskCoordinator.command({
+          threadId: thread.id,
+          intent: 'auto',
+          idempotencyKey: 's9-fullstack-2048',
+          request: { prompt: exactPrompt, displayText: exactPrompt, mode: 'agent' }
+        })
+        assert(cmdRes.kind !== 'capability_required', `BrowserSkill hijacked CUA prompt: ${JSON.stringify(cmdRes)}`)
+        assert(cmdRes.turn?.turnId, `Expected turnId from taskCoordinator, got: ${JSON.stringify(cmdRes)}`)
+
+        let settledTurn = null
+        const deadline = Date.now() + 45_000
+        while (Date.now() < deadline) {
+          const latest = await kunRuntime.threadService.get(cmdRes.turn.threadId)
+          const t = latest?.turns.find((candidate) => candidate.id === cmdRes.turn.turnId)
+          if (t && !['running', 'queued'].includes(t.status)) {
+            settledTurn = t
+            break
+          }
+          await sleep(100)
+        }
+        assert(settledTurn, 'Full-stack S9 turn did not settle within 45s')
+        assert(settledTurn.status === 'completed', `Expected S9 turn completed, got ${settledTurn.status}: ${settledTurn.error ?? ''}`)
+        assert(captured.length === 3, `Expected exactly 3 LLM steps (desktop->key->final) with zero retry spam, got ${captured.length}`)
+
+        const cuaToolsAdvertised = captured[0].toolNames.filter((n) => n.startsWith('cua_'))
+        assert(cuaToolsAdvertised.length >= 20, `Expected >=20 cua_* tools in wire request, got ${cuaToolsAdvertised.length}`)
+        assert(captured[0].messagesText.includes('[Authoritative CUA Status — Current Turn]'), 'Missing post-history authoritative CUA status instruction')
+
+        const toolResults = (settledTurn.items ?? []).filter((item) => item.kind === 'tool_result')
+        const desktopItem = toolResults.find((item) => item.toolName === 'cua_get_desktop_state')
+        const keyItem = toolResults.find((item) => item.toolName === 'cua_press_key')
+        assert(desktopItem && desktopItem.isError !== true, `Full-stack cua_get_desktop_state failed: ${JSON.stringify(desktopItem)}`)
+        assert(keyItem && keyItem.isError !== true, `Full-stack cua_press_key failed: ${JSON.stringify(keyItem)}`)
+        return {
+          commandKind: cmdRes.kind,
+          turnStatus: settledTurn.status,
+          llmCalls: captured.length,
+          cuaToolsAdvertised: cuaToolsAdvertised.length,
+          realDesktopCaptured: true,
+          realKeyDispatched: true
+        }
+      } finally {
+        if (kunRuntime) {
+          await kunRuntime.shutdown().catch(() => undefined)
+        }
+        try { mockLlm.close() } catch { /* ignore */ }
+        try { rmSync(fsDataDir, { recursive: true, force: true }) } catch { /* ignore */ }
+      }
+    })
+
     report.ok = true
-    console.log('\nALL 8 REAL-WINDOWS CUA E2E SCENARIOS PASSED!')
+    console.log('\nALL 9 REAL-WINDOWS CUA E2E SCENARIOS PASSED!')
   } finally {
     report.finishedAt = new Date().toISOString()
     try {

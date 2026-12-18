@@ -1,3 +1,4 @@
+import { isExplicitCuaRequest } from './cua-driver.js'
 import type { TaskInput } from './tasks.js'
 
 /** Browser-neutral source intent. Rendering a local file is not external research. */
@@ -119,6 +120,7 @@ export function requiresWebSourceEvidence(text: string): boolean {
   if (explanatory.test(text.trim())) return false
   if (asksForExternalRead(text) || asksForObservedFeedSummary(text)) return true
   if (isLocalHtmlCreativeRequest(text)) return false
+  if (isExplicitCuaRequest(text) && !browserTool.test(text)) return false
   return browserTool.test(text) || /浏览器|网页.*(?:点击|填写|填表|操作|截图|提取|打开)|(?:点击|填写|填表|操作|截图|提取).*网页|\b(?:chrome|edge)\b/i.test(text)
 }
 

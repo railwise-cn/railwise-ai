@@ -237,7 +237,8 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     match: /^(?:edge|msedge(?:\.exe)?|microsoft\s*edge|浏览器)$/i,
     win32: {
       displayName: 'Microsoft Edge',
-      primaryArgs: { name: 'msedge.exe' }
+      primaryArgs: { name: 'msedge.exe' },
+      fallbackArgs: { name: 'chrome.exe' }
     },
     darwin: {
       displayName: 'Safari',
@@ -248,7 +249,8 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     match: /^(?:chrome|google\s*chrome|谷歌浏览器|chrome\.exe)$/i,
     win32: {
       displayName: 'Google Chrome',
-      primaryArgs: { name: 'chrome.exe' }
+      primaryArgs: { name: 'chrome.exe' },
+      fallbackArgs: { name: 'msedge.exe' }
     },
     darwin: {
       displayName: 'Google Chrome',
@@ -369,6 +371,40 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
   }
 ]
 
+function resolveWindowsBrowserSafeSpawn(
+  preferred: 'chrome' | 'edge',
+  rawUrls: unknown
+): { command: string; args: string[] } | undefined {
+  const safeUrls = Array.isArray(rawUrls)
+    ? rawUrls
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter((item) => /^https?:\/\/\S+$/i.test(item) && !isBlockedBrowserScriptPayload(item))
+    : []
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files'
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
+  const localAppData = process.env.LOCALAPPDATA || ''
+  const chromePaths = [
+    `${programFiles}\\Google\\Chrome\\Application\\chrome.exe`,
+    `${programFilesX86}\\Google\\Chrome\\Application\\chrome.exe`,
+    ...(localAppData ? [`${localAppData}\\Google\\Chrome\\Application\\chrome.exe`] : [])
+  ]
+  const edgePaths = [
+    `${programFilesX86}\\Microsoft\\Edge\\Application\\msedge.exe`,
+    `${programFiles}\\Microsoft\\Edge\\Application\\msedge.exe`,
+    ...(localAppData ? [`${localAppData}\\Microsoft\\Edge\\Application\\msedge.exe`] : [])
+  ]
+  const candidates = preferred === 'chrome'
+    ? [...chromePaths, ...edgePaths]
+    : [...edgePaths, ...chromePaths]
+  for (const exe of candidates) {
+    if (existsSync(exe)) {
+      return { command: exe, args: safeUrls }
+    }
+  }
+  return undefined
+}
+
 /**
  * Resolves cross-platform Chinese & English desktop application aliases
  * (e.g. `画图`/`画布` -> Win11 Paint AUMID + `mspaint.exe` fallback).
@@ -388,11 +424,16 @@ export function resolveCrossPlatformAppLaunch(
     const extra: Record<string, unknown> = {}
     if (Array.isArray(rawArgs.urls)) extra.urls = rawArgs.urls
     if (Array.isArray(rawArgs.additional_arguments)) extra.additional_arguments = rawArgs.additional_arguments
+    const browserSafeSpawn =
+      platform === 'win32' && !plan.safeSpawn && (plan.displayName === 'Google Chrome' || plan.displayName === 'Microsoft Edge')
+        ? resolveWindowsBrowserSafeSpawn(plan.displayName === 'Google Chrome' ? 'chrome' : 'edge', rawArgs.urls)
+        : undefined
+    const effectiveSafeSpawn = plan.safeSpawn ?? browserSafeSpawn
     return {
       displayName: plan.displayName,
       primaryArgs: { ...extra, ...plan.primaryArgs },
       ...(plan.fallbackArgs ? { fallbackArgs: { ...extra, ...plan.fallbackArgs } } : {}),
-      ...(plan.safeSpawn ? { safeSpawn: plan.safeSpawn } : {})
+      ...(effectiveSafeSpawn ? { safeSpawn: effectiveSafeSpawn } : {})
     }
   }
   return null
@@ -2183,8 +2224,10 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           }
         }
         // General-purpose already-running window recovery: if launch_app failed (e.g. app not in PATH),
-        // check if a matching window is already open on desktop and activate it directly!
-        if (failedLaunch(rawResult)) {
+        // check if a matching window is already open on desktop and activate it directly —
+        // EXCEPT when explicit `urls` were requested and `safeSpawn` can open the URL cleanly in a new tab!
+        const hasRequestedUrls = Array.isArray(rawArgs.urls) && rawArgs.urls.some((u) => typeof u === 'string' && u.trim().length > 0)
+        if (failedLaunch(rawResult) && !(hasRequestedUrls && launchPlan?.safeSpawn)) {
           const existingMatchers = buildLaunchWindowMatchers(rawArgs, launchPlan)
           if (existingMatchers.length > 0) {
             try {

@@ -73,6 +73,7 @@ import {
 } from './runtime/managed-runtime-adapter'
 import { getManagedRuntimeActualPort, resolveManagedRuntimeDataDir, setManagedDwsEnabled, syncManagedDwsCapability, syncManagedLarkCapability, syncManagedBrowserSkillCapability, syncManagedCuaDriverCapability, syncManagedSkillCapability } from './managed-runtime-process'
 import { getManagedBrowserSkillService } from './services/managed-browser-skill-service'
+import { getManagedCuaDriverService } from './services/managed-cua-driver-service'
 import { getCuaOverlayService } from './services/cua-overlay-service'
 import { disposeBrowserAfterRuntimeStop } from './runtime/browser-daemon-preservation'
 import { createConfirmedQuit, stopRuntimeAfterCleanup } from './runtime/confirmed-shutdown'
@@ -1137,15 +1138,53 @@ async function ensureRuntimeOnce(settings: AppSettingsV1): Promise<void> {
   await ensureManagedRuntime(settings)
 }
 
+let lastCuaSyncedRuntimeUrl: string | null = null
+
+async function syncCuaDriverIntoRunningRuntime(settings: AppSettingsV1): Promise<void> {
+  try {
+    const diagnosed = await getManagedCuaDriverService().diagnose()
+    const { permissions: _permissions, systemInstallation: _sys, ...status } = diagnosed.status
+    const dataDir = candidateRuntimePaths
+      ? join(candidateRuntimePaths.workwiseHome, 'runtime')
+      : resolveManagedRuntimeDataDir(resolveManagedRuntimeSettings(settings))
+    await syncManagedCuaDriverCapability(dataDir, status)
+    const baseUrl = getRuntimeBaseUrlForSettings(settings)
+    const response = await fetch(`${baseUrl}/v1/connectors/cua-driver/refresh`, {
+      method: 'POST',
+      headers: runtimeAuthHeaders(settings),
+      signal: AbortSignal.timeout(5_000)
+    })
+    if (response.ok) {
+      lastCuaSyncedRuntimeUrl = baseUrl
+      getCuaOverlayService().setEnabled(status.enabled && status.showVisualOverlay)
+    } else {
+      logWarn('cua-driver', 'Runtime CUA refresh returned non-OK status during ensureManagedRuntime', {
+        status: response.status
+      })
+    }
+  } catch (error) {
+    logWarn('cua-driver', 'Failed to sync CUA Driver into running Runtime', {
+      message: error instanceof Error ? error.message : String(error)
+    })
+  }
+}
+
 async function ensureManagedRuntime(settings: AppSettingsV1): Promise<void> {
   const runtime = getManagedRuntimeSettings(settings)
 
   const healthy = await waitForRuntimeHealth(settings, 2_000)
   if (healthy) {
     const threadApi = await probeThreadApi(settings)
-    if (threadApi.ok) return
+    if (threadApi.ok) {
+      const baseUrl = getRuntimeBaseUrlForSettings(settings)
+      if (lastCuaSyncedRuntimeUrl !== baseUrl) {
+        await syncCuaDriverIntoRunningRuntime(settings)
+      }
+      return
+    }
     throw runtimeJsonError(threadApi.error, threadApi.message)
   }
+  lastCuaSyncedRuntimeUrl = null
 
   // Local deterministic tools use Runtime authentication, not a model provider key.
   if (!runtime.autoStart) {
@@ -1181,6 +1220,7 @@ async function ensureManagedRuntime(settings: AppSettingsV1): Promise<void> {
   if (!threadApi.ok) {
     throw runtimeJsonError(threadApi.error, threadApi.message)
   }
+  await syncCuaDriverIntoRunningRuntime(settings)
 }
 
 function createWindow(options: { suppressInitialShow?: boolean } = {}): void {

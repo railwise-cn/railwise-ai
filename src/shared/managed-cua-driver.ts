@@ -57,6 +57,7 @@ export type ManagedCuaDriverResult = {
   ok: boolean
   status: ManagedCuaDriverStatus
   message?: string
+  runtimeSynced?: boolean
 }
 
 export type CuaDriverConfigureRequest = {

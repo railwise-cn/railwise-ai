@@ -2014,9 +2014,20 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   const refreshCua = async (result: import('../../shared/managed-cua-driver').ManagedCuaDriverResult) => {
     const { permissions: _permissions, systemInstallation: _sys, ...status } = result.status
     getCuaOverlayService().setEnabled(status.enabled && status.showVisualOverlay)
-    try { await options.refreshCuaDriver?.(status) }
-    catch { return { ...result, ok: false, message: '电脑操控配置已保存，Runtime 刷新失败。请重新检查状态。' } }
-    return result
+    try {
+      await options.refreshCuaDriver?.(status)
+      return { ...result, runtimeSynced: true }
+    } catch (error) {
+      logError('cua-driver', 'Failed to refresh CUA Driver in Runtime', {
+        message: error instanceof Error ? error.message : String(error)
+      })
+      return {
+        ...result,
+        ok: false,
+        runtimeSynced: false,
+        message: '电脑操控配置已保存，Runtime 刷新失败。请重新检查状态。'
+      }
+    }
   }
   ipcMain.handle('tool:cua-driver:diagnose', async () => refreshCua(await getManagedCuaDriverService().diagnose()))
   ipcMain.handle('tool:cua-driver:install', async () => refreshCua(await getManagedCuaDriverService().install()))
