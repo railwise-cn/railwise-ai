@@ -83,18 +83,39 @@ function extractTextFromToolResult(res) {
   const out = res?.output
   if (typeof out === 'string') return out
   if (out && typeof out === 'object') {
+    const parts = []
+    if (out.structuredContent && typeof out.structuredContent === 'object') {
+      if (typeof out.structuredContent.text === 'string') {
+        parts.push(out.structuredContent.text)
+      }
+      parts.push(JSON.stringify(out.structuredContent))
+    }
     if (Array.isArray(out.content)) {
-      const texts = out.content
-        .filter((c) => c && typeof c === 'object' && typeof c.text === 'string')
-        .map((c) => c.text)
-      if (texts.length) return texts.join('\n')
+      for (const c of out.content) {
+        if (c && typeof c === 'object' && typeof c.text === 'string') {
+          parts.push(c.text)
+        }
+      }
     }
-    if (out.structuredContent) {
-      return JSON.stringify(out.structuredContent)
-    }
+    if (parts.length > 0) return parts.join('\n')
     return JSON.stringify(out)
   }
   return ''
+}
+
+function parseScreenSize(res) {
+  const sc = res?.output?.structuredContent
+  const w = Number(sc?.width ?? sc?.screen_width ?? sc?.logical_width ?? res?.output?.width)
+  const h = Number(sc?.height ?? sc?.screen_height ?? sc?.logical_height ?? res?.output?.height)
+  if (Number.isFinite(w) && w >= 640 && Number.isFinite(h) && h >= 480) {
+    return { width: Math.round(w), height: Math.round(h) }
+  }
+  const txt = extractTextFromToolResult(res)
+  const m = txt.match(/(\d{3,5})\s*[x×]\s*(\d{3,5})/i)
+  if (m) {
+    return { width: Number(m[1]), height: Number(m[2]) }
+  }
+  return { width: 1024, height: 768 }
 }
 
 function parseWindowsFromResult(res) {
@@ -329,6 +350,7 @@ async function main() {
     }
   }
 
+  let screenSize = { width: 1024, height: 768 }
   let notepadPid = null
   let edgeProcess = null
   let formProc = null
@@ -360,6 +382,8 @@ async function main() {
 
       const screenRes = await toolByName('cua_get_screen_size').execute({}, ctx)
       assert(!screenRes.isError, `cua_get_screen_size failed: ${summarizeOutput(screenRes)}`)
+      screenSize = parseScreenSize(screenRes)
+      console.log(`  [S1] Detected screen size: ${screenSize.width}x${screenSize.height}`)
 
       if (opts.mode === 'windows-full') {
         const deskRes = await toolByName('cua_get_desktop_state').execute({ max_image_dimension: 1280 }, ctx)
@@ -431,13 +455,17 @@ async function main() {
       notepadWindowId = Number(np.window_id ?? np.windowId ?? np.id)
       assert(Number.isFinite(notepadPid) && Number.isFinite(notepadWindowId), `Invalid Notepad pid/wid: ${JSON.stringify(np)}`)
 
+      const npX = Math.round(screenSize.width * 0.08)
+      const npY = Math.round(screenSize.height * 0.08)
+      const npW = Math.round(screenSize.width * 0.72)
+      const npH = Math.round(screenSize.height * 0.65)
       const frameRes = await toolByName('cua_set_window_frame').execute({
         pid: notepadPid,
         window_id: notepadWindowId,
-        x: 90,
-        y: 70,
-        width: 720,
-        height: 460
+        x: npX,
+        y: npY,
+        width: npW,
+        height: npH
       }, ctx)
       assert(!frameRes.isError, `cua_set_window_frame failed: ${summarizeOutput(frameRes)}`)
 
@@ -459,8 +487,8 @@ async function main() {
       await toolByName('cua_bring_to_front').execute({ pid: notepadPid, window_id: notepadWindowId }, ctx)
       await sleep(250)
 
-      // Click inside Notepad editor area (window is at 90,70 size 720x460 -> center ~ 450, 300)
-      const clickRes = await toolByName('cua_click').execute({ relative: true, x: 380, y: 380 }, ctx)
+      // Click inside Notepad editor area (proportional window at 8%..80% x 8%..73% -> center ~ rel 440, 400)
+      const clickRes = await toolByName('cua_click').execute({ relative: true, x: 440, y: 400 }, ctx)
       assert(!clickRes.isError, `click notepad editor failed: ${summarizeOutput(clickRes)}`)
       await sleep(200)
 
@@ -534,6 +562,10 @@ async function main() {
       const ctx = makeCtx('thr_e2e_main', 'turn_s4')
       formScriptPath = join(tmpdir(), `railwise-e2e-canvas-${process.pid}.ps1`)
       formDoneFlag = join(tmpdir(), `railwise-e2e-canvas-stop-${process.pid}.flag`)
+      const canvasX = Math.round(screenSize.width * 0.14)
+      const canvasY = Math.round(screenSize.height * 0.12)
+      const canvasW = Math.round(screenSize.width * 0.72)
+      const canvasH = Math.round(screenSize.height * 0.72)
       const canvasPs1 = [
         '$ErrorActionPreference = "Stop"',
         'Add-Type -AssemblyName System.Windows.Forms',
@@ -546,7 +578,7 @@ async function main() {
         'public static class E2eDpi { [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr ctx); }',
         '"@ -Language CSharp',
         'try { [E2eDpi]::SetProcessDpiAwarenessContext((New-Object System.IntPtr(-4))) | Out-Null } catch {}',
-        '$bmp = New-Object System.Drawing.Bitmap(640, 420)',
+        `$bmp = New-Object System.Drawing.Bitmap(${canvasW}, ${canvasH})`,
         '$g = [System.Drawing.Graphics]::FromImage($bmp)',
         '$g.Clear([System.Drawing.Color]::White)',
         '$pen = New-Object System.Drawing.Pen([System.Drawing.Color]::Black, 4)',
@@ -559,8 +591,8 @@ async function main() {
         '$form.Text = "RailWise CUA Paint Canvas E2E"',
         '$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle',
         '$form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual',
-        '$form.Location = New-Object System.Drawing.Point(160, 120)',
-        '$form.ClientSize = New-Object System.Drawing.Size(640, 420)',
+        `$form.Location = New-Object System.Drawing.Point(${canvasX}, ${canvasY})`,
+        `$form.ClientSize = New-Object System.Drawing.Size(${canvasW}, ${canvasH})`,
         '$form.TopMost = $true',
         '$pb = New-Object System.Windows.Forms.PictureBox',
         '$pb.Dock = [System.Windows.Forms.DockStyle]::Fill',
@@ -685,6 +717,10 @@ async function main() {
       const ctx = makeCtx('thr_e2e_main', 'turn_s5')
       // Launch Edge with dedicated isolated profile dir via launch_app (testing URL launch!)
       const edgeProfile = join(dataDir, 'edge-2048-profile')
+      const edgeW = Math.round(screenSize.width * 0.86)
+      const edgeH = Math.round(screenSize.height * 0.86)
+      const edgeX = Math.round(screenSize.width * 0.07)
+      const edgeY = Math.round(screenSize.height * 0.05)
       const launchRes = await toolByName('cua_launch_app').execute({
         name: 'msedge.exe',
         urls: [gameUrl],
@@ -694,8 +730,8 @@ async function main() {
           '--no-default-browser-check',
           '--disable-fre',
           '--disable-sync',
-          '--window-size=900,700',
-          '--window-position=60,40'
+          `--window-size=${edgeW},${edgeH}`,
+          `--window-position=${edgeX},${edgeY}`
         ]
       }, ctx)
       assert(!launchRes.isError, `cua_launch_app(msedge) failed: ${summarizeOutput(launchRes)}`)
