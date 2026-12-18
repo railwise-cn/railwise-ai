@@ -73,8 +73,10 @@ function summarizeOutput(res) {
 function saveFirstImage(res, targetPath) {
   const img = Array.isArray(res?.images) ? res.images[res.images.length - 1] : undefined
   if (img?.path && existsSync(img.path)) {
-    copyFileSync(img.path, targetPath)
-    return targetPath
+    const ext = img.path.toLowerCase().endsWith('.jpg') || img.path.toLowerCase().endsWith('.jpeg') ? '.jpg' : '.png'
+    const finalPath = targetPath.replace(/\.(?:png|jpe?g)$/i, '') + ext
+    copyFileSync(img.path, finalPath)
+    return finalPath
   }
   return null
 }
@@ -882,7 +884,9 @@ async function main() {
         y2: 220
       }, ctx)
       assert(!zoomRes.isError, `cua_zoom failed on Windows: ${summarizeOutput(zoomRes)}`)
-      return { pid, wid, zoomImages: zoomRes.images?.length ?? 0 }
+      assert((zoomRes.images?.length ?? 0) > 0, `cua_zoom returned no zoomed image: ${summarizeOutput(zoomRes)}`)
+      const zoomImg = saveFirstImage(zoomRes, join(opts.outDir, '08-zoom-2048.jpg'))
+      return { pid, wid, zoomImages: zoomRes.images?.length ?? 0, screenshot: zoomImg }
     })
 
     report.ok = true

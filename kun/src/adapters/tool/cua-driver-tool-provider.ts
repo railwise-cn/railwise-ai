@@ -2084,6 +2084,45 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         }
       }
 
+      // Auto-heal missing window screenshot context on `zoom`:
+      // cua-driver's `zoom` requires a prior `get_window_state` screenshot in the same session.
+      // If none exists yet (e.g. direct zoom after list_windows or driver respawn), capture a
+      // lightweight window screenshot in the same session and retry `zoom` transparently once!
+      if (
+        wireMethod === 'zoom' &&
+        isRecord(rawResult) &&
+        rawResult.isError === true &&
+        /no screenshot of window|screenshot_context_missing/i.test(extractTextSummary(rawResult))
+      ) {
+        const zoomPid = toSafeInt(forwardedArgs.pid)
+        const zoomWid = toSafeInt(forwardedArgs.window_id)
+        if (zoomPid !== undefined && zoomWid !== undefined) {
+          try {
+            await client.callTool(
+              {
+                name: 'get_window_state',
+                arguments: {
+                  pid: zoomPid,
+                  window_id: zoomWid,
+                  include_screenshot: true,
+                  include_accessibility_tree: false,
+                  session: typeof forwardedArgs.session === 'string' && forwardedArgs.session.trim()
+                    ? forwardedArgs.session.trim()
+                    : 'RailWise AI'
+                }
+              },
+              { signal: context.abortSignal, timeout: Math.min(effectiveCallTimeoutMs, 15_000) }
+            )
+            rawResult = await client.callTool(
+              { name: 'zoom', arguments: forwardedArgs },
+              { signal: context.abortSignal, timeout: effectiveCallTimeoutMs }
+            )
+          } catch (err) {
+            if (context.abortSignal.aborted) throw err
+          }
+        }
+      }
+
       // Self-occlusion auto-heal: if RailWise AI's main window was still minimizing
       // when get_desktop_state ran, wait briefly, re-front last target window, and re-capture once.
       if (wireMethod === 'get_desktop_state' && detectDesktopFrontmostSelf(rawResult, selfPidSet())) {
@@ -3621,7 +3660,7 @@ const WINDOWS_DRIVER_ARG_ALLOWLIST: Record<string, readonly string[]> = {
   clipboard_read: ['include_text'],
   clipboard_write: ['file_path', 'image_path', 'text'],
   verify_state: ['expect', 'include_screenshot', 'pid', 'session', 'stable_samples', 'timeout_ms', 'window_id'],
-  zoom: ['pid', 'window_id', 'x1', 'x2', 'y1', 'y2'],
+  zoom: ['pid', 'session', 'window_id', 'x1', 'x2', 'y1', 'y2'],
   run_steps: ['app', 'delay_ms', 'delivery_mode', 'foreground_fallback', 'observe', 'pid', 'session', 'steps', 'window', 'window_id'],
   start_session: ['capture_scope', 'cursor_badge', 'cursor_motion', 'cursor_theme', 'session'],
   end_session: ['session']

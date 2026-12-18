@@ -1306,8 +1306,17 @@ describe('CuaDriverToolProvider', () => {
     expect(macDrags[0]!.arguments.post_action_wait).toBe('none')
   })
 
-  it('enforces exact Windows cua-driver.exe schemas (no session on launch/list_windows/bring_to_front/zoom, flattens target), detects unchanged desktop frames, reuses open windows, and attaches structured recovery hints', async () => {
+  it('enforces exact Windows cua-driver.exe schemas (no session on launch/list_windows/bring_to_front, preserves session on zoom, flattens target), detects unchanged desktop frames, reuses open windows, and attaches structured recovery hints', async () => {
     // 1. Platform-exact Windows schema normalization prevents additionalProperties: false rejections across ALL Windows apps!
+    expect(normalizeCuaDriverArgs('zoom', { pid: 123, window_id: 456, x1: 10, y1: 20, x2: 200, y2: 180, session: 'RailWise AI' }, 'foreground', 'win32')).toEqual({
+      pid: 123,
+      window_id: 456,
+      x1: 10,
+      y1: 20,
+      x2: 200,
+      y2: 180,
+      session: 'RailWise AI'
+    })
     expect(normalizeCuaDriverArgs('launch_app', { name: 'excel.exe', aumid: 'X!App', session: 'RailWise AI' }, 'foreground', 'win32')).toEqual({
       name: 'excel.exe',
       aumid: 'X!App'
@@ -1658,5 +1667,66 @@ describe('CuaDriverToolProvider', () => {
     failProbe = true
     const errRes = await checkPerm.execute({ prompt: false }, ctx)
     expect(errRes.isError).toBe(true)
+  })
+
+  it('auto-captures window screenshot in the same session when Windows cua_zoom reports missing screenshot context', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-zoom-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: 'C:\\tools\\cua-driver.exe',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+    const calls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    let hasWindowShot = false
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'win32',
+      foregroundTuckSettleMs: 0,
+      getClient: async () => ({
+        callTool: async (input) => {
+          calls.push(input)
+          if (input.name === 'get_window_state') {
+            hasWindowShot = input.arguments.session === 'RailWise AI' && input.arguments.include_screenshot === true
+            return {
+              content: [{ type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' }],
+              structuredContent: { ok: true }
+            }
+          }
+          if (input.name === 'zoom') {
+            if (!hasWindowShot || input.arguments.session !== 'RailWise AI') {
+              return {
+                isError: true,
+                content: [{ type: 'text', text: 'No screenshot of window 456 in this session: it has not been read yet.' }]
+              }
+            }
+            return {
+              content: [
+                { type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' },
+                { type: 'text', text: 'Zoomed region captured at native resolution.' }
+              ]
+            }
+          }
+          return { content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+    const ctx = makeContext()
+    const zoomTool = provider.tools.find((t) => t.name === 'cua_zoom')!
+    const res = await zoomTool.execute({ pid: 123, window_id: 456, x1: 10, y1: 10, x2: 200, y2: 180 }, ctx)
+    expect(res.isError).toBe(false)
+    expect(res.images?.length).toBeGreaterThan(0)
+    const zoomFlow = calls.filter((c) => c.name !== 'list_windows')
+    expect(zoomFlow.map((c) => c.name)).toEqual(['zoom', 'get_window_state', 'zoom'])
+    expect(zoomFlow[0]!.arguments.session).toBe('RailWise AI')
+    expect(zoomFlow[1]!.arguments.session).toBe('RailWise AI')
+    expect(zoomFlow[2]!.arguments.session).toBe('RailWise AI')
   })
 })
