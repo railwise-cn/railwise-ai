@@ -1,0 +1,62 @@
+name: CUA Real Windows E2E
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/cua-v064-overhaul
+    paths:
+      - 'kun/src/adapters/tool/cua-driver-tool-provider*.ts'
+      - 'kun/src/services/managed-cua-driver-runtime*.ts'
+      - 'kun/src/services/win32-pointer-driver*.ts'
+      - 'kun/src/services/cua-operation-verification*.ts'
+      - 'kun/scripts/cua-real-windows-e2e.mjs'
+      - 'src/main/services/managed-cua-driver-service*.ts'
+      - 'src/main/services/cua-overlay-service*.ts'
+      - '.github/workflows/cua-windows-e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cua-win-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cua-real-windows-e2e:
+    name: Real cua-driver.exe 8-Scenario Windows E2E
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.0'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build kun runtime
+        run: npm --prefix kun run build
+
+      - name: Prepare real MIT cua-driver.exe (win32-x64)
+        run: node scripts/prepare-cua-driver-sidecar.mjs --platform win32 --arch x64
+
+      - name: Run full CUA unit & live Win32 tests on Windows
+        run: |
+          npm test -- --run src/main/services/cua-overlay-service.test.ts src/main/services/managed-cua-driver-service.test.ts
+          npm --prefix kun test -- --run src/services/win32-pointer-driver.test.ts src/services/managed-cua-driver-runtime.test.ts src/adapters/tool/cua-driver-tool-provider.test.ts src/services/cua-operation-verification.test.ts
+
+      - name: Run 8-scenario real cua-driver.exe Windows Desktop E2E
+        run: node kun/scripts/cua-real-windows-e2e.mjs --mode windows-full --out-dir dist/cua-e2e-artifacts
+
+      - name: Upload lightweight E2E report & keyframe screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cua-windows-e2e-artifacts
+          path: dist/cua-e2e-artifacts/
+          retention-days: 7
+          if-no-files-found: warn

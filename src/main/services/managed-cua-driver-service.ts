@@ -905,6 +905,14 @@ export function resolveMacDragTargetMeta(
   }
 }
 
+export function buildSelfTestCheckPermissionsArgs(platform: string): Record<string, unknown> {
+  // Windows cua-driver.exe check_permissions schema enforces additionalProperties: false
+  // and ONLY accepts `prompt` (macOS-only `probe_direct_capture` is rejected on Windows!).
+  return platform === 'darwin'
+    ? { prompt: false, probe_direct_capture: false }
+    : { prompt: false }
+}
+
 async function defaultRunDriverSelfTest(
   input: { executablePath: string; source: 'managed' | 'system'; bundleId: string },
   platform: string,
@@ -932,7 +940,7 @@ async function defaultRunDriverSelfTest(
   try {
     await client.connect(transport)
     const permRaw = await client.callTool(
-      { name: 'check_permissions', arguments: { prompt: false, probe_direct_capture: false } },
+      { name: 'check_permissions', arguments: buildSelfTestCheckPermissionsArgs(platform) },
       undefined,
       { timeout: 10_000 }
     )
@@ -941,6 +949,17 @@ async function defaultRunDriverSelfTest(
       undefined,
       { timeout: 10_000 }
     )
+    const desktopRaw = !isMac
+      ? await client.callTool(
+          { name: 'get_desktop_state', arguments: { max_image_dimension: 320 } },
+          undefined,
+          { timeout: 10_000 }
+        )
+      : undefined
+
+    const permFailed = Boolean(permRaw && typeof permRaw === 'object' && (permRaw as { isError?: unknown }).isError === true)
+    const appsFailed = Boolean(appsRaw && typeof appsRaw === 'object' && (appsRaw as { isError?: unknown }).isError === true)
+    const desktopFailed = Boolean(desktopRaw && typeof desktopRaw === 'object' && (desktopRaw as { isError?: unknown }).isError === true)
 
     const structured = (permRaw && typeof permRaw === 'object' && 'structuredContent' in permRaw
       ? (permRaw as { structuredContent?: Record<string, unknown> }).structuredContent
@@ -948,8 +967,8 @@ async function defaultRunDriverSelfTest(
     const sourceInfo = (structured.source && typeof structured.source === 'object'
       ? structured.source as Record<string, unknown>
       : {})
-    const accessibility = isMac ? structured.accessibility === true : true
-    const screenRecording = isMac ? structured.screen_recording === true : true
+    const accessibility = isMac ? structured.accessibility === true : !permFailed && !appsFailed
+    const screenRecording = isMac ? structured.screen_recording === true : !desktopFailed
     const responsibleBundleId = typeof sourceInfo.responsible_bundle_id === 'string' && sourceInfo.responsible_bundle_id
       ? sourceInfo.responsible_bundle_id
       : undefined

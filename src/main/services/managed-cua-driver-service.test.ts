@@ -5,7 +5,12 @@ import { join } from 'node:path'
 import JSZip from 'jszip'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MAC_PACKAGE_BUNDLE_ID } from '../compat/legacy-metadata'
-import { ManagedCuaDriverService, CUA_DRIVER_VERSION, resolveMacDragTargetMeta } from './managed-cua-driver-service'
+import {
+  ManagedCuaDriverService,
+  CUA_DRIVER_VERSION,
+  buildSelfTestCheckPermissionsArgs,
+  resolveMacDragTargetMeta
+} from './managed-cua-driver-service'
 import type { ManagedDependency } from './managed-dependency-download'
 
 const tempDirs: string[] = []
@@ -349,5 +354,10 @@ describe('ManagedCuaDriverService', () => {
     const rediagnosed = await macReadySvc.diagnose()
     expect(rediagnosed.status.enabled).toBe(false)
     expect(rediagnosed.status.state).toBe('disabled')
+  })
+
+  it('omits macOS-only probe_direct_capture from Windows check_permissions self-test args', () => {
+    expect(buildSelfTestCheckPermissionsArgs('win32')).toEqual({ prompt: false })
+    expect(buildSelfTestCheckPermissionsArgs('darwin')).toEqual({ prompt: false, probe_direct_capture: false })
   })
 })

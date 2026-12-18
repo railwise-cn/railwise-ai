@@ -1436,6 +1436,30 @@ describe('CuaDriverToolProvider', () => {
     const setValCall = driverCalls.find((c) => c.name === 'set_value')
     expect(setValCall?.arguments).toMatchObject({ pid: 6100, element_token: 'snap-win-1:1', value: '宁波阳光采购' })
     expect(setValCall?.arguments).not.toHaveProperty('window_id')
+
+    // 7. cua_scroll without x/y on Windows desktop scope auto-fills numeric (x, y) so Windows scroll.rs never fails with "Missing required integer field pid."
+    const scroll = provider.tools.find((t) => t.name === 'cua_scroll')!
+    const scrollRes = await scroll.execute({ direction: 'down', amount: 4 }, ctx)
+    expect(scrollRes.isError).toBe(false)
+    const scrollCall = driverCalls.find((c) => c.name === 'scroll')
+    expect(scrollCall?.arguments).toMatchObject({ scope: 'desktop', direction: 'down', amount: 4 })
+    expect(typeof scrollCall?.arguments.x).toBe('number')
+    expect(typeof scrollCall?.arguments.y).toBe('number')
+
+    // 8. W3C / alias key names (ArrowUp, ArrowLeft, Page_Down, Control) are normalized to Windows keyboard.rs canonical names!
+    expect(normalizeCuaDriverArgs('press_key', { key: 'ArrowUp', modifiers: ['Control'] }, 'foreground', 'win32')).toEqual({
+      scope: 'desktop',
+      key: 'up',
+      modifiers: ['ctrl']
+    })
+    expect(normalizeCuaDriverArgs('hotkey', { keys: ['Control', 'Shift', 'Page_Down'] }, 'foreground', 'win32')).toEqual({
+      scope: 'desktop',
+      keys: ['ctrl', 'shift', 'pagedown']
+    })
+    expect(normalizeCuaDriverArgs('press_key', { key: 'Esc' }, 'foreground', 'win32')).toEqual({
+      scope: 'desktop',
+      key: 'escape'
+    })
   })
 
   it('detects pixel-level broken strokes (single-dot drag drop) vs real rendered strokes via computePngPixelDiff', async () => {

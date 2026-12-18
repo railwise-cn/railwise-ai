@@ -1756,6 +1756,26 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           preparedRawArgs.x = mapped.delivered.x
           preparedRawArgs.y = mapped.delivered.y
           desktopActivityPoint = mapped.screen
+        } else if (wireMethod === 'scroll') {
+          // Windows cua-driver.exe scroll.rs requires numeric (x, y) for desktop-scope wheel events;
+          // omitting x/y causes scroll.rs to fall through and fail with "Missing required integer field pid."!
+          const frame = latestDesktopFrameByThread.get(context.threadId)
+          const activeWin = lastTargetWindowByThread.get(context.threadId)
+          if (activeWin?.bounds && activeWin.bounds.width > 0 && activeWin.bounds.height > 0 && frame && frame.originalWidth > 0 && frame.originalHeight > 0) {
+            const cxScreen = Math.round(activeWin.bounds.x + activeWin.bounds.width / 2)
+            const cyScreen = Math.round(activeWin.bounds.y + activeWin.bounds.height / 2)
+            preparedRawArgs.x = Math.max(0, Math.min(frame.deliveredWidth - 1, Math.round((cxScreen * frame.deliveredWidth) / frame.originalWidth)))
+            preparedRawArgs.y = Math.max(0, Math.min(frame.deliveredHeight - 1, Math.round((cyScreen * frame.deliveredHeight) / frame.originalHeight)))
+            desktopActivityPoint = { x: cxScreen, y: cyScreen }
+          } else if (frame) {
+            preparedRawArgs.x = Math.round(frame.deliveredWidth / 2)
+            preparedRawArgs.y = Math.round(frame.deliveredHeight / 2)
+            desktopActivityPoint = { x: Math.round(frame.originalWidth / 2), y: Math.round(frame.originalHeight / 2) }
+          } else {
+            preparedRawArgs.x = 640
+            preparedRawArgs.y = 360
+            desktopActivityPoint = { x: 640, y: 360 }
+          }
         }
         if (
           typeof preparedRawArgs.from_x === 'number' &&
@@ -3525,6 +3545,50 @@ const ELEMENT_TOKEN_OMITS_WINDOW_ID = new Set([
   'click', 'double_click', 'right_click', 'set_value', 'type_text'
 ])
 
+const KEY_NAME_ALIASES: Record<string, string> = {
+  arrowup: 'up',
+  uparrow: 'up',
+  up_arrow: 'up',
+  arrowdown: 'down',
+  downarrow: 'down',
+  down_arrow: 'down',
+  arrowleft: 'left',
+  leftarrow: 'left',
+  left_arrow: 'left',
+  arrowright: 'right',
+  rightarrow: 'right',
+  right_arrow: 'right',
+  esc: 'escape',
+  return: 'enter',
+  spacebar: 'space',
+  ' ': 'space',
+  back_space: 'backspace',
+  del: 'delete',
+  page_up: 'pageup',
+  'page-up': 'pageup',
+  pgup: 'pageup',
+  page_down: 'pagedown',
+  'page-down': 'pagedown',
+  pgdn: 'pagedown',
+  control: 'ctrl',
+  super: 'win',
+  windows: 'win',
+  meta: 'cmd'
+}
+
+export function normalizeCuaKeyName(raw: string, platform: NodeJS.Platform = process.platform): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return trimmed
+  if (trimmed.length === 1 && trimmed !== ' ') return trimmed.toLowerCase()
+  const lower = trimmed.toLowerCase()
+  const mapped = KEY_NAME_ALIASES[lower] ?? lower
+  if (platform === 'win32') {
+    if (mapped === 'cmd' || mapped === 'command') return 'win'
+    if (mapped === 'option') return 'alt'
+  }
+  return mapped
+}
+
 const BUNDLE_ID_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+){2,}$/i
 
 function toSafeInt(value: unknown): number | undefined {
@@ -3639,6 +3703,21 @@ export function normalizeCuaDriverArgs(
       else delete working.count
     }
     delete working.click_count
+  } else if (method === 'press_key') {
+    if (typeof working.key === 'string') {
+      working.key = normalizeCuaKeyName(working.key, platform)
+    }
+    if (Array.isArray(working.modifiers)) {
+      working.modifiers = working.modifiers
+        .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+        .map((m) => normalizeCuaKeyName(m, platform))
+    }
+  } else if (method === 'hotkey') {
+    if (Array.isArray(working.keys)) {
+      working.keys = working.keys
+        .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+        .map((k) => normalizeCuaKeyName(k, platform))
+    }
   } else if (method === 'scroll') {
     if (!working.direction && (typeof working.delta_y === 'number' || typeof working.delta_x === 'number')) {
       const dy = typeof working.delta_y === 'number' ? working.delta_y : 0
