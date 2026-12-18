@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { inflateSync } from 'node:zlib'
 import type {
   CuaActivitySnapshot,
   CuaAppGrant,
@@ -685,9 +686,168 @@ function detectDesktopFrontmostSelf(rawResult: unknown, selfPids: ReadonlySet<nu
 
 type DesktopVisualTracker = {
   lastImageSha256?: string
+  lastImagePath?: string
   actedSinceLastCapture: boolean
   lastActionKind?: string
   unchangedStreak: number
+}
+
+export type PngPixelDiffResult = {
+  width: number
+  height: number
+  totalPixels: number
+  changedPixels: number
+  changedRatio: number
+  changedBounds?: { x: number; y: number; width: number; height: number }
+}
+
+type DecodedPng = {
+  width: number
+  height: number
+  channels: number
+  pixels: Uint8Array
+}
+
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c
+  const pa = Math.abs(p - a)
+  const pb = Math.abs(p - b)
+  const pc = Math.abs(p - c)
+  if (pa <= pb && pa <= pc) return a
+  if (pb <= pc) return b
+  return c
+}
+
+function decodePngBestEffort(buf: Buffer): DecodedPng | undefined {
+  if (buf.length < 33) return undefined
+  // PNG magic signature
+  if (
+    buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47 ||
+    buf[4] !== 0x0d || buf[5] !== 0x0a || buf[6] !== 0x1a || buf[7] !== 0x0a
+  ) {
+    return undefined
+  }
+  let width = 0
+  let height = 0
+  let bitDepth = 0
+  let colorType = -1
+  let interlace = 0
+  const idatChunks: Buffer[] = []
+  let offset = 8
+  while (offset + 12 <= buf.length) {
+    const length = buf.readUInt32BE(offset)
+    const type = buf.toString('ascii', offset + 4, offset + 8)
+    const dataStart = offset + 8
+    const dataEnd = dataStart + length
+    if (dataEnd + 4 > buf.length) return undefined
+    if (type === 'IHDR' && length >= 13) {
+      width = buf.readUInt32BE(dataStart)
+      height = buf.readUInt32BE(dataStart + 4)
+      bitDepth = buf[dataStart + 8]!
+      colorType = buf[dataStart + 9]!
+      interlace = buf[dataStart + 12]!
+    } else if (type === 'IDAT') {
+      idatChunks.push(buf.subarray(dataStart, dataEnd))
+    } else if (type === 'IEND') {
+      break
+    }
+    offset = dataEnd + 4
+  }
+  if (width <= 0 || height <= 0 || width * height > 4_500_000) return undefined
+  if (bitDepth !== 8 || interlace !== 0) return undefined
+  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : colorType === 0 ? 1 : 0
+  if (channels === 0 || idatChunks.length === 0) return undefined
+
+  let raw: Buffer
+  try {
+    raw = inflateSync(Buffer.concat(idatChunks))
+  } catch {
+    return undefined
+  }
+  const stride = width * channels
+  if (raw.length < height * (stride + 1)) return undefined
+  const pixels = new Uint8Array(height * stride)
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * (stride + 1)
+    const filterType = raw[rowStart]!
+    const outRow = y * stride
+    const prevRow = (y - 1) * stride
+    for (let x = 0; x < stride; x += 1) {
+      const val = raw[rowStart + 1 + x]!
+      const left = x >= channels ? pixels[outRow + x - channels]! : 0
+      const up = y > 0 ? pixels[prevRow + x]! : 0
+      const upLeft = y > 0 && x >= channels ? pixels[prevRow + x - channels]! : 0
+      let recon = val
+      if (filterType === 1) recon = (val + left) & 0xff
+      else if (filterType === 2) recon = (val + up) & 0xff
+      else if (filterType === 3) recon = (val + ((left + up) >> 1)) & 0xff
+      else if (filterType === 4) recon = (val + paethPredictor(left, up, upLeft)) & 0xff
+      pixels[outRow + x] = recon
+    }
+  }
+  return { width, height, channels, pixels }
+}
+
+/**
+ * Pure-Node zero-dependency PNG pixel-diff analyzer. Detects both zero-change frames
+ * and suspicious micro-changes (such as broken pointer drags leaving only 1px dots or
+ * subtle hover/caret flicker) so the agent cannot hallucinate completion from `ok: true`.
+ */
+export function computePngPixelDiff(
+  prevPath?: string,
+  nextPath?: string,
+  channelThreshold = 12
+): PngPixelDiffResult | undefined {
+  if (!prevPath || !nextPath || !existsSync(prevPath) || !existsSync(nextPath)) return undefined
+  try {
+    const a = decodePngBestEffort(readFileSync(prevPath))
+    const b = decodePngBestEffort(readFileSync(nextPath))
+    if (!a || !b || a.width !== b.width || a.height !== b.height || a.channels !== b.channels) {
+      return undefined
+    }
+    const { width, height, channels } = a
+    const rgbChannels = channels >= 3 ? 3 : 1
+    let changedPixels = 0
+    let minX = width
+    let minY = height
+    let maxX = -1
+    let maxY = -1
+    const pa = a.pixels
+    const pb = b.pixels
+    for (let y = 0; y < height; y += 1) {
+      const rowBase = y * width * channels
+      for (let x = 0; x < width; x += 1) {
+        const idx = rowBase + x * channels
+        let diff = false
+        for (let c = 0; c < rgbChannels; c += 1) {
+          if (Math.abs(pa[idx + c]! - pb[idx + c]!) >= channelThreshold) {
+            diff = true
+            break
+          }
+        }
+        if (diff) {
+          changedPixels += 1
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+      }
+    }
+    const totalPixels = width * height
+    return {
+      width,
+      height,
+      totalPixels,
+      changedPixels,
+      changedRatio: totalPixels > 0 ? Number((changedPixels / totalPixels).toFixed(6)) : 0,
+      ...(changedPixels > 0 && maxX >= minX && maxY >= minY
+        ? { changedBounds: { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 } }
+        : {})
+    }
+  } catch {
+    return undefined
+  }
 }
 
 function hashImageFileBestEffort(filePath?: string): string | undefined {
@@ -803,6 +963,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     const prev = desktopVisualStateByThread.get(threadId)
     desktopVisualStateByThread.set(threadId, {
       lastImageSha256: prev?.lastImageSha256,
+      lastImagePath: prev?.lastImagePath,
       actedSinceLastCapture: true,
       lastActionKind: actionKind,
       unchangedStreak: prev?.unchangedStreak ?? 0
@@ -812,35 +973,72 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const recordDesktopVisualCapture = (
     threadId: string,
     imagePath?: string
-  ): { screenChanged: boolean; unchangedStreak: number; alertText?: string } => {
+  ): { screenChanged: boolean; unchangedStreak: number; pixelDiff?: PngPixelDiffResult; alertText?: string } => {
     const hash = hashImageFileBestEffort(imagePath)
     const prev = desktopVisualStateByThread.get(threadId)
     if (!hash) {
       desktopVisualStateByThread.set(threadId, {
         lastImageSha256: prev?.lastImageSha256,
+        lastImagePath: prev?.lastImagePath,
         actedSinceLastCapture: false,
         lastActionKind: prev?.lastActionKind,
         unchangedStreak: prev?.unchangedStreak ?? 0
       })
       return { screenChanged: true, unchangedStreak: 0 }
     }
-    const unchangedAfterAction = Boolean(prev?.actedSinceLastCapture && prev.lastImageSha256 && prev.lastImageSha256 === hash)
-    const nextStreak = unchangedAfterAction ? (prev?.unchangedStreak ?? 0) + 1 : 0
     const lastAction = prev?.lastActionKind ?? '上一步操作'
+    const pixelDiff =
+      prev?.actedSinceLastCapture && prev.lastImagePath && imagePath && prev.lastImageSha256 !== hash
+        ? computePngPixelDiff(prev.lastImagePath, imagePath)
+        : undefined
+    const unchangedAfterAction = Boolean(
+      prev?.actedSinceLastCapture &&
+      prev.lastImageSha256 &&
+      (prev.lastImageSha256 === hash || (pixelDiff !== undefined && pixelDiff.changedPixels === 0))
+    )
+    const nextStreak = unchangedAfterAction ? (prev?.unchangedStreak ?? 0) + 1 : 0
     desktopVisualStateByThread.set(threadId, {
       lastImageSha256: hash,
+      lastImagePath: imagePath,
       actedSinceLastCapture: false,
       lastActionKind: prev?.lastActionKind,
       unchangedStreak: nextStreak
     })
-    if (!unchangedAfterAction) {
-      return { screenChanged: true, unchangedStreak: 0 }
+    if (unchangedAfterAction) {
+      const alertText =
+        nextStreak >= 2
+          ? `[CUA Visual Diff Alert] 警告：已连续 ${nextStreak} 次操作（最近：${lastAction}）后桌面画面像素完全未发生变化！严禁机械重复同一动作。请立刻换路排查：(1) 调用 cua_list_windows 核查前台窗口并 cua_bring_to_front；(2) 若存在遮挡弹窗/菜单先按 Escape；(3) 改用 cua_get_window_state 无障碍控件树 element_token / cua_set_value、键盘快捷键或剪贴板粘贴（cua_clipboard_write + ${platform === 'win32' ? 'Ctrl+V' : 'Cmd+V'}）；(4) 若属于权限隔离（管理员窗口）或无法操作的系统限制，请如实向用户说明原因与解决步骤。`
+          : `[CUA Visual Diff Alert] 注意：执行 ${lastAction} 后桌面画面与上一帧完全一致（无视觉变化）。请核查目标窗口是否真正获得焦点、坐标是否准确，或改用无障碍控件/快捷键/剪贴板粘贴等替代路径。`
+      return { screenChanged: false, unchangedStreak: nextStreak, ...(pixelDiff ? { pixelDiff } : {}), alertText }
     }
-    const alertText =
-      nextStreak >= 2
-        ? `[CUA Visual Diff Alert] 警告：已连续 ${nextStreak} 次操作（最近：${lastAction}）后桌面画面像素完全未发生变化！严禁机械重复同一动作。请立刻换路排查：(1) 调用 cua_list_windows 核查前台窗口并 cua_bring_to_front；(2) 若存在遮挡弹窗/菜单先按 Escape；(3) 改用 cua_get_window_state 无障碍控件树 element_token / cua_set_value、键盘快捷键或剪贴板粘贴（cua_clipboard_write + ${platform === 'win32' ? 'Ctrl+V' : 'Cmd+V'}）；(4) 若属于权限隔离（管理员窗口）或无法操作的系统限制，请如实向用户说明原因与解决步骤。`
-        : `[CUA Visual Diff Alert] 注意：执行 ${lastAction} 后桌面画面与上一帧完全一致（无视觉变化）。请核查目标窗口是否真正获得焦点、坐标是否准确，或改用无障碍控件/快捷键/剪贴板粘贴等替代路径。`
-    return { screenChanged: false, unchangedStreak: nextStreak, alertText }
+    if (pixelDiff && prev?.actedSinceLastCapture) {
+      const bounds = pixelDiff.changedBounds
+      const isPointerDrag = lastAction === 'draw_path' || lastAction === 'drag'
+      if (
+        isPointerDrag &&
+        (pixelDiff.changedPixels < 60 || (bounds && bounds.width < 18 && bounds.height < 18))
+      ) {
+        const areaDesc = bounds ? `${bounds.width}x${bounds.height}px` : '0x0px'
+        return {
+          screenChanged: true,
+          unchangedStreak: 0,
+          pixelDiff,
+          alertText:
+            `[CUA Visual Diff Alert — 微弱/疑似断裂变化] 警告：执行 ${lastAction} 后画面仅变化了 ${pixelDiff.changedPixels} 个像素（变化范围 ${areaDesc}），极可能仅落下孤立起点或拖拽/笔触严重断裂！` +
+            '严禁凭 ok: true 宣称“画好了/已完成”，请立刻客观检视最新截图；若画面残缺或未生效，请撤销（Ctrl+Z）/清空重画或切换工具与交互路径后再验收！'
+        }
+      }
+      if (!isPointerDrag && pixelDiff.changedPixels > 0 && pixelDiff.changedPixels <= 18) {
+        return {
+          screenChanged: true,
+          unchangedStreak: 0,
+          pixelDiff,
+          alertText:
+            `[CUA Visual Diff Alert — 极微弱变化] 提示：执行 ${lastAction} 后画面仅变化了 ${pixelDiff.changedPixels} 个像素（可能是光标闪烁或悬停高亮，主体内容未必生效）。请仔细核对最新截图中的真实界面结果，切勿误判已完成。`
+        }
+      }
+    }
+    return { screenChanged: true, unchangedStreak: 0, ...(pixelDiff ? { pixelDiff } : {}) }
   }
 
   const callInternalWindowTool = async (
@@ -2340,7 +2538,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         }
 
         const button = args.button === 'right' || args.button === 'middle' ? args.button : 'left'
-        const segmentDuration = Math.max(20, Math.min(600, toSafeInt(args.segment_duration_ms) ?? 45))
+        const segmentDuration = Math.max(20, Math.min(600, toSafeInt(args.segment_duration_ms) ?? 90))
         const stepsPerSegment = Math.max(2, Math.min(30, toSafeInt(args.steps_per_segment) ?? 8))
         const topLabel = typeof args.label === 'string' && args.label.trim()
           ? args.label.trim().slice(0, 40)
@@ -2556,14 +2754,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         // whether the strokes rendered cleanly on the canvas without an extra round-trip!
         let verifyImages: ToolResultImageRef[] = []
         let coordGuideText: string | undefined
-        let visualDiffResult: { screenChanged: boolean; unchangedStreak: number; alertText?: string } | undefined
+        let visualDiffResult: { screenChanged: boolean; unchangedStreak: number; pixelDiff?: PngPixelDiffResult; alertText?: string } | undefined
         if (args.verify_screenshot !== false && !context.abortSignal.aborted) {
           try {
             if (foregroundTuckSettleMs > 0) {
               await abortableSleep(80, context.abortSignal)
             }
+            const verifyDim = frame ? Math.max(1280, frame.deliveredWidth, frame.deliveredHeight) : 1280
             const captureRaw = await client.callTool(
-              { name: 'get_desktop_state', arguments: { max_image_dimension: 1280, session: 'RailWise AI' } },
+              { name: 'get_desktop_state', arguments: { max_image_dimension: verifyDim, session: 'RailWise AI' } },
               { signal: context.abortSignal, timeout: Math.min(toolTimeoutMs, 15_000) }
             )
             const extracted = await extractAndPersistMcpImages({
@@ -2609,6 +2808,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             closed: singleClose,
             verifiedScreenshot: verifyImages.length > 0,
             ...(visualDiffResult ? { screenChanged: visualDiffResult.screenChanged, unchangedStreak: visualDiffResult.unchangedStreak } : {}),
+            ...(visualDiffResult?.pixelDiff ? { pixelDiff: { changedPixels: visualDiffResult.pixelDiff.changedPixels, ...(visualDiffResult.pixelDiff.changedBounds ? { changedBounds: visualDiffResult.pixelDiff.changedBounds } : {}) } } : {}),
             ...(visualDiffResult?.alertText ? { visualFeedback: visualDiffResult.alertText } : {}),
             ...(nativeEventsSent !== undefined ? { eventsSent: nativeEventsSent } : {}),
             ...(nativeDiagnostics ?? {}),

@@ -1,6 +1,10 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import {
   WIN32_POINTER_CSHARP_SOURCE,
@@ -62,6 +66,11 @@ describe('Win32PointerDriver', () => {
     expect(WIN32_POINTER_CSHARP_SOURCE).toContain('MakeButtonInput(uint buttonFlag)')
     expect(WIN32_POINTER_CSHARP_SOURCE).not.toContain('NoActivateGuard')
     expect(WIN32_POINTER_CSHARP_SOURCE).not.toContain('WS_EX_NOACTIVATE')
+    // Must NEVER call SetCursorPos before SendInput(MOVE) — SetCursorPos moves cursor first,
+    // causing SendInput(MOVE) to see delta=(0,0) on 100% of canvas pixels and drop WinUI3 drags!
+    expect(WIN32_POINTER_CSHARP_SOURCE).not.toMatch(/\bSetCursorPos\s*\(/)
+    // Must use exact pixel-center virtual desktop mapping (0 off-by-one errors across 1080p/1440p/4K)
+    expect(WIN32_POINTER_CSHARP_SOURCE).toContain('* 65536L + 32768L')
     // Must remain C# 5.0 (.NET Framework 4.x / PowerShell 5.1) compatible
     expect(WIN32_POINTER_CSHARP_SOURCE).not.toContain('Math.Clamp')
     expect(WIN32_POINTER_CSHARP_SOURCE).not.toContain('Math.Hypot')
@@ -170,19 +179,126 @@ describe('Win32PointerDriver', () => {
   })
 
   it.skipIf(process.platform !== 'win32')(
-    'compiles RailWiseWin32Pointer via real Windows PowerShell Add-Type with exact 64-bit INPUT struct size',
+    'compiles RailWiseWin32Pointer via real Windows PowerShell Add-Type and delivers continuous horizontal/vertical/diagonal MouseMove drags to a live Win32 window',
     async () => {
       const driver = new Win32PointerDriver()
+      const formScriptPath = join(tmpdir(), `railwise-win32-drag-receiver-${process.pid}-${Date.now()}.ps1`)
+      const formScript = [
+        '$ErrorActionPreference = "Stop"',
+        'Add-Type -AssemblyName System.Windows.Forms',
+        'Add-Type -AssemblyName System.Drawing',
+        '$utf8NoBom = New-Object System.Text.UTF8Encoding($false)',
+        '$stdoutWriter = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8NoBom)',
+        '$stdoutWriter.AutoFlush = $true',
+        'Add-Type -TypeDefinition @"',
+        'using System;',
+        'using System.Runtime.InteropServices;',
+        'public static class DpiHelper {',
+        '  [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr ctx);',
+        '}',
+        '"@ -Language CSharp',
+        'try { [DpiHelper]::SetProcessDpiAwarenessContext((New-Object System.IntPtr(-4))) | Out-Null } catch {}',
+        '$stats = @{ downs = 0; ups = 0; dragMoves = 0; minX = 999999; maxX = -1; minY = 999999; maxY = -1 }',
+        '$form = New-Object System.Windows.Forms.Form',
+        '$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None',
+        '$form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual',
+        '$form.Location = New-Object System.Drawing.Point(80, 80)',
+        '$form.Size = New-Object System.Drawing.Size(420, 420)',
+        '$form.TopMost = $true',
+        '$form.ShowInTaskbar = $false',
+        '$form.add_MouseDown({ param($s,$e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { $stats.downs++ } })',
+        '$form.add_MouseUp({ param($s,$e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { $stats.ups++ } })',
+        '$form.add_MouseMove({ param($s,$e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {',
+        '  $stats.dragMoves++',
+        '  if ($e.X -lt $stats.minX) { $stats.minX = $e.X }',
+        '  if ($e.X -gt $stats.maxX) { $stats.maxX = $e.X }',
+        '  if ($e.Y -lt $stats.minY) { $stats.minY = $e.Y }',
+        '  if ($e.Y -gt $stats.maxY) { $stats.maxY = $e.Y }',
+        '} })',
+        '$timer = New-Object System.Windows.Forms.Timer',
+        '$timer.Interval = 50',
+        '$doneFile = $args[0]',
+        '$timer.add_Tick({ if (Test-Path $doneFile) { $timer.Stop(); $form.Close() } })',
+        '$form.add_Shown({ $form.Activate(); $timer.Start(); $stdoutWriter.WriteLine("FORM_READY") })',
+        '[System.Windows.Forms.Application]::Run($form)',
+        '$stdoutWriter.WriteLine(($stats | ConvertTo-Json -Compress))'
+      ].join('\n')
+      const doneSentinel = join(tmpdir(), `railwise-win32-drag-stop-${process.pid}-${Date.now()}.flag`)
+      writeFileSync(formScriptPath, `\uFEFF${formScript}`, 'utf8')
+      let formProc: ChildProcessWithoutNullStreams | null = null
       try {
         const probe = await driver.probe()
         expect(probe.ready).toBe(true)
         expect(probe.inputStructSize).toBe(process.arch === 'ia32' ? 28 : 40)
         expect(probe.virtualScreen.w).toBeGreaterThan(0)
         expect(probe.virtualScreen.h).toBeGreaterThan(0)
+
+        formProc = spawn('powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass',
+          '-File', formScriptPath, doneSentinel
+        ], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: false })
+
+        const rl = createInterface({ input: formProc.stdout })
+        const lines: string[] = []
+        let resolveReady!: () => void
+        const readyPromise = new Promise<void>((r) => { resolveReady = r })
+        let resolveSummary!: (line: string) => void
+        const summaryPromise = new Promise<string>((r) => { resolveSummary = r })
+        rl.on('line', (line) => {
+          const trimmed = line.trim()
+          if (!trimmed) return
+          lines.push(trimmed)
+          if (trimmed === 'FORM_READY') resolveReady()
+          else if (trimmed.startsWith('{')) resolveSummary(trimmed)
+        })
+
+        await Promise.race([
+          readyPromise,
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('WinForms test target timed out')), 10_000))
+        ])
+
+        const drawRes = await driver.drawStrokes({
+          strokes: [
+            { points: [{ x: 140, y: 160 }, { x: 420, y: 160 }] },
+            { points: [{ x: 280, y: 140 }, { x: 280, y: 420 }] },
+            { points: [{ x: 160, y: 200 }, { x: 400, y: 260 }, { x: 260, y: 400 }, { x: 160, y: 200 }] }
+          ],
+          segmentDurationMs: 100,
+          stepsPerSegment: 10
+        })
+        expect(drawRes.ok).toBe(true)
+        expect(drawRes.strokesCompleted).toBe(3)
+        expect(drawRes.segmentsCompleted).toBe(5)
+
+        await new Promise((r) => setTimeout(r, 120))
+        writeFileSync(doneSentinel, 'done', 'utf8')
+        const summaryRaw = await Promise.race([
+          summaryPromise,
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`No form summary: ${lines.join('|')}`)), 8_000))
+        ])
+        const stats = JSON.parse(summaryRaw) as {
+          downs: number
+          ups: number
+          dragMoves: number
+          minX: number
+          maxX: number
+          minY: number
+          maxY: number
+        }
+        expect(stats.downs).toBeGreaterThanOrEqual(3)
+        expect(stats.ups).toBeGreaterThanOrEqual(3)
+        expect(stats.dragMoves).toBeGreaterThanOrEqual(25)
+        expect(stats.maxX - stats.minX).toBeGreaterThanOrEqual(200)
+        expect(stats.maxY - stats.minY).toBeGreaterThanOrEqual(200)
       } finally {
         driver.close()
+        if (formProc && !formProc.killed) {
+          try { formProc.kill() } catch { /* ignore */ }
+        }
+        try { unlinkSync(formScriptPath) } catch { /* ignore */ }
+        try { unlinkSync(doneSentinel) } catch { /* ignore */ }
       }
     },
-    20_000
+    30_000
   )
 })

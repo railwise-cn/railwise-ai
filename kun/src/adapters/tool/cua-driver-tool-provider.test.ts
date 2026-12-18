@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CuaDriverCapabilityConfig,
@@ -12,6 +13,7 @@ import { CuaCodeSandboxManager } from '../../services/cua-code-sandbox.js'
 import { CuaTreeDiffEngine } from '../../services/cua-tree-diff.js'
 import {
   buildCuaDriverToolProvider,
+  computePngPixelDiff,
   convertRelativeToDeliveredPoint,
   isBlockedBrowserScriptPayload,
   normalizeCuaDriverArgs,
@@ -1434,5 +1436,141 @@ describe('CuaDriverToolProvider', () => {
     const setValCall = driverCalls.find((c) => c.name === 'set_value')
     expect(setValCall?.arguments).toMatchObject({ pid: 6100, element_token: 'snap-win-1:1', value: '宁波阳光采购' })
     expect(setValCall?.arguments).not.toHaveProperty('window_id')
+  })
+
+  it('detects pixel-level broken strokes (single-dot drag drop) vs real rendered strokes via computePngPixelDiff', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-png-diff-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+
+    const crcTable = new Uint32Array(256)
+    for (let n = 0; n < 256; n += 1) {
+      let c = n
+      for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1)
+      crcTable[n] = c >>> 0
+    }
+    const pngChunk = (type: string, data: Buffer): Buffer => {
+      const len = Buffer.alloc(4)
+      len.writeUInt32BE(data.length, 0)
+      const typeBuf = Buffer.from(type, 'ascii')
+      let crc = 0xffffffff
+      for (const b of Buffer.concat([typeBuf, data])) {
+        crc = crcTable[(crc ^ b) & 0xff]! ^ (crc >>> 8)
+      }
+      const crcBuf = Buffer.alloc(4)
+      crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0)
+      return Buffer.concat([len, typeBuf, data, crcBuf])
+    }
+    const makeRgbPng = (w: number, h: number, paint: (x: number, y: number) => [number, number, number]): Buffer => {
+      const ihdr = Buffer.alloc(13)
+      ihdr.writeUInt32BE(w, 0)
+      ihdr.writeUInt32BE(h, 4)
+      ihdr[8] = 8 // bit depth
+      ihdr[9] = 2 // RGB
+      const raw = Buffer.alloc(h * (1 + w * 3))
+      for (let y = 0; y < h; y += 1) {
+        const row = y * (1 + w * 3)
+        raw[row] = 0
+        for (let x = 0; x < w; x += 1) {
+          const [r, g, b] = paint(x, y)
+          raw[row + 1 + x * 3] = r
+          raw[row + 1 + x * 3 + 1] = g
+          raw[row + 1 + x * 3 + 2] = b
+        }
+      }
+      return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', deflateSync(raw)),
+        pngChunk('IEND', Buffer.alloc(0))
+      ])
+    }
+
+    const whitePng = makeRgbPng(80, 80, () => [255, 255, 255])
+    const oneDotPng = makeRgbPng(80, 80, (x, y) => (x === 30 && y === 30 ? [0, 0, 0] : [255, 255, 255]))
+    const fullStrokePng = makeRgbPng(80, 80, (x, y) =>
+      ((y === 30 && x >= 10 && x <= 70) || (x === 70 && y >= 10 && y <= 65)) ? [0, 0, 0] : [255, 255, 255]
+    )
+
+    const pWhite = join(dir, 'white.png')
+    const pDot = join(dir, 'dot.png')
+    const pStroke = join(dir, 'stroke.png')
+    writeFileSync(pWhite, whitePng)
+    writeFileSync(pDot, oneDotPng)
+    writeFileSync(pStroke, fullStrokePng)
+
+    const diffSame = computePngPixelDiff(pWhite, pWhite)
+    expect(diffSame?.changedPixels).toBe(0)
+    const diffDot = computePngPixelDiff(pWhite, pDot)
+    expect(diffDot).toMatchObject({ changedPixels: 1, changedBounds: { x: 30, y: 30, width: 1, height: 1 } })
+    const diffStroke = computePngPixelDiff(pWhite, pStroke)
+    expect(diffStroke?.changedPixels).toBeGreaterThanOrEqual(100)
+    expect(diffStroke?.changedBounds).toMatchObject({ x: 10, y: 10, width: 61, height: 56 })
+
+    const frames = [whitePng, oneDotPng, fullStrokePng]
+    let frameIdx = 0
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: 'C:\\tools\\cua-driver.exe',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'win32',
+      foregroundTuckSettleMs: 0,
+      win32Pointer: {
+        drawStrokes: async () => ({
+          ok: true,
+          strokesCompleted: 1,
+          segmentsCompleted: 2,
+          eventsSent: 24,
+          inputStructSize: 40
+        })
+      },
+      getClient: async () => ({
+        callTool: async (input) => {
+          if (input.name === 'get_desktop_state') {
+            const buf = frames[Math.min(frameIdx++, frames.length - 1)]!
+            return {
+              structuredContent: { screenshot_width: 80, screenshot_height: 80, screenshot_original_width: 1920, screenshot_original_height: 1080 },
+              content: [{ type: 'image', data: buf.toString('base64'), mimeType: 'image/png' }]
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+
+    const ctx = makeContext()
+    const getDesktop = provider.tools.find((t) => t.name === 'cua_get_desktop_state')!
+    const drawPath = provider.tools.find((t) => t.name === 'cua_draw_path')!
+
+    // Initial blank desktop frame
+    await getDesktop.execute({}, ctx)
+    // First draw only leaves 1 dot -> MUST warn about broken/micro stroke instead of silently praising ok: true!
+    const dotRes = await drawPath.execute({
+      relative: true,
+      points: [{ x: 200, y: 300 }, { x: 700, y: 600 }]
+    }, ctx)
+    expect(dotRes.isError).toBe(false)
+    expect(dotRes.output).toMatchObject({
+      ok: true,
+      pixelDiff: { changedPixels: 1, changedBounds: { x: 30, y: 30, width: 1, height: 1 } }
+    })
+    expect(JSON.stringify(dotRes.output)).toContain('微弱/疑似断裂变化')
+
+    // Second draw renders real full L-stroke -> passes cleanly without broken-stroke alert!
+    const strokeRes = await drawPath.execute({
+      relative: true,
+      points: [{ x: 200, y: 300 }, { x: 700, y: 300 }, { x: 700, y: 700 }]
+    }, ctx)
+    expect(strokeRes.isError).toBe(false)
+    expect(JSON.stringify(strokeRes.output)).not.toContain('微弱/疑似断裂变化')
   })
 })

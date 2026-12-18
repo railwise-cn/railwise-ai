@@ -129,9 +129,6 @@ public static class RailWiseWin32Pointer {
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetCursorPos(int X, int Y);
-
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);
 
@@ -171,10 +168,11 @@ public static class RailWiseWin32Pointer {
     }
 
     private static void ToVirtualDeskAbsolute(int sx, int sy, int vx, int vy, int vw, int vh, out int nx, out int ny) {
-        long denomX = Math.Max(1L, (long)vw - 1L);
-        long denomY = Math.Max(1L, (long)vh - 1L);
-        long rx = ((long)sx - (long)vx) * 65535L / denomX;
-        long ry = ((long)sy - (long)vy) * 65535L / denomY;
+        // Target the center of physical pixel (sx, sy) so Windows's (nx * vw) >> 16
+        // inverse maps back to the exact pixel with zero off-by-one errors across
+        // 1366x768, 1920x1080, 2560x1440, 3840x2160, and multi-monitor virtual screens.
+        long rx = ((long)(sx - vx) * 65536L + 32768L) / Math.Max(1L, (long)vw);
+        long ry = ((long)(sy - vy) * 65536L + 32768L) / Math.Max(1L, (long)vh);
         if (rx < 0) rx = 0; else if (rx > 65535) rx = 65535;
         if (ry < 0) ry = 0; else if (ry > 65535) ry = 65535;
         nx = (int)rx;
@@ -249,7 +247,9 @@ public static class RailWiseWin32Pointer {
 
             int nx, ny;
             ToVirtualDeskAbsolute(startX, startY, vx, vy, vw, vh, out nx, out ny);
-            SetCursorPos(startX, startY);
+            // CRITICAL: NEVER call SetCursorPos before SendInput(MOVE) — SetCursorPos moves
+            // the kernel cursor first, causing SendInput(MOVE) to see delta=(0,0) and drop
+            // WM_POINTERUPDATE/PointerMoved events in Win11 WinUI3 apps (turning strokes into 1px dots!).
             INPUT[] moveStart = new INPUT[] { MakeMoveInput(nx, ny) };
             uint sentStart = SendInput(1, moveStart, cbSize);
             if (sentStart != 1) {
@@ -258,7 +258,7 @@ public static class RailWiseWin32Pointer {
                 return new int[] { 0, strokesCompleted, segmentsCompleted, eventsSent, lastErr, (int)fgPid, (int)pointPid, cbSize, failStage };
             }
             eventsSent += 1;
-            Thread.Sleep(20);
+            Thread.Sleep(30);
 
             INPUT[] downArr = new INPUT[] { MakeButtonInput(downFlag) };
             uint sentDown = SendInput(1, downArr, cbSize);
@@ -268,9 +268,11 @@ public static class RailWiseWin32Pointer {
                 return new int[] { 0, strokesCompleted, segmentsCompleted, eventsSent, lastErr, (int)fgPid, (int)pointPid, cbSize, failStage };
             }
             eventsSent += 1;
-            Thread.Sleep(24);
+            Thread.Sleep(35);
 
             bool dragFailed = false;
+            int lastX = startX;
+            int lastY = startY;
             try {
                 for (int i = 0; i < count - 1; i++) {
                     int ax = xs[offset + i];
@@ -281,15 +283,17 @@ public static class RailWiseWin32Pointer {
                     int ddy = by - ay;
                     if (ddx == 0 && ddy == 0) continue;
                     double dist = Math.Sqrt((double)ddx * (double)ddx + (double)ddy * (double)ddy);
-                    int adaptiveSteps = Math.Max(4, Math.Max(stepsPerSegment, Math.Min(48, (int)Math.Ceiling(dist / 6.0))));
-                    int delayMs = Math.Max(2, Math.Min(25, segmentDurationMs / adaptiveSteps));
+                    int adaptiveSteps = Math.Max(4, Math.Max(stepsPerSegment, Math.Min(40, (int)Math.Ceiling(dist / 8.0))));
+                    // WinUI3 Paint runs a 60Hz-120Hz input pipeline; dwell >= 8ms per step so every
+                    // interpolated point is sampled cleanly without coalescing/dropping.
+                    int delayMs = Math.Max(8, Math.Min(25, segmentDurationMs / adaptiveSteps));
                     for (int k = 1; k <= adaptiveSteps; k++) {
                         double t = (double)k / (double)adaptiveSteps;
                         int cx = ax + (int)Math.Round(ddx * t);
                         int cy = ay + (int)Math.Round(ddy * t);
+                        if (cx == lastX && cy == lastY && k < adaptiveSteps) continue;
                         int cnx, cny;
                         ToVirtualDeskAbsolute(cx, cy, vx, vy, vw, vh, out cnx, out cny);
-                        SetCursorPos(cx, cy);
                         INPUT[] mv = new INPUT[] { MakeMoveInput(cnx, cny) };
                         if (SendInput(1, mv, cbSize) != 1) {
                             lastErr = Marshal.GetLastWin32Error();
@@ -297,13 +301,15 @@ public static class RailWiseWin32Pointer {
                             dragFailed = true;
                             break;
                         }
+                        lastX = cx;
+                        lastY = cy;
                         eventsSent += 1;
                         if (delayMs > 0) Thread.Sleep(delayMs);
                     }
                     if (dragFailed) break;
                     segmentsCompleted += 1;
                 }
-                Thread.Sleep(18);
+                Thread.Sleep(25);
             } finally {
                 INPUT[] upArr = new INPUT[] { MakeButtonInput(upFlag) };
                 uint sentUp = SendInput(1, upArr, cbSize);
@@ -325,7 +331,7 @@ public static class RailWiseWin32Pointer {
             strokesCompleted += 1;
             offset += count;
             if (s < strokeLengths.Length - 1) {
-                Thread.Sleep(36);
+                Thread.Sleep(45);
             }
         }
         return new int[] { 1, strokesCompleted, segmentsCompleted, eventsSent, 0, (int)fgPid, (int)pointPid, cbSize, 0 };
@@ -419,7 +425,7 @@ export function flattenWin32StrokesPayload(input: Win32DrawStrokesInput): {
     xs,
     ys,
     buttonCode,
-    segmentDurationMs: Math.max(20, Math.min(600, Math.round(input.segmentDurationMs ?? 45))),
+    segmentDurationMs: Math.max(20, Math.min(600, Math.round(input.segmentDurationMs ?? 90))),
     stepsPerSegment: Math.max(2, Math.min(48, Math.round(input.stepsPerSegment ?? 8)))
   }
 }
@@ -626,7 +632,7 @@ export class Win32PointerDriver {
       throw Object.assign(new Error('Win32 pointer helper stdin is not writable.'), { code: 'win32_pointer_unavailable' })
     }
     const totalSegments = payload.strokeLengths.reduce((acc, len) => acc + Math.max(0, len - 1), 0)
-    const timeoutMs = options?.timeoutMs ?? Math.min(90_000, Math.max(20_000, totalSegments * 600 + 15_000))
+    const timeoutMs = options?.timeoutMs ?? Math.min(120_000, Math.max(30_000, totalSegments * 1_200 + 20_000))
     const linePromise = this.waitForLine(timeoutMs, options?.signal)
     this.proc.stdin.write(`${JSON.stringify(payload)}\n`)
     const line = await linePromise
