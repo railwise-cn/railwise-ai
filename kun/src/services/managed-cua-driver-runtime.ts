@@ -36,6 +36,8 @@ export const DEFAULT_CUA_CURSOR_SESSION = 'RailWise AI'
 
 const SESSION_ENDED_ERROR_RE = /\bsession_ended\b|\bsession_not_started\b|\bsession\b[^.\n]*(?:has ended|ended|expired|tombstoned|not started)/i
 const TRANSPORT_DEAD_ERROR_RE = /connection closed|not connected|\bepipe\b|\beof\b|broken pipe|request timed out|mcp error -3200[01]|transport.*closed|channel closed/i
+const SLOW_NON_FATAL_TIMEOUT_TOOLS = new Set(['list_apps', 'check_permissions'])
+const HARD_TRANSPORT_DEAD_ERROR_RE = /connection closed|not connected|\bepipe\b|\beof\b|broken pipe|mcp error -32000|transport.*closed|channel closed/i
 const RETRYABLE_OBSERVE_TOOLS = new Set([
   'get_desktop_state',
   'get_window_state',
@@ -280,7 +282,12 @@ export class ManagedCuaDriverRuntime {
           }
           return result
         } catch (err) {
-          if (callOptions?.signal?.aborted || !isTransportFailureError(err)) {
+          if (callOptions?.signal?.aborted) {
+            throw err
+          }
+          const isHardDead = HARD_TRANSPORT_DEAD_ERROR_RE.test(err instanceof Error ? err.message : String(err ?? ''))
+          const isTimeoutOnSlowTool = !isHardDead && SLOW_NON_FATAL_TIMEOUT_TOOLS.has(input.name)
+          if (isTimeoutOnSlowTool || !isTransportFailureError(err)) {
             throw err
           }
           // Recycle a dead/wedged cua-driver subprocess so subsequent calls never stay wedged.

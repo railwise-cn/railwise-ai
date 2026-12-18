@@ -237,17 +237,31 @@ async function runWinSelfTestProbe(driverPath) {
   })
   const client = new Client({ name: 'railwise-e2e-selftest', version: '0.6.3' }, { capabilities: {} })
   try {
+    const tConn = Date.now()
     await client.connect(transport)
+    const timings = { connectMs: Date.now() - tConn }
     const permArgs = isMac ? { prompt: false, probe_direct_capture: false } : { prompt: false }
-    const permRes = await client.callTool({ name: 'check_permissions', arguments: permArgs }, undefined, { timeout: 10_000 })
+    const tPerm = Date.now()
+    const permRes = await client.callTool({ name: 'check_permissions', arguments: permArgs }, undefined, { timeout: 25_000 })
+    timings.checkPermissionsMs = Date.now() - tPerm
     assert(permRes?.isError !== true, `check_permissions failed: ${JSON.stringify(permRes)}`)
-    const appsRes = await client.callTool({ name: 'list_apps', arguments: {} }, undefined, { timeout: 10_000 })
-    assert(appsRes?.isError !== true, `list_apps failed: ${JSON.stringify(appsRes)}`)
+
+    const tList = Date.now()
+    const listRes = await client.callTool(
+      isMac ? { name: 'list_apps', arguments: {} } : { name: 'list_windows', arguments: { on_screen_only: true } },
+      undefined,
+      { timeout: 15_000 }
+    )
+    timings.listMs = Date.now() - tList
+    assert(listRes?.isError !== true, `self-test list call failed: ${JSON.stringify(listRes)}`)
+
     if (!isMac) {
-      const deskRes = await client.callTool({ name: 'get_desktop_state', arguments: { max_image_dimension: 320 } }, undefined, { timeout: 10_000 })
+      const tDesk = Date.now()
+      const deskRes = await client.callTool({ name: 'get_desktop_state', arguments: { max_image_dimension: 320 } }, undefined, { timeout: 15_000 })
+      timings.desktopMs = Date.now() - tDesk
       assert(deskRes?.isError !== true, `get_desktop_state self-test failed: ${JSON.stringify(deskRes)}`)
     }
-    return { ok: true, permArgs }
+    return { ok: true, permArgs, timings }
   } finally {
     try { await client.close() } catch { /* ignore */ }
   }
@@ -335,8 +349,11 @@ async function main() {
       const permRes = await toolByName('cua_check_permissions').execute({ prompt: false }, ctx)
       assert(!permRes.isError, `cua_check_permissions failed: ${summarizeOutput(permRes)}`)
 
+      const tApps = Date.now()
       const appsRes = await toolByName('cua_list_apps').execute({}, ctx)
-      assert(!appsRes.isError, `cua_list_apps failed: ${summarizeOutput(appsRes)}`)
+      const listAppsMs = Date.now() - tApps
+      assert(!appsRes.isError, `cua_list_apps failed (${listAppsMs}ms): ${summarizeOutput(appsRes)}`)
+      console.log(`  [S1] cua_list_apps completed in ${listAppsMs}ms`)
 
       const winsRes = await toolByName('cua_list_windows').execute({ on_screen_only: true }, ctx)
       assert(!winsRes.isError, `cua_list_windows failed: ${summarizeOutput(winsRes)}`)

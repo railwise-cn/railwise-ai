@@ -1344,6 +1344,14 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const refreshAppCacheBestEffort = async (signal: AbortSignal): Promise<void> => {
     try {
       const client = await options.getClient()
+      if (platform === 'win32') {
+        // On Windows, `list_apps` synchronously scans every Start Menu `.lnk` + WinRT PackageManager
+        // (10-20s cold!). `list_windows` uses pure Win32 EnumWindows (~15ms) and already includes
+        // pid + app_name + executable_path + window bounds for every running GUI app.
+        const raw = await callInternalWindowTool(client, 'list_windows', { on_screen_only: false }, signal, 6_000)
+        ingestDiscoveryMetadata('list_windows', raw)
+        return
+      }
       const raw = await client.callTool({ name: 'list_apps', arguments: {} }, { signal, timeout: 10_000 })
       ingestDiscoveryMetadata('list_apps', raw)
     } catch { /* best-effort enrichment */ }
@@ -1962,12 +1970,16 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         }
       }
 
+      const effectiveCallTimeoutMs =
+        platform === 'win32' && (wireMethod === 'list_apps' || wireMethod === 'check_permissions')
+          ? Math.max(toolTimeoutMs, 45_000)
+          : toolTimeoutMs
       const client = await options.getClient()
       let rawResult: unknown
       try {
         rawResult = await client.callTool(
           { name: wireMethod, arguments: forwardedArgs },
-          { signal: context.abortSignal, timeout: toolTimeoutMs }
+          { signal: context.abortSignal, timeout: effectiveCallTimeoutMs }
         )
       } catch (err) {
         if (context.abortSignal.aborted) throw err

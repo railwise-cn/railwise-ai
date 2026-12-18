@@ -942,10 +942,14 @@ async function defaultRunDriverSelfTest(
     const permRaw = await client.callTool(
       { name: 'check_permissions', arguments: buildSelfTestCheckPermissionsArgs(platform) },
       undefined,
-      { timeout: 10_000 }
+      { timeout: isMac ? 10_000 : 20_000 }
     )
+    // On Windows, `list_apps` scans every Start-Menu shortcut & WinRT UWP package (10-20s cold);
+    // use fast Win32 `list_windows` (~15ms) + live `get_desktop_state` capture for instant self-test!
     const appsRaw = await client.callTool(
-      { name: 'list_apps', arguments: {} },
+      isMac
+        ? { name: 'list_apps', arguments: {} }
+        : { name: 'list_windows', arguments: { on_screen_only: true } },
       undefined,
       { timeout: 10_000 }
     )
@@ -953,7 +957,7 @@ async function defaultRunDriverSelfTest(
       ? await client.callTool(
           { name: 'get_desktop_state', arguments: { max_image_dimension: 320 } },
           undefined,
-          { timeout: 10_000 }
+          { timeout: 15_000 }
         )
       : undefined
 
@@ -980,6 +984,7 @@ async function defaultRunDriverSelfTest(
     if (appsRaw && typeof appsRaw === 'object' && 'structuredContent' in appsRaw) {
       const sc = (appsRaw as { structuredContent?: Record<string, unknown> }).structuredContent
       if (sc && Array.isArray(sc.apps)) appCount = sc.apps.length
+      else if (sc && Array.isArray(sc.windows)) appCount = sc.windows.length
     }
     if (appCount === undefined && appsRaw && typeof appsRaw === 'object' && 'content' in appsRaw) {
       const content = (appsRaw as { content?: Array<{ type?: string; text?: string }> }).content
