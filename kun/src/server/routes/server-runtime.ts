@@ -94,7 +94,7 @@ export type ServerRuntime = {
   emergencyStopCuaDriver?: (threadId?: string) => Promise<{ stopped: boolean; clearedThreadId?: string; clearedTurnId?: string }>
   cuaDriverActivity?: () => import('../../contracts/cua-driver.js').CuaActivitySnapshot | null
   refreshSkills?: () => Promise<unknown>
-  verifyTaskOperationReceipt?: (taskId: string, receiptId: string, input: { expectedRevision: number; idempotencyKey: string }) => Promise<import('../../services/external-operation-verification.js').OperationVerificationResult | import('../../services/host-shell-verification.js').HostShellVerificationResult | import('../../services/browser-operation-verification.js').BrowserVerificationResult>
+  verifyTaskOperationReceipt?: (taskId: string, receiptId: string, input: { expectedRevision: number; idempotencyKey: string }) => Promise<import('../../services/external-operation-verification.js').OperationVerificationResult | import('../../services/host-shell-verification.js').HostShellVerificationResult | import('../../services/browser-operation-verification.js').BrowserVerificationResult | import('../../services/cua-operation-verification.js').CuaVerificationResult>
   confirmBrowserOperationReceipt?: (taskId: string, receiptId: string, input: import('../../contracts/browser-skill.js').BrowserOperationConfirmation) => Promise<import('../../services/browser-operation-verification.js').BrowserVerificationResult>
   taskContextRuntime?: TaskContextRuntime
   capacityManager?: CapacityManager

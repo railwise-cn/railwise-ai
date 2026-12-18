@@ -2731,8 +2731,10 @@ export class AgentLoop {
               'standard_query',
               'tool_norm_cite'
             ])
-            const cancelledSafeLocal = input.context.abortSignal.aborted &&
-              SAFE_ABORTABLE_LOCAL_TOOLS.has(input.call.toolName)
+            const cancelledSafeLocal = input.context.abortSignal.aborted && (
+              SAFE_ABORTABLE_LOCAL_TOOLS.has(input.call.toolName) ||
+              input.call.toolName.startsWith('cua_')
+            )
             const cancelCode = ['request_user_input', 'user_input'].includes(input.call.toolName)
               ? 'user_input_cancelled'
               : 'tool_cancelled'

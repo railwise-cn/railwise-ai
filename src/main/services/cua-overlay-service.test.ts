@@ -351,4 +351,81 @@ describe('CuaOverlayService (clickable top HUD pill)', () => {
       service.dispose()
     }
   })
+
+  it('keeps main window tucked during long LLM thinking (>35s), switches HUD badge to thinking at 12s, and re-tucks if manually restored mid-session', async () => {
+    vi.useFakeTimers()
+    try {
+      const fake = makeFakeWindow()
+      let minimized = false
+      const hideForCua = vi.fn(() => { minimized = true })
+      const restoreAfterCua = vi.fn(() => { minimized = false })
+
+      const service = new CuaOverlayService({
+        createWindow: async () => fake.win,
+        displayWorkAreaFor: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
+        mainWindowCoordinator: {
+          isVisible: () => true,
+          isMinimized: () => minimized,
+          hideForCua,
+          restoreAfterCua
+        },
+        enableIpc: false
+        // Intentionally use default thinkingBadgeMs (12s) and default crash-safety watchdog (10m)
+      })
+
+      await service.applyActivity({
+        sessionId: 'cua_think',
+        threadId: 'thr_think',
+        turnId: 'turn_think',
+        phase: 'acting',
+        appName: '画图',
+        deliveryMode: 'foreground',
+        actionSummary: '启动「画图」',
+        updatedAt: '2026-12-18T00:00:00.000Z'
+      })
+      expect(hideForCua).toHaveBeenCalledTimes(1)
+      expect(service.isMainWindowAutoHidden()).toBe(true)
+
+      // Advance 13s -> HUD updates smoothly to "思考规划中…", main window stays tucked!
+      await vi.advanceTimersByTimeAsync(13_000)
+      expect(service.lastRenderedPayload()?.hud.statusText).toBe('画图 · 思考规划中…')
+      expect(fake.isDestroyed()).toBe(false)
+      expect(restoreAfterCua).not.toHaveBeenCalled()
+
+      // Advance another 50s (total 63s — well past old 35s timeout!) -> main window STILL stays tucked over Paint!
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(fake.isDestroyed()).toBe(false)
+      expect(restoreAfterCua).not.toHaveBeenCalled()
+      expect(service.isMainWindowAutoHidden()).toBe(true)
+
+      // Simulate user manually clicking RailWise on taskbar mid-session; next foreground action re-tucks it cleanly!
+      minimized = false
+      await service.applyActivity({
+        sessionId: 'cua_think',
+        threadId: 'thr_think',
+        turnId: 'turn_think',
+        phase: 'acting',
+        appName: '画图',
+        deliveryMode: 'foreground',
+        actionSummary: '绘制「可爱大象」',
+        updatedAt: '2026-12-18T00:01:05.000Z'
+      })
+      expect(hideForCua).toHaveBeenCalledTimes(2)
+      expect(minimized).toBe(true)
+
+      // Turn completes -> phase: 'idle' tears down HUD and restores main window once
+      await service.applyActivity({
+        sessionId: 'cua_think',
+        threadId: 'thr_think',
+        turnId: 'turn_think',
+        phase: 'idle',
+        updatedAt: '2026-12-18T00:01:10.000Z'
+      })
+      expect(fake.isDestroyed()).toBe(true)
+      expect(restoreAfterCua).toHaveBeenCalledTimes(1)
+      service.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

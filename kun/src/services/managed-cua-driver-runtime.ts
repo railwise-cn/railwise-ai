@@ -65,6 +65,34 @@ export class ManagedCuaDriverRuntime {
     return this.latestActivity ? structuredClone(this.latestActivity) : null
   }
 
+  /** Strictly read-only desktop telemetry snapshot used to verify interrupted CUA tool receipts without mutating desktop state. */
+  async inspectDesktopReadonly(): Promise<Record<string, unknown>> {
+    const cfg = this.config
+    const snapshot: Record<string, unknown> = {
+      enabled: cfg.enabled,
+      state: cfg.state,
+      deliveryPreference: cfg.deliveryPreference,
+      activePhase: this.latestActivity?.phase ?? 'idle',
+      ...(this.latestActivity?.appName ? { lastAppName: this.latestActivity.appName } : {})
+    }
+    if (!this.closed && this.client && cfg.enabled && cfg.state === 'ready') {
+      try {
+        const res = await this.client.callTool(
+          { name: 'list_windows', arguments: { on_screen_only: true } },
+          { timeout: 4_000 }
+        )
+        const text =
+          res && typeof res === 'object' && Array.isArray((res as { content?: unknown[] }).content)
+            ? ((res as { content: Array<{ type?: string; text?: string }> }).content.find((c) => c.type === 'text')?.text ?? '')
+            : ''
+        if (text) {
+          snapshot.windowsSampleBytes = text.length
+        }
+      } catch { /* best-effort read-only check */ }
+    }
+    return snapshot
+  }
+
   provider(): CapabilityToolProvider {
     if (this.currentProvider) return this.currentProvider
     this.currentProvider = buildCuaDriverToolProvider({

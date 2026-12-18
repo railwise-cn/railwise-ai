@@ -41,6 +41,8 @@ export type CuaDriverToolProviderOptions = {
   toolTimeoutMs?: number
   platform?: NodeJS.Platform
   spawnSafeApp?: (command: string, args: string[]) => Promise<void>
+  foregroundTuckSettleMs?: number
+  launchWindowPollIntervalMs?: number
 }
 
 export type CachedDesktopFrame = {
@@ -435,18 +437,203 @@ function fail(code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
 }
 
+type ActiveTargetWindow = {
+  pid: number
+  windowId?: number
+  appName?: string
+  title?: string
+  bounds?: CuaWindowBounds
+  isPaintApp?: boolean
+}
+
+function isPaintLikeTarget(appName?: string, title?: string): boolean {
+  const combined = `${appName ?? ''} ${title ?? ''}`.trim()
+  return Boolean(combined && /(?:画图|\bpaint\b|mspaint)/i.test(combined))
+}
+
+function buildLaunchWindowMatchers(
+  rawArgs: Record<string, unknown>,
+  launchPlan: ResolvedAppLaunchPlan | null
+): RegExp[] {
+  const tokens: string[] = []
+  const candidates = [
+    launchPlan?.displayName,
+    launchPlan?.safeSpawn?.command,
+    typeof rawArgs.name === 'string' ? rawArgs.name : undefined,
+    typeof rawArgs.app === 'string' ? rawArgs.app : undefined,
+    typeof rawArgs.bundle_id === 'string' ? rawArgs.bundle_id : undefined
+  ].filter((v): v is string => Boolean(v && v.trim()))
+
+  const joined = candidates.join(' ')
+  if (/(?:画图|画布|画板|mspaint|paint)/i.test(joined)) {
+    return [/画图/i, /\bpaint\b/i, /mspaint/i]
+  }
+  if (/(?:记事本|notepad)/i.test(joined)) {
+    return [/记事本/i, /notepad/i]
+  }
+  if (/(?:计算器|calculator|calc(?:\.exe)?)/i.test(joined)) {
+    return [/计算器/i, /calculator/i]
+  }
+  for (const raw of candidates) {
+    const cleaned = raw.trim().replace(/\.exe$/i, '').replace(/!.*$/, '')
+    if (cleaned.length >= 2) {
+      tokens.push(cleaned)
+    }
+  }
+  return [...new Set(tokens)].map((tok) => new RegExp(tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
+}
+
+function extractWindowListEntries(raw: unknown): Record<string, unknown>[] {
+  const parsed = parseDriverStructuredPayload(raw)
+  const list = Array.isArray(parsed)
+    ? parsed
+    : isRecord(parsed) && Array.isArray(parsed.windows)
+      ? parsed.windows
+      : []
+  return list.filter((item): item is Record<string, unknown> => isRecord(item))
+}
+
+function pickBestMatchedWindow(
+  entries: Record<string, unknown>[],
+  matchers: RegExp[],
+  selfPids: ReadonlySet<number>,
+  preferredPid?: number
+): ActiveTargetWindow | undefined {
+  let fallbackCandidate: ActiveTargetWindow | undefined
+  for (const item of entries) {
+    const pid = toSafeInt(item.pid)
+    const windowId = toSafeInt(item.window_id ?? item.windowId ?? item.id)
+    if (pid === undefined || windowId === undefined) continue
+    if (selfPids.has(pid)) continue
+    const title = typeof item.title === 'string' ? item.title : undefined
+    const appName =
+      typeof item.app_name === 'string'
+        ? item.app_name
+        : typeof item.app === 'string'
+          ? item.app
+          : typeof item.name === 'string'
+            ? item.name
+            : typeof item.process_name === 'string'
+              ? item.process_name
+              : undefined
+    const bounds = parseBounds(item.bounds ?? item.frame)
+    const sizable = !bounds || (bounds.width >= 180 && bounds.height >= 140)
+    const haystack = `${title ?? ''} ${appName ?? ''}`.trim()
+    const matchesTitleOrApp = matchers.length === 0 || matchers.some((re) => re.test(haystack))
+    const matchesPid = preferredPid !== undefined && pid === preferredPid
+    if (!matchesTitleOrApp && !matchesPid) continue
+    const resolved: ActiveTargetWindow = {
+      pid,
+      windowId,
+      ...(appName ? { appName } : {}),
+      ...(title ? { title } : {}),
+      ...(bounds ? { bounds } : {}),
+      isPaintApp: isPaintLikeTarget(appName, title)
+    }
+    if (sizable && matchesTitleOrApp) return resolved
+    if (!fallbackCandidate && (sizable || matchesPid)) {
+      fallbackCandidate = resolved
+    }
+  }
+  return fallbackCandidate
+}
+
+function extractDesktopActiveWindow(
+  rawResult: unknown,
+  selfPids: ReadonlySet<number>
+): ActiveTargetWindow | undefined {
+  const parsed = parseDriverStructuredPayload(rawResult)
+  if (!isRecord(parsed)) return undefined
+  const active = isRecord(parsed.active_window)
+    ? parsed.active_window
+    : isRecord(parsed.focused_window)
+      ? parsed.focused_window
+      : isRecord(parsed.frontmost_window)
+        ? parsed.frontmost_window
+        : undefined
+  if (!active) return undefined
+  const pid = toSafeInt(active.pid)
+  if (pid === undefined || selfPids.has(pid)) return undefined
+  const windowId = toSafeInt(active.window_id ?? active.windowId ?? active.id)
+  const title = typeof active.title === 'string' ? active.title : undefined
+  const appName =
+    typeof active.app_name === 'string'
+      ? active.app_name
+      : typeof active.app === 'string'
+        ? active.app
+        : typeof active.name === 'string'
+          ? active.name
+          : undefined
+  if (isRailWiseSelfTarget({ pid, appName: appName ?? title, selfPids })) return undefined
+  const bounds = parseBounds(active.bounds ?? active.frame)
+  return {
+    pid,
+    ...(windowId !== undefined ? { windowId } : {}),
+    ...(appName ? { appName } : {}),
+    ...(title ? { title } : {}),
+    ...(bounds ? { bounds } : {}),
+    isPaintApp: isPaintLikeTarget(appName, title)
+  }
+}
+
+function detectDesktopFrontmostSelf(rawResult: unknown, selfPids: ReadonlySet<number>): boolean {
+  const parsed = parseDriverStructuredPayload(rawResult)
+  if (!isRecord(parsed)) return false
+  const frontPid = toSafeInt(
+    parsed.frontmost_pid ??
+    (isRecord(parsed.active_window) ? parsed.active_window.pid : undefined) ??
+    (isRecord(parsed.focused_window) ? parsed.focused_window.pid : undefined)
+  )
+  const activeWin = isRecord(parsed.active_window)
+    ? parsed.active_window
+    : isRecord(parsed.focused_window)
+      ? parsed.focused_window
+      : undefined
+  const frontTitle =
+    (typeof activeWin?.title === 'string' ? activeWin.title : undefined) ??
+    (typeof parsed.frontmost_window_title === 'string' ? parsed.frontmost_window_title : undefined)
+  const frontApp =
+    (typeof activeWin?.app_name === 'string' ? activeWin.app_name : undefined) ??
+    (typeof activeWin?.app === 'string' ? activeWin.app : undefined) ??
+    (typeof parsed.frontmost_app === 'string' ? parsed.frontmost_app : undefined)
+  if (frontPid === undefined && !frontTitle && !frontApp) return false
+  return isRailWiseSelfTarget({
+    ...(frontPid !== undefined ? { pid: frontPid } : {}),
+    ...(frontApp || frontTitle ? { appName: frontApp ?? frontTitle } : {}),
+    selfPids
+  })
+}
+
 export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions): CapabilityToolProvider {
   const nowIso = options.nowIso ?? (() => new Date().toISOString())
   const toolTimeoutMs = options.toolTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS
   const platform = options.platform ?? process.platform
   const spawnSafeApp = options.spawnSafeApp ?? defaultSpawnSafeApp
+  const foregroundTuckSettleMs = options.foregroundTuckSettleMs ?? (platform === 'win32' ? 280 : 160)
+  const launchWindowPollIntervalMs = options.launchWindowPollIntervalMs ?? 250
   const appsByPid = new Map<number, CachedAppInfo>()
   const windowsByKey = new Map<string, CachedWindowInfo>()
   const elementsByToken = new Map<string, CachedElementInfo>()
   const latestSnapshotByWindow = new Map<string, string>()
   const latestDesktopFrameByThread = new Map<string, CachedDesktopFrame>()
+  const lastTargetWindowByThread = new Map<string, ActiveTargetWindow>()
+  const lastForegroundTuckByThread = new Map<string, { turnId: string; at: number }>()
   const sessionAppGrants = new Map<string, 'allow_observe' | 'allow_act'>()
   let serialChain: Promise<unknown> = Promise.resolve()
+
+  const settleForegroundTuckIfNeeded = async (
+    threadId: string,
+    turnId: string,
+    signal: AbortSignal
+  ): Promise<void> => {
+    if (foregroundTuckSettleMs <= 0) return
+    const prev = lastForegroundTuckByThread.get(threadId)
+    const now = Date.now()
+    if (!prev || prev.turnId !== turnId || now - prev.at >= 15_000) {
+      await abortableSleep(foregroundTuckSettleMs, signal)
+    }
+    lastForegroundTuckByThread.set(threadId, { turnId, at: Date.now() })
+  }
 
   const enqueueSerial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = serialChain.then(fn, fn)
@@ -1227,28 +1414,100 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         updatedAt: nowIso()
       })
 
+      if (activeDeliveryMode === 'foreground' && (wireMethod === 'get_desktop_state' || wireMethod === 'launch_app' || wantsDesktopScope)) {
+        await settleForegroundTuckIfNeeded(context.threadId, context.turnId, context.abortSignal)
+      }
+
       const client = await options.getClient()
-      let rawResult = await client.callTool(
-        { name: wireMethod, arguments: forwardedArgs },
-        { signal: context.abortSignal, timeout: toolTimeoutMs }
-      )
+      let rawResult: unknown
+      try {
+        rawResult = await client.callTool(
+          { name: wireMethod, arguments: forwardedArgs },
+          { signal: context.abortSignal, timeout: toolTimeoutMs }
+        )
+      } catch (err) {
+        if (context.abortSignal.aborted) throw err
+        const errCode = isRecord(err) && typeof err.code === 'string' && err.code.trim()
+          ? err.code.trim()
+          : 'cua_driver_call_failed'
+        const message = err instanceof Error ? err.message : String(err)
+        return {
+          output: {
+            ok: false,
+            code: errCode,
+            error: `桌面驱动执行 ${wireMethod} 失败：${message}`,
+            recoverable: true,
+            nextStep: '请先调用 cua_get_desktop_state 观察当前桌面最新状态，再决定下一步操作。'
+          },
+          images: [],
+          isError: true
+        }
+      }
+
+      // Self-occlusion auto-heal: if RailWise AI's main window was still minimizing
+      // when get_desktop_state ran, wait briefly, re-front last target window, and re-capture once.
+      if (wireMethod === 'get_desktop_state' && detectDesktopFrontmostSelf(rawResult, selfPidSet())) {
+        emitActivity({
+          sessionId,
+          threadId: context.threadId,
+          turnId: context.turnId,
+          phase: 'observing',
+          deliveryMode: 'foreground',
+          actionKind: 'get_desktop_state',
+          actionSummary: '等待主窗口避让并重新截屏',
+          updatedAt: nowIso()
+        })
+        await abortableSleep(Math.max(220, foregroundTuckSettleMs), context.abortSignal)
+        const prevTarget = lastTargetWindowByThread.get(context.threadId)
+        if (prevTarget) {
+          try {
+            await client.callTool(
+              {
+                name: 'bring_to_front',
+                arguments: {
+                  pid: prevTarget.pid,
+                  ...(prevTarget.windowId !== undefined ? { window_id: prevTarget.windowId } : {}),
+                  session: 'RailWise AI'
+                }
+              },
+              { signal: context.abortSignal, timeout: 4_000 }
+            )
+            await abortableSleep(120, context.abortSignal)
+          } catch { /* best-effort re-front */ }
+        }
+        try {
+          rawResult = await client.callTool(
+            { name: wireMethod, arguments: forwardedArgs },
+            { signal: context.abortSignal, timeout: toolTimeoutMs }
+          )
+        } catch (err) {
+          if (context.abortSignal.aborted) throw err
+        }
+      }
 
       // Cross-platform launch_app fallback & foreground activation (cua-driver on Windows
-      // deliberately launches apps hidden with SW_SHOWNOACTIVATE unless brought to front!).
+      // deliberately launches apps hidden with SW_SHOWNOACTIVATE unless brought to front,
+      // and Win11 MSIX packaged apps like mspaint.exe spawn under a separate real PID!).
       if (wireMethod === 'launch_app') {
         const failedLaunch = (res: unknown): boolean => isRecord(res) && res.isError === true
         if (failedLaunch(rawResult) && launchPlan?.fallbackArgs) {
           const fallbackForwarded = normalizeCuaDriverArgs('launch_app', launchPlan.fallbackArgs, effectiveDeliveryPreference)
           if (fallbackForwarded.session === undefined) fallbackForwarded.session = 'RailWise AI'
-          rawResult = await client.callTool(
-            { name: 'launch_app', arguments: fallbackForwarded },
-            { signal: context.abortSignal, timeout: toolTimeoutMs }
-          )
+          try {
+            rawResult = await client.callTool(
+              { name: 'launch_app', arguments: fallbackForwarded },
+              { signal: context.abortSignal, timeout: toolTimeoutMs }
+            )
+          } catch (err) {
+            if (context.abortSignal.aborted) throw err
+          }
         }
+        let usedSafeSpawn = false
         if (failedLaunch(rawResult) && launchPlan?.safeSpawn && platform === 'win32') {
           try {
             await spawnSafeApp(launchPlan.safeSpawn.command, launchPlan.safeSpawn.args)
-            await abortableSleep(700, context.abortSignal)
+            usedSafeSpawn = true
+            await abortableSleep(Math.min(700, Math.max(200, launchWindowPollIntervalMs * 2)), context.abortSignal)
             rawResult = {
               content: [{
                 type: 'text',
@@ -1268,33 +1527,56 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             ? parsedLaunch.pid
             : undefined
           let launchedWindowId: number | undefined
+          let launchedTitle: string | undefined
+          let launchedBounds: CuaWindowBounds | undefined
           if (isRecord(parsedLaunch) && Array.isArray(parsedLaunch.windows) && parsedLaunch.windows.length > 0) {
             const firstWin = parsedLaunch.windows[0]
             if (isRecord(firstWin)) {
               launchedWindowId = toSafeInt(firstWin.window_id ?? firstWin.windowId ?? firstWin.id)
+              if (typeof firstWin.title === 'string') launchedTitle = firstWin.title
+              launchedBounds = parseBounds(firstWin.bounds ?? firstWin.frame)
             }
           }
-          if (launchedPid !== undefined && launchedWindowId === undefined) {
-            for (let attempt = 0; attempt < 4; attempt += 1) {
-              await abortableSleep(350, context.abortSignal)
+          const windowMatchers = buildLaunchWindowMatchers(rawArgs, launchPlan)
+          const selfPids = selfPidSet()
+          if (launchedWindowId === undefined && (launchedPid !== undefined || platform === 'win32' || usedSafeSpawn)) {
+            const maxAttempts = usedSafeSpawn || platform === 'win32' ? 8 : 4
+            for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+              if (attempt > 0 || !usedSafeSpawn) {
+                await abortableSleep(launchWindowPollIntervalMs, context.abortSignal)
+              }
               try {
+                // On Win11 MSIX apps (e.g. mspaint.exe), the launcher stub PID may exit and
+                // spawn the real top-level window under a sibling process; query by PID first,
+                // then scan visible desktop windows by title/app matcher!
+                const queryByPid = launchedPid !== undefined && attempt < 2
                 const winListRaw = await client.callTool(
-                  { name: 'list_windows', arguments: { pid: launchedPid, session: 'RailWise AI' } },
+                  {
+                    name: 'list_windows',
+                    arguments: queryByPid
+                      ? { pid: launchedPid, session: 'RailWise AI' }
+                      : { on_screen_only: true, session: 'RailWise AI' }
+                  },
                   { signal: context.abortSignal, timeout: 5_000 }
                 )
                 ingestDiscoveryMetadata('list_windows', winListRaw)
-                const winList = parseDriverStructuredPayload(winListRaw)
-                const arr = Array.isArray(winList)
-                  ? winList
-                  : isRecord(winList) && Array.isArray(winList.windows)
-                    ? winList.windows
-                    : []
-                const candidate = arr.find((w) => isRecord(w) && toSafeInt(w.window_id ?? w.windowId ?? w.id) !== undefined)
-                if (isRecord(candidate)) {
-                  launchedWindowId = toSafeInt(candidate.window_id ?? candidate.windowId ?? candidate.id)
+                const entries = extractWindowListEntries(winListRaw)
+                const matched = pickBestMatchedWindow(
+                  entries,
+                  queryByPid ? [] : windowMatchers,
+                  selfPids,
+                  launchedPid
+                )
+                if (matched) {
+                  launchedPid = matched.pid
+                  launchedWindowId = matched.windowId
+                  launchedTitle = matched.title ?? launchedTitle
+                  launchedBounds = matched.bounds ?? launchedBounds
                   break
                 }
-              } catch { /* retry until materialized */ }
+              } catch (err) {
+                if (context.abortSignal.aborted) throw err
+              }
             }
           }
           if (launchedPid !== undefined) {
@@ -1310,8 +1592,54 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
                 },
                 { signal: context.abortSignal, timeout: 6_000 }
               )
-            } catch { /* best-effort foreground activation */ }
+              if (foregroundTuckSettleMs > 0) {
+                await abortableSleep(Math.min(120, foregroundTuckSettleMs), context.abortSignal)
+              }
+            } catch (err) {
+              if (context.abortSignal.aborted) throw err
+            }
+            const resolvedAppName = launchPlan?.displayName ?? effectiveTarget.appName
+            lastTargetWindowByThread.set(context.threadId, {
+              pid: launchedPid,
+              ...(launchedWindowId !== undefined ? { windowId: launchedWindowId } : {}),
+              ...(resolvedAppName ? { appName: resolvedAppName } : {}),
+              ...(launchedTitle ? { title: launchedTitle } : {}),
+              ...(launchedBounds ? { bounds: launchedBounds } : {}),
+              isPaintApp: isPaintLikeTarget(resolvedAppName, launchedTitle)
+            })
+            if (usedSafeSpawn) {
+              rawResult = {
+                content: [{
+                  type: 'text',
+                  text: JSON.stringify({
+                    ok: true,
+                    launched_via: 'safe_spawn_fallback',
+                    name: launchPlan?.displayName ?? resolvedAppName,
+                    command: launchPlan?.safeSpawn?.command,
+                    pid: launchedPid,
+                    ...(launchedWindowId !== undefined ? { window_id: launchedWindowId } : {}),
+                    ...(launchedTitle ? { window_title: launchedTitle } : {}),
+                    ...(launchedBounds ? { bounds: launchedBounds } : {})
+                  })
+                }]
+              }
+            }
           }
+        }
+      } else if (wireMethod === 'bring_to_front' && target.pid !== undefined) {
+        const cachedWin = target.windowId ? windowsByKey.get(`${target.pid}:${target.windowId}`) : undefined
+        lastTargetWindowByThread.set(context.threadId, {
+          pid: target.pid,
+          ...(target.windowId !== undefined && toSafeInt(target.windowId) !== undefined ? { windowId: toSafeInt(target.windowId) } : {}),
+          ...(effectiveTarget.appName ? { appName: effectiveTarget.appName } : {}),
+          ...(cachedWin?.title ? { title: cachedWin.title } : {}),
+          ...(cachedWin?.bounds ? { bounds: cachedWin.bounds } : {}),
+          isPaintApp: isPaintLikeTarget(effectiveTarget.appName, cachedWin?.title)
+        })
+      } else if (wireMethod === 'get_desktop_state') {
+        const activeWin = extractDesktopActiveWindow(rawResult, selfPidSet())
+        if (activeWin) {
+          lastTargetWindowByThread.set(context.threadId, activeWin)
         }
       }
 
@@ -1444,14 +1772,41 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const drawPathTool = defineLocalTool({
     name: 'cua_draw_path',
     description:
-      '在当前前台画布（如 Windows 画图 mspaint、在线画板、CAD 视口）上用真实鼠标按多点路径连续绘制线条或闭合图形（支持 2-40 个点）。强烈建议配合 cua_get_desktop_state 后传 relative: true 与 0..999 全屏相对坐标，close: true 可自动闭合圆脸/耳朵等轮廓。',
+      '在当前前台画布（如 Windows 原生画图 mspaint、macOS 画板、CAD 视口）上用真实鼠标按多点路径连续绘制线条或闭合图形。强烈推荐使用 `strokes` 数组在 1 次调用中批量绘制完整图形的多条笔画（如大象的身体、头部、长鼻、大耳、四肢、尾巴、眼睛，最多 24 笔，每笔 2-60 点），也兼容单笔 `points`；配合 cua_get_desktop_state 后传 relative: true（0..999 全屏相对坐标），画完默认自动截取最新画面返回核验。',
     inputSchema: {
       type: 'object',
       properties: {
+        strokes: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 24,
+          description: '【推荐】批量多笔画数组，一次调用连续绘制完整图案的多个部件（互不连线，每笔独立落笔与收笔）。',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string', description: '可选：该笔画名称（如“大象圆头”“长鼻子”）。' },
+              close: { type: 'boolean', description: '设为 true 自动从末点闭合回起点。' },
+              points: {
+                type: 'array',
+                minItems: 2,
+                maxItems: 60,
+                items: {
+                  type: 'object',
+                  properties: {
+                    x: { type: 'number' },
+                    y: { type: 'number' }
+                  },
+                  required: ['x', 'y']
+                }
+              }
+            },
+            required: ['points']
+          }
+        },
         points: {
           type: 'array',
           minItems: 2,
-          maxItems: 40,
+          maxItems: 60,
           items: {
             type: 'object',
             properties: {
@@ -1460,115 +1815,359 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             },
             required: ['x', 'y']
           },
-          description: '依次连线的坐标点序列（2-40 点）。'
+          description: '单条笔画坐标点序列（2-60 点，与 strokes 二选一）。'
         },
         relative: {
           type: 'boolean',
-          description: '设为 true 时，points 中的 x/y 为 0..999 全屏相对千分比坐标（推荐）；否则为最新全屏截图像素坐标。'
+          description: '设为 true 时，points/strokes 中的 x/y 为 0..999 全屏相对千分比坐标（强烈推荐）；否则为最新全屏截图像素坐标。'
         },
         close: {
           type: 'boolean',
-          description: '设为 true 时自动从末点连回起点形成闭合轮廓（如圆脸、耳朵、眼睛）。'
+          description: '单笔 points 模式下设为 true 时自动从末点连回起点形成闭合轮廓。'
         },
         button: { type: 'string', enum: ['left', 'right', 'middle'] },
-        segment_duration_ms: { type: 'integer', minimum: 30, maximum: 600, description: '每段连线耗时（毫秒，默认 90）。' },
-        steps_per_segment: { type: 'integer', minimum: 2, maximum: 30, description: '每段插值步数（默认 6）。' },
-        label: { type: 'string', description: '可选：简述当前笔画内容（如“兔子圆脸”），显示于顶部小胶囊。' }
-      },
-      required: ['points']
+        segment_duration_ms: { type: 'integer', minimum: 20, maximum: 600, description: '每段连线耗时（毫秒，默认 45）。' },
+        steps_per_segment: { type: 'integer', minimum: 2, maximum: 30, description: '每段插值步数（默认 8）。' },
+        verify_screenshot: { type: 'boolean', description: '画完后是否自动截取最新桌面画面随同返回核验（默认 true）。' },
+        label: { type: 'string', description: '可选：简述当前绘制主题（如“可爱小象”），显示于顶部小胶囊。' }
+      }
     },
     policy: 'auto',
     shouldAdvertise,
     execute: async (args, context) => {
       return enqueueSerial(async () => {
         await assertAndAuthorizeTarget('draw_path', args, context)
-        const rawPoints = Array.isArray(args.points) ? args.points : []
-        const validPoints: Array<{ x: number; y: number }> = []
-        for (const item of rawPoints) {
-          if (isRecord(item) && typeof item.x === 'number' && Number.isFinite(item.x) && typeof item.y === 'number' && Number.isFinite(item.y)) {
-            validPoints.push({ x: item.x, y: item.y })
+        context.abortSignal.throwIfAborted()
+
+        type NormalizedStroke = {
+          label?: string
+          close: boolean
+          points: Array<{ x: number; y: number }>
+        }
+        const parsePoints = (raw: unknown): Array<{ x: number; y: number }> => {
+          if (!Array.isArray(raw)) return []
+          const out: Array<{ x: number; y: number }> = []
+          for (const item of raw) {
+            if (
+              isRecord(item) &&
+              typeof item.x === 'number' && Number.isFinite(item.x) &&
+              typeof item.y === 'number' && Number.isFinite(item.y)
+            ) {
+              out.push({ x: item.x, y: item.y })
+            }
+          }
+          return out
+        }
+
+        const strokes: NormalizedStroke[] = []
+        if (Array.isArray(args.strokes) && args.strokes.length > 0) {
+          for (const rawStroke of args.strokes.slice(0, 24)) {
+            if (!isRecord(rawStroke)) continue
+            const pts = parsePoints(rawStroke.points)
+            if (pts.length < 2) continue
+            const shouldClose = rawStroke.close === true && pts.length >= 3
+            if (shouldClose) {
+              const first = pts[0]!
+              const last = pts[pts.length - 1]!
+              if (first.x !== last.x || first.y !== last.y) pts.push({ x: first.x, y: first.y })
+            }
+            const strokeLabel = typeof rawStroke.label === 'string' && rawStroke.label.trim()
+              ? rawStroke.label.trim().slice(0, 40)
+              : undefined
+            strokes.push({ label: strokeLabel, close: shouldClose, points: pts })
+          }
+        } else {
+          const pts = parsePoints(args.points)
+          if (pts.length >= 2) {
+            const shouldClose = args.close === true && pts.length >= 3
+            if (shouldClose) {
+              const first = pts[0]!
+              const last = pts[pts.length - 1]!
+              if (first.x !== last.x || first.y !== last.y) pts.push({ x: first.x, y: first.y })
+            }
+            const strokeLabel = typeof args.label === 'string' && args.label.trim()
+              ? args.label.trim().slice(0, 40)
+              : undefined
+            strokes.push({ label: strokeLabel, close: shouldClose, points: pts })
           }
         }
-        if (validPoints.length < 2) {
-          throw fail('cua_invalid_path', 'cua_draw_path 至少需要 2 个有效坐标点。')
-        }
-        const closePath = args.close === true && validPoints.length >= 3
-        if (closePath) {
-          const first = validPoints[0]!
-          const last = validPoints[validPoints.length - 1]!
-          if (first.x !== last.x || first.y !== last.y) {
-            validPoints.push({ x: first.x, y: first.y })
+
+        if (strokes.length === 0) {
+          return {
+            output: {
+              ok: false,
+              code: 'cua_invalid_path',
+              error: 'cua_draw_path 至少需要 1 条包含 2 个以上有效坐标点的笔画（传 strokes 数组或 points 数组）。',
+              recoverable: true
+            },
+            isError: true
           }
         }
+
         const isRelative = args.relative === true
-        const mappedPoints = validPoints.map((pt) => mapDesktopCoordPair(pt.x, pt.y, isRelative, context.threadId))
+        const frame = latestDesktopFrameByThread.get(context.threadId)
+        const activeTarget = lastTargetWindowByThread.get(context.threadId)
+        const mappedStrokes = strokes.map((stroke) => ({
+          ...stroke,
+          mapped: stroke.points.map((pt) => mapDesktopCoordPair(pt.x, pt.y, isRelative, context.threadId))
+        }))
+
+        // Paint Ribbon safe-zone guard: prevent accidental strokes from clicking Paint's top toolbar/menu bar.
+        let clampedPointsCount = 0
+        if (activeTarget?.isPaintApp && activeTarget.bounds && activeTarget.bounds.height >= 300) {
+          const ribbonFloorScreenY = activeTarget.bounds.y + Math.min(150, Math.round(activeTarget.bounds.height * 0.14))
+          const canvasBottomScreenY = activeTarget.bounds.y + activeTarget.bounds.height - 44
+          const sy = frame && frame.originalHeight > 0 ? frame.deliveredHeight / frame.originalHeight : 1
+          let totalPts = 0
+          let inRibbonPts = 0
+          for (const st of mappedStrokes) {
+            for (const pt of st.mapped) {
+              totalPts += 1
+              if (pt.screen.y < ribbonFloorScreenY) inRibbonPts += 1
+            }
+          }
+          if (totalPts > 0 && inRibbonPts === totalPts) {
+            const safeMinRelY = frame && frame.originalHeight > 0
+              ? Math.min(950, Math.ceil(((ribbonFloorScreenY + 12) / frame.originalHeight) * 1000))
+              : 180
+            const safeMaxRelY = frame && frame.originalHeight > 0
+              ? Math.max(safeMinRelY + 50, Math.floor((canvasBottomScreenY / frame.originalHeight) * 1000))
+              : 880
+            return {
+              output: {
+                ok: false,
+                code: 'cua_canvas_ribbon_overlap',
+                error: `所有坐标点均落在「画图」顶部工具栏区域内（y < ${ribbonFloorScreenY}px），已拦截以防误触菜单。`,
+                safeRelativeYRange: [safeMinRelY, safeMaxRelY],
+                recoverable: true,
+                nextStep: `请将 relative: true 的 y 坐标调整到白色画布区域 [${safeMinRelY}..${safeMaxRelY}] 后重试 cua_draw_path。`
+              },
+              isError: true
+            }
+          }
+          if (inRibbonPts > 0) {
+            const deliveredFloorY = Math.round(ribbonFloorScreenY * sy)
+            for (const st of mappedStrokes) {
+              for (const pt of st.mapped) {
+                if (pt.screen.y < ribbonFloorScreenY) {
+                  pt.screen.y = ribbonFloorScreenY
+                  pt.delivered.y = deliveredFloorY
+                  clampedPointsCount += 1
+                }
+              }
+            }
+          }
+        }
+
         const button = args.button === 'right' || args.button === 'middle' ? args.button : 'left'
-        const segmentDuration = Math.max(30, Math.min(600, toSafeInt(args.segment_duration_ms) ?? 90))
-        const stepsPerSegment = Math.max(2, Math.min(30, toSafeInt(args.steps_per_segment) ?? 6))
-        const label = typeof args.label === 'string' && args.label.trim() ? args.label.trim().slice(0, 40) : undefined
+        const segmentDuration = Math.max(20, Math.min(600, toSafeInt(args.segment_duration_ms) ?? 45))
+        const stepsPerSegment = Math.max(2, Math.min(30, toSafeInt(args.steps_per_segment) ?? 8))
+        const topLabel = typeof args.label === 'string' && args.label.trim()
+          ? args.label.trim().slice(0, 40)
+          : mappedStrokes.length === 1
+            ? mappedStrokes[0]!.label
+            : undefined
+        const totalSegments = mappedStrokes.reduce((acc, s) => acc + Math.max(0, s.mapped.length - 1), 0)
+        const totalPoints = mappedStrokes.reduce((acc, s) => acc + s.mapped.length, 0)
 
         const sessionId = `cua_${context.threadId}`
-        const summary = label ? `绘制「${label}」` : `连续绘制 ${mappedPoints.length - 1} 段线条`
-        const waypoints = mappedPoints.map((pt, idx) => ({
+        const summary = topLabel
+          ? `绘制「${topLabel}」`
+          : mappedStrokes.length > 1
+            ? `批量绘制 ${mappedStrokes.length} 笔（${totalSegments} 段）`
+            : `连续绘制 ${totalSegments} 段线条`
+        const firstMapped = mappedStrokes[0]!.mapped
+        const lastStrokeMapped = mappedStrokes[mappedStrokes.length - 1]!.mapped
+        const waypoints = firstMapped.map((pt, idx) => ({
           ...pt.screen,
-          ...(idx === 0 ? { label: label || '起笔' } : idx === mappedPoints.length - 1 ? { label: '收笔' } : {})
+          ...(idx === 0 ? { label: topLabel || '起笔' } : idx === firstMapped.length - 1 ? { label: '收笔' } : {})
         }))
         emitActivity({
           sessionId,
           threadId: context.threadId,
           turnId: context.turnId,
           phase: 'acting',
+          ...(activeTarget?.appName ? { appName: activeTarget.appName } : {}),
+          ...(activeTarget?.pid !== undefined ? { pid: activeTarget.pid } : {}),
+          ...(activeTarget?.windowId !== undefined ? { windowId: String(activeTarget.windowId) } : {}),
+          ...(activeTarget?.title ? { windowTitle: activeTarget.title } : {}),
           deliveryMode: 'foreground',
           actionKind: 'draw_path',
           actionSummary: summary,
-          actionPoint: mappedPoints[mappedPoints.length - 1]!.screen,
+          actionPoint: lastStrokeMapped[lastStrokeMapped.length - 1]!.screen,
           actionWaypoints: waypoints,
           updatedAt: nowIso()
         })
 
+        await settleForegroundTuckIfNeeded(context.threadId, context.turnId, context.abortSignal)
+
         const client = await options.getClient()
-        let segmentsCompleted = 0
-        for (let i = 0; i < mappedPoints.length - 1; i += 1) {
-          context.abortSignal.throwIfAborted()
-          const from = mappedPoints[i]!.delivered
-          const to = mappedPoints[i + 1]!.delivered
-          if (from.x === to.x && from.y === to.y) continue
-          const dragArgs: Record<string, unknown> = {
-            scope: 'desktop',
-            from_x: from.x,
-            from_y: from.y,
-            to_x: to.x,
-            to_y: to.y,
-            button,
-            duration_ms: segmentDuration,
-            steps: stepsPerSegment,
-            session: 'RailWise AI'
-          }
-          const segRes = await client.callTool(
-            { name: 'drag', arguments: dragArgs },
-            { signal: context.abortSignal, timeout: toolTimeoutMs }
-          )
-          if (isRecord(segRes) && segRes.isError === true) {
-            return {
-              output: {
-                ok: false,
-                segmentsCompleted,
-                totalSegments: mappedPoints.length - 1,
-                error: extractTextSummary(segRes) || '画笔拖拽分段执行失败'
+        // Ensure target Paint / canvas window is genuinely foreground & focused before stroke 1
+        // so Win11 WinUI3 Paint never eats the first drag just to activate the window or dismiss a ribbon flyout.
+        if (activeTarget) {
+          try {
+            await client.callTool(
+              {
+                name: 'bring_to_front',
+                arguments: {
+                  pid: activeTarget.pid,
+                  ...(activeTarget.windowId !== undefined ? { window_id: activeTarget.windowId } : {}),
+                  session: 'RailWise AI'
+                }
               },
-              isError: true
+              { signal: context.abortSignal, timeout: 4_000 }
+            )
+            if (foregroundTuckSettleMs > 0) {
+              await abortableSleep(Math.min(120, foregroundTuckSettleMs), context.abortSignal)
             }
+          } catch (err) {
+            if (context.abortSignal.aborted) throw err
           }
-          segmentsCompleted += 1
         }
+
+        const perSegmentTimeout = Math.max(toolTimeoutMs, 15_000)
+        let segmentsCompleted = 0
+        let strokesCompleted = 0
+
+        for (let sIdx = 0; sIdx < mappedStrokes.length; sIdx += 1) {
+          const stroke = mappedStrokes[sIdx]!
+          if (mappedStrokes.length > 1 && stroke.label) {
+            emitActivity({
+              sessionId,
+              threadId: context.threadId,
+              turnId: context.turnId,
+              phase: 'acting',
+              ...(activeTarget?.appName ? { appName: activeTarget.appName } : {}),
+              deliveryMode: 'foreground',
+              actionKind: 'draw_path',
+              actionSummary: `绘制「${stroke.label}」（${sIdx + 1}/${mappedStrokes.length}）`,
+              actionPoint: stroke.mapped[stroke.mapped.length - 1]!.screen,
+              updatedAt: nowIso()
+            })
+          }
+          for (let i = 0; i < stroke.mapped.length - 1; i += 1) {
+            context.abortSignal.throwIfAborted()
+            const from = stroke.mapped[i]!.delivered
+            const to = stroke.mapped[i + 1]!.delivered
+            if (from.x === to.x && from.y === to.y) continue
+            const dragArgs: Record<string, unknown> = {
+              scope: 'desktop',
+              from_x: from.x,
+              from_y: from.y,
+              to_x: to.x,
+              to_y: to.y,
+              button,
+              duration_ms: segmentDuration,
+              steps: stepsPerSegment,
+              post_action_wait: 'none',
+              session: 'RailWise AI'
+            }
+            let segRes: unknown
+            try {
+              segRes = await client.callTool(
+                { name: 'drag', arguments: dragArgs },
+                { signal: context.abortSignal, timeout: perSegmentTimeout }
+              )
+            } catch (err) {
+              if (context.abortSignal.aborted) throw err
+              const message = err instanceof Error ? err.message : String(err)
+              return {
+                output: {
+                  ok: false,
+                  code: 'cua_draw_segment_failed',
+                  strokesCompleted,
+                  totalStrokes: mappedStrokes.length,
+                  segmentsCompleted,
+                  totalSegments,
+                  error: `画笔拖拽分段执行异常：${message}`,
+                  recoverable: true,
+                  nextStep: '请调用 cua_get_desktop_state 查看画布现状后再补画剩余笔画。'
+                },
+                isError: true
+              }
+            }
+            if (isRecord(segRes) && segRes.isError === true) {
+              return {
+                output: {
+                  ok: false,
+                  code: 'cua_draw_segment_error',
+                  strokesCompleted,
+                  totalStrokes: mappedStrokes.length,
+                  segmentsCompleted,
+                  totalSegments,
+                  error: extractTextSummary(segRes) || '画笔拖拽分段执行失败',
+                  recoverable: true
+                },
+                isError: true
+              }
+            }
+            segmentsCompleted += 1
+          }
+          strokesCompleted += 1
+          // Brief pen-lift pause between distinct strokes so Paint cleanly separates strokes
+          if (sIdx < mappedStrokes.length - 1 && foregroundTuckSettleMs > 0) {
+            await abortableSleep(25, context.abortSignal)
+          }
+        }
+
+        // Automatically capture a post-draw verification screenshot so the model immediately sees
+        // whether the strokes rendered cleanly on the canvas without an extra round-trip!
+        let verifyImages: ToolResultImageRef[] = []
+        let coordGuideText: string | undefined
+        if (args.verify_screenshot !== false && !context.abortSignal.aborted) {
+          try {
+            if (foregroundTuckSettleMs > 0) {
+              await abortableSleep(80, context.abortSignal)
+            }
+            const captureRaw = await client.callTool(
+              { name: 'get_desktop_state', arguments: { max_image_dimension: 1280, session: 'RailWise AI' } },
+              { signal: context.abortSignal, timeout: Math.min(toolTimeoutMs, 15_000) }
+            )
+            const extracted = await extractAndPersistMcpImages({
+              dataDir: options.dataDir,
+              threadId: context.threadId,
+              result: captureRaw
+            })
+            const latestImg = extracted.images[extracted.images.length - 1]
+            const updatedFrame = recordDesktopFrame(context.threadId, captureRaw, latestImg)
+            verifyImages = extracted.images
+            if (updatedFrame) {
+              coordGuideText = `screenshot=${updatedFrame.deliveredWidth}x${updatedFrame.deliveredHeight} (screen=${updatedFrame.originalWidth}x${updatedFrame.originalHeight})`
+            }
+            if (latestImg && !context.abortSignal.aborted) {
+              emitActivity({
+                sessionId,
+                threadId: context.threadId,
+                turnId: context.turnId,
+                phase: 'observing',
+                ...(activeTarget?.appName ? { appName: activeTarget.appName } : {}),
+                deliveryMode: 'foreground',
+                actionKind: 'draw_path',
+                actionSummary: `${summary}（已完成并核验画面）`,
+                previewImagePath: latestImg.path,
+                ...(latestImg.width && latestImg.height ? { imageSize: { width: latestImg.width, height: latestImg.height } } : {}),
+                updatedAt: nowIso()
+              })
+            }
+          } catch (err) {
+            if (context.abortSignal.aborted) throw err
+          }
+        }
+
+        const singleClose = mappedStrokes.length === 1 ? mappedStrokes[0]!.close : mappedStrokes.every((s) => s.close)
         return {
           output: {
             ok: true,
+            strokesCompleted,
             segmentsCompleted,
-            pointsDrawn: mappedPoints.length,
-            closed: closePath,
-            ...(label ? { label } : {})
+            pointsDrawn: totalPoints,
+            closed: singleClose,
+            verifiedScreenshot: verifyImages.length > 0,
+            ...(clampedPointsCount > 0 ? { clampedPointsCount } : {}),
+            ...(coordGuideText ? { desktopFrame: coordGuideText } : {}),
+            ...(topLabel ? { label: topLabel } : {})
           },
+          ...(verifyImages.length ? { images: verifyImages } : {}),
           isError: false
         }
       })

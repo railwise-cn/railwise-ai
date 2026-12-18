@@ -10,7 +10,8 @@ export const HUD_HEIGHT = 52
 const HUD_EDGE_MARGIN = 12
 const HUD_DODGE_PADDING = 28
 
-const WATCHDOG_IDLE_MS = 35_000
+export const THINKING_BADGE_IDLE_MS = 12_000
+export const WATCHDOG_CRASH_SAFETY_MS = 10 * 60_000
 const STOPPED_TURN_HISTORY_MAX = 64
 const STOPPED_THREAD_GRACE_MS = 4_000
 
@@ -382,6 +383,7 @@ export type OverlayDependencies = {
   osRelease?: string
   enableIpc?: boolean
   nowMs?: () => number
+  thinkingBadgeMs?: number
   watchdogMs?: number
 }
 
@@ -410,6 +412,7 @@ export class CuaOverlayService {
   private autoHiddenMainWindow = false
   private backgroundUnthrottled = false
   private registeredShortcut: string | null = null
+  private thinkingTimer?: ReturnType<typeof setTimeout>
   private watchdogTimer?: ReturnType<typeof setTimeout>
   private readonly stoppedTurnIds = new Set<string>()
   private readonly stoppedAtByThread = new Map<string, number>()
@@ -621,13 +624,15 @@ export class CuaOverlayService {
   }
 
   private tuckMainWindowIfNeeded(): void {
-    if (this.autoHiddenMainWindow || !this.mainWindowCoordinator) return
+    if (!this.mainWindowCoordinator) return
     try {
       if (this.mainWindowCoordinator.isVisible() && !this.mainWindowCoordinator.isMinimized()) {
         // Keep renderer unthrottled while minimized so live HUD status updates
         // and turn_completed/idle teardown never stall in Chromium background timers!
-        this.backgroundUnthrottled = true
-        this.mainWindowCoordinator.setBackgroundThrottling?.(false)
+        if (!this.backgroundUnthrottled) {
+          this.backgroundUnthrottled = true
+          this.mainWindowCoordinator.setBackgroundThrottling?.(false)
+        }
         this.autoHiddenMainWindow = true
         this.mainWindowCoordinator.hideForCua()
       }
@@ -652,7 +657,28 @@ export class CuaOverlayService {
 
   private resetWatchdog(epoch: number): void {
     this.clearWatchdog()
-    const timeoutMs = this.deps.watchdogMs ?? WATCHDOG_IDLE_MS
+    const thinkingMs = this.deps.thinkingBadgeMs ?? THINKING_BADGE_IDLE_MS
+    if (thinkingMs > 0) {
+      this.thinkingTimer = setTimeout(() => {
+        if (epoch !== this.lifecycleEpoch || !this.currentHudState) return
+        const nextHudState: CuaHudState = {
+          ...this.currentHudState,
+          phase: 'observing',
+          statusText: this.currentHudState.appName
+            ? `${this.currentHudState.appName} · 思考规划中…`
+            : '思考规划中…'
+        }
+        this.currentHudState = nextHudState
+        if (this.lastPayload) {
+          this.lastPayload = { ...this.lastPayload, hud: nextHudState }
+        }
+        if (this.window && !this.window.isDestroyed()) {
+          void this.pushHudState(this.window, nextHudState).catch(() => undefined)
+        }
+      }, thinkingMs)
+      this.thinkingTimer.unref?.()
+    }
+    const timeoutMs = this.deps.watchdogMs ?? WATCHDOG_CRASH_SAFETY_MS
     this.watchdogTimer = setTimeout(() => {
       if (epoch !== this.lifecycleEpoch) return
       this.clear()
@@ -661,6 +687,10 @@ export class CuaOverlayService {
   }
 
   private clearWatchdog(): void {
+    if (this.thinkingTimer) {
+      clearTimeout(this.thinkingTimer)
+      this.thinkingTimer = undefined
+    }
     if (this.watchdogTimer) {
       clearTimeout(this.watchdogTimer)
       this.watchdogTimer = undefined

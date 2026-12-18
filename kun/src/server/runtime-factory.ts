@@ -4,6 +4,7 @@ import { OneOffPublicQueryRecoveryService } from '../services/one-off-public-que
 import { BrowserPublicQueryRecoveryService } from '../services/browser-public-query-recovery.js'
 import { recoveryExecutionScope,verifiedPublicQueryRecovery } from '../services/browser-public-query-recovery-proof.js'
 import { HostShellVerificationService } from '../services/host-shell-verification.js'
+import { CuaOperationVerificationService } from '../services/cua-operation-verification.js'
 import { RuntimeUpdateLifecycle, type UpdateActiveWork } from '../services/runtime-update-lifecycle.js'
 import { FileWorkspaceTrustReader } from '../services/workspace-trust-reader.js'
 import { callableCapabilityCandidates, type CallableCapabilityCandidate } from '../services/callable-capabilities.js'
@@ -939,6 +940,12 @@ export async function createKunServeRuntime(
     return browserRuntime.oneOffScopeReview(task,ceiling,operationFingerprint({workspace,agentRevision:thread.agentRevision,agent:thread.agentProfile,approvalPolicy:thread.approvalPolicy,sandboxMode:thread.sandboxMode,permissionScope}),catalog.map(t=>t.name),[...new Set(catalog.map(t=>t.providerId).filter((v):v is string=>Boolean(v)))],permissionScope?.networkOrigins)
   }})
   const publicQueryRecovery = new BrowserPublicQueryRecoveryService({oneOff:oneOffRecovery,repository:taskRepository,verification:browserVerification,nowIso,browserIdentity:()=>browserRuntime.identityFingerprint(),validatePlan:binding=>taskScheduleService!.validatePublicQueryRecoveryPlan(binding)})
+  const cuaVerification = new CuaOperationVerificationService({
+    repository: taskRepository,
+    controller: taskController,
+    inspectDesktop: () => cuaDriverRuntime.inspectDesktopReadonly(),
+    nowIso
+  })
   const operationVerification = new ExternalOperationVerificationService({ repository: taskRepository, controller: taskController,
     toolHost, threadStore, workspaceTrust, nowIso, refreshProvider: async (provider,originalGrant) => {
       if(provider==='lark')return larkRuntime.refresh()
@@ -1292,7 +1299,15 @@ export async function createKunServeRuntime(
       if (!saved) throw new Error('Skill configuration is unavailable')
       return skillRuntime.updateConfiguration(saved)
     },
-    verifyTaskOperationReceipt(taskId, receiptId, input) { return browserVerification.handles(taskId, receiptId) ? browserVerification.verify(taskId, receiptId, input) : hostShellVerification.handles(taskId, receiptId) ? hostShellVerification.verify(taskId, receiptId, input) : operationVerification.verify(taskId, receiptId, input) },
+    verifyTaskOperationReceipt(taskId, receiptId, input) {
+      return cuaVerification.handles(taskId, receiptId)
+        ? cuaVerification.verify(taskId, receiptId, input)
+        : browserVerification.handles(taskId, receiptId)
+          ? browserVerification.verify(taskId, receiptId, input)
+          : hostShellVerification.handles(taskId, receiptId)
+            ? hostShellVerification.verify(taskId, receiptId, input)
+            : operationVerification.verify(taskId, receiptId, input)
+    },
     getTaskPublicQueryRecovery(taskId) { return publicQueryRecovery.snapshot(taskId) },
     confirmBrowserOperationReceipt(taskId, receiptId, input) { return browserVerification.confirm(taskId, receiptId, input) },
     runtimeToken: options.runtimeToken,

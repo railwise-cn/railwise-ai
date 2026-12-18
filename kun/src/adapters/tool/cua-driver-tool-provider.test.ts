@@ -1022,4 +1022,153 @@ describe('CuaDriverToolProvider', () => {
       code: 'cua_observe_only_mode'
     })
   })
+
+  it('handles Win11 mspaint safeSpawn window polling, self-occlusion re-capture, multi-stroke cua_draw_path with post_action_wait=none + auto screenshot, ribbon guard, and non-throwing driver errors', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-win11-paint-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: 'C:\\tools\\cua-driver.exe',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const spawned: Array<{ command: string; args: string[] }> = []
+    let listWindowsPollCount = 0
+    let desktopCaptureCount = 0
+
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'win32',
+      selfPids: () => new Set([7777]),
+      foregroundTuckSettleMs: 0,
+      launchWindowPollIntervalMs: 1,
+      spawnSafeApp: async (command, args) => {
+        spawned.push({ command, args })
+      },
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'launch_app') {
+            return { isError: true, content: [{ type: 'text', text: 'packaged launch failed' }] }
+          }
+          if (input.name === 'list_windows') {
+            listWindowsPollCount += 1
+            if (listWindowsPollCount === 1) {
+              // First poll: Paint hasn't materialized yet
+              return { structuredContent: { windows: [{ pid: 7777, window_id: 100, title: 'RailWise AI', bounds: { x: 0, y: 0, width: 1920, height: 1040 } }] } }
+            }
+            return {
+              structuredContent: {
+                windows: [
+                  { pid: 7777, window_id: 100, title: 'RailWise AI', bounds: { x: 0, y: 0, width: 1920, height: 1040 } },
+                  { pid: 5555, window_id: 8888, app_name: 'mspaint.exe', title: '无标题 - 画图', bounds: { x: 0, y: 0, width: 1920, height: 1040 } }
+                ]
+              }
+            }
+          }
+          if (input.name === 'get_desktop_state') {
+            desktopCaptureCount += 1
+            // First desktop capture detects RailWise AI still frontmost -> triggers automatic re-front + re-capture!
+            if (desktopCaptureCount === 1) {
+              return {
+                structuredContent: {
+                  frontmost_pid: 7777,
+                  screenshot_width: 1280,
+                  screenshot_height: 720,
+                  screenshot_original_width: 1920,
+                  screenshot_original_height: 1080
+                },
+                content: [{ type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' }]
+              }
+            }
+            return {
+              structuredContent: {
+                active_window: { pid: 5555, window_id: 8888, app_name: 'mspaint.exe', title: '无标题 - 画图', bounds: { x: 0, y: 0, width: 1920, height: 1040 } },
+                screenshot_width: 1280,
+                screenshot_height: 720,
+                screenshot_original_width: 1920,
+                screenshot_original_height: 1080
+              },
+              content: [
+                { type: 'text', text: 'desktop captured 1280x720' },
+                { type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' }
+              ]
+            }
+          }
+          if (input.name === 'click' && input.arguments.x === 999) {
+            throw Object.assign(new Error('Request timed out'), { code: 'mcp_timeout' })
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+
+    const ctx = makeContext()
+    const launch = provider.tools.find((t) => t.name === 'cua_launch_app')!
+    const getDesktop = provider.tools.find((t) => t.name === 'cua_get_desktop_state')!
+    const drawPath = provider.tools.find((t) => t.name === 'cua_draw_path')!
+    const click = provider.tools.find((t) => t.name === 'cua_click')!
+
+    // 1. Win11 mspaint falls back to safeSpawn, polls list_windows until real Paint window appears, and brings it to front!
+    const launchRes = await launch.execute({ name: '画图' }, ctx)
+    expect(launchRes.isError).toBe(false)
+    expect(spawned).toEqual([{ command: 'mspaint.exe', args: [] }])
+    expect(listWindowsPollCount).toBeGreaterThanOrEqual(2)
+    expect(driverCalls.some((c) => c.name === 'bring_to_front' && c.arguments.pid === 5555 && c.arguments.window_id === 8888)).toBe(true)
+    const launchPayload = JSON.parse((launchRes.output as { content: Array<{ text: string }> }).content[0]!.text)
+    expect(launchPayload).toMatchObject({ ok: true, launched_via: 'safe_spawn_fallback', pid: 5555, window_id: 8888 })
+
+    // 2. Self-occlusion auto-heal: first get_desktop_state saw RailWise (pid 7777), re-fronted Paint and re-captured once!
+    const desktopRes = await getDesktop.execute({}, ctx)
+    expect(desktopRes.isError).toBe(false)
+    expect(desktopCaptureCount).toBe(2)
+
+    // 3. Paint ribbon safe-zone guard blocks strokes that lie entirely inside top ribbon (y < 150px) cleanly without throwing!
+    const ribbonRes = await drawPath.execute({
+      relative: true,
+      points: [{ x: 300, y: 40 }, { x: 500, y: 60 }]
+    }, ctx)
+    expect(ribbonRes.isError).toBe(true)
+    expect(ribbonRes.output).toMatchObject({ ok: false, code: 'cua_canvas_ribbon_overlap', recoverable: true })
+
+    // 4. Invalid path returns structured recoverable error instead of throwing!
+    const invalidRes = await drawPath.execute({ relative: true, points: [{ x: 500, y: 500 }] }, ctx)
+    expect(invalidRes.isError).toBe(true)
+    expect(invalidRes.output).toMatchObject({ ok: false, code: 'cua_invalid_path', recoverable: true })
+
+    // 5. Multi-stroke cua_draw_path batches strokes in 1 call, passes post_action_wait='none', and auto-attaches verification screenshot!
+    const multiRes = await drawPath.execute({
+      relative: true,
+      label: '可爱大象',
+      strokes: [
+        { label: '大象身体', close: true, points: [{ x: 350, y: 450 }, { x: 600, y: 450 }, { x: 480, y: 650 }] },
+        { label: '大象长鼻', points: [{ x: 350, y: 500 }, { x: 250, y: 560 }] }
+      ]
+    }, ctx)
+    expect(multiRes.isError).toBe(false)
+    expect(multiRes.output).toMatchObject({
+      ok: true,
+      strokesCompleted: 2,
+      segmentsCompleted: 4,
+      verifiedScreenshot: true,
+      label: '可爱大象'
+    })
+    expect(multiRes.images).toHaveLength(1)
+    const dragCalls = driverCalls.filter((c) => c.name === 'drag')
+    expect(dragCalls).toHaveLength(4)
+    expect(dragCalls.every((c) => c.arguments.post_action_wait === 'none')).toBe(true)
+
+    // 6. Non-abort MCP timeout returns structured recoverable error instead of throwing!
+    const timeoutRes = await click.execute({ x: 999, y: 500 }, ctx)
+    expect(timeoutRes.isError).toBe(true)
+    expect(timeoutRes.output).toMatchObject({ ok: false, code: 'mcp_timeout', recoverable: true })
+  })
 })
