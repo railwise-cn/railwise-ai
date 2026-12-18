@@ -86,17 +86,26 @@ describe('Win32PointerDriver', () => {
       stepsPerSegment: 8
     })
 
-    const encoded = encodePowerShellUtf16Base64(buildWin32PointerBootstrapScript())
+    const bootstrap = buildWin32PointerBootstrapScript()
+    // Must use raw standard streams (never Console.InputEncoding/OutputEncoding, which throw
+    // ERROR_INVALID_HANDLE in console-less Electron GUI processes with CREATE_NO_WINDOW).
+    expect(bootstrap).toContain('OpenStandardInput')
+    expect(bootstrap).toContain('OpenStandardOutput')
+    expect(bootstrap).not.toContain('[Console]::InputEncoding')
+    expect(bootstrap).not.toContain('[Console]::OutputEncoding')
+    const encoded = encodePowerShellUtf16Base64(bootstrap)
     expect(Buffer.from(encoded, 'base64').toString('utf16le')).toContain('RailWiseWin32Pointer')
   })
 
-  it('reuses one persistent worker across probe and drawStrokes calls, surfaces Win32 errors, and cleans up on close', async () => {
+  it('reuses one persistent worker across probe and drawStrokes calls, uses -File to avoid ENAMETOOLONG, surfaces Win32 errors, and cleans up on close', async () => {
     let spawnCount = 0
+    const spawnedArgs: string[][] = []
     const received: Array<Record<string, unknown>> = []
     const driver = new Win32PointerDriver({
       platform: 'win32',
-      spawner: () => {
+      spawner: (_cmd, args) => {
         spawnCount += 1
+        spawnedArgs.push(args)
         return createFakePowerShellWorker((req) => {
           received.push(req)
           if (req.op === 'probe') {
@@ -133,6 +142,9 @@ describe('Win32PointerDriver', () => {
 
     const probe = await driver.probe()
     expect(probe).toEqual({ ready: true, inputStructSize: 40, virtualScreen: { x: 0, y: 0, w: 1920, h: 1080 } })
+    expect(spawnedArgs[0]).toContain('-File')
+    expect(spawnedArgs[0]).not.toContain('-EncodedCommand')
+    expect(spawnedArgs[0]!.join(' ').length).toBeLessThan(512)
 
     const okRes = await driver.drawStrokes({
       strokes: [

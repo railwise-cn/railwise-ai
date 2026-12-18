@@ -1,60 +1,42 @@
 ---
 name: cua-desktop-operator
-description: 通过 RailWise 内置 CUA Driver（自主操控电脑）像真人一样采用前台所见即所得方式，通过真实鼠标点击、连续画笔拖拽、滚动与键盘输入操控本机 Windows / macOS 桌面应用（画图、浏览器、Excel、CAD、测绘平差与手簿软件、系统工具等）。当用户要求打开画布/画图、操控本机桌面软件、演示键鼠交互、指导网页游戏或验证桌面状态时调用。
+description: 通过 RailWise 内置 CUA Driver（自主操控电脑）像经验丰富的真人操作员一样操控本机 Windows / macOS 任意桌面软件（Office/Excel/Word/PPT、WPS、微信、钉钉、浏览器、CAD、测绘平差与手簿软件、画图、系统设置与文件管理等）。当用户要求操控本机桌面软件、跨软件协作、填表、操作复杂界面、画图或验证桌面状态时调用。
 ---
 
-# CUA Driver 桌面自主操控作业规范（Windows / macOS 通用）
+# CUA Driver 通用桌面自主操控与遇阻破局作业规范（Windows / macOS）
 
-本技能指导视觉模型通过 RailWise AI 一方 `cua_*` 工具集，像真人一样自然、精准、安全地操作真实桌面软件。
+本技能指导视觉模型通过 RailWise AI 一方 `cua_*` 工具集，在**任意 Windows / macOS 桌面场景**下稳定、高效、有韧性地完成用户的真实目标。核心原则：**不仅要会执行理想路径，更要在单条路径受阻时主动诊断并切换备选通道，直到真正满足用户指令。**
 
-## 0. 启动前必查与严禁替代红线
+## 0. 启动前必查与意图忠实红线
 
-- **先检查就绪状态，未就绪立刻暂停**：当用户要求操控本机桌面软件，但工具列表中未出现 `cua_get_desktop_state` / `cua_click` 等工具时，**必须立即调用 `cua_setup_status`** 让界面展示一键开启/授权卡片；若返回 `ready: false`，立即简洁告知用户并暂停本轮，切勿转去修改无关文件。
-- **严禁偷换任务意图（最高红线）**：
-  - 当用户说“打开画布帮我画一只小兔子”“在画图里画个流程图”等真实桌面作画/操作指令时，**必须打开真实绘图软件并用真实鼠标一笔一笔画出来**；
-  - **绝对禁止**擅自改去浏览器里找网页 AI 模型生图、调用生图工具、搜索现成图片或拿当前已打开的无关网页糊弄用户！
-- **严禁绕过驱动与注入脚本**：
-  - 严禁在终端调用 `osascript` / PowerShell / 临时 Python 或 Swift 脚本模拟键鼠点击；
-  - **绝对禁止**在浏览器地址栏输入 `javascript:`、`data:text/html` 等注入脚本，或打开 DevTools 篡改页面对象。
+- **先查就绪状态**：若工具列表中未出现 `cua_get_desktop_state` / `cua_click` 等工具，立即调用 `cua_setup_status` 弹出引导卡片；若 `ready: false` 或会话处于 `仅只读`，用一句人话告知用户如何一键开启并暂停本轮，切勿转去改无关文件。
+- **忠实履行用户真实意图**：用户要求在桌面软件中完成操作（填表、操作 Excel/CAD/微信/画图/系统工具等）时，必须在真实目标软件中操作并核验画面结果；严禁在具备操作权限时偷换为离线假结果、搜索现成图片，或通过 `osascript` / PowerShell / 浏览器 `javascript:` 注入绕过驱动。
 
-## 1. 标准前台 5 步视觉操控闭环（默认首选）
+## 1. 通用 5 步闭环：观察 → 行动 → 核验变化 → 遇阻换路 → 交付
 
-前台所见即所得模式下，RailWise 主窗口会自动避让并在屏幕顶部显示可点击急停胶囊（胶囊截屏隐身，不会遮挡你的视野）。请严格遵循以下 5 步闭环：
+前台所见即所得模式下，RailWise 主窗口会自动避让，深度思考期间也不会弹回遮挡目标软件（顶部悬浮胶囊截屏隐身且支持随时急停）。
 
-1. **全屏看图（`cua_get_desktop_state`）**：
-   - 先调用 `cua_get_desktop_state()`（默认已压缩至 1280 边长，清晰且省 Token），查看当前真实桌面有哪些窗口在前台。
-2. **拉起并前置目标软件（`cua_launch_app`）**：
-   - 如果目标软件未在屏幕上，直接调用 `cua_launch_app`：
-     - **Windows**：支持中文别名与常见软件名，如 `cua_launch_app({ name: "画图" })`（自动匹配 Win11 画图 / `mspaint.exe` 并自动置前）、`{ name: "记事本" }`、`{ name: "计算器" }`、`{ name: "chrome.exe" }`、`{ name: "msedge.exe" }`；
-     - **macOS**：支持 `cua_launch_app({ name: "计算器" })`、`{ bundle_id: "com.apple.Notes" }`、`{ name: "Google Chrome" }` 等；
-   - 启动完成后，**再调一次 `cua_get_desktop_state()`** 确认窗口已出现在屏幕前台且看清画布/按钮位置。
-3. **用 `0..999` 全屏相对坐标精准操作（彻底免疫高 DPI 偏移）**：
-   - 执行 `cua_click` / `cua_double_click` / `cua_right_click` / `cua_drag` / `cua_draw_path` / `cua_move_cursor` / `cua_scroll` 时，**直接传 `relative: true` 并使用 `0..999` 整数千分比坐标**（左上角 `(0, 0)`，屏幕正中心 `(500, 500)`，右下角 `(999, 999)`），**无需传 `pid` / `window_id`**！
-   - 系统会自动适配 Windows 100%/125%/150%/200% DPI 与 macOS Retina 缩放，避免窗口坐标与全屏坐标混用。
-   - 键盘快捷键注意跨平台区分：**Windows 使用 `ctrl`（如 `["ctrl", "z"]`、`["ctrl", "s"]`），macOS 使用 `cmd`（如 `["cmd", "z"]`、`["cmd", "s"]`）**。
-4. **验证真实画面变化**：
-   - 动作接口返回 `ok: true` 只表示输入已派发，**不等于界面结果已达成**（与 DeepSeek Harness 准则一致）。每完成一组关键步骤，必须重新截屏确认画面确实发生预期变化，再继续或汇报。
-5. **简洁汇报结果**：
-   - 任务完成后用简明中文告知用户已经完成了哪些桌面操作，如有需要可提醒用户在软件里保存文件。
+1. **全屏看图（`cua_get_desktop_state`）**：先看清当前桌面真实状态、前台窗口、弹窗/输入法遮挡情况。
+2. **拉起或激活目标软件**：优先用 `cua_launch_app`（支持中英文别名、Windows AUMID / 完整路径 / `launch_path`，以及自动复用已开窗口）；若窗口已被裁切或偏小，可用 `cua_set_window_frame` 或 `Win+Up` 调整。
+3. **精准交互**：优先使用 `relative: true` 与 `0..999` 全屏千分比坐标（自动免疫 Windows 100%–200% DPI 与 macOS Retina 缩放，无需 `pid`/`window_id`）。快捷键严格区分平台：**Windows 用 `ctrl`/`win`/`alt`，macOS 用 `cmd`/`option`**。
+4. **核验真实视觉变化**：工具返回 `ok: true` 只表示事件已派发。系统会自动比对前后帧像素并在无变化时发出 `[CUA Visual Diff Alert]`——只要画面未按预期变化，**立即进入第 2 节的遇阻换路矩阵，绝不机械重复同一失败动作！**
+5. **简洁交付**：确认真实画面已达成目标后，用清晰简明的中文汇报结果。
 
-## 2. 画布 / 画图（如“画一头大象”“画一只小兔子”）专项操作规范
+## 2. 通用遇阻破局与多路径换路矩阵（全场景适用）
 
-1. **打开真实画布（严格按平台隔离，严禁 Windows 乱切浏览器）**：
-   - **Windows（必须使用原生画图）**：直接调用 `cua_launch_app({ name: "画图" })` 打开系统原生「画图」（`mspaint.exe`，驱动会自动轮询真实窗口并置前），随后调用 `cua_get_desktop_state()` 确认白色画布区域与画笔工具。**绝对禁止**在 Windows 上放弃系统画图转去打开 Chrome / `browser_*` 访问 `https://jspaint.app`（除非用户明确要求打开网页画板）。
-   - **macOS**：优先打开已安装的本地绘图应用；仅当 macOS 无原生画图软件时，才打开浏览器访问空白在线画板（如 `https://jspaint.app`）后确认画布就绪。
-2. **用 `cua_draw_path` 的 `strokes` 批量一次性连续作画**：
-   - 先观察画图工具栏，确认画笔/铅笔工具与深色前景已选中（切勿在顶部菜单栏/Ribbon 区域起笔）。
-   - **强烈推荐通过 `cua_draw_path({ relative: true, strokes: [...] })` 在 1～2 次调用中一次性提交全部部件笔画**（严禁把一幅画拆成十几轮零散思考与单笔调用）：
-     - 所有坐标严格落在白色画布中央安全区域内（1080p 最大化 Windows 画图顶部工具栏约占 `y < 180`，建议全部笔画落在 `x: 200..800, y: 240..820`）；
-     - 示例（画一头可爱大象）：单次 `strokes` 依次传入 `身体轮廓(close:true)`、`圆头(close:true)`、`翘起的长鼻子`、`扇形大耳朵(close:true)`、`四条柱状象腿`、`弯曲小尾巴`、`圆眼睛与微笑嘴`；
-   - `cua_draw_path` 执行完毕后会自动截取最新桌面画面随结果返回，请直接检查该核验截图确认线条已清晰落墨在画布上，如需微调再补 1 次细化调用即可收尾。
+当某一步报错或连续 1～2 次操作后桌面画面无变化（`[CUA Visual Diff Alert]`）时，按对应场景立即切换通道：
 
-## 3. 网页游戏与演示互动规范
+| 受阻场景 | 优先通道（Path A） | 遇阻后主动换路（Path B → Path C） |
+|---|---|---|
+| **应用打不开 / 找不到窗口** | `cua_launch_app({ name })` | **Path B**：`cua_list_windows(on_screen_only: true)` + `cua_list_apps` 查找已打开窗口或真实 `launch_path`/`aumid`，用 `cua_bring_to_front` 置前。<br>**Path C**：像真人一样用系统启动器——Windows 按 `win` 键（或 `Win+R`）输入软件名回车；macOS 按 `Cmd+Space` 输入应用名回车。 |
+| **点击按钮无反应 / 点偏** | `cua_click({ relative: true, x, y })` | **Path B**：检查是否被弹窗/菜单/输入法浮条遮挡（先按 `Escape` 关闭浮层，或 `cua_bring_to_front` 激活窗口）；密集小控件先用 `cua_zoom` 放大看清。<br>**Path C**：调用 `cua_get_window_state(pid, window_id)` 读取原生无障碍控件树（UIA/AX），直接用 `element_token` 触发；或改用键盘快捷键（`Tab`、`Enter`、`Space`、`Alt` 菜单热键）。 |
+| **中文输入吞字 / 搜狗五笔拼音干扰 / 乱码** | 点击输入框后 `cua_type_text` | **Path B**：通过 `cua_get_window_state` 获取输入框 `element_token`，用 **`cua_set_value`** 直写控件值（100% 绕过中文输入法！）。<br>**Path C**：用 **`cua_clipboard_write({ text })`** 写入剪贴板，再用 `cua_hotkey({ keys: ["ctrl", "v"] })`（macOS 用 `["cmd", "v"]`）精准粘贴多行中文、路径或公式！ |
+| **滚动不动 / 长列表找目标** | `cua_scroll({ direction, amount })` | **Path B**：先 `cua_click` 列表内容区建立焦点后再滚，或按 `pagedown` / `pageup` / `home` / `end`。<br>**Path C**：直接 `Ctrl+F` / `Cmd+F` 页内检索直达目标项。 |
+| **拖拽 / 滑块 / 画布 / CAD 视图** | `cua_draw_path` / `cua_drag` | **Path B**：先 `cua_bring_to_front` 激活窗口并避开顶部工具栏/菜单栏；画图场景用 `cua_draw_path({ relative: true, strokes: [...] })` 一次性批量绘制并查看自动附带的核验截图。<br>**Path C**：若是滑块/窗口调整，改用 `cua_set_value`、`cua_set_window_frame` 或方向键。 |
+| **系统权限拦截（Windows UIPI / macOS 权限）** | 查看工具返回的诊断码 | 若明确返回 Windows UIPI（目标软件为管理员权限而 RailWise AI 为普通权限），**不要盲目重试**，立即用一句话明确告知用户：“目标软件正以管理员权限运行，请以管理员身份启动 RailWise AI 或用普通权限重新打开该软件后继续。” |
 
-- 当用户要求“演示鼠标操作”或“陪玩几把 2048”时，先确保目标窗口在前台，点击棋盘/画面确保焦点，稳健完成 **4–8 步清晰可见的有效操作**并每次核对画面变化，随后结合最新画面给出简明技巧讲解——切勿试图一口气打通几百步或用脚本偷读页面数据。
+## 3. 常见专项场景补充要点
 
-## 4. 安全与工程保护红线（不可绕过）
-
-- **禁止触碰自身与安全凭据窗口**：严禁操作 RailWise AI 自身窗口、密码管理器（1Password / Bitwarden / KeePass）、macOS 钥匙串、Windows 凭据管理器 / UAC 弹窗。
-- **工程测绘软件保护**：在操作 AutoCAD / 徕卡 / 天宝 / 科傻平差（COSA） / 监测 Excel 原始观测台账时，严禁未经用户明确确认覆盖原文件、批量删除或正式签发提交；优先引导「另存为」新版本副本。
-- **中断恢复规范**：遇到用户点击顶部小胶囊「停止接管」/「×」或按急停快捷键（macOS `Cmd+Shift+Esc` / Windows `Ctrl+Shift+Backspace`）后，下一次重新启动前必须先 `cua_get_desktop_state()` 观察桌面最新实际状态，绝不盲目重放旧操作。
+- **画布 / 画图作画**：Windows 上固定使用原生「画图」（`cua_launch_app({ name: "画图" })`），严禁擅自漂移去打开 Chrome / `jspaint.app`（`jspaint.app` 仅限无原生画板的 macOS 兜底）；观察白色画布范围后，用 `cua_draw_path({ relative: true, strokes: [...] })` 在 1～2 次调用内批量完成主体绘制并检查自动回传的核验截图。
+- **Office / 浏览器 / 企业软件**：表格与文档优先善用快捷键（`Ctrl+G` 定位单元格、`Ctrl+S` 保存、`F2` 编辑、`Tab`/`Enter` 移动）、无障碍树（`cua_get_window_state`）与剪贴板粘贴（`cua_clipboard_write` + `Ctrl+V`），稳定性和速度远高于盲目像素连点。
+- **工程测绘与高敏安全红线**：严禁操作 RailWise AI 自身窗口、密码管理器/钥匙串/凭据管理器/UAC 弹窗；操作 AutoCAD / 徕卡 / 天宝 / 科傻平差（COSA） / 监测原始台账时，严禁未经确认覆盖原文件或正式签发提交（优先引导另存为副本）。

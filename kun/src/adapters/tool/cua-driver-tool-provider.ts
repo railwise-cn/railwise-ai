@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import type {
   CuaActivitySnapshot,
   CuaAppGrant,
@@ -173,7 +174,6 @@ function requiresSmartForegroundDelivery(target: { appId?: string; appName?: str
 
 const HIGH_RISK_DRIVER_TOOLS = new Set([
   'invoke_menu',
-  'clipboard_write',
   'clipboard_read'
 ])
 
@@ -266,6 +266,75 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     win32: {
       displayName: 'Excel',
       primaryArgs: { name: 'excel.exe' }
+    }
+  },
+  {
+    match: /^(?:powerpoint|ppt|microsoft\s*powerpoint|powerpnt(?:\.exe)?)$/i,
+    win32: {
+      displayName: 'PowerPoint',
+      primaryArgs: { name: 'powerpnt.exe' }
+    }
+  },
+  {
+    match: /^(?:wps|wps\s*office|wps\.exe)$/i,
+    win32: {
+      displayName: 'WPS Office',
+      primaryArgs: { name: 'wps.exe' }
+    }
+  },
+  {
+    match: /^(?:微信|wechat|wechat\.exe|weixin)$/i,
+    win32: {
+      displayName: '微信',
+      primaryArgs: { name: 'WeChat.exe' }
+    },
+    darwin: {
+      displayName: '微信',
+      primaryArgs: { bundle_id: 'com.tencent.xinWeChat' }
+    }
+  },
+  {
+    match: /^(?:钉钉|dingtalk|dingtalk\.exe)$/i,
+    win32: {
+      displayName: '钉钉',
+      primaryArgs: { name: 'DingTalk.exe' }
+    },
+    darwin: {
+      displayName: '钉钉',
+      primaryArgs: { bundle_id: 'com.alibaba.DingTalkMac' }
+    }
+  },
+  {
+    match: /^(?:vscode|vs\s*code|visual\s*studio\s*code|code\.exe)$/i,
+    win32: {
+      displayName: 'VS Code',
+      primaryArgs: { name: 'Code.exe' }
+    },
+    darwin: {
+      displayName: 'VS Code',
+      primaryArgs: { bundle_id: 'com.microsoft.VSCode' }
+    }
+  },
+  {
+    match: /^(?:终端|terminal|windows\s*terminal|wt(?:\.exe)?)$/i,
+    win32: {
+      displayName: 'Windows 终端',
+      primaryArgs: { name: 'wt.exe' }
+    },
+    darwin: {
+      displayName: '终端',
+      primaryArgs: { bundle_id: 'com.apple.Terminal' }
+    }
+  },
+  {
+    match: /^(?:设置|系统设置|settings|ms-settings:?)$/i,
+    win32: {
+      displayName: 'Windows 设置',
+      primaryArgs: { urls: ['ms-settings:'] }
+    },
+    darwin: {
+      displayName: '系统设置',
+      primaryArgs: { bundle_id: 'com.apple.systempreferences' }
     }
   },
   {
@@ -614,6 +683,104 @@ function detectDesktopFrontmostSelf(rawResult: unknown, selfPids: ReadonlySet<nu
   })
 }
 
+type DesktopVisualTracker = {
+  lastImageSha256?: string
+  actedSinceLastCapture: boolean
+  lastActionKind?: string
+  unchangedStreak: number
+}
+
+function hashImageFileBestEffort(filePath?: string): string | undefined {
+  if (!filePath || !existsSync(filePath)) return undefined
+  try {
+    return createHash('sha256').update(readFileSync(filePath)).digest('hex')
+  } catch {
+    return undefined
+  }
+}
+
+export function buildCuaRecoveryHints(
+  method: string,
+  errorText: string,
+  platform: NodeJS.Platform
+): string[] {
+  const lower = errorText.toLowerCase()
+  const isWin = platform === 'win32'
+  if (/uipi|requireadministrator|higher-integrity|access is denied|elevat|权限隔离|管理员权限/i.test(lower)) {
+    return [
+      '检测到 Windows UIPI 权限隔离：目标软件以管理员权限运行，而 RailWise AI 为普通权限。',
+      '请先核查是否存在非管理员窗口，或明确告知用户“以管理员身份运行 RailWise AI”或“以普通权限重新打开目标软件”，不要盲目重试同一注入。'
+    ]
+  }
+  switch (method) {
+    case 'launch_app':
+      return isWin
+        ? [
+            '先调用 cua_list_windows(on_screen_only: true) 与 cua_list_apps 检查该软件是否已在后台运行或获取准确的 launch_path/aumid。',
+            '若未出现在 PATH 中，可像真人一样按 Win 键（cua_press_key({ key: "win" })）或 Win+R（cua_hotkey({ keys: ["win", "r"] })）输入软件名回车启动。'
+          ]
+        : [
+            '先调用 cua_list_windows 与 cua_list_apps 检查该应用是否已打开或获取准确 bundle_id。',
+            '可用 Cmd+Space 唤起聚焦搜索输入应用名回车启动。'
+          ]
+    case 'click':
+    case 'double_click':
+    case 'right_click':
+      return [
+        '调用 cua_list_windows 确认目标窗口 PID/window_id 后执行 cua_bring_to_front，再重新 cua_get_desktop_state。',
+        '若像素点击被弹窗/菜单拦截，先按 Escape 关闭浮层；或调用 cua_get_window_state 用无障碍控件树 element_token 精准触发，或改用键盘 Tab/Enter/快捷键。'
+      ]
+    case 'type_text':
+    case 'set_value':
+      return [
+        '先点击目标输入框确认光标焦点，或调用 cua_get_window_state 获取输入框 element_token 后用 cua_set_value 直接写入（不受中文输入法干扰）。',
+        isWin
+          ? '若系统中文输入法（如搜狗/五笔/拼音）吞字或乱码，改用 cua_clipboard_write({ text }) 写入剪贴板后执行 cua_hotkey({ keys: ["ctrl", "v"] }) 粘贴。'
+          : '若中文输入异常，改用 cua_clipboard_write({ text }) 写入剪贴板后执行 cua_hotkey({ keys: ["cmd", "v"] }) 粘贴。'
+      ]
+    case 'drag':
+    case 'draw_path':
+      return [
+        '确认目标画布/窗口已置前激活且坐标避开了顶部菜单栏/工具栏与弹窗遮挡。',
+        '若目标为滑块或窗口调整，可尝试 cua_set_value、cua_set_window_frame 或键盘方向键作为替代路径。'
+      ]
+    case 'scroll':
+      return [
+        '先点击可滚动内容区域建立焦点再滚动，或改用 cua_press_key({ key: "pagedown" / "pageup" / "down" }) 或 Ctrl+F/Cmd+F 直接检索定位。'
+      ]
+    default:
+      return [
+        '调用 cua_get_desktop_state 观察当前真实屏幕状态，并尝试换用无障碍控件（cua_get_window_state）、键盘快捷键或窗口切换（cua_list_windows + cua_bring_to_front）继续达成目标。'
+      ]
+  }
+}
+
+function appendVisualDiffNotice(output: unknown, notice: string): unknown {
+  if (isRecord(output) && Array.isArray(output.content)) {
+    return {
+      ...output,
+      content: [...output.content, { type: 'text', text: notice }]
+    }
+  }
+  return output
+}
+
+function appendRecoveryHintsToOutput(output: unknown, hints: string[]): unknown {
+  if (hints.length === 0) return output
+  const guide = `\n[CUA 遇阻换路建议]\n${hints.map((h, i) => `${i + 1}. ${h}`).join('\n')}`
+  if (isRecord(output) && Array.isArray(output.content)) {
+    return {
+      ...output,
+      content: [...output.content, { type: 'text', text: guide }],
+      recoveryHints: hints
+    }
+  }
+  if (isRecord(output)) {
+    return { ...output, recoveryHints: hints }
+  }
+  return output
+}
+
 export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions): CapabilityToolProvider {
   const nowIso = options.nowIso ?? (() => new Date().toISOString())
   const toolTimeoutMs = options.toolTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS
@@ -626,10 +793,72 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const elementsByToken = new Map<string, CachedElementInfo>()
   const latestSnapshotByWindow = new Map<string, string>()
   const latestDesktopFrameByThread = new Map<string, CachedDesktopFrame>()
+  const desktopVisualStateByThread = new Map<string, DesktopVisualTracker>()
   const lastTargetWindowByThread = new Map<string, ActiveTargetWindow>()
   const lastForegroundTuckByThread = new Map<string, { turnId: string; at: number }>()
   const sessionAppGrants = new Map<string, 'allow_observe' | 'allow_act'>()
   let serialChain: Promise<unknown> = Promise.resolve()
+
+  const markDesktopActed = (threadId: string, actionKind: string): void => {
+    const prev = desktopVisualStateByThread.get(threadId)
+    desktopVisualStateByThread.set(threadId, {
+      lastImageSha256: prev?.lastImageSha256,
+      actedSinceLastCapture: true,
+      lastActionKind: actionKind,
+      unchangedStreak: prev?.unchangedStreak ?? 0
+    })
+  }
+
+  const recordDesktopVisualCapture = (
+    threadId: string,
+    imagePath?: string
+  ): { screenChanged: boolean; unchangedStreak: number; alertText?: string } => {
+    const hash = hashImageFileBestEffort(imagePath)
+    const prev = desktopVisualStateByThread.get(threadId)
+    if (!hash) {
+      desktopVisualStateByThread.set(threadId, {
+        lastImageSha256: prev?.lastImageSha256,
+        actedSinceLastCapture: false,
+        lastActionKind: prev?.lastActionKind,
+        unchangedStreak: prev?.unchangedStreak ?? 0
+      })
+      return { screenChanged: true, unchangedStreak: 0 }
+    }
+    const unchangedAfterAction = Boolean(prev?.actedSinceLastCapture && prev.lastImageSha256 && prev.lastImageSha256 === hash)
+    const nextStreak = unchangedAfterAction ? (prev?.unchangedStreak ?? 0) + 1 : 0
+    const lastAction = prev?.lastActionKind ?? '上一步操作'
+    desktopVisualStateByThread.set(threadId, {
+      lastImageSha256: hash,
+      actedSinceLastCapture: false,
+      lastActionKind: prev?.lastActionKind,
+      unchangedStreak: nextStreak
+    })
+    if (!unchangedAfterAction) {
+      return { screenChanged: true, unchangedStreak: 0 }
+    }
+    const alertText =
+      nextStreak >= 2
+        ? `[CUA Visual Diff Alert] 警告：已连续 ${nextStreak} 次操作（最近：${lastAction}）后桌面画面像素完全未发生变化！严禁机械重复同一动作。请立刻换路排查：(1) 调用 cua_list_windows 核查前台窗口并 cua_bring_to_front；(2) 若存在遮挡弹窗/菜单先按 Escape；(3) 改用 cua_get_window_state 无障碍控件树 element_token / cua_set_value、键盘快捷键或剪贴板粘贴（cua_clipboard_write + ${platform === 'win32' ? 'Ctrl+V' : 'Cmd+V'}）；(4) 若属于权限隔离（管理员窗口）或无法操作的系统限制，请如实向用户说明原因与解决步骤。`
+        : `[CUA Visual Diff Alert] 注意：执行 ${lastAction} 后桌面画面与上一帧完全一致（无视觉变化）。请核查目标窗口是否真正获得焦点、坐标是否准确，或改用无障碍控件/快捷键/剪贴板粘贴等替代路径。`
+    return { screenChanged: false, unchangedStreak: nextStreak, alertText }
+  }
+
+  const callInternalWindowTool = async (
+    client: CuaDriverCallClient,
+    name: 'list_windows' | 'bring_to_front',
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+    timeout: number
+  ): Promise<unknown> => {
+    const allowed = driverArgAllowlist(name, platform)
+    const payload: Record<string, unknown> = { ...args }
+    if (allowed?.includes('session') && payload.session === undefined) {
+      payload.session = 'RailWise AI'
+    } else if (!allowed?.includes('session')) {
+      delete payload.session
+    }
+    return client.callTool({ name, arguments: payload }, { signal, timeout })
+  }
 
   const settleForegroundTuckIfNeeded = async (
     threadId: string,
@@ -1358,17 +1587,16 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         preparedRawArgs = { ...launchPlan.primaryArgs }
       }
 
-      const forwardedArgs = normalizeCuaDriverArgs(wireMethod, preparedRawArgs, effectiveDeliveryPreference)
-      if (platform === 'win32' && 'post_action_wait' in forwardedArgs) {
-        // Windows cua-driver.exe schemas use additionalProperties: false and omit macOS-only `post_action_wait`.
-        delete forwardedArgs.post_action_wait
-      }
+      const forwardedArgs = normalizeCuaDriverArgs(wireMethod, preparedRawArgs, effectiveDeliveryPreference, platform)
+      const wireAllowlist = driverArgAllowlist(wireMethod, platform)
       if (
         forwardedArgs.session === undefined &&
-        DRIVER_ARG_ALLOWLIST[wireMethod]?.includes('session') &&
+        wireAllowlist?.includes('session') &&
         wireMethod !== 'check_permissions'
       ) {
         forwardedArgs.session = 'RailWise AI'
+      } else if (!wireAllowlist?.includes('session')) {
+        delete forwardedArgs.session
       }
       // Request `tree_format: 'both'` internally on get_window_state so we can cache exact
       // element coordinates for the live preview, then strip `elements` before
@@ -1428,6 +1656,19 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         updatedAt: nowIso()
       })
 
+      // Windows cua-driver.exe (e.g. set_value.rs) strictly requires `pid` even when `element_token`
+      // is provided, despite schema descriptions stating pid is optional with element_token.
+      if (
+        typeof forwardedArgs.element_token === 'string' &&
+        forwardedArgs.element_token.trim() &&
+        forwardedArgs.pid === undefined &&
+        forwardedArgs.scope !== 'desktop' &&
+        target.pid !== undefined &&
+        driverArgAllowlist(wireMethod, platform)?.includes('pid')
+      ) {
+        forwardedArgs.pid = target.pid
+      }
+
       if (activeDeliveryMode === 'foreground' && (wireMethod === 'get_desktop_state' || wireMethod === 'launch_app' || wantsDesktopScope)) {
         await settleForegroundTuckIfNeeded(context.threadId, context.turnId, context.abortSignal)
       }
@@ -1457,16 +1698,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         if (prevTarget) {
           try {
             const clientForFront = await options.getClient()
-            await clientForFront.callTool(
+            await callInternalWindowTool(
+              clientForFront,
+              'bring_to_front',
               {
-                name: 'bring_to_front',
-                arguments: {
-                  pid: prevTarget.pid,
-                  ...(prevTarget.windowId !== undefined ? { window_id: prevTarget.windowId } : {}),
-                  session: 'RailWise AI'
-                }
+                pid: prevTarget.pid,
+                ...(prevTarget.windowId !== undefined ? { window_id: prevTarget.windowId } : {})
               },
-              { signal: context.abortSignal, timeout: 4_000 }
+              context.abortSignal,
+              4_000
             )
             if (foregroundTuckSettleMs > 0) {
               await abortableSleep(Math.min(100, foregroundTuckSettleMs), context.abortSignal)
@@ -1485,13 +1725,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             },
             { signal: context.abortSignal }
           )
+          markDesktopActed(context.threadId, 'drag')
           return {
             output: {
               ...nativeRes,
               scope: 'desktop',
               path: 'win32_sendinput',
               from: { x: fromScreen.x, y: fromScreen.y },
-              to: { x: toScreen.x, y: toScreen.y }
+              to: { x: toScreen.x, y: toScreen.y },
+              ...(!nativeRes.ok ? { recoveryHints: buildCuaRecoveryHints('drag', nativeRes.error || '', platform) } : {})
             },
             images: [],
             isError: !nativeRes.ok
@@ -1521,7 +1763,8 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             code: errCode,
             error: `桌面驱动执行 ${wireMethod} 失败：${message}`,
             recoverable: true,
-            nextStep: '请先调用 cua_get_desktop_state 观察当前桌面最新状态，再决定下一步操作。'
+            recoveryHints: buildCuaRecoveryHints(wireMethod, message, platform),
+            nextStep: '请先调用 cua_get_desktop_state 观察当前桌面最新状态，并按 recoveryHints 切换可行路径继续达成目标。'
           },
           images: [],
           isError: true
@@ -1545,16 +1788,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         const prevTarget = lastTargetWindowByThread.get(context.threadId)
         if (prevTarget) {
           try {
-            await client.callTool(
+            await callInternalWindowTool(
+              client,
+              'bring_to_front',
               {
-                name: 'bring_to_front',
-                arguments: {
-                  pid: prevTarget.pid,
-                  ...(prevTarget.windowId !== undefined ? { window_id: prevTarget.windowId } : {}),
-                  session: 'RailWise AI'
-                }
+                pid: prevTarget.pid,
+                ...(prevTarget.windowId !== undefined ? { window_id: prevTarget.windowId } : {})
               },
-              { signal: context.abortSignal, timeout: 4_000 }
+              context.abortSignal,
+              4_000
             )
             await abortableSleep(120, context.abortSignal)
           } catch { /* best-effort re-front */ }
@@ -1575,8 +1817,10 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       if (wireMethod === 'launch_app') {
         const failedLaunch = (res: unknown): boolean => isRecord(res) && res.isError === true
         if (failedLaunch(rawResult) && launchPlan?.fallbackArgs) {
-          const fallbackForwarded = normalizeCuaDriverArgs('launch_app', launchPlan.fallbackArgs, effectiveDeliveryPreference)
-          if (fallbackForwarded.session === undefined) fallbackForwarded.session = 'RailWise AI'
+          const fallbackForwarded = normalizeCuaDriverArgs('launch_app', launchPlan.fallbackArgs, effectiveDeliveryPreference, platform)
+          if (driverArgAllowlist('launch_app', platform)?.includes('session') && fallbackForwarded.session === undefined) {
+            fallbackForwarded.session = 'RailWise AI'
+          }
           try {
             rawResult = await client.callTool(
               { name: 'launch_app', arguments: fallbackForwarded },
@@ -1584,6 +1828,49 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             )
           } catch (err) {
             if (context.abortSignal.aborted) throw err
+          }
+        }
+        // General-purpose already-running window recovery: if launch_app failed (e.g. app not in PATH),
+        // check if a matching window is already open on desktop and activate it directly!
+        if (failedLaunch(rawResult)) {
+          const existingMatchers = buildLaunchWindowMatchers(rawArgs, launchPlan)
+          if (existingMatchers.length > 0) {
+            try {
+              const existingRaw = await callInternalWindowTool(
+                client,
+                'list_windows',
+                { on_screen_only: true },
+                context.abortSignal,
+                5_000
+              )
+              ingestDiscoveryMetadata('list_windows', existingRaw)
+              const existingMatch = pickBestMatchedWindow(
+                extractWindowListEntries(existingRaw),
+                existingMatchers,
+                selfPidSet()
+              )
+              if (existingMatch) {
+                rawResult = {
+                  content: [{
+                    type: 'text',
+                    text: JSON.stringify({
+                      ok: true,
+                      reused_existing_window: true,
+                      pid: existingMatch.pid,
+                      window_id: existingMatch.windowId,
+                      windows: [{
+                        pid: existingMatch.pid,
+                        window_id: existingMatch.windowId,
+                        ...(existingMatch.title ? { title: existingMatch.title } : {}),
+                        ...(existingMatch.bounds ? { bounds: existingMatch.bounds } : {})
+                      }]
+                    })
+                  }]
+                }
+              }
+            } catch (err) {
+              if (context.abortSignal.aborted) throw err
+            }
           }
         }
         let usedSafeSpawn = false
@@ -1634,14 +1921,12 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
                 // spawn the real top-level window under a sibling process; query by PID first,
                 // then scan visible desktop windows by title/app matcher!
                 const queryByPid = launchedPid !== undefined && attempt < 2
-                const winListRaw = await client.callTool(
-                  {
-                    name: 'list_windows',
-                    arguments: queryByPid
-                      ? { pid: launchedPid, session: 'RailWise AI' }
-                      : { on_screen_only: true, session: 'RailWise AI' }
-                  },
-                  { signal: context.abortSignal, timeout: 5_000 }
+                const winListRaw = await callInternalWindowTool(
+                  client,
+                  'list_windows',
+                  queryByPid ? { pid: launchedPid } : { on_screen_only: true },
+                  context.abortSignal,
+                  5_000
                 )
                 ingestDiscoveryMetadata('list_windows', winListRaw)
                 const entries = extractWindowListEntries(winListRaw)
@@ -1665,16 +1950,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           }
           if (launchedPid !== undefined) {
             try {
-              await client.callTool(
+              await callInternalWindowTool(
+                client,
+                'bring_to_front',
                 {
-                  name: 'bring_to_front',
-                  arguments: {
-                    pid: launchedPid,
-                    ...(launchedWindowId !== undefined ? { window_id: launchedWindowId } : {}),
-                    session: 'RailWise AI'
-                  }
+                  pid: launchedPid,
+                  ...(launchedWindowId !== undefined ? { window_id: launchedWindowId } : {})
                 },
-                { signal: context.abortSignal, timeout: 6_000 }
+                context.abortSignal,
+                6_000
               )
               if (foregroundTuckSettleMs > 0) {
                 await abortableSleep(Math.min(120, foregroundTuckSettleMs), context.abortSignal)
@@ -1741,7 +2025,10 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         activeDeliveryMode = 'foreground'
         const retryArgs: Record<string, unknown> =
           wireMethod === 'run_steps'
-            ? { ...normalizeCuaDriverArgs(wireMethod, { ...preparedRawArgs, delivery_mode: 'foreground' }, 'foreground'), session: forwardedArgs.session }
+            ? {
+                ...normalizeCuaDriverArgs(wireMethod, { ...preparedRawArgs, delivery_mode: 'foreground' }, 'foreground', platform),
+                ...(forwardedArgs.session !== undefined ? { session: forwardedArgs.session } : {})
+              }
             : { ...forwardedArgs, delivery_mode: 'foreground' }
         emitActivity({
           sessionId,
@@ -1781,10 +2068,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
 
       const latestImage = extracted.images[extracted.images.length - 1]
       let output = extracted.sanitizedResult
+      const isError = isRecord(rawResult) && rawResult.isError === true
       if (wireMethod === 'get_desktop_state') {
         const frame = recordDesktopFrame(context.threadId, rawResult, latestImage)
         if (frame) {
           output = appendDesktopCoordinateGuide(output, frame)
+        }
+        const visualDiff = recordDesktopVisualCapture(context.threadId, latestImage?.path)
+        if (visualDiff.alertText) {
+          output = appendVisualDiffNotice(output, visualDiff.alertText)
         }
       } else if (wireMethod === 'get_window_state' && wantsDiff) {
         output = applyTreeDiffToWindowResult(
@@ -1792,6 +2084,11 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           `${target.pid ?? 'x'}:${target.windowId ?? 'x'}:${String(forwardedArgs.query ?? '')}`,
           output
         )
+      } else if (!isError && isMutationTool(method)) {
+        markDesktopActed(context.threadId, method)
+      }
+      if (isError) {
+        output = appendRecoveryHintsToOutput(output, buildCuaRecoveryHints(wireMethod, extractTextSummary(rawResult), platform))
       }
 
       const updatedWin = target.pid !== undefined && target.windowId
@@ -1825,7 +2122,6 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         })
       }
 
-      const isError = isRecord(rawResult) && rawResult.isError === true
       return { output, images: extracted.images, isError }
     })
   }
@@ -2090,16 +2386,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         // so Win11 WinUI3 Paint never eats the first drag just to activate the window or dismiss a ribbon flyout.
         if (activeTarget) {
           try {
-            await client.callTool(
+            await callInternalWindowTool(
+              client,
+              'bring_to_front',
               {
-                name: 'bring_to_front',
-                arguments: {
-                  pid: activeTarget.pid,
-                  ...(activeTarget.windowId !== undefined ? { window_id: activeTarget.windowId } : {}),
-                  session: 'RailWise AI'
-                }
+                pid: activeTarget.pid,
+                ...(activeTarget.windowId !== undefined ? { window_id: activeTarget.windowId } : {})
               },
-              { signal: context.abortSignal, timeout: 4_000 }
+              context.abortSignal,
+              4_000
             )
             if (foregroundTuckSettleMs > 0) {
               await abortableSleep(Math.min(120, foregroundTuckSettleMs), context.abortSignal)
@@ -2255,10 +2550,13 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           }
         }
 
+        markDesktopActed(context.threadId, 'draw_path')
+
         // Automatically capture a post-draw verification screenshot so the model immediately sees
         // whether the strokes rendered cleanly on the canvas without an extra round-trip!
         let verifyImages: ToolResultImageRef[] = []
         let coordGuideText: string | undefined
+        let visualDiffResult: { screenChanged: boolean; unchangedStreak: number; alertText?: string } | undefined
         if (args.verify_screenshot !== false && !context.abortSignal.aborted) {
           try {
             if (foregroundTuckSettleMs > 0) {
@@ -2276,6 +2574,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             const latestImg = extracted.images[extracted.images.length - 1]
             const updatedFrame = recordDesktopFrame(context.threadId, captureRaw, latestImg)
             verifyImages = extracted.images
+            visualDiffResult = recordDesktopVisualCapture(context.threadId, latestImg?.path)
             if (updatedFrame) {
               coordGuideText = `screenshot=${updatedFrame.deliveredWidth}x${updatedFrame.deliveredHeight} (screen=${updatedFrame.originalWidth}x${updatedFrame.originalHeight})`
             }
@@ -2309,6 +2608,8 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             pointsDrawn: totalPoints,
             closed: singleClose,
             verifiedScreenshot: verifyImages.length > 0,
+            ...(visualDiffResult ? { screenChanged: visualDiffResult.screenChanged, unchangedStreak: visualDiffResult.unchangedStreak } : {}),
+            ...(visualDiffResult?.alertText ? { visualFeedback: visualDiffResult.alertText } : {}),
             ...(nativeEventsSent !== undefined ? { eventsSent: nativeEventsSent } : {}),
             ...(nativeDiagnostics ?? {}),
             ...(clampedPointsCount > 0 ? { clampedPointsCount } : {}),
@@ -2573,12 +2874,15 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_launch_app',
       driverMethod: 'launch_app',
-      description: '跨平台启动并自动前置目标桌面应用（支持中文别名与常见软件名：Windows 如“画图”/“画布”/mspaint.exe、“记事本”/notepad.exe、“计算器”、chrome.exe、msedge.exe；macOS 如 com.apple.calculator、com.apple.Notes、Google Chrome 等）。前台模式下启动后会自动将窗口置前，严禁使用 shell open 命令。',
+      description: '跨平台启动并自动前置目标桌面应用（支持中文别名、常见软件名、Windows AUMID/完整路径/launch_path 以及已打开窗口自动复用：Windows 如“画图”/mspaint.exe、“记事本”、Excel、Word、PPT、WPS、微信、钉钉、VS Code、终端、设置、chrome.exe、msedge.exe；macOS 如 com.apple.calculator、com.apple.Notes、Google Chrome 等）。严禁使用 shell open 命令。',
       inputSchema: {
         type: 'object',
         properties: {
-          name: { type: 'string', description: '应用名称或中文别名（如“画图”、“记事本”、mspaint.exe、Google Chrome）。' },
+          name: { type: 'string', description: '应用名称或中文别名（如“画图”、“微信”、“Excel”、chrome.exe）。' },
           bundle_id: { type: 'string', description: 'macOS bundle_id 或 Windows AUMID。' },
+          aumid: { type: 'string', description: 'Windows 打包应用显式 AUMID（如 Microsoft.Paint_8wekyb3d8bbwe!App）。' },
+          path: { type: 'string', description: 'Windows 可执行文件完整路径。' },
+          launch_path: { type: 'string', description: '直接复用 cua_list_apps 返回的 launch_path。' },
           app: { type: 'string', description: '兼容别名：自动识别为 bundle_id 或 name。' },
           urls: { type: 'array', items: { type: 'string' } },
           additional_arguments: { type: 'array', items: { type: 'string' } }
@@ -2660,8 +2964,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_set_value',
       driverMethod: 'set_value',
-      backgroundOnly: true,
-      description: '通过原生无障碍接口直接为输入框/控件设置值（无需焦点，比逐字敲击更快更稳）。',
+      description: '通过原生无障碍接口（UIA/AX）直接为输入框/控件写入文本或数值（需先通过 cua_get_window_state 获取 element_token）。比模拟打字更快且完全不受中文输入法（搜狗/五笔/拼音）干扰。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2872,8 +3175,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_set_window_frame',
       driverMethod: 'set_window_frame',
-      backgroundOnly: true,
-      description: '调整指定桌面窗口的位置和尺寸（x, y, width, height，坐标系与 cua_list_windows 一致），可用于左右分屏排版或放大窗口便于观察。',
+      description: '调整指定桌面窗口的位置和尺寸（x, y, width, height，坐标系与 cua_list_windows 一致），可用于放大被裁切的窗口或左右分屏排版以便操作与观察。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2901,7 +3203,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_clipboard_write',
       driverMethod: 'clipboard_write',
-      description: '将纯文本、本地图片或文件路径写入系统剪贴板（高敏操作，需用户授权确认；适合向对中文输入法不兼容的应用通过 Cmd+V 精准粘贴多行中文或公式）。',
+      description: '将纯文本、本地图片或文件路径写入系统剪贴板（适合在中文输入法拦截打字或需要输入多行中文/公式/路径时，写入后用 Ctrl+V / Cmd+V 精准粘贴）。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2966,6 +3268,54 @@ const DRIVER_ARG_ALLOWLIST: Record<string, readonly string[]> = {
   end_session: ['session']
 }
 
+// Windows cua-driver.exe v0.76.1 enforces strict additionalProperties: false per tool
+// and omits macOS-only fields (`session` on launch_app/list_windows/bring_to_front/zoom/etc.,
+// `target`, `post_action_wait`, `locked_input`, `debug_image_out`, `probe_direct_capture`).
+const WINDOWS_DRIVER_ARG_ALLOWLIST: Record<string, readonly string[]> = {
+  check_permissions: ['prompt'],
+  list_apps: [],
+  list_windows: ['app', 'on_screen_only', 'pid'],
+  get_screen_size: [],
+  get_cursor_position: [],
+  set_window_frame: ['height', 'pid', 'width', 'window_id', 'x', 'y'],
+  get_window_state: [
+    'capture_mode', 'display_only', 'full_output', 'include_accessibility_tree', 'include_screenshot',
+    'max_depth', 'max_dimension', 'max_elements', 'max_image_dimension', 'pid', 'query',
+    'screenshot_out_file', 'session', 'since', 'timeout_ms', 'tree_format', 'window_id'
+  ],
+  get_desktop_state: ['max_image_dimension', 'screenshot_out_file', 'session'],
+  launch_app: [
+    'additional_arguments', 'aumid', 'bundle_id', 'creates_new_application_instance',
+    'launch_path', 'name', 'path', 'start_minimized', 'urls', 'webkit_inspector_port'
+  ],
+  bring_to_front: ['pid', 'window_id'],
+  click: [
+    'action', 'button', 'capture_id', 'count', 'delivery_mode', 'element_token',
+    'from_zoom', 'modifier', 'pid', 'scope', 'session', 'window_id', 'x', 'y'
+  ],
+  double_click: ['delivery_mode', 'element_token', 'from_zoom', 'modifier', 'pid', 'session', 'window_id', 'x', 'y'],
+  right_click: ['delivery_mode', 'element_token', 'from_zoom', 'modifier', 'pid', 'session', 'window_id', 'x', 'y'],
+  set_value: ['delivery_mode', 'element_token', 'pid', 'session', 'value', 'window_id'],
+  type_text: ['delay_ms', 'delivery_mode', 'element_token', 'literal', 'pid', 'scope', 'session', 'text', 'window_id', 'x', 'y'],
+  press_key: ['delivery_mode', 'element_token', 'key', 'modifiers', 'pid', 'scope', 'session', 'window_id', 'x', 'y'],
+  hotkey: ['delivery_mode', 'element_token', 'keys', 'pid', 'scope', 'session', 'window_id', 'x', 'y'],
+  scroll: ['amount', 'by', 'delivery_mode', 'direction', 'element_token', 'pid', 'scope', 'session', 'window_id', 'x', 'y'],
+  drag: ['button', 'delivery_mode', 'duration_ms', 'from_x', 'from_y', 'from_zoom', 'modifier', 'pid', 'scope', 'session', 'steps', 'to_x', 'to_y', 'window_id'],
+  move_cursor: ['cursor_id', 'scope', 'session', 'x', 'y'],
+  invoke_menu: ['delivery_mode', 'path', 'pid', 'window_id'],
+  clipboard_read: ['include_text'],
+  clipboard_write: ['file_path', 'image_path', 'text'],
+  verify_state: ['expect', 'include_screenshot', 'pid', 'session', 'stable_samples', 'timeout_ms', 'window_id'],
+  zoom: ['pid', 'window_id', 'x1', 'x2', 'y1', 'y2'],
+  run_steps: ['app', 'delay_ms', 'delivery_mode', 'foreground_fallback', 'observe', 'pid', 'session', 'steps', 'window', 'window_id'],
+  start_session: ['capture_scope', 'cursor_badge', 'cursor_motion', 'cursor_theme', 'session'],
+  end_session: ['session']
+}
+
+function driverArgAllowlist(method: string, platform: NodeJS.Platform): readonly string[] | undefined {
+  return platform === 'win32' ? (WINDOWS_DRIVER_ARG_ALLOWLIST[method] ?? DRIVER_ARG_ALLOWLIST[method]) : DRIVER_ARG_ALLOWLIST[method]
+}
+
 const DELIVERY_MODE_TOOLS = new Set([
   'click', 'double_click', 'right_click', 'type_text', 'press_key', 'hotkey',
   'scroll', 'drag', 'move_cursor', 'invoke_menu', 'run_steps'
@@ -3013,7 +3363,8 @@ function normalizeTargetObject(raw: unknown): Record<string, unknown> | undefine
 export function normalizeCuaDriverArgs(
   method: string,
   rawArgs: Record<string, unknown>,
-  deliveryPreference: CuaDriverCapabilityConfig['deliveryPreference'] = 'foreground'
+  deliveryPreference: CuaDriverCapabilityConfig['deliveryPreference'] = 'foreground',
+  platform: NodeJS.Platform = process.platform
 ): Record<string, unknown> {
   const working: Record<string, unknown> = { ...rawArgs }
   // Wrapper-only coordinate flag is consumed before forwarding (driver uses additionalProperties: false).
@@ -3031,8 +3382,24 @@ export function normalizeCuaDriverArgs(
 
   if (working.target !== undefined) {
     const normalizedTarget = normalizeTargetObject(working.target)
-    if (normalizedTarget) working.target = normalizedTarget
-    else delete working.target
+    if (normalizedTarget) {
+      if (platform === 'win32') {
+        // Windows cua-driver.exe schemas omit nested `target` and take flat pid/window_id or scope:"desktop".
+        if (normalizedTarget.kind === 'desktop') {
+          working.scope = 'desktop'
+          delete working.pid
+          delete working.window_id
+        } else if (normalizedTarget.kind === 'window') {
+          if (working.pid === undefined && typeof normalizedTarget.pid === 'number') working.pid = normalizedTarget.pid
+          if (working.window_id === undefined && typeof normalizedTarget.window_id === 'number') working.window_id = normalizedTarget.window_id
+        }
+        delete working.target
+      } else {
+        working.target = normalizedTarget
+      }
+    } else {
+      delete working.target
+    }
   }
 
   // Method-specific compatibility translations.
@@ -3178,7 +3545,8 @@ export function normalizeCuaDriverArgs(
           const normalizedStepArgs = normalizeCuaDriverArgs(
             stepTool,
             step.args,
-            batchDeliveryMode === 'foreground' ? 'foreground' : deliveryPreference
+            batchDeliveryMode === 'foreground' ? 'foreground' : deliveryPreference,
+            platform
           )
           // Never force an inner step to 'background' when the caller explicitly asked
           // run_steps for 'foreground' (or when inner step omitted delivery_mode).
@@ -3224,15 +3592,15 @@ export function normalizeCuaDriverArgs(
     }
   }
 
-  // Default delivery_mode for tools that accept it.
-  if (DELIVERY_MODE_TOOLS.has(method) && working.delivery_mode === undefined) {
+  // Default delivery_mode for tools that accept it on this platform.
+  const allowed = driverArgAllowlist(method, platform)
+  if (DELIVERY_MODE_TOOLS.has(method) && working.delivery_mode === undefined && (!allowed || allowed.includes('delivery_mode'))) {
     if (working.scope !== 'desktop') {
       working.delivery_mode = deliveryPreference === 'foreground' ? 'foreground' : 'background'
     }
   }
 
-  // Enforce strict per-method property allowlist to satisfy additionalProperties: false.
-  const allowed = DRIVER_ARG_ALLOWLIST[method]
+  // Enforce strict per-method, per-platform property allowlist to satisfy additionalProperties: false.
   if (!allowed) return working
   const allowedSet = new Set(allowed)
   const sanitized: Record<string, unknown> = {}

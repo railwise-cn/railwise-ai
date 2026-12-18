@@ -1303,4 +1303,136 @@ describe('CuaDriverToolProvider', () => {
     expect(macDrags).toHaveLength(1)
     expect(macDrags[0]!.arguments.post_action_wait).toBe('none')
   })
+
+  it('enforces exact Windows cua-driver.exe schemas (no session on launch/list_windows/bring_to_front/zoom, flattens target), detects unchanged desktop frames, reuses open windows, and attaches structured recovery hints', async () => {
+    // 1. Platform-exact Windows schema normalization prevents additionalProperties: false rejections across ALL Windows apps!
+    expect(normalizeCuaDriverArgs('launch_app', { name: 'excel.exe', aumid: 'X!App', session: 'RailWise AI' }, 'foreground', 'win32')).toEqual({
+      name: 'excel.exe',
+      aumid: 'X!App'
+    })
+    expect(normalizeCuaDriverArgs('list_windows', { on_screen_only: true, session: 'RailWise AI' }, 'foreground', 'win32')).toEqual({
+      on_screen_only: true
+    })
+    expect(normalizeCuaDriverArgs('bring_to_front', { pid: 123, window_id: 456, session: 'RailWise AI' }, 'foreground', 'win32')).toEqual({
+      pid: 123,
+      window_id: 456
+    })
+    expect(normalizeCuaDriverArgs('check_permissions', { prompt: false, probe_direct_capture: true, session: 'RailWise AI' }, 'foreground', 'win32')).toEqual({
+      prompt: false
+    })
+    expect(normalizeCuaDriverArgs('click', { target: { kind: 'window', pid: 123, window_id: 456 }, x: 10, y: 20, post_action_wait: 'none' }, 'foreground', 'win32')).toEqual({
+      pid: 123,
+      window_id: 456,
+      x: 10,
+      y: 20,
+      delivery_mode: 'foreground'
+    })
+    expect(normalizeCuaDriverArgs('move_cursor', { target: { kind: 'desktop' }, x: 50, y: 60, delivery_mode: 'foreground' }, 'foreground', 'win32')).toEqual({
+      scope: 'desktop',
+      x: 50,
+      y: 60
+    })
+
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-universal-win-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: 'C:\\tools\\cua-driver.exe',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+
+    const driverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'win32',
+      foregroundTuckSettleMs: 0,
+      launchWindowPollIntervalMs: 1,
+      getClient: async () => ({
+        callTool: async (input) => {
+          driverCalls.push(input)
+          if (input.name === 'launch_app') {
+            return { isError: true, content: [{ type: 'text', text: 'ShellExecuteEx failed: WeChat.exe not in PATH' }] }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: {
+                windows: [{ pid: 6100, window_id: 9100, app_name: 'WeChat.exe', title: '微信', bounds: { x: 100, y: 80, width: 1100, height: 760 } }]
+              }
+            }
+          }
+          if (input.name === 'get_desktop_state') {
+            return {
+              structuredContent: { screenshot_width: 1280, screenshot_height: 720, screenshot_original_width: 1920, screenshot_original_height: 1080 },
+              content: [
+                { type: 'text', text: 'desktop 1280x720' },
+                { type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' }
+              ]
+            }
+          }
+          if (input.name === 'get_window_state') {
+            return {
+              structuredContent: {
+                pid: 6100,
+                window_id: 9100,
+                snapshot_id: 'snap-win-1',
+                tree_markdown: '[1] TextField "搜索框"'
+              }
+            }
+          }
+          if (input.name === 'type_text') {
+            return { isError: true, content: [{ type: 'text', text: 'foreground focus lost during typing' }] }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+
+    const ctx = makeContext()
+    // 2. cua_set_value and cua_set_window_frame are now advertised in foreground mode for universal escalation!
+    expect(provider.tools.find((t) => t.name === 'cua_set_value')!.shouldAdvertise?.(ctx)).toBe(true)
+    expect(provider.tools.find((t) => t.name === 'cua_set_window_frame')!.shouldAdvertise?.(ctx)).toBe(true)
+
+    // 3. launch_app("微信") fails PATH lookup -> automatically finds & fronts already-open 微信 window (zero session arg on Windows!)
+    const launchRes = await provider.tools.find((t) => t.name === 'cua_launch_app')!.execute({ name: '微信' }, ctx)
+    expect(launchRes.isError).toBe(false)
+    expect(JSON.stringify(launchRes.output)).toContain('reused_existing_window')
+    const winLaunchCalls = driverCalls.filter((c) => c.name === 'launch_app' || c.name === 'list_windows' || c.name === 'bring_to_front')
+    expect(winLaunchCalls.length).toBeGreaterThanOrEqual(3)
+    expect(winLaunchCalls.every((c) => !('session' in c.arguments))).toBe(true)
+
+    // 4. Visual frame-diff tracker warns on unchanged desktop frames after acting tools (prevents blind stuck loops!)
+    const getDesktop = provider.tools.find((t) => t.name === 'cua_get_desktop_state')!
+    const click = provider.tools.find((t) => t.name === 'cua_click')!
+    const d1 = await getDesktop.execute({}, ctx)
+    expect(JSON.stringify(d1.output)).not.toContain('[CUA Visual Diff Alert]')
+    await click.execute({ x: 500, y: 500, relative: true }, ctx)
+    const d2 = await getDesktop.execute({}, ctx)
+    expect(JSON.stringify(d2.output)).toContain('[CUA Visual Diff Alert]')
+    await click.execute({ x: 500, y: 500, relative: true }, ctx)
+    const d3 = await getDesktop.execute({}, ctx)
+    expect(JSON.stringify(d3.output)).toContain('已连续 2 次操作')
+
+    // 5. Failed type_text automatically attaches Chinese-IME / clipboard / UIA recoveryHints!
+    const typeRes = await provider.tools.find((t) => t.name === 'cua_type_text')!.execute({ text: '你好世界' }, ctx)
+    expect(typeRes.isError).toBe(true)
+    expect(JSON.stringify(typeRes.output)).toContain('cua_set_value')
+    expect(JSON.stringify(typeRes.output)).toContain('cua_clipboard_write')
+
+    // 6. cua_set_value with element_token (omitting pid) automatically injects cached pid for Windows set_value.rs!
+    const getWin = provider.tools.find((t) => t.name === 'cua_get_window_state')!
+    const setValue = provider.tools.find((t) => t.name === 'cua_set_value')!
+    await getWin.execute({ pid: 6100, window_id: 9100, include_screenshot: false }, ctx)
+    const setValRes = await setValue.execute({ element_token: 'snap-win-1:1', value: '宁波阳光采购' }, ctx)
+    expect(setValRes.isError).toBe(false)
+    const setValCall = driverCalls.find((c) => c.name === 'set_value')
+    expect(setValCall?.arguments).toMatchObject({ pid: 6100, element_token: 'snap-win-1:1', value: '宁波阳光采购' })
+    expect(setValCall?.arguments).not.toHaveProperty('window_id')
+  })
 })

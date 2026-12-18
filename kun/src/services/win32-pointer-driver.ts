@@ -1,4 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 export type Win32StrokePoint = {
@@ -333,30 +337,29 @@ export function buildWin32PointerBootstrapScript(): string {
   const escapedCSharp = WIN32_POINTER_CSHARP_SOURCE.replace(/'/g, "''")
   return [
     '$ErrorActionPreference = "Stop"',
-    '[Console]::InputEncoding = [System.Text.Encoding]::UTF8',
-    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    '$utf8NoBom = New-Object System.Text.UTF8Encoding($false)',
+    '$stdinReader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8NoBom)',
+    '$stdoutWriter = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8NoBom)',
+    '$stdoutWriter.AutoFlush = $true',
     `$src = '${escapedCSharp}'`,
     'Add-Type -TypeDefinition $src -Language CSharp',
     '[RailWiseWin32Pointer]::EnablePerMonitorDpi()',
     '$vs = [RailWiseWin32Pointer]::GetVirtualScreenRect()',
     '$readyObj = @{ ready = $true; inputStructSize = [RailWiseWin32Pointer]::InputStructSize(); virtualScreen = @{ x = $vs[0]; y = $vs[1]; w = $vs[2]; h = $vs[3] } }',
-    '[Console]::Out.WriteLine(($readyObj | ConvertTo-Json -Compress))',
-    '[Console]::Out.Flush()',
-    'while (($line = [Console]::In.ReadLine()) -ne $null) {',
+    '$stdoutWriter.WriteLine(($readyObj | ConvertTo-Json -Compress -Depth 4))',
+    'while (($line = $stdinReader.ReadLine()) -ne $null) {',
     '  if ([string]::IsNullOrWhiteSpace($line)) { continue }',
     '  try {',
     '    $req = $line | ConvertFrom-Json',
     '    if ($req.op -eq "probe") {',
     '      $vsNow = [RailWiseWin32Pointer]::GetVirtualScreenRect()',
     '      $resp = @{ ok = $true; ready = $true; inputStructSize = [RailWiseWin32Pointer]::InputStructSize(); virtualScreen = @{ x = $vsNow[0]; y = $vsNow[1]; w = $vsNow[2]; h = $vsNow[3] } }',
-    '      [Console]::Out.WriteLine(($resp | ConvertTo-Json -Compress))',
-    '      [Console]::Out.Flush()',
+    '      $stdoutWriter.WriteLine(($resp | ConvertTo-Json -Compress -Depth 4))',
     '      continue',
     '    }',
     '    if ($req.op -eq "release") {',
     '      [RailWiseWin32Pointer]::EmergencyRelease([int]$req.buttonCode)',
-    '      [Console]::Out.WriteLine((@{ ok = $true } | ConvertTo-Json -Compress))',
-    '      [Console]::Out.Flush()',
+    '      $stdoutWriter.WriteLine((@{ ok = $true } | ConvertTo-Json -Compress -Depth 4))',
     '      continue',
     '    }',
     '    [int[]]$lens = @($req.strokeLengths | ForEach-Object { [int]$_ })',
@@ -376,12 +379,10 @@ export function buildWin32PointerBootstrapScript(): string {
     '      failStage = $res[8]',
     '      virtualScreen = @{ x = $vsNow[0]; y = $vsNow[1]; w = $vsNow[2]; h = $vsNow[3] }',
     '    }',
-    '    [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress))',
-    '    [Console]::Out.Flush()',
+    '    $stdoutWriter.WriteLine(($out | ConvertTo-Json -Compress -Depth 4))',
     '  } catch {',
     '    $errOut = @{ ok = $false; code = "win32_pointer_exception"; error = $_.Exception.Message; strokesCompleted = 0; segmentsCompleted = 0; eventsSent = 0 }',
-    '    [Console]::Out.WriteLine(($errOut | ConvertTo-Json -Compress))',
-    '    [Console]::Out.Flush()',
+    '    $stdoutWriter.WriteLine(($errOut | ConvertTo-Json -Compress -Depth 4))',
     '  }',
     '}'
   ].join('\n')
@@ -421,6 +422,26 @@ export function flattenWin32StrokesPayload(input: Win32DrawStrokesInput): {
     segmentDurationMs: Math.max(20, Math.min(600, Math.round(input.segmentDurationMs ?? 45))),
     stepsPerSegment: Math.max(2, Math.min(48, Math.round(input.stepsPerSegment ?? 8)))
   }
+}
+
+export function materializeWin32PointerScript(dir: string = tmpdir()): string {
+  const script = buildWin32PointerBootstrapScript()
+  const hash = createHash('sha256').update(script).digest('hex').slice(0, 12)
+  const filePath = join(dir, `railwise-win32-pointer-${hash}.ps1`)
+  if (!existsSync(filePath)) {
+    const tmpPath = join(dir, `railwise-win32-pointer-${hash}.${process.pid}.${Date.now()}.tmp`)
+    // Write UTF-8 with BOM atomically so Windows PowerShell 5.1 always parses UTF-8 reliably.
+    writeFileSync(tmpPath, `\uFEFF${script}`, 'utf8')
+    try {
+      renameSync(tmpPath, filePath)
+    } catch {
+      try { unlinkSync(tmpPath) } catch { /* ignore */ }
+      if (!existsSync(filePath)) {
+        writeFileSync(filePath, `\uFEFF${script}`, 'utf8')
+      }
+    }
+  }
+  return filePath
 }
 
 export type Win32PointerWorkerSpawner = (
@@ -473,15 +494,15 @@ export class Win32PointerDriver {
       return this.readyPromise
     }
 
-    const encoded = encodePowerShellUtf16Base64(buildWin32PointerBootstrapScript())
+    const scriptPath = materializeWin32PointerScript()
     const spawner = this.options.spawner ?? ((cmd, args) => this.defaultSpawn(cmd, args))
     const child = spawner('powershell.exe', [
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
-      '-EncodedCommand',
-      encoded
+      '-File',
+      scriptPath
     ])
     this.proc = child
     this.stderrBuf = ''
