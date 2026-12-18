@@ -723,20 +723,24 @@ async function main() {
       const gameUrl = `http://127.0.0.1:${port}/2048.html`
 
       const ctx = makeCtx('thr_e2e_main', 'turn_s5')
-      // Launch Edge with dedicated isolated profile dir via launch_app (testing URL launch!)
+      // Pre-create Edge First Run sentinel & launch in clean --app mode so Edge opens
+      // ONLY the 2048 game window without First-Run Welcome / New Tab / MSN popups!
       const edgeProfile = join(dataDir, 'edge-2048-profile')
-      const edgeW = Math.round(screenSize.width * 0.86)
-      const edgeH = Math.round(screenSize.height * 0.86)
-      const edgeX = Math.round(screenSize.width * 0.07)
-      const edgeY = Math.round(screenSize.height * 0.05)
+      mkdirSync(edgeProfile, { recursive: true })
+      writeFileSync(join(edgeProfile, 'First Run'), '', 'utf8')
+      const edgeW = Math.round(screenSize.width * 0.84)
+      const edgeH = Math.round(screenSize.height * 0.84)
+      const edgeX = Math.round(screenSize.width * 0.08)
+      const edgeY = Math.round(screenSize.height * 0.06)
       const launchRes = await toolByName('cua_launch_app').execute({
         name: 'msedge.exe',
-        urls: [gameUrl],
         additional_arguments: [
           `--user-data-dir=${edgeProfile}`,
+          `--app=${gameUrl}`,
           '--no-first-run',
           '--no-default-browser-check',
           '--disable-fre',
+          '--disable-features=msEdgeFirstRunExperience',
           '--disable-sync',
           `--window-size=${edgeW},${edgeH}`,
           `--window-position=${edgeX},${edgeY}`
@@ -752,18 +756,21 @@ async function main() {
       assert(gameState.ready, `2048 web page never loaded in Edge at ${gameUrl}`)
       await sleep(500)
 
-      // Bring Edge to front explicitly & capture BEFORE screenshot
+      // Bring the ACTUAL 2048 window (never a New Tab / Welcome popup!) to front & capture BEFORE
       const winsRes = await toolByName('cua_list_windows').execute({ on_screen_only: true }, ctx)
       const wins = parseWindowsFromResult(winsRes)
-      const edgeWin = wins.find((w) => /2048|edge|msedge/i.test(`${w.app_name ?? w.app ?? ''} ${w.title ?? ''}`))
-      if (edgeWin) {
-        edgeProcess = Number(edgeWin.pid)
-        await toolByName('cua_bring_to_front').execute({
-          pid: edgeProcess,
-          window_id: Number(edgeWin.window_id ?? edgeWin.windowId ?? edgeWin.id)
-        }, ctx)
-        await sleep(300)
-      }
+      const edgeWin =
+        wins.find((w) => /2048/i.test(String(w.title ?? ''))) ??
+        wins.find((w) => /edge|msedge/i.test(`${w.app_name ?? w.app ?? ''} ${w.title ?? ''}`))
+      assert(edgeWin, `2048 Edge window not found in list_windows: ${JSON.stringify(wins.slice(0, 8))}`)
+      edgeProcess = Number(edgeWin.pid)
+      const edgeWid = Number(edgeWin.window_id ?? edgeWin.windowId ?? edgeWin.id)
+      console.log(`  [S5] Target 2048 window: pid=${edgeProcess} wid=${edgeWid} title=${JSON.stringify(edgeWin.title)}`)
+      await toolByName('cua_bring_to_front').execute({
+        pid: edgeProcess,
+        window_id: edgeWid
+      }, ctx)
+      await sleep(350)
 
       const beforeSnap = await toolByName('cua_get_desktop_state').execute({ max_image_dimension: 1280 }, ctx)
       const beforePng = saveFirstImage(beforeSnap, join(opts.outDir, '05-2048-before.png'))
@@ -860,7 +867,9 @@ async function main() {
       const ctx = makeCtx('thr_e2e_main', 'turn_s8')
       const winsRes = await toolByName('cua_list_windows').execute({ on_screen_only: true }, ctx)
       const wins = parseWindowsFromResult(winsRes)
-      const targetWin = wins.find((w) => Number(w.pid) > 0 && Number(w.window_id ?? w.windowId ?? w.id) > 0)
+      const targetWin =
+        wins.find((w) => /2048/i.test(String(w.title ?? '')) && Number(w.pid) > 0 && Number(w.window_id ?? w.windowId ?? w.id) > 0) ??
+        wins.find((w) => Number(w.pid) > 0 && Number(w.window_id ?? w.windowId ?? w.id) > 0)
       assert(targetWin, 'No visible window available for cua_zoom check')
       const pid = Number(targetWin.pid)
       const wid = Number(targetWin.window_id ?? targetWin.windowId ?? targetWin.id)
