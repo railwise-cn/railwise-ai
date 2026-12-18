@@ -34,6 +34,43 @@ export type ManagedCuaDriverRuntimeOptions = {
 const DEFAULT_MAC_HOST_BUNDLE_ID = 'com.wangjiawei508.workgpt'
 export const DEFAULT_CUA_CURSOR_SESSION = 'RailWise AI'
 
+const SESSION_ENDED_ERROR_RE = /\bsession_ended\b|\bsession_not_started\b|\bsession\b[^.\n]*(?:has ended|ended|expired|tombstoned|not started)/i
+const TRANSPORT_DEAD_ERROR_RE = /connection closed|not connected|\bepipe\b|\beof\b|broken pipe|request timed out|mcp error -3200[01]|transport.*closed|channel closed/i
+const RETRYABLE_OBSERVE_TOOLS = new Set([
+  'get_desktop_state',
+  'get_window_state',
+  'list_windows',
+  'list_apps',
+  'get_screen_size',
+  'get_cursor_position',
+  'check_permissions'
+])
+
+function isSessionEndedToolResult(res: unknown): boolean {
+  if (!res || typeof res !== 'object') return false
+  const rec = res as Record<string, unknown>
+  if (rec.isError !== true) return false
+  const parts: string[] = []
+  if (Array.isArray(rec.content)) {
+    for (const item of rec.content) {
+      if (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string') {
+        parts.push((item as { text: string }).text)
+      }
+    }
+  }
+  if (rec.structuredContent && typeof rec.structuredContent === 'object') {
+    try {
+      parts.push(JSON.stringify(rec.structuredContent))
+    } catch { /* ignore */ }
+  }
+  return SESSION_ENDED_ERROR_RE.test(parts.join('\n'))
+}
+
+function isTransportFailureError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  return TRANSPORT_DEAD_ERROR_RE.test(msg)
+}
+
 /**
  * Owns the managed `cua-driver mcp` subprocess lifecycle, isolated persistent
  * `cua_run_code` sandbox workers, tree-diff cache, and live activity state.
@@ -44,6 +81,8 @@ export class ManagedCuaDriverRuntime {
   private currentProvider?: CapabilityToolProvider
   private client?: ManagedCuaDriverClientHandle
   private connecting?: Promise<ManagedCuaDriverClientHandle>
+  private reviving?: Promise<void>
+  private sessionNeedsRevive = false
   private latestActivity: CuaActivitySnapshot | null = null
   private readonly sandbox = new CuaCodeSandboxManager()
   private readonly treeDiff = new CuaTreeDiffEngine()
@@ -100,7 +139,7 @@ export class ManagedCuaDriverRuntime {
     this.currentProvider = buildCuaDriverToolProvider({
       config: () => this.config,
       dataDir: this.options.dataDir,
-      getClient: () => this.ensureClient(),
+      getClient: () => this.ensureResilientClient(),
       sandbox: this.sandbox,
       treeDiff: this.treeDiff,
       ...(process.platform === 'win32' ? { win32Pointer: this.win32Pointer } : {}),
@@ -152,6 +191,12 @@ export class ManagedCuaDriverRuntime {
     })
     await this.bestEffortEndSession(`cua_${threadId}`)
     await this.bestEffortEndSession(DEFAULT_CUA_CURSOR_SESSION)
+    // Ending DEFAULT_CUA_CURSOR_SESSION tombstones "RailWise AI" inside cua-driver;
+    // mark it for automatic start_session revival on the next turn so multi-turn CUA
+    // conversations never fail with `session_ended`.
+    if (this.client) {
+      this.sessionNeedsRevive = true
+    }
   }
 
   async emergencyStop(threadId?: string): Promise<{ stopped: boolean; clearedThreadId?: string; clearedTurnId?: string }> {
@@ -196,9 +241,79 @@ export class ManagedCuaDriverRuntime {
     await this.closeClient()
   }
 
+  private async reviveSession(handle: ManagedCuaDriverClientHandle, sessionName: string = DEFAULT_CUA_CURSOR_SESSION): Promise<void> {
+    try {
+      await handle.callTool(
+        { name: 'start_session', arguments: { session: sessionName } },
+        { timeout: 4_000 }
+      )
+      await handle.callTool(
+        { name: 'set_agent_cursor_enabled', arguments: { session: sessionName, enabled: false } },
+        { timeout: 3_000 }
+      )
+    } catch { /* best-effort session revive & virtual cursor suppression */ }
+  }
+
+  private async ensureResilientClient(): Promise<CuaDriverCallClient> {
+    await this.ensureClient()
+    return {
+      callTool: async (input, callOptions) => {
+        let handle = await this.ensureClient()
+        try {
+          const result = await handle.callTool(input, callOptions)
+          if (
+            input.name !== 'start_session' &&
+            input.name !== 'end_session' &&
+            !callOptions?.signal?.aborted &&
+            isSessionEndedToolResult(result)
+          ) {
+            const explicitSession =
+              typeof input.arguments.session === 'string' && input.arguments.session.trim()
+                ? input.arguments.session.trim()
+                : DEFAULT_CUA_CURSOR_SESSION
+            await this.reviveSession(handle, explicitSession)
+            if (explicitSession !== DEFAULT_CUA_CURSOR_SESSION) {
+              await this.reviveSession(handle, DEFAULT_CUA_CURSOR_SESSION)
+            }
+            this.sessionNeedsRevive = false
+            return await handle.callTool(input, callOptions)
+          }
+          return result
+        } catch (err) {
+          if (callOptions?.signal?.aborted || !isTransportFailureError(err)) {
+            throw err
+          }
+          // Recycle a dead/wedged cua-driver subprocess so subsequent calls never stay wedged.
+          if (this.client === handle) {
+            await this.closeClient()
+          }
+          if (!RETRYABLE_OBSERVE_TOOLS.has(input.name) || this.closed) {
+            throw err
+          }
+          handle = await this.ensureClient()
+          return await handle.callTool(input, callOptions)
+        }
+      }
+    }
+  }
+
   private async ensureClient(): Promise<ManagedCuaDriverClientHandle> {
     if (this.closed) throw Object.assign(new Error('CUA Driver runtime is closed.'), { code: 'cua_driver_closed' })
-    if (this.client) return this.client
+    if (this.client) {
+      if (this.sessionNeedsRevive) {
+        if (!this.reviving) {
+          const target = this.client
+          const revivePromise = this.reviveSession(target, DEFAULT_CUA_CURSOR_SESSION)
+            .finally(() => {
+              if (this.client === target) this.sessionNeedsRevive = false
+              if (this.reviving === revivePromise) this.reviving = undefined
+            })
+          this.reviving = revivePromise
+        }
+        await this.reviving
+      }
+      if (this.client) return this.client
+    }
     if (this.connecting) return this.connecting
     const cfg = this.config
     if (!cfg.enabled || cfg.state !== 'ready' || !cfg.executablePath) {
@@ -212,6 +327,7 @@ export class ManagedCuaDriverRuntime {
           throw Object.assign(new Error('CUA Driver runtime closed during startup.'), { code: 'cua_driver_closed' })
         }
         this.client = handle
+        this.sessionNeedsRevive = false
         return handle
       })
       .finally(() => {
@@ -254,29 +370,7 @@ export class ManagedCuaDriverRuntime {
     await client.connect(transport)
     // Explicitly disable cua-driver's native fake cursor overlay so it NEVER
     // duplicates or lingers alongside RailWise's real-mouse foreground HUD pill.
-    try {
-      await client.callTool(
-        {
-          name: 'start_session',
-          arguments: {
-            session: DEFAULT_CUA_CURSOR_SESSION
-          }
-        },
-        undefined,
-        { timeout: 4_000 }
-      )
-      await client.callTool(
-        {
-          name: 'set_agent_cursor_enabled',
-          arguments: {
-            session: DEFAULT_CUA_CURSOR_SESSION,
-            enabled: false
-          }
-        },
-        undefined,
-        { timeout: 3_000 }
-      )
-    } catch { /* best-effort virtual cursor suppression */ }
+    await this.reviveSession(handle, DEFAULT_CUA_CURSOR_SESSION)
     return handle
   }
 
@@ -297,6 +391,7 @@ export class ManagedCuaDriverRuntime {
   private async closeClient(): Promise<void> {
     const active = this.client
     this.client = undefined
+    this.sessionNeedsRevive = false
     if (active) {
       await active.close().catch(() => undefined)
     }

@@ -2926,7 +2926,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       const cfg = options.config()
       const ready = isAvailable()
       const intent = typeof args.intent === 'string' && args.intent.trim() ? args.intent.trim() : undefined
-      let nextStep = 'CUA Driver 已就绪，请先调用 cua_get_desktop_state 查看当前桌面，再使用 cua_launch_app / cua_click / cua_draw_path / cua_drag / cua_type_text 像真人一样直接操作桌面。'
+      let nextStep = 'CUA Driver 已就绪且本会话具备完整键鼠操作权限（非只读）。切勿告知用户当前会话不支持 CUA，请直接调用 cua_get_desktop_state 查看当前桌面，再使用 cua_launch_app / cua_click / cua_draw_path / cua_drag / cua_type_text / cua_press_key 像真人一样继续完成任务。'
       const effectiveDesktopSandboxMode = context.threadSandboxMode ?? context.sandboxMode
       if (!ready) {
         if (cfg.state === 'not_installed' || !cfg.executablePath) {
