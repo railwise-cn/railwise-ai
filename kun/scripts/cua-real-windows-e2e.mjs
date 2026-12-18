@@ -261,28 +261,36 @@ async function runWinSelfTestProbe(driverPath) {
     const tConn = Date.now()
     await client.connect(transport)
     const timings = { connectMs: Date.now() - tConn }
-    const permArgs = isMac ? { prompt: false, probe_direct_capture: false } : { prompt: false }
-    const tPerm = Date.now()
-    const permRes = await client.callTool({ name: 'check_permissions', arguments: permArgs }, undefined, { timeout: 30_000 })
-    timings.checkPermissionsMs = Date.now() - tPerm
-    assert(permRes?.isError !== true, `check_permissions failed: ${JSON.stringify(permRes)}`)
+    if (isMac) {
+      const permArgs = { prompt: false, probe_direct_capture: false }
+      const tPerm = Date.now()
+      const permRes = await client.callTool({ name: 'check_permissions', arguments: permArgs }, undefined, { timeout: 10_000 })
+      timings.checkPermissionsMs = Date.now() - tPerm
+      assert(permRes?.isError !== true, `check_permissions failed: ${JSON.stringify(permRes)}`)
+
+      const tList = Date.now()
+      const listRes = await client.callTool({ name: 'list_apps', arguments: {} }, undefined, { timeout: 15_000 })
+      timings.listMs = Date.now() - tList
+      assert(listRes?.isError !== true, `self-test list_apps failed: ${JSON.stringify(listRes)}`)
+      return { ok: true, permArgs, timings }
+    }
+
+    // Mirror Windows defaultRunDriverSelfTest: fast live screen + window + capture probes (< 1s!)
+    const tScr = Date.now()
+    const scrRes = await client.callTool({ name: 'get_screen_size', arguments: {} }, undefined, { timeout: 10_000 })
+    timings.screenSizeMs = Date.now() - tScr
+    assert(scrRes?.isError !== true, `self-test get_screen_size failed: ${JSON.stringify(scrRes)}`)
 
     const tList = Date.now()
-    const listRes = await client.callTool(
-      isMac ? { name: 'list_apps', arguments: {} } : { name: 'list_windows', arguments: { on_screen_only: true } },
-      undefined,
-      { timeout: 15_000 }
-    )
+    const listRes = await client.callTool({ name: 'list_windows', arguments: { on_screen_only: true } }, undefined, { timeout: 10_000 })
     timings.listMs = Date.now() - tList
-    assert(listRes?.isError !== true, `self-test list call failed: ${JSON.stringify(listRes)}`)
+    assert(listRes?.isError !== true, `self-test list_windows failed: ${JSON.stringify(listRes)}`)
 
-    if (!isMac) {
-      const tDesk = Date.now()
-      const deskRes = await client.callTool({ name: 'get_desktop_state', arguments: { max_image_dimension: 320 } }, undefined, { timeout: 15_000 })
-      timings.desktopMs = Date.now() - tDesk
-      assert(deskRes?.isError !== true, `get_desktop_state self-test failed: ${JSON.stringify(deskRes)}`)
-    }
-    return { ok: true, permArgs, timings }
+    const tDesk = Date.now()
+    const deskRes = await client.callTool({ name: 'get_desktop_state', arguments: { max_image_dimension: 320 } }, undefined, { timeout: 15_000 })
+    timings.desktopMs = Date.now() - tDesk
+    assert(deskRes?.isError !== true, `self-test get_desktop_state failed: ${JSON.stringify(deskRes)}`)
+    return { ok: true, fastWinSelfTest: true, timings }
   } finally {
     try { await client.close() } catch { /* ignore */ }
   }

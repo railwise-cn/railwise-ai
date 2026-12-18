@@ -9,6 +9,7 @@ import {
   ManagedCuaDriverService,
   CUA_DRIVER_VERSION,
   buildSelfTestCheckPermissionsArgs,
+  buildSelfTestPlan,
   resolveMacDragTargetMeta
 } from './managed-cua-driver-service'
 import type { ManagedDependency } from './managed-dependency-download'
@@ -356,8 +357,20 @@ describe('ManagedCuaDriverService', () => {
     expect(rediagnosed.status.state).toBe('disabled')
   })
 
-  it('omits macOS-only probe_direct_capture from Windows check_permissions self-test args', () => {
+  it('omits macOS-only probe_direct_capture from Windows check_permissions self-test args and uses fast live Win32 probes', () => {
     expect(buildSelfTestCheckPermissionsArgs('win32')).toEqual({ prompt: false })
     expect(buildSelfTestCheckPermissionsArgs('darwin')).toEqual({ prompt: false, probe_direct_capture: false })
+    expect(buildSelfTestPlan('win32')).toEqual({
+      runCheckPermissions: false,
+      listMethod: 'list_windows',
+      probeScreenSize: true,
+      probeDesktopCapture: true
+    })
+    expect(buildSelfTestPlan('darwin')).toEqual({
+      runCheckPermissions: true,
+      listMethod: 'list_apps',
+      probeScreenSize: false,
+      probeDesktopCapture: false
+    })
   })
 })

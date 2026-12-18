@@ -1978,15 +1978,56 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
 
       const effectiveCallTimeoutMs =
         platform === 'win32' && (wireMethod === 'list_apps' || wireMethod === 'check_permissions')
-          ? Math.max(toolTimeoutMs, 45_000)
+          ? Math.max(toolTimeoutMs, 60_000)
           : toolTimeoutMs
       const client = await options.getClient()
       let rawResult: unknown
       try {
-        rawResult = await client.callTool(
-          { name: wireMethod, arguments: forwardedArgs },
-          { signal: context.abortSignal, timeout: effectiveCallTimeoutMs }
-        )
+        if (platform === 'win32' && wireMethod === 'check_permissions') {
+          // On Windows, there is no macOS TCC permission dialog, whereas cua-driver.exe's
+          // `check_permissions` invokes a heavy cold PowerShell/UIA check that routinely stalls
+          // 25-35s and can time out. Perform fast live Win32 probes (`get_screen_size` +
+          // `list_windows`) directly against cua-driver.exe (<100ms) instead!
+          const [screenRaw, winsRaw] = await Promise.all([
+            client.callTool(
+              { name: 'get_screen_size', arguments: {} },
+              { signal: context.abortSignal, timeout: Math.min(toolTimeoutMs, 10_000) }
+            ),
+            client.callTool(
+              { name: 'list_windows', arguments: { on_screen_only: true } },
+              { signal: context.abortSignal, timeout: Math.min(toolTimeoutMs, 10_000) }
+            )
+          ])
+          const screenErr = isRecord(screenRaw) && screenRaw.isError === true
+          const winsErr = isRecord(winsRaw) && winsRaw.isError === true
+          if (screenErr || winsErr) {
+            rawResult = screenErr ? screenRaw : winsRaw
+          } else {
+            ingestDiscoveryMetadata('list_windows', winsRaw)
+            const winCount = extractWindowListEntries(winsRaw).length
+            const parsedScreen = parseDriverStructuredPayload(screenRaw)
+            rawResult = {
+              content: [{
+                type: 'text',
+                text: `Windows 桌面操控权限正常（无需 macOS TCC 授权；已通过实时屏幕与窗口探测验证，检测到 ${winCount} 个可见窗口）。`
+              }],
+              structuredContent: {
+                platform: 'win32',
+                accessibility: true,
+                screen_recording: true,
+                ui_automation_ready: true,
+                visible_windows: winCount,
+                ...(parsedScreen ? { screen: parsedScreen } : {}),
+                fast_probe: true
+              }
+            }
+          }
+        } else {
+          rawResult = await client.callTool(
+            { name: wireMethod, arguments: forwardedArgs },
+            { signal: context.abortSignal, timeout: effectiveCallTimeoutMs }
+          )
+        }
       } catch (err) {
         if (context.abortSignal.aborted) throw err
         const errCode = isRecord(err) && typeof err.code === 'string' && err.code.trim()

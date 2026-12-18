@@ -1597,4 +1597,66 @@ describe('CuaDriverToolProvider', () => {
     expect(strokeRes.isError).toBe(false)
     expect(JSON.stringify(strokeRes.output)).not.toContain('微弱/疑似断裂变化')
   })
+
+  it('uses fast live get_screen_size + list_windows probes for cua_check_permissions on Windows instead of stalling on 30s driver check_permissions', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-perm-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: 'C:\\tools\\cua-driver.exe',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+    const calledMethods: string[] = []
+    let failProbe = false
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'win32',
+      foregroundTuckSettleMs: 0,
+      getClient: async () => ({
+        callTool: async (input) => {
+          calledMethods.push(input.name)
+          if (failProbe && input.name === 'list_windows') {
+            return { isError: true, content: [{ type: 'text', text: 'desktop_locked' }] }
+          }
+          if (input.name === 'get_screen_size') {
+            return { structuredContent: { width: 1920, height: 1080 }, content: [{ type: 'text', text: '1920x1080' }] }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: { windows: [{ pid: 42, window_id: 1001, title: 'Notepad' }] },
+              content: [{ type: 'text', text: '1 window' }]
+            }
+          }
+          throw new Error(`Unexpected slow driver call: ${input.name}`)
+        }
+      })
+    })
+    const ctx = makeContext()
+    const checkPerm = provider.tools.find((t) => t.name === 'cua_check_permissions')!
+
+    const okRes = await checkPerm.execute({ prompt: false }, ctx)
+    expect(okRes.isError).toBe(false)
+    expect(calledMethods).toEqual(['get_screen_size', 'list_windows'])
+    expect(okRes.output).toMatchObject({
+      structuredContent: {
+        platform: 'win32',
+        accessibility: true,
+        screen_recording: true,
+        visible_windows: 1,
+        fast_probe: true
+      }
+    })
+
+    // Must never mask real driver failures!
+    failProbe = true
+    const errRes = await checkPerm.execute({ prompt: false }, ctx)
+    expect(errRes.isError).toBe(true)
+  })
 })

@@ -913,12 +913,39 @@ export function buildSelfTestCheckPermissionsArgs(platform: string): Record<stri
     : { prompt: false }
 }
 
+export function buildSelfTestPlan(platform: string): {
+  runCheckPermissions: boolean
+  listMethod: 'list_apps' | 'list_windows'
+  probeScreenSize: boolean
+  probeDesktopCapture: boolean
+} {
+  // On Windows, there is no macOS TCC Accessibility/Screen Recording gate, and cua-driver.exe's
+  // `check_permissions` shells out to a cold PowerShell/UIA check that takes 25-35s and can time
+  // out on busy systems. Probing live `get_screen_size` + `list_windows` + `get_desktop_state`
+  // completes in < 1s and directly proves Win32 desktop, window enumeration, and capture health!
+  if (platform === 'darwin') {
+    return {
+      runCheckPermissions: true,
+      listMethod: 'list_apps',
+      probeScreenSize: false,
+      probeDesktopCapture: false
+    }
+  }
+  return {
+    runCheckPermissions: false,
+    listMethod: 'list_windows',
+    probeScreenSize: true,
+    probeDesktopCapture: true
+  }
+}
+
 async function defaultRunDriverSelfTest(
   input: { executablePath: string; source: 'managed' | 'system'; bundleId: string },
   platform: string,
   nowIso: () => string
 ): Promise<CuaDriverSelfTestResult> {
   const isMac = platform === 'darwin'
+  const plan = buildSelfTestPlan(platform)
   const args = isMac && input.source === 'managed'
     ? ['mcp', '--direct', '--embedded', '--host-bundle-id', input.bundleId]
     : ['mcp']
@@ -939,21 +966,28 @@ async function defaultRunDriverSelfTest(
   const client = new Client({ name: 'railwise-cua-selftest', version: '0.6.3' }, { capabilities: {} })
   try {
     await client.connect(transport)
-    const permRaw = await client.callTool(
-      { name: 'check_permissions', arguments: buildSelfTestCheckPermissionsArgs(platform) },
-      undefined,
-      { timeout: isMac ? 10_000 : 30_000 }
-    )
-    // On Windows, `list_apps` scans every Start-Menu shortcut & WinRT UWP package (10-20s cold);
-    // use fast Win32 `list_windows` (~15ms) + live `get_desktop_state` capture for instant self-test!
+    const permRaw = plan.runCheckPermissions
+      ? await client.callTool(
+          { name: 'check_permissions', arguments: buildSelfTestCheckPermissionsArgs(platform) },
+          undefined,
+          { timeout: 10_000 }
+        )
+      : undefined
+    const screenRaw = plan.probeScreenSize
+      ? await client.callTool(
+          { name: 'get_screen_size', arguments: {} },
+          undefined,
+          { timeout: 10_000 }
+        )
+      : undefined
     const appsRaw = await client.callTool(
-      isMac
+      plan.listMethod === 'list_apps'
         ? { name: 'list_apps', arguments: {} }
         : { name: 'list_windows', arguments: { on_screen_only: true } },
       undefined,
       { timeout: 10_000 }
     )
-    const desktopRaw = !isMac
+    const desktopRaw = plan.probeDesktopCapture
       ? await client.callTool(
           { name: 'get_desktop_state', arguments: { max_image_dimension: 320 } },
           undefined,
@@ -962,6 +996,7 @@ async function defaultRunDriverSelfTest(
       : undefined
 
     const permFailed = Boolean(permRaw && typeof permRaw === 'object' && (permRaw as { isError?: unknown }).isError === true)
+    const screenFailed = Boolean(screenRaw && typeof screenRaw === 'object' && (screenRaw as { isError?: unknown }).isError === true)
     const appsFailed = Boolean(appsRaw && typeof appsRaw === 'object' && (appsRaw as { isError?: unknown }).isError === true)
     const desktopFailed = Boolean(desktopRaw && typeof desktopRaw === 'object' && (desktopRaw as { isError?: unknown }).isError === true)
 
@@ -971,7 +1006,7 @@ async function defaultRunDriverSelfTest(
     const sourceInfo = (structured.source && typeof structured.source === 'object'
       ? structured.source as Record<string, unknown>
       : {})
-    const accessibility = isMac ? structured.accessibility === true : !permFailed && !appsFailed
+    const accessibility = isMac ? structured.accessibility === true : !permFailed && !screenFailed && !appsFailed
     const screenRecording = isMac ? structured.screen_recording === true : !desktopFailed
     const responsibleBundleId = typeof sourceInfo.responsible_bundle_id === 'string' && sourceInfo.responsible_bundle_id
       ? sourceInfo.responsible_bundle_id
