@@ -1164,11 +1164,143 @@ describe('CuaDriverToolProvider', () => {
     expect(multiRes.images).toHaveLength(1)
     const dragCalls = driverCalls.filter((c) => c.name === 'drag')
     expect(dragCalls).toHaveLength(4)
-    expect(dragCalls.every((c) => c.arguments.post_action_wait === 'none')).toBe(true)
+    // CRITICAL: Windows cua-driver.exe drag schema uses additionalProperties: false and MUST NOT receive `post_action_wait`!
+    expect(dragCalls.every((c) => !('post_action_wait' in c.arguments))).toBe(true)
 
     // 6. Non-abort MCP timeout returns structured recoverable error instead of throwing!
     const timeoutRes = await click.execute({ x: 999, y: 500 }, ctx)
     expect(timeoutRes.isError).toBe(true)
     expect(timeoutRes.output).toMatchObject({ ok: false, code: 'mcp_timeout', recoverable: true })
+  })
+
+  it('routes Windows cua_draw_path and desktop cua_drag through Win32PointerDriver with physical screen coordinates, while keeping macOS post_action_wait=none', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-win32-native-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: 'C:\\tools\\cua-driver.exe',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+
+    const nativeCalls: Array<{ strokes: Array<{ points: Array<{ x: number; y: number }> }> }> = []
+    const winDriverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const winProvider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'win32',
+      foregroundTuckSettleMs: 0,
+      win32Pointer: {
+        drawStrokes: async (input) => {
+          nativeCalls.push({ strokes: input.strokes })
+          const segs = input.strokes.reduce((acc, s) => acc + Math.max(0, s.points.length - 1), 0)
+          return {
+            ok: true,
+            strokesCompleted: input.strokes.length,
+            segmentsCompleted: segs,
+            eventsSent: segs * 10 + input.strokes.length * 3,
+            foregroundPid: 5555,
+            windowUnderStartPid: 5555,
+            inputStructSize: 40,
+            virtualScreen: { x: 0, y: 0, w: 1920, h: 1080 }
+          }
+        }
+      },
+      getClient: async () => ({
+        callTool: async (input) => {
+          winDriverCalls.push(input)
+          if (input.name === 'get_desktop_state') {
+            return {
+              structuredContent: {
+                screenshot_width: 1280,
+                screenshot_height: 720,
+                screenshot_original_width: 1920,
+                screenshot_original_height: 1080
+              },
+              content: [{ type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' }]
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+
+    const ctx = makeContext()
+    await winProvider.tools.find((t) => t.name === 'cua_get_desktop_state')!.execute({}, ctx)
+
+    // 1. Multi-stroke cua_draw_path on Windows uses Win32PointerDriver with physical 1920x1080 screen coords!
+    const drawRes = await winProvider.tools.find((t) => t.name === 'cua_draw_path')!.execute({
+      relative: true,
+      strokes: [
+        { label: '象身', close: true, points: [{ x: 400, y: 400 }, { x: 600, y: 400 }, { x: 500, y: 600 }] },
+        { label: '象鼻', points: [{ x: 400, y: 500 }, { x: 300, y: 600 }] }
+      ]
+    }, ctx)
+    expect(drawRes.isError).toBe(false)
+    expect(drawRes.output).toMatchObject({
+      ok: true,
+      path: 'win32_sendinput',
+      strokesCompleted: 2,
+      segmentsCompleted: 4,
+      verifiedScreenshot: true,
+      inputStructSize: 40
+    })
+    expect(drawRes.images).toHaveLength(1)
+    expect(nativeCalls).toHaveLength(1)
+    // Verify physical 1920x1080 coordinates (500/1000 * 1920 = 960, 500/1000 * 1080 = 540 — NOT 1280x720!)
+    expect(nativeCalls[0]!.strokes[1]!.points[0]).toEqual({ x: 768, y: 540 })
+    // Zero cua-driver drag calls sent on Windows when native Win32PointerDriver succeeds!
+    expect(winDriverCalls.filter((c) => c.name === 'drag')).toHaveLength(0)
+
+    // 2. Desktop-scoped cua_drag on Windows ALSO routes through Win32PointerDriver!
+    const dragRes = await winProvider.tools.find((t) => t.name === 'cua_drag')!.execute({
+      from_x: 250,
+      from_y: 500,
+      to_x: 750,
+      to_y: 500,
+      relative: true
+    }, ctx)
+    expect(dragRes.isError).toBe(false)
+    expect(dragRes.output).toMatchObject({ ok: true, path: 'win32_sendinput', strokesCompleted: 1, segmentsCompleted: 1 })
+    expect(nativeCalls).toHaveLength(2)
+    expect(nativeCalls[1]!.strokes[0]!.points).toEqual([{ x: 480, y: 540 }, { x: 1440, y: 540 }])
+    expect(winDriverCalls.filter((c) => c.name === 'drag')).toHaveLength(0)
+
+    // 3. macOS darwin keeps using cua-driver drag WITH post_action_wait='none'
+    const macDriverCalls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const macProvider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'darwin',
+      foregroundTuckSettleMs: 0,
+      getClient: async () => ({
+        callTool: async (input) => {
+          macDriverCalls.push(input)
+          if (input.name === 'get_desktop_state') {
+            return {
+              structuredContent: { screenshot_width: 1280, screenshot_height: 720, screenshot_original_width: 2560, screenshot_original_height: 1440 },
+              content: [{ type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' }]
+            }
+          }
+          return { structuredContent: { ok: true }, content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+    await macProvider.tools.find((t) => t.name === 'cua_get_desktop_state')!.execute({}, ctx)
+    await macProvider.tools.find((t) => t.name === 'cua_draw_path')!.execute({
+      relative: true,
+      verify_screenshot: false,
+      points: [{ x: 300, y: 400 }, { x: 500, y: 400 }]
+    }, ctx)
+    const macDrags = macDriverCalls.filter((c) => c.name === 'drag')
+    expect(macDrags).toHaveLength(1)
+    expect(macDrags[0]!.arguments.post_action_wait).toBe('none')
   })
 })

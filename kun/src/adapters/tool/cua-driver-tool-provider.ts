@@ -18,6 +18,10 @@ import { waitForApprovalDecision } from '../../ports/approval-gate.js'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { CuaCodeSandboxManager } from '../../services/cua-code-sandbox.js'
 import { CuaTreeDiffEngine } from '../../services/cua-tree-diff.js'
+import type {
+  Win32DrawStrokesInput,
+  Win32DrawStrokesResult
+} from '../../services/win32-pointer-driver.js'
 import { extractAndPersistMcpImages } from '../../services/tool-result-image-store.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import { defineLocalTool } from './local-tool-definition.js'
@@ -43,6 +47,12 @@ export type CuaDriverToolProviderOptions = {
   spawnSafeApp?: (command: string, args: string[]) => Promise<void>
   foregroundTuckSettleMs?: number
   launchWindowPollIntervalMs?: number
+  win32Pointer?: {
+    drawStrokes(
+      input: Win32DrawStrokesInput,
+      options?: { signal?: AbortSignal; timeoutMs?: number }
+    ): Promise<Win32DrawStrokesResult>
+  }
 }
 
 export type CachedDesktopFrame = {
@@ -1349,6 +1359,10 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       }
 
       const forwardedArgs = normalizeCuaDriverArgs(wireMethod, preparedRawArgs, effectiveDeliveryPreference)
+      if (platform === 'win32' && 'post_action_wait' in forwardedArgs) {
+        // Windows cua-driver.exe schemas use additionalProperties: false and omit macOS-only `post_action_wait`.
+        delete forwardedArgs.post_action_wait
+      }
       if (
         forwardedArgs.session === undefined &&
         DRIVER_ARG_ALLOWLIST[wireMethod]?.includes('session') &&
@@ -1416,6 +1430,76 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
 
       if (activeDeliveryMode === 'foreground' && (wireMethod === 'get_desktop_state' || wireMethod === 'launch_app' || wantsDesktopScope)) {
         await settleForegroundTuckIfNeeded(context.threadId, context.turnId, context.abortSignal)
+      }
+
+      // Windows native SendInput desktop drag: bypasses cua-driver.exe's upstream bugs
+      // (NoActivateGuard WS_EX_NOACTIVATE + MOUSEEVENTF_ABSOLUTE on button-down/up) that
+      // cause Win11 WinUI3 apps such as Paint to silently drop pointer drags.
+      const hasDragModifiers = Array.isArray(forwardedArgs.modifier) && forwardedArgs.modifier.length > 0
+      if (
+        platform === 'win32' &&
+        wireMethod === 'drag' &&
+        wantsDesktopScope &&
+        !hasDragModifiers &&
+        options.win32Pointer &&
+        desktopActivityWaypoints &&
+        desktopActivityWaypoints.length >= 2
+      ) {
+        const fromScreen = desktopActivityWaypoints[0]!
+        const toScreen = desktopActivityWaypoints[desktopActivityWaypoints.length - 1]!
+        const dragButton =
+          forwardedArgs.button === 'right' || forwardedArgs.button === 'middle'
+            ? forwardedArgs.button
+            : 'left'
+        const dragDuration = Math.max(20, Math.min(2_000, toSafeInt(forwardedArgs.duration_ms) ?? 180))
+        const dragSteps = Math.max(4, Math.min(48, toSafeInt(forwardedArgs.steps) ?? 12))
+        const prevTarget = lastTargetWindowByThread.get(context.threadId)
+        if (prevTarget) {
+          try {
+            const clientForFront = await options.getClient()
+            await clientForFront.callTool(
+              {
+                name: 'bring_to_front',
+                arguments: {
+                  pid: prevTarget.pid,
+                  ...(prevTarget.windowId !== undefined ? { window_id: prevTarget.windowId } : {}),
+                  session: 'RailWise AI'
+                }
+              },
+              { signal: context.abortSignal, timeout: 4_000 }
+            )
+            if (foregroundTuckSettleMs > 0) {
+              await abortableSleep(Math.min(100, foregroundTuckSettleMs), context.abortSignal)
+            }
+          } catch (err) {
+            if (context.abortSignal.aborted) throw err
+          }
+        }
+        try {
+          const nativeRes = await options.win32Pointer.drawStrokes(
+            {
+              strokes: [{ points: [{ x: fromScreen.x, y: fromScreen.y }, { x: toScreen.x, y: toScreen.y }] }],
+              button: dragButton,
+              segmentDurationMs: dragDuration,
+              stepsPerSegment: dragSteps
+            },
+            { signal: context.abortSignal }
+          )
+          return {
+            output: {
+              ...nativeRes,
+              scope: 'desktop',
+              path: 'win32_sendinput',
+              from: { x: fromScreen.x, y: fromScreen.y },
+              to: { x: toScreen.x, y: toScreen.y }
+            },
+            images: [],
+            isError: !nativeRes.ok
+          }
+        } catch (err) {
+          if (context.abortSignal.aborted) throw err
+          // Fall through to cua-driver drag if PowerShell/Win32 helper could not launch.
+        }
       }
 
       const client = await options.getClient()
@@ -2028,85 +2112,146 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         const perSegmentTimeout = Math.max(toolTimeoutMs, 15_000)
         let segmentsCompleted = 0
         let strokesCompleted = 0
+        let drawTransport: 'win32_sendinput' | 'cua_driver_drag' = 'cua_driver_drag'
+        let nativeEventsSent: number | undefined
+        let nativeDiagnostics: Record<string, unknown> | undefined
 
-        for (let sIdx = 0; sIdx < mappedStrokes.length; sIdx += 1) {
-          const stroke = mappedStrokes[sIdx]!
-          if (mappedStrokes.length > 1 && stroke.label) {
-            emitActivity({
-              sessionId,
-              threadId: context.threadId,
-              turnId: context.turnId,
-              phase: 'acting',
-              ...(activeTarget?.appName ? { appName: activeTarget.appName } : {}),
-              deliveryMode: 'foreground',
-              actionKind: 'draw_path',
-              actionSummary: `绘制「${stroke.label}」（${sIdx + 1}/${mappedStrokes.length}）`,
-              actionPoint: stroke.mapped[stroke.mapped.length - 1]!.screen,
-              updatedAt: nowIso()
-            })
-          }
-          for (let i = 0; i < stroke.mapped.length - 1; i += 1) {
-            context.abortSignal.throwIfAborted()
-            const from = stroke.mapped[i]!.delivered
-            const to = stroke.mapped[i + 1]!.delivered
-            if (from.x === to.x && from.y === to.y) continue
-            const dragArgs: Record<string, unknown> = {
-              scope: 'desktop',
-              from_x: from.x,
-              from_y: from.y,
-              to_x: to.x,
-              to_y: to.y,
-              button,
-              duration_ms: segmentDuration,
-              steps: stepsPerSegment,
-              post_action_wait: 'none',
-              session: 'RailWise AI'
+        // On Windows, execute continuous held-button multi-point strokes via our native
+        // Win32 SendInput bridge (avoids cua-driver.exe's NoActivateGuard + ABSOLUTE-on-button
+        // bugs that cause Win11 WinUI3 Paint to silently drop drags, and keeps the pen held
+        // down continuously across all segments of each stroke!).
+        let usedNativeWin32 = false
+        if (platform === 'win32' && options.win32Pointer) {
+          try {
+            const nativeRes = await options.win32Pointer.drawStrokes(
+              {
+                strokes: mappedStrokes.map((s) => ({
+                  points: s.mapped.map((pt) => ({ x: pt.screen.x, y: pt.screen.y }))
+                })),
+                button,
+                segmentDurationMs: segmentDuration,
+                stepsPerSegment
+              },
+              { signal: context.abortSignal }
+            )
+            usedNativeWin32 = true
+            drawTransport = 'win32_sendinput'
+            strokesCompleted = nativeRes.strokesCompleted
+            segmentsCompleted = nativeRes.segmentsCompleted
+            nativeEventsSent = nativeRes.eventsSent
+            nativeDiagnostics = {
+              ...(nativeRes.virtualScreen ? { virtualScreen: nativeRes.virtualScreen } : {}),
+              ...(nativeRes.foregroundPid !== undefined ? { foregroundPid: nativeRes.foregroundPid } : {}),
+              ...(nativeRes.windowUnderStartPid !== undefined ? { windowUnderStartPid: nativeRes.windowUnderStartPid } : {}),
+              ...(nativeRes.inputStructSize !== undefined ? { inputStructSize: nativeRes.inputStructSize } : {})
             }
-            let segRes: unknown
-            try {
-              segRes = await client.callTool(
-                { name: 'drag', arguments: dragArgs },
-                { signal: context.abortSignal, timeout: perSegmentTimeout }
-              )
-            } catch (err) {
-              if (context.abortSignal.aborted) throw err
-              const message = err instanceof Error ? err.message : String(err)
+            if (!nativeRes.ok) {
               return {
                 output: {
                   ok: false,
-                  code: 'cua_draw_segment_failed',
+                  code: nativeRes.code ?? 'win32_sendinput_blocked',
+                  path: 'win32_sendinput',
                   strokesCompleted,
                   totalStrokes: mappedStrokes.length,
                   segmentsCompleted,
                   totalSegments,
-                  error: `画笔拖拽分段执行异常：${message}`,
-                  recoverable: true,
-                  nextStep: '请调用 cua_get_desktop_state 查看画布现状后再补画剩余笔画。'
-                },
-                isError: true
-              }
-            }
-            if (isRecord(segRes) && segRes.isError === true) {
-              return {
-                output: {
-                  ok: false,
-                  code: 'cua_draw_segment_error',
-                  strokesCompleted,
-                  totalStrokes: mappedStrokes.length,
-                  segmentsCompleted,
-                  totalSegments,
-                  error: extractTextSummary(segRes) || '画笔拖拽分段执行失败',
+                  eventsSent: nativeRes.eventsSent,
+                  ...(nativeRes.lastWin32Error !== undefined ? { lastWin32Error: nativeRes.lastWin32Error } : {}),
+                  ...nativeDiagnostics,
+                  error: nativeRes.error || 'Win32 SendInput 鼠标绘制被系统拦截或未能完成。',
                   recoverable: true
                 },
                 isError: true
               }
             }
-            segmentsCompleted += 1
+          } catch (err) {
+            if (context.abortSignal.aborted) throw err
+            // If PowerShell/Win32 helper failed to start, fall back cleanly to cua-driver drag below.
+            usedNativeWin32 = false
           }
-          strokesCompleted += 1
-          // Brief pen-lift pause between distinct strokes so Paint cleanly separates strokes
-          if (sIdx < mappedStrokes.length - 1 && foregroundTuckSettleMs > 0) {
-            await abortableSleep(25, context.abortSignal)
+        }
+
+        if (!usedNativeWin32) {
+          for (let sIdx = 0; sIdx < mappedStrokes.length; sIdx += 1) {
+            const stroke = mappedStrokes[sIdx]!
+            if (mappedStrokes.length > 1 && stroke.label) {
+              emitActivity({
+                sessionId,
+                threadId: context.threadId,
+                turnId: context.turnId,
+                phase: 'acting',
+                ...(activeTarget?.appName ? { appName: activeTarget.appName } : {}),
+                deliveryMode: 'foreground',
+                actionKind: 'draw_path',
+                actionSummary: `绘制「${stroke.label}」（${sIdx + 1}/${mappedStrokes.length}）`,
+                actionPoint: stroke.mapped[stroke.mapped.length - 1]!.screen,
+                updatedAt: nowIso()
+              })
+            }
+            for (let i = 0; i < stroke.mapped.length - 1; i += 1) {
+              context.abortSignal.throwIfAborted()
+              const from = stroke.mapped[i]!.delivered
+              const to = stroke.mapped[i + 1]!.delivered
+              if (from.x === to.x && from.y === to.y) continue
+              const dragArgs: Record<string, unknown> = {
+                scope: 'desktop',
+                from_x: from.x,
+                from_y: from.y,
+                to_x: to.x,
+                to_y: to.y,
+                button,
+                duration_ms: segmentDuration,
+                steps: stepsPerSegment,
+                // IMPORTANT: Windows cua-driver.exe drag schema uses additionalProperties: false and does NOT accept `post_action_wait`!
+                ...(platform !== 'win32' ? { post_action_wait: 'none' } : {}),
+                session: 'RailWise AI'
+              }
+              let segRes: unknown
+              try {
+                segRes = await client.callTool(
+                  { name: 'drag', arguments: dragArgs },
+                  { signal: context.abortSignal, timeout: perSegmentTimeout }
+                )
+              } catch (err) {
+                if (context.abortSignal.aborted) throw err
+                const message = err instanceof Error ? err.message : String(err)
+                return {
+                  output: {
+                    ok: false,
+                    code: 'cua_draw_segment_failed',
+                    strokesCompleted,
+                    totalStrokes: mappedStrokes.length,
+                    segmentsCompleted,
+                    totalSegments,
+                    error: `画笔拖拽分段执行异常：${message}`,
+                    recoverable: true,
+                    nextStep: '请调用 cua_get_desktop_state 查看画布现状后再补画剩余笔画。'
+                  },
+                  isError: true
+                }
+              }
+              if (isRecord(segRes) && segRes.isError === true) {
+                return {
+                  output: {
+                    ok: false,
+                    code: 'cua_draw_segment_error',
+                    strokesCompleted,
+                    totalStrokes: mappedStrokes.length,
+                    segmentsCompleted,
+                    totalSegments,
+                    error: extractTextSummary(segRes) || '画笔拖拽分段执行失败',
+                    recoverable: true
+                  },
+                  isError: true
+                }
+              }
+              segmentsCompleted += 1
+            }
+            strokesCompleted += 1
+            // Brief pen-lift pause between distinct strokes so Paint cleanly separates strokes
+            if (sIdx < mappedStrokes.length - 1 && foregroundTuckSettleMs > 0) {
+              await abortableSleep(25, context.abortSignal)
+            }
           }
         }
 
@@ -2158,11 +2303,14 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         return {
           output: {
             ok: true,
+            path: drawTransport,
             strokesCompleted,
             segmentsCompleted,
             pointsDrawn: totalPoints,
             closed: singleClose,
             verifiedScreenshot: verifyImages.length > 0,
+            ...(nativeEventsSent !== undefined ? { eventsSent: nativeEventsSent } : {}),
+            ...(nativeDiagnostics ?? {}),
             ...(clampedPointsCount > 0 ? { clampedPointsCount } : {}),
             ...(coordGuideText ? { desktopFrame: coordGuideText } : {}),
             ...(topLabel ? { label: topLabel } : {})

@@ -13,6 +13,7 @@ import {
 import type { CapabilityToolProvider } from '../adapters/tool/capability-registry.js'
 import { CuaCodeSandboxManager } from './cua-code-sandbox.js'
 import { CuaTreeDiffEngine } from './cua-tree-diff.js'
+import { Win32PointerDriver } from './win32-pointer-driver.js'
 
 export type ManagedCuaDriverClientHandle = CuaDriverCallClient & {
   close(): Promise<void>
@@ -46,6 +47,7 @@ export class ManagedCuaDriverRuntime {
   private latestActivity: CuaActivitySnapshot | null = null
   private readonly sandbox = new CuaCodeSandboxManager()
   private readonly treeDiff = new CuaTreeDiffEngine()
+  private readonly win32Pointer = new Win32PointerDriver()
   private closed = false
 
   constructor(private readonly options: ManagedCuaDriverRuntimeOptions) {
@@ -101,6 +103,7 @@ export class ManagedCuaDriverRuntime {
       getClient: () => this.ensureClient(),
       sandbox: this.sandbox,
       treeDiff: this.treeDiff,
+      ...(process.platform === 'win32' ? { win32Pointer: this.win32Pointer } : {}),
       selfPids: this.options.selfPids,
       nowIso: this.options.nowIso,
       onActivity: (snapshot) => {
@@ -160,6 +163,7 @@ export class ManagedCuaDriverRuntime {
       this.sandbox.abortAll()
     }
     this.treeDiff.clearAll()
+    this.win32Pointer.resetWorker()
     const previous = this.latestActivity
     this.latestActivity = null
     if (previous) {
@@ -187,6 +191,7 @@ export class ManagedCuaDriverRuntime {
     this.closed = true
     this.sandbox.close()
     this.treeDiff.clearAll()
+    this.win32Pointer.close()
     this.latestActivity = null
     await this.closeClient()
   }
