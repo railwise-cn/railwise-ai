@@ -872,6 +872,12 @@ export function buildCuaRecoveryHints(
       '请先核查是否存在非管理员窗口，或明确告知用户“以管理员身份运行 RailWise AI”或“以普通权限重新打开目标软件”，不要盲目重试同一注入。'
     ]
   }
+  if (/foreground_unavailable|did not process the activation/i.test(lower)) {
+    return [
+      '当前前景窗口尚未接管键盘焦点（常见于空白桌面或刚切换/启动窗口）。',
+      '请先调用 cua_list_windows + cua_bring_to_front 激活目标应用窗口，或在目标窗口内容区点击一下建立焦点后再发送按键/文本。'
+    ]
+  }
   switch (method) {
     case 'launch_app':
       return isWin
@@ -1998,6 +2004,42 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           },
           images: [],
           isError: true
+        }
+      }
+
+      const isForegroundUnavailableError = (res: unknown): boolean =>
+        isRecord(res) &&
+        res.isError === true &&
+        /foreground_unavailable|did not process the activation/i.test(extractTextSummary(res))
+
+      // Auto-heal transient Windows `foreground_unavailable` on desktop-scoped keyboard/type calls:
+      // re-front the last known target window once, settle briefly, and retry transparently.
+      if (
+        platform === 'win32' &&
+        (wireMethod === 'press_key' || wireMethod === 'hotkey' || wireMethod === 'type_text') &&
+        isForegroundUnavailableError(rawResult)
+      ) {
+        const prevTarget = lastTargetWindowByThread.get(context.threadId)
+        if (prevTarget) {
+          try {
+            await callInternalWindowTool(
+              client,
+              'bring_to_front',
+              {
+                pid: prevTarget.pid,
+                ...(prevTarget.windowId !== undefined ? { window_id: prevTarget.windowId } : {})
+              },
+              context.abortSignal,
+              4_000
+            )
+            await abortableSleep(Math.max(150, foregroundTuckSettleMs), context.abortSignal)
+            rawResult = await client.callTool(
+              { name: wireMethod, arguments: forwardedArgs },
+              { signal: context.abortSignal, timeout: effectiveCallTimeoutMs }
+            )
+          } catch (err) {
+            if (context.abortSignal.aborted) throw err
+          }
         }
       }
 

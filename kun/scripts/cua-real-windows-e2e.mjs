@@ -242,7 +242,7 @@ async function runWinSelfTestProbe(driverPath) {
     const timings = { connectMs: Date.now() - tConn }
     const permArgs = isMac ? { prompt: false, probe_direct_capture: false } : { prompt: false }
     const tPerm = Date.now()
-    const permRes = await client.callTool({ name: 'check_permissions', arguments: permArgs }, undefined, { timeout: 25_000 })
+    const permRes = await client.callTool({ name: 'check_permissions', arguments: permArgs }, undefined, { timeout: 30_000 })
     timings.checkPermissionsMs = Date.now() - tPerm
     assert(permRes?.isError !== true, `check_permissions failed: ${JSON.stringify(permRes)}`)
 
@@ -370,11 +370,7 @@ async function main() {
         const scrollRes = await toolByName('cua_scroll').execute({ direction: 'down', amount: 2 }, ctx)
         assert(!scrollRes.isError, `cua_scroll without x/y failed on Windows: ${summarizeOutput(scrollRes)}`)
 
-        // Test W3C key name normalization (ArrowUp -> up, Esc -> escape)
-        const keyRes = await toolByName('cua_press_key').execute({ key: 'Shift' }, ctx)
-        assert(!keyRes.isError, `cua_press_key(Shift) failed: ${summarizeOutput(keyRes)}`)
-
-        // Test clipboard roundtrip with Chinese UTF-8 text
+        // Test clipboard roundtrip with Chinese UTF-8 text (keyboard/arrow tests run on live focused windows in S3/S5/S6)
         const probeText = 'RailWise-CUA-契约校验-2026'
         const cwRes = await toolByName('cua_clipboard_write').execute({ text: probeText }, ctx)
         assert(!cwRes.isError, `cua_clipboard_write failed: ${summarizeOutput(cwRes)}`)

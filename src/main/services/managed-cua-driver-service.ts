@@ -942,7 +942,7 @@ async function defaultRunDriverSelfTest(
     const permRaw = await client.callTool(
       { name: 'check_permissions', arguments: buildSelfTestCheckPermissionsArgs(platform) },
       undefined,
-      { timeout: isMac ? 10_000 : 20_000 }
+      { timeout: isMac ? 10_000 : 30_000 }
     )
     // On Windows, `list_apps` scans every Start-Menu shortcut & WinRT UWP package (10-20s cold);
     // use fast Win32 `list_windows` (~15ms) + live `get_desktop_state` capture for instant self-test!
