@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import JSZip from 'jszip'
 import { BrowserCapabilityConfig, BrowserExecutionScope } from '../../../kun/src/contracts/browser-skill.js'
-import { browserEnvironment, compatibleBrowserProtocol, object, parseBrowserStatus, runBrowserCommand, type BrowserCommandRunner } from '../../../kun/src/services/browser-skill-cli.js'
+import { browserEnvironment, compatibleBrowserProtocol, compatibleBrowserProtocolPair, object, parseBrowserProtocolVersion, parseBrowserStatus, runBrowserCommand, type BrowserCommandRunner } from '../../../kun/src/services/browser-skill-cli.js'
 import type { BrowserSkillConfigureRequest, ManagedBrowserSkillResult, ManagedBrowserSkillStatus } from '../../shared/managed-browser-skill'
 import { atomicWriteFile, runSerialized } from './durable-file'
 import { downloadManagedDependency, managedDependency, type ManagedDependency } from './managed-dependency-download'
@@ -14,11 +15,104 @@ import { processIdentityAsync, type ProcessIdentityProbeOptions } from '../../..
 import type { ProcessIdentity } from '../../../kun/src/contracts/execution.js'
 
 const executeFile = promisify(execFile)
-export const BROWSER_SKILL_VERSION = '0.5.0'
+export const BROWSER_SKILL_VERSION = '0.7.1'
 export const BROWSER_EXTENSION_URLS = {
-  chrome: 'https://chromewebstore.google.com/detail/hhcmgoofomhgciiibhipgmgkgnoenaoi',
+  chrome: 'https://chromewebstore.google.com/detail/browserskill/hhcmgoofomhgciiibhipgmgkgnoenaoi',
   edge: 'https://microsoftedge.microsoft.com/addons/detail/browserskill/emacgiaaaiojkkpkddmmdfhmokgmnikg'
 } as const
+
+/**
+ * Opens the official Chrome Web Store or Microsoft Edge Add-ons store directly
+ * in the matching target browser instead of the OS default browser (which may be
+ * a non-Edge browser like ego lite / Safari where Edge Add-ons disables Install).
+ */
+export async function openBrowserExtensionStore(
+  browser: 'chrome' | 'edge',
+  options?: {
+    platform?: NodeJS.Platform
+    env?: NodeJS.ProcessEnv
+    exists?: (path: string) => boolean
+    openExternal?: (url: string) => Promise<void>
+    exec?: (command: string, args: string[]) => Promise<void>
+  }
+): Promise<{ openedInTargetBrowser: boolean; url: string }> {
+  const url = BROWSER_EXTENSION_URLS[browser]
+  const platform = options?.platform ?? process.platform
+  const env = options?.env ?? process.env
+  const pathExists = options?.exists ?? existsSync
+  const launch = options?.exec ?? (async (command: string, args: string[]) => {
+    if (platform === 'win32') {
+      await new Promise<void>((resolveSpawn, rejectSpawn) => {
+        const child = spawn(command, args, { detached: true, stdio: 'ignore', shell: false })
+        child.once('error', rejectSpawn)
+        child.once('spawn', () => { child.unref(); resolveSpawn() })
+      })
+      return
+    }
+    await executeFile(command, args, { shell: false, timeout: 8_000 })
+  })
+
+  if (platform === 'darwin') {
+    const home = env.HOME || homedir()
+    const target = browser === 'edge'
+      ? { bundleId: 'com.microsoft.edgemac', appPaths: ['/Applications/Microsoft Edge.app', join(home, 'Applications/Microsoft Edge.app')] }
+      : { bundleId: 'com.google.Chrome', appPaths: ['/Applications/Google Chrome.app', join(home, 'Applications/Google Chrome.app')] }
+    if (target.appPaths.some(candidate => pathExists(candidate))) {
+      try {
+        await launch('/usr/bin/open', ['-b', target.bundleId, url])
+        return { openedInTargetBrowser: true, url }
+      } catch { /* fall back to default browser below */ }
+    }
+  } else if (platform === 'win32') {
+    const programFiles = env.ProgramFiles || 'C:\\Program Files'
+    const programFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
+    const localAppData = env.LOCALAPPDATA || ''
+    const candidates = browser === 'edge'
+      ? [
+          `${programFilesX86}\\Microsoft\\Edge\\Application\\msedge.exe`,
+          `${programFiles}\\Microsoft\\Edge\\Application\\msedge.exe`,
+          ...(localAppData ? [`${localAppData}\\Microsoft\\Edge\\Application\\msedge.exe`] : [])
+        ]
+      : [
+          `${programFiles}\\Google\\Chrome\\Application\\chrome.exe`,
+          `${programFilesX86}\\Google\\Chrome\\Application\\chrome.exe`,
+          ...(localAppData ? [`${localAppData}\\Google\\Chrome\\Application\\chrome.exe`] : [])
+        ]
+    const exe = candidates.find(candidate => pathExists(candidate))
+    if (exe) {
+      try {
+        await launch(exe, [url])
+        return { openedInTargetBrowser: true, url }
+      } catch { /* fall back to default browser below */ }
+    }
+  }
+
+  if (options?.openExternal) {
+    await options.openExternal(url)
+  } else {
+    const { shell } = await import('electron')
+    await shell.openExternal(url)
+  }
+  return { openedInTargetBrowser: false, url }
+}
+
+function isStaleProtocol1DaemonForV07(cliVersion: string | undefined, daemonProtocol: string | undefined, connectedBrowsers: number): boolean {
+  if (connectedBrowsers > 0) return false
+  const cli = /^(\d+)\.(\d+)/.exec(cliVersion ?? '')
+  const cliNeedsV2 = Boolean(cli && (Number(cli[1]) > 0 || Number(cli[2]) >= 7))
+  if (!cliNeedsV2) return false
+  const proto = parseBrowserProtocolVersion(daemonProtocol)
+  return Boolean(proto && proto.major < 2)
+}
+
+function isStaleInstalledCliForV07(cliVersion: string | undefined, daemonProtocol: string | undefined, connectedBrowsers: number): boolean {
+  if (connectedBrowsers > 0) return false
+  const cli = /^(\d+)\.(\d+)/.exec(cliVersion ?? '')
+  const cliIsLegacy = Boolean(cli && Number(cli[1]) === 0 && Number(cli[2]) < 7)
+  if (!cliIsLegacy) return false
+  const proto = parseBrowserProtocolVersion(daemonProtocol)
+  return Boolean(proto && proto.major < 2)
+}
 type Dependencies = {
   root?: string
   homeDirectory?: string
@@ -167,18 +261,35 @@ export class ManagedBrowserSkillService {
         const response = await this.run(config, ['status'])
         if (!response.ok) {
           const body = object(response.output)
-          const absent = typeof body.message === 'string' && body.message.includes('automatic daemon startup is disabled (BSK_AUTO_START=0)')
-          next = { ...next, state: absent ? 'daemon_stopped' : 'error', code: absent ? 'browser_daemon_stopped' : response.code ?? 'browser_diagnosis_failed',
-            message: absent ? '浏览器服务尚未启动，请点击连接浏览器。' : '无法核验浏览器连接，请检查诊断后重试。' }
+          const rawMessage = typeof body.message === 'string' ? body.message : ''
+          const absent = rawMessage.includes('automatic daemon startup is disabled (BSK_AUTO_START=0)')
+          const daemonProtocolIncompatible = /daemon protocol\s+\d+\.\d+\s+is incompatible with CLI/i.test(rawMessage)
+          next = {
+            ...next,
+            state: absent ? 'daemon_stopped' : daemonProtocolIncompatible ? 'protocol_mismatch' : 'error',
+            code: absent ? 'browser_daemon_stopped' : daemonProtocolIncompatible ? 'browser_daemon_protocol_outdated' : response.code ?? 'browser_diagnosis_failed',
+            message: absent
+              ? '浏览器服务尚未启动，请点击连接浏览器。'
+              : daemonProtocolIncompatible
+                ? `后台浏览器服务仍运行旧协议，与新版 CLI（${config.version ?? BROWSER_SKILL_VERSION} / 协议 2.x）不兼容。请点击「连接浏览器服务」自动重启升级。`
+                : '无法核验浏览器连接，请检查诊断后重试。'
+          }
         } else {
           const status = parseBrowserStatus(response.output)
           await this.restoreOwnership(config, status.pid)
           const selected = status.browsers.find(browser => browser.id === config.browserInstanceId)
-          next = { ...next, ownedDaemon: Boolean(this.ownedDaemon), daemonProtocolVersion: status.protocolVersion, browsers: status.browsers,
-            state: !compatibleBrowserProtocol(status.protocolVersion) ? 'protocol_mismatch'
-              : !status.browsers.some(browser => browser.connected) ? 'needs_extension'
-                : !selected?.connected ? 'needs_browser_selection'
-                  : !compatibleBrowserProtocol(selected.protocolVersion) ? 'protocol_mismatch' : 'ready' }
+          const connectedCount = status.browsers.filter(browser => browser.connected).length
+          const staleDaemon = isStaleProtocol1DaemonForV07(config.version, status.protocolVersion, connectedCount)
+          const staleInstalledCli = isStaleInstalledCliForV07(config.version, status.protocolVersion, connectedCount)
+          const state = !compatibleBrowserProtocol(status.protocolVersion) || staleDaemon || staleInstalledCli ? 'protocol_mismatch'
+            : connectedCount === 0 ? 'needs_extension'
+              : !selected?.connected ? 'needs_browser_selection'
+                : !compatibleBrowserProtocolPair(status.protocolVersion, selected.protocolVersion) ? 'protocol_mismatch' : 'ready'
+          next = { ...next, ownedDaemon: Boolean(this.ownedDaemon), daemonProtocolVersion: status.protocolVersion, browsers: status.browsers, state,
+            ...(staleDaemon ? { code: 'browser_daemon_protocol_outdated',
+              message: `后台浏览器服务仍运行旧协议（${status.daemonVersion ?? '旧版'} / 协议 ${status.protocolVersion}），无法连接新版 Chrome/Edge 扩展（协议 2.x）。请点击「连接浏览器服务」自动重启升级。` }
+              : staleInstalledCli ? { code: 'browser_cli_upgrade_required',
+                message: `当前已安装的 BrowserSkill CLI（${config.version ?? '旧版'} / 协议 ${status.protocolVersion}）已过旧，无法连接 Chrome/Edge 商店新版扩展（协议 2.x）。请先点击「安装 CLI 与配套技能」升级到 ${BROWSER_SKILL_VERSION}，再点击「连接浏览器服务」。` } : {}) }
         }
       } catch (error) { next = { ...next, state: 'error', code: 'browser_diagnosis_failed', message: error instanceof Error ? error.message : '浏览器诊断失败。' } }
       const { ownedDaemon: _owned, ...persisted } = next
@@ -209,6 +320,23 @@ export class ManagedBrowserSkillService {
 
   private async connectOnce(): Promise<ManagedBrowserSkillResult> {
     let result = await this.diagnose()
+    if (this.disposed) return result
+    // If an idle legacy bsk 0.5.0 (protocol 1.x) daemon is still occupying port 52800
+    // after upgrading the CLI to 0.7.1, stop it cleanly so the new protocol 2.1 daemon
+    // can start and accept Chrome/Edge store extensions immediately.
+    if (result.status.state === 'protocol_mismatch' && result.status.code === 'browser_daemon_protocol_outdated') {
+      try {
+        await this.run(result.status, ['daemon', 'stop'])
+      } catch { /* best-effort legacy daemon stop */ }
+      this.ownedDaemon = undefined
+      this.daemonChild = undefined
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        if (this.disposed) return result
+        await this.wait()
+        result = await this.diagnose()
+        if (result.status.state === 'daemon_stopped') break
+      }
+    }
     if (this.disposed || result.status.state !== 'daemon_stopped') return result
     if (!this.ownedDaemon) {
       const config = result.status

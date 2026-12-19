@@ -392,4 +392,77 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
     expect(settled.status).toBe('completed')
     expect(mock.captured).toHaveLength(1)
   })
+
+  it('keeps explicit CUA browser-search prompts in the main thread and clears any stale BrowserSkill waiting card', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-clear-bsk-'))
+    const mock = await startMockOpenAiServer(() => ({ content: '已通过 CUA 打开浏览器完成搜索。' }))
+    cleanups.push(async () => {
+      await mock.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({
+      capabilities: {
+        cuaDriver: CuaDriverCapabilityConfig.parse({
+          enabled: true,
+          state: 'ready',
+          executablePath: '/usr/local/bin/cua-driver',
+          executionMode: 'act',
+          deliveryPreference: 'foreground'
+        }),
+        browserSkill: { enabled: true, state: 'needs_extension', revision: 1, origins: [], interaction: 'interact', browsers: [] },
+        web: { enabled: true, fetchEnabled: true, searchEnabled: true }
+      }
+    }, null, 2))
+
+    const opts = parseServeOptions([
+      '--data-dir', dir, '--insecure',
+      '--model', 'deepseek-v4-flash',
+      '--sandbox-mode', 'workspace-write',
+      '--approval-policy', 'auto'
+    ])
+    const runtime = await createKunServeRuntime({
+      ...opts,
+      baseUrl: mock.baseUrl,
+      apiKey: 'test-key',
+      endpointFormat: 'chat_completions',
+      insecure: true,
+      runtimeToken: ''
+    })
+    cleanups.push(async () => { await runtime.shutdown?.() })
+
+    const thread = await runtime.threadService.create({
+      workspace: dir,
+      model: 'deepseek-v4-flash',
+      mode: 'agent',
+      approvalPolicy: 'auto',
+      sandboxMode: 'workspace-write'
+    })
+
+    // 1. Prompt without "cua" -> blocked waiting on BrowserSkill
+    const nonCuaPrompt = '不错，你再打开浏览器去帮我搜索一下，宁波现在有运营的轨道交通有多少公里，形成 Excel 表格'
+    const first = await runtime.taskCoordinator!.command({
+      threadId: thread.id,
+      intent: 'auto',
+      idempotencyKey: 'turn-non-cua',
+      request: { prompt: nonCuaPrompt, displayText: nonCuaPrompt, mode: 'agent' }
+    })
+    expect(first.kind).toBe('capability_required')
+
+    // 2. Follow-up switching explicitly to "使用 cua打开浏览器" -> MUST run in main thread (not side thread),
+    //    cancel the stale waiting BrowserSkill task, and advertise cua_* tools without BrowserSkill hijack!
+    const cuaPrompt = '不错，你再使用 cua打开浏览器去帮我搜索一下，宁波现在有运营的轨道交通有多少公里，把这个数量给我统计出来，形成 Excel 表格'
+    const second = await runtime.taskCoordinator!.command({
+      threadId: thread.id,
+      intent: 'auto',
+      idempotencyKey: 'turn-switch-cua',
+      request: { prompt: cuaPrompt, displayText: cuaPrompt, mode: 'agent' }
+    })
+    const turnRef = expectStartedTurn(second)
+    expect(turnRef.threadId).toBe(thread.id)
+    await waitForTurnSettlement(runtime, turnRef.threadId, turnRef.turnId)
+    expect(mock.captured[0]!.toolNames).toContain('cua_launch_app')
+    expect(mock.captured[0]!.toolNames).toContain('cua_get_desktop_state')
+    expect(first.kind === 'capability_required' && first.task ? runtime.taskRepository?.get(first.task.id)?.status : undefined).toBe('cancelled')
+  })
 })

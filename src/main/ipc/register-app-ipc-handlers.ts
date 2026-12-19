@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { BrowserOrigin } from '../../../kun/src/contracts/browser-skill.js'
 import { CuaActivitySnapshotSchema, CuaAppGrantDecision, CuaDriverDeliveryPreferenceSchema, CuaDriverExecutionModeSchema, CuaDriverSourceSchema } from '../../../kun/src/contracts/cua-driver.js'
 import { chunkAttachmentText } from '../../../kun/src/attachments/attachment-chunker.js'
-import { BROWSER_EXTENSION_URLS, getManagedBrowserSkillService } from '../services/managed-browser-skill-service'
+import { getManagedBrowserSkillService, openBrowserExtensionStore } from '../services/managed-browser-skill-service'
 import { getManagedCuaDriverService } from '../services/managed-cua-driver-service'
 import { getCuaDragHelperService } from '../services/cua-drag-helper-service'
 import { getCuaOverlayService } from '../services/cua-overlay-service'
@@ -1967,7 +1967,9 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
   ipcMain.handle('tool:browser-skill:extension', async (_, payload: unknown) => {
     const browser = parseIpcPayload('tool:browser-skill:extension', z.enum(['chrome', 'edge']), payload)
-    await shell.openExternal(BROWSER_EXTENSION_URLS[browser])
+    await openBrowserExtensionStore(browser, {
+      openExternal: url => shell.openExternal(url)
+    })
   })
   ipcMain.handle('tool:browser-skill:install', async () => {
     const result = await getManagedBrowserSkillService().install()

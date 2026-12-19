@@ -46,12 +46,12 @@ describe('managed dependency download', () => {
     }
   })
 
-  it('pins every BrowserSkill platform, source and license to immutable 0.5.0 downloads', () => {
+  it('pins every BrowserSkill platform, source and license to immutable downloads', () => {
     for (const target of ['darwin-arm64', 'darwin-x64', 'win32-x64']) {
       const browser = managedDependency(`browser-skill-${target}`)
-      expect(browser.version).toBe('0.5.0')
-      expect(browser.sourceUrl).toContain('/Tencent/BrowserSkill/releases/download/cli-v0.5.0/')
-      expect(browser.mirrorPath).toBe(`browser-skill/0.5.0/${browser.sha256}/${browser.name}`)
+      expect(browser.version).toBe('0.7.1')
+      expect(browser.sourceUrl).toContain('/Tencent/BrowserSkill/releases/download/cli-v0.7.1/')
+      expect(browser.mirrorPath).toBe(`browser-skill/0.7.1/${browser.sha256}/${browser.name}`)
       expect(browser.license).toBe('MIT')
     }
     const source = managedDependency('browser-skill-source'), license = managedDependency('browser-skill-license')

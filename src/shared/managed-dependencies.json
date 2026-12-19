@@ -543,38 +543,38 @@
     {
       "id": "browser-skill-darwin-arm64",
       "component": "browser-skill",
-      "version": "0.5.0",
+      "version": "0.7.1",
       "role": "binary",
-      "name": "bsk-v0.5.0-aarch64-apple-darwin.tar.gz",
-      "sourceUrl": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.5.0/bsk-v0.5.0-aarch64-apple-darwin.tar.gz",
+      "name": "bsk-v0.7.1-aarch64-apple-darwin.tar.gz",
+      "sourceUrl": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.7.1/bsk-v0.7.1-aarch64-apple-darwin.tar.gz",
       "license": "MIT",
-      "size": 7432887,
-      "sha256": "a16b66ab9d3629045d663f645fd2c2b8f544116ac3cc9efb94b34867fcfe1756",
-      "mirrorPath": "browser-skill/0.5.0/a16b66ab9d3629045d663f645fd2c2b8f544116ac3cc9efb94b34867fcfe1756/bsk-v0.5.0-aarch64-apple-darwin.tar.gz"
+      "size": 8720208,
+      "sha256": "5b5a8232db2f60f32a19fee5c06d744869ee2ec336c77bb028ce4e14335b3fe2",
+      "mirrorPath": "browser-skill/0.7.1/5b5a8232db2f60f32a19fee5c06d744869ee2ec336c77bb028ce4e14335b3fe2/bsk-v0.7.1-aarch64-apple-darwin.tar.gz"
     },
     {
       "id": "browser-skill-darwin-x64",
       "component": "browser-skill",
-      "version": "0.5.0",
+      "version": "0.7.1",
       "role": "binary",
-      "name": "bsk-v0.5.0-x86_64-apple-darwin.tar.gz",
-      "sourceUrl": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.5.0/bsk-v0.5.0-x86_64-apple-darwin.tar.gz",
+      "name": "bsk-v0.7.1-x86_64-apple-darwin.tar.gz",
+      "sourceUrl": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.7.1/bsk-v0.7.1-x86_64-apple-darwin.tar.gz",
       "license": "MIT",
-      "size": 8325147,
-      "sha256": "9f278376741f2972a13014463bdf64504ba093877364a4c1202ceee3cbde4756",
-      "mirrorPath": "browser-skill/0.5.0/9f278376741f2972a13014463bdf64504ba093877364a4c1202ceee3cbde4756/bsk-v0.5.0-x86_64-apple-darwin.tar.gz"
+      "size": 9736424,
+      "sha256": "be3a72a407d47af1eeaa1d8168ada10fba514ee1ddedc267ac0bd6fcb07b74b4",
+      "mirrorPath": "browser-skill/0.7.1/be3a72a407d47af1eeaa1d8168ada10fba514ee1ddedc267ac0bd6fcb07b74b4/bsk-v0.7.1-x86_64-apple-darwin.tar.gz"
     },
     {
       "id": "browser-skill-win32-x64",
       "component": "browser-skill",
-      "version": "0.5.0",
+      "version": "0.7.1",
       "role": "binary",
-      "name": "bsk-v0.5.0-x86_64-pc-windows-msvc.zip",
-      "sourceUrl": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.5.0/bsk-v0.5.0-x86_64-pc-windows-msvc.zip",
+      "name": "bsk-v0.7.1-x86_64-pc-windows-msvc.zip",
+      "sourceUrl": "https://github.com/Tencent/BrowserSkill/releases/download/cli-v0.7.1/bsk-v0.7.1-x86_64-pc-windows-msvc.zip",
       "license": "MIT",
-      "size": 9017258,
-      "sha256": "1bba7cd6d771df48485c396b8d5f1e06f9bc93cd648b0552013c30f90aeaaa40",
-      "mirrorPath": "browser-skill/0.5.0/1bba7cd6d771df48485c396b8d5f1e06f9bc93cd648b0552013c30f90aeaaa40/bsk-v0.5.0-x86_64-pc-windows-msvc.zip"
+      "size": 10831518,
+      "sha256": "d03b674b8051bf9fb20419030600d53dbf1efa46ea4bdbf2291e44b6c53ec7a2",
+      "mirrorPath": "browser-skill/0.7.1/d03b674b8051bf9fb20419030600d53dbf1efa46ea4bdbf2291e44b6c53ec7a2/bsk-v0.7.1-x86_64-pc-windows-msvc.zip"
     },
     {
       "id": "browser-skill-license",

@@ -16,7 +16,7 @@ import type { CapabilityToolProvider } from '../adapters/tool/capability-registr
 import type { ToolHostContext } from '../ports/tool-host.js'
 import type { BrowserScheduleResolution } from '../contracts/browser-schedule-actions.js'
 import { operationFingerprint, type TaskRunRepository } from './task-run-repository.js'
-import { object, runBrowserCommand, parseBrowserStatus, compatibleBrowserProtocol, supportsBrowserTargetPolicy, supportsBrowserNativeRead, type BrowserCommandRunner } from './browser-skill-cli.js'
+import { object, runBrowserCommand, parseBrowserStatus, compatibleBrowserProtocol, compatibleBrowserProtocolPair, supportsBrowserTargetPolicy, supportsBrowserNativeRead, type BrowserCommandRunner } from './browser-skill-cli.js'
 
 export class ManagedBrowserSkillRuntime {
   private config: BrowserCapabilityConfig
@@ -91,7 +91,7 @@ export class ManagedBrowserSkillRuntime {
       if (!response.ok) throw new Error('browser_connection_unavailable')
       const live = parseBrowserStatus(response.output)
       const browser = live.browsers.find(item => item.id === config.browserInstanceId && item.connected)
-      if (!browser || !compatibleBrowserProtocol(live.protocolVersion) || !compatibleBrowserProtocol(browser.protocolVersion)) throw new Error('browser_connection_unavailable')
+      if (!browser || !compatibleBrowserProtocol(live.protocolVersion) || !compatibleBrowserProtocolPair(live.protocolVersion, browser.protocolVersion)) throw new Error('browser_connection_unavailable')
       targetPolicySupported = supportsBrowserTargetPolicy(config.version, live.protocolVersion, browser.protocolVersion)
       nativeReadSupported = supportsBrowserNativeRead(config.version, live.protocolVersion, browser.protocolVersion)
     } catch {
