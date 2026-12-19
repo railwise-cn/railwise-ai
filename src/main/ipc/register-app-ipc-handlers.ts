@@ -2164,6 +2164,9 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       if (!win || win.isDestroyed()) return
       if (win.isMinimized()) win.restore()
       if (!win.isVisible()) win.show()
+      if (process.platform === 'darwin') {
+        try { app.focus({ steal: true }) } catch { /* ignore */ }
+      }
       win.focus()
     },
     setBackgroundThrottling: (throttled: boolean) => {

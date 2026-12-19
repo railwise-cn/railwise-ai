@@ -17,6 +17,7 @@ import {
   convertRelativeToDeliveredPoint,
   isBlockedBrowserScriptPayload,
   normalizeCuaDriverArgs,
+  normalizeCuaKeyName,
   resolveCrossPlatformAppLaunch
 } from './cua-driver-tool-provider.js'
 
@@ -1728,5 +1729,149 @@ describe('CuaDriverToolProvider', () => {
     expect(zoomFlow[0]!.arguments.session).toBe('RailWise AI')
     expect(zoomFlow[1]!.arguments.session).toBe('RailWise AI')
     expect(zoomFlow[2]!.arguments.session).toBe('RailWise AI')
+  })
+
+  it('maintains full macOS parity: 2x Retina logical DIP coords for cursor/scroll, macOS app/browser safeSpawn fallback, cmd/option keys, and foreground_unavailable auto-heal', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-macos-parity-'))
+    tempDirs.push(dir)
+    const sandbox = new CuaCodeSandboxManager()
+    sandboxes.push(sandbox)
+    const cfg = CuaDriverCapabilityConfig.parse({
+      enabled: true,
+      state: 'ready',
+      executablePath: '/Users/test/.workwise/tools/cua-driver/cua-driver',
+      executionMode: 'act',
+      deliveryPreference: 'foreground'
+    })
+
+    // 1. macOS modifier key normalization
+    expect(normalizeCuaKeyName('command', 'darwin')).toBe('cmd')
+    expect(normalizeCuaKeyName('super', 'darwin')).toBe('cmd')
+    expect(normalizeCuaKeyName('win', 'darwin')).toBe('cmd')
+    expect(normalizeCuaKeyName('opt', 'darwin')).toBe('option')
+    expect(normalizeCuaKeyName('cmd', 'win32')).toBe('win')
+    expect(normalizeCuaKeyName('opt', 'win32')).toBe('alt')
+
+    // 2. macOS app & browser alias resolution (including Freeform for 画板, TextEdit for 记事本, and browser URL safeSpawn)
+    expect(resolveCrossPlatformAppLaunch({ name: '画板' }, 'darwin')).toMatchObject({
+      displayName: '无边记',
+      primaryArgs: { bundle_id: 'com.apple.freeform' },
+      fallbackArgs: { bundle_id: 'com.apple.Preview' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.freeform'] }
+    })
+    expect(resolveCrossPlatformAppLaunch({ name: '记事本' }, 'darwin')).toMatchObject({
+      displayName: '文本编辑',
+      primaryArgs: { bundle_id: 'com.apple.TextEdit' }
+    })
+    const macBrowserPlan = resolveCrossPlatformAppLaunch({ name: '谷歌浏览器', urls: ['https://play2048.co/'] }, 'darwin')
+    expect(macBrowserPlan).toMatchObject({
+      displayName: 'Google Chrome',
+      primaryArgs: { bundle_id: 'com.google.Chrome', urls: ['https://play2048.co/'] },
+      fallbackArgs: { bundle_id: 'com.apple.Safari', urls: ['https://play2048.co/'] }
+    })
+    expect(macBrowserPlan?.safeSpawn?.command).toBe('/usr/bin/open')
+    expect(macBrowserPlan?.safeSpawn?.args).toContain('https://play2048.co/')
+
+    // 3. Real macOS Retina 2x desktop state (1920x1080 pts @ 2x -> 3840x2160 original pixels, 1280x720 delivered)
+    const calls: Array<{ name: string; arguments: Record<string, unknown> }> = []
+    const activities: CuaActivitySnapshot[] = []
+    const spawned: Array<{ command: string; args: string[] }> = []
+    let pressAttempts = 0
+    const provider = buildCuaDriverToolProvider({
+      config: () => cfg,
+      dataDir: dir,
+      sandbox,
+      treeDiff: new CuaTreeDiffEngine(),
+      platform: 'darwin',
+      foregroundTuckSettleMs: 0,
+      launchWindowPollIntervalMs: 0,
+      onActivity: (snap) => { activities.push(snap) },
+      spawnSafeApp: async (command, args) => { spawned.push({ command, args }) },
+      getClient: async () => ({
+        callTool: async (input) => {
+          calls.push(input)
+          if (input.name === 'launch_app') {
+            return { isError: true, content: [{ type: 'text', text: 'launch_app failed on test stub' }] }
+          }
+          if (input.name === 'list_windows') {
+            return {
+              structuredContent: {
+                windows: [
+                  { pid: 4444, window_id: 901, app_name: 'Google Chrome', title: '2048', bounds: { x: 160, y: 90, width: 1600, height: 900 } }
+                ]
+              },
+              content: [{ type: 'text', text: 'Found 1 window(s).' }]
+            }
+          }
+          if (input.name === 'get_desktop_state') {
+            return {
+              structuredContent: {
+                platform: 'macos',
+                scale_factor: 2,
+                screen_width: 1920,
+                screen_height: 1080,
+                screenshot_width: 1280,
+                screenshot_height: 720,
+                screenshot_original_width: 3840,
+                screenshot_original_height: 2160
+              },
+              content: [
+                { type: 'image', data: ONE_BY_ONE_PNG_BASE64, mimeType: 'image/png' },
+                { type: 'text', text: 'desktop screenshot 1280x720 px (screen 1920x1080 pts @ 2x)' }
+              ]
+            }
+          }
+          if (input.name === 'press_key') {
+            pressAttempts += 1
+            if (pressAttempts === 1) {
+              return { isError: true, content: [{ type: 'text', text: 'foreground_unavailable: target window was not frontmost' }] }
+            }
+            return { content: [{ type: 'text', text: 'key pressed' }] }
+          }
+          return { content: [{ type: 'text', text: 'ok' }] }
+        }
+      })
+    })
+    const ctx = makeContext()
+    const launch = provider.tools.find((t) => t.name === 'cua_launch_app')!
+    const getDesktop = provider.tools.find((t) => t.name === 'cua_get_desktop_state')!
+    const click = provider.tools.find((t) => t.name === 'cua_click')!
+    const scroll = provider.tools.find((t) => t.name === 'cua_scroll')!
+    const pressKey = provider.tools.find((t) => t.name === 'cua_press_key')!
+
+    // Launch falls back cleanly to macOS `/usr/bin/open -b ... <url>` and activates window
+    const launchRes = await launch.execute({ name: 'chrome', urls: ['https://play2048.co/'] }, ctx)
+    expect(launchRes.isError).toBe(false)
+    expect(spawned).toHaveLength(1)
+    expect(spawned[0]!.command).toBe('/usr/bin/open')
+    expect(spawned[0]!.args).toContain('https://play2048.co/')
+
+    // Capture Retina 2x desktop state
+    const deskRes = await getDesktop.execute({}, ctx)
+    expect(deskRes.isError).toBe(false)
+    const deskText = JSON.stringify(deskRes.output)
+    expect(deskText).toContain('screen=1920x1080')
+
+    // Relative click at (500, 500) -> delivered (640, 360) for driver, AND 1x logical DIP (960, 540) for macOS CUA cursor & HUD!
+    const clickRes = await click.execute({ x: 500, y: 500, relative: true }, ctx)
+    expect(clickRes.isError).toBe(false)
+    const clickCall = calls.find((c) => c.name === 'click')!
+    expect(clickCall.arguments.x).toBe(640)
+    expect(clickCall.arguments.y).toBe(360)
+    const clickActivity = activities.find((a) => a.actionKind === 'click')
+    expect(clickActivity?.actionPoint).toEqual({ x: 960, y: 540 })
+
+    // Scroll without x/y uses 1x logical window center (960, 540) -> delivered (640, 360), NOT half-scaled (320, 180)!
+    const scrollRes = await scroll.execute({ direction: 'down' }, ctx)
+    expect(scrollRes.isError).toBe(false)
+    const scrollCall = calls.find((c) => c.name === 'scroll')!
+    expect(scrollCall.arguments.x).toBe(640)
+    expect(scrollCall.arguments.y).toBe(360)
+
+    // macOS foreground_unavailable auto-heals via bring_to_front + single retry!
+    const keyRes = await pressKey.execute({ key: 'ArrowLeft' }, ctx)
+    expect(keyRes.isError).toBe(false)
+    expect(pressAttempts).toBe(2)
+    expect(calls.some((c) => c.name === 'bring_to_front' && c.arguments.pid === 4444 && c.arguments.window_id === 901)).toBe(true)
   })
 })

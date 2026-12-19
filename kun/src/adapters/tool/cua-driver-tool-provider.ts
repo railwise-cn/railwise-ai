@@ -60,8 +60,12 @@ export type CuaDriverToolProviderOptions = {
 export type CachedDesktopFrame = {
   deliveredWidth: number
   deliveredHeight: number
+  /** Physical screenshot capture dimensions (e.g. 3840x2160 on macOS Retina 2x, 1920x1080 on Windows). */
   originalWidth: number
   originalHeight: number
+  /** Logical OS desktop dimensions matching Electron DIPs & list_windows (e.g. 1920x1080 on macOS Retina 2x, 1920x1080 on Windows). */
+  screenWidth: number
+  screenHeight: number
 }
 
 type CachedAppInfo = {
@@ -161,9 +165,10 @@ const WEB_SURFACE_FOREGROUND_PATTERNS: readonly RegExp[] = [
   /^com\.tinyspeck\.slackmacgap(?:\.|$)/i,
   /^com\.tencent\.xinwechat(?:\.|$)/i,
   /^com\.alibaba\.dingtalkmac(?:\.|$)/i,
+  /^com\.apple\.freeform(?:\.|$)/i,
   /(?:^|[\\/])(?:chrome|msedge|firefox|brave|opera|vivaldi|mspaint|notepad|code|explorer|wechat|dingtalk|acad|excel|winword|powerpnt|electron)\.exe$/i,
   /^microsoft\.(?:paint|windowsnotepad|windowscalculator)_/i,
-  /\b(?:google\s+chrome|chromium|safari|microsoft\s+edge|brave\s+browser|firefox|vivaldi|opera|paint|画图)\b/i
+  /\b(?:google\s+chrome|chromium|safari|microsoft\s+edge|brave\s+browser|firefox|vivaldi|opera|paint|freeform|画图|无边记)\b/i
 ]
 
 function requiresSmartForegroundDelivery(target: { appId?: string; appName?: string; executablePath?: string }): boolean {
@@ -203,21 +208,33 @@ type AppLaunchAliasRule = {
 
 const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
   {
-    match: /^(?:画图|画布|画板|系统画图|ms\s*paint|mspaint(?:\.exe)?|paint|microsoft\.paint)$/i,
+    match: /^(?:画图|画布|画板|系统画图|无边记|freeform|ms\s*paint|mspaint(?:\.exe)?|paint|microsoft\.paint|com\.apple\.freeform)$/i,
     win32: {
       displayName: '画图',
       primaryArgs: { bundle_id: 'Microsoft.Paint_8wekyb3d8bbwe!App' },
       fallbackArgs: { name: 'mspaint.exe' },
       safeSpawn: { command: 'mspaint.exe', args: [] }
+    },
+    darwin: {
+      displayName: '无边记',
+      primaryArgs: { bundle_id: 'com.apple.freeform' },
+      fallbackArgs: { bundle_id: 'com.apple.Preview' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.freeform'] }
     }
   },
   {
-    match: /^(?:记事本|notepad(?:\.exe)?|microsoft\.windowsnotepad)$/i,
+    match: /^(?:记事本|文本编辑|textedit|notepad(?:\.exe)?|microsoft\.windowsnotepad|com\.apple\.textedit)$/i,
     win32: {
       displayName: '记事本',
       primaryArgs: { bundle_id: 'Microsoft.WindowsNotepad_8wekyb3d8bbwe!App' },
       fallbackArgs: { name: 'notepad.exe' },
       safeSpawn: { command: 'notepad.exe', args: [] }
+    },
+    darwin: {
+      displayName: '文本编辑',
+      primaryArgs: { bundle_id: 'com.apple.TextEdit' },
+      fallbackArgs: { bundle_id: 'com.apple.Notes' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.TextEdit'] }
     }
   },
   {
@@ -230,11 +247,25 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     },
     darwin: {
       displayName: '计算器',
-      primaryArgs: { bundle_id: 'com.apple.calculator' }
+      primaryArgs: { bundle_id: 'com.apple.calculator' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.calculator'] }
     }
   },
   {
-    match: /^(?:edge|msedge(?:\.exe)?|microsoft\s*edge|浏览器)$/i,
+    match: /^(?:edge|msedge(?:\.exe)?|microsoft\s*edge|com\.microsoft\.edgemac)$/i,
+    win32: {
+      displayName: 'Microsoft Edge',
+      primaryArgs: { name: 'msedge.exe' },
+      fallbackArgs: { name: 'chrome.exe' }
+    },
+    darwin: {
+      displayName: 'Microsoft Edge',
+      primaryArgs: { bundle_id: 'com.microsoft.edgemac' },
+      fallbackArgs: { bundle_id: 'com.google.Chrome' }
+    }
+  },
+  {
+    match: /^(?:浏览器|默认浏览器|browser)$/i,
     win32: {
       displayName: 'Microsoft Edge',
       primaryArgs: { name: 'msedge.exe' },
@@ -242,11 +273,12 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     },
     darwin: {
       displayName: 'Safari',
-      primaryArgs: { bundle_id: 'com.apple.Safari' }
+      primaryArgs: { bundle_id: 'com.apple.Safari' },
+      fallbackArgs: { bundle_id: 'com.google.Chrome' }
     }
   },
   {
-    match: /^(?:chrome|google\s*chrome|谷歌浏览器|chrome\.exe)$/i,
+    match: /^(?:chrome|google\s*chrome|谷歌浏览器|chrome\.exe|com\.google\.chrome)$/i,
     win32: {
       displayName: 'Google Chrome',
       primaryArgs: { name: 'chrome.exe' },
@@ -254,35 +286,56 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     },
     darwin: {
       displayName: 'Google Chrome',
-      primaryArgs: { bundle_id: 'com.google.Chrome' }
+      primaryArgs: { bundle_id: 'com.google.Chrome' },
+      fallbackArgs: { bundle_id: 'com.apple.Safari' }
     }
   },
   {
-    match: /^(?:word|microsoft\s*word|winword(?:\.exe)?)$/i,
+    match: /^(?:word|microsoft\s*word|winword(?:\.exe)?|com\.microsoft\.word)$/i,
     win32: {
       displayName: 'Word',
       primaryArgs: { name: 'winword.exe' }
+    },
+    darwin: {
+      displayName: 'Word',
+      primaryArgs: { bundle_id: 'com.microsoft.Word' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.microsoft.Word'] }
     }
   },
   {
-    match: /^(?:excel|microsoft\s*excel|excel\.exe)$/i,
+    match: /^(?:excel|microsoft\s*excel|excel\.exe|com\.microsoft\.excel)$/i,
     win32: {
       displayName: 'Excel',
       primaryArgs: { name: 'excel.exe' }
+    },
+    darwin: {
+      displayName: 'Excel',
+      primaryArgs: { bundle_id: 'com.microsoft.Excel' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.microsoft.Excel'] }
     }
   },
   {
-    match: /^(?:powerpoint|ppt|microsoft\s*powerpoint|powerpnt(?:\.exe)?)$/i,
+    match: /^(?:powerpoint|ppt|microsoft\s*powerpoint|powerpnt(?:\.exe)?|com\.microsoft\.powerpoint)$/i,
     win32: {
       displayName: 'PowerPoint',
       primaryArgs: { name: 'powerpnt.exe' }
+    },
+    darwin: {
+      displayName: 'PowerPoint',
+      primaryArgs: { bundle_id: 'com.microsoft.Powerpoint' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.microsoft.Powerpoint'] }
     }
   },
   {
-    match: /^(?:wps|wps\s*office|wps\.exe)$/i,
+    match: /^(?:wps|wps\s*office|wps\.exe|com\.kingsoft\.wpsoffice\.mac)$/i,
     win32: {
       displayName: 'WPS Office',
       primaryArgs: { name: 'wps.exe' }
+    },
+    darwin: {
+      displayName: 'WPS Office',
+      primaryArgs: { bundle_id: 'com.kingsoft.wpsoffice.mac' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.kingsoft.wpsoffice.mac'] }
     }
   },
   {
@@ -293,7 +346,8 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     },
     darwin: {
       displayName: '微信',
-      primaryArgs: { bundle_id: 'com.tencent.xinWeChat' }
+      primaryArgs: { bundle_id: 'com.tencent.xinWeChat' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.tencent.xinWeChat'] }
     }
   },
   {
@@ -304,7 +358,20 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     },
     darwin: {
       displayName: '钉钉',
-      primaryArgs: { bundle_id: 'com.alibaba.DingTalkMac' }
+      primaryArgs: { bundle_id: 'com.alibaba.DingTalkMac' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.alibaba.DingTalkMac'] }
+    }
+  },
+  {
+    match: /^(?:飞书|lark|feishu|com\.electron\.lark)$/i,
+    win32: {
+      displayName: '飞书',
+      primaryArgs: { name: 'Lark.exe' }
+    },
+    darwin: {
+      displayName: '飞书',
+      primaryArgs: { bundle_id: 'com.electron.lark' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.electron.lark'] }
     }
   },
   {
@@ -315,7 +382,8 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     },
     darwin: {
       displayName: 'VS Code',
-      primaryArgs: { bundle_id: 'com.microsoft.VSCode' }
+      primaryArgs: { bundle_id: 'com.microsoft.VSCode' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.microsoft.VSCode'] }
     }
   },
   {
@@ -326,7 +394,8 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     },
     darwin: {
       displayName: '终端',
-      primaryArgs: { bundle_id: 'com.apple.Terminal' }
+      primaryArgs: { bundle_id: 'com.apple.Terminal' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.Terminal'] }
     }
   },
   {
@@ -337,50 +406,63 @@ const APP_LAUNCH_ALIAS_RULES: readonly AppLaunchAliasRule[] = [
     },
     darwin: {
       displayName: '系统设置',
-      primaryArgs: { bundle_id: 'com.apple.systempreferences' }
+      primaryArgs: { bundle_id: 'com.apple.systempreferences' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.systempreferences'] }
     }
   },
   {
-    match: /^(?:资源管理器|文件资源管理器|explorer(?:\.exe)?)$/i,
+    match: /^(?:资源管理器|文件资源管理器|访达|finder|explorer(?:\.exe)?|com\.apple\.finder)$/i,
     win32: {
       displayName: '文件资源管理器',
       primaryArgs: { name: 'explorer.exe' },
       safeSpawn: { command: 'explorer.exe', args: [] }
+    },
+    darwin: {
+      displayName: '访达',
+      primaryArgs: { bundle_id: 'com.apple.finder' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.finder'] }
     }
   },
   {
     match: /^(?:备忘录|notes)$/i,
     darwin: {
       displayName: '备忘录',
-      primaryArgs: { bundle_id: 'com.apple.Notes' }
+      primaryArgs: { bundle_id: 'com.apple.Notes' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.Notes'] }
     }
   },
   {
     match: /^(?:预览|preview)$/i,
     darwin: {
       displayName: '预览',
-      primaryArgs: { bundle_id: 'com.apple.Preview' }
+      primaryArgs: { bundle_id: 'com.apple.Preview' },
+      safeSpawn: { command: '/usr/bin/open', args: ['-b', 'com.apple.Preview'] }
     }
   },
   {
-    match: /^(?:safari)$/i,
+    match: /^(?:safari|com\.apple\.safari)$/i,
     darwin: {
       displayName: 'Safari',
-      primaryArgs: { bundle_id: 'com.apple.Safari' }
+      primaryArgs: { bundle_id: 'com.apple.Safari' },
+      fallbackArgs: { bundle_id: 'com.google.Chrome' }
     }
   }
 ]
 
-function resolveWindowsBrowserSafeSpawn(
-  preferred: 'chrome' | 'edge',
-  rawUrls: unknown
-): { command: string; args: string[] } | undefined {
-  const safeUrls = Array.isArray(rawUrls)
+function sanitizeSafeLaunchUrls(rawUrls: unknown): string[] {
+  return Array.isArray(rawUrls)
     ? rawUrls
         .filter((item): item is string => typeof item === 'string')
         .map((item) => item.trim())
         .filter((item) => /^https?:\/\/\S+$/i.test(item) && !isBlockedBrowserScriptPayload(item))
     : []
+}
+
+function resolveWindowsBrowserSafeSpawn(
+  preferred: 'chrome' | 'edge',
+  rawUrls: unknown
+): { command: string; args: string[] } | undefined {
+  const safeUrls = sanitizeSafeLaunchUrls(rawUrls)
   const programFiles = process.env.ProgramFiles || 'C:\\Program Files'
   const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
   const localAppData = process.env.LOCALAPPDATA || ''
@@ -405,9 +487,43 @@ function resolveWindowsBrowserSafeSpawn(
   return undefined
 }
 
+function resolveDarwinBrowserSafeSpawn(
+  preferred: 'chrome' | 'safari' | 'edge',
+  rawUrls: unknown
+): { command: string; args: string[] } {
+  const safeUrls = sanitizeSafeLaunchUrls(rawUrls)
+  const bundleChecks: Record<'chrome' | 'safari' | 'edge', { bundleId: string; appPaths: string[] }> = {
+    chrome: {
+      bundleId: 'com.google.Chrome',
+      appPaths: ['/Applications/Google Chrome.app', `${process.env.HOME ?? ''}/Applications/Google Chrome.app`]
+    },
+    edge: {
+      bundleId: 'com.microsoft.edgemac',
+      appPaths: ['/Applications/Microsoft Edge.app', `${process.env.HOME ?? ''}/Applications/Microsoft Edge.app`]
+    },
+    safari: {
+      bundleId: 'com.apple.Safari',
+      appPaths: ['/Applications/Safari.app', '/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app']
+    }
+  }
+  const order: Array<'chrome' | 'safari' | 'edge'> =
+    preferred === 'chrome'
+      ? ['chrome', 'safari', 'edge']
+      : preferred === 'edge'
+        ? ['edge', 'chrome', 'safari']
+        : ['safari', 'chrome', 'edge']
+  for (const key of order) {
+    const entry = bundleChecks[key]
+    if (key === 'safari' || entry.appPaths.some((p) => p && existsSync(p))) {
+      return { command: '/usr/bin/open', args: ['-b', entry.bundleId, ...safeUrls] }
+    }
+  }
+  return { command: '/usr/bin/open', args: safeUrls.length > 0 ? safeUrls : ['-b', 'com.apple.Safari'] }
+}
+
 /**
  * Resolves cross-platform Chinese & English desktop application aliases
- * (e.g. `画图`/`画布` -> Win11 Paint AUMID + `mspaint.exe` fallback).
+ * (e.g. `画图`/`画布` -> Win11 Paint AUMID + `mspaint.exe` fallback; macOS Freeform + `/usr/bin/open` fallback).
  */
 export function resolveCrossPlatformAppLaunch(
   rawArgs: Record<string, unknown>,
@@ -425,8 +541,15 @@ export function resolveCrossPlatformAppLaunch(
     if (Array.isArray(rawArgs.urls)) extra.urls = rawArgs.urls
     if (Array.isArray(rawArgs.additional_arguments)) extra.additional_arguments = rawArgs.additional_arguments
     const browserSafeSpawn =
-      platform === 'win32' && !plan.safeSpawn && (plan.displayName === 'Google Chrome' || plan.displayName === 'Microsoft Edge')
-        ? resolveWindowsBrowserSafeSpawn(plan.displayName === 'Google Chrome' ? 'chrome' : 'edge', rawArgs.urls)
+      !plan.safeSpawn && (plan.displayName === 'Google Chrome' || plan.displayName === 'Microsoft Edge' || plan.displayName === 'Safari')
+        ? platform === 'win32'
+          ? resolveWindowsBrowserSafeSpawn(plan.displayName === 'Google Chrome' ? 'chrome' : 'edge', rawArgs.urls)
+          : platform === 'darwin'
+            ? resolveDarwinBrowserSafeSpawn(
+                plan.displayName === 'Google Chrome' ? 'chrome' : plan.displayName === 'Microsoft Edge' ? 'edge' : 'safari',
+                rawArgs.urls
+              )
+            : undefined
         : undefined
     const effectiveSafeSpawn = plan.safeSpawn ?? browserSafeSpawn
     return {
@@ -586,14 +709,26 @@ function buildLaunchWindowMatchers(
   ].filter((v): v is string => Boolean(v && v.trim()))
 
   const joined = candidates.join(' ')
-  if (/(?:画图|画布|画板|mspaint|paint)/i.test(joined)) {
-    return [/画图/i, /\bpaint\b/i, /mspaint/i]
+  if (/(?:画图|画布|画板|无边记|freeform|mspaint|paint)/i.test(joined)) {
+    return [/画图/i, /\bpaint\b/i, /mspaint/i, /无边记/i, /freeform/i, /预览/i, /preview/i]
   }
-  if (/(?:记事本|notepad)/i.test(joined)) {
-    return [/记事本/i, /notepad/i]
+  if (/(?:记事本|文本编辑|textedit|notepad)/i.test(joined)) {
+    return [/记事本/i, /notepad/i, /文本编辑/i, /textedit/i]
   }
   if (/(?:计算器|calculator|calc(?:\.exe)?)/i.test(joined)) {
     return [/计算器/i, /calculator/i]
+  }
+  if (/(?:chrome|谷歌浏览器|com\.google\.chrome)/i.test(joined)) {
+    return [/chrome/i, /谷歌浏览器/i]
+  }
+  if (/(?:safari|com\.apple\.safari)/i.test(joined)) {
+    return [/safari/i]
+  }
+  if (/(?:edge|msedge|com\.microsoft\.edgemac)/i.test(joined)) {
+    return [/edge/i, /msedge/i]
+  }
+  if (/(?:访达|finder|资源管理器|explorer)/i.test(joined)) {
+    return [/访达/i, /finder/i, /资源管理器/i, /explorer/i]
   }
   for (const raw of candidates) {
     const cleaned = raw.trim().replace(/\.exe$/i, '').replace(/!.*$/, '')
@@ -1171,11 +1306,35 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       (typeof rec?.screenshot_original_height === 'number' && rec.screenshot_original_height > 0 ? rec.screenshot_original_height : undefined) ??
       (typeof rec?.screen_height === 'number' && rec.screen_height > 0 ? rec.screen_height : undefined) ??
       deliveredH
+    const scaleFactor =
+      typeof rec?.scale_factor === 'number' && rec.scale_factor > 0 ? rec.scale_factor : 1
+    // On macOS Retina displays (e.g. 1920x1080 pts @ 2x), cua-driver returns 3840x2160
+    // physical capture pixels in screenshot_original_*, while CoreGraphics cursor, Electron
+    // DIPs, and list_windows bounds all use 1x logical points (screen_width x screen_height).
+    // On Windows, Win32 SendInput & screenToDipPoint expect physical pixels (originalWidth x originalHeight).
+    const screenW =
+      platform === 'darwin'
+        ? (typeof rec?.screen_width === 'number' && rec.screen_width > 0
+            ? rec.screen_width
+            : scaleFactor > 1
+              ? origW / scaleFactor
+              : origW)
+        : origW
+    const screenH =
+      platform === 'darwin'
+        ? (typeof rec?.screen_height === 'number' && rec.screen_height > 0
+            ? rec.screen_height
+            : scaleFactor > 1
+              ? origH / scaleFactor
+              : origH)
+        : origH
     const frame: CachedDesktopFrame = {
       deliveredWidth: Math.round(deliveredW),
       deliveredHeight: Math.round(deliveredH),
       originalWidth: Math.round(origW),
-      originalHeight: Math.round(origH)
+      originalHeight: Math.round(origH),
+      screenWidth: Math.round(screenW),
+      screenHeight: Math.round(screenH)
     }
     latestDesktopFrameByThread.set(threadId, frame)
     return frame
@@ -1196,8 +1355,8 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         )
       }
       const delivered = convertRelativeToDeliveredPoint(rawX, rawY, frame)
-      const sx = frame.originalWidth / frame.deliveredWidth
-      const sy = frame.originalHeight / frame.deliveredHeight
+      const sx = frame.screenWidth / frame.deliveredWidth
+      const sy = frame.screenHeight / frame.deliveredHeight
       return {
         delivered,
         screen: { x: Math.round(delivered.x * sx), y: Math.round(delivered.y * sy) }
@@ -1207,8 +1366,8 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     if (!frame) {
       return { delivered, screen: delivered }
     }
-    const sx = frame.originalWidth / frame.deliveredWidth
-    const sy = frame.originalHeight / frame.deliveredHeight
+    const sx = frame.screenWidth / frame.deliveredWidth
+    const sy = frame.screenHeight / frame.deliveredHeight
     return {
       delivered,
       screen: { x: Math.round(delivered.x * sx), y: Math.round(delivered.y * sy) }
@@ -1816,16 +1975,16 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           // omitting x/y causes scroll.rs to fall through and fail with "Missing required integer field pid."!
           const frame = latestDesktopFrameByThread.get(context.threadId)
           const activeWin = lastTargetWindowByThread.get(context.threadId)
-          if (activeWin?.bounds && activeWin.bounds.width > 0 && activeWin.bounds.height > 0 && frame && frame.originalWidth > 0 && frame.originalHeight > 0) {
+          if (activeWin?.bounds && activeWin.bounds.width > 0 && activeWin.bounds.height > 0 && frame && frame.screenWidth > 0 && frame.screenHeight > 0) {
             const cxScreen = Math.round(activeWin.bounds.x + activeWin.bounds.width / 2)
             const cyScreen = Math.round(activeWin.bounds.y + activeWin.bounds.height / 2)
-            preparedRawArgs.x = Math.max(0, Math.min(frame.deliveredWidth - 1, Math.round((cxScreen * frame.deliveredWidth) / frame.originalWidth)))
-            preparedRawArgs.y = Math.max(0, Math.min(frame.deliveredHeight - 1, Math.round((cyScreen * frame.deliveredHeight) / frame.originalHeight)))
+            preparedRawArgs.x = Math.max(0, Math.min(frame.deliveredWidth - 1, Math.round((cxScreen * frame.deliveredWidth) / frame.screenWidth)))
+            preparedRawArgs.y = Math.max(0, Math.min(frame.deliveredHeight - 1, Math.round((cyScreen * frame.deliveredHeight) / frame.screenHeight)))
             desktopActivityPoint = { x: cxScreen, y: cyScreen }
           } else if (frame) {
             preparedRawArgs.x = Math.round(frame.deliveredWidth / 2)
             preparedRawArgs.y = Math.round(frame.deliveredHeight / 2)
-            desktopActivityPoint = { x: Math.round(frame.originalWidth / 2), y: Math.round(frame.originalHeight / 2) }
+            desktopActivityPoint = { x: Math.round(frame.screenWidth / 2), y: Math.round(frame.screenHeight / 2) }
           } else {
             preparedRawArgs.x = 640
             preparedRawArgs.y = 360
@@ -2094,10 +2253,9 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         res.isError === true &&
         /foreground_unavailable|did not process the activation/i.test(extractTextSummary(res))
 
-      // Auto-heal transient Windows `foreground_unavailable` on desktop-scoped keyboard/type calls:
-      // re-front the last known target window once, settle briefly, and retry transparently.
+      // Auto-heal transient `foreground_unavailable` on desktop-scoped keyboard/type calls
+      // across both Windows and macOS: re-front the last known target window once and retry.
       if (
-        platform === 'win32' &&
         (wireMethod === 'press_key' || wireMethod === 'hotkey' || wireMethod === 'type_text') &&
         isForegroundUnavailableError(rawResult)
       ) {
@@ -2269,7 +2427,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
           }
         }
         let usedSafeSpawn = false
-        if (failedLaunch(rawResult) && launchPlan?.safeSpawn && platform === 'win32') {
+        if (failedLaunch(rawResult) && launchPlan?.safeSpawn && (platform === 'win32' || platform === 'darwin')) {
           try {
             await spawnSafeApp(launchPlan.safeSpawn.command, launchPlan.safeSpawn.args)
             usedSafeSpawn = true
@@ -2692,7 +2850,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         if (activeTarget?.isPaintApp && activeTarget.bounds && activeTarget.bounds.height >= 300) {
           const ribbonFloorScreenY = activeTarget.bounds.y + Math.min(150, Math.round(activeTarget.bounds.height * 0.14))
           const canvasBottomScreenY = activeTarget.bounds.y + activeTarget.bounds.height - 44
-          const sy = frame && frame.originalHeight > 0 ? frame.deliveredHeight / frame.originalHeight : 1
+          const sy = frame && frame.screenHeight > 0 ? frame.deliveredHeight / frame.screenHeight : 1
           let totalPts = 0
           let inRibbonPts = 0
           for (const st of mappedStrokes) {
@@ -2702,11 +2860,11 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             }
           }
           if (totalPts > 0 && inRibbonPts === totalPts) {
-            const safeMinRelY = frame && frame.originalHeight > 0
-              ? Math.min(950, Math.ceil(((ribbonFloorScreenY + 12) / frame.originalHeight) * 1000))
+            const safeMinRelY = frame && frame.screenHeight > 0
+              ? Math.min(950, Math.ceil(((ribbonFloorScreenY + 12) / frame.screenHeight) * 1000))
               : 180
-            const safeMaxRelY = frame && frame.originalHeight > 0
-              ? Math.max(safeMinRelY + 50, Math.floor((canvasBottomScreenY / frame.originalHeight) * 1000))
+            const safeMaxRelY = frame && frame.screenHeight > 0
+              ? Math.max(safeMinRelY + 50, Math.floor((canvasBottomScreenY / frame.screenHeight) * 1000))
               : 880
             return {
               output: {
@@ -2972,7 +3130,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             verifyImages = extracted.images
             visualDiffResult = recordDesktopVisualCapture(context.threadId, latestImg?.path)
             if (updatedFrame) {
-              coordGuideText = `screenshot=${updatedFrame.deliveredWidth}x${updatedFrame.deliveredHeight} (screen=${updatedFrame.originalWidth}x${updatedFrame.originalHeight})`
+              coordGuideText = `screenshot=${updatedFrame.deliveredWidth}x${updatedFrame.deliveredHeight} (screen=${updatedFrame.screenWidth}x${updatedFrame.screenHeight})`
             }
             if (latestImg && !context.abortSignal.aborted) {
               emitActivity({
@@ -3761,7 +3919,10 @@ export function normalizeCuaKeyName(raw: string, platform: NodeJS.Platform = pro
   const mapped = KEY_NAME_ALIASES[lower] ?? lower
   if (platform === 'win32') {
     if (mapped === 'cmd' || mapped === 'command') return 'win'
-    if (mapped === 'option') return 'alt'
+    if (mapped === 'option' || mapped === 'opt') return 'alt'
+  } else if (platform === 'darwin') {
+    if (mapped === 'command' || mapped === 'super' || mapped === 'win') return 'cmd'
+    if (mapped === 'opt') return 'option'
   }
   return mapped
 }
@@ -4303,7 +4464,7 @@ function stripInternalElementsFromResult(raw: unknown): unknown {
 }
 
 function appendDesktopCoordinateGuide(output: unknown, frame: CachedDesktopFrame): unknown {
-  const guide = `[Desktop Coordinate Guide] screenshot=${frame.deliveredWidth}x${frame.deliveredHeight} (screen=${frame.originalWidth}x${frame.originalHeight}). Recommend passing relative: true with integer coordinates [0..999] (0,0 top-left -> 999,999 bottom-right), or exact screenshot pixels [0..${frame.deliveredWidth - 1}, 0..${frame.deliveredHeight - 1}]. No pid/window_id needed for desktop actions. Ignore RailWise AI's own compact dark floating control bar ("回到应用" / "停止接管") at the screen edge and the "CUA" cursor badge — never click them.`
+  const guide = `[Desktop Coordinate Guide] screenshot=${frame.deliveredWidth}x${frame.deliveredHeight} (screen=${frame.screenWidth}x${frame.screenHeight}). Recommend passing relative: true with integer coordinates [0..999] (0,0 top-left -> 999,999 bottom-right), or exact screenshot pixels [0..${frame.deliveredWidth - 1}, 0..${frame.deliveredHeight - 1}]. No pid/window_id needed for desktop actions. Ignore RailWise AI's own compact dark floating control bar ("回到应用" / "停止接管") at the screen edge and the "CUA" cursor badge — never click them.`
   if (isRecord(output) && Array.isArray(output.content)) {
     return {
       ...output,
