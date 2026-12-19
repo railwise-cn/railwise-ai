@@ -5,7 +5,13 @@ import { join } from 'node:path'
 import JSZip from 'jszip'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MAC_PACKAGE_BUNDLE_ID } from '../compat/legacy-metadata'
-import { ManagedCuaDriverService, CUA_DRIVER_VERSION, resolveMacDragTargetMeta } from './managed-cua-driver-service'
+import {
+  ManagedCuaDriverService,
+  CUA_DRIVER_VERSION,
+  buildSelfTestCheckPermissionsArgs,
+  buildSelfTestPlan,
+  resolveMacDragTargetMeta
+} from './managed-cua-driver-service'
 import type { ManagedDependency } from './managed-dependency-download'
 
 const tempDirs: string[] = []
@@ -242,8 +248,21 @@ describe('ManagedCuaDriverService', () => {
     expect(completed.ok).toBe(true)
     expect(completed.status.enabled).toBe(true)
     expect(completed.status.executionMode).toBe('act')
-    expect(completed.status.deliveryPreference).toBe('smart_background')
+    expect(completed.status.deliveryPreference).toBe('foreground')
     expect(completed.status.state).toBe('ready')
+
+    // Explicit user preference for smart_background is preserved across subsequent diagnose() calls
+    const explicitBg = await svc.configure({
+      enabled: true,
+      executionMode: 'act',
+      deliveryPreference: 'smart_background',
+      showVisualOverlay: true,
+      showLivePreview: true,
+      blockedAppIds: [],
+      expectedRevision: completed.status.revision
+    })
+    expect(explicitBg.status.deliveryPreference).toBe('smart_background')
+    expect((await svc.diagnose()).status.deliveryPreference).toBe('smart_background')
 
     // Drag target meta resolves non-darwin gracefully
     const nonMacMeta = resolveMacDragTargetMeta('win32', 'managed', { found: false })
@@ -336,5 +355,22 @@ describe('ManagedCuaDriverService', () => {
     const rediagnosed = await macReadySvc.diagnose()
     expect(rediagnosed.status.enabled).toBe(false)
     expect(rediagnosed.status.state).toBe('disabled')
+  })
+
+  it('omits macOS-only probe_direct_capture from Windows check_permissions self-test args and uses fast live Win32 probes', () => {
+    expect(buildSelfTestCheckPermissionsArgs('win32')).toEqual({ prompt: false })
+    expect(buildSelfTestCheckPermissionsArgs('darwin')).toEqual({ prompt: false, probe_direct_capture: false })
+    expect(buildSelfTestPlan('win32')).toEqual({
+      runCheckPermissions: false,
+      listMethod: 'list_windows',
+      probeScreenSize: true,
+      probeDesktopCapture: true
+    })
+    expect(buildSelfTestPlan('darwin')).toEqual({
+      runCheckPermissions: true,
+      listMethod: 'list_apps',
+      probeScreenSize: false,
+      probeDesktopCapture: false
+    })
   })
 })

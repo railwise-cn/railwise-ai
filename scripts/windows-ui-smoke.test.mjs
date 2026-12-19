@@ -1118,11 +1118,11 @@ test('task execution is opt-in and cannot be omitted when explicitly requested',
 
 test('browser evidence requires the actual extension, HTML tool output and closed session', () => {
   // Only exercises the evidence validator, never substitutes for a real extension session.
-  const evidence = { status: 'passed', fixturePageRead: true, htmlFromBrowserTool: true, sessionStopped: true, cliVersion: '0.5.0', protocolVersion: '1.9',
+  const evidence = { status: 'passed', fixturePageRead: true, htmlFromBrowserTool: true, sessionStopped: true, cliVersion: '0.7.1', protocolVersion: '2.1',
     skillInstallation: { packageId: 'browser-skill', sourceCommit: '361da1d75798b99b358dfb434b8ce1921fb90d9e',
       runtimeHotLoaded: true, runtimeUnchanged: true, sameConversation: true, activeInTask: true, entrySha256: 'b'.repeat(64),
       guiScheduleMcp: { id: 'gui_schedule', enabled: true, available: true, status: 'connected', toolCount: 8 } },
-    extension: { version: '0.5.0', sha256: browserSmokeDependency.extensionSha256 }, browser: { version: browserSmokeDependency.chromeVersion },
+    extension: { version: '0.7.1', sha256: browserSmokeDependency.extensionSha256 }, browser: { version: browserSmokeDependency.chromeVersion },
     browserInstanceId: 'synthetic-validation-id', sessionId: 'synthetic-validation-session', htmlSha256: 'a'.repeat(64),
     sourceUrl: 'http://127.0.0.1:1234/fixture', artifactSha256: 'a'.repeat(64), webArtifactEvidence: syntheticWebArtifactVerification() }
   assert.doesNotThrow(() => validateWindowsBrowserEvidence(evidence))

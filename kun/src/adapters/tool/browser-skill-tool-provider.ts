@@ -8,7 +8,7 @@ import { BrowserExecutionScope, browserVerificationPolicy, isPublicBrowserQuery,
 import type { OperationReceipt } from '../../contracts/tasks.js'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import { operationFingerprint, type TaskRunRepository } from '../../services/task-run-repository.js'
-import { browserCommandDiagnostics, compatibleBrowserProtocol, supportsBrowserTargetPolicy, supportsBrowserNativeRead, supportsBrowserPolicyCLI, object, parseBrowserStatus, runBrowserCommand, type BrowserCommandRunner, type BrowserNavigationResult } from '../../services/browser-skill-cli.js'
+import { browserCommandDiagnostics, compatibleBrowserProtocol, compatibleBrowserProtocolPair, supportsBrowserTargetPolicy, supportsBrowserNativeRead, supportsBrowserPolicyCLI, object, parseBrowserStatus, runBrowserCommand, type BrowserCommandRunner, type BrowserNavigationResult } from '../../services/browser-skill-cli.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import { defineLocalTool } from './local-tool-definition.js'
 import { assertGrantAllowsNetwork, executionGrantBlock } from './sandbox-policy.js'
@@ -139,7 +139,7 @@ export function buildBrowserSkillToolProvider(options: {
     if (!status.ok) throw failure(status.code ?? 'browser_connection_failed')
     const parsed = parseBrowserStatus(status.output)
     const browser = parsed.browsers.find(item => item.id === scope.data.browserInstanceId && item.connected)
-    if (!browser || !compatibleBrowserProtocol(parsed.protocolVersion) || !compatibleBrowserProtocol(browser.protocolVersion)) throw failure('browser_connection_unavailable')
+    if (!browser || !compatibleBrowserProtocol(parsed.protocolVersion) || !compatibleBrowserProtocolPair(parsed.protocolVersion, browser.protocolVersion)) throw failure('browser_connection_unavailable')
     if ((browserVerificationPolicy(scope.data.verificationPolicy) === 'public_query_target' || scope.data.publicQueryAuthorization) &&
       (!supportsBrowserTargetPolicy(config.version, parsed.protocolVersion, browser.protocolVersion) ||
         mutation && !supportsBrowserNativeRead(config.version, parsed.protocolVersion, browser.protocolVersion))) throw failure('browser_target_policy_upgrade_required')
@@ -1340,7 +1340,7 @@ export function buildBrowserSkillToolProvider(options: {
               diagnostic)
             stage = 'preflight'
             try {
-              await command(config, ['cooperate', 'wait', '--session', sessionId, '--tab-id', String(tab.id), '--timeout', '5s'], context)
+              await command(config, ['cooperate', 'wait', '--session', sessionId, '--tab-id', String(tab.id), '--timeout-ms', '5000'], context)
               const fresh = await observe(config, sessionId, scope, context)
               const refreshedId = object(fresh.observation).context_id
               if (fresh.sourceUrl !== target.page.sourceUrl || fresh.tabId !== tab.id || typeof refreshedId !== 'string') throw failure('browser_sync_target_changed')

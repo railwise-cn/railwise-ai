@@ -174,7 +174,7 @@ export class ManagedCuaDriverService {
   }
 
   async relaunchForPermissions(): Promise<void> {
-    // Persist enabled + act + smart_background BEFORE relaunching so the restarted
+    // Persist enabled + act + foreground BEFORE relaunching so the restarted
     // app immediately advertises all cua_* tools once Screen Recording activates.
     await runSerialized(`cua-config:${this.root}`, async () => {
       const current = await this.configuration()
@@ -191,7 +191,7 @@ export class ManagedCuaDriverService {
         enabled: true,
         userDisabled: false,
         executionMode: 'act',
-        deliveryPreference: current.deliveryPreference || 'smart_background',
+        deliveryPreference: current.deliveryPreferenceExplicit ? current.deliveryPreference : 'foreground',
         revision: current.revision + 1
       })
       await this.save(next)
@@ -207,7 +207,7 @@ export class ManagedCuaDriverService {
         enabled: true,
         userDisabled: false,
         executionMode: 'act',
-        deliveryPreference: current.deliveryPreference || 'smart_background',
+        deliveryPreference: current.deliveryPreferenceExplicit ? current.deliveryPreference : 'foreground',
         revision: current.revision + 1
       })
       await this.save(next)
@@ -515,10 +515,19 @@ export class ManagedCuaDriverService {
         }
       }
 
+      // Gentle v0.6.4 migration: upgrade implicit legacy `smart_background`
+      // default to foreground WYSIWYG without touching explicit user choices,
+      // app grants, or blockedAppIds.
+      const deliveryPreference =
+        !config.deliveryPreferenceExplicit && config.deliveryPreference === 'smart_background'
+          ? 'foreground'
+          : config.deliveryPreference
+
       const persisted = CuaDriverCapabilityConfig.parse({
         ...config,
         enabled,
         executionMode,
+        deliveryPreference,
         executablePath,
         executableHash,
         version,
@@ -551,6 +560,7 @@ export class ManagedCuaDriverService {
         ...(request.source ? { source: request.source } : {}),
         executionMode: request.executionMode,
         deliveryPreference: request.deliveryPreference,
+        deliveryPreferenceExplicit: true,
         showVisualOverlay: request.showVisualOverlay,
         showLivePreview: request.showLivePreview,
         blockedAppIds: [...new Set(request.blockedAppIds.map((v) => v.trim()).filter(Boolean))],
@@ -895,12 +905,47 @@ export function resolveMacDragTargetMeta(
   }
 }
 
+export function buildSelfTestCheckPermissionsArgs(platform: string): Record<string, unknown> {
+  // Windows cua-driver.exe check_permissions schema enforces additionalProperties: false
+  // and ONLY accepts `prompt` (macOS-only `probe_direct_capture` is rejected on Windows!).
+  return platform === 'darwin'
+    ? { prompt: false, probe_direct_capture: false }
+    : { prompt: false }
+}
+
+export function buildSelfTestPlan(platform: string): {
+  runCheckPermissions: boolean
+  listMethod: 'list_apps' | 'list_windows'
+  probeScreenSize: boolean
+  probeDesktopCapture: boolean
+} {
+  // On Windows, there is no macOS TCC Accessibility/Screen Recording gate, and cua-driver.exe's
+  // `check_permissions` shells out to a cold PowerShell/UIA check that takes 25-35s and can time
+  // out on busy systems. Probing live `get_screen_size` + `list_windows` + `get_desktop_state`
+  // completes in < 1s and directly proves Win32 desktop, window enumeration, and capture health!
+  if (platform === 'darwin') {
+    return {
+      runCheckPermissions: true,
+      listMethod: 'list_apps',
+      probeScreenSize: false,
+      probeDesktopCapture: false
+    }
+  }
+  return {
+    runCheckPermissions: false,
+    listMethod: 'list_windows',
+    probeScreenSize: true,
+    probeDesktopCapture: true
+  }
+}
+
 async function defaultRunDriverSelfTest(
   input: { executablePath: string; source: 'managed' | 'system'; bundleId: string },
   platform: string,
   nowIso: () => string
 ): Promise<CuaDriverSelfTestResult> {
   const isMac = platform === 'darwin'
+  const plan = buildSelfTestPlan(platform)
   const args = isMac && input.source === 'managed'
     ? ['mcp', '--direct', '--embedded', '--host-bundle-id', input.bundleId]
     : ['mcp']
@@ -921,16 +966,39 @@ async function defaultRunDriverSelfTest(
   const client = new Client({ name: 'railwise-cua-selftest', version: '0.6.3' }, { capabilities: {} })
   try {
     await client.connect(transport)
-    const permRaw = await client.callTool(
-      { name: 'check_permissions', arguments: { prompt: false, probe_direct_capture: false } },
-      undefined,
-      { timeout: 10_000 }
-    )
+    const permRaw = plan.runCheckPermissions
+      ? await client.callTool(
+          { name: 'check_permissions', arguments: buildSelfTestCheckPermissionsArgs(platform) },
+          undefined,
+          { timeout: 10_000 }
+        )
+      : undefined
+    const screenRaw = plan.probeScreenSize
+      ? await client.callTool(
+          { name: 'get_screen_size', arguments: {} },
+          undefined,
+          { timeout: 10_000 }
+        )
+      : undefined
     const appsRaw = await client.callTool(
-      { name: 'list_apps', arguments: {} },
+      plan.listMethod === 'list_apps'
+        ? { name: 'list_apps', arguments: {} }
+        : { name: 'list_windows', arguments: { on_screen_only: true } },
       undefined,
       { timeout: 10_000 }
     )
+    const desktopRaw = plan.probeDesktopCapture
+      ? await client.callTool(
+          { name: 'get_desktop_state', arguments: { max_image_dimension: 320 } },
+          undefined,
+          { timeout: 15_000 }
+        )
+      : undefined
+
+    const permFailed = Boolean(permRaw && typeof permRaw === 'object' && (permRaw as { isError?: unknown }).isError === true)
+    const screenFailed = Boolean(screenRaw && typeof screenRaw === 'object' && (screenRaw as { isError?: unknown }).isError === true)
+    const appsFailed = Boolean(appsRaw && typeof appsRaw === 'object' && (appsRaw as { isError?: unknown }).isError === true)
+    const desktopFailed = Boolean(desktopRaw && typeof desktopRaw === 'object' && (desktopRaw as { isError?: unknown }).isError === true)
 
     const structured = (permRaw && typeof permRaw === 'object' && 'structuredContent' in permRaw
       ? (permRaw as { structuredContent?: Record<string, unknown> }).structuredContent
@@ -938,8 +1006,8 @@ async function defaultRunDriverSelfTest(
     const sourceInfo = (structured.source && typeof structured.source === 'object'
       ? structured.source as Record<string, unknown>
       : {})
-    const accessibility = isMac ? structured.accessibility === true : true
-    const screenRecording = isMac ? structured.screen_recording === true : true
+    const accessibility = isMac ? structured.accessibility === true : !permFailed && !screenFailed && !appsFailed
+    const screenRecording = isMac ? structured.screen_recording === true : !desktopFailed
     const responsibleBundleId = typeof sourceInfo.responsible_bundle_id === 'string' && sourceInfo.responsible_bundle_id
       ? sourceInfo.responsible_bundle_id
       : undefined
@@ -951,6 +1019,7 @@ async function defaultRunDriverSelfTest(
     if (appsRaw && typeof appsRaw === 'object' && 'structuredContent' in appsRaw) {
       const sc = (appsRaw as { structuredContent?: Record<string, unknown> }).structuredContent
       if (sc && Array.isArray(sc.apps)) appCount = sc.apps.length
+      else if (sc && Array.isArray(sc.windows)) appCount = sc.windows.length
     }
     if (appCount === undefined && appsRaw && typeof appsRaw === 'object' && 'content' in appsRaw) {
       const content = (appsRaw as { content?: Array<{ type?: string; text?: string }> }).content

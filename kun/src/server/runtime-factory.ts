@@ -4,6 +4,7 @@ import { OneOffPublicQueryRecoveryService } from '../services/one-off-public-que
 import { BrowserPublicQueryRecoveryService } from '../services/browser-public-query-recovery.js'
 import { recoveryExecutionScope,verifiedPublicQueryRecovery } from '../services/browser-public-query-recovery-proof.js'
 import { HostShellVerificationService } from '../services/host-shell-verification.js'
+import { CuaOperationVerificationService } from '../services/cua-operation-verification.js'
 import { RuntimeUpdateLifecycle, type UpdateActiveWork } from '../services/runtime-update-lifecycle.js'
 import { FileWorkspaceTrustReader } from '../services/workspace-trust-reader.js'
 import { callableCapabilityCandidates, type CallableCapabilityCandidate } from '../services/callable-capabilities.js'
@@ -144,6 +145,7 @@ import { ManagedDwsRuntime } from '../services/managed-dws-runtime.js'
 import { EgoBrowserRuntime } from '../services/ego-browser-runtime.js'
 import { ManagedBrowserSkillRuntime } from '../services/managed-browser-skill-runtime.js'
 import { ManagedCuaDriverRuntime } from '../services/managed-cua-driver-runtime.js'
+import { isExplicitCuaRequest } from '../contracts/cua-driver.js'
 import { isBrowserTask } from '../contracts/browser-skill.js'
 import { taskReadOnlySourceOrigins, taskReadOnlySourceUrls, taskUserProvidedSourceUrls } from '../contracts/task-source-intent.js'
 import { verifiedWebSearchResultUrls } from '../services/web-search-result-authority.js'
@@ -588,6 +590,14 @@ export async function createKunServeRuntime(
     resolveSchedule: (context, sourceActionId) => taskScheduleService?.resolveBrowserActions(context, sourceActionId) ?? Promise.resolve(undefined),
     hasActiveAttempt: turnId => Boolean(taskController.tokenForTurn(turnId)),
     apply: provider => { activeToolRegistry?.replaceProvider('browser-skill', provider); activeChildToolRegistry?.replaceProvider('browser-skill', provider) } })
+  const cuaTurnCleanupUnsubscribers = new Map<string, () => void>()
+  const clearCuaTurnSubscription = (threadId: string): void => {
+    const unsub = cuaTurnCleanupUnsubscribers.get(threadId)
+    if (unsub) {
+      cuaTurnCleanupUnsubscribers.delete(threadId)
+      unsub()
+    }
+  }
   const cuaDriverRuntime = new ManagedCuaDriverRuntime({
     config: options.capabilities?.cuaDriver,
     configPath: options.configPath ?? join(options.dataDir, 'config.json'),
@@ -598,6 +608,17 @@ export async function createKunServeRuntime(
       activeChildToolRegistry?.replaceProvider('cua-driver', provider)
     },
     onActivity: activity => {
+      if (activity.phase === 'idle') {
+        clearCuaTurnSubscription(activity.threadId)
+      } else if (!cuaTurnCleanupUnsubscribers.has(activity.threadId)) {
+        const unsub = eventBus.subscribe(activity.threadId, (event) => {
+          if (event.kind === 'turn_completed' || event.kind === 'turn_failed' || event.kind === 'turn_aborted') {
+            clearCuaTurnSubscription(activity.threadId)
+            void cuaDriverRuntime.stopThread(activity.threadId).catch(() => undefined)
+          }
+        })
+        cuaTurnCleanupUnsubscribers.set(activity.threadId, unsub)
+      }
       void events.record({
         kind: 'cua_activity',
         threadId: activity.threadId,
@@ -920,6 +941,12 @@ export async function createKunServeRuntime(
     return browserRuntime.oneOffScopeReview(task,ceiling,operationFingerprint({workspace,agentRevision:thread.agentRevision,agent:thread.agentProfile,approvalPolicy:thread.approvalPolicy,sandboxMode:thread.sandboxMode,permissionScope}),catalog.map(t=>t.name),[...new Set(catalog.map(t=>t.providerId).filter((v):v is string=>Boolean(v)))],permissionScope?.networkOrigins)
   }})
   const publicQueryRecovery = new BrowserPublicQueryRecoveryService({oneOff:oneOffRecovery,repository:taskRepository,verification:browserVerification,nowIso,browserIdentity:()=>browserRuntime.identityFingerprint(),validatePlan:binding=>taskScheduleService!.validatePublicQueryRecoveryPlan(binding)})
+  const cuaVerification = new CuaOperationVerificationService({
+    repository: taskRepository,
+    controller: taskController,
+    inspectDesktop: () => cuaDriverRuntime.inspectDesktopReadonly(),
+    nowIso
+  })
   const operationVerification = new ExternalOperationVerificationService({ repository: taskRepository, controller: taskController,
     toolHost, threadStore, workspaceTrust, nowIso, refreshProvider: async (provider,originalGrant) => {
       if(provider==='lark')return larkRuntime.refresh()
@@ -991,9 +1018,13 @@ export async function createKunServeRuntime(
     const effects = accepted?.requiredEffects ?? (accepted?.target
       ? [{ provider: accepted.provider, operation: accepted.operation, target: accepted.target }] : [])
     const externalTargets = effects.map(effect => externalTargetGrantKey(effect.provider, effect.operation, effect.target))
-    const egoTask = Boolean(turn && egoRuntime.selectsForPublicRead(turn.prompt, task?.authority?.browserScope,
+    const cuaState = cuaDriverRuntime.state()
+    const cuaReady = cuaState.enabled && cuaState.state === 'ready'
+    const explicitBrowserConnector = Boolean(turn && /(?:browser|broswer|browse)[-_ ]?skill|\bego[-_ ]?browser\b/i.test(turn.prompt))
+    const preferCuaOverBrowser = Boolean(turn && cuaReady && isExplicitCuaRequest(turn.prompt) && !explicitBrowserConnector && !task?.authority?.browserScope)
+    const egoTask = Boolean(!preferCuaOverBrowser && turn && egoRuntime.selectsForPublicRead(turn.prompt, task?.authority?.browserScope,
       Boolean(task?.acceptance.requiresWebEvidence && permittedTaskSourceOrigins.length)))
-    const browserTask = Boolean(turn && (egoTask || isBrowserTask(turn.prompt) || task?.authority?.browserScope))
+    const browserTask = Boolean(!preferCuaOverBrowser && turn && (egoTask || isBrowserTask(turn.prompt) || task?.authority?.browserScope))
     const userSourceUrls = task ? taskUserProvidedSourceUrls(task.goal, taskController.taskInputs(task.id)) : []
     const browserFallback = turn && task?.activeTurnId === turnId && !browserTask && !selectedProviderId && !task.scheduledBy
       ? browserRuntime.sourceReadScope(userSourceUrls)
@@ -1132,7 +1163,10 @@ export async function createKunServeRuntime(
       const scheduled = thread ? await taskScheduleService?.executionScopeForThread(thread.id) : undefined
       const activeBrowserScope=thread?taskRepository.findActiveByThread(thread.id)?.authority?.browserScope:undefined
       const selectedScope=activeBrowserScope??scheduled?.browserScope??sourceTask?.authority?.browserScope
-      const browser = egoRuntime.selected(text,selectedScope) ? await egoRuntime.preflight(text,thread,selectedScope) : await browserRuntime.preflight(text, thread, scheduled?.browserScope, sourceTask)
+      const cuaState = cuaDriverRuntime.state()
+      const explicitBrowserConnector = /(?:browser|broswer|browse)[-_ ]?skill|\bego[-_ ]?browser\b/i.test(text)
+      const preferCuaOverBrowser = Boolean(!selectedScope && !explicitBrowserConnector && cuaState.enabled && cuaState.state === 'ready' && isExplicitCuaRequest(text))
+      const browser = preferCuaOverBrowser ? null : egoRuntime.selected(text,selectedScope) ? await egoRuntime.preflight(text,thread,selectedScope) : await browserRuntime.preflight(text, thread, scheduled?.browserScope, sourceTask)
       if (browser) return browser
       if (externalTaskIntent(text)?.provider === 'dingtalk') {
         return useDws() || !dingtalkRuntime.state().enabled ? dwsRuntime.preflight(text) : dingtalkRuntime.preflight(text)
@@ -1273,7 +1307,15 @@ export async function createKunServeRuntime(
       if (!saved) throw new Error('Skill configuration is unavailable')
       return skillRuntime.updateConfiguration(saved)
     },
-    verifyTaskOperationReceipt(taskId, receiptId, input) { return browserVerification.handles(taskId, receiptId) ? browserVerification.verify(taskId, receiptId, input) : hostShellVerification.handles(taskId, receiptId) ? hostShellVerification.verify(taskId, receiptId, input) : operationVerification.verify(taskId, receiptId, input) },
+    verifyTaskOperationReceipt(taskId, receiptId, input) {
+      return cuaVerification.handles(taskId, receiptId)
+        ? cuaVerification.verify(taskId, receiptId, input)
+        : browserVerification.handles(taskId, receiptId)
+          ? browserVerification.verify(taskId, receiptId, input)
+          : hostShellVerification.handles(taskId, receiptId)
+            ? hostShellVerification.verify(taskId, receiptId, input)
+            : operationVerification.verify(taskId, receiptId, input)
+    },
     getTaskPublicQueryRecovery(taskId) { return publicQueryRecovery.snapshot(taskId) },
     confirmBrowserOperationReceipt(taskId, receiptId, input) { return browserVerification.confirm(taskId, receiptId, input) },
     runtimeToken: options.runtimeToken,
@@ -1387,6 +1429,8 @@ export async function createKunServeRuntime(
       approvalGate.expireAll('application_exit')
       userInputGate.reset()
       await browserRuntime.close()
+      for (const unsub of cuaTurnCleanupUnsubscribers.values()) unsub()
+      cuaTurnCleanupUnsubscribers.clear()
       await cuaDriverRuntime.close()
       await stopAllBashSessions('application_exit')
       await flowService.awaitSourceDispatch()

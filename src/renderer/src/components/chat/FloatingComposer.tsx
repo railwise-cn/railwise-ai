@@ -810,6 +810,7 @@ export function FloatingComposer({
   const [cuaPopoverOpen, setCuaPopoverOpen] = useState(false)
   const [cuaWizardOpen, setCuaWizardOpen] = useState(false)
   const [cuaDriverStatus, setCuaDriverStatus] = useState<ManagedCuaDriverStatus>()
+  const [cuaRuntimeSynced, setCuaRuntimeSynced] = useState(true)
 
   const showCuaComposerButton = !compact && (route === 'chat' || route === 'engineering')
   useEffect(() => {
@@ -817,16 +818,24 @@ export function FloatingComposer({
     let active = true
     void window.workwise?.diagnoseCuaDriver?.()
       .then((res) => {
-        if (active && res?.status) setCuaDriverStatus(res.status)
+        if (!active) return
+        if (res?.status) setCuaDriverStatus(res.status)
+        if (typeof res?.runtimeSynced === 'boolean') {
+          setCuaRuntimeSynced(res.runtimeSynced)
+        } else if (res) {
+          setCuaRuntimeSynced(res.ok !== false)
+        }
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (active && runtimeReady) setCuaRuntimeSynced(false)
+      })
     try {
       if (window.localStorage.getItem(CUA_WIZARD_RESUME_STORAGE_KEY)) {
         setCuaWizardOpen(true)
       }
     } catch { /* ignore */ }
     return () => { active = false }
-  }, [showCuaComposerButton])
+  }, [showCuaComposerButton, runtimeReady])
   useEffect(() => {
     let active = true
     if (!runtimeReady || !activeThreadId || typeof window.workwise?.runtimeRequest !== 'function') {
@@ -1839,7 +1848,10 @@ export function FloatingComposer({
         threadId={activeThreadId ?? undefined}
         selectedModel={composerModel}
         cuaDriverStatus={cuaDriverStatus}
-        onDriverStatusChanged={(next) => setCuaDriverStatus(next)}
+        onDriverStatusChanged={(next) => {
+          setCuaDriverStatus(next)
+          setCuaRuntimeSynced(true)
+        }}
         onSwitchToVisionModel={onComposerModelChange ? () => { onComposerModelChange('deepseek-flash') } : undefined}
         onOpenSetupWizard={() => setCuaWizardOpen(true)}
       />
@@ -1852,7 +1864,10 @@ export function FloatingComposer({
           open={cuaPopoverOpen}
           status={cuaDriverStatus}
           onClose={() => setCuaPopoverOpen(false)}
-          onStatusChanged={(next) => setCuaDriverStatus(next)}
+          onStatusChanged={(next) => {
+            setCuaDriverStatus(next)
+            setCuaRuntimeSynced(true)
+          }}
           onOpenPermissionGuide={() => setCuaWizardOpen(true)}
         />
         {!compact && activeThreadGoal && slashQuery == null && !goalPanelOpen && !composerMenuOpen ? (
@@ -2469,8 +2484,14 @@ export function FloatingComposer({
                       </button>
                     ) : null}
                     {showCuaComposerButton ? (() => {
-                      const cuaReady = Boolean(cuaDriverStatus?.enabled && cuaDriverStatus.state === 'ready')
-                      const cuaNeedsPerm = cuaDriverStatus?.state === 'needs_permissions'
+                      const cuaReady = Boolean(
+                        cuaDriverStatus?.enabled &&
+                        cuaDriverStatus.state === 'ready' &&
+                        (!runtimeReady || cuaRuntimeSynced)
+                      )
+                      const cuaNeedsPerm =
+                        cuaDriverStatus?.state === 'needs_permissions' ||
+                        Boolean(runtimeReady && cuaDriverStatus?.enabled && cuaDriverStatus.state === 'ready' && !cuaRuntimeSynced)
                       return (
                         <button
                           type="button"

@@ -19,6 +19,7 @@ import { TaskControlService, type TaskResumeAttention } from './task-control-ser
 import { preflightExternalTask, externalTaskIntent, externalProviderAmbiguity, type ExternalTaskPreflight } from './external-task-capability.js'
 import { externalPreflightThreadContext } from './contextual-external-task-preflight.js'
 import { explicitWorkspaceWrite } from './workspace-write-preflight.js'
+import { isExplicitCuaRequest } from '../contracts/cua-driver.js'
 import { promptRequiresFileDeliverable } from '../loop/turn-completion-guard.js'
 
 export type TaskCommandDispatchOptions = {
@@ -379,7 +380,10 @@ export class TaskCoordinator {
       // Preserve side-thread isolation for scheduled jobs, external connector permission scopes,
       // explicit programmatic `intent: 'new'` spawns, and concurrent runs.
       const originHasRunningTurn = origin.turns.some(turn => turn.status === 'running' || turn.status === 'queued')
-      const isBrowserOrScheduledPrompt = /(?:使用|用|通过).{0,30}(?:browser[-\s]?skill|浏览器).{0,80}(?:获取|读取|采集|抓取|查询|搜索|检索|打开)|(?:每天|每日|定时|daily|every day).{0,80}(?:执行|运行|采集|汇报|报告|run|collect)/i.test(userText)
+      const explicitBrowserConnector = /(?:browser|broswer|browse)[-_ ]?skill|\bego[-_ ]?browser\b/i.test(userText)
+      const explicitCuaRequest = isExplicitCuaRequest(userText) && !explicitBrowserConnector
+      const isBrowserOrScheduledPrompt = (!explicitCuaRequest && /(?:使用|用|通过).{0,30}(?:browser[-\s]?skill|浏览器).{0,80}(?:获取|读取|采集|抓取|查询|搜索|检索|打开)/i.test(userText)) ||
+        /(?:每天|每日|定时|daily|every day).{0,80}(?:执行|运行|采集|汇报|报告|run|collect)/i.test(userText)
       const needsSideThread = isTask && (
         options.source === 'scheduled-occurrence' ||
         command.intent === 'new' ||

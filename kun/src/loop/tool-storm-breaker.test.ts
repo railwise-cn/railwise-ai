@@ -22,6 +22,29 @@ describe('ToolStormBreaker CUA interactive loops', () => {
     }
   })
 
+  it('allows multi-stroke cua_draw_path interleaved with cua_get_desktop_state without false storm suppression', () => {
+    const breaker = new ToolStormBreaker({ windowSize: 8, threshold: 3 })
+    for (let stroke = 1; stroke <= 6; stroke += 1) {
+      expect(
+        breaker.inspect({
+          callId: `desktop_${stroke}`,
+          toolName: 'cua_get_desktop_state',
+          arguments: {}
+        }).suppress
+      ).toBe(false)
+      expect(
+        breaker.inspect({
+          callId: `draw_${stroke}`,
+          toolName: 'cua_draw_path',
+          arguments: {
+            relative: true,
+            points: [{ x: 200 + stroke * 20, y: 400 }, { x: 260 + stroke * 20, y: 450 }]
+          }
+        }).suppress
+      ).toBe(false)
+    }
+  })
+
   it('still suppresses genuinely stuck back-to-back identical CUA calls', () => {
     const breaker = new ToolStormBreaker({ windowSize: 8, threshold: 3 })
     // 3 consecutive blind observations with no intervening CUA action -> suppressed

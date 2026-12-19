@@ -598,7 +598,7 @@ export type WorkWiseApi = {
   relaunchForCuaDriverPermissions: () => Promise<void>
   runCuaDriverSelfTest: () => Promise<CuaDriverSelfTestResult>
   completeCuaDriverSetup: () => Promise<ManagedCuaDriverResult>
-  onCuaDriverInterrupted?: (listener: (event: { threadId?: string; reason: 'hotkey' | 'mouse_override' }) => void) => () => void
+  onCuaDriverInterrupted?: (listener: (event: { threadId?: string; reason: 'hotkey' | 'mouse_override' | 'hud_stop' | 'hud_dismiss' | 'double_escape' }) => void) => () => void
   upsertCuaDriverAppGrant: (request: CuaDriverUpsertAppGrantRequest) => Promise<ManagedCuaDriverResult>
   revokeCuaDriverAppGrant: (request: CuaDriverRevokeAppGrantRequest) => Promise<ManagedCuaDriverResult>
   resolveCuaDriverAppIcons: (paths: string[]) => Promise<Record<string, string | null>>

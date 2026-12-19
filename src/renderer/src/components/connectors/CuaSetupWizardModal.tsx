@@ -766,11 +766,11 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
               <div className="grid gap-2 rounded-xl border border-ds-border-muted bg-ds-card p-3 text-[11.5px] text-ds-muted sm:grid-cols-3">
                 <div className="flex items-start gap-1.5">
                   <Keyboard className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
-                  <span>{zh ? 'Cmd+Shift+Esc / 双按 Esc 秒停' : 'Cmd+Shift+Esc / Esc×2 to stop'}</span>
+                  <span>{zh ? (isMac ? 'Cmd+Shift+Esc / 双按 Esc 秒停' : 'Ctrl+Shift+Backspace / 双按 Esc 秒停') : (isMac ? 'Cmd+Shift+Esc / Esc×2 to stop' : 'Ctrl+Shift+Backspace / Esc×2 to stop')}</span>
                 </div>
                 <div className="flex items-start gap-1.5">
                   <MousePointerClick className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
-                  <span>{zh ? '前台操作时动鼠标即刻接管' : 'Move mouse to take over'}</span>
+                  <span>{zh ? '顶部「停止接管 / ×」随时中止' : 'Top Stop / × pill anytime'}</span>
                 </div>
                 <div className="flex items-start gap-1.5">
                   <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />

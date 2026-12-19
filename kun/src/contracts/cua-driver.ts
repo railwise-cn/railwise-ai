@@ -41,7 +41,8 @@ export const CuaDriverCapabilityConfig = z.object({
   executableHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   version: z.string().min(1).optional(),
   executionMode: CuaDriverExecutionModeSchema.default('observe'),
-  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('smart_background'),
+  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('foreground'),
+  deliveryPreferenceExplicit: z.boolean().optional(),
   showVisualOverlay: z.boolean().default(true),
   showLivePreview: z.boolean().default(true),
   blockedAppIds: z.array(z.string().trim().min(1).max(512)).max(128).default([]),
@@ -106,7 +107,7 @@ export type CuaActivitySnapshot = z.infer<typeof CuaActivitySnapshotSchema>
 
 export const CuaExecutionScopeSchema = z.object({
   executionMode: CuaDriverExecutionModeSchema.default('observe'),
-  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('smart_background'),
+  deliveryPreference: CuaDriverDeliveryPreferenceSchema.default('foreground'),
   allowedAppIds: z.array(z.string().min(1)).optional(),
   revision: z.number().int().nonnegative().default(0)
 })
@@ -142,7 +143,9 @@ export const DEFAULT_CUA_SENSITIVE_APP_PATTERNS: readonly RegExp[] = [
   /\bbitwarden\b/i,
   /\bkeepass(?:xc)?\b/i,
   /\bcredentialuibroker(?:\.exe)?\b/i,
-  /\bconsent\.exe\b/i,
+  /\bconsent(?:\.exe)?\b/i,
+  /\blockapp(?:\.exe)?\b/i,
+  /\bwindowssecurityhealthsystray(?:\.exe)?\b/i,
   /\bsecurityagent\b/i
 ]
 
@@ -229,4 +232,20 @@ export function parseCuaApprovalSummary(summary: string): { text: string; meta?:
     }
   } catch { /* fall through */ }
   return { text }
+}
+
+const CUA_EXPLANATORY_RE = /^(?:如何|怎么|怎样|什么是|介绍|解释|how\s+to\b|what\s+is\b)/i
+const CUA_NEGATED_CLAUSE_RE = /(?:不要|不用|不使用|别用|无需|禁止|\bdo\s+not\s+use\b|\bdon['’]t\s+use\b|\bwithout\b)\s*(?:使用|用|通过)?\s*(?:\bcua\b|电脑操控|桌面操控|computer\s*use)/gi
+const CUA_EXPLICIT_INTENT_RE = /(?:\bcua\b|电脑操控|桌面操控|computer\s*use)/i
+
+/**
+ * Returns true when the user's prompt positively asks to perform an action via
+ * Computer Use (`cua` / 电脑操控 / 桌面操控), excluding explanatory questions
+ * and negated clauses ("不用 cua").
+ */
+export function isExplicitCuaRequest(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed || CUA_EXPLANATORY_RE.test(trimmed)) return false
+  const positive = trimmed.replace(CUA_NEGATED_CLAUSE_RE, ' ')
+  return CUA_EXPLICIT_INTENT_RE.test(positive)
 }

@@ -1,4 +1,5 @@
 import { ExecutionGrantSchema, type ExecutionGrant, type ExecutionScope } from '../contracts/permissions.js'
+import { isExplicitCuaRequest } from '../contracts/cua-driver.js'
 import type { WorkspaceTrustReader } from '../services/workspace-trust-reader.js'
 import { canonicalTrustRoot } from '../services/workspace-trust-reader.js'
 import { intersectGrantedPaths, intersectGrantValues } from '../services/execution-permission-scope.js'
@@ -1313,10 +1314,11 @@ export class AgentLoop {
       effectiveHistoryAfterLatestCompaction(healed.items)
     )
     const approvalPolicy = normalizeApprovalPolicy(thread?.approvalPolicy)
-    let sandboxMode = effectiveAgentSandboxMode(
+    const threadSandboxMode = effectiveAgentSandboxMode(
       normalizeSandboxMode(thread?.sandboxMode),
       thread?.agentProfile?.trustLevel
     )
+    let sandboxMode = threadSandboxMode
     // Per-turn mode overrides the thread mode so the GUI can toggle
     // Plan/agent (and run Build as agent) without recreating the thread.
     const effectiveMode = turn?.mode ?? thread?.mode
@@ -1383,6 +1385,10 @@ export class AgentLoop {
     const stripWorkspaceViewEnvelope = (value: string): string =>
       value.replace(/\n*\[Current Left-Pane Workspace View:[\s\S]*?\]\s*$/u, '').trim()
     const skillMatchingPrompt = stripWorkspaceViewEnvelope(turn?.prompt ?? '')
+    const explicitCuaTurn = isExplicitCuaRequest(skillMatchingPrompt)
+    const effectivePreferredSkillIds = explicitCuaTurn && !turn?.activeSkillIds.length
+      ? thread?.agentProfile?.preferredSkillIds?.filter((id) => !disallowedSkillSet.has(id))
+      : preferredSkillIds
     const rawSkillResolution = executionSkills.resolution ??= this.opts.skillRuntime?.resolveTurn({
       prompt: skillMatchingPrompt || (turn?.prompt ?? ''),
       workspace: thread?.workspace ?? '',
@@ -1390,8 +1396,8 @@ export class AgentLoop {
       selectedSkillIds,
       selectionPrompt: userMessage?.displayText,
       selectedPluginIds,
-      preferredSkillIds,
-      contextPrompt: disallowedSkillSet.size > 0 ? undefined : continuationTurn?.prompt
+      preferredSkillIds: effectivePreferredSkillIds,
+      contextPrompt: disallowedSkillSet.size > 0 || explicitCuaTurn ? undefined : continuationTurn?.prompt
     }) ?? {
       activeSkillIds: [],
       activations: [],
@@ -1463,8 +1469,15 @@ export class AgentLoop {
     const activeTodoInstruction = lockedEngineeringPlanTurn || planTurnActive || userInputDisabled
       ? null
       : todoContinuationInstruction(thread?.todos)
+    // An automatically-inferred writing/review skill with a narrow `allowed-tools`
+    // list must never wipe out Computer Use (`cua_*`) tools on an explicit CUA turn
+    // unless the user explicitly selected that skill (`$skill` / `/skill`).
+    const effectiveSkillAllowedToolNames =
+      explicitCuaTurn && explicitlyRequestedSkills.size === 0
+        ? undefined
+        : skillResolution.allowedToolNames
     const skillAllowedToolNames = allowedToolNamesWithGuiStateTools(
-      skillResolution.allowedToolNames,
+      effectiveSkillAllowedToolNames,
       activeGoalInstruction !== null,
       activeDesignContext !== undefined,
       activePptxContext !== undefined
@@ -1510,6 +1523,7 @@ export class AgentLoop {
       ...(allowedMcpProviderIds ? { allowedMcpProviderIds } : {}),
       approvalPolicy,
       sandboxMode,
+      threadSandboxMode,
       abortSignal: signal,
       awaitApproval: async () => 'allow',
       ...(userInputDisabled
@@ -1642,6 +1656,9 @@ export class AgentLoop {
           ? ' For web-research HTML reports, publish the typed report manifest after required source reads and pass the returned verificationInput unchanged to verify_web_artifact.'
           : '')
       ] : []),
+      ...(executionGrant?.sandboxMode === 'read-only' && threadSandboxMode !== 'read-only' && effectiveToolSpecs.some(tool => tool.name === 'cua_launch_app' || tool.name === 'cua_click') ? [
+        'Computer Use desktop tools (`cua_*`) are governed by the session permission and Computer Use toggle independently of project-folder workspace trust: even when workspace file writes are read-only, you may directly launch and operate desktop applications with `cua_*`.'
+      ] : []),
       ...(userInputDisabled ? [userInputUnavailableInstruction()] : []),
       ...optionalInstruction(webSearchCapabilityInstruction(workflowPrompt, toolSpecs)),
       ...optionalInstruction(webSourceToolInstruction(effectiveToolSpecs)),
@@ -1650,9 +1667,20 @@ export class AgentLoop {
         'Before requesting a host command, use listed, scoped document, file inspection, connector and task artifact tools for equivalent work. Read supplied material through those tools and ask for a specific missing file if needed. Do not search the user profile or request host-wide access for attached-file reads, workspace reads, connector operations or normal task deliverables. If a necessary command has no scoped alternative, propose only the exact operation and use the returned tool result or session to continue. Do not re-request an unchanged rejected or completed command.'
       ] : [])
     ]
+    const hasCuaActionTools = effectiveToolSpecs.some(
+      tool => tool.name === 'cua_get_desktop_state' || tool.name === 'cua_launch_app' || tool.name === 'cua_click'
+    )
+    const hasCuaSetupTool = effectiveToolSpecs.some(tool => tool.name === 'cua_setup_status')
+    const cuaRelevantTurn = explicitCuaTurn || isExplicitCuaRequest(workflowPrompt) ||
+      /(?:画板|画图|打开.*(?:软件|应用|浏览器|网页|页面|游戏)|键鼠|截屏|桌面窗口)/i.test(workflowPrompt)
     // Volatile per-step reminders stay AFTER history so ticking counters,
     // todos, recoveries, or dynamic memories never bust the history prefix.
     const contextInstructions = [
+      ...(hasCuaActionTools && cuaRelevantTurn ? [
+        '[Authoritative CUA Status — Current Turn] Computer Use (`cua_*`) desktop control tools ARE ENABLED AND READY right now in this turn (including `cua_get_desktop_state`, `cua_launch_app`, `cua_click`, `cua_press_key`, `cua_hotkey`, `cua_type_text`, `cua_draw_path`, etc. in your active tool schema). Ignore any earlier assistant message in conversation history that claimed CUA/desktop control was disabled, unavailable, or read-only. Immediately invoke the live `cua_*` tools to inspect and operate the real desktop or browser window directly; do NOT refuse or claim CUA tools are missing.'
+      ] : !hasCuaActionTools && hasCuaSetupTool && (explicitCuaTurn || isExplicitCuaRequest(workflowPrompt)) ? [
+        '[Authoritative CUA Status — Current Turn] Operational `cua_*` tools are currently not active in this turn. Call `cua_setup_status` once to display the setup card and tell the user concisely how to enable Computer Use, then stop cleanly without retrying.'
+      ] : []),
       ...(activeGoalInstruction ? [activeGoalInstruction] : []),
       ...(activeTodoInstruction ? [activeTodoInstruction] : []),
       ...memoryInstructions(memories),
@@ -2110,6 +2138,7 @@ export class AgentLoop {
             toolProviderKinds: new Map(tools.map((tool) => [tool.name, tool.providerKind])),
             approvalPolicy,
             sandboxMode,
+            threadSandboxMode,
             signal
           })
           if (dispatched === 'aborted') return 'aborted'
@@ -2262,6 +2291,7 @@ export class AgentLoop {
       toolProviderKinds: new Map(tools.map((tool) => [tool.name, tool.providerKind])),
       approvalPolicy,
       sandboxMode,
+      threadSandboxMode,
       signal
     })
     if (dispatched === 'aborted') return 'aborted'
@@ -2335,6 +2365,7 @@ export class AgentLoop {
     toolProviderKinds: ReadonlyMap<string, ToolProviderKind | undefined>
     approvalPolicy: ToolHostContext['approvalPolicy']
     sandboxMode: NonNullable<ToolHostContext['sandboxMode']>
+    threadSandboxMode?: NonNullable<ToolHostContext['sandboxMode']>
     signal: AbortSignal
   }): Promise<'continue' | 'aborted' | 'all_suppressed' | 'outcome_unknown' | 'checkpoint_waiting'> {
     const context = this.createToolContext(input)
@@ -2543,6 +2574,7 @@ export class AgentLoop {
     userInputDisabled?: boolean
     approvalPolicy: ToolHostContext['approvalPolicy']
     sandboxMode: NonNullable<ToolHostContext['sandboxMode']>
+    threadSandboxMode?: NonNullable<ToolHostContext['sandboxMode']>
     signal: AbortSignal
   }): ToolHostContext {
     return {
@@ -2576,6 +2608,7 @@ export class AgentLoop {
       } : {}),
       approvalPolicy: input.approvalPolicy,
       sandboxMode: input.sandboxMode,
+      ...(input.threadSandboxMode ? { threadSandboxMode: input.threadSandboxMode } : {}),
       abortSignal: input.signal,
       awaitApproval: async (approval) => {
         const turnTimer = this.turnTimers.get(input.turnId)
@@ -2721,8 +2754,10 @@ export class AgentLoop {
               'standard_query',
               'tool_norm_cite'
             ])
-            const cancelledSafeLocal = input.context.abortSignal.aborted &&
-              SAFE_ABORTABLE_LOCAL_TOOLS.has(input.call.toolName)
+            const cancelledSafeLocal = input.context.abortSignal.aborted && (
+              SAFE_ABORTABLE_LOCAL_TOOLS.has(input.call.toolName) ||
+              input.call.toolName.startsWith('cua_')
+            )
             const cancelCode = ['request_user_input', 'user_input'].includes(input.call.toolName)
               ? 'user_input_cancelled'
               : 'tool_cancelled'
