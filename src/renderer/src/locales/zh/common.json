@@ -5462,7 +5462,7 @@
   "cuaDriverDeliverySmart": "智能后台优先（高级 · 部分应用自动回退前台）",
   "cuaDriverDeliveryBackground": "严格纯后台（高级 · 不激活窗口）",
   "cuaDriverDeliveryForeground": "前台所见即所得（推荐 · 真实键鼠直操）",
-  "cuaDriverShowVisualOverlay": "在屏幕顶部显示极简可点击悬浮急停条（截屏隐身，随时可点停止或 ×）",
+  "cuaDriverShowVisualOverlay": "在桌面显示可点击悬浮急停条与 CUA 操控光标（远程桌面与录屏均可见，随时可点停止或 ×）",
   "cuaDriverShowLivePreview": "在对话区上方显示实时操作画面小窗与急停接管条",
   "cuaDriverBlockedAppsLabel": "额外屏蔽应用列表（可选）",
   "cuaDriverEnable": "启用电脑操控（CUA Driver）",

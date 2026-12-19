@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { release as osRelease } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +10,16 @@ export const HUD_WIDTH = 456
 export const HUD_HEIGHT = 52
 const HUD_EDGE_MARGIN = 12
 const HUD_DODGE_PADDING = 28
+
+export const POINTER_WINDOW_WIDTH = 196
+export const POINTER_WINDOW_HEIGHT = 54
+/** Offset pointer window top-left strictly outside the exact target pixel (x, y). */
+export const POINTER_TIP_OFFSET = 2
+const DEFAULT_POINTER_POLL_MS = 120
+const POINTER_GLIDE_STEPS = 5
+const POINTER_GLIDE_INTERVAL_MS = 30
+const POINTER_WAYPOINT_INTERVAL_MS = 45
+const POINTER_MAX_ANIM_POINTS = 14
 
 export const THINKING_BADGE_IDLE_MS = 12_000
 export const WATCHDOG_CRASH_SAFETY_MS = 10 * 60_000
@@ -66,13 +77,24 @@ export type CuaMainWindowCoordinator = {
   setBackgroundThrottling?: (throttled: boolean) => void
 }
 
+export type CuaOverlayPointerPayload = {
+  x: number
+  y: number
+  bounds: Rect
+  phase: 'observing' | 'acting'
+  label: string
+  pulse: boolean
+  waypoints?: Point[]
+}
+
 export type CuaOverlayRenderPayload = {
   hud: CuaHudState
   dockPosition: 'top' | 'bottom'
   bounds: Rect
-  /** Kept null for backwards compatibility; full-screen blue border & fake cursor are permanently removed. */
+  /** Kept null for backwards compatibility; full-screen blue border is permanently removed. */
   border: null
-  pointer: null
+  /** Compact, click-through foreground CUA cursor badge state (null in background mode). */
+  pointer: CuaOverlayPointerPayload | null
   reducedMotion: boolean
 }
 
@@ -126,14 +148,22 @@ export function distanceToPolyline(point: Point, polyline: ReadonlyArray<Point>)
 }
 
 /**
- * Enables OS capture exclusion (`WDA_EXCLUDEFROMCAPTURE` on Windows 10 2004+ /
- * Windows 11; `NSWindowSharingNone` on macOS) so the clickable HUD pill stays
- * 100% visible to the user while remaining invisible in VLM screenshots.
+ * OS capture exclusion (`WDA_EXCLUDEFROMCAPTURE` on Windows 10 2004+ / Win11;
+ * `NSWindowSharingNone` on macOS) makes the floating emergency-stop pill and
+ * CUA cursor badge 100% invisible on ALL remote desktop clients (Sunlogin,
+ * ToDesk, RDP, TeamViewer, AnyDesk), screen sharing, and tutorial recordings —
+ * trapping users when RailWise AI auto-minimizes.
+ *
+ * Therefore capture exclusion defaults to `false` (always visible to the user
+ * locally, over remote desktop, and in recordings), and is only enabled if a
+ * caller explicitly opts in with `excludeFromCapture = true`.
  */
 export function shouldEnableContentProtection(
   platform: string = process.platform,
-  release: string = osRelease()
+  release: string = osRelease(),
+  excludeFromCapture = false
 ): boolean {
+  if (!excludeFromCapture) return false
   if (platform === 'darwin') return true
   if (platform === 'win32') {
     const parts = release.split('.').map((part) => Number.parseInt(part, 10))
@@ -178,6 +208,61 @@ export function computeHudBounds(
   return { bounds: bottomRect, dockPosition: 'bottom' }
 }
 
+/**
+ * Computes bounds for the compact click-through CUA pointer badge window.
+ * Positions the window's top-left at `(targetDip.x + POINTER_TIP_OFFSET, targetDip.y + POINTER_TIP_OFFSET)`
+ * so the arrow tip points straight at `(targetDip.x, targetDip.y)` while keeping the exact
+ * target pixel strictly outside the overlay rectangle (belt-and-suspenders alongside
+ * `setIgnoreMouseEvents(true)` + `focusable: false`).
+ */
+export function computePointerWindowBounds(targetDip: Point, displayBounds: Rect): Rect {
+  const rawX = Math.round(targetDip.x) + POINTER_TIP_OFFSET
+  const rawY = Math.round(targetDip.y) + POINTER_TIP_OFFSET
+  const maxX = displayBounds.x + Math.max(0, displayBounds.width - POINTER_WINDOW_WIDTH)
+  const maxY = displayBounds.y + Math.max(0, displayBounds.height - POINTER_WINDOW_HEIGHT)
+  return {
+    x: Math.max(displayBounds.x, Math.min(maxX, rawX)),
+    y: Math.max(displayBounds.y, Math.min(maxY, rawY)),
+    width: POINTER_WINDOW_WIDTH,
+    height: POINTER_WINDOW_HEIGHT
+  }
+}
+
+export function formatPointerBadgeLabel(snapshot: CuaActivitySnapshot): string {
+  switch (snapshot.actionKind) {
+    case 'click':
+      return 'CUA · 点击'
+    case 'double_click':
+      return 'CUA · 双击'
+    case 'right_click':
+      return 'CUA · 右键'
+    case 'move_cursor':
+      return 'CUA · 移动'
+    case 'drag':
+      return 'CUA · 拖拽'
+    case 'draw_path':
+      return 'CUA · 绘制'
+    case 'scroll':
+      return 'CUA · 滚动'
+    case 'type_text':
+    case 'set_value':
+      return 'CUA · 输入'
+    case 'press_key':
+    case 'hotkey':
+      return 'CUA · 按键'
+    case 'launch_app':
+      return 'CUA · 启动应用'
+    case 'bring_to_front':
+      return 'CUA · 切换窗口'
+    case 'get_desktop_state':
+    case 'get_window_state':
+    case 'zoom':
+      return 'CUA · 观察中'
+    default:
+      return snapshot.phase === 'acting' ? 'CUA · 操控中' : 'CUA · 观察中'
+  }
+}
+
 function formatHudStatusText(snapshot: CuaActivitySnapshot): string {
   const app = snapshot.appName?.trim()
   const rawSummary = snapshot.actionSummary?.trim()
@@ -218,6 +303,45 @@ function formatHudStatusText(snapshot: CuaActivitySnapshot): string {
     }
   })()
   return app ? `${app} · ${verb}` : verb
+}
+
+function raiseOverlayWindow(win: BrowserWindow, platform: string): void {
+  if (win.isDestroyed()) return
+  try {
+    if (typeof win.setAlwaysOnTop === 'function') {
+      win.setAlwaysOnTop(true, platform === 'darwin' ? MAC_OVERLAY_ALWAYS_ON_TOP_LEVEL : 'screen-saver')
+    }
+  } catch { /* ignore */ }
+  try {
+    if (typeof win.moveTop === 'function') {
+      win.moveTop()
+    }
+  } catch { /* ignore */ }
+}
+
+function resolveHudPreloadPath(): string {
+  const candidates: string[] = []
+  try {
+    candidates.push(join(dirname(fileURLToPath(import.meta.url)), '../preload/cua-hud.cjs'))
+  } catch { /* ignore */ }
+  if (typeof __dirname === 'string' && __dirname) {
+    candidates.push(join(__dirname, '../preload/cua-hud.cjs'))
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return candidates[0] ?? join(process.cwd(), 'out/preload/cua-hud.cjs')
+}
+
+function samplePolylinePoints(points: ReadonlyArray<Point>, maxCount: number): Point[] {
+  if (points.length <= maxCount) return [...points]
+  const sampled: Point[] = []
+  const lastIdx = points.length - 1
+  for (let i = 0; i < maxCount; i += 1) {
+    const idx = Math.round((i * lastIdx) / (maxCount - 1))
+    sampled.push(points[idx]!)
+  }
+  return sampled
 }
 
 function buildHudHtml(shortcutLabel: string): string {
@@ -367,8 +491,106 @@ function buildHudHtml(shortcutLabel: string): string {
 </html>`
 }
 
+function buildPointerHtml(): string {
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; pointer-events: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: transparent; user-select: none; -webkit-user-select: none;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #wrap {
+    position: relative; width: 100%; height: 100%;
+  }
+  #ripple {
+    position: absolute; left: 0; top: 0; width: 22px; height: 22px;
+    border-radius: 999px;
+    border: 2px solid #34d399;
+    background: rgba(52, 211, 153, 0.22);
+    opacity: 0; transform: scale(0.45);
+  }
+  body.pulse #ripple {
+    animation: cua-ripple 480ms ease-out;
+  }
+  body.reduced-motion #ripple { animation: none; opacity: 0; }
+  @keyframes cua-ripple {
+    0% { opacity: 0.95; transform: scale(0.4); }
+    100% { opacity: 0; transform: scale(1.9); }
+  }
+  #arrow {
+    position: absolute; left: 1px; top: 1px; width: 22px; height: 22px;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+  }
+  #arrow-path {
+    fill: #38bdf8;
+    stroke: #ffffff;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+  }
+  body.acting #arrow-path {
+    fill: #10b981;
+  }
+  #tag {
+    position: absolute; left: 20px; top: 19px;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 24px; padding: 0 9px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 1.5px solid rgba(56, 189, 248, 0.82);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+    color: #f8fafc;
+    font-size: 11.5px; font-weight: 700; line-height: 1;
+    white-space: nowrap; max-width: 170px; overflow: hidden; text-overflow: ellipsis;
+  }
+  body.acting #tag {
+    border-color: rgba(52, 211, 153, 0.9);
+  }
+  #tag-dot {
+    width: 6px; height: 6px; border-radius: 999px; flex-shrink: 0;
+    background: #38bdf8;
+  }
+  body.acting #tag-dot {
+    background: #34d399;
+  }
+</style>
+</head>
+<body>
+  <div id="wrap">
+    <div id="ripple"></div>
+    <svg id="arrow" viewBox="0 0 24 24" fill="none">
+      <path id="arrow-path" d="M3 2.5L19.5 11.5L12.6 13.6L9.4 20.5L3 2.5Z" />
+    </svg>
+    <div id="tag">
+      <span id="tag-dot"></span>
+      <span id="tag-text">CUA · 操控中</span>
+    </div>
+  </div>
+  <script>
+    window.__applyCuaPointer = function(state) {
+      if (!state) return;
+      document.body.classList.toggle('acting', state.phase === 'acting');
+      document.body.classList.toggle('reduced-motion', Boolean(state.reducedMotion));
+      var textEl = document.getElementById('tag-text');
+      if (textEl && state.label) textEl.textContent = state.label;
+      if (state.pulse && !state.reducedMotion) {
+        document.body.classList.remove('pulse');
+        void document.body.offsetWidth;
+        document.body.classList.add('pulse');
+      }
+    };
+  </script>
+</body>
+</html>`
+}
+
 export type OverlayDependencies = {
   createWindow?: (bounds: Rect) => Promise<BrowserWindow>
+  createPointerWindow?: (bounds: Rect) => Promise<BrowserWindow>
   displayWorkAreaFor?: (rect?: Rect) => Rect
   /** Legacy alias kept for compatibility with existing tests/callers. */
   displayBoundsFor?: (rect: Rect) => Rect
@@ -381,29 +603,43 @@ export type OverlayDependencies = {
   unregisterGlobalStop?: (accelerator: string) => void
   platform?: string
   osRelease?: string
+  excludeFromCapture?: boolean
   enableIpc?: boolean
   nowMs?: () => number
   thinkingBadgeMs?: number
   watchdogMs?: number
+  pointerPollMs?: number
 }
 
 /**
- * Compact, clickable, capture-excluded floating HUD pill for active Computer Use
- * sessions (replacing the legacy click-through full-screen blue border and fake
- * virtual cursor). Guarantees zero ghost residue via monotonic `lifecycleEpoch`
- * + stale-turn suppression, hard `BrowserWindow.destroy()` on idle/stop,
- * focusable native button clicks (shown with `showInactive()` so appearing never
- * steals focus), unthrottled background renderer delivery during active CUA,
- * and reliable cross-platform emergency stop shortcuts.
+ * Compact, clickable floating HUD pill + click-through foreground CUA cursor
+ * badge for active Computer Use sessions. Both windows are visible locally,
+ * over remote desktop (Sunlogin / ToDesk / RDP), and in screen recordings.
+ *
+ * Guarantees zero ghost residue via monotonic `lifecycleEpoch` + stale-turn
+ * suppression, hard `BrowserWindow.destroy()` on idle/stop, focusable native
+ * HUD buttons (`showInactive()` + re-asserted `setAlwaysOnTop`/`moveTop`),
+ * non-focusable `setIgnoreMouseEvents(true)` pointer badge offset outside the
+ * exact click pixel, unthrottled background renderer delivery during active
+ * CUA, and reliable cross-platform emergency stop shortcuts.
  */
 export class CuaOverlayService {
   private window: BrowserWindow | null = null
+  private pointerWindow: BrowserWindow | null = null
+  private creatingHudWindow: Promise<BrowserWindow | null> | null = null
+  private creatingHudEpoch = -1
+  private creatingPointerWindow: Promise<BrowserWindow | null> | null = null
+  private creatingPointerEpoch = -1
   private currentHudBounds: Rect | null = null
+  private currentPointerBounds: Rect | null = null
+  private lastPointerDip: Point | null = null
+  private currentDisplayBounds: Rect | null = null
   private currentHudState: CuaHudState | null = null
   private lastPayload: CuaOverlayRenderPayload | null = null
   private enabled = true
   private activeThreadId: string | undefined
   private activeTurnId: string | undefined
+  private userRestoredTurnId: string | undefined
   private lifecycleEpoch = 0
   private ipcRegistered = false
   private interruptHandler?: CuaSafetyInterruptHandler
@@ -414,6 +650,9 @@ export class CuaOverlayService {
   private registeredShortcut: string | null = null
   private thinkingTimer?: ReturnType<typeof setTimeout>
   private watchdogTimer?: ReturnType<typeof setTimeout>
+  private pointerAnimTimer?: ReturnType<typeof setInterval>
+  private pointerFollowTimer?: ReturnType<typeof setInterval>
+  private cachedCursorReader?: () => Point | null
   private readonly stoppedTurnIds = new Set<string>()
   private readonly stoppedAtByThread = new Map<string, number>()
 
@@ -455,14 +694,18 @@ export class CuaOverlayService {
     this.triggerInterrupt(reason)
   }
 
-  /** Restores RailWise AI main window on user click (`回到应用`). If no active session remains, also closes the HUD. */
+  /** Restores RailWise AI main window on user click (`回到应用`). Pauses auto-tuck for the active turn so the window stays open for the user. */
   handleHudRestoreApp(): void {
     this.autoHiddenMainWindow = false
+    if (this.activeTurnId) {
+      this.userRestoredTurnId = this.activeTurnId
+    }
     try {
       this.mainWindowCoordinator?.restoreAfterCua()
     } catch { /* best-effort restore */ }
     if (!this.activeThreadId) {
       this.destroyHudWindow()
+      this.destroyPointerWindow()
     }
   }
 
@@ -480,14 +723,15 @@ export class CuaOverlayService {
     }
 
     const epoch = this.lifecycleEpoch
+    if (snapshot.turnId && snapshot.turnId !== this.userRestoredTurnId) {
+      this.userRestoredTurnId = undefined
+    }
     this.activeThreadId = snapshot.threadId
     this.activeTurnId = snapshot.turnId
     this.resetWatchdog(epoch)
 
     const isForeground = snapshot.deliveryMode !== 'background'
-    if (isForeground) {
-      this.tuckMainWindowIfNeeded()
-    }
+    const platform = this.deps.platform ?? process.platform
 
     const avoidPointsDip = await this.extractAvoidPointsDip(snapshot)
     if (epoch !== this.lifecycleEpoch) return
@@ -497,6 +741,7 @@ export class CuaOverlayService {
 
     if (!this.enabled) {
       this.destroyHudWindow()
+      this.destroyPointerWindow()
       this.lastPayload = null
       this.currentHudState = null
       return
@@ -504,8 +749,9 @@ export class CuaOverlayService {
 
     const anchorRectDip = await this.resolveAnchorRectDip(snapshot, avoidPointsDip)
     if (epoch !== this.lifecycleEpoch) return
-    const workArea = await this.resolveDisplayWorkArea(anchorRectDip)
+    const { workArea, fullBounds } = await this.resolveDisplayGeometry(anchorRectDip)
     if (epoch !== this.lifecycleEpoch) return
+    this.currentDisplayBounds = fullBounds
 
     const { bounds, dockPosition } = computeHudBounds(
       workArea,
@@ -535,13 +781,29 @@ export class CuaOverlayService {
     if (epoch !== this.lifecycleEpoch || win.isDestroyed()) return
 
     if (!win.isVisible()) win.showInactive()
+
+    // Only auto-minimize main window AFTER the floating stop HUD is created & visible
+    // so a user is NEVER trapped minimized without a stop/restore button.
+    if (isForeground && (!snapshot.turnId || snapshot.turnId !== this.userRestoredTurnId)) {
+      this.tuckMainWindowIfNeeded()
+    }
+
+    // Re-assert topmost Z-order AFTER showInactive() and main-window minimize so
+    // Chrome / Edge / Paint foreground activation on Windows can never bury the HUD.
+    raiseOverlayWindow(win, platform)
+
+    const pointerPayload = isForeground
+      ? await this.updatePointerOverlay(snapshot, avoidPointsDip, anchorRectDip, fullBounds, reducedMotion, epoch)
+      : (this.destroyPointerWindow(), null)
+    if (epoch !== this.lifecycleEpoch) return
+
     this.currentHudBounds = bounds
     this.lastPayload = {
       hud: hudState,
       dockPosition,
       bounds,
       border: null,
-      pointer: null,
+      pointer: pointerPayload,
       reducedMotion
     }
   }
@@ -557,9 +819,11 @@ export class CuaOverlayService {
     this.disarmSafetyInterrupts()
     this.activeThreadId = undefined
     this.activeTurnId = undefined
+    this.userRestoredTurnId = undefined
     this.currentHudState = null
     this.lastPayload = null
     this.destroyHudWindow()
+    this.destroyPointerWindow()
     this.restoreMainWindowIfAutoHidden()
     this.restoreBackgroundThrottling()
   }
@@ -570,10 +834,12 @@ export class CuaOverlayService {
     this.disarmSafetyInterrupts()
     this.activeThreadId = undefined
     this.activeTurnId = undefined
+    this.userRestoredTurnId = undefined
     this.currentHudState = null
     this.lastPayload = null
     this.autoHiddenMainWindow = false
     this.destroyHudWindow()
+    this.destroyPointerWindow()
     this.restoreBackgroundThrottling()
   }
 
@@ -623,6 +889,32 @@ export class CuaOverlayService {
     }
   }
 
+  private stopPointerTimers(): void {
+    if (this.pointerAnimTimer) {
+      clearInterval(this.pointerAnimTimer)
+      this.pointerAnimTimer = undefined
+    }
+    if (this.pointerFollowTimer) {
+      clearInterval(this.pointerFollowTimer)
+      this.pointerFollowTimer = undefined
+    }
+  }
+
+  private destroyPointerWindow(): void {
+    this.stopPointerTimers()
+    const win = this.pointerWindow
+    this.pointerWindow = null
+    this.currentPointerBounds = null
+    this.lastPointerDip = null
+    if (win && !win.isDestroyed()) {
+      try {
+        win.destroy()
+      } catch {
+        try { win.hide() } catch { /* ignore */ }
+      }
+    }
+  }
+
   private tuckMainWindowIfNeeded(): void {
     if (!this.mainWindowCoordinator) return
     try {
@@ -657,6 +949,7 @@ export class CuaOverlayService {
 
   private resetWatchdog(epoch: number): void {
     this.clearWatchdog()
+    const platform = this.deps.platform ?? process.platform
     const thinkingMs = this.deps.thinkingBadgeMs ?? THINKING_BADGE_IDLE_MS
     if (thinkingMs > 0) {
       this.thinkingTimer = setTimeout(() => {
@@ -674,6 +967,16 @@ export class CuaOverlayService {
         }
         if (this.window && !this.window.isDestroyed()) {
           void this.pushHudState(this.window, nextHudState).catch(() => undefined)
+          raiseOverlayWindow(this.window, platform)
+        }
+        if (this.pointerWindow && !this.pointerWindow.isDestroyed()) {
+          void this.pushPointerState(this.pointerWindow, {
+            phase: 'observing',
+            label: 'CUA · 思考中',
+            pulse: false,
+            reducedMotion: nextHudState.reducedMotion
+          }).catch(() => undefined)
+          raiseOverlayWindow(this.pointerWindow, platform)
         }
       }, thinkingMs)
       this.thinkingTimer.unref?.()
@@ -753,6 +1056,266 @@ export class CuaOverlayService {
       }
     } catch { /* fallback below */ }
     return { x: Math.round(point.x), y: Math.round(point.y) }
+  }
+
+  private async resolveCursorReader(): Promise<() => Point | null> {
+    if (this.deps.getCursorPoint) {
+      return () => {
+        try {
+          return this.deps.getCursorPoint!()
+        } catch {
+          return null
+        }
+      }
+    }
+    if (this.cachedCursorReader) return this.cachedCursorReader
+    try {
+      const electron = await import('electron')
+      if (typeof electron.screen?.getCursorScreenPoint === 'function') {
+        this.cachedCursorReader = () => {
+          try {
+            return electron.screen.getCursorScreenPoint()
+          } catch {
+            return null
+          }
+        }
+        return this.cachedCursorReader
+      }
+    } catch { /* non-Electron test environment */ }
+    return () => null
+  }
+
+  private async updatePointerOverlay(
+    snapshot: CuaActivitySnapshot,
+    dipPoints: Point[],
+    anchorRectDip: Rect | undefined,
+    displayBounds: Rect,
+    reducedMotion: boolean,
+    epoch: number
+  ): Promise<CuaOverlayPointerPayload | null> {
+    this.stopPointerTimers()
+    const readCursor = await this.resolveCursorReader()
+    if (epoch !== this.lifecycleEpoch) return null
+
+    const hasExplicitPoints = dipPoints.length > 0
+    const targetDip: Point = hasExplicitPoints
+      ? dipPoints[dipPoints.length - 1]!
+      : readCursor() ??
+        this.lastPointerDip ??
+        (anchorRectDip
+          ? {
+              x: Math.round(anchorRectDip.x + anchorRectDip.width / 2),
+              y: Math.round(anchorRectDip.y + anchorRectDip.height / 2)
+            }
+          : {
+              x: Math.round(displayBounds.x + displayBounds.width / 2),
+              y: Math.round(displayBounds.y + displayBounds.height / 2)
+            })
+
+    const initialDip: Point = hasExplicitPoints
+      ? dipPoints.length > 1
+        ? dipPoints[0]!
+        : (!reducedMotion && this.lastPointerDip
+            ? this.lastPointerDip
+            : readCursor() ?? targetDip)
+      : targetDip
+
+    const finalBounds = computePointerWindowBounds(targetDip, displayBounds)
+    const initialBounds = computePointerWindowBounds(initialDip, displayBounds)
+    const label = formatPointerBadgeLabel(snapshot)
+    const pulse = snapshot.phase === 'acting' && (
+      hasExplicitPoints ||
+      snapshot.actionKind === 'press_key' ||
+      snapshot.actionKind === 'hotkey' ||
+      snapshot.actionKind === 'type_text' ||
+      snapshot.actionKind === 'scroll'
+    )
+
+    const pointerPayload: CuaOverlayPointerPayload = {
+      x: Math.round(targetDip.x),
+      y: Math.round(targetDip.y),
+      bounds: finalBounds,
+      phase: snapshot.phase === 'acting' ? 'acting' : 'observing',
+      label,
+      pulse,
+      ...(dipPoints.length > 1 ? { waypoints: dipPoints } : {})
+    }
+
+    // In unit tests that inject a custom `createWindow` without `createPointerWindow`,
+    // avoid importing Electron's real BrowserWindow while still computing pointerPayload.
+    if (this.deps.createWindow && !this.deps.createPointerWindow) {
+      this.lastPointerDip = targetDip
+      return pointerPayload
+    }
+
+    const platform = this.deps.platform ?? process.platform
+    const pWin = await this.ensurePointerWindow(initialBounds, epoch)
+    if (epoch !== this.lifecycleEpoch || !pWin || pWin.isDestroyed()) return pointerPayload
+
+    await this.pushPointerState(pWin, {
+      phase: pointerPayload.phase,
+      label,
+      pulse,
+      reducedMotion
+    })
+    if (epoch !== this.lifecycleEpoch || pWin.isDestroyed()) return pointerPayload
+
+    if (!pWin.isVisible()) pWin.showInactive()
+    raiseOverlayWindow(pWin, platform)
+
+    if (dipPoints.length > 1 && !reducedMotion) {
+      const sampled = samplePolylinePoints(dipPoints, POINTER_MAX_ANIM_POINTS)
+      this.movePointerWindowTo(pWin, sampled[0]!, displayBounds, platform)
+      let stepIdx = 1
+      this.pointerAnimTimer = setInterval(() => {
+        if (epoch !== this.lifecycleEpoch || !this.pointerWindow || this.pointerWindow.isDestroyed()) {
+          this.stopPointerTimers()
+          return
+        }
+        if (stepIdx >= sampled.length) {
+          if (this.pointerAnimTimer) {
+            clearInterval(this.pointerAnimTimer)
+            this.pointerAnimTimer = undefined
+          }
+          this.lastPointerDip = targetDip
+          return
+        }
+        this.movePointerWindowTo(this.pointerWindow, sampled[stepIdx]!, displayBounds, platform)
+        stepIdx += 1
+      }, POINTER_WAYPOINT_INTERVAL_MS)
+      this.pointerAnimTimer.unref?.()
+    } else if (hasExplicitPoints && !reducedMotion && Math.hypot(targetDip.x - initialDip.x, targetDip.y - initialDip.y) > 24) {
+      let frame = 1
+      this.pointerAnimTimer = setInterval(() => {
+        if (epoch !== this.lifecycleEpoch || !this.pointerWindow || this.pointerWindow.isDestroyed()) {
+          this.stopPointerTimers()
+          return
+        }
+        const t = Math.min(1, frame / POINTER_GLIDE_STEPS)
+        const eased = 1 - Math.pow(1 - t, 3)
+        const cur: Point = {
+          x: Math.round(initialDip.x + (targetDip.x - initialDip.x) * eased),
+          y: Math.round(initialDip.y + (targetDip.y - initialDip.y) * eased)
+        }
+        this.movePointerWindowTo(this.pointerWindow, cur, displayBounds, platform)
+        frame += 1
+        if (t >= 1) {
+          if (this.pointerAnimTimer) {
+            clearInterval(this.pointerAnimTimer)
+            this.pointerAnimTimer = undefined
+          }
+          this.lastPointerDip = targetDip
+        }
+      }, POINTER_GLIDE_INTERVAL_MS)
+      this.pointerAnimTimer.unref?.()
+    } else {
+      this.movePointerWindowTo(pWin, targetDip, displayBounds, platform)
+      this.lastPointerDip = targetDip
+    }
+
+    // Track live OS cursor moves (e.g. during keyboard actions or real SendInput mouse motion)
+    // whenever there is no active waypoint animation running.
+    const pollMs = this.deps.pointerPollMs ?? DEFAULT_POINTER_POLL_MS
+    if (!hasExplicitPoints && pollMs > 0) {
+      this.pointerFollowTimer = setInterval(() => {
+        if (epoch !== this.lifecycleEpoch || !this.pointerWindow || this.pointerWindow.isDestroyed()) {
+          this.stopPointerTimers()
+          return
+        }
+        if (this.pointerAnimTimer) return
+        const live = readCursor()
+        if (!live) return
+        const prev = this.lastPointerDip
+        if (!prev || Math.hypot(live.x - prev.x, live.y - prev.y) >= 3) {
+          this.movePointerWindowTo(this.pointerWindow, live, this.currentDisplayBounds ?? displayBounds, platform)
+          this.lastPointerDip = live
+        }
+      }, pollMs)
+      this.pointerFollowTimer.unref?.()
+    }
+
+    return pointerPayload
+  }
+
+  private movePointerWindowTo(win: BrowserWindow, targetDip: Point, displayBounds: Rect, platform: string): void {
+    if (win.isDestroyed()) return
+    const nextBounds = computePointerWindowBounds(targetDip, displayBounds)
+    if (
+      !this.currentPointerBounds ||
+      this.currentPointerBounds.x !== nextBounds.x ||
+      this.currentPointerBounds.y !== nextBounds.y ||
+      this.currentPointerBounds.width !== nextBounds.width ||
+      this.currentPointerBounds.height !== nextBounds.height
+    ) {
+      try {
+        win.setBounds(nextBounds)
+        this.currentPointerBounds = nextBounds
+      } catch { /* ignore */ }
+    }
+    raiseOverlayWindow(win, platform)
+  }
+
+  private async ensurePointerWindow(bounds: Rect, epoch: number): Promise<BrowserWindow | null> {
+    if (this.pointerWindow && !this.pointerWindow.isDestroyed()) {
+      return this.pointerWindow
+    }
+    if (this.creatingPointerWindow && this.creatingPointerEpoch === epoch) {
+      const pending = await this.creatingPointerWindow
+      if (epoch !== this.lifecycleEpoch || !pending || pending.isDestroyed()) return null
+      return pending
+    }
+    const createPromise: Promise<BrowserWindow | null> = (async (): Promise<BrowserWindow | null> => {
+      try {
+        const win = this.deps.createPointerWindow
+          ? await this.deps.createPointerWindow(bounds)
+          : await defaultCreatePointerWindow(bounds, this.deps.platform, this.deps.osRelease, this.deps.excludeFromCapture)
+        if (epoch !== this.lifecycleEpoch) {
+          if (!win.isDestroyed()) {
+            try { win.destroy() } catch { /* ignore */ }
+          }
+          return null
+        }
+        if (this.pointerWindow && !this.pointerWindow.isDestroyed() && this.pointerWindow !== win) {
+          try { win.destroy() } catch { /* ignore */ }
+          return this.pointerWindow
+        }
+        if (typeof win.on === 'function') {
+          win.on('closed', () => {
+            if (this.pointerWindow === win) {
+              this.pointerWindow = null
+              this.currentPointerBounds = null
+            }
+          })
+        }
+        this.pointerWindow = win
+        this.currentPointerBounds = bounds
+        return win
+      } catch (error) {
+        console.warn('[cua-overlay] Failed to create CUA pointer window:', error instanceof Error ? error.message : String(error))
+        return null
+      }
+    })().finally(() => {
+      if (this.creatingPointerWindow === createPromise) {
+        this.creatingPointerWindow = null
+        this.creatingPointerEpoch = -1
+      }
+    })
+    this.creatingPointerWindow = createPromise
+    this.creatingPointerEpoch = epoch
+    return createPromise
+  }
+
+  private async pushPointerState(
+    win: BrowserWindow,
+    state: { phase: 'observing' | 'acting'; label: string; pulse: boolean; reducedMotion: boolean }
+  ): Promise<void> {
+    try {
+      if (typeof win.webContents?.executeJavaScript === 'function') {
+        await win.webContents.executeJavaScript(
+          `window.__applyCuaPointer && window.__applyCuaPointer(${JSON.stringify(state)})`
+        )
+      }
+    } catch { /* ignore pointer webContents races */ }
   }
 
   private async armSafetyInterrupts(epoch: number): Promise<void> {
@@ -844,44 +1407,70 @@ export class CuaOverlayService {
     }
   }
 
+  private applyHudBoundsIfNeeded(win: BrowserWindow, bounds: Rect): void {
+    if (
+      !this.currentHudBounds ||
+      this.currentHudBounds.x !== bounds.x ||
+      this.currentHudBounds.y !== bounds.y ||
+      this.currentHudBounds.width !== bounds.width ||
+      this.currentHudBounds.height !== bounds.height
+    ) {
+      win.setBounds(bounds)
+      this.currentHudBounds = bounds
+    }
+  }
+
   private async ensureWindow(bounds: Rect, epoch: number): Promise<BrowserWindow | null> {
     if (this.window && !this.window.isDestroyed()) {
-      if (
-        !this.currentHudBounds ||
-        this.currentHudBounds.x !== bounds.x ||
-        this.currentHudBounds.y !== bounds.y ||
-        this.currentHudBounds.width !== bounds.width ||
-        this.currentHudBounds.height !== bounds.height
-      ) {
-        this.window.setBounds(bounds)
-        this.currentHudBounds = bounds
-      }
+      this.applyHudBoundsIfNeeded(this.window, bounds)
       return this.window
     }
-    try {
-      const win = this.deps.createWindow
-        ? await this.deps.createWindow(bounds)
-        : await defaultCreateHudWindow(bounds, this.deps.platform, this.deps.osRelease)
-      if (epoch !== this.lifecycleEpoch) {
-        if (!win.isDestroyed()) {
-          try { win.destroy() } catch { /* ignore */ }
+    if (this.creatingHudWindow && this.creatingHudEpoch === epoch) {
+      const pending = await this.creatingHudWindow
+      if (epoch !== this.lifecycleEpoch || !pending || pending.isDestroyed()) return null
+      this.applyHudBoundsIfNeeded(pending, bounds)
+      return pending
+    }
+    const createPromise: Promise<BrowserWindow | null> = (async (): Promise<BrowserWindow | null> => {
+      try {
+        const win = this.deps.createWindow
+          ? await this.deps.createWindow(bounds)
+          : await defaultCreateHudWindow(bounds, this.deps.platform, this.deps.osRelease, this.deps.excludeFromCapture)
+        if (epoch !== this.lifecycleEpoch) {
+          if (!win.isDestroyed()) {
+            try { win.destroy() } catch { /* ignore */ }
+          }
+          return null
         }
+        if (this.window && !this.window.isDestroyed() && this.window !== win) {
+          try { win.destroy() } catch { /* ignore */ }
+          this.applyHudBoundsIfNeeded(this.window, bounds)
+          return this.window
+        }
+        if (typeof win.on === 'function') {
+          win.on('closed', () => {
+            if (this.window === win) {
+              this.window = null
+              this.currentHudBounds = null
+            }
+          })
+        }
+        this.window = win
+        this.currentHudBounds = bounds
+        return win
+      } catch (error) {
+        console.warn('[cua-overlay] Failed to create CUA HUD window:', error instanceof Error ? error.message : String(error))
         return null
       }
-      if (typeof win.on === 'function') {
-        win.on('closed', () => {
-          if (this.window === win) {
-            this.window = null
-            this.currentHudBounds = null
-          }
-        })
+    })().finally(() => {
+      if (this.creatingHudWindow === createPromise) {
+        this.creatingHudWindow = null
+        this.creatingHudEpoch = -1
       }
-      this.window = win
-      this.currentHudBounds = bounds
-      return win
-    } catch {
-      return null
-    }
+    })
+    this.creatingHudWindow = createPromise
+    this.creatingHudEpoch = epoch
+    return createPromise
   }
 
   private async pushHudState(win: BrowserWindow, state: CuaHudState): Promise<void> {
@@ -899,10 +1488,15 @@ export class CuaOverlayService {
     } catch { /* ignore HUD webContents races */ }
   }
 
-  private async resolveDisplayWorkArea(rect?: Rect): Promise<Rect> {
-    if (this.deps.displayWorkAreaFor) return this.deps.displayWorkAreaFor(rect)
+  private async resolveDisplayGeometry(rect?: Rect): Promise<{ workArea: Rect; fullBounds: Rect }> {
+    if (this.deps.displayWorkAreaFor) {
+      const workArea = this.deps.displayWorkAreaFor(rect)
+      const fullBounds = this.deps.displayBoundsFor ? this.deps.displayBoundsFor(rect ?? workArea) : workArea
+      return { workArea, fullBounds }
+    }
     if (this.deps.displayBoundsFor) {
-      return this.deps.displayBoundsFor(rect ?? { x: 0, y: 0, width: 1, height: 1 })
+      const bounds = this.deps.displayBoundsFor(rect ?? { x: 0, y: 0, width: 1, height: 1 })
+      return { workArea: bounds, fullBounds: bounds }
     }
     const electron = await import('electron')
     const display = rect
@@ -913,7 +1507,10 @@ export class CuaOverlayService {
           height: Math.max(1, Math.round(rect.height))
         })
       : electron.screen.getPrimaryDisplay()
-    return display.workArea ?? display.bounds
+    return {
+      workArea: display.workArea ?? display.bounds,
+      fullBounds: display.bounds
+    }
   }
 
   private async checkReducedMotion(): Promise<boolean> {
@@ -930,10 +1527,11 @@ export class CuaOverlayService {
 async function defaultCreateHudWindow(
   bounds: Rect,
   platform: string = process.platform,
-  release: string = osRelease()
+  release: string = osRelease(),
+  excludeFromCapture = false
 ): Promise<BrowserWindow> {
   const { BrowserWindow } = await import('electron')
-  const preloadPath = join(dirname(fileURLToPath(import.meta.url)), '../preload/cua-hud.cjs')
+  const preloadPath = resolveHudPreloadPath()
   const win = new BrowserWindow({
     ...(platform === 'darwin' ? { type: 'panel' } : {}),
     x: bounds.x,
@@ -963,14 +1561,62 @@ async function defaultCreateHudWindow(
 
   // CRITICAL: NEVER call win.setIgnoreMouseEvents(true) — the compact pill MUST
   // remain clickable at all times so users can click Stop / × / Restore!
-  if (shouldEnableContentProtection(platform, release) && typeof win.setContentProtection === 'function') {
+  if (shouldEnableContentProtection(platform, release, excludeFromCapture) && typeof win.setContentProtection === 'function') {
     win.setContentProtection(true)
   }
-  win.setAlwaysOnTop(true, platform === 'darwin' ? MAC_OVERLAY_ALWAYS_ON_TOP_LEVEL : 'screen-saver')
+  raiseOverlayWindow(win, platform)
   if (platform === 'darwin') {
     win.setVisibleOnAllWorkspaces(true, MAC_OVERLAY_WORKSPACE_OPTIONS)
   }
   const html = buildHudHtml(formatGlobalStopShortcutLabel(platform))
+  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+  return win
+}
+
+async function defaultCreatePointerWindow(
+  bounds: Rect,
+  platform: string = process.platform,
+  release: string = osRelease(),
+  excludeFromCapture = false
+): Promise<BrowserWindow> {
+  const { BrowserWindow } = await import('electron')
+  const win = new BrowserWindow({
+    ...(platform === 'darwin' ? { type: 'panel' } : {}),
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    transparent: true,
+    frame: false,
+    // Pointer indicator is strictly non-interactive & click-through so it NEVER
+    // steals keyboard focus or blocks mouse clicks / Paint strokes.
+    focusable: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  if (typeof win.setIgnoreMouseEvents === 'function') {
+    win.setIgnoreMouseEvents(true)
+  }
+  if (shouldEnableContentProtection(platform, release, excludeFromCapture) && typeof win.setContentProtection === 'function') {
+    win.setContentProtection(true)
+  }
+  raiseOverlayWindow(win, platform)
+  if (platform === 'darwin') {
+    win.setVisibleOnAllWorkspaces(true, MAC_OVERLAY_WORKSPACE_OPTIONS)
+  }
+  const html = buildPointerHtml()
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
   return win
 }

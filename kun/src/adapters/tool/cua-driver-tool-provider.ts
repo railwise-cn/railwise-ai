@@ -4303,7 +4303,7 @@ function stripInternalElementsFromResult(raw: unknown): unknown {
 }
 
 function appendDesktopCoordinateGuide(output: unknown, frame: CachedDesktopFrame): unknown {
-  const guide = `[Desktop Coordinate Guide] screenshot=${frame.deliveredWidth}x${frame.deliveredHeight} (screen=${frame.originalWidth}x${frame.originalHeight}). Recommend passing relative: true with integer coordinates [0..999] (0,0 top-left -> 999,999 bottom-right), or exact screenshot pixels [0..${frame.deliveredWidth - 1}, 0..${frame.deliveredHeight - 1}]. No pid/window_id needed for desktop actions.`
+  const guide = `[Desktop Coordinate Guide] screenshot=${frame.deliveredWidth}x${frame.deliveredHeight} (screen=${frame.originalWidth}x${frame.originalHeight}). Recommend passing relative: true with integer coordinates [0..999] (0,0 top-left -> 999,999 bottom-right), or exact screenshot pixels [0..${frame.deliveredWidth - 1}, 0..${frame.deliveredHeight - 1}]. No pid/window_id needed for desktop actions. Ignore RailWise AI's own compact dark floating control bar ("回到应用" / "停止接管") at the screen edge and the "CUA" cursor badge — never click them.`
   if (isRecord(output) && Array.isArray(output.content)) {
     return {
       ...output,

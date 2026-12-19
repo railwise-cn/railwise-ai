@@ -5463,7 +5463,7 @@
   "cuaDriverDeliverySmart": "Smart background-first (advanced · auto foreground fallback)",
   "cuaDriverDeliveryBackground": "Strict background only (advanced · never activate)",
   "cuaDriverDeliveryForeground": "Foreground WYSIWYG (recommended · real mouse & keyboard)",
-  "cuaDriverShowVisualOverlay": "Show compact clickable top stop pill (hidden from screenshots · click Stop or × anytime)",
+  "cuaDriverShowVisualOverlay": "Show clickable floating stop pill & CUA cursor badge on desktop (visible in remote desktop & recordings; click Stop or × anytime)",
   "cuaDriverShowLivePreview": "Show live window preview & emergency stop bar above chat composer",
   "cuaDriverBlockedAppsLabel": "Additional blocked apps (optional)",
   "cuaDriverEnable": "Enable Computer Use (CUA Driver)",
