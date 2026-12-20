@@ -34,6 +34,10 @@ const releaseHighlights = {
   '0.6.3': {
     zh: '电脑操控（CUA Driver）全面升级：内置零下载 MIT 签名驱动（cua-driver 0.76.1），输入框新增一键状态开关与「后台静默 / 前台虚拟鼠标」切换，支持直接拖入应用图标完成 macOS 系统权限授权；桌面虚拟光标升级为跨步记忆 + 虚线拖拽轨迹 + 实时动作标签，并新增窗口分屏排版、剪贴板协同、浏览器脚本注入硬护栏、交互循环防误拦截与缓存友好型截图精简。',
     en: 'Major Computer Use (CUA Driver) upgrade: zero-download bundled signed driver (cua-driver 0.76.1), one-click composer toggle with Background vs. Foreground Virtual Cursor modes, drag-to-System-Settings macOS permission onboarding, persistent virtual cursor with drag trajectory & live mirror, window tiling & clipboard tools, browser script-injection guardrails, storm-free observe-act loops, and cache-aware screenshot pruning.'
+  },
+  '0.6.4': {
+    zh: '电脑操控（CUA）跨平台实机可用性全面跃升：Windows 原生桌面驱动与多笔连续作画、macOS Retina 2× 坐标对齐与远程桌面可见 HUD、CUA 轮次强制切换原生视觉模型并剔除浮窗干扰按笔画区校验、BrowserSkill 0.7.1 升级，以及 402 余额不足/401 密钥无效等中文错误直达提示。',
+    en: 'Cross-platform Computer Use (CUA) reliability overhaul: native Windows desktop pointer & multi-stroke drawing, macOS Retina 2x coordinate parity & remote-desktop-visible HUD, automatic DeepSeek vision upgrade on CUA turns with HUD-masked stroke ROI verification, BrowserSkill 0.7.1, and actionable localized 402/401/429 error banners.'
   }
 } satisfies Record<string, { zh: string; en: string }>
 

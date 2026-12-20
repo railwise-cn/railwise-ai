@@ -963,7 +963,7 @@ async function defaultRunDriverSelfTest(
     args,
     env
   })
-  const client = new Client({ name: 'railwise-cua-selftest', version: '0.6.3' }, { capabilities: {} })
+  const client = new Client({ name: 'railwise-cua-selftest', version: '0.6.4' }, { capabilities: {} })
   try {
     await client.connect(transport)
     const permRaw = plan.runCheckPermissions
