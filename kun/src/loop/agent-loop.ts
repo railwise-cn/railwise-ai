@@ -1687,8 +1687,27 @@ export class AgentLoop {
       tool => tool.name === 'cua_get_desktop_state' || tool.name === 'cua_launch_app' || tool.name === 'cua_click'
     )
     const hasCuaSetupTool = effectiveToolSpecs.some(tool => tool.name === 'cua_setup_status')
-    const cuaRelevantTurn = explicitCuaTurn || isExplicitCuaRequest(workflowPrompt) ||
-      /(?:画板|画图|打开.*(?:软件|应用|浏览器|网页|页面|游戏)|键鼠|截屏|桌面窗口)/i.test(workflowPrompt)
+    const turnHasCuaActivity = items.some(
+      item =>
+        item.turnId === turnId && (
+          (item.kind === 'tool_call' && item.toolName.startsWith('cua_')) ||
+          (item.kind === 'tool_result' && (item.toolName.startsWith('cua_') || Boolean(item.images?.length)))
+        )
+    )
+    const threadHasRecentCuaActivity = (thread?.turns ?? [])
+      .filter(candidate => candidate.id !== turnId)
+      .slice(-2)
+      .some(candidate =>
+        candidate.items.some(item =>
+          (item.kind === 'tool_call' || item.kind === 'tool_result') && item.toolName.startsWith('cua_')
+        )
+      )
+    const cuaRelevantTurn =
+      explicitCuaTurn ||
+      isExplicitCuaRequest(workflowPrompt) ||
+      turnHasCuaActivity ||
+      /(?:画画|画一[匹幅张个只头条座棵朵]|画板|画图|画布|小画家|jspaint|无边记|打开.*(?:软件|应用|浏览器|网页|页面|游戏)|键鼠|截屏|桌面窗口)/i.test(workflowPrompt) ||
+      (threadHasRecentCuaActivity && /(?:画|打开|看看|在哪|屏幕|窗口|页面|浏览器|画布|画板|继续|重画|修改|补笔|点击|操作)/i.test(workflowPrompt))
     // Volatile per-step reminders stay AFTER history so ticking counters,
     // todos, recoveries, or dynamic memories never bust the history prefix.
     const contextInstructions = [
@@ -1729,14 +1748,28 @@ export class AgentLoop {
       contextInstructionCount: stableContextInstructions.length + contextInstructions.length
     })
     const tokenEconomy = normalizeTokenEconomyConfig(this.opts.tokenEconomy)
-    const requestModel = (
+    // Computer Use requires visual perception of desktop screenshots. On DeepSeek,
+    // `deepseek-v4-pro`, `deepseek-v4-flash`, `deepseek-chat`, and `deepseek-reasoner`
+    // are text-only models that strip all CUA screenshots (causing the agent to act
+    // completely blind!). Whenever active CUA tools are running on a text-only DeepSeek
+    // model (including old threads stamped with `deepseek-v4-pro` or follow-up turns),
+    // automatically upgrade both `requestModel` AND `effectiveModelCapabilities` to
+    // `AUTO_MODEL_FLASH` (`deepseek-flash`, DeepSeek V4.1 Flash with native vision).
+    const normalizedModelId = model.trim().toLowerCase()
+    const isTextOnlyDeepSeekModel =
+      !modelCapabilities.inputModalities.includes('image') &&
+      (normalizedModelId === 'deepseek-v4-pro' ||
+        normalizedModelId === 'deepseek-v4-flash' ||
+        normalizedModelId === 'deepseek-chat' ||
+        normalizedModelId === 'deepseek-reasoner')
+    const needsCuaVisionUpgrade =
       hasCuaActionTools &&
-      cuaRelevantTurn &&
-      (!turn?.model?.trim() || turn.model.trim().toLowerCase() === 'auto') &&
-      (model.trim().toLowerCase() === 'deepseek-v4-pro' || model.trim().toLowerCase() === 'deepseek-v4-flash')
-    )
-      ? AUTO_MODEL_FLASH
-      : model
+      (cuaRelevantTurn || turnHasCuaActivity) &&
+      isTextOnlyDeepSeekModel
+    const requestModel = needsCuaVisionUpgrade ? AUTO_MODEL_FLASH : model
+    const effectiveModelCapabilities = needsCuaVisionUpgrade
+      ? (this.opts.modelCapabilities?.(requestModel) ?? modelCapabilitiesForModel(requestModel))
+      : modelCapabilities
     const baseRequest: ModelRequest = {
       threadId,
       turnId,
@@ -1771,7 +1804,7 @@ export class AgentLoop {
       await this.recordTokenEconomySavings({
         threadId,
         turnId,
-        model,
+        model: requestModel,
         rawInputTokens,
         sentInputTokens: estimateModelRequestInputTokens(request)
       })
@@ -1797,7 +1830,7 @@ export class AgentLoop {
       ...attachmentRequestPipelineDetails({
         attachmentIds: requestedAttachmentIds,
         imageAttachments: attachments.imageAttachments,
-        modelCapabilities
+        modelCapabilities: effectiveModelCapabilities
       })
     })
     await this.recordPipelineStage(threadId, turnId, 'post_send', {
@@ -2310,7 +2343,7 @@ export class AgentLoop {
       activePlanContext: lockedEngineeringPlanTurn ? undefined : activePlanContext,
       activeDesignContext: lockedEngineeringPlanTurn ? undefined : activeDesignContext,
       activePptxContext: lockedEngineeringPlanTurn ? undefined : activePptxContext,
-      modelCapabilities,
+      modelCapabilities: effectiveModelCapabilities,
       activeSkillIds: skillResolution.activeSkillIds,
       activeSkillResources: skillResolution.activeSkillResources,
       allowedToolNames,

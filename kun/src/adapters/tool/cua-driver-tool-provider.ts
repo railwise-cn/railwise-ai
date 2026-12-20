@@ -860,12 +860,24 @@ function detectDesktopFrontmostSelf(rawResult: unknown, selfPids: ReadonlySet<nu
   })
 }
 
+type PixelRect = { x: number; y: number; width: number; height: number }
+
 type DesktopVisualTracker = {
   lastImageSha256?: string
   lastImagePath?: string
+  lastCursorDelivered?: { x: number; y: number }
   actedSinceLastCapture: boolean
   lastActionKind?: string
   unchangedStreak: number
+}
+
+export type PngPixelDiffOptions = {
+  /** Exclude OS menu bar, centered top CUA HUD pill, and bottom Dock/taskbar on real desktop frames. */
+  excludeSystemOverlays?: boolean
+  /** Additional rectangles in image pixel coordinates to exclude (e.g. CUA floating cursor badge). */
+  excludeRects?: ReadonlyArray<PixelRect>
+  /** Optional Region of Interest (e.g. padded bounding box of drawn strokes). */
+  roi?: PixelRect
 }
 
 export type PngPixelDiffResult = {
@@ -875,6 +887,7 @@ export type PngPixelDiffResult = {
   changedPixels: number
   changedRatio: number
   changedBounds?: { x: number; y: number; width: number; height: number }
+  roiChangedPixels?: number
 }
 
 type DecodedPng = {
@@ -964,15 +977,22 @@ function decodePngBestEffort(buf: Buffer): DecodedPng | undefined {
   return { width, height, channels, pixels }
 }
 
+function isPixelInRect(x: number, y: number, r: PixelRect): boolean {
+  return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+}
+
 /**
  * Pure-Node zero-dependency PNG pixel-diff analyzer. Detects both zero-change frames
  * and suspicious micro-changes (such as broken pointer drags leaving only 1px dots or
  * subtle hover/caret flicker) so the agent cannot hallucinate completion from `ok: true`.
+ * Supports excluding system overlays (top menu bar, centered CUA HUD pill, bottom Dock/taskbar)
+ * and floating CUA cursor badges so our own chrome never fabricates false `screenChanged: true`.
  */
 export function computePngPixelDiff(
   prevPath?: string,
   nextPath?: string,
-  channelThreshold = 12
+  channelThreshold = 12,
+  options?: PngPixelDiffOptions
 ): PngPixelDiffResult | undefined {
   if (!prevPath || !nextPath || !existsSync(prevPath) || !existsSync(nextPath)) return undefined
   try {
@@ -983,7 +1003,21 @@ export function computePngPixelDiff(
     }
     const { width, height, channels } = a
     const rgbChannels = channels >= 3 ? 3 : 1
+    const excluded: PixelRect[] = [...(options?.excludeRects ?? [])]
+    if (options?.excludeSystemOverlays && width >= 320 && height >= 200) {
+      // macOS menu bar / Windows title-edge clock strip
+      excluded.push({ x: 0, y: 0, width, height: Math.max(16, Math.round(height * 0.04)) })
+      // Centered top CUA floating HUD pill (456x52 DIP + drop shadow margin)
+      const hudLeft = Math.floor(width * 0.22)
+      const hudRight = Math.ceil(width * 0.78)
+      excluded.push({ x: hudLeft, y: 0, width: hudRight - hudLeft, height: Math.max(48, Math.round(height * 0.12)) })
+      // Bottom Dock / Taskbar strip (clock, tray icons, dock bounce)
+      const dockTop = Math.floor(height * 0.91)
+      excluded.push({ x: 0, y: dockTop, width, height: height - dockTop })
+    }
+    const roi = options?.roi
     let changedPixels = 0
+    let roiChangedPixels = 0
     let minX = width
     let minY = height
     let maxX = -1
@@ -993,6 +1027,9 @@ export function computePngPixelDiff(
     for (let y = 0; y < height; y += 1) {
       const rowBase = y * width * channels
       for (let x = 0; x < width; x += 1) {
+        if (excluded.length > 0 && excluded.some((r) => isPixelInRect(x, y, r))) {
+          continue
+        }
         const idx = rowBase + x * channels
         let diff = false
         for (let c = 0; c < rgbChannels; c += 1) {
@@ -1003,6 +1040,9 @@ export function computePngPixelDiff(
         }
         if (diff) {
           changedPixels += 1
+          if (roi && isPixelInRect(x, y, roi)) {
+            roiChangedPixels += 1
+          }
           if (x < minX) minX = x
           if (x > maxX) maxX = x
           if (y < minY) minY = y
@@ -1019,7 +1059,8 @@ export function computePngPixelDiff(
       changedRatio: totalPixels > 0 ? Number((changedPixels / totalPixels).toFixed(6)) : 0,
       ...(changedPixels > 0 && maxX >= minX && maxY >= minY
         ? { changedBounds: { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 } }
-        : {})
+        : {}),
+      ...(roi ? { roiChangedPixels } : {})
     }
   } catch {
     return undefined
@@ -1146,22 +1187,60 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     desktopVisualStateByThread.set(threadId, {
       lastImageSha256: prev?.lastImageSha256,
       lastImagePath: prev?.lastImagePath,
+      lastCursorDelivered: prev?.lastCursorDelivered,
       actedSinceLastCapture: true,
       lastActionKind: actionKind,
       unchangedStreak: prev?.unchangedStreak ?? 0
     })
   }
 
+  const cursorBadgeRectInDelivered = (
+    pt: { x: number; y: number } | undefined,
+    frame: CachedDesktopFrame | undefined
+  ): PixelRect | undefined => {
+    if (
+      !pt ||
+      !frame ||
+      frame.screenWidth <= 0 ||
+      frame.screenHeight <= 0 ||
+      frame.deliveredWidth < 320 ||
+      frame.deliveredHeight < 200
+    ) {
+      return undefined
+    }
+    // Floating CUA pointer badge is 196x54 DIP offset (+2, +2) from the cursor tip;
+    // pad generously around the arrow tip and badge drop shadow so moving our own badge
+    // never creates fake pixel-diff hits.
+    const scaleX = frame.deliveredWidth / frame.screenWidth
+    const scaleY = frame.deliveredHeight / frame.screenHeight
+    const badgeW = Math.max(40, Math.ceil(220 * scaleX))
+    const badgeH = Math.max(24, Math.ceil(72 * scaleY))
+    const pad = Math.max(10, Math.ceil(16 * Math.max(scaleX, scaleY)))
+    return {
+      x: Math.max(0, Math.floor(pt.x - pad)),
+      y: Math.max(0, Math.floor(pt.y - pad)),
+      width: badgeW + pad,
+      height: badgeH + pad
+    }
+  }
+
   const recordDesktopVisualCapture = (
     threadId: string,
-    imagePath?: string
+    imagePath?: string,
+    captureOptions?: {
+      strokeRoi?: PixelRect
+      cursorDelivered?: { x: number; y: number }
+      frame?: CachedDesktopFrame
+    }
   ): { screenChanged: boolean; unchangedStreak: number; pixelDiff?: PngPixelDiffResult; alertText?: string } => {
     const hash = hashImageFileBestEffort(imagePath)
     const prev = desktopVisualStateByThread.get(threadId)
+    const activeFrame = captureOptions?.frame ?? latestDesktopFrameByThread.get(threadId)
     if (!hash) {
       desktopVisualStateByThread.set(threadId, {
         lastImageSha256: prev?.lastImageSha256,
         lastImagePath: prev?.lastImagePath,
+        lastCursorDelivered: captureOptions?.cursorDelivered ?? prev?.lastCursorDelivered,
         actedSinceLastCapture: false,
         lastActionKind: prev?.lastActionKind,
         unchangedStreak: prev?.unchangedStreak ?? 0
@@ -1169,26 +1248,41 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       return { screenChanged: true, unchangedStreak: 0 }
     }
     const lastAction = prev?.lastActionKind ?? '上一步操作'
+    const excludeRects: PixelRect[] = []
+    const prevBadge = cursorBadgeRectInDelivered(prev?.lastCursorDelivered, activeFrame)
+    if (prevBadge) excludeRects.push(prevBadge)
+    const curBadge = cursorBadgeRectInDelivered(captureOptions?.cursorDelivered, activeFrame)
+    if (curBadge) excludeRects.push(curBadge)
     const pixelDiff =
       prev?.actedSinceLastCapture && prev.lastImagePath && imagePath && prev.lastImageSha256 !== hash
-        ? computePngPixelDiff(prev.lastImagePath, imagePath)
+        ? computePngPixelDiff(prev.lastImagePath, imagePath, 12, {
+            excludeSystemOverlays: true,
+            ...(excludeRects.length ? { excludeRects } : {}),
+            ...(captureOptions?.strokeRoi ? { roi: captureOptions.strokeRoi } : {})
+          })
         : undefined
+    const effectiveChangedPixels =
+      captureOptions?.strokeRoi && pixelDiff?.roiChangedPixels !== undefined
+        ? pixelDiff.roiChangedPixels
+        : pixelDiff?.changedPixels
     const unchangedAfterAction = Boolean(
       prev?.actedSinceLastCapture &&
       prev.lastImageSha256 &&
-      (prev.lastImageSha256 === hash || (pixelDiff !== undefined && pixelDiff.changedPixels === 0))
+      (prev.lastImageSha256 === hash || (effectiveChangedPixels !== undefined && effectiveChangedPixels === 0))
     )
     const nextStreak = unchangedAfterAction ? (prev?.unchangedStreak ?? 0) + 1 : 0
     desktopVisualStateByThread.set(threadId, {
       lastImageSha256: hash,
       lastImagePath: imagePath,
+      lastCursorDelivered: captureOptions?.cursorDelivered ?? prev?.lastCursorDelivered,
       actedSinceLastCapture: false,
       lastActionKind: prev?.lastActionKind,
       unchangedStreak: nextStreak
     })
     if (unchangedAfterAction) {
-      const alertText =
-        nextStreak >= 2
+      const alertText = captureOptions?.strokeRoi
+        ? '[CUA Drawing Verification FAILED — 绘制区域内未检测到任何落笔像素变化！] 本次画笔拖拽的目标区域内有效变化为 0 像素（已排除顶部悬浮条、系统栏与光标徽标干扰），说明画面上完全没有落笔！请立刻检视最新截图排查：(1) 确认当前选中的是「画笔/铅笔」而非「框选/移动」工具（例如 jspaint 按 Cmd+A + Delete 清空后会自动切到框选工具，必须重新点击左侧铅笔或画笔图标！）；(2) 确认全部坐标落在白色画布矩形内部（不要画到外围蓝色/灰色背景）；(3) 确认画板窗口已获焦。严禁声称已完成，必须修复并看到真实线条后再交付！'
+        : nextStreak >= 2
           ? `[CUA Visual Diff Alert] 警告：已连续 ${nextStreak} 次操作（最近：${lastAction}）后桌面画面像素完全未发生变化！严禁机械重复同一动作。请立刻换路排查：(1) 调用 cua_list_windows 核查前台窗口并 cua_bring_to_front；(2) 若存在遮挡弹窗/菜单先按 Escape；(3) 改用 cua_get_window_state 无障碍控件树 element_token / cua_set_value、键盘快捷键或剪贴板粘贴（cua_clipboard_write + ${platform === 'win32' ? 'Ctrl+V' : 'Cmd+V'}）；(4) 若属于权限隔离（管理员窗口）或无法操作的系统限制，请如实向用户说明原因与解决步骤。`
           : `[CUA Visual Diff Alert] 注意：执行 ${lastAction} 后桌面画面与上一帧完全一致（无视觉变化）。请核查目标窗口是否真正获得焦点、坐标是否准确，或改用无障碍控件/快捷键/剪贴板粘贴等替代路径。`
       return { screenChanged: false, unchangedStreak: nextStreak, ...(pixelDiff ? { pixelDiff } : {}), alertText }
@@ -1196,18 +1290,20 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     if (pixelDiff && prev?.actedSinceLastCapture) {
       const bounds = pixelDiff.changedBounds
       const isPointerDrag = lastAction === 'draw_path' || lastAction === 'drag'
+      const measuredChanged = effectiveChangedPixels ?? pixelDiff.changedPixels
+      const minHealthyStrokePixels = captureOptions?.strokeRoi ? 45 : 60
       if (
         isPointerDrag &&
-        (pixelDiff.changedPixels < 60 || (bounds && bounds.width < 18 && bounds.height < 18))
+        (measuredChanged < minHealthyStrokePixels || (bounds && bounds.width < 18 && bounds.height < 18))
       ) {
         const areaDesc = bounds ? `${bounds.width}x${bounds.height}px` : '0x0px'
         return {
-          screenChanged: true,
-          unchangedStreak: 0,
+          screenChanged: measuredChanged >= 25,
+          unchangedStreak: measuredChanged < 25 ? (prev?.unchangedStreak ?? 0) + 1 : 0,
           pixelDiff,
           alertText:
-            `[CUA Visual Diff Alert — 微弱/疑似断裂变化] 警告：执行 ${lastAction} 后画面仅变化了 ${pixelDiff.changedPixels} 个像素（变化范围 ${areaDesc}），极可能仅落下孤立起点或拖拽/笔触严重断裂！` +
-            '严禁凭 ok: true 宣称“画好了/已完成”，请立刻客观检视最新截图；若画面残缺或未生效，请撤销（Ctrl+Z）/清空重画或切换工具与交互路径后再验收！'
+            `[CUA Visual Diff Alert — 微弱/疑似断裂变化] 警告：执行 ${lastAction} 后绘制区域仅变化了 ${measuredChanged} 个像素（变化范围 ${areaDesc}），极可能未选中画笔工具（如 Cmd+A+Delete 后切到了框选工具）、坐标落在白色画布外，或仅落下孤立起点！` +
+            '严禁凭 ok: true 宣称“画好了/已完成”，请立刻客观检视最新截图；确认白色画布范围并重新点击画笔/铅笔工具后再重画验收！'
         }
       }
       if (!isPointerDrag && pixelDiff.changedPixels > 0 && pixelDiff.changedPixels <= 18) {
@@ -3128,7 +3224,36 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             const latestImg = extracted.images[extracted.images.length - 1]
             const updatedFrame = recordDesktopFrame(context.threadId, captureRaw, latestImg)
             verifyImages = extracted.images
-            visualDiffResult = recordDesktopVisualCapture(context.threadId, latestImg?.path)
+            let roiMinX = Number.POSITIVE_INFINITY
+            let roiMinY = Number.POSITIVE_INFINITY
+            let roiMaxX = Number.NEGATIVE_INFINITY
+            let roiMaxY = Number.NEGATIVE_INFINITY
+            for (const st of mappedStrokes) {
+              for (const pt of st.mapped) {
+                if (pt.delivered.x < roiMinX) roiMinX = pt.delivered.x
+                if (pt.delivered.y < roiMinY) roiMinY = pt.delivered.y
+                if (pt.delivered.x > roiMaxX) roiMaxX = pt.delivered.x
+                if (pt.delivered.y > roiMaxY) roiMaxY = pt.delivered.y
+              }
+            }
+            const roiPad = 14
+            const imgW = updatedFrame?.deliveredWidth ?? latestImg?.width ?? 1280
+            const imgH = updatedFrame?.deliveredHeight ?? latestImg?.height ?? 720
+            const strokeRoi: PixelRect | undefined =
+              Number.isFinite(roiMinX) && Number.isFinite(roiMaxX)
+                ? {
+                    x: Math.max(0, Math.floor(roiMinX - roiPad)),
+                    y: Math.max(0, Math.floor(roiMinY - roiPad)),
+                    width: Math.max(1, Math.min(imgW, Math.ceil(roiMaxX + roiPad)) - Math.max(0, Math.floor(roiMinX - roiPad))),
+                    height: Math.max(1, Math.min(imgH, Math.ceil(roiMaxY + roiPad)) - Math.max(0, Math.floor(roiMinY - roiPad)))
+                  }
+                : undefined
+            const lastDeliveredPoint = lastStrokeMapped[lastStrokeMapped.length - 1]?.delivered
+            visualDiffResult = recordDesktopVisualCapture(context.threadId, latestImg?.path, {
+              strokeRoi,
+              cursorDelivered: lastDeliveredPoint,
+              frame: updatedFrame ?? frame
+            })
             if (updatedFrame) {
               coordGuideText = `screenshot=${updatedFrame.deliveredWidth}x${updatedFrame.deliveredHeight} (screen=${updatedFrame.screenWidth}x${updatedFrame.screenHeight})`
             }
@@ -3163,7 +3288,13 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
             closed: singleClose,
             verifiedScreenshot: verifyImages.length > 0,
             ...(visualDiffResult ? { screenChanged: visualDiffResult.screenChanged, unchangedStreak: visualDiffResult.unchangedStreak } : {}),
-            ...(visualDiffResult?.pixelDiff ? { pixelDiff: { changedPixels: visualDiffResult.pixelDiff.changedPixels, ...(visualDiffResult.pixelDiff.changedBounds ? { changedBounds: visualDiffResult.pixelDiff.changedBounds } : {}) } } : {}),
+            ...(visualDiffResult?.pixelDiff ? {
+              pixelDiff: {
+                changedPixels: visualDiffResult.pixelDiff.changedPixels,
+                ...(visualDiffResult.pixelDiff.roiChangedPixels !== undefined ? { strokeAreaChangedPixels: visualDiffResult.pixelDiff.roiChangedPixels } : {}),
+                ...(visualDiffResult.pixelDiff.changedBounds ? { changedBounds: visualDiffResult.pixelDiff.changedBounds } : {})
+              }
+            } : {}),
             ...(visualDiffResult?.alertText ? { visualFeedback: visualDiffResult.alertText } : {}),
             ...(nativeEventsSent !== undefined ? { eventsSent: nativeEventsSent } : {}),
             ...(nativeDiagnostics ?? {}),
@@ -4153,21 +4284,38 @@ export function normalizeCuaDriverArgs(
         : deliveryPreference === 'foreground'
           ? 'foreground'
           : 'background'
+    const batchHasWindowTarget =
+      working.pid !== undefined ||
+      working.window_id !== undefined ||
+      typeof working.app === 'string' ||
+      typeof working.window === 'string'
     if (Array.isArray(working.steps)) {
       working.steps = working.steps.map((step) => {
         if (!isRecord(step)) return step
         const stepTool = typeof step.tool === 'string' ? step.tool : undefined
         if (stepTool && isRecord(step.args)) {
           const hadExplicitStepMode = step.args.delivery_mode === 'foreground' || step.args.delivery_mode === 'background'
+          const stepInputArgs: Record<string, unknown> = batchHasWindowTarget
+            ? { ...step.args }
+            : step.args
+          // When run_steps targets a window (pid/window_id), cua-driver rejects any inner
+          // step that carries `scope: "desktop"` ("desktop scope cannot be combined with pid or window_id").
+          if (batchHasWindowTarget) {
+            if (stepInputArgs.scope === 'desktop') delete stepInputArgs.scope
+            if (isRecord(stepInputArgs.target) && stepInputArgs.target.kind === 'desktop') delete stepInputArgs.target
+          }
           const normalizedStepArgs = normalizeCuaDriverArgs(
             stepTool,
-            step.args,
-            batchDeliveryMode === 'foreground' ? 'foreground' : deliveryPreference,
+            stepInputArgs,
+            batchHasWindowTarget ? 'smart_background' : (batchDeliveryMode === 'foreground' ? 'foreground' : deliveryPreference),
             platform
           )
+          if (batchHasWindowTarget && normalizedStepArgs.scope === 'desktop') {
+            delete normalizedStepArgs.scope
+          }
           // Never force an inner step to 'background' when the caller explicitly asked
           // run_steps for 'foreground' (or when inner step omitted delivery_mode).
-          if (!hadExplicitStepMode && batchDeliveryMode === 'foreground' && DELIVERY_MODE_TOOLS.has(stepTool)) {
+          if (!hadExplicitStepMode && batchDeliveryMode === 'foreground' && DELIVERY_MODE_TOOLS.has(stepTool) && normalizedStepArgs.scope !== 'desktop') {
             normalizedStepArgs.delivery_mode = 'foreground'
           }
           return {

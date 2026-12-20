@@ -559,4 +559,38 @@ describe('task coordinator before ordinary chat turns', () => {
       expect(state.queuedMessages).toEqual([])
     } finally {vi.unstubAllGlobals()}
   })
+
+  it('sends explicit model="auto" when composerModel is default empty and provider pickList advertises auto', async () => {
+    const sendUserMessage = vi.fn(async () => ({
+      turnId: 'turn_auto_cua',
+      userMessageItemId: 'item_auto_cua'
+    }))
+    registryMock.getProvider.mockReturnValue({
+      sendUserMessage,
+      subscribeThreadEvents: vi.fn(async () => undefined)
+    })
+    const { actions, state } = buildHarness()
+    state.busy = false
+    state.composerModel = ''
+    state.composerProviderId = 'deepseek'
+    state.composerPickList = ['auto', 'deepseek-flash', 'deepseek-v4-pro']
+    state.lastSeq = 0
+    state.currentTurnId = null
+    state.currentTurnUserId = null
+    state.turnStartedAtByUserId = {}
+    state.turnDurationByUserId = {}
+    state.turnReasoningFirstAtByUserId = {}
+    state.turnReasoningLastAtByUserId = {}
+    state.refreshThreads = vi.fn(async () => undefined)
+
+    await expect(actions.sendMessage('使用 cua 帮我画一匹骏马', 'agent')).resolves.toBe(true)
+    expect(sendUserMessage).toHaveBeenCalledWith(
+      'thr_existing',
+      expect.any(String),
+      expect.objectContaining({
+        model: 'auto',
+        providerId: 'deepseek'
+      })
+    )
+  })
 })

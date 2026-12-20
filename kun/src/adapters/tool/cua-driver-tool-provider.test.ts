@@ -1874,4 +1874,117 @@ describe('CuaDriverToolProvider', () => {
     expect(pressAttempts).toBe(2)
     expect(calls.some((c) => c.name === 'bring_to_front' && c.arguments.pid === 4444 && c.arguments.window_id === 901)).toBe(true)
   })
+
+  it('excludes HUD pill, system bars, and floating CUA cursor badge from pixelDiff so blank-canvas drawings never falsely report screenChanged: true, and keeps window-scoped run_steps free of scope: desktop', async () => {
+    // 1. Window-scoped run_steps must NEVER inject or retain scope: 'desktop' on inner steps
+    const normalizedBatch = normalizeCuaDriverArgs(
+      'run_steps',
+      {
+        pid: 59034,
+        window_id: 5732,
+        steps: [
+          { tool: 'click', args: { x: 100, y: 200 } },
+          { tool: 'click', args: { x: 150, y: 250, scope: 'desktop' } }
+        ]
+      },
+      'foreground',
+      'darwin'
+    )
+    const steps = normalizedBatch.steps as Array<{ tool: string; args: Record<string, unknown> }>
+    expect(steps[0]!.args.scope).toBeUndefined()
+    expect(steps[1]!.args.scope).toBeUndefined()
+    expect(steps[0]!.args.delivery_mode).toBe('foreground')
+
+    // 2. computePngPixelDiff masks HUD pill, menu bar, dock, and cursor badge so blank canvas reports 0 stroke pixels
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-hud-mask-'))
+    tempDirs.push(dir)
+    const crcTable = new Uint32Array(256)
+    for (let n = 0; n < 256; n += 1) {
+      let c = n
+      for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1)
+      crcTable[n] = c >>> 0
+    }
+    const pngChunk = (type: string, data: Buffer): Buffer => {
+      const len = Buffer.alloc(4)
+      len.writeUInt32BE(data.length, 0)
+      const typeBuf = Buffer.from(type, 'ascii')
+      let crc = 0xffffffff
+      for (const b of Buffer.concat([typeBuf, data])) {
+        crc = crcTable[(crc ^ b) & 0xff]! ^ (crc >>> 8)
+      }
+      const crcBuf = Buffer.alloc(4)
+      crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0)
+      return Buffer.concat([len, typeBuf, data, crcBuf])
+    }
+    const makeRgbPng = (w: number, h: number, paint: (x: number, y: number) => [number, number, number]): Buffer => {
+      const ihdr = Buffer.alloc(13)
+      ihdr.writeUInt32BE(w, 0)
+      ihdr.writeUInt32BE(h, 4)
+      ihdr[8] = 8
+      ihdr[9] = 2
+      const raw = Buffer.alloc(h * (1 + w * 3))
+      for (let y = 0; y < h; y += 1) {
+        const row = y * (1 + w * 3)
+        raw[row] = 0
+        for (let x = 0; x < w; x += 1) {
+          const [r, g, b] = paint(x, y)
+          raw[row + 1 + x * 3] = r
+          raw[row + 1 + x * 3 + 1] = g
+          raw[row + 1 + x * 3 + 2] = b
+        }
+      }
+      return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', deflateSync(raw)),
+        pngChunk('IEND', Buffer.alloc(0))
+      ])
+    }
+
+    const w = 400
+    const h = 240
+    const pBefore = join(dir, 'before.png')
+    const pAfterHudAndBadgeOnly = join(dir, 'after-hud-badge-only.png')
+    const pAfterRealInk = join(dir, 'after-real-ink.png')
+    writeFileSync(pBefore, makeRgbPng(w, h, () => [255, 255, 255]))
+    // Only top-center HUD pill + bottom dock + floating cursor badge at (220, 140) changed — canvas stayed blank!
+    writeFileSync(
+      pAfterHudAndBadgeOnly,
+      makeRgbPng(w, h, (x, y) => {
+        if (y < 24 && x >= 120 && x <= 280) return [20, 25, 35] // HUD pill
+        if (y >= 224) return [180, 60, 40] // Dock
+        if (x >= 222 && x <= 270 && y >= 142 && y <= 165) return [15, 23, 42] // Cursor badge
+        return [255, 255, 255]
+      })
+    )
+    // Genuine ink stroke drawn across (60..160, 90..110)
+    writeFileSync(
+      pAfterRealInk,
+      makeRgbPng(w, h, (x, y) => {
+        if (y >= 95 && y <= 98 && x >= 60 && x <= 160) return [0, 0, 0]
+        return [255, 255, 255]
+      })
+    )
+
+    // Without overlay masking, HUD + dock + badge looks like thousands of changed pixels!
+    const rawDiff = computePngPixelDiff(pBefore, pAfterHudAndBadgeOnly)
+    expect(rawDiff!.changedPixels).toBeGreaterThan(5000)
+
+    // With excludeSystemOverlays + cursor badge excludeRect + stroke ROI -> 0 real stroke pixels!
+    const maskedDiff = computePngPixelDiff(pBefore, pAfterHudAndBadgeOnly, 12, {
+      excludeSystemOverlays: true,
+      excludeRects: [{ x: 210, y: 130, width: 80, height: 48 }],
+      roi: { x: 50, y: 80, width: 140, height: 60 }
+    })
+    expect(maskedDiff!.changedPixels).toBe(0)
+    expect(maskedDiff!.roiChangedPixels).toBe(0)
+
+    // Real stroke inside ROI still registers full ink pixels cleanly!
+    const inkDiff = computePngPixelDiff(pBefore, pAfterRealInk, 12, {
+      excludeSystemOverlays: true,
+      excludeRects: [{ x: 210, y: 130, width: 80, height: 48 }],
+      roi: { x: 50, y: 80, width: 140, height: 60 }
+    })
+    expect(inkDiff!.roiChangedPixels).toBeGreaterThanOrEqual(400)
+  })
 })

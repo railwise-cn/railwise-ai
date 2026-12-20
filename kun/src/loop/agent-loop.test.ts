@@ -1295,4 +1295,108 @@ describe('AgentLoop completion guard', () => {
       }
     })
   })
+
+  it('auto-upgrades text-only deepseek-v4-pro to vision deepseek-flash for CUA drawing turns and CUA follow-up turns even when turn.model is stamped deepseek-v4-pro', async () => {
+    const nowIso = () => new Date().toISOString()
+    const threadStore = new InMemoryThreadStore()
+    const sessionStore = new InMemorySessionStore()
+    const eventBus = new InMemoryEventBus()
+    const ids = new SequentialIdGenerator()
+    const inflight = new InflightTracker()
+    const steering = new SteeringQueue()
+    const compactor = new ContextCompactor()
+    const approvalGate = new InMemoryApprovalGate()
+    const userInputGate = new InMemoryUserInputGate()
+    const events = new RuntimeEventRecorder({
+      eventBus, sessionStore, allocateSeq: id => eventBus.allocateSeq(id), nowIso
+    })
+    const turns = new TurnService({
+      threadStore, sessionStore, events, inflight, steering, compactor, ids, nowIso
+    })
+
+    const toolHost = new LocalToolHost({
+      registry: new CapabilityRegistry([{
+        id: 'cua-driver',
+        kind: 'gui',
+        enabled: true,
+        available: true,
+        tools: [{
+          name: 'cua_get_desktop_state',
+          description: 'Capture desktop screenshot',
+          inputSchema: { type: 'object', properties: {} },
+          toolKind: 'tool_call',
+          policy: 'auto',
+          execute: async () => ({ output: { ok: true } })
+        }, {
+          name: 'cua_draw_path',
+          description: 'Draw on canvas',
+          inputSchema: { type: 'object', properties: {} },
+          toolKind: 'tool_call',
+          policy: 'auto',
+          execute: async () => ({ output: { ok: true } })
+        }]
+      }])
+    })
+
+    const seenModels: string[] = []
+    let turnCallCount = 0
+    const model: ModelClient = {
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      async *stream(request) {
+        seenModels.push(request.model)
+        turnCallCount += 1
+        if (turnCallCount === 1) {
+          yield { kind: 'tool_call_complete', callId: 'cua_obs_1', toolName: 'cua_get_desktop_state', arguments: {} }
+          yield { kind: 'completed', stopReason: 'tool_calls' }
+          return
+        }
+        yield { kind: 'assistant_text_delta', text: '已完成。' }
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }
+
+    const threadId = 'thr_cua_vision_upgrade'
+    await threadStore.upsert(createThreadRecord({
+      id: threadId,
+      title: 'Legacy thread stamped with text-only deepseek-v4-pro',
+      workspace: '',
+      model: 'deepseek-v4-pro',
+      createdAt: nowIso()
+    }))
+    const loop = new AgentLoop({
+      threadStore, sessionStore, approvalGate, userInputGate, model, toolHost,
+      usage: new UsageService(), events, turns, inflight, steering, compactor,
+      prefix: createImmutablePrefix(), ids, nowIso
+    })
+
+    // 1. Plain non-CUA turn stays on deepseek-v4-pro
+    const nonCua = await turns.startTurn({
+      threadId,
+      request: { prompt: '用一句话解释什么是快速排序', model: 'deepseek-v4-pro' }
+    })
+    turnCallCount = 10
+    expect(await loop.runTurn(threadId, nonCua.turnId)).toBe('completed')
+    expect(seenModels.at(-1)).toBe('deepseek-v4-pro')
+
+    // 2. CUA drawing turn stamped with turn.model = 'deepseek-v4-pro' MUST auto-upgrade to 'deepseek-flash' (vision)
+    const drawTurn = await turns.startTurn({
+      threadId,
+      request: { prompt: '使用 cua 帮我画一匹骏马，在奔跑着的状态', model: 'deepseek-v4-pro' }
+    })
+    turnCallCount = 0
+    seenModels.length = 0
+    expect(await loop.runTurn(threadId, drawTurn.turnId)).toBe('completed')
+    expect(seenModels).toEqual(['deepseek-flash', 'deepseek-flash'])
+
+    // 3. Follow-up turn without the literal word "cua" ("再打开给我看一下，你画在哪里的？") MUST also upgrade to 'deepseek-flash'
+    const followUp = await turns.startTurn({
+      threadId,
+      request: { prompt: '再打开给我看一下，你画在哪里的？', model: 'deepseek-v4-pro' }
+    })
+    turnCallCount = 10
+    seenModels.length = 0
+    expect(await loop.runTurn(threadId, followUp.turnId)).toBe('completed')
+    expect(seenModels).toEqual(['deepseek-flash'])
+  })
 })
