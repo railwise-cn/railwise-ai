@@ -1,0 +1,4552 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "baseVersion": "0.6.3",
+  "targetVersion": "0.6.4",
+  "platform": "darwin",
+  "arch": "arm64",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/release.yml",
+    "workflowRef": "railwise-cn/railwise-ai/.github/workflows/release.yml@refs/heads/main",
+    "workflowSha": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+    "sourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+    "runId": 50592580882,
+    "runAttempt": 1,
+    "mode": "private-exact-package-smoke"
+  },
+  "productionTouched": false,
+  "systemTrustModified": false,
+  "officialFeedsModified": false,
+  "publicReleasePerformed": false,
+  "transport": "Temporary externally reachable Cloudflare Quick Tunnel with default CA TLS and a 256-bit bearer capability path; no persistent remote storage.",
+  "steps": [
+    {
+      "operation": "sw_vers",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:10.662Z"
+    },
+    {
+      "operation": "trust-runner-environment",
+      "command": "macos-version",
+      "status": "recorded",
+      "exitCode": 0,
+      "stdout": "ProductName:\t\tmacOS\nProductVersion:\t\t15.8.3\nBuildVersion:\t\t24H241\n",
+      "stderr": "",
+      "at": "2026-12-20T07:37:10.679Z"
+    },
+    {
+      "operation": "sw_vers",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:10.680Z"
+    },
+    {
+      "operation": "xcode-select",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:10.680Z"
+    },
+    {
+      "operation": "trust-runner-environment",
+      "command": "xcode-selection",
+      "status": "recorded",
+      "exitCode": 0,
+      "stdout": "/Applications/Xcode_16.4.app/Contents/Developer\n",
+      "stderr": "",
+      "at": "2026-12-20T07:37:10.687Z"
+    },
+    {
+      "operation": "xcode-select",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:10.687Z"
+    },
+    {
+      "operation": "xcodebuild",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:10.688Z"
+    },
+    {
+      "operation": "trust-runner-environment",
+      "command": "xcode-version",
+      "status": "recorded",
+      "exitCode": 0,
+      "stdout": "Xcode 16.4\nBuild version 16F6\n",
+      "stderr": "",
+      "at": "2026-12-20T07:37:11.182Z"
+    },
+    {
+      "operation": "xcodebuild",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:11.182Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:11.183Z"
+    },
+    {
+      "operation": "trust-runner-environment",
+      "command": "stapler-location",
+      "status": "recorded",
+      "exitCode": 0,
+      "stdout": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/stapler\n",
+      "stderr": "",
+      "at": "2026-12-20T07:37:12.438Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:12.439Z"
+    },
+    {
+      "operation": "hdiutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:28.055Z"
+    },
+    {
+      "operation": "hdiutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:31.286Z"
+    },
+    {
+      "operation": "ditto",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:31.293Z"
+    },
+    {
+      "operation": "ditto",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:41.094Z"
+    },
+    {
+      "operation": "hdiutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:41.096Z"
+    },
+    {
+      "operation": "hdiutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:41.396Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:41.398Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:41.418Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "status": "started",
+      "boundary": "baseline-dmg-copy",
+      "at": "2026-12-20T07:37:41.633Z"
+    },
+    {
+      "operation": "bundle-ticket-files",
+      "boundary": "baseline-dmg-copy",
+      "status": "recorded",
+      "files": [
+        {
+          "path": "Contents/Info.plist",
+          "size": 4088,
+          "sha256": "0633a4d99cea6651f4ad9e848cd01828eee28fcb7e481125ede4620dc18fd71b"
+        },
+        {
+          "path": "Contents/CodeResources",
+          "size": 5433,
+          "sha256": "abccaddfe371a1f5242777abe6a72174883ab657d13fe20472d2f1ce8e5a2460"
+        },
+        {
+          "path": "Contents/_CodeSignature/CodeResources",
+          "size": 3705938,
+          "sha256": "e529ea35df14c67998938c20c8378fdcab9d0d6bf704a361e40c363ac61a40fd"
+        }
+      ],
+      "at": "2026-12-20T07:37:41.642Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:41.643Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "bundle-xattr-names",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-20T07:37:41.650Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:41.651Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:41.651Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "gatekeeper-status",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "assessments enabled\n",
+      "stderr": "",
+      "at": "2026-12-20T07:37:41.662Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:41.663Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:41.664Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "codesign-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-20T07:37:45.540Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:45.542Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:45.543Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "stapler-validate",
+      "attempt": 1,
+      "maxAttempts": 3,
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "Processing: /Users/runner/work/_temp/railwise-frozen-update-gqJNFN/baseline/RailWise AI.app\nProperties are {\n    NSURLIsDirectoryKey = 1;\n    NSURLIsPackageKey = 1;\n    NSURLIsSymbolicLinkKey = 0;\n    NSURLLocalizedTypeDescriptionKey = Application;\n    NSURLTypeIdentifierKey = \"com.apple.application-bundle\";\n    \"_NSURLIsApplicationKey\" = 1;\n}\nProps are {\n    cdhash = {length = 20, bytes = 0xff575e3cbd8e816865944bb1037422dffd22af7f};\n    digestAlgorithm = 2;\n    flags = 65536;\n    secureTimestamp = \"2026-12-16 03:38:07 +0000\";\n    signingId = \"com.wangjiawei508.workgpt\";\n    teamId = R35G7F4A9U;\n}\nJSON Data is {\n    records =     (\n                {\n            recordName = \"2/2/ff575e3cbd8e816865944bb1037422dffd22af7f\";\n        }\n    );\n}\n Headers: {\n    \"Content-Type\" = \"application/json\";\n}\nDomain is api.apple-cloudkit.com\nResponse is <NSHTTPURLResponse: 0x60000000f8c0> { URL: [URL redacted] } { Status Code: 200, Headers {\n    \"Alt-Svc\" =     (\n        \"h3=\\\":443\\\"; ma=2592000\"\n    );\n    \"Content-Encoding\" =     (\n        gzip\n    );\n    \"Content-Type\" =     (\n        \"application/json; charset=UTF-8\"\n    );\n    Date =     (\n        \"Sun, 20 Dec 2026 07:37:46 GMT\"\n    );\n    Server =     (\n        \"AppleHttpServer/382f421f086b\"\n    );\n    \"Strict-Transport-Security\" =     (\n        \"max-age=31536000; includeSubDomains;\"\n    );\n    Via =     (\n        \"xrail:icloud-xrail-group68-ext-59c58b5bc9-25vkr:8301:26R430:grp68,631194250daa17e24277dea86cf30319:7213851aa3d067d35231fbcd8126efbd:ussjc1\"\n    );\n    \"access-control-expose-headers\" =     (\n        \"X-Apple-Request-UUID,X-Responding-Instance,Via\"\n    );\n    \"x-apple-cloudkit-version\" =     (\n        \"1.0\"\n    );\n    \"x-apple-edge-response-time\" =     (\n        72\n    );\n    \"x-apple-request-uuid\" =     (\n        \"f552ab3d-42fd-42e1-8c31-3c65656f272d\"\n    );\n    \"x-apple-user-partition\" =     (\n        63\n    );\n    \"x-responding-instance\" =     (\n        \"ckdatabasews:953523359:prod_p63_ckdatabasews_50percent_6ff547f7bd_9z9cr:8080:2648B184:590fd14bcc60dd66732dee398dfabb7516b044bd\"\n    );\n} }\nSize of data is 7857\nJSON Response is: {\n    records =     (\n                {\n            created =             {\n                deviceID = 2;\n                timestamp = 1797392798351;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            deleted = 0;\n            fields =             {\n                signedTicket =                 {\n                    type = BYTES;\n                    value = \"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\";\n                };\n            };\n            modified =             {\n                deviceID = 2;\n                timestamp = 1797392798351;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            pluginFields =             {\n            };\n            recordChangeTag = mxpl9j7t;\n            recordName = \"2/2/ff575e3cbd8e816865944bb1037422dffd22af7f\";\n            recordType = DeveloperIDTicket;\n        }\n    );\n}\nDownloaded ticket has been stored at file:///var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/f552ab3d-42fd-42e1-8c31-3c65656f272d.ticket.\nThe validate action worked!\n",
+      "stderr": "",
+      "at": "2026-12-20T07:37:46.177Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:46.183Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:46.190Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "gatekeeper-assess",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "/Users/runner/work/_temp/railwise-frozen-update-gqJNFN/baseline/RailWise AI.app: accepted\nsource=Notarized Developer ID\n",
+      "at": "2026-12-20T07:37:49.215Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:49.216Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "boundary": "baseline-dmg-copy",
+      "status": "completed",
+      "at": "2026-12-20T07:37:49.219Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:49.220Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:49.297Z"
+    },
+    {
+      "operation": "unzip",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:49.304Z"
+    },
+    {
+      "operation": "unzip",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:49.390Z"
+    },
+    {
+      "operation": "ditto",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:49.404Z"
+    },
+    {
+      "operation": "ditto",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:56.103Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:56.104Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:56.118Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "status": "started",
+      "boundary": "target-zip-preflight",
+      "at": "2026-12-20T07:37:56.212Z"
+    },
+    {
+      "operation": "bundle-ticket-files",
+      "boundary": "target-zip-preflight",
+      "status": "recorded",
+      "files": [
+        {
+          "path": "Contents/Info.plist",
+          "size": 4088,
+          "sha256": "2278531de5a22e843bbf6d3f3dfd69cfa4168f1c4360c0fced235c8cc3b9d877"
+        },
+        {
+          "path": "Contents/CodeResources",
+          "size": 5433,
+          "sha256": "13b08675a5c73aeaac24ee0847dbb0be873c922dd9e874c4be99708651cc9d19"
+        },
+        {
+          "path": "Contents/_CodeSignature/CodeResources",
+          "size": 3708626,
+          "sha256": "7f8187ed27122bf9a84279936497072cbc6654d46db15089dc9f618a8100ec09"
+        }
+      ],
+      "at": "2026-12-20T07:37:56.226Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:56.227Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "bundle-xattr-names",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-20T07:37:56.235Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:56.236Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:56.237Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "gatekeeper-status",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "assessments enabled\n",
+      "stderr": "",
+      "at": "2026-12-20T07:37:56.245Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:37:56.245Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:37:56.246Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "codesign-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-20T07:38:00.923Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:00.930Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:38:00.932Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "stapler-validate",
+      "attempt": 1,
+      "maxAttempts": 3,
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "Processing: /Users/runner/work/_temp/railwise-frozen-update-gqJNFN/target/RailWise AI.app\nProperties are {\n    NSURLIsDirectoryKey = 1;\n    NSURLIsPackageKey = 1;\n    NSURLIsSymbolicLinkKey = 0;\n    NSURLLocalizedTypeDescriptionKey = Application;\n    NSURLTypeIdentifierKey = \"com.apple.application-bundle\";\n    \"_NSURLIsApplicationKey\" = 1;\n}\nProps are {\n    cdhash = {length = 20, bytes = 0xbabee40dce5ce8530466077d840ed3fb8a419c25};\n    digestAlgorithm = 2;\n    flags = 65536;\n    secureTimestamp = \"2026-12-20 07:21:47 +0000\";\n    signingId = \"com.wangjiawei508.workgpt\";\n    teamId = R35G7F4A9U;\n}\nJSON Data is {\n    records =     (\n                {\n            recordName = \"2/2/babee40dce5ce8530466077d840ed3fb8a419c25\";\n        }\n    );\n}\n Headers: {\n    \"Content-Type\" = \"application/json\";\n}\nDomain is api.apple-cloudkit.com\nResponse is <NSHTTPURLResponse: 0x60000321c500> { URL: [URL redacted] } { Status Code: 200, Headers {\n    \"Alt-Svc\" =     (\n        \"h3=\\\":443\\\"; ma=2592000\"\n    );\n    \"Content-Encoding\" =     (\n        gzip\n    );\n    \"Content-Type\" =     (\n        \"application/json; charset=UTF-8\"\n    );\n    Date =     (\n        \"Sun, 20 Dec 2026 07:38:01 GMT\"\n    );\n    Server =     (\n        \"AppleHttpServer/382f421f086b\"\n    );\n    \"Strict-Transport-Security\" =     (\n        \"max-age=31536000; includeSubDomains;\"\n    );\n    Via =     (\n        \"xrail:icloud-xrail-group68-ext-59c58b5bc9-dtt4m:8301:26R430:grp68,631194250daa17e24277dea86cf30319:1b4a017dc241a3350e1e6c5f30c08a3c:ussjc1\"\n    );\n    \"access-control-expose-headers\" =     (\n        \"X-Apple-Request-UUID,X-Responding-Instance,Via\"\n    );\n    \"x-apple-cloudkit-version\" =     (\n        \"1.0\"\n    );\n    \"x-apple-edge-response-time\" =     (\n        70\n    );\n    \"x-apple-request-uuid\" =     (\n        \"89d5796e-d61f-4b19-b83f-8aa00dc754f4\"\n    );\n    \"x-apple-user-partition\" =     (\n        63\n    );\n    \"x-responding-instance\" =     (\n        \"ckdatabasews:1492231293:prod_p63_ckdatabasews_100percent_56947ccc66_t7d9k:8080:2648B184:590fd14bcc60dd66732dee398dfabb7516b044bd\"\n    );\n} }\nSize of data is 7857\nJSON Response is: {\n    records =     (\n                {\n            created =             {\n                deviceID = 2;\n                timestamp = 1797751671923;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            deleted = 0;\n            fields =             {\n                signedTicket =                 {\n                    type = BYTES;\n                    value = \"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\";\n                };\n            };\n            modified =             {\n                deviceID = 2;\n                timestamp = 1797751671923;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            pluginFields =             {\n            };\n            recordChangeTag = mxvixfu7;\n            recordName = \"2/2/babee40dce5ce8530466077d840ed3fb8a419c25\";\n            recordType = DeveloperIDTicket;\n        }\n    );\n}\nDownloaded ticket has been stored at file:///var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/89d5796e-d61f-4b19-b83f-8aa00dc754f4.ticket.\nThe validate action worked!\n",
+      "stderr": "",
+      "at": "2026-12-20T07:38:01.200Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:01.201Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:38:01.203Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "gatekeeper-assess",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "/Users/runner/work/_temp/railwise-frozen-update-gqJNFN/target/RailWise AI.app: accepted\nsource=Notarized Developer ID\n",
+      "at": "2026-12-20T07:38:04.820Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:04.821Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:38:04.822Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "codesign-preflight-seal-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-20T07:38:07.222Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:07.223Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:38:07.224Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "codesign-preflight-seal-identity",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "Executable=/Users/runner/work/_temp/railwise-frozen-update-gqJNFN/target/RailWise AI.app/Contents/MacOS/RailWise AI\nIdentifier=com.wangjiawei508.workgpt\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=453 flags=0x10000(runtime) hashes=3+7 location=embedded\nVersionPlatform=1\nVersionMin=786432\nVersionSDK=1705216\nHash type=sha256 size=32\nCandidateCDHash sha256=babee40dce5ce8530466077d840ed3fb8a419c25\nCandidateCDHashFull sha256=babee40dce5ce8530466077d840ed3fb8a419c25e20e3d3330b0e4e05ba5a2a5\nHash choices=sha256\nCMSDigest=babee40dce5ce8530466077d840ed3fb8a419c25e20e3d3330b0e4e05ba5a2a5\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=16384\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=babee40dce5ce8530466077d840ed3fb8a419c25\nSignature size=9113\nAuthority=Developer ID Application: Ningbo Ruiwei Engineering Technology Co., Ltd. (R35G7F4A9U)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=Dec 20, 2026 at 7:21:47 AM\nNotarization Ticket=stapled\nInfo.plist entries=33\nTeamIdentifier=R35G7F4A9U\nRuntime Version=26.5.0\nSealed Resources version=2 rules=13 files=10493\nInternal requirements count=1 size=188\n",
+      "at": "2026-12-20T07:38:07.309Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:07.310Z"
+    },
+    {
+      "operation": "bundle-preflight-seal",
+      "boundary": "target-zip-preflight",
+      "status": "verified",
+      "identity": {
+        "cdhash": "babee40dce5ce8530466077d840ed3fb8a419c25",
+        "identifier": "com.wangjiawei508.workgpt",
+        "team": "R35G7F4A9U"
+      },
+      "files": [
+        {
+          "path": "Contents/Info.plist",
+          "size": 4088,
+          "sha256": "2278531de5a22e843bbf6d3f3dfd69cfa4168f1c4360c0fced235c8cc3b9d877"
+        },
+        {
+          "path": "Contents/CodeResources",
+          "size": 5433,
+          "sha256": "13b08675a5c73aeaac24ee0847dbb0be873c922dd9e874c4be99708651cc9d19"
+        },
+        {
+          "path": "Contents/_CodeSignature/CodeResources",
+          "size": 3708626,
+          "sha256": "7f8187ed27122bf9a84279936497072cbc6654d46db15089dc9f618a8100ec09"
+        }
+      ],
+      "at": "2026-12-20T07:38:07.324Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "boundary": "target-zip-preflight",
+      "status": "completed",
+      "at": "2026-12-20T07:38:07.327Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:38:07.330Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:07.413Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "started",
+      "timeoutMs": 300000,
+      "at": "2026-12-20T07:38:09.294Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:11.048Z"
+    },
+    {
+      "operation": "tar",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:38:11.521Z"
+    },
+    {
+      "operation": "tar",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:11.595Z"
+    },
+    {
+      "operation": "tar",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:38:11.603Z"
+    },
+    {
+      "operation": "tar",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:11.695Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "started",
+      "timeoutMs": 300000,
+      "at": "2026-12-20T07:38:11.704Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:38:19.061Z"
+    },
+    {
+      "operation": "tunnel-connection-readiness",
+      "status": "waiting",
+      "category": "endpoint-pending",
+      "attempt": 1,
+      "elapsedMs": 0,
+      "at": "2026-12-20T07:38:20.193Z"
+    },
+    {
+      "operation": "tunnel-connection-readiness",
+      "status": "waiting",
+      "category": "connection-pending",
+      "attempt": 7,
+      "elapsedMs": 3033,
+      "at": "2026-12-20T07:38:23.226Z"
+    },
+    {
+      "operation": "tunnel-connection-readiness",
+      "status": "completed",
+      "category": "connected",
+      "attempt": 8,
+      "elapsedMs": 3538,
+      "at": "2026-12-20T07:38:23.730Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 1,
+      "elapsedMs": 29,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:23.761Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 2,
+      "elapsedMs": 1035,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:24.767Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 3,
+      "elapsedMs": 2043,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:25.775Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 4,
+      "elapsedMs": 3051,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:26.783Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 5,
+      "elapsedMs": 4059,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:27.791Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 6,
+      "elapsedMs": 5066,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:28.798Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 7,
+      "elapsedMs": 6075,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:29.806Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 8,
+      "elapsedMs": 7079,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:30.811Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 9,
+      "elapsedMs": 8089,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:31.821Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 10,
+      "elapsedMs": 9095,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:32.827Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 11,
+      "elapsedMs": 10101,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:33.833Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 12,
+      "elapsedMs": 11107,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:34.839Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 13,
+      "elapsedMs": 12113,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:35.845Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 14,
+      "elapsedMs": 13119,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:36.851Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 15,
+      "elapsedMs": 14124,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:37.856Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 16,
+      "elapsedMs": 15130,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:38.862Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 17,
+      "elapsedMs": 16137,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:39.869Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 18,
+      "elapsedMs": 17144,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:40.876Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 19,
+      "elapsedMs": 18150,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:41.882Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 20,
+      "elapsedMs": 19169,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:42.900Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 21,
+      "elapsedMs": 20176,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:43.908Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 22,
+      "elapsedMs": 21182,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:44.914Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 23,
+      "elapsedMs": 22190,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:45.922Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 24,
+      "elapsedMs": 23197,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:46.929Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 25,
+      "elapsedMs": 24222,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:47.954Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 26,
+      "elapsedMs": 25229,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:48.960Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 27,
+      "elapsedMs": 26233,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:49.965Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 28,
+      "elapsedMs": 27239,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:50.971Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 29,
+      "elapsedMs": 28245,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:51.977Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 30,
+      "elapsedMs": 29252,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:52.984Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 31,
+      "elapsedMs": 30258,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:53.990Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 32,
+      "elapsedMs": 31264,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:54.995Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 33,
+      "elapsedMs": 32269,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:56.001Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 34,
+      "elapsedMs": 33275,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:57.006Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 35,
+      "elapsedMs": 34279,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:58.011Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 36,
+      "elapsedMs": 35285,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:38:59.017Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 37,
+      "elapsedMs": 36293,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:00.024Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 38,
+      "elapsedMs": 37299,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:01.031Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 39,
+      "elapsedMs": 38307,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:02.039Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 40,
+      "elapsedMs": 39316,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:03.047Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 41,
+      "elapsedMs": 40323,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:04.055Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 42,
+      "elapsedMs": 41330,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:05.062Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 43,
+      "elapsedMs": 42336,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:06.068Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 44,
+      "elapsedMs": 43342,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:07.074Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 45,
+      "elapsedMs": 44349,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:08.081Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 46,
+      "elapsedMs": 45355,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:09.087Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 47,
+      "elapsedMs": 46360,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:10.092Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 48,
+      "elapsedMs": 47367,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:11.098Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 49,
+      "elapsedMs": 48374,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:12.106Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 50,
+      "elapsedMs": 49380,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:13.112Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 51,
+      "elapsedMs": 50386,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:14.118Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 52,
+      "elapsedMs": 51391,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:15.123Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 53,
+      "elapsedMs": 52415,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:16.147Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 54,
+      "elapsedMs": 53427,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:17.158Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 55,
+      "elapsedMs": 54432,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:18.164Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 56,
+      "elapsedMs": 55440,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:19.171Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 57,
+      "elapsedMs": 56448,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:20.179Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 58,
+      "elapsedMs": 57456,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:21.188Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 59,
+      "elapsedMs": 58462,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:22.194Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 60,
+      "elapsedMs": 59469,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:23.201Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 61,
+      "elapsedMs": 60476,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:24.208Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 62,
+      "elapsedMs": 61479,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:25.211Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 63,
+      "elapsedMs": 62487,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:26.219Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 64,
+      "elapsedMs": 63495,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:27.227Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 65,
+      "elapsedMs": 64501,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:28.233Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 66,
+      "elapsedMs": 65507,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:29.239Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 67,
+      "elapsedMs": 66516,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:30.247Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 68,
+      "elapsedMs": 67524,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:31.255Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 69,
+      "elapsedMs": 68531,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:32.263Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 70,
+      "elapsedMs": 69539,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:33.271Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 71,
+      "elapsedMs": 70544,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:34.276Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 72,
+      "elapsedMs": 71550,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:35.281Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 73,
+      "elapsedMs": 72555,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:36.287Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 74,
+      "elapsedMs": 73561,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:37.293Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 75,
+      "elapsedMs": 74573,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:38.305Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 76,
+      "elapsedMs": 75582,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:39.314Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 77,
+      "elapsedMs": 76590,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:40.322Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 78,
+      "elapsedMs": 77598,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:41.330Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 79,
+      "elapsedMs": 78606,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:42.338Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 80,
+      "elapsedMs": 79612,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:43.344Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 81,
+      "elapsedMs": 80619,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:44.351Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 82,
+      "elapsedMs": 81630,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:45.361Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 83,
+      "elapsedMs": 82634,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:46.366Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 84,
+      "elapsedMs": 83640,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:47.372Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 85,
+      "elapsedMs": 84644,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:48.376Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 86,
+      "elapsedMs": 85650,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:49.382Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 87,
+      "elapsedMs": 86660,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:50.391Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 88,
+      "elapsedMs": 87669,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:51.401Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 89,
+      "elapsedMs": 88674,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:52.406Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 90,
+      "elapsedMs": 89682,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:53.413Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 91,
+      "elapsedMs": 90693,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:54.425Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 92,
+      "elapsedMs": 91700,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:55.432Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 93,
+      "elapsedMs": 92708,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:56.440Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 94,
+      "elapsedMs": 93716,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:57.448Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 95,
+      "elapsedMs": 94723,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:58.455Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 96,
+      "elapsedMs": 95731,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:39:59.462Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 97,
+      "elapsedMs": 96737,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:00.469Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 98,
+      "elapsedMs": 97742,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:01.473Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 99,
+      "elapsedMs": 98748,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:02.479Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 100,
+      "elapsedMs": 99753,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:03.485Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 101,
+      "elapsedMs": 100759,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:04.491Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 102,
+      "elapsedMs": 101774,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:05.505Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 103,
+      "elapsedMs": 102779,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:06.511Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 104,
+      "elapsedMs": 103782,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:07.514Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 105,
+      "elapsedMs": 104789,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:08.520Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 106,
+      "elapsedMs": 105793,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:09.524Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 107,
+      "elapsedMs": 106798,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:10.530Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 108,
+      "elapsedMs": 107803,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:11.535Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 109,
+      "elapsedMs": 108812,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:12.544Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 110,
+      "elapsedMs": 109821,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:13.553Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 111,
+      "elapsedMs": 110832,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:14.564Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 112,
+      "elapsedMs": 111843,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:15.574Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 113,
+      "elapsedMs": 112849,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:16.581Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 114,
+      "elapsedMs": 113855,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:17.587Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 115,
+      "elapsedMs": 114861,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:18.593Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 116,
+      "elapsedMs": 115868,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:19.600Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 117,
+      "elapsedMs": 116875,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:20.607Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 118,
+      "elapsedMs": 117882,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:21.613Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 119,
+      "elapsedMs": 118886,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:22.618Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 120,
+      "elapsedMs": 119892,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:23.624Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 121,
+      "elapsedMs": 120897,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:24.629Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 122,
+      "elapsedMs": 121902,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:25.633Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 123,
+      "elapsedMs": 122908,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:26.639Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 124,
+      "elapsedMs": 123914,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:27.646Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 125,
+      "elapsedMs": 124918,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:28.650Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 126,
+      "elapsedMs": 125924,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:29.655Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 127,
+      "elapsedMs": 126929,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:30.660Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 128,
+      "elapsedMs": 127935,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:31.667Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 129,
+      "elapsedMs": 128941,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:32.673Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 130,
+      "elapsedMs": 129946,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:33.678Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 131,
+      "elapsedMs": 130952,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:34.684Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 132,
+      "elapsedMs": 131957,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:35.689Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 133,
+      "elapsedMs": 132963,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:36.695Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 134,
+      "elapsedMs": 133968,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:37.700Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 135,
+      "elapsedMs": 134974,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:38.705Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 136,
+      "elapsedMs": 135980,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:39.711Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 137,
+      "elapsedMs": 136987,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:40.719Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 138,
+      "elapsedMs": 137993,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:41.725Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 139,
+      "elapsedMs": 139000,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:42.732Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 140,
+      "elapsedMs": 140005,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:43.737Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 141,
+      "elapsedMs": 141012,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:44.744Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 142,
+      "elapsedMs": 142018,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:45.749Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 143,
+      "elapsedMs": 143025,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:46.756Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 144,
+      "elapsedMs": 144042,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:47.774Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 145,
+      "elapsedMs": 145048,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:48.780Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 146,
+      "elapsedMs": 146055,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:49.786Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 147,
+      "elapsedMs": 147060,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:50.792Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 148,
+      "elapsedMs": 148067,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:51.799Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 149,
+      "elapsedMs": 149075,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:52.806Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 150,
+      "elapsedMs": 150089,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:53.821Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 151,
+      "elapsedMs": 151095,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:54.827Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 152,
+      "elapsedMs": 152102,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:55.833Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 153,
+      "elapsedMs": 153109,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:56.841Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 154,
+      "elapsedMs": 154114,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:57.846Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 155,
+      "elapsedMs": 155121,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:58.853Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 156,
+      "elapsedMs": 156130,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:40:59.861Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 157,
+      "elapsedMs": 157138,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:00.870Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 158,
+      "elapsedMs": 158145,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:01.877Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 159,
+      "elapsedMs": 159152,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:02.883Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 160,
+      "elapsedMs": 160157,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:03.889Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 161,
+      "elapsedMs": 161162,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:04.894Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 162,
+      "elapsedMs": 162168,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:05.899Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 163,
+      "elapsedMs": 163179,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:06.911Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 164,
+      "elapsedMs": 164185,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:07.917Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 165,
+      "elapsedMs": 165194,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:08.926Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 166,
+      "elapsedMs": 166206,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:09.938Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 167,
+      "elapsedMs": 167213,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:10.945Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 168,
+      "elapsedMs": 168221,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:11.953Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 169,
+      "elapsedMs": 169226,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:12.958Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 170,
+      "elapsedMs": 170232,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:13.964Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 171,
+      "elapsedMs": 171238,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:14.970Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 172,
+      "elapsedMs": 172245,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:15.976Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 173,
+      "elapsedMs": 173251,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:16.983Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 174,
+      "elapsedMs": 174261,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:17.993Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 175,
+      "elapsedMs": 175269,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:19.001Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 176,
+      "elapsedMs": 176277,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:20.009Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 177,
+      "elapsedMs": 177285,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:21.016Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 178,
+      "elapsedMs": 178291,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:22.023Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 179,
+      "elapsedMs": 179299,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:23.030Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 180,
+      "elapsedMs": 180305,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:24.036Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 181,
+      "elapsedMs": 181312,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:25.044Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 182,
+      "elapsedMs": 182317,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:26.049Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 183,
+      "elapsedMs": 183324,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:27.056Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 184,
+      "elapsedMs": 184329,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:28.061Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 185,
+      "elapsedMs": 185334,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:29.066Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 186,
+      "elapsedMs": 186340,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:30.072Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 187,
+      "elapsedMs": 187348,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:31.080Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 188,
+      "elapsedMs": 188353,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:32.085Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 189,
+      "elapsedMs": 189360,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:33.092Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 190,
+      "elapsedMs": 190366,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:34.098Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 191,
+      "elapsedMs": 191372,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:35.104Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 192,
+      "elapsedMs": 192379,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:36.110Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 193,
+      "elapsedMs": 193389,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:37.121Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 194,
+      "elapsedMs": 194394,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:38.125Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 195,
+      "elapsedMs": 195401,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:39.132Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 196,
+      "elapsedMs": 196424,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:40.156Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 197,
+      "elapsedMs": 197437,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:41.169Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 198,
+      "elapsedMs": 198444,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:42.176Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 199,
+      "elapsedMs": 199450,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:43.181Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 200,
+      "elapsedMs": 200454,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:44.185Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 201,
+      "elapsedMs": 201459,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:45.190Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 202,
+      "elapsedMs": 202464,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:46.195Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 203,
+      "elapsedMs": 203469,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:47.201Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 204,
+      "elapsedMs": 204479,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:48.211Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 205,
+      "elapsedMs": 205485,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:49.216Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 206,
+      "elapsedMs": 206490,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:50.222Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 207,
+      "elapsedMs": 207496,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:51.228Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 208,
+      "elapsedMs": 208504,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:52.236Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 209,
+      "elapsedMs": 209509,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:53.241Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 210,
+      "elapsedMs": 210516,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:54.248Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 211,
+      "elapsedMs": 211522,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:55.254Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 212,
+      "elapsedMs": 212529,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:56.260Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 213,
+      "elapsedMs": 213533,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:57.265Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 214,
+      "elapsedMs": 214540,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:58.272Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 215,
+      "elapsedMs": 215545,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:41:59.277Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 216,
+      "elapsedMs": 216552,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:00.284Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 217,
+      "elapsedMs": 217560,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:01.291Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 218,
+      "elapsedMs": 218568,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:02.300Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 219,
+      "elapsedMs": 219576,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:03.308Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 220,
+      "elapsedMs": 220604,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:04.335Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 221,
+      "elapsedMs": 221610,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:05.341Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 222,
+      "elapsedMs": 222617,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:06.349Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 223,
+      "elapsedMs": 223622,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:07.354Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 224,
+      "elapsedMs": 224627,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:08.358Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 225,
+      "elapsedMs": 225654,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:09.386Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 226,
+      "elapsedMs": 226660,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:10.392Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 227,
+      "elapsedMs": 227679,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:11.410Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 228,
+      "elapsedMs": 228686,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:12.418Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 229,
+      "elapsedMs": 229693,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:13.424Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 230,
+      "elapsedMs": 230705,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:14.437Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 231,
+      "elapsedMs": 231712,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:15.444Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 232,
+      "elapsedMs": 232719,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:16.451Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 233,
+      "elapsedMs": 233727,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:17.459Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 234,
+      "elapsedMs": 234743,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:18.475Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 235,
+      "elapsedMs": 235755,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:19.487Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 236,
+      "elapsedMs": 236782,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:20.514Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 237,
+      "elapsedMs": 237790,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:21.521Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 238,
+      "elapsedMs": 238796,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:22.528Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 239,
+      "elapsedMs": 239801,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:23.532Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 240,
+      "elapsedMs": 240810,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:24.541Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 241,
+      "elapsedMs": 241817,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:25.548Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 242,
+      "elapsedMs": 242825,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:26.556Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 243,
+      "elapsedMs": 243841,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:27.573Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 244,
+      "elapsedMs": 244848,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:28.580Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 245,
+      "elapsedMs": 245862,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:29.594Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 246,
+      "elapsedMs": 246874,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:30.606Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 247,
+      "elapsedMs": 247880,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:31.612Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 248,
+      "elapsedMs": 248886,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:32.618Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 249,
+      "elapsedMs": 249896,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:33.628Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 250,
+      "elapsedMs": 250923,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:34.655Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 251,
+      "elapsedMs": 251940,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:35.671Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 252,
+      "elapsedMs": 252975,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:36.706Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 253,
+      "elapsedMs": 253980,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:37.712Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 254,
+      "elapsedMs": 255000,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:38.732Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 255,
+      "elapsedMs": 256021,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:39.752Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 256,
+      "elapsedMs": 257026,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:40.758Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 257,
+      "elapsedMs": 258032,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:41.764Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 258,
+      "elapsedMs": 259040,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:42.772Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 259,
+      "elapsedMs": 260047,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:43.779Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "retrying",
+      "attempt": 260,
+      "elapsedMs": 261056,
+      "category": "dns-transient",
+      "retryable": true,
+      "networkCodes": [
+        "ENOTFOUND"
+      ],
+      "at": "2026-12-20T07:42:44.787Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "completed",
+      "category": "identity-verified",
+      "attempt": 261,
+      "elapsedMs": 262437,
+      "at": "2026-12-20T07:42:46.169Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:20.661Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:20.697Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "status": "started",
+      "boundary": "native-installed-target",
+      "at": "2026-12-20T07:44:20.855Z"
+    },
+    {
+      "operation": "bundle-ticket-files",
+      "boundary": "native-installed-target",
+      "status": "recorded",
+      "files": [
+        {
+          "path": "Contents/Info.plist",
+          "size": 4088,
+          "sha256": "2278531de5a22e843bbf6d3f3dfd69cfa4168f1c4360c0fced235c8cc3b9d877"
+        },
+        {
+          "path": "Contents/CodeResources",
+          "size": 5433,
+          "sha256": "13b08675a5c73aeaac24ee0847dbb0be873c922dd9e874c4be99708651cc9d19"
+        },
+        {
+          "path": "Contents/_CodeSignature/CodeResources",
+          "size": 3708626,
+          "sha256": "7f8187ed27122bf9a84279936497072cbc6654d46db15089dc9f618a8100ec09"
+        }
+      ],
+      "at": "2026-12-20T07:44:20.864Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:20.865Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "bundle-xattr-names",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-20T07:44:20.879Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:20.882Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:20.889Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "gatekeeper-status",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "assessments enabled\n",
+      "stderr": "",
+      "at": "2026-12-20T07:44:20.902Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:20.904Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:20.906Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "codesign-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-20T07:44:22.893Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:22.895Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:22.896Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "stapler-validate",
+      "attempt": 1,
+      "maxAttempts": 3,
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "Processing: /Users/runner/work/_temp/railwise-frozen-update-gqJNFN/native-temp/workwise-native-updater-4wXfBE/Applications/RailWise AI.app\nProperties are {\n    NSURLIsDirectoryKey = 1;\n    NSURLIsPackageKey = 1;\n    NSURLIsSymbolicLinkKey = 0;\n    NSURLLocalizedTypeDescriptionKey = Application;\n    NSURLTypeIdentifierKey = \"com.apple.application-bundle\";\n    \"_NSURLIsApplicationKey\" = 1;\n}\nProps are {\n    cdhash = {length = 20, bytes = 0xbabee40dce5ce8530466077d840ed3fb8a419c25};\n    digestAlgorithm = 2;\n    flags = 65536;\n    secureTimestamp = \"2026-12-20 07:21:47 +0000\";\n    signingId = \"com.wangjiawei508.workgpt\";\n    teamId = R35G7F4A9U;\n}\nJSON Data is {\n    records =     (\n                {\n            recordName = \"2/2/babee40dce5ce8530466077d840ed3fb8a419c25\";\n        }\n    );\n}\n Headers: {\n    \"Content-Type\" = \"application/json\";\n}\nDomain is api.apple-cloudkit.com\nResponse is <NSHTTPURLResponse: 0x60000035cfc0> { URL: [URL redacted] } { Status Code: 200, Headers {\n    \"Alt-Svc\" =     (\n        \"h3=\\\":443\\\"; ma=2592000\"\n    );\n    \"Content-Encoding\" =     (\n        gzip\n    );\n    \"Content-Type\" =     (\n        \"application/json; charset=UTF-8\"\n    );\n    Date =     (\n        \"Sun, 20 Dec 2026 07:44:23 GMT\"\n    );\n    Server =     (\n        \"AppleHttpServer/382f421f086b\"\n    );\n    \"Strict-Transport-Security\" =     (\n        \"max-age=31536000; includeSubDomains;\"\n    );\n    Via =     (\n        \"xrail:icloud-xrail-group68-ext-59c58b5bc9-dwtmh:8301:26R430:grp68,631194250daa17e24277dea86cf30319:6d8b31e28c1dc898242bf8d0f1e2e450:ussjc1\"\n    );\n    \"access-control-expose-headers\" =     (\n        \"X-Apple-Request-UUID,X-Responding-Instance,Via\"\n    );\n    \"x-apple-cloudkit-version\" =     (\n        \"1.0\"\n    );\n    \"x-apple-edge-response-time\" =     (\n        71\n    );\n    \"x-apple-request-uuid\" =     (\n        \"00731587-53ee-46c2-bce2-86d6517c21eb\"\n    );\n    \"x-apple-user-partition\" =     (\n        63\n    );\n    \"x-responding-instance\" =     (\n        \"ckdatabasews:461112158:prod_p63_ckdatabasews_100percent_56947ccc66_p5v8m:8080:2648B184:590fd14bcc60dd66732dee398dfabb7516b044bd\"\n    );\n} }\nSize of data is 7857\nJSON Response is: {\n    records =     (\n                {\n            created =             {\n                deviceID = 2;\n                timestamp = 1797751671923;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            deleted = 0;\n            fields =             {\n                signedTicket =                 {\n                    type = BYTES;\n                    value = \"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\";\n                };\n            };\n            modified =             {\n                deviceID = 2;\n                timestamp = 1797751671923;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            pluginFields =             {\n            };\n            recordChangeTag = mxvixfu7;\n            recordName = \"2/2/babee40dce5ce8530466077d840ed3fb8a419c25\";\n            recordType = DeveloperIDTicket;\n        }\n    );\n}\nDownloaded ticket has been stored at file:///var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/00731587-53ee-46c2-bce2-86d6517c21eb.ticket.\nThe validate action worked!\n",
+      "stderr": "",
+      "at": "2026-12-20T07:44:23.173Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:23.175Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:23.177Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "codesign-preflight-seal-identity",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "Executable=/Users/runner/work/_temp/railwise-frozen-update-gqJNFN/native-temp/workwise-native-updater-4wXfBE/Applications/RailWise AI.app/Contents/MacOS/RailWise AI\nIdentifier=com.wangjiawei508.workgpt\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=453 flags=0x10000(runtime) hashes=3+7 location=embedded\nVersionPlatform=1\nVersionMin=786432\nVersionSDK=1705216\nHash type=sha256 size=32\nCandidateCDHash sha256=babee40dce5ce8530466077d840ed3fb8a419c25\nCandidateCDHashFull sha256=babee40dce5ce8530466077d840ed3fb8a419c25e20e3d3330b0e4e05ba5a2a5\nHash choices=sha256\nCMSDigest=babee40dce5ce8530466077d840ed3fb8a419c25e20e3d3330b0e4e05ba5a2a5\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=16384\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=babee40dce5ce8530466077d840ed3fb8a419c25\nSignature size=9113\nAuthority=Developer ID Application: Ningbo Ruiwei Engineering Technology Co., Ltd. (R35G7F4A9U)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=Dec 20, 2026 at 7:21:47 AM\nNotarization Ticket=stapled\nInfo.plist entries=33\nTeamIdentifier=R35G7F4A9U\nRuntime Version=26.5.0\nSealed Resources version=2 rules=13 files=10493\nInternal requirements count=1 size=188\n",
+      "at": "2026-12-20T07:44:23.246Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:23.248Z"
+    },
+    {
+      "operation": "bundle-preflight-seal-check",
+      "boundary": "native-installed-target",
+      "status": "verified",
+      "reason": "exact-target-identity-and-bytes",
+      "at": "2026-12-20T07:44:23.251Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:23.253Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "gatekeeper-assess",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "/Users/runner/work/_temp/railwise-frozen-update-gqJNFN/native-temp/workwise-native-updater-4wXfBE/Applications/RailWise AI.app: accepted\nsource=Notarized Developer ID\n",
+      "at": "2026-12-20T07:44:25.492Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:25.494Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:25.496Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "codesign-installed-seal-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-20T07:44:27.323Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:27.327Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:27.328Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "codesign-installed-seal-identity",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "Executable=/Users/runner/work/_temp/railwise-frozen-update-gqJNFN/native-temp/workwise-native-updater-4wXfBE/Applications/RailWise AI.app/Contents/MacOS/RailWise AI\nIdentifier=com.wangjiawei508.workgpt\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=453 flags=0x10000(runtime) hashes=3+7 location=embedded\nVersionPlatform=1\nVersionMin=786432\nVersionSDK=1705216\nHash type=sha256 size=32\nCandidateCDHash sha256=babee40dce5ce8530466077d840ed3fb8a419c25\nCandidateCDHashFull sha256=babee40dce5ce8530466077d840ed3fb8a419c25e20e3d3330b0e4e05ba5a2a5\nHash choices=sha256\nCMSDigest=babee40dce5ce8530466077d840ed3fb8a419c25e20e3d3330b0e4e05ba5a2a5\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=16384\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=babee40dce5ce8530466077d840ed3fb8a419c25\nSignature size=9113\nAuthority=Developer ID Application: Ningbo Ruiwei Engineering Technology Co., Ltd. (R35G7F4A9U)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=Dec 20, 2026 at 7:21:47 AM\nNotarization Ticket=stapled\nInfo.plist entries=33\nTeamIdentifier=R35G7F4A9U\nRuntime Version=26.5.0\nSealed Resources version=2 rules=13 files=10493\nInternal requirements count=1 size=188\n",
+      "at": "2026-12-20T07:44:27.396Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:27.398Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "boundary": "native-installed-target",
+      "status": "completed",
+      "at": "2026-12-20T07:44:27.402Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:27.404Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:27.467Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "started",
+      "timeoutMs": 300000,
+      "at": "2026-12-20T07:44:28.308Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:29.532Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "started",
+      "timeoutMs": 300000,
+      "at": "2026-12-20T07:44:29.544Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:30.619Z"
+    },
+    {
+      "operation": "real-native-update-and-historical-readback",
+      "status": "completed",
+      "at": "2026-12-20T07:44:30.645Z"
+    },
+    {
+      "operation": "ps",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:30.665Z"
+    },
+    {
+      "operation": "ps",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:30.734Z"
+    },
+    {
+      "operation": "ps",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-20T07:44:30.736Z"
+    },
+    {
+      "operation": "ps",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-20T07:44:30.773Z"
+    },
+    {
+      "operation": "owned-resource-cleanup",
+      "status": "completed",
+      "at": "2026-12-20T07:44:36.002Z"
+    }
+  ],
+  "privatePackage": {
+    "sourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+    "artifactRunId": 50592580882,
+    "artifactName": "release-mac",
+    "files": [
+      {
+        "name": "RailWise-AI-0.6.4-mac-arm64.dmg",
+        "platform": "darwin-arm64",
+        "artifact": "release-mac",
+        "size": 417903875,
+        "sha256": "4ef5d22425fdda37f09a6164c4ff106715a08dc3f13c09e786130c973a68dace"
+      },
+      {
+        "name": "RailWise-AI-0.6.4-mac-arm64.zip",
+        "platform": "darwin-arm64",
+        "artifact": "release-mac",
+        "size": 424858045,
+        "sha256": "ef92728f384d058d6840bb4ff442b8170d07045a4380234c0f450f0d0fa0ca66"
+      },
+      {
+        "name": "RailWise-AI-0.6.4-mac-x64.dmg",
+        "platform": "darwin-x64",
+        "artifact": "release-mac",
+        "size": 426039983,
+        "sha256": "6f41ae36fcbd073629161af7fd442858ec93df841108bb9c8a9b6d41493d3da2"
+      },
+      {
+        "name": "RailWise-AI-0.6.4-mac-x64.zip",
+        "platform": "darwin-x64",
+        "artifact": "release-mac",
+        "size": 433319551,
+        "sha256": "6720e8f8061977e566f7b748afe800190ad525ffa4e06dee5db824dc46dabccf"
+      },
+      {
+        "name": "latest-mac.yml",
+        "platform": "darwin",
+        "artifact": "release-mac",
+        "size": 839,
+        "sha256": "bc4b82760a7483bf543ba1050812bd5df995ed296442ec9aa4f6e646b861ffc8"
+      }
+    ]
+  },
+  "baselineAsset": {
+    "tag": "v0.6.3",
+    "name": "RailWise-AI-0.6.3-mac-Apple-Silicon.dmg",
+    "sha256": "309f463697e03e1eb9ef6801eb92682b902f01b2becdd861cff018dd94c18194",
+    "size": 417801948
+  },
+  "baselineIdentity": {
+    "version": "0.6.3",
+    "bundleId": "com.wangjiawei508.workgpt",
+    "signature": "verified",
+    "stapledNotarization": "verified",
+    "gatekeeper": "accepted",
+    "gatekeeperAssessments": "enabled",
+    "gatekeeperSource": "Notarized Developer ID",
+    "designatedRequirement": "designated => identifier \"com.wangjiawei508.workgpt\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = R35G7F4A9U"
+  },
+  "targetIdentity": {
+    "version": "0.6.4",
+    "bundleId": "com.wangjiawei508.workgpt",
+    "signature": "verified",
+    "stapledNotarization": "verified",
+    "gatekeeper": "accepted",
+    "gatekeeperAssessments": "enabled",
+    "gatekeeperSource": "Notarized Developer ID",
+    "designatedRequirement": "designated => identifier \"com.wangjiawei508.workgpt\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = R35G7F4A9U"
+  },
+  "targetZipSha256": "ef92728f384d058d6840bb4ff442b8170d07045a4380234c0f450f0d0fa0ca66",
+  "targetAsarSha256": "4eb49d274b9c79fecb13c154b42800f0548ab49bc5473a6f34871d35d75b56ce",
+  "targetServiceIdentity": {
+    "schemaVersion": 1,
+    "packageVersion": "0.6.4",
+    "packageSourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+    "asarSha256": "4eb49d274b9c79fecb13c154b42800f0548ab49bc5473a6f34871d35d75b56ce",
+    "layout": "asar-unpacked",
+    "serviceSourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+    "serviceTreeSha256": "f4c81cf3ecd5149d14082fe998db943e507f4844bd87b8692ed9076372ff6063",
+    "modules": [
+      {
+        "path": "dist/engineering/engineering-service.js",
+        "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+      },
+      {
+        "path": "dist/engineering/survey-service.js",
+        "sha256": "5e91e8dfefa222d40df561a45503ff3b2d038e0f98cc285bc56befe9f0036263"
+      }
+    ],
+    "dependencies": [
+      {
+        "name": "better-sqlite3",
+        "path": "app.asar.unpacked/node_modules/better-sqlite3/package.json",
+        "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+        "treeSha256": "df5cbfd1a2246a5960d77157fbc5afa7180efd96dd29eb512179aeb9f15bb389"
+      },
+      {
+        "name": "jszip",
+        "path": "app.asar.unpacked/kun/node_modules/jszip/package.json",
+        "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+        "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+      },
+      {
+        "name": "pdfkit",
+        "path": "app.asar.unpacked/kun/node_modules/pdfkit/package.json",
+        "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+        "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+      },
+      {
+        "name": "zod",
+        "path": "app.asar.unpacked/kun/node_modules/zod/package.json",
+        "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+        "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+      },
+      {
+        "name": "better-sqlite3-native",
+        "path": "app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+        "sha256": "df079bcdf69984f451faf1bfbe78a4e886160089bd26cefc4eadc61c905b80cb"
+      }
+    ]
+  },
+  "cloudflared": {
+    "version": "2026.10.0",
+    "name": "cloudflared-darwin-arm64.tgz",
+    "size": 19809074,
+    "sha256": "a2f79ff7b9420aa537d74af239f376da170bbabeb529aec416002adac6a72e70"
+  },
+  "dataSeed": {
+    "schemaVersion": 1,
+    "mode": "seed",
+    "status": "passed",
+    "projects": 1,
+    "networks": 1,
+    "adjustments": 1,
+    "monitoringDatasets": 1,
+    "sourceSha256": "4281cc7a10673570756867e8c8665f22f82611839bd34c396a5eba9dbb89d9f0",
+    "serviceSource": "source-bound-compatibility-service",
+    "serviceIdentity": {
+      "schemaVersion": 1,
+      "packageVersion": "0.6.3",
+      "packageSourceHead": "95c6aac5c3d76b1f018f15bca16e95e0e061712d",
+      "asarSha256": "68e03d920b3e49d72bc0fde1dfe48c26c74178bda692a2220de354baf6397447",
+      "layout": "source-compatibility",
+      "serviceSourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+      "serviceTreeSha256": "f4c81cf3ecd5149d14082fe998db943e507f4844bd87b8692ed9076372ff6063",
+      "modules": [
+        {
+          "path": "dist/engineering/engineering-service.js",
+          "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+        },
+        {
+          "path": "dist/engineering/survey-service.js",
+          "sha256": "5e91e8dfefa222d40df561a45503ff3b2d038e0f98cc285bc56befe9f0036263"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "better-sqlite3",
+          "path": "node_modules/better-sqlite3/package.json",
+          "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+          "treeSha256": "fa7d2f04d8e5c8fd4cf6b162776388d8a6dec42f24659b2c6a795f86d0e788ed"
+        },
+        {
+          "name": "jszip",
+          "path": "node_modules/jszip/package.json",
+          "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+          "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+        },
+        {
+          "name": "pdfkit",
+          "path": "node_modules/pdfkit/package.json",
+          "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+          "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+        },
+        {
+          "name": "zod",
+          "path": "node_modules/zod/package.json",
+          "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+          "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+        },
+        {
+          "name": "better-sqlite3-native",
+          "path": "node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+          "sha256": "c7e72c5f2d62f11b888ed852d8481490e0fda0caacd5a181b29c527f2b05e2a5"
+        }
+      ]
+    },
+    "taskContinuity": {
+      "status": "passed",
+      "taskStates": [
+        "paused",
+        "waiting_user"
+      ],
+      "pendingInputs": 2,
+      "pendingQuestions": 1,
+      "drafts": 1,
+      "readableThreads": 2,
+      "preservedMessages": 2,
+      "draftSha256": "20b98f4c517d24ca720029805608e6823e3cc17d8e56dc8317d0cccca615ece2",
+      "baselineSha256": "3322d8c124e80ddbe36641deb5e4f1541c90d4fc86a396b8156ce046b4d90620",
+      "candidateReceiptStatus": "succeeded",
+      "scope": "Selected package TaskRunRepository and real document candidate tool, reopened in independent packaged Electron processes; no model request or external operation."
+    },
+    "scope": "Synthetic IN2 and CSV storage continuity. Seed uses frozen-source compatibility services with the official 0.6.3 Electron runtime and packaged SQLite ABI; both target readbacks use the frozen target services. This does not certify migration of arbitrary 0.6.3 schemas, field data, vendor interoperability, report/signature migration or live credential/plugin execution."
+  },
+  "tunnelConnectionReadiness": {
+    "attempts": 8,
+    "elapsedMs": 3539,
+    "provisioningAttempts": 1
+  },
+  "frozenManifestReadiness": {
+    "attempts": 261,
+    "elapsedMs": 262437,
+    "manifestSha256": "bc4b82760a7483bf543ba1050812bd5df995ed296442ec9aa4f6e646b861ffc8"
+  },
+  "strictNonceProbe": {
+    "nonceSha256": "d55a546427b457fb9e1b35c78c95e74cdb3ff507e1663c9ca8ddc217d75227a3",
+    "strictProbeRequired": true
+  },
+  "installedIdentity": {
+    "version": "0.6.4",
+    "bundleId": "com.wangjiawei508.workgpt",
+    "signature": "verified",
+    "stapledNotarization": "verified",
+    "gatekeeper": "accepted",
+    "gatekeeperAssessments": "enabled",
+    "gatekeeperSource": "Notarized Developer ID",
+    "designatedRequirement": "designated => identifier \"com.wangjiawei508.workgpt\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = R35G7F4A9U"
+  },
+  "installedAsarSha256": "4eb49d274b9c79fecb13c154b42800f0548ab49bc5473a6f34871d35d75b56ce",
+  "dataReadback": {
+    "schemaVersion": 1,
+    "mode": "verify",
+    "status": "passed",
+    "projects": 1,
+    "networks": 1,
+    "adjustments": 1,
+    "monitoringDatasets": 1,
+    "sourceSha256": "4281cc7a10673570756867e8c8665f22f82611839bd34c396a5eba9dbb89d9f0",
+    "serviceSource": "target-package",
+    "serviceIdentity": {
+      "schemaVersion": 1,
+      "packageVersion": "0.6.4",
+      "packageSourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+      "asarSha256": "4eb49d274b9c79fecb13c154b42800f0548ab49bc5473a6f34871d35d75b56ce",
+      "layout": "asar-unpacked",
+      "serviceSourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+      "serviceTreeSha256": "f4c81cf3ecd5149d14082fe998db943e507f4844bd87b8692ed9076372ff6063",
+      "modules": [
+        {
+          "path": "dist/engineering/engineering-service.js",
+          "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+        },
+        {
+          "path": "dist/engineering/survey-service.js",
+          "sha256": "5e91e8dfefa222d40df561a45503ff3b2d038e0f98cc285bc56befe9f0036263"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "better-sqlite3",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/package.json",
+          "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+          "treeSha256": "df5cbfd1a2246a5960d77157fbc5afa7180efd96dd29eb512179aeb9f15bb389"
+        },
+        {
+          "name": "jszip",
+          "path": "app.asar.unpacked/kun/node_modules/jszip/package.json",
+          "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+          "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+        },
+        {
+          "name": "pdfkit",
+          "path": "app.asar.unpacked/kun/node_modules/pdfkit/package.json",
+          "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+          "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+        },
+        {
+          "name": "zod",
+          "path": "app.asar.unpacked/kun/node_modules/zod/package.json",
+          "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+          "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+        },
+        {
+          "name": "better-sqlite3-native",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+          "sha256": "df079bcdf69984f451faf1bfbe78a4e886160089bd26cefc4eadc61c905b80cb"
+        }
+      ]
+    },
+    "taskContinuity": {
+      "status": "passed",
+      "taskStates": [
+        "paused",
+        "waiting_user"
+      ],
+      "pendingInputs": 2,
+      "pendingQuestions": 1,
+      "drafts": 1,
+      "readableThreads": 2,
+      "preservedMessages": 2,
+      "draftSha256": "20b98f4c517d24ca720029805608e6823e3cc17d8e56dc8317d0cccca615ece2",
+      "baselineSha256": "3322d8c124e80ddbe36641deb5e4f1541c90d4fc86a396b8156ce046b4d90620",
+      "candidateReceiptStatus": "succeeded",
+      "scope": "Selected package TaskRunRepository and real document candidate tool, reopened in independent packaged Electron processes; no model request or external operation."
+    },
+    "scope": "Synthetic IN2 and CSV storage continuity. Seed uses frozen-source compatibility services with the official 0.6.3 Electron runtime and packaged SQLite ABI; both target readbacks use the frozen target services. This does not certify migration of arbitrary 0.6.3 schemas, field data, vendor interoperability, report/signature migration or live credential/plugin execution."
+  },
+  "dataRestartReadback": {
+    "schemaVersion": 1,
+    "mode": "verify",
+    "status": "passed",
+    "projects": 1,
+    "networks": 1,
+    "adjustments": 1,
+    "monitoringDatasets": 1,
+    "sourceSha256": "4281cc7a10673570756867e8c8665f22f82611839bd34c396a5eba9dbb89d9f0",
+    "serviceSource": "target-package",
+    "serviceIdentity": {
+      "schemaVersion": 1,
+      "packageVersion": "0.6.4",
+      "packageSourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+      "asarSha256": "4eb49d274b9c79fecb13c154b42800f0548ab49bc5473a6f34871d35d75b56ce",
+      "layout": "asar-unpacked",
+      "serviceSourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+      "serviceTreeSha256": "f4c81cf3ecd5149d14082fe998db943e507f4844bd87b8692ed9076372ff6063",
+      "modules": [
+        {
+          "path": "dist/engineering/engineering-service.js",
+          "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+        },
+        {
+          "path": "dist/engineering/survey-service.js",
+          "sha256": "5e91e8dfefa222d40df561a45503ff3b2d038e0f98cc285bc56befe9f0036263"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "better-sqlite3",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/package.json",
+          "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+          "treeSha256": "df5cbfd1a2246a5960d77157fbc5afa7180efd96dd29eb512179aeb9f15bb389"
+        },
+        {
+          "name": "jszip",
+          "path": "app.asar.unpacked/kun/node_modules/jszip/package.json",
+          "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+          "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+        },
+        {
+          "name": "pdfkit",
+          "path": "app.asar.unpacked/kun/node_modules/pdfkit/package.json",
+          "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+          "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+        },
+        {
+          "name": "zod",
+          "path": "app.asar.unpacked/kun/node_modules/zod/package.json",
+          "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+          "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+        },
+        {
+          "name": "better-sqlite3-native",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+          "sha256": "df079bcdf69984f451faf1bfbe78a4e886160089bd26cefc4eadc61c905b80cb"
+        }
+      ]
+    },
+    "taskContinuity": {
+      "status": "passed",
+      "taskStates": [
+        "paused",
+        "waiting_user"
+      ],
+      "pendingInputs": 2,
+      "pendingQuestions": 1,
+      "drafts": 1,
+      "readableThreads": 2,
+      "preservedMessages": 2,
+      "draftSha256": "20b98f4c517d24ca720029805608e6823e3cc17d8e56dc8317d0cccca615ece2",
+      "baselineSha256": "3322d8c124e80ddbe36641deb5e4f1541c90d4fc86a396b8156ce046b4d90620",
+      "candidateReceiptStatus": "succeeded",
+      "scope": "Selected package TaskRunRepository and real document candidate tool, reopened in independent packaged Electron processes; no model request or external operation."
+    },
+    "scope": "Synthetic IN2 and CSV storage continuity. Seed uses frozen-source compatibility services with the official 0.6.3 Electron runtime and packaged SQLite ABI; both target readbacks use the frozen target services. This does not certify migration of arbitrary 0.6.3 schemas, field data, vendor interoperability, report/signature migration or live credential/plugin execution."
+  },
+  "configReferences": {
+    "status": "byte-preserved",
+    "kinds": [
+      "disabled MCP",
+      "plugin manifest reference",
+      "Skill text",
+      "inert credential reference"
+    ],
+    "scope": "Stored bytes only; updater acceptance exits before configuration activation. No real credential, plugin activation or complete catalog migration is certified."
+  },
+  "separateSentinelPreserved": true,
+  "feedRequests": {
+    "manifest": 2,
+    "zip": 1,
+    "rejected": 0,
+    "bytesServed": 424858045
+  },
+  "frozenManifestSha256": "bc4b82760a7483bf543ba1050812bd5df995ed296442ec9aa4f6e646b861ffc8",
+  "nativeReportSha256": "d5a03ebacebee52c30d031dc8a48cf370b1520dd84e2d65ec8c1b3ec802e6844"
+}
