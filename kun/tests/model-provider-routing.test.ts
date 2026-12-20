@@ -81,7 +81,7 @@ describe('configured provider identity over real HTTP', () => {
   })
   it('prices the selected model rather than the first model of its provider', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: '5' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100 } }), { headers: { 'content-type': 'application/json' } }))
-    const route = { id: 'deepseek', apiKey: '', baseUrl: 'https://api.deepseek.com', endpointFormat: 'chat_completions' as const, model: 'deepseek-flash' }
+    const route = { id: 'deepseek', apiKey: 'synthetic-deepseek-key', baseUrl: 'https://api.deepseek.com', endpointFormat: 'chat_completions' as const, model: 'deepseek-flash' }
     const router = new ProviderRoutingModelClient(new DeepseekCompatModelClient(route), [route])
     const chunks = []
     for await (const chunk of router.stream(request('deepseek', 'deepseek-v4-pro'))) chunks.push(chunk)
