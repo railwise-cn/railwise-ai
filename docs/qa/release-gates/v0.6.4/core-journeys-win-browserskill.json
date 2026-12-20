@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.6.4",
+  "sourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "55e252d9d397e44b74e6fffa552376b6a5e583ef4c9647f3f554cedc4c28f820",
+  "installedAsarSha256": "de862f5d9ca40c8dfd1eba21e7b7a771f2aa13a55c24ea908dea986e09606526",
+  "buildRunId": 50592580882,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "browserskill-fallback",
+      "method": "real-browser-ui",
+      "status": "passed",
+      "evidence": "windows-install-smoke.json records the task origin bound to the original chat, a separate execution thread, a denied direct fetch, a verified DOM read through the pinned Chrome extension, and an editable PPTX opened from the original chat.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "8c608561fbbab94a7ab821192f3778b3557e95ac2a3f1e3013d6ce06f542491c"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "5ac228c13958b4c78984f436a1006fd1b2da2cc5",
+    "runId": 50598101570,
+    "runAttempt": 1
+  }
+}
