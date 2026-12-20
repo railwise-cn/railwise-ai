@@ -5184,6 +5184,7 @@
   "browserSkillChromeExtension": "Install Chrome extension",
   "browserSkillBrowser": "Connected browser",
   "browserSkillChooseBrowser": "Select a connected browser",
+  "browserSkillBrowserIdentityHint": "Chromium-based browsers such as ego report as chrome; match them by the extension popup Instance ID (#xxxx) or browser version, or set a Browser Alias in the extension popup.",
   "browserSkillOrigins": "Default sites allowed for tasks",
   "browserSkillOriginsHelp": "Enter one exact origin per line. Explicit URLs in a task also establish that task’s site scope.",
   "browserSkillAllowInteraction": "Allow page interaction. Actions that may modify website data remain subject to task approval.",

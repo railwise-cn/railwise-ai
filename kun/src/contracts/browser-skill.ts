@@ -44,6 +44,7 @@ export const BrowserInstance = z.object({
   id: z.string().min(1).max(512),
   name: z.string().max(200),
   label: z.string().max(200),
+  browserVersion: z.string().max(64).optional(),
   extensionVersion: z.string().max(64),
   protocolVersion: z.string().max(64),
   connected: z.boolean(),

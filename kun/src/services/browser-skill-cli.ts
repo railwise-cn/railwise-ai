@@ -97,7 +97,11 @@ export function parseBrowserStatus(value: unknown): { daemonVersion?: string; pr
   const daemonVersion = typeof status.daemon_version === 'string' && status.daemon_version.trim() ? status.daemon_version.trim() : undefined
   return { ...(daemonVersion ? { daemonVersion } : {}), protocolVersion: status.protocol_version, pid: Number(status.pid), browsers: status.browsers.map(value => {
     const browser = object(value)
+    const browserVersion = typeof browser.browser_version === 'string' && browser.browser_version.trim()
+      ? browser.browser_version.trim()
+      : undefined
     return BrowserInstance.parse({ id: browser.instance_id, name: browser.browser_name ?? '', label: browser.label ?? '',
+      ...(browserVersion ? { browserVersion } : {}),
       extensionVersion: browser.extension_version ?? '', protocolVersion: browser.extension_protocol_version ?? '',
       connected: browser.unresponsive !== true, versionSkew: browser.version_skew === true })
   }) }

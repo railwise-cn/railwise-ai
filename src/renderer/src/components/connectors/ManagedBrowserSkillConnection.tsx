@@ -62,8 +62,18 @@ export function ManagedBrowserSkillConnection({ onChanged }: { onChanged?: () =>
     <label className="block space-y-1"><span>{t('browserSkillBrowser')}</span>
       <select className="h-9 w-full rounded-lg border border-ds-border bg-ds-main px-3" value={browser} disabled={busy} onChange={event => setBrowser(event.target.value)}>
         <option value="">{t('browserSkillChooseBrowser')}</option>
-        {status?.browsers.map(item => <option key={item.id} value={item.id} disabled={!item.connected}>{item.name}{item.label ? ` · ${item.label}` : ''} · {item.extensionVersion}</option>)}
+        {status?.browsers.map(item => {
+          const majorVersion = item.browserVersion?.split('.')[0]?.trim()
+          const idSuffix = item.id ? ` · #${item.id}` : ''
+          const versionTag = majorVersion ? ` (v${majorVersion})` : ''
+          return (
+            <option key={item.id} value={item.id} disabled={!item.connected}>
+              {item.name}{item.label ? ` · ${item.label}` : ''}{idSuffix}{versionTag} · {item.extensionVersion}
+            </option>
+          )
+        })}
       </select>
+      <span className="block text-ds-muted">{t('browserSkillBrowserIdentityHint')}</span>
     </label>
     <label className="block space-y-1"><span>{t('browserSkillOrigins')}</span>
       <textarea className="min-h-20 w-full rounded-lg border border-ds-border bg-ds-main px-3 py-2" value={origins} disabled={busy} placeholder="https://example.com" onChange={event => setOrigins(event.target.value)} />

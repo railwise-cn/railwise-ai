@@ -47,11 +47,17 @@ describe('BrowserSkill setup uses real capability stages', () => {
   })
   it('shows a verified browser and preserves the saved narrow scope when submitting', async () => {
     const configured = status({ enabled: true, state: 'ready', browserInstanceId: 'test-browser', revision: 4, origins: ['https://example.com'], interaction: 'observe',
-      browsers: [{ id: 'test-browser', name: 'Chrome', label: '测试', extensionVersion: '0.4.0', protocolVersion: '1.7', connected: true, versionSkew: false }] })
+      browsers: [
+        { id: 'test-browser', name: 'Chrome', label: '测试', browserVersion: '159.0.0.0', extensionVersion: '0.7.1', protocolVersion: '2.1', connected: true, versionSkew: false },
+        { id: '781ba19e', name: 'chrome', label: '', browserVersion: '158.0.0.0', extensionVersion: '0.7.1', protocolVersion: '2.1', connected: true, versionSkew: false }
+      ] })
     api.diagnoseBrowserSkill.mockResolvedValue(configured)
     api.configureBrowserSkill.mockResolvedValue(status({ ...configured.status, revision: 5 }))
     await render()
     expect(container.textContent).toContain('浏览器连接检查通过')
+    expect(container.textContent).toContain('#781ba19e (v158)')
+    expect(container.textContent).toContain('#test-browser (v159)')
+    expect(container.textContent).toContain('ego')
     await click('保存连接与范围')
     expect(api.configureBrowserSkill).toHaveBeenCalledWith({ enabled: true, browserInstanceId: 'test-browser', origins: ['https://example.com'], interaction: 'observe', expectedRevision: 4 })
     expect(api.connectBrowserSkill).not.toHaveBeenCalled()

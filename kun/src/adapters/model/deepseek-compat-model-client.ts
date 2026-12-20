@@ -228,6 +228,14 @@ export class DeepseekCompatModelClient implements ModelClient {
       yield { kind: 'error', message: 'request was aborted before start' }
       return
     }
+    if (isDeepSeekHost(this.config.baseUrl) && !this.config.apiKey.trim()) {
+      yield {
+        kind: 'error',
+        code: 'invalid_api_key',
+        message: '未配置 DeepSeek API Key，请前往「设置 → 供应商」填写有效的 API Key 后重试。'
+      }
+      return
+    }
     const endpointFormat = this.endpointFormat()
     const url = buildModelEndpointUrl(this.config.baseUrl, endpointFormat)
     const stream = request.stream ?? !this.config.nonStreaming
@@ -235,7 +243,7 @@ export class DeepseekCompatModelClient implements ModelClient {
     const headers = this.buildHeaders(stream, endpointFormat)
     let result = await this.postChatCompletion(url, headers, body, request.abortSignal)
     if (result.kind === 'error') {
-      yield { kind: 'error', message: result.message }
+      yield { kind: 'error', message: result.message, ...(result.code ? { code: result.code } : {}) }
       return
     }
     let response = result.response
@@ -251,7 +259,7 @@ export class DeepseekCompatModelClient implements ModelClient {
       }
       result = await this.postChatCompletion(url, headers, body, request.abortSignal)
       if (result.kind === 'error') {
-        yield { kind: 'error', message: result.message }
+        yield { kind: 'error', message: result.message, ...(result.code ? { code: result.code } : {}) }
         return
       }
       response = result.response
@@ -270,7 +278,7 @@ export class DeepseekCompatModelClient implements ModelClient {
         })
         const retry = await this.postChatCompletion(url, headers, retryBody, request.abortSignal)
         if (retry.kind === 'error') {
-          yield { kind: 'error', message: retry.message }
+          yield { kind: 'error', message: retry.message, ...(retry.code ? { code: retry.code } : {}) }
           return
         }
         response = retry.response
@@ -325,7 +333,7 @@ export class DeepseekCompatModelClient implements ModelClient {
     headers: Record<string, string>,
     body: Record<string, unknown>,
     signal: AbortSignal
-  ): Promise<{ kind: 'response'; response: Response } | { kind: 'error'; message: string }> {
+  ): Promise<{ kind: 'response'; response: Response } | { kind: 'error'; message: string; code?: string }> {
     try {
       const response = await this.fetchImpl(url, {
         method: 'POST',
@@ -335,8 +343,53 @@ export class DeepseekCompatModelClient implements ModelClient {
       })
       return { kind: 'response', response }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return { kind: 'error', message: `model request failed: ${message}` }
+      const detail = formatFetchErrorDetail(error)
+      // DeepSeek's edge gateway resets TCP connections (ECONNRESET / EPIPE) when an
+      // unauthenticated or invalid-key request uploads a large body (>128 KB). Probe
+      // the lightweight /models endpoint so the user gets the real HTTP 401/402/403
+      // reason instead of an opaque "fetch failed".
+      if (
+        !signal.aborted &&
+        isDeepSeekHost(this.config.baseUrl) &&
+        /fetch failed|ECONNRESET|EPIPE|UND_ERR_SOCKET/i.test(detail)
+      ) {
+        const authProbe = await this.probeDeepSeekAuthStatus(headers, signal)
+        if (authProbe) {
+          return { kind: 'error', code: authProbe.code, message: authProbe.message }
+        }
+      }
+      return { kind: 'error', message: `model request failed: ${detail}` }
+    }
+  }
+
+  private async probeDeepSeekAuthStatus(
+    headers: Record<string, string>,
+    signal: AbortSignal
+  ): Promise<{ code: string; message: string } | null> {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 3_000)
+    const onAbort = (): void => controller.abort()
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      const base = this.config.baseUrl.trim().replace(/\/+$/, '')
+      const probeUrl = base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`
+      const probeHeaders: Record<string, string> = { Accept: 'application/json' }
+      if (headers.Authorization) probeHeaders.Authorization = headers.Authorization
+      const response = await this.fetchImpl(probeUrl, {
+        method: 'GET',
+        headers: probeHeaders,
+        signal: controller.signal
+      })
+      if (response.status === 401 || response.status === 402 || response.status === 403) {
+        const text = await response.text().catch(() => '')
+        return this.classifyHttpError(response.status, text)
+      }
+      return null
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', onAbort)
     }
   }
 
@@ -2679,6 +2732,19 @@ function limitHistoryPreservingCompaction(history: TurnItem[], windowSize: numbe
     return windowSize <= 1 ? [item] : [item, ...history.slice(-(windowSize - 1))]
   }
   return limited
+}
+
+function formatFetchErrorDetail(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  const cause = error instanceof Error ? (error as Error & { cause?: unknown }).cause : undefined
+  if (!cause) return message
+  const causeCode = typeof (cause as { code?: unknown }).code === 'string' ? (cause as { code: string }).code : undefined
+  const causeMessage = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : undefined
+  const extra = [causeCode, causeMessage && causeMessage !== causeCode ? causeMessage : undefined]
+    .filter(Boolean)
+    .join(': ')
+  if (!extra || message.includes(extra)) return message
+  return `${message} (${extra})`
 }
 
 function isTransientHttpRetryStatus(status: number): boolean {

@@ -350,7 +350,9 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
       ? t('taskBudgetPausedDetail')
       : task.status === 'waiting_user' && isExecutionGrantExpiredCapability(capability) && rawReason === capability.message
         ? t('capabilityExecutionGrantExpiredSummary')
-        : activity?.presentation?.reason && (task.presentation || !legacyReason) ? t(taskReasonKey(activity.presentation.reason)) : legacyReason
+        : activity?.presentation?.reason && (activity.presentation.reason === 'execution_failed' ? !legacyReason : (task.presentation || !legacyReason))
+          ? t(taskReasonKey(activity.presentation.reason))
+          : legacyReason
   const statusIcon = running ? <Loader2 className="h-4 w-4 animate-spin text-accent" /> : task.status === 'completed' ? <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> :
     isBudgetStopped ? <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" /> :
     taskNeedsAttention(task) ? <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" /> : <PauseCircle className="h-4 w-4 text-ds-muted" />

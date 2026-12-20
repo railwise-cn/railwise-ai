@@ -5183,6 +5183,7 @@
   "browserSkillChromeExtension": "安装 Chrome 扩展",
   "browserSkillBrowser": "本次连接的浏览器",
   "browserSkillChooseBrowser": "选择已连接的浏览器",
+  "browserSkillBrowserIdentityHint": "ego 等 Chromium 内核浏览器在扩展中会显示为 chrome，可按扩展弹窗里的「实例 ID（#xxxx）」或内核版本对应选择，也可在扩展弹窗中设置「浏览器别名」方便区分。",
   "browserSkillOrigins": "任务默认允许访问的站点",
   "browserSkillOriginsHelp": "每行填写一个完整站点来源。任务中明确提供的网页地址也会建立对应的任务范围。",
   "browserSkillAllowInteraction": "允许网页交互。可能修改网站数据的操作仍按任务范围审阅。",

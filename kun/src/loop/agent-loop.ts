@@ -188,6 +188,18 @@ function createPausableTurnTimer(durationMs: number, onExpire: () => void): Paus
 }
 
 type InterruptedModelStep = { kind: 'response_interrupted'; message: string }
+type TerminalModelErrorStep = { kind: 'model_error'; code: string; message: string }
+const NON_RETRYABLE_MODEL_ERROR_CODES = new Set([
+  'invalid_api_key',
+  'http_401',
+  'http_402',
+  'http_403',
+  'unauthorized',
+  'insufficient_balance',
+  'payment_required',
+  'forbidden',
+  'model_provider_unavailable'
+])
 
 async function* modelStreamWithInterruption(
   model: ModelClient,
@@ -1206,7 +1218,11 @@ export class AgentLoop {
       await this.drainSteering(threadId, turnId, signal)
       const stepResult = await this.modelStep(threadId, turnId, signal, step, executionSkills)
       if (typeof stepResult === 'object') {
-        return { kind: 'failed', code: stepResult.kind, message: stepResult.message }
+        return {
+          kind: 'failed',
+          code: stepResult.kind === 'model_error' ? stepResult.code : stepResult.kind,
+          message: stepResult.message
+        }
       }
       if (stepResult === 'checkpoint_waiting') return { kind: 'checkpoint_waiting' }
       if (stepResult === 'outcome_unknown') return { kind: 'waiting_user', message: 'outcome_unknown: 操作结果尚未核验，执行已停止。' }
@@ -1255,7 +1271,7 @@ export class AgentLoop {
     signal: AbortSignal,
     stepIndex: number,
     executionSkills: { resolution?: SkillTurnResolution; selectionKey?: string }
-  ): Promise<'continue' | 'stop' | 'blocked' | 'failed' | 'web_failed' | 'max_tokens' | 'aborted' | 'outcome_unknown' | 'checkpoint_waiting' | 'suppression_exhausted' | InterruptedModelStep> {
+  ): Promise<'continue' | 'stop' | 'blocked' | 'failed' | 'web_failed' | 'max_tokens' | 'aborted' | 'outcome_unknown' | 'checkpoint_waiting' | 'suppression_exhausted' | InterruptedModelStep | TerminalModelErrorStep> {
     if (shouldVerifyImmutablePrefix()) {
       verifyImmutablePrefix(this.opts.prefix)
     }
@@ -1713,11 +1729,19 @@ export class AgentLoop {
       contextInstructionCount: stableContextInstructions.length + contextInstructions.length
     })
     const tokenEconomy = normalizeTokenEconomyConfig(this.opts.tokenEconomy)
+    const requestModel = (
+      hasCuaActionTools &&
+      cuaRelevantTurn &&
+      (!turn?.model?.trim() || turn.model.trim().toLowerCase() === 'auto') &&
+      (model.trim().toLowerCase() === 'deepseek-v4-pro' || model.trim().toLowerCase() === 'deepseek-v4-flash')
+    )
+      ? AUTO_MODEL_FLASH
+      : model
     const baseRequest: ModelRequest = {
       threadId,
       turnId,
       providerId: turn?.providerId,
-      model,
+      model: requestModel,
       systemPrompt: this.opts.prefix.systemPrompt,
       ...(planTurnActive ? { modeInstruction: PLAN_MODE_INSTRUCTION } : {}),
       ...(stableContextInstructions.length ? { stableContextInstructions } : {}),
@@ -1761,6 +1785,7 @@ export class AgentLoop {
     let observedToolCall = false
     const hasModelOutput = (): boolean => Boolean(textAccumulator.value || reasoningAccumulator.value || observedToolCall)
     let modelErrorCode: string | undefined
+    let modelErrorMessage: string | undefined
     let inputTokens: number | undefined
     let outputTokens: number | undefined
     let cacheHit: boolean | undefined
@@ -1954,6 +1979,7 @@ export class AgentLoop {
             })
           }
           modelErrorCode = chunk.code ?? 'model_stream_error'
+          modelErrorMessage = chunk.message
           stopReason = 'error'
           break modelChunks
         }
@@ -2042,6 +2068,13 @@ export class AgentLoop {
         this.contextOverflowRecoveriesByTurn.set(turnId, (this.contextOverflowRecoveriesByTurn.get(turnId) ?? 0) + 1)
         const compacted = await this.forceCompactForOverflow(items, model, signal, { threadId, turnId })
         if (compacted) return 'continue'
+      }
+      if (modelErrorCode && NON_RETRYABLE_MODEL_ERROR_CODES.has(modelErrorCode)) {
+        return {
+          kind: 'model_error',
+          code: modelErrorCode,
+          message: modelErrorMessage?.trim() || modelErrorCode
+        }
       }
       return 'failed'
     }
