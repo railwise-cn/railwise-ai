@@ -27,6 +27,8 @@ type Props = {
   threadId: string | null
   runtimeReady: boolean
   conversationActive?: boolean
+  conversationHasError?: boolean
+  latestUserMessageAt?: string
   linkedTask?: { id: string; threadId: string }
   conversationControls?: readonly ChatBlock[]
   composerReplies?: boolean
@@ -159,10 +161,16 @@ export function TaskRunStatusBar(props: Props): ReactElement | null {
   const primaryBranch = currentTaskBranch(primary.all, primary.root)
   const primaryPending = pendingForBranch(primaryBranch.members, live.attention, true)
   const primaryHasNonInlineAttention = primaryPending.some(item => !isInTimeline(item, presented))
+  const primaryTerminalTimestampMs = Date.parse(primaryBranch.current.finishedAt ?? primaryBranch.current.updatedAt)
+  const latestUserMessageMs = props.latestUserMessageAt ? Date.parse(props.latestUserMessageAt) : Number.NaN
+  const supersededByNewerUserTurn =
+    Number.isFinite(latestUserMessageMs) &&
+    Number.isFinite(primaryTerminalTimestampMs) &&
+    latestUserMessageMs > primaryTerminalTimestampMs + 2_000
   const hideStalePrimary = Boolean(
-    props.conversationActive &&
     TERMINAL_STATUSES.has(primaryBranch.current.status) &&
-    primaryPending.length === 0
+    primaryPending.length === 0 &&
+    (props.conversationActive || props.conversationHasError || supersededByNewerUserTurn)
   )
   const hideRedundantInThreadActivePrimary = Boolean(
     props.conversationActive &&
@@ -350,7 +358,9 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
       ? t('taskBudgetPausedDetail')
       : task.status === 'waiting_user' && isExecutionGrantExpiredCapability(capability) && rawReason === capability.message
         ? t('capabilityExecutionGrantExpiredSummary')
-        : activity?.presentation?.reason && (task.presentation || !legacyReason) ? t(taskReasonKey(activity.presentation.reason)) : legacyReason
+        : activity?.presentation?.reason && (activity.presentation.reason === 'execution_failed' ? !legacyReason : (task.presentation || !legacyReason))
+          ? t(taskReasonKey(activity.presentation.reason))
+          : legacyReason
   const statusIcon = running ? <Loader2 className="h-4 w-4 animate-spin text-accent" /> : task.status === 'completed' ? <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> :
     isBudgetStopped ? <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" /> :
     taskNeedsAttention(task) ? <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" /> : <PauseCircle className="h-4 w-4 text-ds-muted" />

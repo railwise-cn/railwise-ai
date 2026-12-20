@@ -136,3 +136,14 @@ it.each([
   const { asksForObservedFeedSummary } = await import('./task-source-intent.js')
   expect(asksForObservedFeedSummary(prompt)).toBe(false)
 })
+
+it('does not hijack explicit CUA desktop/web-interaction prompts into BrowserSkill or web-scraping citation gates', () => {
+  const prompt = '你会玩 2048 游戏吗？用 cua 给我打开一个网页版的 2048 游戏页面，然后帮我玩一把，一步一步带着我来操作。你来操作，我来看'
+  expect(isBrowserTask(prompt)).toBe(false)
+  expect(requiresWebSourceEvidence(prompt)).toBe(false)
+
+  // Explicit BrowserSkill requests still trigger BrowserSkill even if cua is mentioned
+  expect(isBrowserTask('用 BrowserSkill 打开网页版 2048')).toBe(true)
+  // CUA requests with an explicit external reading/scraping source still retain web evidence
+  expect(requiresWebSourceEvidence('用 cua 读取 https://example.com/news 的网页正文并整理摘要')).toBe(true)
+})

@@ -566,7 +566,14 @@ export function createThreadActions(
       queued?.model ??
       overrides?.model?.trim() ??
       (get().route === 'claw' && clawModel ? clawModel : get().composerModel.trim())
-    let composerModel = requestedModel
+    const autoModeAvailable =
+      !requestedModel &&
+      !queued &&
+      overrides?.model === undefined &&
+      get().route !== 'claw' &&
+      Array.isArray(get().composerPickList) &&
+      get().composerPickList.includes('auto')
+    let composerModel = autoModeAvailable ? 'auto' : requestedModel
     let providerId = queued ? queued.providerId : overrides?.providerId ?? (overrides?.model !== undefined || get().route === 'claw' ? undefined : get().composerProviderId)
     if (!queued && !providerId) {
       try {

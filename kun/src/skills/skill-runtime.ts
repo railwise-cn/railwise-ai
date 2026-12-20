@@ -979,6 +979,9 @@ function searchableSkillText(skill: LoadedSkill): string {
     skill.name === 'browser-skill' ? '浏览器 网页自动化 操作网页 读取网页 网页截图 提取网页 填写网页 Chrome Edge' : '',
     skill.id === 'ppt-master' || skill.name === 'ppt-master'
       ? 'ppt pptx 幻灯片 演示文稿 做ppt 做个ppt 制作ppt 生成ppt 演示 slides powerpoint slide deck'
+      : '',
+    skill.id === 'cua-desktop-operator' || skill.name === 'cua-desktop-operator'
+      ? 'cua cua-driver 电脑操控 桌面操控 操控电脑 操作桌面 键鼠操控 真实鼠标 打开画板 打开浏览器 computer use'
       : ''
   ].join('\n'))
 }

@@ -155,8 +155,8 @@ test('Windows records BrowserSkill fallback only with the real browser proof and
           originalQuestionCount: 1, supplements: 1, directFetchBlock: 'policy_blocked', directFetchUrl: url,
           browserInstanceId, sessionId: 'owned-session', sourceReadOnly: true, readOnlyOrigins: [new URL(url).origin],
           toolNames: ['web_fetch', 'browser_session_start', 'browser_navigate', 'browser_get_html', 'browser_session_stop'] } },
-      webPptBrowser: { browserInstanceId, isolatedTestCredentialStore: true, cliVersion: '0.5.0', cliSha256: '1'.repeat(64),
-        protocolVersion: '1.9', extensionId: 'a'.repeat(32),
+      webPptBrowser: { browserInstanceId, isolatedTestCredentialStore: true, cliVersion: '0.7.1', cliSha256: '1'.repeat(64),
+        protocolVersion: '2.1', extensionId: 'a'.repeat(32),
         extension: { version: browserSmokeDependency.extensionVersion, sha256: browserSmokeDependency.extensionSha256 },
         browser: { version: browserSmokeDependency.chromeVersion, executableSha256: '2'.repeat(64) } } } }
   const journeys = windowsCoreJourneys(install).journeys

@@ -3,7 +3,7 @@ import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { browserCommandDiagnostics, runBrowserCommand, supportsBrowserTargetPolicy, supportsBrowserNativeRead } from './browser-skill-cli.js'
+import { browserCommandDiagnostics, compatibleBrowserProtocol, compatibleBrowserProtocolPair, runBrowserCommand, supportsBrowserTargetPolicy, supportsBrowserNativeRead } from './browser-skill-cli.js'
 
 // This real executable fixture uses a shebang; Windows does not execute shebang files.
 it.skipIf(process.platform === 'win32')('preserves the official navigate lifecycle result printed before exit 4 without treating it as successful', async () => {
@@ -67,10 +67,17 @@ it('requires the official target-policy CLI and both protocol peers before adver
   }
 })
 
-it('requires both live protocol 1.9 peers for native read while preserving bare target policy 1.8', () => {
+it('requires both live protocol 1.9+ (or matching 2.x) peers for native read while preserving bare target policy 1.8', () => {
   expect(supportsBrowserNativeRead('0.5.0', '1.9', '1.10')).toBe(true)
-  for (const args of [['0.4.0', '1.9', '1.9'], ['0.5.0', '1.8', '1.9'], ['0.5.0', '1.9', '1.8'], ['0.5.0', '2.0', '1.9'], ['0.5.0', undefined, '1.9']]) expect(supportsBrowserNativeRead(...args)).toBe(false)
+  expect(supportsBrowserNativeRead('0.7.1', '2.1', '2.1')).toBe(true)
+  expect(supportsBrowserNativeRead('0.7.1', '2.1', '2.0')).toBe(true)
+  expect(compatibleBrowserProtocol('2.1')).toBe(true)
+  expect(compatibleBrowserProtocol('3.0')).toBe(false)
+  expect(compatibleBrowserProtocolPair('2.1', '2.0')).toBe(true)
+  expect(compatibleBrowserProtocolPair('2.1', '1.9')).toBe(false)
+  for (const args of [['0.4.0', '1.9', '1.9'], ['0.5.0', '1.8', '1.9'], ['0.5.0', '1.9', '1.8'], ['0.5.0', '2.0', '1.9'], ['0.7.1', '2.1', '1.9'], ['0.5.0', undefined, '1.9']]) expect(supportsBrowserNativeRead(...args)).toBe(false)
   expect(supportsBrowserTargetPolicy('0.5.0', '1.8', '1.8')).toBe(true)
+  expect(supportsBrowserTargetPolicy('0.7.1', '2.1', '2.0')).toBe(true)
 })
 
 it('preserves official dispatch proof scalars without downgrading the vendor unknown effect', async () => {

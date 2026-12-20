@@ -1,4 +1,5 @@
 import { ExecutionGrantSchema, type ExecutionGrant, type ExecutionScope } from '../contracts/permissions.js'
+import { isExplicitCuaRequest } from '../contracts/cua-driver.js'
 import type { WorkspaceTrustReader } from '../services/workspace-trust-reader.js'
 import { canonicalTrustRoot } from '../services/workspace-trust-reader.js'
 import { intersectGrantedPaths, intersectGrantValues } from '../services/execution-permission-scope.js'
@@ -187,6 +188,18 @@ function createPausableTurnTimer(durationMs: number, onExpire: () => void): Paus
 }
 
 type InterruptedModelStep = { kind: 'response_interrupted'; message: string }
+type TerminalModelErrorStep = { kind: 'model_error'; code: string; message: string }
+const NON_RETRYABLE_MODEL_ERROR_CODES = new Set([
+  'invalid_api_key',
+  'http_401',
+  'http_402',
+  'http_403',
+  'unauthorized',
+  'insufficient_balance',
+  'payment_required',
+  'forbidden',
+  'model_provider_unavailable'
+])
 
 async function* modelStreamWithInterruption(
   model: ModelClient,
@@ -815,7 +828,10 @@ export class AgentLoop {
               reason: decision.kind === 'stalled' && decision.task.blockCode === 'outcome_unknown'
                 ? 'blocked'
                 : terminalReasonForAttemptCode(outcome.code),
-              error: decision.reason
+              error: decision.reason,
+              errorCode: decision.kind === 'stalled' && decision.task.blockCode
+                ? decision.task.blockCode
+                : outcome.code
             })
             return 'failed'
           }
@@ -848,12 +864,14 @@ export class AgentLoop {
           ...(budgetOrTimeoutFailed
             ? {
                 reason: 'blocked',
-                error: cancelReason === 'execution_budget_exhausted' ? '任务已达到执行时间上限。' : '任务已达到总时长上限。'
+                error: cancelReason === 'execution_budget_exhausted' ? '任务已达到执行时间上限。' : '任务已达到总时长上限。',
+                errorCode: cancelReason
               }
             : outcome.kind === 'retryable' || outcome.kind === 'failed'
             ? {
                 reason: terminalReasonForAttemptCode(outcome.code),
-                error: outcome.message
+                error: outcome.message,
+                errorCode: outcome.code
               }
             : {})
         })
@@ -1205,7 +1223,11 @@ export class AgentLoop {
       await this.drainSteering(threadId, turnId, signal)
       const stepResult = await this.modelStep(threadId, turnId, signal, step, executionSkills)
       if (typeof stepResult === 'object') {
-        return { kind: 'failed', code: stepResult.kind, message: stepResult.message }
+        return {
+          kind: 'failed',
+          code: stepResult.kind === 'model_error' ? stepResult.code : stepResult.kind,
+          message: stepResult.message
+        }
       }
       if (stepResult === 'checkpoint_waiting') return { kind: 'checkpoint_waiting' }
       if (stepResult === 'outcome_unknown') return { kind: 'waiting_user', message: 'outcome_unknown: 操作结果尚未核验，执行已停止。' }
@@ -1254,7 +1276,7 @@ export class AgentLoop {
     signal: AbortSignal,
     stepIndex: number,
     executionSkills: { resolution?: SkillTurnResolution; selectionKey?: string }
-  ): Promise<'continue' | 'stop' | 'blocked' | 'failed' | 'web_failed' | 'max_tokens' | 'aborted' | 'outcome_unknown' | 'checkpoint_waiting' | 'suppression_exhausted' | InterruptedModelStep> {
+  ): Promise<'continue' | 'stop' | 'blocked' | 'failed' | 'web_failed' | 'max_tokens' | 'aborted' | 'outcome_unknown' | 'checkpoint_waiting' | 'suppression_exhausted' | InterruptedModelStep | TerminalModelErrorStep> {
     if (shouldVerifyImmutablePrefix()) {
       verifyImmutablePrefix(this.opts.prefix)
     }
@@ -1313,10 +1335,11 @@ export class AgentLoop {
       effectiveHistoryAfterLatestCompaction(healed.items)
     )
     const approvalPolicy = normalizeApprovalPolicy(thread?.approvalPolicy)
-    let sandboxMode = effectiveAgentSandboxMode(
+    const threadSandboxMode = effectiveAgentSandboxMode(
       normalizeSandboxMode(thread?.sandboxMode),
       thread?.agentProfile?.trustLevel
     )
+    let sandboxMode = threadSandboxMode
     // Per-turn mode overrides the thread mode so the GUI can toggle
     // Plan/agent (and run Build as agent) without recreating the thread.
     const effectiveMode = turn?.mode ?? thread?.mode
@@ -1383,6 +1406,10 @@ export class AgentLoop {
     const stripWorkspaceViewEnvelope = (value: string): string =>
       value.replace(/\n*\[Current Left-Pane Workspace View:[\s\S]*?\]\s*$/u, '').trim()
     const skillMatchingPrompt = stripWorkspaceViewEnvelope(turn?.prompt ?? '')
+    const explicitCuaTurn = isExplicitCuaRequest(skillMatchingPrompt)
+    const effectivePreferredSkillIds = explicitCuaTurn && !turn?.activeSkillIds.length
+      ? thread?.agentProfile?.preferredSkillIds?.filter((id) => !disallowedSkillSet.has(id))
+      : preferredSkillIds
     const rawSkillResolution = executionSkills.resolution ??= this.opts.skillRuntime?.resolveTurn({
       prompt: skillMatchingPrompt || (turn?.prompt ?? ''),
       workspace: thread?.workspace ?? '',
@@ -1390,8 +1417,8 @@ export class AgentLoop {
       selectedSkillIds,
       selectionPrompt: userMessage?.displayText,
       selectedPluginIds,
-      preferredSkillIds,
-      contextPrompt: disallowedSkillSet.size > 0 ? undefined : continuationTurn?.prompt
+      preferredSkillIds: effectivePreferredSkillIds,
+      contextPrompt: disallowedSkillSet.size > 0 || explicitCuaTurn ? undefined : continuationTurn?.prompt
     }) ?? {
       activeSkillIds: [],
       activations: [],
@@ -1463,8 +1490,15 @@ export class AgentLoop {
     const activeTodoInstruction = lockedEngineeringPlanTurn || planTurnActive || userInputDisabled
       ? null
       : todoContinuationInstruction(thread?.todos)
+    // An automatically-inferred writing/review skill with a narrow `allowed-tools`
+    // list must never wipe out Computer Use (`cua_*`) tools on an explicit CUA turn
+    // unless the user explicitly selected that skill (`$skill` / `/skill`).
+    const effectiveSkillAllowedToolNames =
+      explicitCuaTurn && explicitlyRequestedSkills.size === 0
+        ? undefined
+        : skillResolution.allowedToolNames
     const skillAllowedToolNames = allowedToolNamesWithGuiStateTools(
-      skillResolution.allowedToolNames,
+      effectiveSkillAllowedToolNames,
       activeGoalInstruction !== null,
       activeDesignContext !== undefined,
       activePptxContext !== undefined
@@ -1510,6 +1544,7 @@ export class AgentLoop {
       ...(allowedMcpProviderIds ? { allowedMcpProviderIds } : {}),
       approvalPolicy,
       sandboxMode,
+      threadSandboxMode,
       abortSignal: signal,
       awaitApproval: async () => 'allow',
       ...(userInputDisabled
@@ -1642,6 +1677,9 @@ export class AgentLoop {
           ? ' For web-research HTML reports, publish the typed report manifest after required source reads and pass the returned verificationInput unchanged to verify_web_artifact.'
           : '')
       ] : []),
+      ...(executionGrant?.sandboxMode === 'read-only' && threadSandboxMode !== 'read-only' && effectiveToolSpecs.some(tool => tool.name === 'cua_launch_app' || tool.name === 'cua_click') ? [
+        'Computer Use desktop tools (`cua_*`) are governed by the session permission and Computer Use toggle independently of project-folder workspace trust: even when workspace file writes are read-only, you may directly launch and operate desktop applications with `cua_*`.'
+      ] : []),
       ...(userInputDisabled ? [userInputUnavailableInstruction()] : []),
       ...optionalInstruction(webSearchCapabilityInstruction(workflowPrompt, toolSpecs)),
       ...optionalInstruction(webSourceToolInstruction(effectiveToolSpecs)),
@@ -1650,9 +1688,39 @@ export class AgentLoop {
         'Before requesting a host command, use listed, scoped document, file inspection, connector and task artifact tools for equivalent work. Read supplied material through those tools and ask for a specific missing file if needed. Do not search the user profile or request host-wide access for attached-file reads, workspace reads, connector operations or normal task deliverables. If a necessary command has no scoped alternative, propose only the exact operation and use the returned tool result or session to continue. Do not re-request an unchanged rejected or completed command.'
       ] : [])
     ]
+    const hasCuaActionTools = effectiveToolSpecs.some(
+      tool => tool.name === 'cua_get_desktop_state' || tool.name === 'cua_launch_app' || tool.name === 'cua_click'
+    )
+    const hasCuaSetupTool = effectiveToolSpecs.some(tool => tool.name === 'cua_setup_status')
+    const turnHasCuaActivity = items.some(
+      item =>
+        item.turnId === turnId && (
+          (item.kind === 'tool_call' && item.toolName.startsWith('cua_')) ||
+          (item.kind === 'tool_result' && (item.toolName.startsWith('cua_') || Boolean(item.images?.length)))
+        )
+    )
+    const threadHasRecentCuaActivity = (thread?.turns ?? [])
+      .filter(candidate => candidate.id !== turnId)
+      .slice(-2)
+      .some(candidate =>
+        candidate.items.some(item =>
+          (item.kind === 'tool_call' || item.kind === 'tool_result') && item.toolName.startsWith('cua_')
+        )
+      )
+    const cuaRelevantTurn =
+      explicitCuaTurn ||
+      isExplicitCuaRequest(workflowPrompt) ||
+      turnHasCuaActivity ||
+      /(?:画画|画一[匹幅张个只头条座棵朵]|画板|画图|画布|小画家|jspaint|无边记|打开.*(?:软件|应用|浏览器|网页|页面|游戏)|键鼠|截屏|桌面窗口)/i.test(workflowPrompt) ||
+      (threadHasRecentCuaActivity && /(?:画|打开|看看|在哪|屏幕|窗口|页面|浏览器|画布|画板|继续|重画|修改|补笔|点击|操作)/i.test(workflowPrompt))
     // Volatile per-step reminders stay AFTER history so ticking counters,
     // todos, recoveries, or dynamic memories never bust the history prefix.
     const contextInstructions = [
+      ...(hasCuaActionTools && cuaRelevantTurn ? [
+        '[Authoritative CUA Status — Current Turn] Computer Use (`cua_*`) desktop control tools ARE ENABLED AND READY right now in this turn (including `cua_get_desktop_state`, `cua_launch_app`, `cua_click`, `cua_press_key`, `cua_hotkey`, `cua_type_text`, `cua_draw_path`, etc. in your active tool schema). Ignore any earlier assistant message in conversation history that claimed CUA/desktop control was disabled, unavailable, or read-only. Immediately invoke the live `cua_*` tools to inspect and operate the real desktop or browser window directly; do NOT refuse or claim CUA tools are missing.'
+      ] : !hasCuaActionTools && hasCuaSetupTool && (explicitCuaTurn || isExplicitCuaRequest(workflowPrompt)) ? [
+        '[Authoritative CUA Status — Current Turn] Operational `cua_*` tools are currently not active in this turn. Call `cua_setup_status` once to display the setup card and tell the user concisely how to enable Computer Use, then stop cleanly without retrying.'
+      ] : []),
       ...(activeGoalInstruction ? [activeGoalInstruction] : []),
       ...(activeTodoInstruction ? [activeTodoInstruction] : []),
       ...memoryInstructions(memories),
@@ -1685,11 +1753,33 @@ export class AgentLoop {
       contextInstructionCount: stableContextInstructions.length + contextInstructions.length
     })
     const tokenEconomy = normalizeTokenEconomyConfig(this.opts.tokenEconomy)
+    // Computer Use requires visual perception of desktop screenshots. On DeepSeek,
+    // `deepseek-v4-pro`, `deepseek-v4-flash`, `deepseek-chat`, and `deepseek-reasoner`
+    // are text-only models that strip all CUA screenshots (causing the agent to act
+    // completely blind!). Whenever active CUA tools are running on a text-only DeepSeek
+    // model (including old threads stamped with `deepseek-v4-pro` or follow-up turns),
+    // automatically upgrade both `requestModel` AND `effectiveModelCapabilities` to
+    // `AUTO_MODEL_FLASH` (`deepseek-flash`, DeepSeek V4.1 Flash with native vision).
+    const normalizedModelId = model.trim().toLowerCase()
+    const isTextOnlyDeepSeekModel =
+      !modelCapabilities.inputModalities.includes('image') &&
+      (normalizedModelId === 'deepseek-v4-pro' ||
+        normalizedModelId === 'deepseek-v4-flash' ||
+        normalizedModelId === 'deepseek-chat' ||
+        normalizedModelId === 'deepseek-reasoner')
+    const needsCuaVisionUpgrade =
+      hasCuaActionTools &&
+      (cuaRelevantTurn || turnHasCuaActivity) &&
+      isTextOnlyDeepSeekModel
+    const requestModel = needsCuaVisionUpgrade ? AUTO_MODEL_FLASH : model
+    const effectiveModelCapabilities = needsCuaVisionUpgrade
+      ? (this.opts.modelCapabilities?.(requestModel) ?? modelCapabilitiesForModel(requestModel))
+      : modelCapabilities
     const baseRequest: ModelRequest = {
       threadId,
       turnId,
       providerId: turn?.providerId,
-      model,
+      model: requestModel,
       systemPrompt: this.opts.prefix.systemPrompt,
       ...(planTurnActive ? { modeInstruction: PLAN_MODE_INSTRUCTION } : {}),
       ...(stableContextInstructions.length ? { stableContextInstructions } : {}),
@@ -1719,7 +1809,7 @@ export class AgentLoop {
       await this.recordTokenEconomySavings({
         threadId,
         turnId,
-        model,
+        model: requestModel,
         rawInputTokens,
         sentInputTokens: estimateModelRequestInputTokens(request)
       })
@@ -1733,6 +1823,7 @@ export class AgentLoop {
     let observedToolCall = false
     const hasModelOutput = (): boolean => Boolean(textAccumulator.value || reasoningAccumulator.value || observedToolCall)
     let modelErrorCode: string | undefined
+    let modelErrorMessage: string | undefined
     let inputTokens: number | undefined
     let outputTokens: number | undefined
     let cacheHit: boolean | undefined
@@ -1744,7 +1835,7 @@ export class AgentLoop {
       ...attachmentRequestPipelineDetails({
         attachmentIds: requestedAttachmentIds,
         imageAttachments: attachments.imageAttachments,
-        modelCapabilities
+        modelCapabilities: effectiveModelCapabilities
       })
     })
     await this.recordPipelineStage(threadId, turnId, 'post_send', {
@@ -1926,6 +2017,7 @@ export class AgentLoop {
             })
           }
           modelErrorCode = chunk.code ?? 'model_stream_error'
+          modelErrorMessage = chunk.message
           stopReason = 'error'
           break modelChunks
         }
@@ -2014,6 +2106,13 @@ export class AgentLoop {
         this.contextOverflowRecoveriesByTurn.set(turnId, (this.contextOverflowRecoveriesByTurn.get(turnId) ?? 0) + 1)
         const compacted = await this.forceCompactForOverflow(items, model, signal, { threadId, turnId })
         if (compacted) return 'continue'
+      }
+      if (modelErrorCode && NON_RETRYABLE_MODEL_ERROR_CODES.has(modelErrorCode)) {
+        return {
+          kind: 'model_error',
+          code: modelErrorCode,
+          message: modelErrorMessage?.trim() || modelErrorCode
+        }
       }
       return 'failed'
     }
@@ -2110,6 +2209,7 @@ export class AgentLoop {
             toolProviderKinds: new Map(tools.map((tool) => [tool.name, tool.providerKind])),
             approvalPolicy,
             sandboxMode,
+            threadSandboxMode,
             signal
           })
           if (dispatched === 'aborted') return 'aborted'
@@ -2248,7 +2348,7 @@ export class AgentLoop {
       activePlanContext: lockedEngineeringPlanTurn ? undefined : activePlanContext,
       activeDesignContext: lockedEngineeringPlanTurn ? undefined : activeDesignContext,
       activePptxContext: lockedEngineeringPlanTurn ? undefined : activePptxContext,
-      modelCapabilities,
+      modelCapabilities: effectiveModelCapabilities,
       activeSkillIds: skillResolution.activeSkillIds,
       activeSkillResources: skillResolution.activeSkillResources,
       allowedToolNames,
@@ -2262,6 +2362,7 @@ export class AgentLoop {
       toolProviderKinds: new Map(tools.map((tool) => [tool.name, tool.providerKind])),
       approvalPolicy,
       sandboxMode,
+      threadSandboxMode,
       signal
     })
     if (dispatched === 'aborted') return 'aborted'
@@ -2335,6 +2436,7 @@ export class AgentLoop {
     toolProviderKinds: ReadonlyMap<string, ToolProviderKind | undefined>
     approvalPolicy: ToolHostContext['approvalPolicy']
     sandboxMode: NonNullable<ToolHostContext['sandboxMode']>
+    threadSandboxMode?: NonNullable<ToolHostContext['sandboxMode']>
     signal: AbortSignal
   }): Promise<'continue' | 'aborted' | 'all_suppressed' | 'outcome_unknown' | 'checkpoint_waiting'> {
     const context = this.createToolContext(input)
@@ -2543,6 +2645,7 @@ export class AgentLoop {
     userInputDisabled?: boolean
     approvalPolicy: ToolHostContext['approvalPolicy']
     sandboxMode: NonNullable<ToolHostContext['sandboxMode']>
+    threadSandboxMode?: NonNullable<ToolHostContext['sandboxMode']>
     signal: AbortSignal
   }): ToolHostContext {
     return {
@@ -2576,6 +2679,7 @@ export class AgentLoop {
       } : {}),
       approvalPolicy: input.approvalPolicy,
       sandboxMode: input.sandboxMode,
+      ...(input.threadSandboxMode ? { threadSandboxMode: input.threadSandboxMode } : {}),
       abortSignal: input.signal,
       awaitApproval: async (approval) => {
         const turnTimer = this.turnTimers.get(input.turnId)
@@ -2721,8 +2825,10 @@ export class AgentLoop {
               'standard_query',
               'tool_norm_cite'
             ])
-            const cancelledSafeLocal = input.context.abortSignal.aborted &&
-              SAFE_ABORTABLE_LOCAL_TOOLS.has(input.call.toolName)
+            const cancelledSafeLocal = input.context.abortSignal.aborted && (
+              SAFE_ABORTABLE_LOCAL_TOOLS.has(input.call.toolName) ||
+              input.call.toolName.startsWith('cua_')
+            )
             const cancelCode = ['request_user_input', 'user_input'].includes(input.call.toolName)
               ? 'user_input_cancelled'
               : 'tool_cancelled'

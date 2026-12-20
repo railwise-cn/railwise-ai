@@ -183,4 +183,39 @@ describe('CuaComposerPopover', () => {
     })
     expect(mockOpenDragHelper).toHaveBeenCalledWith('accessibility')
   })
+
+  it('surfaces an actionable banner when Computer Use is enabled in observe-only mode', async () => {
+    const observeStatus = readyStatus({
+      executionMode: 'observe',
+      deliveryPreference: 'foreground'
+    })
+    mockDiagnose.mockResolvedValue({ ok: true, status: observeStatus })
+
+    await act(async () => {
+      root.render(
+        createElement(CuaComposerPopover, {
+          open: true,
+          status: observeStatus,
+          onClose: vi.fn(),
+          onStatusChanged: vi.fn(),
+          onOpenPermissionGuide: vi.fn()
+        })
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const banner = container.querySelector('[data-testid="cua-popover-observe-only-banner"]')
+    expect(banner).not.toBeNull()
+    const enableBtn = container.querySelector<HTMLButtonElement>('[data-testid="cua-popover-enable-act-btn"]')!
+    await act(async () => {
+      enableBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mockConfigure).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: true,
+      executionMode: 'act'
+    }))
+  })
 })

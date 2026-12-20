@@ -13,7 +13,7 @@ import { z } from 'zod'
 import { BrowserOrigin } from '../../../kun/src/contracts/browser-skill.js'
 import { CuaActivitySnapshotSchema, CuaAppGrantDecision, CuaDriverDeliveryPreferenceSchema, CuaDriverExecutionModeSchema, CuaDriverSourceSchema } from '../../../kun/src/contracts/cua-driver.js'
 import { chunkAttachmentText } from '../../../kun/src/attachments/attachment-chunker.js'
-import { BROWSER_EXTENSION_URLS, getManagedBrowserSkillService } from '../services/managed-browser-skill-service'
+import { getManagedBrowserSkillService, openBrowserExtensionStore } from '../services/managed-browser-skill-service'
 import { getManagedCuaDriverService } from '../services/managed-cua-driver-service'
 import { getCuaDragHelperService } from '../services/cua-drag-helper-service'
 import { getCuaOverlayService } from '../services/cua-overlay-service'
@@ -1967,7 +1967,9 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
   ipcMain.handle('tool:browser-skill:extension', async (_, payload: unknown) => {
     const browser = parseIpcPayload('tool:browser-skill:extension', z.enum(['chrome', 'edge']), payload)
-    await shell.openExternal(BROWSER_EXTENSION_URLS[browser])
+    await openBrowserExtensionStore(browser, {
+      openExternal: url => shell.openExternal(url)
+    })
   })
   ipcMain.handle('tool:browser-skill:install', async () => {
     const result = await getManagedBrowserSkillService().install()
@@ -2014,9 +2016,20 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   const refreshCua = async (result: import('../../shared/managed-cua-driver').ManagedCuaDriverResult) => {
     const { permissions: _permissions, systemInstallation: _sys, ...status } = result.status
     getCuaOverlayService().setEnabled(status.enabled && status.showVisualOverlay)
-    try { await options.refreshCuaDriver?.(status) }
-    catch { return { ...result, ok: false, message: '电脑操控配置已保存，Runtime 刷新失败。请重新检查状态。' } }
-    return result
+    try {
+      await options.refreshCuaDriver?.(status)
+      return { ...result, runtimeSynced: true }
+    } catch (error) {
+      logError('cua-driver', 'Failed to refresh CUA Driver in Runtime', {
+        message: error instanceof Error ? error.message : String(error)
+      })
+      return {
+        ...result,
+        ok: false,
+        runtimeSynced: false,
+        message: '电脑操控配置已保存，Runtime 刷新失败。请重新检查状态。'
+      }
+    }
   }
   ipcMain.handle('tool:cua-driver:diagnose', async () => refreshCua(await getManagedCuaDriverService().diagnose()))
   ipcMain.handle('tool:cua-driver:install', async () => refreshCua(await getManagedCuaDriverService().install()))
@@ -2127,11 +2140,44 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
   getCuaOverlayService().setMainWindowBoundsProvider(() => {
     const win = getMainWindow()
-    // Only treat RailWise's main window as an occluder when RailWise itself is focused/frontmost.
-    // When the target app (e.g. Chrome) is frontmost, RailWise sits behind it and must never
-    // suppress the live desktop overlay border or virtual cursor.
     if (!win || win.isDestroyed() || !win.isVisible() || !win.isFocused()) return null
     return win.getBounds()
+  })
+  getCuaOverlayService().setMainWindowCoordinator({
+    isVisible: () => {
+      const win = getMainWindow()
+      return Boolean(win && !win.isDestroyed() && win.isVisible())
+    },
+    isMinimized: () => {
+      const win = getMainWindow()
+      return Boolean(win && !win.isDestroyed() && win.isMinimized())
+    },
+    isFocused: () => {
+      const win = getMainWindow()
+      return Boolean(win && !win.isDestroyed() && win.isFocused())
+    },
+    hideForCua: () => {
+      const win = getMainWindow()
+      if (!win || win.isDestroyed() || win.isMinimized()) return
+      win.minimize()
+    },
+    restoreAfterCua: () => {
+      const win = getMainWindow()
+      if (!win || win.isDestroyed()) return
+      if (win.isMinimized()) win.restore()
+      if (!win.isVisible()) win.show()
+      if (process.platform === 'darwin') {
+        try { app.focus({ steal: true }) } catch { /* ignore */ }
+      }
+      win.focus()
+    },
+    setBackgroundThrottling: (throttled: boolean) => {
+      const win = getMainWindow()
+      if (!win || win.isDestroyed()) return
+      try {
+        win.webContents.setBackgroundThrottling(throttled)
+      } catch { /* ignore */ }
+    }
   })
   ipcMain.handle('tool:cua-driver:apply-overlay', async (_, payload: unknown) => {
     if (payload === null || payload === undefined) {
@@ -2175,7 +2221,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const request = parseIpcPayload('tool:cua-driver:emergency-stop', z.object({
       threadId: z.string().min(1).max(256).optional()
     }).strict(), payload ?? {})
-    getCuaOverlayService().clear()
+    getCuaOverlayService().clear({ threadId: request.threadId, markStopped: true })
     if (options.emergencyStopCuaDriver) {
       return options.emergencyStopCuaDriver(request.threadId)
     }

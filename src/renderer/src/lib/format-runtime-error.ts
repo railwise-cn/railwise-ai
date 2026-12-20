@@ -86,14 +86,30 @@ function runtimeErrorCode(payload: RuntimeErrorPayload | null, raw: string): str
     lowered.includes('rate_limited') ||
     lowered.includes('rate limit exceeded') ||
     lowered.includes('too many requests') ||
-    /\bhttp[_\s-]?429\b/.test(lowered)
+    /\b(?:http|status)[_\s:-]?429\b/.test(lowered)
   ) {
     return 'rate_limited'
   }
-  if (/\bhttp[_\s-]?401\b/.test(lowered)) return 'http_401'
-  if (/\bhttp[_\s-]?402\b/.test(lowered)) return 'http_402'
-  if (/\bhttp[_\s-]?403\b/.test(lowered)) return 'http_403'
-  if (/\bhttp[_\s-]?404\b/.test(lowered)) return 'http_404'
+  if (
+    lowered.includes('insufficient_balance') ||
+    lowered.includes('insufficient balance') ||
+    lowered.includes('insufficient_quota') ||
+    lowered.includes('payment_required') ||
+    /\b(?:http|status)[_\s:-]?402\b/.test(lowered)
+  ) {
+    return 'http_402'
+  }
+  if (
+    lowered.includes('invalid_api_key') ||
+    lowered.includes('invalid api key') ||
+    lowered.includes('authentication fails') ||
+    /\b(?:http|status)[_\s:-]?401\b/.test(lowered)
+  ) {
+    return 'http_401'
+  }
+  if (/\b(?:http|status)[_\s:-]?403\b/.test(lowered)) return 'http_403'
+  if (/\b(?:http|status)[_\s:-]?404\b/.test(lowered)) return 'http_404'
+  if (/\b(?:http|status)[_\s:-]?50[0234]\b/.test(lowered)) return 'deepseek_http_5xx'
   if (lowered.includes('fetch failed')) return 'fetch_failed'
   if (lowered.includes('runtime unhealthy')) return 'runtime_unhealthy'
   if (lowered.includes('active turn')) return 'turn_in_progress'
@@ -200,7 +216,13 @@ function localizedRuntimeSummary(code: string | null, text: string): string | nu
     return i18n.t('common:runtimeHttp401')
   }
 
-  if (code === 'http_402' || code === 'insufficient_balance' || code === 'payment_required') {
+  if (
+    code === 'http_402' ||
+    code === 'insufficient_balance' ||
+    code === 'insufficient_balance_error' ||
+    code === 'insufficient_quota' ||
+    code === 'payment_required'
+  ) {
     return i18n.t('common:runtimeHttp402')
   }
 
@@ -302,6 +324,8 @@ export function settingsSectionForRuntimeErrorCode(
     normalized === 'invalid_api_key' ||
     normalized === 'http_402' ||
     normalized === 'insufficient_balance' ||
+    normalized === 'insufficient_balance_error' ||
+    normalized === 'insufficient_quota' ||
     normalized === 'payment_required' ||
     normalized === 'http_403' ||
     normalized === 'forbidden' ||
@@ -336,10 +360,15 @@ export function resolveRuntimeBannerSettingsSection(
     combined.includes('provider') ||
     combined.includes('余额不足') ||
     combined.includes('insufficient balance') ||
+    combined.includes('insufficient_balance') ||
+    combined.includes('insufficient_quota') ||
     combined.includes('missing_api_key') ||
+    combined.includes('invalid_api_key') ||
     combined.includes('http_401') ||
     combined.includes('http_402') ||
-    combined.includes('http_404')
+    combined.includes('http_403') ||
+    combined.includes('http_404') ||
+    /\b(?:http|status)[_\s:-]?40[1234]\b/.test(combined)
   ) {
     return 'providers'
   }

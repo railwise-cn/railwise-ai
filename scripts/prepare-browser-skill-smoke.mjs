@@ -12,9 +12,9 @@ import JSZip from 'jszip'
 const execute = promisify(execFile)
 export const browserSmokeDependency = Object.freeze({
   chromeVersion: '151.0.7922.34',
-  extensionVersion: '0.5.0',
-  extensionUrl: 'https://github.com/Tencent/BrowserSkill/releases/download/ext-v0.5.0/browser-skill-extension-v0.5.0-chrome.zip',
-  extensionSha256: '4de785b340e401de855448410be3b7bad5e685a9e5128c0bd4ec4edeba5c9fc9'
+  extensionVersion: '0.7.1',
+  extensionUrl: 'https://github.com/Tencent/BrowserSkill/releases/download/ext-v0.7.1/browser-skill-extension-v0.7.1-chrome.zip',
+  extensionSha256: 'afc33984ea3eb5c4acaf139becb71f19a50bddc92e569beba859288ea18f6792'
 })
 
 export function chromeSmokeAsset(platform, arch) {

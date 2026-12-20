@@ -24,7 +24,7 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
 
   const [source, setSource] = useState<CuaDriverSource>('managed')
   const [executionMode, setExecutionMode] = useState<CuaDriverExecutionMode>('observe')
-  const [deliveryPreference, setDeliveryPreference] = useState<CuaDriverDeliveryPreference>('smart_background')
+  const [deliveryPreference, setDeliveryPreference] = useState<CuaDriverDeliveryPreference>('foreground')
   const [showVisualOverlay, setShowVisualOverlay] = useState(true)
   const [showLivePreview, setShowLivePreview] = useState(true)
   const [blockedAppsText, setBlockedAppsText] = useState('')
@@ -276,9 +276,9 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
               disabled={busy}
               className="h-8 w-full text-[12px]"
               options={[
+                { value: 'foreground', label: t('cuaDriverDeliveryForeground') },
                 { value: 'smart_background', label: t('cuaDriverDeliverySmart') },
-                { value: 'background_first', label: t('cuaDriverDeliveryBackground') },
-                { value: 'foreground', label: t('cuaDriverDeliveryForeground') }
+                { value: 'background_first', label: t('cuaDriverDeliveryBackground') }
               ]}
               onChange={(next) => setDeliveryPreference(next as CuaDriverDeliveryPreference)}
             />

@@ -1,6 +1,6 @@
 {
   "name": "kun",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Internal WorkWise Agent Runtime",
   "type": "module",
   "private": true,

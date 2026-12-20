@@ -1496,7 +1496,7 @@ export async function dispatchRuntimeEvent(
       if (event.usage) sink.onUsage?.(usageFromCore(event.usage), event.seq, event.turnId)
       return
     case 'turn_completed':
-      if (event.threadId) cuaActivityStore.completeThread(event.threadId)
+      if (event.threadId) cuaActivityStore.completeThread(event.threadId, event.turnId)
       sink.onTurnComplete({
         reason: event.reason === 'aborted' ? 'aborted' : 'completed',
         threadId: event.threadId,
@@ -1504,7 +1504,7 @@ export async function dispatchRuntimeEvent(
       })
       return
     case 'turn_aborted':
-      if (event.threadId) cuaActivityStore.clearThread(event.threadId)
+      if (event.threadId) cuaActivityStore.clearThread(event.threadId, event.turnId)
       sink.onTurnComplete({
         reason: 'aborted',
         threadId: event.threadId,
@@ -1512,7 +1512,7 @@ export async function dispatchRuntimeEvent(
       })
       return
     case 'turn_failed': {
-      if (event.threadId) cuaActivityStore.clearThread(event.threadId)
+      if (event.threadId) cuaActivityStore.clearThread(event.threadId, event.turnId)
       const responseInterrupted = event.reason === 'response_interrupted'
       const payload = runtimeErrorFromEvent(responseInterrupted ? { ...event, code: event.reason } : event, 'RailWise AI Runtime turn failed')
       // The interruption itself is already recorded as a runtime event.

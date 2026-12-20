@@ -757,6 +757,7 @@ export class TurnService {
     status: Extract<TurnStatus, 'completed' | 'failed' | 'aborted'>
     reason?: TurnTerminalReason
     error?: string
+    errorCode?: string
   }): Promise<void> {
     if (!this.rememberTerminalTurn(input.turnId)) return
     try {
@@ -777,14 +778,16 @@ export class TurnService {
       threadId: input.threadId,
       turnId: input.turnId,
       reason: terminalReason(input.status, input.reason),
-      ...(input.error ? { message: input.error } : {})
+      ...(input.error ? { message: input.error } : {}),
+      ...(input.errorCode ? { code: input.errorCode } : {})
     })
     if (input.error) {
       await this.appendItem(input.threadId, makeErrorItem({
         id: `item_${input.turnId}_error`,
         turnId: input.turnId,
         threadId: input.threadId,
-        message: input.error
+        message: input.error,
+        ...(input.errorCode ? { code: input.errorCode } : {})
       }))
     }
     } catch (error) {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isExplicitCuaRequest } from './cua-driver.js'
 import { bareWwwHosts, isLocalHtmlCreativeRequest } from './task-source-intent.js'
 
 export const BrowserOrigin = z.string().refine(value => {
@@ -43,6 +44,7 @@ export const BrowserInstance = z.object({
   id: z.string().min(1).max(512),
   name: z.string().max(200),
   label: z.string().max(200),
+  browserVersion: z.string().max(64).optional(),
   extensionVersion: z.string().max(64),
   protocolVersion: z.string().max(64),
   connected: z.boolean(),
@@ -73,7 +75,9 @@ export function isBrowserTask(text: string): boolean {
   if (/^(?:如何|怎么|怎样|什么是|介绍|解释|how\s+to\b|what\s+is\b)/i.test(text.trim())) return false
   const optionalBrowserFallback = /(?:如有|如果|若|\bif\b|\bwhen\b)\s*[^。.!?\n]{0,160}?(?:browser|broswer|browse|浏览器)[^。.!?\n]{0,160}?(?:否则|不然|\botherwise\b)[^，,、。.!?；;\n]*/gi
   const requiredBrowserText = text.replace(optionalBrowserFallback, ' ')
-  if (isLocalHtmlCreativeRequest(requiredBrowserText) && !/(?:browser|broswer|browse)[-_ ]?skill/i.test(requiredBrowserText)) return false
+  const explicitBrowserConnector = /(?:browser|broswer|browse)[-_ ]?skill|\bego[-_ ]?browser\b/i.test(requiredBrowserText)
+  if (isLocalHtmlCreativeRequest(requiredBrowserText) && !explicitBrowserConnector) return false
+  if (isExplicitCuaRequest(requiredBrowserText) && !explicitBrowserConnector) return false
   return /(?:browser|broswer|browse)[-_ ]?skill|浏览器|网页.*(?:点击|填写|填表|操作|截图|提取|打开)|(?:点击|填写|填表|操作|截图|提取).*网页|\b(?:chrome|edge)\b/i.test(requiredBrowserText)
 }
 

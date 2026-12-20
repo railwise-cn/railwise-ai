@@ -7,9 +7,9 @@ import { PassThrough } from 'node:stream'
 import type { ChildProcess } from 'node:child_process'
 import JSZip from 'jszip'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ManagedBrowserSkillService } from './managed-browser-skill-service'
+import { BROWSER_EXTENSION_URLS, ManagedBrowserSkillService, openBrowserExtensionStore } from './managed-browser-skill-service'
 import type { ManagedDependency } from './managed-dependency-download'
-import type { BrowserCommandResult } from '../../../kun/src/services/browser-skill-cli.js'
+import type { BrowserCommandResult, BrowserCommandRunner } from '../../../kun/src/services/browser-skill-cli.js'
 import type { ProcessIdentity } from '../../../kun/src/contracts/execution.js'
 import type { ProcessIdentityProbeOptions } from '../../../kun/src/services/process-identity.js'
 
@@ -29,8 +29,8 @@ async function fixture() {
   const asset = { id: 'browser-synthetic', name: 'bsk.zip', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } as ManagedDependency
   const absent = { ok: false, output: { message: 'automatic daemon startup is disabled (BSK_AUTO_START=0); restore the daemon' } }
   let online = false
-  const run = vi.fn(async (): Promise<BrowserCommandResult> => online ? { ok: true, output: { daemon_version: '0.5.0', protocol_version: '1.9', pid: 7,
-    browsers: [{ instance_id: 'chrome-synthetic', browser_name: 'Chrome', label: 'Test profile', extension_version: '0.5.0', extension_protocol_version: '1.9' }] } } : absent)
+  const run = vi.fn<BrowserCommandRunner>(async (): Promise<BrowserCommandResult> => online ? { ok: true, output: { daemon_version: '0.7.1', protocol_version: '2.1', pid: 7,
+    browsers: [{ instance_id: 'chrome-synthetic', browser_name: 'Chrome', label: 'Test profile', extension_version: '0.7.1', extension_protocol_version: '2.1' }] } } : absent)
   const child = Object.assign(new EventEmitter(), { pid: 7, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, signalCode: null as NodeJS.Signals | null, kill: vi.fn(), unref: vi.fn() })
   const start = vi.fn((_path: string, _args: string[], _env: NodeJS.ProcessEnv) => { online = true; return child as unknown as ChildProcess })
   const identity = vi.fn((pid: number, _options?: ProcessIdentityProbeOptions): ProcessIdentity | null | Promise<ProcessIdentity | null> => ({ pid, fingerprint: 'synthetic-owned-birth' }))
@@ -38,7 +38,7 @@ async function fixture() {
   const download = vi.fn(async (item: ManagedDependency) => item.id === asset.id ? bytes : Buffer.from('MIT synthetic'))
   const wait = vi.fn(async (): Promise<void> => undefined)
   const deps = { root, homeDirectory: join(root, 'browser-state'), target: { platform: 'win32', arch: 'x64' },
-    asset, run, start, identity, signal, download, version: async () => 'bsk 0.5.0', wait }
+    asset, run, start, identity, signal, download, version: async () => 'bsk 0.7.1', wait }
   const service = new ManagedBrowserSkillService(deps)
   services.push(service)
   return { root, service, run, start, child, identity, signal, download, wait, deps, setOnline: () => { online = true } }
@@ -48,7 +48,7 @@ describe('managed BrowserSkill lifecycle', () => {
   it('installs pinned bytes without starting a daemon or replacing user browser state', async () => {
     const f = await fixture()
     const result = await f.service.install()
-    expect(result).toMatchObject({ ok: true, status: { state: 'daemon_stopped', enabled: false, version: '0.5.0' } })
+    expect(result).toMatchObject({ ok: true, status: { state: 'daemon_stopped', enabled: false, version: '0.7.1' } })
     expect(await readFile(result.status.executablePath!, 'utf8')).toBe('fixed-synthetic-binary')
     expect(f.start).not.toHaveBeenCalled()
     expect(f.download).toHaveBeenCalledTimes(2)
@@ -66,7 +66,7 @@ describe('managed BrowserSkill lifecycle', () => {
     f.run.mockResolvedValue({ ok: true, output: { daemon_version: '0.4.0', protocol_version: '1.7', pid: 88,
       browsers: [{ instance_id: 'chrome-synthetic', browser_name: 'Chrome', extension_version: '0.4.0', extension_protocol_version: '1.7' }] } })
     const installed = await f.service.install()
-    expect(installed).toMatchObject({ ok: true, status: { version: '0.5.0', revision: 10, enabled: true,
+    expect(installed).toMatchObject({ ok: true, status: { version: '0.7.1', revision: 10, enabled: true,
       homeDirectory: f.deps.homeDirectory, browserInstanceId: 'chrome-synthetic', origins: ['https://example.com'], interaction: 'observe', daemonProtocolVersion: '1.7' } })
     expect(installed.status.executablePath).not.toBe(legacyPath)
     expect(await readFile(legacyPath)).toEqual(legacyBytes)
@@ -310,13 +310,106 @@ describe('managed BrowserSkill lifecycle', () => {
     await expect(f.service.configure({ enabled: true, origins: [], interaction: 'observe', expectedRevision: initial.status.revision + 1 })).rejects.toThrow('browser_configuration_conflict')
     expect((await f.service.configuration()).enabled).toBe(false)
   })
-  it('keeps protocol errors distinct from extension absence', async () => {
+  it('keeps protocol errors distinct from extension absence and auto-restarts idle legacy 1.x daemon on connect', async () => {
     const f = await fixture()
     await f.service.install()
     f.run.mockResolvedValue({ ok: true, output: { daemon_version: '0.3.3', protocol_version: '1.3', pid: 7, browsers: [] } })
     expect((await f.service.diagnose()).status.state).toBe('protocol_mismatch')
-    f.run.mockResolvedValue({ ok: true, output: { daemon_version: '0.5.0', protocol_version: '1.9', pid: 7, browsers: [] } })
+    f.run.mockResolvedValue({ ok: true, output: { daemon_version: '0.7.1', protocol_version: '2.1', pid: 7, browsers: [] } })
     expect((await f.service.diagnose()).status.state).toBe('needs_extension')
+
+    // Real bsk 0.7.1 status --json exits code 2 with "daemon protocol 1.9 is incompatible with CLI"
+    // when a legacy 0.5.0 daemon is running on port 52800; diagnose reports browser_daemon_protocol_outdated
+    // and connect() stops the legacy daemon and starts fresh bsk 0.7.1 (protocol 2.1)!
+    let stoppedLegacy = false
+    let startedNew = false
+    f.run.mockImplementation(async (_cfg, args) => {
+      if (args[0] === 'daemon' && args[1] === 'stop') {
+        stoppedLegacy = true
+        return { ok: false, output: undefined, exitCode: 0, code: 'browser_command_failed' }
+      }
+      if (!stoppedLegacy) {
+        return {
+          ok: false,
+          exitCode: 2,
+          code: 'browser_command_failed',
+          output: {
+            code: null,
+            message: 'ensure daemon is running: daemon protocol 1.9 is incompatible with CLI (requires >= 2.0, current 2.1); restart the daemon (`bsk daemon restart`) or update the CLI so both match',
+            exit_code: 2
+          }
+        }
+      }
+      if (!startedNew) {
+        return { ok: false, output: { message: 'automatic daemon startup is disabled (BSK_AUTO_START=0)' } }
+      }
+      return { ok: true, output: { daemon_version: '0.7.1', protocol_version: '2.1', pid: 7,
+        browsers: [{ instance_id: 'chrome-v2', browser_name: 'Chrome', label: 'Default', extension_version: '0.7.1', extension_protocol_version: '2.1' }] } }
+    })
+    f.start.mockImplementation((_p, _a, _e) => { startedNew = true; return f.child as unknown as ChildProcess })
+
+    const diag = await f.service.diagnose()
+    expect(diag.status.state).toBe('protocol_mismatch')
+    expect(diag.status.code).toBe('browser_daemon_protocol_outdated')
+
+    const connected = await f.service.connect()
+    expect(stoppedLegacy).toBe(true)
+    expect(startedNew).toBe(true)
+    expect(connected.status.state).toBe('needs_browser_selection')
+    expect(connected.status.daemonProtocolVersion).toBe('2.1')
+
+    // Existing installation still on CLI 0.5.0 with idle 1.9 daemon (0 browsers) gets explicit upgrade prompt.
+    const legacyCfg = await f.service.configuration()
+    await writeFile(join(f.root, 'connection.json'), JSON.stringify({ ...legacyCfg, version: '0.5.0' }))
+    f.run.mockResolvedValue({ ok: true, output: { daemon_version: '0.5.0', protocol_version: '1.9', pid: 99, browsers: [] } })
+    const legacyDiag = await f.service.diagnose()
+    expect(legacyDiag.status.state).toBe('protocol_mismatch')
+    expect(legacyDiag.status.code).toBe('browser_cli_upgrade_required')
+  })
+  it('opens Edge and Chrome extension store links directly in the matching browser instead of a non-Edge default browser', async () => {
+    const exec = vi.fn(async () => undefined)
+    const openExternal = vi.fn(async () => undefined)
+
+    const macEdge = await openBrowserExtensionStore('edge', {
+      platform: 'darwin',
+      exists: p => p === '/Applications/Microsoft Edge.app',
+      exec,
+      openExternal
+    })
+    expect(macEdge).toEqual({ openedInTargetBrowser: true, url: BROWSER_EXTENSION_URLS.edge })
+    expect(exec).toHaveBeenCalledWith('/usr/bin/open', ['-b', 'com.microsoft.edgemac', BROWSER_EXTENSION_URLS.edge])
+    expect(openExternal).not.toHaveBeenCalled()
+
+    exec.mockClear()
+    const macChrome = await openBrowserExtensionStore('chrome', {
+      platform: 'darwin',
+      exists: p => p === '/Applications/Google Chrome.app',
+      exec,
+      openExternal
+    })
+    expect(macChrome).toEqual({ openedInTargetBrowser: true, url: BROWSER_EXTENSION_URLS.chrome })
+    expect(exec).toHaveBeenCalledWith('/usr/bin/open', ['-b', 'com.google.Chrome', BROWSER_EXTENSION_URLS.chrome])
+
+    exec.mockClear()
+    const winEdge = await openBrowserExtensionStore('edge', {
+      platform: 'win32',
+      env: { 'ProgramFiles(x86)': 'C:\\Program Files (x86)' },
+      exists: p => p === 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+      exec,
+      openExternal
+    })
+    expect(winEdge.openedInTargetBrowser).toBe(true)
+    expect(exec).toHaveBeenCalledWith('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', [BROWSER_EXTENSION_URLS.edge])
+
+    // Falls back to default browser only if target browser is not installed
+    const fallback = await openBrowserExtensionStore('edge', {
+      platform: 'darwin',
+      exists: () => false,
+      exec,
+      openExternal
+    })
+    expect(fallback.openedInTargetBrowser).toBe(false)
+    expect(openExternal).toHaveBeenCalledWith(BROWSER_EXTENSION_URLS.edge)
   })
   it('rejects a changed archive and never starts the downloaded content', async () => {
     const f = await fixture()

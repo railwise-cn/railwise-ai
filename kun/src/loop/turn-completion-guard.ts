@@ -44,6 +44,15 @@ const MISSING_CONFIGURATION_PATTERN =
 const BLOCKED_ACTION_PATTERN =
   /(?:无法继续|不能继续|立即停止|已停止|请到.{0,40}设置|cannot continue|unable to continue|stopped|configure.{0,40}(?:provider|model|credential|api key)|go to.{0,40}settings)/i
 
+const CUA_OR_BROWSER_CAPABILITY_PATTERN =
+  /(?:桌面操控|电脑操控|\bcua\b|computer\s*use|browser[-_ ]?skill|浏览器操控|键鼠操控|操控工具)/i
+
+const CUA_OR_BROWSER_MISSING_PATTERN =
+  /(?:没有被启用|未被启用|未启用|未开启|不可用|缺少|缺失|不支持|没有可用|未提供|只有.{0,12}(?:读取|写入|文件读写)|仅.{0,8}只读|disabled|not enabled|not available|unavailable|missing|not supported)/i
+
+const CUA_OR_BROWSER_BLOCKED_PATTERN =
+  /(?:无法|未能|不能|尚未执行|未执行|回复.{0,6}继续|恢复后|开启后|cannot|unable to|not executed)/i
+
 const WEB_ACCESS_FAILURE_PATTERN =
   /(?:在线搜索|联网搜索|实时网页|网页访问|网页获取|web[\s_-]+(?:access|search|fetch)).{0,120}(?:失败|不可用|无法|未能|failed|unavailable)|(?:失败|不可用|无法|未能|failed|unavailable).{0,120}(?:在线搜索|联网搜索|实时网页|网页访问|网页获取|web[\s_-]+(?:access|search|fetch))/i
 
@@ -302,6 +311,14 @@ export function looksLikeExternalCapabilityBlockedReply(text: string): boolean {
   return EXTERNAL_CAPABILITY_PATTERN.test(normalized) &&
     MISSING_CONFIGURATION_PATTERN.test(normalized) &&
     BLOCKED_ACTION_PATTERN.test(normalized)
+}
+
+export function looksLikeCuaOrBrowserCapabilityBlockedReply(text: string): boolean {
+  const normalized = text.trim()
+  if (!normalized || normalized.length > 4_000) return false
+  return CUA_OR_BROWSER_CAPABILITY_PATTERN.test(normalized) &&
+    CUA_OR_BROWSER_MISSING_PATTERN.test(normalized) &&
+    CUA_OR_BROWSER_BLOCKED_PATTERN.test(normalized)
 }
 
 export function looksLikeWebAccessFailureReply(text: string): boolean {

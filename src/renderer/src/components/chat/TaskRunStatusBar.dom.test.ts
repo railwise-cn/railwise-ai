@@ -524,4 +524,30 @@ describe('task actions in the original conversation', () => {
     await render({ conversationActive: true })
     expect(container.textContent).toContain('允许此操作')
   })
+
+  it('hides a stale completed task card when the latest turn errored or started after the task finished', async () => {
+    const completedTask = run('metro-excel', 'completed', {
+      createdAt: '2026-12-20T02:20:00Z',
+      updatedAt: '2026-12-20T02:30:00Z',
+      finishedAt: '2026-12-20T02:30:00Z',
+      artifacts: [
+        { id: 'a1', relativePath: 'metro.xlsx', validation: 'valid', createdAt: '2026-12-20T02:30:00Z' }
+      ]
+    })
+    tasks = [completedTask]
+    attention = []
+
+    // Same turn that produced the completed task: card stays visible
+    await render({ conversationActive: false, conversationHasError: false, latestUserMessageAt: '2026-12-20T02:20:05Z' })
+    expect(container.textContent).toContain('任务已完成')
+    expect(container.textContent).toContain('1 个成果')
+
+    // Latest turn errored: stale completed card must NOT contradict the error banner
+    await render({ conversationActive: false, conversationHasError: true, latestUserMessageAt: '2026-12-20T02:20:05Z' })
+    expect(container.textContent).toBe('')
+
+    // Brand-new user turn started after task finished: stale completed card is hidden
+    await render({ conversationActive: false, conversationHasError: false, latestUserMessageAt: '2026-12-20T04:46:22Z' })
+    expect(container.textContent).toBe('')
+  })
 })

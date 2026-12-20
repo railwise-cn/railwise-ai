@@ -901,8 +901,8 @@ export function validateWindowsBrowserEvidence(evidence) {
   assert.equal(evidence.fixturePageRead, true)
   assert.equal(evidence.htmlFromBrowserTool, true)
   assert.equal(evidence.sessionStopped, true)
-  assert.equal(evidence.cliVersion, '0.5.0')
-  assert.equal(evidence.protocolVersion, '1.9')
+  assert.equal(evidence.cliVersion, '0.7.1')
+  assert.equal(evidence.protocolVersion, '2.1')
   assert.equal(evidence.skillInstallation.packageId, 'browser-skill')
   assert.equal(evidence.skillInstallation.sourceCommit, '361da1d75798b99b358dfb434b8ce1921fb90d9e')
   assert.equal(evidence.skillInstallation.runtimeHotLoaded, true)
@@ -2406,7 +2406,7 @@ async function startRealBrowserSmoke({ cdp, root, environment, fixtureUrl, inter
     assert.match(extension.id, /^[a-p]{32}$/)
     const installed = await cdp.evaluate('window.workwise.installBrowserSkill()', 180_000)
     assert.equal(installed.ok, true, installed.message)
-    assert.equal(installed.status.version, '0.5.0')
+    assert.equal(installed.status.version, '0.7.1')
     const connection = await observeWindowsBrowserConnect({
       connect: () => cdp.evaluate('window.workwise.connectBrowserSkill()'),
       diagnose: () => cdp.evaluate('window.workwise.diagnoseBrowserSkill()', 6000),
@@ -2423,7 +2423,7 @@ async function startRealBrowserSmoke({ cdp, root, environment, fixtureUrl, inter
     const connected = diagnosis?.status.browsers.filter(item => item.connected) ?? []
     assert.equal(connected.length, 1, `Expected one real isolated extension connection (${diagnosis?.status.state})`)
     assert.equal(connected[0].extensionVersion, browserSmokeDependency.extensionVersion)
-    assert.equal(connected[0].protocolVersion, '1.9')
+    assert.equal(connected[0].protocolVersion, '2.1')
     const origins = [...new Set([new URL(fixtureUrl).origin, ...extraOrigins])]
     const configured = await cdp.evaluate(`window.workwise.configureBrowserSkill(${JSON.stringify({ enabled: true, expectedRevision: diagnosis.status.revision,
       browserInstanceId: connected[0].id, origins, interaction })})`)

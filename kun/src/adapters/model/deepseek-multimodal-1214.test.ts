@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DeepseekCompatModelClient, selectRetainedToolImageResultIds } from './deepseek-compat-model-client.js'
 import { estimateDeepseekCacheSavings, estimateDeepseekCost } from './deepseek-pricing.js'
 import { resolveModelContextProfile } from '../../loop/model-context-profile.js'
@@ -358,5 +358,57 @@ describe('DeepSeek-V4.1-Flash-1214 & multimodal tool_result pipeline', () => {
     // Current turn (10 images > 8) drops the oldest bucket of 4 (`cur_1`..`cur_4`) and retains `cur_5`..`cur_10`
     for (let i = 1; i <= 4; i += 1) expect(retained.has(`cur_${i}`)).toBe(false)
     for (let i = 5; i <= 10; i += 1) expect(retained.has(`cur_${i}`)).toBe(true)
+  })
+
+  it('fails fast with invalid_api_key when DeepSeek API key is missing and probes HTTP 401 on ECONNRESET', async () => {
+    const fetchMissing = vi.fn<typeof fetch>()
+    const emptyKeyClient = new DeepseekCompatModelClient({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: '',
+      model: 'deepseek-flash',
+      fetchImpl: fetchMissing
+    })
+    const missingChunks: Array<{ kind: string; code?: string; message?: string }> = []
+    for await (const chunk of emptyKeyClient.stream({
+      threadId: 'thr_1',
+      turnId: 'turn_1',
+      model: 'deepseek-flash',
+      prefix: [],
+      history: [],
+      tools: [],
+      abortSignal: new AbortController().signal
+    })) {
+      missingChunks.push(chunk as { kind: string; code?: string; message?: string })
+    }
+    expect(fetchMissing).not.toHaveBeenCalled()
+    expect(missingChunks[0]).toMatchObject({ kind: 'error', code: 'invalid_api_key' })
+
+    const fetchResetThen401 = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).includes('/models')) {
+        return new Response(JSON.stringify({ error: { message: 'Authentication Fails' } }), { status: 401 })
+      }
+      const err = new TypeError('fetch failed') as TypeError & { cause?: unknown }
+      err.cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+      throw err
+    })
+    const badKeyClient = new DeepseekCompatModelClient({
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'sk-invalid',
+      model: 'deepseek-flash',
+      fetchImpl: fetchResetThen401
+    })
+    const resetChunks: Array<{ kind: string; code?: string; message?: string }> = []
+    for await (const chunk of badKeyClient.stream({
+      threadId: 'thr_1',
+      turnId: 'turn_2',
+      model: 'deepseek-flash',
+      prefix: [],
+      history: [],
+      tools: [],
+      abortSignal: new AbortController().signal
+    })) {
+      resetChunks.push(chunk as { kind: string; code?: string; message?: string })
+    }
+    expect(resetChunks[0]).toMatchObject({ kind: 'error', code: 'http_401' })
   })
 })

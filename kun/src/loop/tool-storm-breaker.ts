@@ -31,6 +31,7 @@ const CUA_ACTING_TOOL_NAMES = new Set([
   'cua_hotkey',
   'cua_scroll',
   'cua_drag',
+  'cua_draw_path',
   'cua_move_cursor',
   'cua_bring_to_front',
   'cua_invoke_menu',

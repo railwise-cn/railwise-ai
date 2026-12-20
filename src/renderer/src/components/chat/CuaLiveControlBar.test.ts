@@ -178,11 +178,13 @@ describe('CuaLiveControlBar', () => {
     await act(async () => { focusBtn.click() })
     expect(mockFocus).toHaveBeenCalledWith({ appId: 'com.apple.calculator' })
 
-    // Turn completes -> desktop overlay clears, in-app card transitions to completed summary
+    // Turn completes -> desktop overlay receives idle with turnId to prevent stale resurrection, in-app card transitions to completed summary
     await act(async () => {
       cuaActivityStore.completeThread('thr_cursor_1')
     })
-    expect(mockOverlay).toHaveBeenLastCalledWith(null)
+    expect(mockOverlay).toHaveBeenLastCalledWith(
+      expect.objectContaining({ phase: 'idle', threadId: 'thr_cursor_1', turnId: 'turn_1' })
+    )
     expect(container.querySelector('[data-testid="cua-completed-bar"]')).not.toBeNull()
   })
 })

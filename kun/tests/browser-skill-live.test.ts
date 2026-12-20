@@ -36,13 +36,13 @@ describe.runIf(process.env.RAILWISE_BROWSER_CONNECTED_ACCEPTANCE === '1')('actua
     expect(await lstat(join(root, 'chrome-profile')).catch(() => undefined), 'Acceptance requires a fresh isolated browser profile').toBeUndefined()
     await mkdir(join(root, 'extension'), { recursive: true })
     const archive = await readFile(extensionZip)
-    expect(hash(archive)).toBe('4de785b340e401de855448410be3b7bad5e685a9e5128c0bd4ec4edeba5c9fc9')
+    expect(hash(archive)).toBe('afc33984ea3eb5c4acaf139becb71f19a50bddc92e569beba859288ea18f6792')
     await executeFile('tar', ['-xf', extensionZip, '-C', join(root, 'extension')])
     const manifest = JSON.parse(await readFile(join(root, 'extension', 'manifest.json'), 'utf8'))
-    expect(manifest.version).toBe('0.5.0')
+    expect(manifest.version).toBe('0.7.1')
     const versionOutput = String((await executeFile(executable, ['--version'])).stdout)
     const cliVersion = /\b(\d+\.\d+\.\d+)\b/.exec(versionOutput)?.[1]
-    expect(cliVersion).toBe('0.5.0')
+    expect(cliVersion).toBe('0.7.1')
     const config = BrowserCapabilityConfig.parse({ enabled: true, state: 'ready', version: cliVersion, executablePath: executable,
       executableHash: hash(await readFile(executable)), homeDirectory: join(root, 'bsk-home'), revision: 1, interaction: 'observe' })
     const daemon = spawn(executable, ['daemon', 'start', '--foreground'], { env: browserEnvironment(config.homeDirectory), shell: false, stdio: 'pipe' })

@@ -91,35 +91,61 @@ export function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-export function parseBrowserStatus(value: unknown): { protocolVersion: string; browsers: BrowserInstance[]; pid: number } {
+export function parseBrowserStatus(value: unknown): { daemonVersion?: string; protocolVersion: string; browsers: BrowserInstance[]; pid: number } {
   const status = object(value)
   if (typeof status.protocol_version !== 'string' || !Array.isArray(status.browsers) || !Number.isSafeInteger(status.pid) || Number(status.pid) < 1) throw new Error('browser_invalid_status')
-  return { protocolVersion: status.protocol_version, pid: Number(status.pid), browsers: status.browsers.map(value => {
+  const daemonVersion = typeof status.daemon_version === 'string' && status.daemon_version.trim() ? status.daemon_version.trim() : undefined
+  return { ...(daemonVersion ? { daemonVersion } : {}), protocolVersion: status.protocol_version, pid: Number(status.pid), browsers: status.browsers.map(value => {
     const browser = object(value)
+    const browserVersion = typeof browser.browser_version === 'string' && browser.browser_version.trim()
+      ? browser.browser_version.trim()
+      : undefined
     return BrowserInstance.parse({ id: browser.instance_id, name: browser.browser_name ?? '', label: browser.label ?? '',
+      ...(browserVersion ? { browserVersion } : {}),
       extensionVersion: browser.extension_version ?? '', protocolVersion: browser.extension_protocol_version ?? '',
       connected: browser.unresponsive !== true, versionSkew: browser.version_skew === true })
   }) }
 }
 
+export function parseBrowserProtocolVersion(version?: string): { major: number; minor: number } | null {
+  const match = /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(version ?? '')
+  if (!match) return null
+  return { major: Number(match[1]), minor: Number(match[2]) }
+}
+
+/** Supports both legacy protocol 1.6+ (bsk 0.4–0.5) and protocol 2.0+ (bsk 0.7+ / Chrome & Edge store extensions). */
 export function compatibleBrowserProtocol(version: string): boolean {
-  const match = /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(version)
-  return Boolean(match && Number(match[1]) === 1 && Number(match[2]) >= 6)
+  const parsed = parseBrowserProtocolVersion(version)
+  if (!parsed) return false
+  return (parsed.major === 1 && parsed.minor >= 6) || parsed.major === 2
 }
 
-/** Target facts/read/explicit policy are an official 0.5 / protocol 1.8 contract. */
+/** Two live peers are wire-compatible when both protocols are supported and share the same major version. */
+export function compatibleBrowserProtocolPair(daemonProtocol?: string, extensionProtocol?: string): boolean {
+  const daemon = parseBrowserProtocolVersion(daemonProtocol)
+  const extension = parseBrowserProtocolVersion(extensionProtocol)
+  if (!daemon || !extension) return false
+  return compatibleBrowserProtocol(daemonProtocol!) && compatibleBrowserProtocol(extensionProtocol!) && daemon.major === extension.major
+}
+
+/** Target facts/read/explicit policy are an official 0.5+ / protocol 1.8+ (or 2.0+) contract. */
 export function supportsBrowserTargetPolicy(version?: string, daemonProtocol?: string, extensionProtocol?: string): boolean {
-  const protocol = (value?: string) => {
-    const match = /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(value ?? '')
-    return Boolean(match && Number(match[1]) === 1 && Number(match[2]) >= 8)
+  if (!supportsBrowserPolicyCLI(version) || !compatibleBrowserProtocolPair(daemonProtocol, extensionProtocol)) return false
+  const atLeast18 = (value?: string) => {
+    const parsed = parseBrowserProtocolVersion(value)
+    return Boolean(parsed && (parsed.major > 1 || (parsed.major === 1 && parsed.minor >= 8)))
   }
-  return supportsBrowserPolicyCLI(version) && protocol(daemonProtocol) && protocol(extensionProtocol)
+  return atLeast18(daemonProtocol) && atLeast18(extensionProtocol)
 }
 
-/** Declarative native DOM read is the official 0.5 / protocol 1.9 contract. */
+/** Declarative native DOM read is the official 0.5+ / protocol 1.9+ (or 2.0+) contract. */
 export function supportsBrowserNativeRead(version?: string, daemonProtocol?: string, extensionProtocol?: string): boolean {
-  return supportsBrowserTargetPolicy(version, daemonProtocol, extensionProtocol) &&
-    [daemonProtocol, extensionProtocol].every(value => Number(value!.split('.')[1]) >= 9)
+  if (!supportsBrowserTargetPolicy(version, daemonProtocol, extensionProtocol)) return false
+  const atLeast19 = (value?: string) => {
+    const parsed = parseBrowserProtocolVersion(value)
+    return Boolean(parsed && (parsed.major > 1 || (parsed.major === 1 && parsed.minor >= 9)))
+  }
+  return atLeast19(daemonProtocol) && atLeast19(extensionProtocol)
 }
 
 export function supportsBrowserPolicyCLI(version?: string): boolean {

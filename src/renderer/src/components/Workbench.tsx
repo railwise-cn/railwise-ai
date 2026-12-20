@@ -2361,6 +2361,7 @@ export function Workbench(): ReactElement {
         detail={detail}
         logPath={runtimeLogPath || null}
         runtimeReady={runtimeConnection === 'ready'}
+        showSettingsAction={runtimeConnection !== 'ready' || targetSettingsSection === 'providers'}
         stageInsetClass={inConversation ? 'px-3.5' : stageInsetClass}
         inConversation={inConversation}
         t={t}
@@ -2832,6 +2833,14 @@ export function Workbench(): ReactElement {
                   threadId={activeThreadId}
                   runtimeReady={runtimeConnection === 'ready'}
                   conversationActive={busy || hasLiveStream || timelineBlocks.some(hasPendingRuntimeWork)}
+                  conversationHasError={Boolean(error && showConversationError)}
+                  latestUserMessageAt={(() => {
+                    for (let i = timelineBlocks.length - 1; i >= 0; i -= 1) {
+                      const candidate = timelineBlocks[i]
+                      if (candidate.kind === 'user' && candidate.createdAt) return candidate.createdAt
+                    }
+                    return undefined
+                  })()}
                   conversationControls={conversationControls}
                   composerReplies={route === 'chat' && mode === 'agent'}
                   onComposerQuestionChange={setTaskComposerQuestion}

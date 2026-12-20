@@ -48,6 +48,7 @@ import {
   completionIntentText,
   declaredFileOutputPaths,
   fileOutputPaths,
+  looksLikeCuaOrBrowserCapabilityBlockedReply,
   looksLikeExternalCapabilityBlockedReply,
   looksLikeProgressOnlyReply,
   looksLikeWebAccessFailureReply,
@@ -1083,6 +1084,15 @@ export class TaskController {
       return this.waitForUser(
         task,
         '继续前需要在设置中配置可用的图片生成提供商、模型和凭据。',
+        finalResponse,
+        fingerprint(turnItems),
+        turnId
+      )
+    }
+    if (looksLikeCuaOrBrowserCapabilityBlockedReply(finalResponse)) {
+      return this.waitForUser(
+        task,
+        '当前会话缺少可用的电脑操控（CUA）或浏览器工具，请先确认输入框上方的「电脑操控」已启用并就绪，然后继续。',
         finalResponse,
         fingerprint(turnItems),
         turnId

@@ -510,6 +510,101 @@ describe('task-scoped web approval lookup', () => {
     expect(requestedApprovals).toHaveLength(1)
     expect(requestedApprovals[0]?.networkReadOrigin).toBe('https://www.railwise.cn')
   })
+
+  it('preserves threadSandboxMode for OS desktop tools while keeping workspaceTrust read-only clamping on filesystem sandboxMode', async () => {
+    const nowIso = () => new Date().toISOString()
+    const threadStore = new InMemoryThreadStore()
+    const sessionStore = new InMemorySessionStore()
+    const eventBus = new InMemoryEventBus()
+    const ids = new SequentialIdGenerator()
+    const inflight = new InflightTracker()
+    const steering = new SteeringQueue()
+    const compactor = new ContextCompactor()
+    const approvalGate = new InMemoryApprovalGate()
+    const userInputGate = new InMemoryUserInputGate()
+    const events = new RuntimeEventRecorder({
+      eventBus, sessionStore, allocateSeq: id => eventBus.allocateSeq(id), nowIso
+    })
+    const turns = new TurnService({
+      threadStore, sessionStore, events, inflight, steering, compactor, ids, nowIso
+    })
+
+    const observedContexts: Array<{ sandboxMode?: string; threadSandboxMode?: string }> = []
+    const toolHost = new LocalToolHost({
+      registry: new CapabilityRegistry([{
+        id: 'cua-driver',
+        kind: 'built-in',
+        enabled: true,
+        available: true,
+        tools: [{
+          name: 'cua_launch_app',
+          description: 'Launch a desktop application',
+          inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+          toolKind: 'tool_call',
+          policy: 'auto',
+          execute: async (_args, context) => {
+            observedContexts.push({
+              sandboxMode: context.sandboxMode,
+              threadSandboxMode: context.threadSandboxMode
+            })
+            return { output: { ok: true } }
+          }
+        }]
+      }])
+    })
+
+    const seenInstructions: string[] = []
+    let step = 0
+    const model: ModelClient = {
+      provider: 'test',
+      model: 'fixture-model',
+      async *stream(request) {
+        seenInstructions.push(JSON.stringify({
+          systemPrompt: request.systemPrompt ?? '',
+          stableContextInstructions: request.stableContextInstructions ?? []
+        }))
+        step += 1
+        if (step === 1) {
+          yield { kind: 'tool_call_complete', callId: 'cua-1', toolName: 'cua_launch_app', arguments: { name: '画图' } }
+          yield { kind: 'completed', stopReason: 'tool_calls' }
+          return
+        }
+        yield { kind: 'assistant_text_delta', text: '已启动画图。' }
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }
+
+    const threadId = 'thr_cua_untrusted_workspace'
+    await threadStore.upsert(createThreadRecord({
+      id: threadId,
+      title: 'CUA in external folder',
+      workspace: '/Users/example/Projects',
+      model: model.model,
+      approvalPolicy: 'auto',
+      sandboxMode: 'danger-full-access',
+      createdAt: nowIso()
+    }))
+    const started = await turns.startTurn({
+      threadId,
+      request: { prompt: '使用cua帮我打开画图' }
+    })
+    const loop = new AgentLoop({
+      threadStore, sessionStore, approvalGate, userInputGate, model, toolHost,
+      usage: new UsageService(), events, turns, inflight, steering, compactor,
+      prefix: createImmutablePrefix(), ids, nowIso,
+      workspaceTrust: { get: async () => ({ canonicalRoot: '/Users/example/Projects', level: 'read-only' as const, revision: 0 }) }
+    })
+
+    const outcome = await loop.runTurn(threadId, started.turnId)
+    expect(outcome).toBe('completed')
+    // Filesystem sandboxMode remains clamped to read-only by workspaceTrust,
+    // while threadSandboxMode retains the user's explicit session mode ('danger-full-access').
+    expect(observedContexts).toEqual([{
+      sandboxMode: 'read-only',
+      threadSandboxMode: 'danger-full-access'
+    }])
+    expect(seenInstructions[0]).toContain('independently of project-folder workspace trust')
+  })
 })
 
 describe('resolvePlanModeToolSpecs', () => {
@@ -1129,5 +1224,238 @@ describe('AgentLoop completion guard', () => {
     const persistedEvents = await sessionStore.loadEventsSince(threadId, 0)
     expect(persistedEvents.filter((event) => event.kind === 'turn_completed')).toHaveLength(1)
     expect(persistedEvents.filter((event) => event.kind === 'turn_failed')).toHaveLength(0)
+  })
+
+  it('settles aborted local cua_* tool calls cleanly as tool_cancelled instead of locking the task in outcome_unknown', async () => {
+    const threadId = 'thread_cua_abort_clean', nowIso = () => '2026-12-18T02:00:00.000Z'
+    const threadStore = new InMemoryThreadStore(), sessionStore = new InMemorySessionStore(), eventBus = new InMemoryEventBus()
+    const ids = new SequentialIdGenerator(), inflight = new InflightTracker(), steering = new SteeringQueue(), compactor = new ContextCompactor()
+    const approvalGate = new InMemoryApprovalGate(), userInputGate = new InMemoryUserInputGate()
+    const events = new RuntimeEventRecorder({ eventBus, sessionStore, allocateSeq: (id) => eventBus.allocateSeq(id), nowIso })
+    const turns = new TurnService({ threadStore, sessionStore, events, inflight, steering, compactor, ids, nowIso })
+    const finishedResults: Array<unknown> = []
+    let unknownStops = 0
+    const activeTask = { id: 'task_cua_abort', threadId, attempts: 1, status: 'running' }
+    const tasks = {
+      activeTask: () => activeTask,
+      registerExecutionAbort: () => () => undefined,
+      beginAttempt: () => activeTask,
+      pendingDeliveries: () => [],
+      tokenForTurn: () => undefined,
+      beginWork: () => () => undefined,
+      workBudget: () => undefined,
+      recordCost: () => undefined,
+      beginToolOperation: () => ({ token: { taskId: activeTask.id, turnId: 'turn_1' }, key: 'tool:cua_draw_path' }),
+      recordToolDispatch: () => undefined,
+      finishToolOperation: (_token: unknown, _key: string, result?: unknown) => { finishedResults.push(result) },
+      hasUnknownToolOutcome: () => false,
+      suspendUnknownToolOutcome: () => { unknownStops += 1; return null },
+      recordAttemptFailure: () => ({ kind: 'cancelled', task: activeTask, reason: 'cancelled' }),
+      cancel: () => activeTask,
+      endRun: () => undefined
+    } as unknown as TaskController
+
+    const model: ModelClient = {
+      provider: 'test',
+      model: 'fixture-model',
+      async *stream() {
+        yield { kind: 'tool_call_complete', callId: 'cua_call_1', toolName: 'cua_draw_path', arguments: { relative: true, points: [{ x: 300, y: 400 }, { x: 500, y: 400 }] } }
+        yield { kind: 'completed', stopReason: 'tool_calls' }
+      }
+    }
+    const toolHost: ToolHost = {
+      id: 'cua-abort-host',
+      async listTools() { return [{ ...spec('cua_draw_path'), providerKind: 'gui', providerId: 'cua-driver' }] },
+      async execute(_call, context) {
+        context.recordToolDispatch?.()
+        await turns.interruptTurn({ threadId, turnId: context.turnId })
+        throw new Error('Tool call aborted during CUA draw')
+      }
+    }
+
+    await threadStore.upsert(createThreadRecord({ id: threadId, title: 'CUA abort', workspace: '', model: model.model, createdAt: nowIso() }))
+    const started = await turns.startTurn({ threadId, request: { prompt: '使用cua画一头大象' } })
+    const loop = new AgentLoop({
+      threadStore, sessionStore, approvalGate, userInputGate, model, toolHost,
+      usage: new UsageService(), events, turns, inflight, steering, compactor,
+      prefix: createImmutablePrefix(), ids, nowIso, tasks
+    })
+
+    const outcome = await loop.runTurn(threadId, started.turnId)
+    expect(outcome).toBe('aborted')
+    expect(unknownStops).toBe(0)
+    expect(finishedResults).toHaveLength(1)
+    expect(finishedResults[0]).toMatchObject({
+      approved: true,
+      item: {
+        kind: 'tool_result',
+        toolName: 'cua_draw_path',
+        isError: true,
+        output: { status: 'cancelled', code: 'tool_cancelled' }
+      }
+    })
+  })
+
+  it('auto-upgrades text-only deepseek-v4-pro to vision deepseek-flash for CUA drawing turns and CUA follow-up turns even when turn.model is stamped deepseek-v4-pro', async () => {
+    const nowIso = () => new Date().toISOString()
+    const threadStore = new InMemoryThreadStore()
+    const sessionStore = new InMemorySessionStore()
+    const eventBus = new InMemoryEventBus()
+    const ids = new SequentialIdGenerator()
+    const inflight = new InflightTracker()
+    const steering = new SteeringQueue()
+    const compactor = new ContextCompactor()
+    const approvalGate = new InMemoryApprovalGate()
+    const userInputGate = new InMemoryUserInputGate()
+    const events = new RuntimeEventRecorder({
+      eventBus, sessionStore, allocateSeq: id => eventBus.allocateSeq(id), nowIso
+    })
+    const turns = new TurnService({
+      threadStore, sessionStore, events, inflight, steering, compactor, ids, nowIso
+    })
+
+    const toolHost = new LocalToolHost({
+      registry: new CapabilityRegistry([{
+        id: 'cua-driver',
+        kind: 'gui',
+        enabled: true,
+        available: true,
+        tools: [{
+          name: 'cua_get_desktop_state',
+          description: 'Capture desktop screenshot',
+          inputSchema: { type: 'object', properties: {} },
+          toolKind: 'tool_call',
+          policy: 'auto',
+          execute: async () => ({ output: { ok: true } })
+        }, {
+          name: 'cua_draw_path',
+          description: 'Draw on canvas',
+          inputSchema: { type: 'object', properties: {} },
+          toolKind: 'tool_call',
+          policy: 'auto',
+          execute: async () => ({ output: { ok: true } })
+        }]
+      }])
+    })
+
+    const seenModels: string[] = []
+    let turnCallCount = 0
+    const model: ModelClient = {
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      async *stream(request) {
+        seenModels.push(request.model)
+        turnCallCount += 1
+        if (turnCallCount === 1) {
+          yield { kind: 'tool_call_complete', callId: 'cua_obs_1', toolName: 'cua_get_desktop_state', arguments: {} }
+          yield { kind: 'completed', stopReason: 'tool_calls' }
+          return
+        }
+        yield { kind: 'assistant_text_delta', text: '已完成。' }
+        yield { kind: 'completed', stopReason: 'stop' }
+      }
+    }
+
+    const threadId = 'thr_cua_vision_upgrade'
+    await threadStore.upsert(createThreadRecord({
+      id: threadId,
+      title: 'Legacy thread stamped with text-only deepseek-v4-pro',
+      workspace: '',
+      model: 'deepseek-v4-pro',
+      createdAt: nowIso()
+    }))
+    const loop = new AgentLoop({
+      threadStore, sessionStore, approvalGate, userInputGate, model, toolHost,
+      usage: new UsageService(), events, turns, inflight, steering, compactor,
+      prefix: createImmutablePrefix(), ids, nowIso
+    })
+
+    // 1. Plain non-CUA turn stays on deepseek-v4-pro
+    const nonCua = await turns.startTurn({
+      threadId,
+      request: { prompt: '用一句话解释什么是快速排序', model: 'deepseek-v4-pro' }
+    })
+    turnCallCount = 10
+    expect(await loop.runTurn(threadId, nonCua.turnId)).toBe('completed')
+    expect(seenModels.at(-1)).toBe('deepseek-v4-pro')
+
+    // 2. CUA drawing turn stamped with turn.model = 'deepseek-v4-pro' MUST auto-upgrade to 'deepseek-flash' (vision)
+    const drawTurn = await turns.startTurn({
+      threadId,
+      request: { prompt: '使用 cua 帮我画一匹骏马，在奔跑着的状态', model: 'deepseek-v4-pro' }
+    })
+    turnCallCount = 0
+    seenModels.length = 0
+    expect(await loop.runTurn(threadId, drawTurn.turnId)).toBe('completed')
+    expect(seenModels).toEqual(['deepseek-flash', 'deepseek-flash'])
+
+    // 3. Follow-up turn without the literal word "cua" ("再打开给我看一下，你画在哪里的？") MUST also upgrade to 'deepseek-flash'
+    const followUp = await turns.startTurn({
+      threadId,
+      request: { prompt: '再打开给我看一下，你画在哪里的？', model: 'deepseek-v4-pro' }
+    })
+    turnCallCount = 10
+    seenModels.length = 0
+    expect(await loop.runTurn(threadId, followUp.turnId)).toBe('completed')
+    expect(seenModels).toEqual(['deepseek-flash'])
+  })
+
+  it('preserves structured upstream error codes (e.g. http_402) on turn_failed events and persisted error items', async () => {
+    const nowIso = () => '2026-12-20T05:00:00.000Z'
+    const threadStore = new InMemoryThreadStore()
+    const sessionStore = new InMemorySessionStore()
+    const eventBus = new InMemoryEventBus()
+    const ids = new SequentialIdGenerator()
+    const inflight = new InflightTracker()
+    const steering = new SteeringQueue()
+    const compactor = new ContextCompactor()
+    const approvalGate = new InMemoryApprovalGate()
+    const userInputGate = new InMemoryUserInputGate()
+    const events = new RuntimeEventRecorder({
+      eventBus, sessionStore, allocateSeq: id => eventBus.allocateSeq(id), nowIso
+    })
+    const turns = new TurnService({
+      threadStore, sessionStore, events, inflight, steering, compactor, ids, nowIso
+    })
+    const toolHost = new LocalToolHost({ registry: new CapabilityRegistry([]) })
+    const model: ModelClient = {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      async *stream() {
+        yield {
+          kind: 'error',
+          code: 'http_402',
+          message: 'model request failed with status 402: {"error":{"message":"Insufficient Balance","code":"insufficient_balance_error"}}'
+        }
+      }
+    }
+
+    const threadId = 'thr_error_code_402'
+    await threadStore.upsert(createThreadRecord({
+      id: threadId,
+      title: 'Balance exhausted',
+      workspace: '',
+      model: 'deepseek-flash',
+      createdAt: nowIso()
+    }))
+    const loop = new AgentLoop({
+      threadStore, sessionStore, approvalGate, userInputGate, model, toolHost,
+      usage: new UsageService(), events, turns, inflight, steering, compactor,
+      prefix: createImmutablePrefix(), ids, nowIso
+    })
+
+    const started = await turns.startTurn({
+      threadId,
+      request: { prompt: '画一匹马', model: 'deepseek-flash' }
+    })
+    expect(await loop.runTurn(threadId, started.turnId)).toBe('failed')
+
+    const recordedEvents = await sessionStore.loadEventsSince(threadId, 0)
+    const turnFailed = recordedEvents.find((ev) => ev.kind === 'turn_failed' && ev.turnId === started.turnId)
+    expect(turnFailed).toMatchObject({ kind: 'turn_failed', code: 'http_402' })
+
+    const persistedItems = await sessionStore.loadItems(threadId)
+    const errorItem = persistedItems.find((item) => item.id === `item_${started.turnId}_error`)
+    expect(errorItem).toMatchObject({ kind: 'error', code: 'http_402' })
   })
 })
