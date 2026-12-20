@@ -828,7 +828,10 @@ export class AgentLoop {
               reason: decision.kind === 'stalled' && decision.task.blockCode === 'outcome_unknown'
                 ? 'blocked'
                 : terminalReasonForAttemptCode(outcome.code),
-              error: decision.reason
+              error: decision.reason,
+              errorCode: decision.kind === 'stalled' && decision.task.blockCode
+                ? decision.task.blockCode
+                : outcome.code
             })
             return 'failed'
           }
@@ -861,12 +864,14 @@ export class AgentLoop {
           ...(budgetOrTimeoutFailed
             ? {
                 reason: 'blocked',
-                error: cancelReason === 'execution_budget_exhausted' ? '任务已达到执行时间上限。' : '任务已达到总时长上限。'
+                error: cancelReason === 'execution_budget_exhausted' ? '任务已达到执行时间上限。' : '任务已达到总时长上限。',
+                errorCode: cancelReason
               }
             : outcome.kind === 'retryable' || outcome.kind === 'failed'
             ? {
                 reason: terminalReasonForAttemptCode(outcome.code),
-                error: outcome.message
+                error: outcome.message,
+                errorCode: outcome.code
               }
             : {})
         })

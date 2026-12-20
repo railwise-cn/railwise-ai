@@ -11,6 +11,7 @@ export function RuntimeBanner({
   onOpenSettings,
   onRetryConnection,
   runtimeReady,
+  showSettingsAction,
   stageInsetClass,
   inConversation = false,
   t
@@ -23,6 +24,7 @@ export function RuntimeBanner({
   onOpenSettings: () => void
   onRetryConnection: () => void
   runtimeReady: boolean
+  showSettingsAction?: boolean
   stageInsetClass: string
   inConversation?: boolean
   t: (key: string) => string
@@ -105,6 +107,16 @@ export function RuntimeBanner({
                   {t('openSettings')}
                 </button>
               </>
+            ) : showSettingsAction ? (
+              <button
+                type="button"
+                className={inConversation
+                  ? 'shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-subtle px-2.5 py-1 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover'
+                  : 'shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-[12px] font-medium text-amber-900/80 transition hover:bg-amber-50/70 dark:text-amber-100 dark:hover:bg-amber-900/30'}
+                onClick={onOpenSettings}
+              >
+                {t('openSettings')}
+              </button>
             ) : null}
           </div>
         </div>

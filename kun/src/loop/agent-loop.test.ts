@@ -1399,4 +1399,63 @@ describe('AgentLoop completion guard', () => {
     expect(await loop.runTurn(threadId, followUp.turnId)).toBe('completed')
     expect(seenModels).toEqual(['deepseek-flash'])
   })
+
+  it('preserves structured upstream error codes (e.g. http_402) on turn_failed events and persisted error items', async () => {
+    const nowIso = () => '2026-12-20T05:00:00.000Z'
+    const threadStore = new InMemoryThreadStore()
+    const sessionStore = new InMemorySessionStore()
+    const eventBus = new InMemoryEventBus()
+    const ids = new SequentialIdGenerator()
+    const inflight = new InflightTracker()
+    const steering = new SteeringQueue()
+    const compactor = new ContextCompactor()
+    const approvalGate = new InMemoryApprovalGate()
+    const userInputGate = new InMemoryUserInputGate()
+    const events = new RuntimeEventRecorder({
+      eventBus, sessionStore, allocateSeq: id => eventBus.allocateSeq(id), nowIso
+    })
+    const turns = new TurnService({
+      threadStore, sessionStore, events, inflight, steering, compactor, ids, nowIso
+    })
+    const toolHost = new LocalToolHost({ registry: new CapabilityRegistry([]) })
+    const model: ModelClient = {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      async *stream() {
+        yield {
+          kind: 'error',
+          code: 'http_402',
+          message: 'model request failed with status 402: {"error":{"message":"Insufficient Balance","code":"insufficient_balance_error"}}'
+        }
+      }
+    }
+
+    const threadId = 'thr_error_code_402'
+    await threadStore.upsert(createThreadRecord({
+      id: threadId,
+      title: 'Balance exhausted',
+      workspace: '',
+      model: 'deepseek-flash',
+      createdAt: nowIso()
+    }))
+    const loop = new AgentLoop({
+      threadStore, sessionStore, approvalGate, userInputGate, model, toolHost,
+      usage: new UsageService(), events, turns, inflight, steering, compactor,
+      prefix: createImmutablePrefix(), ids, nowIso
+    })
+
+    const started = await turns.startTurn({
+      threadId,
+      request: { prompt: '画一匹马', model: 'deepseek-flash' }
+    })
+    expect(await loop.runTurn(threadId, started.turnId)).toBe('failed')
+
+    const recordedEvents = await sessionStore.loadEventsSince(threadId, 0)
+    const turnFailed = recordedEvents.find((ev) => ev.kind === 'turn_failed' && ev.turnId === started.turnId)
+    expect(turnFailed).toMatchObject({ kind: 'turn_failed', code: 'http_402' })
+
+    const persistedItems = await sessionStore.loadItems(threadId)
+    const errorItem = persistedItems.find((item) => item.id === `item_${started.turnId}_error`)
+    expect(errorItem).toMatchObject({ kind: 'error', code: 'http_402' })
+  })
 })

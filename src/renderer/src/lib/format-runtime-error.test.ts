@@ -143,4 +143,27 @@ describe('format runtime error', () => {
     expect(resolveRuntimeBannerSettingsSection('API Key 无效', 'Code: http_401')).toBe('providers')
     expect(resolveRuntimeBannerSettingsSection('Local service offline', 'Code: runtime_offline')).toBe('agents')
   })
+
+  it.each(['en', 'zh'])('classifies raw upstream HTTP status messages (402 insufficient balance, 401, 429, 503) even when code is omitted in %s', async language => {
+    await i18n.changeLanguage(language)
+    const raw402 = 'model request failed with status 402: {"error":{"message":"Insufficient Balance (request_id: req-1)","type":"insufficient_balance_error","param":null,"code":"insufficient_balance_error"}}'
+    const view402 = describeRuntimeError(new Error(raw402))
+    expect(view402.code).toBe('http_402')
+    expect(view402.summary).toBe(i18n.t('common:runtimeHttp402'))
+    expect(view402.settingsAction).toBe('providers')
+    expect(resolveRuntimeBannerSettingsSection(view402.summary, view402.detail)).toBe('providers')
+
+    const view401 = describeRuntimeError(new Error('model request failed with status 401: {"error":{"message":"Authentication Fails"}}'))
+    expect(view401.code).toBe('http_401')
+    expect(view401.summary).toBe(i18n.t('common:runtimeHttp401'))
+    expect(view401.settingsAction).toBe('providers')
+
+    const view429 = describeRuntimeError(new Error('model request failed with status 429: too busy'))
+    expect(view429.code).toBe('rate_limited')
+    expect(view429.summary).toBe(i18n.t('common:runtimeRateLimited'))
+
+    const view503 = describeRuntimeError(new Error('model request failed with status 503: service unavailable'))
+    expect(view503.code).toBe('deepseek_http_5xx')
+    expect(view503.summary).toBe(i18n.t('common:runtimeUpstream5xx'))
+  })
 })

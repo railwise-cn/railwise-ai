@@ -27,6 +27,8 @@ type Props = {
   threadId: string | null
   runtimeReady: boolean
   conversationActive?: boolean
+  conversationHasError?: boolean
+  latestUserMessageAt?: string
   linkedTask?: { id: string; threadId: string }
   conversationControls?: readonly ChatBlock[]
   composerReplies?: boolean
@@ -159,10 +161,16 @@ export function TaskRunStatusBar(props: Props): ReactElement | null {
   const primaryBranch = currentTaskBranch(primary.all, primary.root)
   const primaryPending = pendingForBranch(primaryBranch.members, live.attention, true)
   const primaryHasNonInlineAttention = primaryPending.some(item => !isInTimeline(item, presented))
+  const primaryTerminalTimestampMs = Date.parse(primaryBranch.current.finishedAt ?? primaryBranch.current.updatedAt)
+  const latestUserMessageMs = props.latestUserMessageAt ? Date.parse(props.latestUserMessageAt) : Number.NaN
+  const supersededByNewerUserTurn =
+    Number.isFinite(latestUserMessageMs) &&
+    Number.isFinite(primaryTerminalTimestampMs) &&
+    latestUserMessageMs > primaryTerminalTimestampMs + 2_000
   const hideStalePrimary = Boolean(
-    props.conversationActive &&
     TERMINAL_STATUSES.has(primaryBranch.current.status) &&
-    primaryPending.length === 0
+    primaryPending.length === 0 &&
+    (props.conversationActive || props.conversationHasError || supersededByNewerUserTurn)
   )
   const hideRedundantInThreadActivePrimary = Boolean(
     props.conversationActive &&
