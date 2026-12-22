@@ -130,13 +130,17 @@ describe('WriteWorkspaceView CUA testids, PDF template routing, resilient commen
       .find((item) => item.textContent?.toLowerCase().includes('pdf'))!
     await act(async () => pdfMenuItem.click())
 
-    // WriteExportDialog opens for PDF format
-    expect(container.querySelector('[data-testid="write-export-toggle-cover"]')).not.toBeNull()
+    // WriteExportDialog opens for PDF format; toggle TOC off and verify featureOverride + pdfEngine flow through to IPC
+    const tocToggle = container.querySelector<HTMLInputElement>('[data-testid="write-export-toggle-toc"]')!
+    expect(tocToggle.checked).toBe(true)
+    await act(async () => tocToggle.click())
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="write-export-confirm-btn"]')!.click())
 
     expect(exportWriteDocument).toHaveBeenCalledWith(expect.objectContaining({
       format: 'pdf',
-      templateId: 'builtin-engineering-scheme'
+      templateId: 'builtin-engineering-scheme',
+      featureOverride: { includeToc: false },
+      pdfEngine: 'pagedjs'
     }))
   })
 

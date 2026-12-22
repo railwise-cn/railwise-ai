@@ -1,6 +1,7 @@
-import type { ReactElement } from 'react'
+import { useMemo, type ReactElement } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
+  FileDiff,
   FileText,
   ListTodo,
   MessageSquareQuote,
@@ -123,6 +124,26 @@ export function WriteAssistantPanel({
   const canCreateConversation = runtimeConnection === 'ready' && !busy
   const hasTimeline =
     blocks.length > 0 || liveReasoning.trim().length > 0 || liveAssistant.trim().length > 0
+
+  // Surface latest `propose_document` candidate produced by AI in this writing session
+  // so the engineer can review it inline with word-level Track Changes without clobbering disk files.
+  const latestCandidate = useMemo(() => {
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      const block = blocks[i] as Record<string, unknown>
+      if (block?.kind === 'tool_result' && block.toolName === 'propose_document' && !block.isError) {
+        const output = block.output as Record<string, unknown> | undefined
+        if (output && output.status === 'candidate' && typeof output.path === 'string') {
+          return {
+            candidatePath: output.path,
+            targetPath: typeof output.targetPath === 'string' ? output.targetPath : undefined,
+            candidateHash: typeof output.candidateHash === 'string' ? output.candidateHash : undefined,
+            sourceCount: Array.isArray(output.sources) ? output.sources.length : 0
+          }
+        }
+      }
+    }
+    return null
+  }, [blocks])
 
   const setAssistantPrompt = (prompt: string): void => {
     setInput(input.trim() ? `${input.trim()}\n\n${prompt}` : prompt)
@@ -267,6 +288,43 @@ export function WriteAssistantPanel({
 
       <PptMasterConfirmPanel workspaceRoot={workspaceRoot} />
       <PptMasterDeliveryVerification workspaceRoot={workspaceRoot} />
+
+      {latestCandidate ? (
+        <div
+          data-testid="write-assistant-candidate-banner"
+          className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[12px]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <FileDiff className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+            <div className="min-w-0">
+              <div className="truncate font-semibold text-ds-ink">
+                AI 候选修订已生成（{latestCandidate.sourceCount} 条溯源）
+              </div>
+              <div className="truncate text-[10.5px] text-ds-muted">
+                {latestCandidate.targetPath || latestCandidate.candidatePath}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="write-assistant-review-candidate-btn"
+            onClick={() => {
+              window.dispatchEvent(
+                new CustomEvent('workwise:write-open-candidate', {
+                  detail: {
+                    workspaceRoot,
+                    candidatePath: latestCandidate.candidatePath,
+                    targetPath: latestCandidate.targetPath
+                  }
+                })
+              )
+            }}
+            className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11.5px] font-semibold text-white transition hover:bg-emerald-700"
+          >
+            内联审阅
+          </button>
+        </div>
+      ) : null}
 
       <div className="shrink-0 border-t border-ds-border-muted bg-ds-card p-3">
         {quotedSelections.length > 0 ? (

@@ -6,6 +6,7 @@ import {
 } from '../lib/code-highlighting'
 import { renderWriteMath, hydrateWriteAdvancedDiagrams } from './write-advanced-rendering'
 import { renderWriteMermaidPlaceholder } from '@shared/write-advanced-markdown'
+import { TableGridEditorWidget, type GfmTableAlignment } from './table-grid-editor'
 
 export type BlockRange = {
   from: number
@@ -33,26 +34,6 @@ function isPrimaryMouseDown(event: MouseEvent): boolean {
 function preventEditorMouseHandling(event: MouseEvent): void {
   event.preventDefault()
   event.stopPropagation()
-}
-
-function tableCellContentBounds(lineText: string, cellIndex: number): { from: number; to: number } | null {
-  const pipes: number[] = []
-  for (let index = 0; index < lineText.length; index += 1) {
-    if (lineText[index] === '|') pipes.push(index)
-  }
-  if (cellIndex < 0 || pipes.length < cellIndex + 2) return null
-
-  let from = pipes[cellIndex] + 1
-  let to = pipes[cellIndex + 1]
-  while (from < to && /\s/.test(lineText[from] ?? '')) from += 1
-  while (to > from && /\s/.test(lineText[to - 1] ?? '')) to -= 1
-  return { from, to }
-}
-
-function proportionalOffsetFromRect(bounds: { from: number; to: number }, rect: DOMRect, clientX: number): number {
-  if (bounds.to <= bounds.from || rect.width <= 0) return bounds.from
-  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
-  return bounds.from + Math.round((bounds.to - bounds.from) * ratio)
 }
 
 export class HrWidget extends WidgetType {
@@ -204,6 +185,7 @@ export class ImageWidget extends WidgetType {
 export type ParsedTable = {
   headers: string[]
   rows: string[][]
+  alignments?: GfmTableAlignment[]
 }
 
 export type ParsedCodeBlock = {
@@ -249,74 +231,13 @@ export function closingFencePattern(marker: string): RegExp {
   return new RegExp(`^(?: {0,3})${escapeRegExp(marker[0])}{${marker.length},}\\s*$`)
 }
 
-export class TableWidget extends WidgetType {
+export class TableWidget extends TableGridEditorWidget {
   constructor(
-    private table: ParsedTable,
-    private from: number,
-    private to: number
+    table: ParsedTable,
+    from: number,
+    to: number
   ) {
-    super()
-  }
-
-  eq(other: TableWidget): boolean {
-    return other.from === this.from &&
-      other.to === this.to &&
-      JSON.stringify(other.table) === JSON.stringify(this.table)
-  }
-
-  private sourceOffsetFromClick(view: EditorView, event: MouseEvent, table: HTMLTableElement): number {
-    const startLine = view.state.doc.lineAt(this.from)
-    const endLine = view.state.doc.lineAt(Math.max(this.from, this.to - 1))
-    const target = event.target instanceof Element ? event.target : null
-    const row = target?.closest('tr') ?? null
-    const rows = Array.from(table.querySelectorAll('tr'))
-    const rowIndex = row ? rows.indexOf(row) : -1
-    const sourceLineNumber = rowIndex <= 0
-      ? startLine.number
-      : Math.min(endLine.number, startLine.number + rowIndex + 1)
-    const sourceLine = view.state.doc.line(sourceLineNumber)
-
-    const cell = target?.closest('th,td') ?? null
-    if (!(cell instanceof HTMLElement)) return sourceLine.from
-    const cells = row ? Array.from(row.querySelectorAll('th,td')) : []
-    const cellIndex = cells.indexOf(cell)
-    const bounds = tableCellContentBounds(sourceLine.text, cellIndex)
-    if (!bounds) return sourceLine.from
-    const column = proportionalOffsetFromRect(bounds, cell.getBoundingClientRect(), event.clientX)
-    return sourceLine.from + column
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const table = document.createElement('table')
-    table.className = 'cm-write-md-table'
-    table.title = 'Click to edit table markdown'
-    const thead = document.createElement('thead')
-    const headerRow = document.createElement('tr')
-    for (const header of this.table.headers) {
-      const cell = document.createElement('th')
-      cell.textContent = header
-      headerRow.appendChild(cell)
-    }
-    thead.appendChild(headerRow)
-    table.appendChild(thead)
-
-    const tbody = document.createElement('tbody')
-    for (const row of this.table.rows) {
-      const tr = document.createElement('tr')
-      for (const cellText of row) {
-        const cell = document.createElement('td')
-        cell.textContent = cellText
-        tr.appendChild(cell)
-      }
-      tbody.appendChild(tr)
-    }
-    table.appendChild(tbody)
-    table.addEventListener('mousedown', (event) => {
-      if (!isPrimaryMouseDown(event)) return
-      preventEditorMouseHandling(event)
-      focusSourceAt(view, this.sourceOffsetFromClick(view, event, table))
-    })
-    return table
+    super(table, from, to)
   }
 }
 

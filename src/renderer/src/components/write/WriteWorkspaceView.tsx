@@ -2,14 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 
 import { SurveyDraftEditorNotice } from '../engineering/SurveyDraftEditorNotice'
 import { useShallow } from 'zustand/react/shallow'
 import {
+  ChevronDown,
+  ChevronUp,
   Columns2,
   Eye,
   FileCode2,
+  Sparkles,
   Type,
   X
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { WriteExportFormat } from '@shared/write-export'
+import type { WriteExportFormat, WriteExportPdfEngine } from '@shared/write-export'
 import type { DocumentComment } from '@shared/write-document'
 import {
   BUILTIN_TEMPLATE_IDS,
@@ -55,11 +58,14 @@ import { WriteWorkspaceToolbar } from './WriteWorkspaceToolbar'
 import { WriteInlineAgent } from './WriteInlineAgent'
 import { WriteWorkspaceDocumentPane } from './WriteWorkspaceDocumentPane'
 import { WriteDocumentSearchPanel } from './WriteDocumentSearchPanel'
-import { WriteAiReviewDialog, type PendingWriteAiEdit } from './WriteAiReviewDialog'
+import type { PendingWriteAiEdit } from './WriteAiReviewDialog'
 import { WriteDocumentToolsPanel } from './WriteDocumentToolsPanel'
 import { WriteDocumentTabs } from './WriteDocumentTabs'
 import { WriteDocumentAiActions } from './WriteDocumentAiActions'
 import { WriteRelocateDocumentDialog } from './WriteRelocateDocumentDialog'
+import { WriteOutlineRail } from './WriteOutlineRail'
+import { computeInlineDiffHunks, type InlineDiffHunk } from '../../write/inline-diff-plugin'
+import type { CitationMatch, CitationSourceMeta } from '../../write/citation-pill-plugin'
 import { ENGINEERING_SCHEME_STARTER_PREFIX } from './WriteWorkspaceStart'
 import { useWriteDialogFocus } from './use-write-dialog-focus'
 import {
@@ -353,8 +359,23 @@ export function WriteWorkspaceView({
   const [inlineAgentOpen, setInlineAgentOpen] = useState(false)
   const [inlineEditInFlight, setInlineEditInFlight] = useState(false)
   const inlineEditInFlightRef = useRef(false)
-  const [pendingAiEdit, setPendingAiEdit] = useState<PendingWriteAiEdit | null>(null)
+  const [pendingAiEdit, setPendingAiEdit] = useState<(PendingWriteAiEdit & { hunks: InlineDiffHunk[]; sourceRefs?: string[] }) | null>(null)
   const [aiReviewError, setAiReviewError] = useState<string | null>(null)
+  const [outlineOpen, setOutlineOpen] = useState(true)
+  const [activeEditorLine, setActiveEditorLine] = useState(1)
+  const [documentComments, setDocumentComments] = useState<DocumentComment[]>([])
+  const [focusedCommentRequest, setFocusedCommentRequest] = useState<{ commentId: string; token: number } | null>(null)
+  const [citationSources, setCitationSources] = useState<Record<string, CitationSourceMeta>>({})
+  const [citationPreview, setCitationPreview] = useState<{
+    title: string
+    path: string
+    locationLabel: string
+    content: string
+    drifted?: boolean
+    openPath?: string
+    openLine?: number
+  } | null>(null)
+  const [importingDocument, setImportingDocument] = useState(false)
   const [infographicInFlight, setInfographicInFlight] = useState(false)
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [pendingClosePath, setPendingClosePath] = useState<string | null>(null)
@@ -616,12 +637,11 @@ export function WriteWorkspaceView({
       return false
     }
 
-    // In rich mode the inline edit operates on the markdown projection: the
-    // selection ranges are projection offsets and the replacement is applied
-    // through the editor so undo history and node structure stay intact.
-    const richHandle = richModeActive ? richHandleRef.current : null
-    const richProjectionText = richHandle?.getProjectionText() ?? null
-    const editContent = richProjectionText ?? fileContent
+    // Read the live CodeMirror projection text when mounted so selection offsets
+    // and undo history stay synchronized with the store buffer.
+    const editorHandle = richHandleRef.current
+    const editorProjectionText = editorHandle?.getProjectionText() ?? null
+    const editContent = editorProjectionText ?? fileContent
     const latest = useWriteWorkspaceStore.getState()
     const commentRange = comment ? resolveResilientCommentSelection(editContent, activeFilePath, comment) : null
     if (comment && (!commentRange || latest.workspaceRoot !== workspaceRoot || latest.activeFilePath !== activeFilePath ||
@@ -669,8 +689,31 @@ export function WriteWorkspaceView({
         ? result.action.replacement
         : result.completion
 
+      const hunks = computeInlineDiffHunks(draft.scope.text, replacement, {
+        baseOffset: draft.scope.from,
+        rationale: trimmed,
+        idPrefix: `ai-${Date.now()}`
+      })
       setAiReviewError(null)
-      setPendingAiEdit({ workspaceRoot, path: activeFilePath, instruction: trimmed, scope: draft.scope, replacement, sourceContent: editContent })
+      setPendingAiEdit({
+        workspaceRoot,
+        path: activeFilePath,
+        instruction: trimmed,
+        scope: draft.scope,
+        replacement,
+        sourceContent: editContent,
+        hunks: hunks.length > 0
+          ? hunks
+          : [{
+              hunkId: `ai-${Date.now()}-1`,
+              from: draft.scope.from,
+              to: draft.scope.to,
+              originalText: draft.scope.text,
+              proposedText: replacement,
+              status: 'pending',
+              rationale: trimmed
+            }]
+      })
       setInlineAgentValue('')
       setInlineAgentOpen(false)
       return true
@@ -694,23 +737,37 @@ export function WriteWorkspaceView({
       setAiReviewError(t('writeInlineEditChanged'))
       return
     }
-    const handle = richModeActive ? richHandleRef.current : null
+    const handle = richHandleRef.current
     const content = handle?.getProjectionText() ?? latest.fileContent
     const latestSafety = getWriteRenderSafety({ isMarkdown: isMarkdownFile(path), contentLength: latest.fileContent.length, fileSize: latest.fileSize, truncated: latest.fileTruncated })
     if (latest.fileContent !== pendingAiEdit.sourceContent || content !== pendingAiEdit.sourceContent || content.slice(scope.from, scope.to) !== scope.text || latestSafety.readOnly) {
       setAiReviewError(t('writeInlineEditChanged'))
       return
     }
+    const pendingHunks = pendingAiEdit.hunks.filter((h) => h.status === 'pending')
+    let finalReplacement = replacement
+    if (pendingHunks.length > 0 && pendingHunks.length < pendingAiEdit.hunks.length) {
+      // Partial hunks remaining: reconstruct content by applying only still-pending hunks in reverse offset order
+      let patched = content
+      for (const h of [...pendingHunks].sort((a, b) => b.from - a.from)) {
+        if (patched.slice(h.from, h.to) !== h.originalText) {
+          setAiReviewError(t('writeInlineEditChanged'))
+          return
+        }
+        patched = patched.slice(0, h.from) + h.proposedText + patched.slice(h.to)
+      }
+      finalReplacement = patched.slice(scope.from, patched.length - (content.length - scope.to))
+    }
     if (handle) {
-      if (!handle.applyProjectedReplacement({ from: scope.from, to: scope.to }, scope.text, replacement)) {
+      if (!handle.applyProjectedReplacement({ from: scope.from, to: scope.to }, scope.text, finalReplacement)) {
         setAiReviewError(t('writeInlineEditChanged'))
         return
       }
     } else {
-      const nextContent = applyWriteInlineEditReplacement(content, scope, replacement)
+      const nextContent = applyWriteInlineEditReplacement(content, scope, finalReplacement)
       const edit = createWriteRecentEdit({
         source: 'inline-edit', filePath: path, from: scope.from, to: scope.to,
-        deletedText: scope.text, insertedText: replacement,
+        deletedText: scope.text, insertedText: finalReplacement,
         beforeContext: content.slice(Math.max(0, scope.from - INLINE_EDIT_RECENT_CONTEXT_CHARS), scope.from),
         afterContext: content.slice(scope.to, scope.to + INLINE_EDIT_RECENT_CONTEXT_CHARS),
         instruction, scopeKind: scope.kind
@@ -723,6 +780,184 @@ export function WriteWorkspaceView({
     setSelection({ text: '', ranges: [], charCount: 0 })
     setFileError(null)
     showExportNotice({ tone: 'success', message: t('writeInlineEditApplied') })
+  }
+
+  const handleAcceptSingleDiffHunk = (hunk: InlineDiffHunk): void => {
+    if (!pendingAiEdit) return
+    const latest = useWriteWorkspaceStore.getState()
+    if (latest.workspaceRoot !== pendingAiEdit.workspaceRoot || latest.activeFilePath !== pendingAiEdit.path || latest.documentConflict) {
+      setAiReviewError(t('writeInlineEditChanged'))
+      return
+    }
+    const content = richHandleRef.current?.getProjectionText() ?? latest.fileContent
+    if (content.slice(hunk.from, hunk.to) !== hunk.originalText) {
+      setAiReviewError(t('writeInlineEditChanged'))
+      return
+    }
+    const delta = hunk.proposedText.length - (hunk.to - hunk.from)
+    const nextContent = content.slice(0, hunk.from) + hunk.proposedText + content.slice(hunk.to)
+    if (richHandleRef.current) {
+      richHandleRef.current.applyProjectedReplacement({ from: hunk.from, to: hunk.to }, hunk.originalText, hunk.proposedText)
+    } else {
+      setFileContent(nextContent)
+    }
+    const nextHunks = pendingAiEdit.hunks.map((item) => {
+      if (item.hunkId === hunk.hunkId) return { ...item, status: 'accepted' as const }
+      if (item.status === 'pending' && item.from >= hunk.to) {
+        return { ...item, from: item.from + delta, to: item.to + delta }
+      }
+      return item
+    })
+    const remainingPending = nextHunks.filter((h) => h.status === 'pending')
+    if (remainingPending.length === 0) {
+      setPendingAiEdit(null)
+      setAiReviewError(null)
+      showExportNotice({ tone: 'success', message: t('writeInlineEditApplied') })
+    } else {
+      setPendingAiEdit({
+        ...pendingAiEdit,
+        sourceContent: nextContent,
+        scope: {
+          ...pendingAiEdit.scope,
+          to: pendingAiEdit.scope.to + delta,
+          text: nextContent.slice(pendingAiEdit.scope.from, pendingAiEdit.scope.to + delta)
+        },
+        hunks: nextHunks
+      })
+    }
+  }
+
+  const handleRejectSingleDiffHunk = (hunk: InlineDiffHunk): void => {
+    if (!pendingAiEdit) return
+    const nextHunks = pendingAiEdit.hunks.map((item) =>
+      item.hunkId === hunk.hunkId ? { ...item, status: 'rejected' as const } : item
+    )
+    if (nextHunks.every((h) => h.status !== 'pending')) {
+      setPendingAiEdit(null)
+      setAiReviewError(null)
+    } else {
+      setPendingAiEdit({ ...pendingAiEdit, hunks: nextHunks })
+    }
+  }
+
+  const handleRefineDiffHunk = (hunk: InlineDiffHunk): void => {
+    setAssistantPrompt(
+      uiLabel(
+        `请针对以下修订继续微调（原文：「${hunk.originalText.slice(0, 120)}」 → 建议：「${hunk.proposedText.slice(0, 120)}」）：`,
+        `Please refine this proposed edit (original: "${hunk.originalText.slice(0, 120)}" -> proposed: "${hunk.proposedText.slice(0, 120)}"):`
+      )
+    )
+  }
+
+  const handleCitationClick = async (citation: CitationMatch, meta?: CitationSourceMeta): Promise<void> => {
+    if (citation.kind === 'standard' && citation.standardCode) {
+      setAssistantPrompt(
+        uiLabel(
+          `请核查工程规范 ${citation.standardCode} 的现行有效性、适用条款及本方案相关控制指标。`,
+          `Verify standard ${citation.standardCode} status, applicable clauses, and control limits for this document.`
+        )
+      )
+      return
+    }
+    if (!citation.targetPath || !workspaceRoot) return
+    try {
+      const resolved = await window.workwise?.resolveWorkspaceFile?.({ path: citation.targetPath, workspaceRoot })
+      const resolvedPath = resolved?.ok ? resolved.path : writeJoinPath(workspaceRoot, citation.targetPath)
+      if (citation.kind === 'pdf-page') {
+        let excerptText = meta?.excerpt || uiLabel(`定位到 PDF 第 ${citation.page} 页。`, `Positioned at PDF page ${citation.page}.`)
+        if (typeof window.workwise?.previewWorkspaceFile === 'function') {
+          try {
+            const rel = writeRelativeToWorkspace(workspaceRoot, resolvedPath)
+            const previewed = await window.workwise.previewWorkspaceFile({
+              workspaceRoot,
+              relativePath: rel,
+              idempotencyKey: `citation-pdf-${rel}-${citation.page}`
+            })
+            if (previewed.kind === 'pdf') {
+              const targetPage = citation.page ?? 1
+              const pageEntry = previewed.pageTexts.find((item) => item.page === targetPage) ?? previewed.pageTexts[0]
+              if (pageEntry?.text.trim()) {
+                excerptText = pageEntry.text.slice(0, 8000)
+              }
+            } else if (previewed.kind === 'markdown' && previewed.source.trim()) {
+              excerptText = previewed.source.slice(0, 8000)
+            }
+          } catch {
+            // Keep metadata excerpt fallback.
+          }
+        }
+        setCitationPreview({
+          title: writeBasenameFromPath(resolvedPath),
+          path: writeRelativeToWorkspace(workspaceRoot, resolvedPath),
+          locationLabel: `P${citation.page ?? 1}`,
+          content: excerptText,
+          drifted: meta?.drifted,
+          openPath: resolvedPath
+        })
+        return
+      }
+      if (typeof window.workwise?.readWorkspaceFile === 'function') {
+        const read = await window.workwise.readWorkspaceFile({ path: resolvedPath, workspaceRoot })
+        if (read.ok) {
+          const allLines = read.content.replace(/\r\n?/g, '\n').split('\n')
+          const targetLine = Math.max(1, citation.line ?? 1)
+          const startLine = Math.max(1, targetLine - 6)
+          const endLine = Math.min(allLines.length, (citation.endLine ?? targetLine) + 12)
+          const numbered = allLines
+            .slice(startLine - 1, endLine)
+            .map((lineText, idx) => `${String(startLine + idx).padStart(4, ' ')} | ${lineText}`)
+            .join('\n')
+          setCitationPreview({
+            title: writeBasenameFromPath(resolvedPath),
+            path: writeRelativeToWorkspace(workspaceRoot, resolvedPath),
+            locationLabel: `L${targetLine}${citation.endLine ? `-${citation.endLine}` : ''}`,
+            content: numbered,
+            drifted: meta?.drifted,
+            openPath: resolvedPath,
+            openLine: targetLine
+          })
+          return
+        }
+      }
+      await useWriteWorkspaceStore.getState().openFile(workspaceRoot, resolvedPath)
+      if (citation.line) setScrollToLine({ line: citation.line, token: Date.now() })
+    } catch (error) {
+      setFileError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const handleImportWordOrPdf = async (): Promise<void> => {
+    if (!workspaceReady || importingDocument) return
+    if (typeof window.workwise?.importWriteDocumentToMarkdown !== 'function') {
+      showExportNotice({ tone: 'error', message: uiLabel('当前环境不支持导入 Word / PDF。', 'Word / PDF import is unavailable.') })
+      return
+    }
+    setImportingDocument(true)
+    try {
+      const result = await window.workwise.importWriteDocumentToMarkdown({ workspaceRoot })
+      if (!result.ok) {
+        if (!result.canceled && result.message) {
+          showExportNotice({ tone: 'error', message: result.message })
+        }
+        return
+      }
+      await refreshWorkspace(workspaceRoot)
+      await useWriteWorkspaceStore.getState().openFile(workspaceRoot, result.markdownPath)
+      showExportNotice({
+        tone: 'success',
+        message: uiLabel(
+          `已导入为 ${result.relativePath}${result.extractedImages > 0 ? `（提取 ${result.extractedImages} 张插图）` : ''}`,
+          `Imported as ${result.relativePath}${result.extractedImages > 0 ? ` (${result.extractedImages} images extracted)` : ''}`
+        )
+      })
+    } catch (error) {
+      showExportNotice({
+        tone: 'error',
+        message: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      setImportingDocument(false)
+    }
   }
 
   const generateInfographic = async (): Promise<void> => {
@@ -740,8 +975,8 @@ export function WriteWorkspaceView({
       return
     }
     const range = selection.ranges[0]
-    const richHandle = richModeActive ? richHandleRef.current : null
-    const generationBaseline = richHandle?.getProjectionText() ?? fileContent
+    const editorHandle = richHandleRef.current
+    const generationBaseline = editorHandle?.getProjectionText() ?? fileContent
     setInfographicInFlight(true)
     try {
       const result = await window.workwise.generateWriteInfographic({
@@ -756,7 +991,7 @@ export function WriteWorkspaceView({
       const latestDocument = useWriteWorkspaceStore.getState()
       if (latestDocument.activeFilePath !== activeFilePath || latestDocument.activeFileKind !== 'text'
         || latestDocument.fileContent !== generationBaseline
-        || (richHandle && (richHandleRef.current !== richHandle || richHandle.getProjectionText() !== generationBaseline))) {
+        || (editorHandle && (richHandleRef.current !== editorHandle || editorHandle.getProjectionText() !== generationBaseline))) {
         setFileError(t('writeInlineEditChanged'))
         return
       }
@@ -767,12 +1002,11 @@ export function WriteWorkspaceView({
         const nextBreak = content.indexOf('\n', offset)
         return nextBreak < 0 ? content.length : nextBreak
       }
-      if (richHandle) {
-        // Rich mode: insert at a projection offset so undo history and node
-        // structure stay intact.
-        const projection = richHandle.getProjectionText() ?? ''
+      if (editorHandle) {
+        // Insert through CodeMirror so undo history stays intact.
+        const projection = editorHandle.getProjectionText() ?? ''
         const insertAt = lineEndAfter(projection, range.to)
-        const applied = richHandle.applyProjectedReplacement(
+        const applied = editorHandle.applyProjectedReplacement(
           { from: insertAt, to: insertAt },
           '',
           insertion
@@ -893,16 +1127,21 @@ export function WriteWorkspaceView({
     await loadExportTemplates()
   }
 
-  // 从对话框执行导出（支持 docx 与 pdf）
+  // 从对话框执行导出（支持 docx 与 pdf），全链路透传 featureOverride、referenceDocxPath 与 pdfEngine
   const exportFromDialog = async (payload: {
     templateId: string
     styleOverride?: Partial<Record<ExportElementType, Partial<ExportElementStyle>>>
     featureOverride?: ExportTemplateFeatureOptions
+    referenceDocxPath?: string
+    pdfEngine?: WriteExportPdfEngine
   }): Promise<void> => {
     setExportDialogOpen(false)
     await exportCurrentFile(exportDialogFormat, {
       templateId: payload.templateId,
-      styleOverride: payload.styleOverride
+      styleOverride: payload.styleOverride,
+      featureOverride: payload.featureOverride,
+      referenceDocxPath: payload.referenceDocxPath,
+      pdfEngine: payload.pdfEngine
     })
   }
 
@@ -911,6 +1150,9 @@ export function WriteWorkspaceView({
     options?: {
       templateId?: string
       styleOverride?: Partial<Record<ExportElementType, Partial<ExportElementStyle>>>
+      featureOverride?: ExportTemplateFeatureOptions
+      referenceDocxPath?: string
+      pdfEngine?: WriteExportPdfEngine
     }
   ): Promise<void> => {
     if (!activeFilePath) return
@@ -929,7 +1171,10 @@ export function WriteWorkspaceView({
         format,
         content: fileContent,
         templateId: options?.templateId,
-        styleOverride: options?.styleOverride
+        styleOverride: options?.styleOverride,
+        ...(options?.featureOverride ? { featureOverride: options.featureOverride } : {}),
+        ...(options?.referenceDocxPath ? { referenceDocxPath: options.referenceDocxPath } : {}),
+        ...(format === 'pdf' ? { pdfEngine: options?.pdfEngine ?? 'pagedjs' } : {})
       })
       if (!result.ok) {
         if (!result.canceled) {
@@ -1079,7 +1324,67 @@ export function WriteWorkspaceView({
 
   useEffect(() => {
     setExportMenuOpen(false)
+    setCitationPreview(null)
+    setDocumentComments([])
+    setFocusedCommentRequest(null)
   }, [activeFilePath])
+
+  // Receive `propose_document` candidate review requests from WriteAssistantPanel
+  // and hydrate both inline CM6 Track Changes hunks and `.sources.json` citation freshness.
+  useEffect(() => {
+    const onOpenCandidate = (event: Event): void => {
+      const detail = (event as CustomEvent<{ workspaceRoot: string; candidatePath: string; targetPath?: string }>).detail
+      if (!detail?.candidatePath || typeof window.workwise?.readDocumentCandidate !== 'function') return
+      void window.workwise.readDocumentCandidate({
+        workspaceRoot: detail.workspaceRoot || workspaceRoot,
+        path: detail.candidatePath,
+        targetPath: detail.targetPath
+      }).then((review) => {
+        const nextSources: Record<string, CitationSourceMeta> = {}
+        for (const src of review.sources) {
+          nextSources[src.path] = {
+            path: src.path,
+            sha256: src.sha256,
+            drifted: Boolean(src.stale),
+            excerpt: src.excerpt
+          }
+        }
+        setCitationSources((prev) => ({ ...prev, ...nextSources }))
+        const latest = useWriteWorkspaceStore.getState()
+        const baseText = latest.fileContent
+        const hunks = computeInlineDiffHunks(baseText, review.content, {
+          baseOffset: 0,
+          rationale: uiLabel('AI 候选交付修订（附来源溯源）', 'AI candidate delivery revision'),
+          sourceRefs: review.sources.map((s) => s.path),
+          idPrefix: `cand-${Date.now()}`
+        })
+        if (latest.activeFilePath && hunks.length > 0) {
+          setPendingAiEdit({
+            workspaceRoot: detail.workspaceRoot || workspaceRoot,
+            path: latest.activeFilePath,
+            instruction: uiLabel(`候选修订审阅：${writeBasenameFromPath(review.path)}`, `Candidate revision: ${writeBasenameFromPath(review.path)}`),
+            scope: {
+              kind: 'selection',
+              from: 0,
+              to: baseText.length,
+              text: baseText,
+              selectedText: baseText,
+              startLine: 1,
+              startColumn: 1,
+              endLine: baseText.split('\n').length,
+              endColumn: 1
+            },
+            replacement: review.content,
+            sourceContent: baseText,
+            sourceRefs: review.sources.map((s) => s.path),
+            hunks
+          })
+        }
+      }).catch((err) => setFileError(err instanceof Error ? err.message : String(err)))
+    }
+    window.addEventListener('workwise:write-open-candidate', onOpenCandidate)
+    return () => window.removeEventListener('workwise:write-open-candidate', onOpenCandidate)
+  }, [workspaceRoot])
 
   useEffect(() => {
     setModeMenuOpen(false)
@@ -1320,13 +1625,12 @@ export function WriteWorkspaceView({
   const previewWidth = previewMode === 'split'
     ? 'min-w-0 flex-1 basis-1/2'
     : 'min-w-0 flex-1'
-  const richModeActive = false
   const liveModeActive =
-    (previewMode === 'live' || previewMode === 'rich') && renderSafety.livePreviewEnabled
+    previewMode === 'live' && renderSafety.livePreviewEnabled
   const sourceModeActive =
     previewMode === 'source' ||
     previewMode === 'split' ||
-    ((previewMode === 'live' || previewMode === 'rich') && !renderSafety.livePreviewEnabled)
+    (previewMode === 'live' && !renderSafety.livePreviewEnabled)
   const editorAppearance = sourceModeActive ? 'source' : 'live'
 
   const modeMenuItems: Array<{ mode: WritePreviewMode; label: string; shortLabel: string; icon: ReactElement; active: boolean }> = [
@@ -1349,7 +1653,7 @@ export function WriteWorkspaceView({
       label: t('writeModeSource'),
       shortLabel: t('writeModeSourceShort', { defaultValue: t('writeModeSource') }),
       icon: <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.85} />,
-      active: previewMode === 'source' || ((previewMode === 'live' || previewMode === 'rich') && !renderSafety.livePreviewEnabled)
+      active: previewMode === 'source' || (previewMode === 'live' && !renderSafety.livePreviewEnabled)
     },
     {
       mode: 'preview',
@@ -1419,6 +1723,10 @@ export function WriteWorkspaceView({
         onGenerateImage={() => void openAgnesImageGenerator()}
         onGeneratePresentation={() => void preparePptMaster()}
         onAskKnowledgeBase={() => setAssistantPrompt(t('writeKnowledgeBaseAskPrompt'))}
+        onImportDocument={() => void handleImportWordOrPdf()}
+        importDocumentBusy={importingDocument}
+        outlineOpen={outlineOpen}
+        onToggleOutline={() => setOutlineOpen((open) => !open)}
         onPickWorkspace={() => void pickWriteWorkspace()}
         onSave={() => {
           if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
@@ -1455,6 +1763,20 @@ export function WriteWorkspaceView({
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3 pt-2.5 sm:px-4 sm:pb-3.5">
         <div className="ds-opaque-work-surface flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden rounded-2xl border border-ds-border-muted/85 bg-ds-card shadow-[0_1px_3px_rgba(15,23,42,0.03),0_10px_28px_rgba(15,23,42,0.03)]">
+          {workspaceReady && activeFilePath && activeFileIsText && isMarkdown && !fileLoading ? (
+            <WriteOutlineRail
+              content={fileContent}
+              activeLine={activeEditorLine}
+              readOnly={renderSafety.readOnly}
+              collapsed={!outlineOpen}
+              onToggleCollapse={() => setOutlineOpen((v) => !v)}
+              onJumpToLine={(line) => {
+                setActiveEditorLine(line)
+                setScrollToLine({ line, token: Date.now() })
+              }}
+              onChangeContent={setFileContent}
+            />
+          ) : null}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <WriteDocumentTabs
               tabs={tabs} activeTabId={activeTabId} workspaceRoot={workspaceRoot}
@@ -1465,6 +1787,64 @@ export function WriteWorkspaceView({
               onRestore={() => void restoreClosedFile(workspaceRoot)}
               onOpenRecent={(path) => void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path)}
             />
+      {pendingAiEdit ? (
+        <section
+          role="region"
+          data-testid="write-inline-track-changes-bar"
+          aria-label={t('writeAiReviewTitle', { defaultValue: '审阅 AI 修改' })}
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-emerald-500/30 bg-ds-card px-4 py-2 text-[12px]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="font-semibold text-ds-ink">
+              {t('writeAiReviewTitle', { defaultValue: '审阅 AI 修改' })}
+            </span>
+            <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+              {pendingAiEdit.hunks.filter((h) => h.status === 'pending').length} {uiLabel('处修订', 'hunks')}
+            </span>
+            <span className="max-w-[260px] truncate text-[11.5px] text-ds-muted" title={pendingAiEdit.instruction}>
+              {pendingAiEdit.instruction}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="inline-diff-prev-btn"
+              onClick={() => richHandleRef.current?.navigateDiffHunk?.('prev')}
+              className="inline-flex items-center gap-1 rounded-lg border border-ds-border px-2 py-1 text-[11.5px] text-ds-ink hover:bg-ds-hover"
+            >
+              <ChevronUp className="h-3 w-3" />{uiLabel('上一处', 'Prev')}
+            </button>
+            <button
+              type="button"
+              data-testid="inline-diff-next-btn"
+              onClick={() => richHandleRef.current?.navigateDiffHunk?.('next')}
+              className="inline-flex items-center gap-1 rounded-lg border border-ds-border px-2 py-1 text-[11.5px] text-ds-ink hover:bg-ds-hover"
+            >
+              <ChevronDown className="h-3 w-3" />{uiLabel('下一处', 'Next')}
+            </button>
+            <button
+              type="button"
+              data-testid="inline-diff-reject-all-btn"
+              onClick={() => { setPendingAiEdit(null); setAiReviewError(null) }}
+              className="rounded-lg border border-ds-border px-2.5 py-1 text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover"
+            >
+              {t('writeAiReviewDiscard', { defaultValue: '放弃修改' })}
+            </button>
+            <button
+              type="button"
+              data-testid="inline-diff-accept-all-btn"
+              onClick={acceptPendingAiEdit}
+              className="rounded-lg bg-emerald-600 px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-emerald-700"
+            >
+              {t('writeAiReviewAccept', { defaultValue: '接受修改' })}
+            </button>
+          </div>
+          {aiReviewError ? (
+            <p role="alert" className="w-full text-[11.5px] text-red-600 dark:text-red-300">{aiReviewError}</p>
+          ) : null}
+        </section>
+      ) : null}
       {documentConflict ? (
         <section className="m-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-50" role="alert">
           <div className="text-[13px] font-semibold">{uiLabel('文档在磁盘上发生了变化，当前草稿尚未覆盖磁盘内容。', 'The disk document changed. Your draft has been preserved without overwriting it.')}</div>
@@ -1505,9 +1885,36 @@ export function WriteWorkspaceView({
             editorWidth={editorWidth}
             previewWidth={previewWidth}
             editorAppearance={editorAppearance}
-            richModeActive={richModeActive}
             richHandleRef={richHandleRef}
             scrollToLine={scrollToLine}
+            comments={documentComments}
+            activeCommentId={focusedCommentRequest?.commentId ?? null}
+            onSelectComment={(commentId) => setFocusedCommentRequest({ commentId, token: Date.now() })}
+            inlineDiffHunks={pendingAiEdit?.hunks ?? []}
+            onAcceptDiffHunk={handleAcceptSingleDiffHunk}
+            onRejectDiffHunk={handleRejectSingleDiffHunk}
+            onRefineDiffHunk={handleRefineDiffHunk}
+            citationSources={citationSources}
+            onCitationClick={(citation, meta) => void handleCitationClick(citation, meta)}
+            onActiveLineChange={setActiveEditorLine}
+            citationPreview={citationPreview ? {
+              title: citationPreview.title,
+              path: citationPreview.path,
+              locationLabel: citationPreview.locationLabel,
+              content: citationPreview.content,
+              drifted: citationPreview.drifted,
+              onClose: () => setCitationPreview(null),
+              ...(citationPreview.openPath ? {
+                onOpenSource: () => {
+                  const targetPath = citationPreview.openPath!
+                  const targetLine = citationPreview.openLine
+                  setCitationPreview(null)
+                  void useWriteWorkspaceStore.getState().openFile(workspaceRoot, targetPath).then(() => {
+                    if (targetLine) setScrollToLine({ line: targetLine, token: Date.now() })
+                  })
+                }
+              } : {})
+            } : null}
             debouncedPreviewContent={debouncedPreviewContent}
             isMarkdown={isMarkdown}
             inlineCompletion={inlineCompletion}
@@ -1590,6 +1997,15 @@ export function WriteWorkspaceView({
               onExportReviewResponseTable={async (markdown, suggestedTitle) => {
                 await createStructuredMarkdownFile(suggestedTitle, markdown)
               }}
+              focusedCommentRequest={focusedCommentRequest}
+              onCommentsChange={setDocumentComments}
+              onFocusCommentAnchor={(comment) => {
+                const resolved = resolveResilientCommentSelection(fileContent, activeFilePath, comment)
+                if (resolved) {
+                  richHandleRef.current?.scrollToOffset?.(resolved.from)
+                  setScrollToLine({ line: resolved.startLine, token: Date.now() })
+                }
+              }}
             />
           ) : null}
         </div>
@@ -1613,12 +2029,6 @@ export function WriteWorkspaceView({
         />
       ) : null}
 
-      <WriteAiReviewDialog
-        edit={pendingAiEdit}
-        error={aiReviewError}
-        onApply={acceptPendingAiEdit}
-        onClose={() => { setPendingAiEdit(null); setAiReviewError(null) }}
-      />
       {relocateOpen && activeFilePath ? <WriteRelocateDocumentDialog path={activeFilePath} onClose={() => setRelocateOpen(false)} onRelocate={(path) => useWriteWorkspaceStore.getState().relocateActiveDocument(workspaceRoot, path)} /> : null}
 
       <WriteAgnesImageDialog
@@ -1639,6 +2049,9 @@ export function WriteWorkspaceView({
         exporting={exportingFormat === exportDialogFormat}
         templates={exportTemplates}
         defaultTemplateId={defaultExportTemplateId}
+        documentContent={fileContent}
+        documentPath={activeFilePath ?? ''}
+        workspaceRoot={workspaceRoot}
         onClose={() => setExportDialogOpen(false)}
         onExport={(payload) => void exportFromDialog(payload)}
         onSaveTemplate={(template) => handleSaveExportTemplate(template)}

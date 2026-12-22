@@ -122,6 +122,9 @@ import {
   documentRestorePayloadSchema,
   documentCommentCreatePayloadSchema,
   documentCommentUpdatePayloadSchema,
+  writeImportDocxCommentsPayloadSchema,
+  writeExportReviewResponseTablePayloadSchema,
+  writeImportDocumentToMarkdownPayloadSchema,
   documentSemanticsPayloadSchema,
   workspacePreviewPayloadSchema,
   providerConnectionTestPayloadSchema,
@@ -130,6 +133,7 @@ import {
   workspaceMigrationImportPayloadSchema,
   writeAgnesImageGenerationPayloadSchema,
   writeExportPayloadSchema,
+  writeExportPreviewHtmlPayloadSchema,
   writeRichClipboardPayloadSchema,
   designExportPayloadSchema,
   designPptxBytesExportPayloadSchema,
@@ -150,7 +154,9 @@ import {
   designPptxRevisionSavePayloadSchema,
   designPresetRenderSchema,
   designWriteAssetPayloadSchema,
+  readFigurePointManifestsPayloadSchema,
   writeInfographicPayloadSchema,
+  writeInlineCompletionCancelPayloadSchema,
   writeInlineCompletionPayloadSchema,
   writeKnowledgeSearchPayloadSchema,
   workspaceRootSchema,
@@ -182,6 +188,7 @@ import {
   writeWorkspaceFile
 } from '../services/workspace-service'
 import {
+  cancelWriteInlineCompletion,
   clearWriteInlineCompletionDebugEntries,
   listWriteInlineCompletionDebugEntries,
   requestWriteInlineCompletion
@@ -203,15 +210,23 @@ import {
   listDocumentComments,
   createDocumentComment,
   updateDocumentComment,
+  importDocxCommentsForDocument,
+  exportReviewResponseTableForDocument,
+  importDocumentToEditableMarkdown,
   getDocumentSemantics
 } from '../services/write-document-service'
-import { copyWriteDocumentAsRichText, exportWriteDocument } from '../services/write-export-service'
+import {
+  buildWriteExportPreviewHtml,
+  copyWriteDocumentAsRichText,
+  exportWriteDocument,
+  pickWriteReferenceDocx
+} from '../services/write-export-service'
 import { renderWriteMermaidPreview } from '../services/write-mermaid-preview'
 import { writeMermaidPreviewPayloadSchema } from './app-ipc-schemas'
 import { exportDesignToPptx } from '../services/design-export-service'
 import { importPptxToDesign } from '../services/design-import-service'
 import { renderPresetShape, listPresetShapes } from '../services/design-preset-service'
-import { saveDesignAssetToWrite } from '../services/design-write-service'
+import { readFigurePointManifestsForDocument, saveDesignAssetToWrite } from '../services/design-write-service'
 import {
   createNativePptxDesignDocument,
   deleteDesignDocument,
@@ -2590,6 +2605,57 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   ipcMain.handle('file:update-document-comment', async (_, payload: unknown) =>
     updateDocumentComment(parseIpcPayload('file:update-document-comment', documentCommentUpdatePayloadSchema, payload))
   )
+  ipcMain.handle('write:import-docx-comments', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('write:import-docx-comments', writeImportDocxCommentsPayloadSchema, payload)
+    if (!parsed.docxPath && !parsed.docxBase64) {
+      const parentWindow = getMainWindow()
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: '选择含评审批注的 Word 文档 (.docx)',
+        properties: ['openFile'],
+        filters: [{ name: 'Word Document', extensions: ['docx'] }]
+      }
+      const picked = parentWindow
+        ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (picked.canceled || !picked.filePaths[0]) {
+        return { ok: false, canceled: true }
+      }
+      return importDocxCommentsForDocument({ ...parsed, docxPath: picked.filePaths[0] })
+    }
+    return importDocxCommentsForDocument(parsed)
+  })
+  ipcMain.handle('write:export-review-response-table', async (_, payload: unknown) =>
+    exportReviewResponseTableForDocument(
+      parseIpcPayload('write:export-review-response-table', writeExportReviewResponseTablePayloadSchema, payload)
+    )
+  )
+  ipcMain.handle('write:import-document-to-markdown', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload('write:import-document-to-markdown', writeImportDocumentToMarkdownPayloadSchema, payload)
+    let sourcePath = parsed.sourcePath
+    if (!sourcePath) {
+      const parentWindow = getMainWindow()
+      const dialogOptions: Electron.OpenDialogOptions = {
+        title: '导入 Word / PDF 为可编辑 Markdown',
+        properties: ['openFile'],
+        filters: [{ name: 'Word / PDF', extensions: ['docx', 'pdf'] }]
+      }
+      const picked = parentWindow
+        ? await dialog.showOpenDialog(parentWindow, dialogOptions)
+        : await dialog.showOpenDialog(dialogOptions)
+      if (picked.canceled || !picked.filePaths[0]) {
+        return { ok: false, canceled: true }
+      }
+      sourcePath = picked.filePaths[0]
+    }
+    const settings = await store.load()
+    return importDocumentToEditableMarkdown(
+      { workspaceRoot: parsed.workspaceRoot, sourcePath },
+      {
+        documentEngineService,
+        unlimitedOcrServerUrl: settings.documents.unlimitedOcrServerUrl
+      }
+    )
+  })
   ipcMain.handle('file:get-document-semantics', async (_, payload: unknown) =>
     getDocumentSemantics(parseIpcPayload('file:get-document-semantics', documentSemanticsPayloadSchema, payload))
   )
@@ -2757,6 +2823,15 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }
     return exportWriteDocument(parsedPayload, exportOptions)
   })
+  ipcMain.handle('write:export-preview-html', async (_, payload: unknown) => {
+    const settings = await store.load()
+    const parsedPayload = parseIpcPayload('write:export-preview-html', writeExportPreviewHtmlPayloadSchema, payload)
+    return buildWriteExportPreviewHtml(parsedPayload, {
+      userExportTemplates: settings.write.exportTemplates,
+      defaultExportTemplateId: settings.write.defaultExportTemplateId
+    })
+  })
+  ipcMain.handle('write:pick-reference-docx', async () => pickWriteReferenceDocx(getMainWindow()))
   ipcMain.handle('write:mermaid-preview', async (_, payload: unknown) =>
     renderWriteMermaidPreview(parseIpcPayload('write:mermaid-preview', writeMermaidPreviewPayloadSchema, payload))
   )
@@ -3102,6 +3177,14 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       parseIpcPayload('design:save-to-write', designWriteAssetPayloadSchema, payload)
     )
   )
+  ipcMain.handle('write:read-figure-point-manifests', async (_, payload: unknown) => {
+    const parsed = parseIpcPayload(
+      'write:read-figure-point-manifests',
+      readFigurePointManifestsPayloadSchema,
+      payload
+    )
+    return readFigurePointManifestsForDocument(parsed.documentPath, parsed.workspaceRoot, parsed.markdown)
+  })
   ipcMain.handle('design:render-preset', async (_, payload: unknown) => {
     const parsed = parseIpcPayload('design:render-preset', designPresetRenderSchema, payload)
     return renderPresetShape(parsed.presetName, {
@@ -3121,6 +3204,14 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
       parseIpcPayload('write:inline-completion', writeInlineCompletionPayloadSchema, payload)
     )
   )
+  ipcMain.handle('write:inline-completion:cancel', async (_, payload: unknown) => {
+    const { requestId } = parseIpcPayload(
+      'write:inline-completion:cancel',
+      writeInlineCompletionCancelPayloadSchema,
+      payload
+    )
+    return cancelWriteInlineCompletion(requestId)
+  })
   ipcMain.handle('write:generate-infographic', async (_, payload: unknown) =>
     requestWriteInfographic(
       await store.load(),

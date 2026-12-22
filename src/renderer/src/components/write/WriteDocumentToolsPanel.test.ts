@@ -3,7 +3,7 @@ import { act, createElement, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
-import { WriteDocumentToolsPanel, replaceDocumentFrontmatter } from './WriteDocumentToolsPanel'
+import { WriteDocumentToolsPanel, migrateLegacyLocalReviewComments, replaceDocumentFrontmatter } from './WriteDocumentToolsPanel'
 import { WriteAiReviewDialog } from './WriteAiReviewDialog'
 import type { DocumentComment, DocumentSemantics } from '@shared/write-document'
 
@@ -232,5 +232,77 @@ describe('document workbench review tools', () => {
     expect(exportedMd).toContain('内审/专家评审意见回复表')
     expect(exportedMd).toContain('已采纳')
     expect(exportedMd).toContain('已替换为 GB 50026-2020')
+  })
+
+  it('performs automatic one-time non-destructive migration of legacy localStorage reviewMeta into sidecar IPC', async () => {
+    const legacyKey = `workwise.write.reviewMeta:${path}`
+    const migratedKey = `workwise.write.reviewMetaMigrated:${path}`
+    localStorage.removeItem(migratedKey)
+    localStorage.setItem(
+      legacyKey,
+      JSON.stringify({
+        'legacy-c1': {
+          reviewer: '旧版张专家',
+          severity: 'major',
+          disposition: 'accepted',
+          responseNote: '旧版历史回复',
+          standardRef: 'GB 50911-2013'
+        }
+      })
+    )
+    const updateComment = vi.fn(async (payload) => ({
+      id: payload.id,
+      path: payload.path,
+      text: '原有批注',
+      anchor: { from: 0, to: 4, text: 'Body' },
+      status: payload.status ?? 'open',
+      createdAt: '2026-11-01T00:00:00Z',
+      updatedAt: '2026-12-22T00:00:00Z',
+      reviewer: payload.reviewer,
+      severity: payload.severity,
+      disposition: payload.disposition,
+      responseNote: payload.responseNote,
+      standardRef: payload.standardRef
+    }))
+    const res = await migrateLegacyLocalReviewComments({
+      workspaceRoot: '/tmp/docs',
+      path,
+      sidecarComments: [{
+        id: 'legacy-c1',
+        path,
+        text: '原有批注',
+        anchor: { from: 0, to: 4, text: 'Body' },
+        status: 'open',
+        createdAt: '2026-11-01T00:00:00Z',
+        updatedAt: '2026-11-01T00:00:00Z'
+      }],
+      updateComment
+    })
+
+    expect(res.migratedCount).toBe(1)
+    expect(updateComment).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'legacy-c1',
+      reviewer: '旧版张专家',
+      severity: 'major',
+      disposition: 'accepted',
+      responseNote: '旧版历史回复',
+      standardRef: 'GB 50911-2013'
+    }))
+    // Non-destructive: legacy localStorage record is preserved while marked migrated
+    expect(localStorage.getItem(legacyKey)).not.toBeNull()
+    expect(localStorage.getItem(migratedKey)).toBe('1')
+
+    // Second run is a no-op
+    updateComment.mockClear()
+    const second = await migrateLegacyLocalReviewComments({
+      workspaceRoot: '/tmp/docs',
+      path,
+      sidecarComments: res.comments,
+      updateComment
+    })
+    expect(second.migratedCount).toBe(0)
+    expect(updateComment).not.toHaveBeenCalled()
+    localStorage.removeItem(legacyKey)
+    localStorage.removeItem(migratedKey)
   })
 })

@@ -1429,20 +1429,48 @@ export const documentRestorePayloadSchema = documentHistoryPayloadSchema.extend(
   expectedRevision: documentRevisionSchema.nullable()
 }).strict()
 
+const documentCommentExpertMetadataShape = {
+  headingPath: z.array(z.string().max(240)).max(12).optional(),
+  paragraphFingerprint: z.string().max(64).optional(),
+  prefixContext: z.string().max(240).optional(),
+  suffixContext: z.string().max(240).optional(),
+  reviewer: z.string().max(120).optional(),
+  authorRole: z.string().max(120).optional(),
+  reviewRound: z.number().int().min(1).max(99).optional(),
+  severity: z.enum(['major', 'minor', 'suggestion']).optional(),
+  category: z.string().max(80).optional(),
+  disposition: z.enum(['pending', 'accepted', 'partially-accepted', 'rejected']).optional(),
+  responseNote: z.string().max(20_000).optional(),
+  resolution: z.string().max(20_000).optional(),
+  revisedLocation: z.string().max(500).optional(),
+  standardRef: z.string().max(240).optional()
+}
+
 export const documentCommentCreatePayloadSchema = documentReadPayloadSchema.extend({
   text: z.string().trim().min(1).max(20_000),
-  anchor: z.object({ from: z.number().int().nonnegative(), to: z.number().int().positive(), text: z.string().min(1).max(MAX_BODY_BYTES) }).strict()
+  anchor: z.object({ from: z.number().int().nonnegative(), to: z.number().int().positive(), text: z.string().min(1).max(MAX_BODY_BYTES) }).strict(),
+  ...documentCommentExpertMetadataShape
 }).strict()
 
 export const documentCommentUpdatePayloadSchema = documentReadPayloadSchema.extend({
   id: z.string().uuid(),
-  status: z.enum(['open', 'resolved']),
-  disposition: z.enum(['pending', 'accepted', 'partially-accepted', 'rejected']).optional(),
-  severity: z.enum(['major', 'minor', 'suggestion']).optional(),
-  reviewer: z.string().max(120).optional(),
-  reviewRound: z.number().int().min(1).max(99).optional(),
-  responseNote: z.string().max(20_000).optional(),
-  revisedLocation: z.string().max(500).optional()
+  status: z.enum(['open', 'resolved']).optional(),
+  ...documentCommentExpertMetadataShape
+}).strict()
+
+export const writeImportDocxCommentsPayloadSchema = documentReadPayloadSchema.extend({
+  docxPath: optionalTrimmedString(MAX_PATH_LENGTH),
+  docxBase64: z.string().max(MAX_SAVE_FILE_BASE64_BYTES).optional(),
+  reviewRound: z.number().int().min(1).max(99).optional()
+}).strict()
+
+export const writeExportReviewResponseTablePayloadSchema = documentReadPayloadSchema.extend({
+  docTitle: optionalTrimmedString(256)
+}).strict()
+
+export const writeImportDocumentToMarkdownPayloadSchema = z.object({
+  workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+  sourcePath: optionalTrimmedString(MAX_PATH_LENGTH)
 }).strict()
 
 export const documentSemanticsPayloadSchema = documentReadPayloadSchema.extend({
@@ -1548,7 +1576,24 @@ export const writeExportPayloadSchema = z
     styleOverride: z
       .record(z.enum(EXPORT_ELEMENT_TYPES), exportElementStyleOverrideSchema)
       .optional(),
-    featureOverride: writeExportFeatureOverrideSchema.optional()
+    featureOverride: writeExportFeatureOverrideSchema.optional(),
+    referenceDocxPath: optionalTrimmedString(MAX_PATH_LENGTH),
+    pdfEngine: z.enum(['pagedjs', 'chromium']).optional()
+  })
+  .strict()
+
+export const writeExportPreviewHtmlPayloadSchema = z
+  .object({
+    path: trimmedString(MAX_PATH_LENGTH),
+    workspaceRoot: optionalTrimmedString(MAX_PATH_LENGTH),
+    content: z.string().max(MAX_BODY_BYTES),
+    templateId: z.string().max(128).optional(),
+    styleOverride: z
+      .record(z.enum(EXPORT_ELEMENT_TYPES), exportElementStyleOverrideSchema)
+      .optional(),
+    featureOverride: writeExportFeatureOverrideSchema.optional(),
+    referenceDocxPath: optionalTrimmedString(MAX_PATH_LENGTH),
+    pdfEngine: z.enum(['pagedjs', 'chromium']).optional()
   })
   .strict()
 
@@ -1750,7 +1795,21 @@ export const designWriteAssetPayloadSchema = z
     workspaceRoot: trimmedString(MAX_PATH_LENGTH),
     currentFilePath: trimmedString(MAX_PATH_LENGTH),
     fileName: trimmedString(255),
-    dataBase64: z.string().min(1).max(16 * 1024 * 1024)
+    dataBase64: z.string().min(1).max(16 * 1024 * 1024),
+    format: z.enum(['png', 'svg']).optional(),
+    designDocumentId: optionalTrimmedString(160),
+    designPageId: optionalTrimmedString(160),
+    designPageIndex: z.number().int().min(0).max(500).optional(),
+    scaleDenominator: z.union([z.literal(100), z.literal(200), z.literal(500), z.literal(1000), z.literal(2000)]).optional(),
+    coordOrigin: z.object({ northM: z.number().finite().optional(), eastM: z.number().finite().optional() }).strict().optional()
+  })
+  .strict()
+
+export const readFigurePointManifestsPayloadSchema = z
+  .object({
+    documentPath: trimmedString(MAX_PATH_LENGTH),
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    markdown: z.string().max(8 * 1024 * 1024)
   })
   .strict()
 
@@ -1804,6 +1863,7 @@ const writeInlineCompletionEditCandidateSchema = z
 
 export const writeInlineCompletionPayloadSchema = z
   .object({
+    requestId: optionalTrimmedString(128),
     prefix: z.string().max(MAX_EDITOR_COMPLETION_TEXT),
     suffix: z.string().max(MAX_EDITOR_COMPLETION_TEXT),
     mode: z.enum(['short', 'long', 'edit']).optional(),
@@ -1856,6 +1916,12 @@ export const writeInlineCompletionPayloadSchema = z
     editCandidate: writeInlineCompletionEditCandidateSchema.optional(),
     recentEdits: z.array(writeInlineEditRecentEditSchema).max(12).optional(),
     model: optionalTrimmedString(128)
+  })
+  .strict()
+
+export const writeInlineCompletionCancelPayloadSchema = z
+  .object({
+    requestId: trimmedString(128)
   })
   .strict()
 

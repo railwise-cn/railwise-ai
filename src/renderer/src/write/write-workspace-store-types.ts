@@ -5,7 +5,7 @@ import type { WriteQuotedSelection } from './quoted-selection'
 import type { WriteRecentEdit } from './recent-edits'
 import type { DocumentConflict, DocumentRevision } from '@shared/write-document'
 
-export type WritePreviewMode = 'rich' | 'source' | 'live' | 'split' | 'preview'
+export type WritePreviewMode = 'source' | 'live' | 'split' | 'preview'
 export type WriteSaveStatus = 'saved' | 'dirty' | 'saving' | 'error'
 export type WriteActiveFileKind = 'text' | 'image'
 

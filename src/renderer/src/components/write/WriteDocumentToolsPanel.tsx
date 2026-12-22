@@ -4,25 +4,28 @@ import JSZip from 'jszip'
 import { parseDocument, stringify } from 'yaml'
 import { ArrowUpRight, CheckCircle2, ClipboardCheck, FileDown, FileSliders, History, Link2, MessageSquare, Sparkles, Upload, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { DocumentComment, DocumentHistoryEntry, DocumentHistorySummary, DocumentSemantics, DocumentRevision } from '@shared/write-document'
+import type {
+  CommentDisposition,
+  CommentSeverity,
+  DocumentComment,
+  DocumentHistoryEntry,
+  DocumentHistorySummary,
+  DocumentSemantics,
+  DocumentRevision,
+  ExpertReviewCommentMetadata
+} from '@shared/write-document'
 import { validateSchemeConsistency, type SchemeConsistencyReport } from '@shared/engineering-project-profile'
+import {
+  manifestToInitialMonitoringLedger,
+  reconcileManifestWithMarkdown,
+  type SurveyManifestReconciliationResult,
+  type SurveyPointManifestV1
+} from '@shared/survey-point-manifest'
 import type { WriteEditorSelectionState } from './WriteMarkdownEditor'
 import { useWriteDialogFocus } from './use-write-dialog-focus'
 
-type CommentSeverity = 'major' | 'minor' | 'suggestion'
-type CommentDisposition = 'pending' | 'accepted' | 'partially-accepted' | 'rejected'
-type ReviewCommentMeta = {
-  reviewer?: string
-  reviewRound?: number
-  severity?: CommentSeverity
-  disposition?: CommentDisposition
-  responseNote?: string
-  revisedLocation?: string
-  headingPath?: string[]
-  prefixContext?: string
-  suffixContext?: string
-}
-type EnrichedComment = DocumentComment & ReviewCommentMeta
+type ReviewCommentMeta = ExpertReviewCommentMetadata
+type EnrichedComment = DocumentComment
 
 type Tool = 'properties' | 'links' | 'history' | 'comments' | 'ai'
 type Props = {
@@ -40,6 +43,12 @@ type Props = {
   onBeforeRestore: () => Promise<DocumentRevision | null>
   onRestoreHistory: (id: string, content: string, historyContent: string) => Promise<boolean>
   onExportReviewResponseTable?: (markdown: string, suggestedTitle: string) => Promise<void> | void
+  /** External request to open Comments drawer and highlight a specific comment (e.g. clicking a CM6 gutter pin). */
+  focusedCommentRequest?: { commentId: string; token: number } | null
+  /** Emits the unified comment list to sync inline CM6 comment highlights & gutter pins. */
+  onCommentsChange?: (comments: DocumentComment[]) => void
+  /** Jumps the editor to a comment's anchor range when clicked in the drawer. */
+  onFocusCommentAnchor?: (comment: DocumentComment) => void
 }
 
 export function replaceDocumentFrontmatter(content: string, raw: string): string {
@@ -48,10 +57,17 @@ export function replaceDocumentFrontmatter(content: string, raw: string): string
   return raw.trim() ? `---\n${raw.trimEnd()}\n---\n${body}` : body
 }
 
-function loadLocalReviewMeta(docPath: string): Record<string, ReviewCommentMeta> {
+const LEGACY_REVIEW_META_PREFIX = 'workwise.write.reviewMeta:'
+const LEGACY_REVIEW_MIGRATED_PREFIX = 'workwise.write.reviewMetaMigrated:'
+
+/**
+ * Read legacy renderer-only localStorage review metadata (pre-v0.7.0 split-brain storage)
+ * for non-destructive one-time migration into the main-process JSON sidecar.
+ */
+export function loadLegacyLocalReviewMeta(docPath: string): Record<string, ReviewCommentMeta> {
   try {
     if (typeof localStorage === 'undefined') return {}
-    const stored = localStorage.getItem(`workwise.write.reviewMeta:${docPath}`)
+    const stored = localStorage.getItem(`${LEGACY_REVIEW_META_PREFIX}${docPath}`)
     if (!stored) return {}
     const parsed = JSON.parse(stored)
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, ReviewCommentMeta> : {}
@@ -60,13 +76,96 @@ function loadLocalReviewMeta(docPath: string): Record<string, ReviewCommentMeta>
   }
 }
 
-function saveLocalReviewMeta(docPath: string, meta: Record<string, ReviewCommentMeta>): void {
+function isLegacyReviewMetaMigrated(docPath: string): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false
+    return localStorage.getItem(`${LEGACY_REVIEW_MIGRATED_PREFIX}${docPath}`) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markLegacyReviewMetaMigrated(docPath: string): void {
   try {
     if (typeof localStorage === 'undefined') return
-    localStorage.setItem(`workwise.write.reviewMeta:${docPath}`, JSON.stringify(meta))
+    localStorage.setItem(`${LEGACY_REVIEW_MIGRATED_PREFIX}${docPath}`, '1')
   } catch {
     // Ignore storage failures in restricted contexts.
   }
+}
+
+/**
+ * One-time non-destructive migration from legacy `localStorage` `workwise.write.reviewMeta:*`
+ * into the unified main-process JSON sidecar. Never deletes legacy storage; merges only fields
+ * that are not yet persisted on the sidecar record.
+ */
+export async function migrateLegacyLocalReviewComments(options: {
+  workspaceRoot: string
+  path: string
+  sidecarComments: readonly DocumentComment[]
+  updateComment?: (payload: Parameters<Window['workwise']['updateDocumentComment']>[0]) => Promise<DocumentComment>
+}): Promise<{ comments: DocumentComment[]; migratedCount: number }> {
+  const legacyById = loadLegacyLocalReviewMeta(options.path)
+  const legacyKeys = Object.keys(legacyById)
+  if (legacyKeys.length === 0 || isLegacyReviewMetaMigrated(options.path)) {
+    return { comments: [...options.sidecarComments], migratedCount: 0 }
+  }
+
+  let migratedCount = 0
+  const nextComments: DocumentComment[] = []
+  let allPersisted = true
+
+  for (const item of options.sidecarComments) {
+    const legacy = legacyById[item.id]
+    if (!legacy) {
+      nextComments.push(item)
+      continue
+    }
+    const patch: ReviewCommentMeta = {}
+    if (legacy.reviewer && !item.reviewer) patch.reviewer = legacy.reviewer
+    if (legacy.authorRole && !item.authorRole) patch.authorRole = legacy.authorRole
+    if (legacy.reviewRound && !item.reviewRound) patch.reviewRound = legacy.reviewRound
+    if (legacy.severity && !item.severity) patch.severity = legacy.severity
+    if (legacy.category && !item.category) patch.category = legacy.category
+    if (legacy.disposition && (!item.disposition || item.disposition === 'pending')) patch.disposition = legacy.disposition
+    if (legacy.responseNote && !item.responseNote) patch.responseNote = legacy.responseNote
+    if (legacy.resolution && !item.resolution) patch.resolution = legacy.resolution
+    if (legacy.revisedLocation && !item.revisedLocation) patch.revisedLocation = legacy.revisedLocation
+    if (legacy.standardRef && !item.standardRef) patch.standardRef = legacy.standardRef
+    if (legacy.headingPath?.length && !item.headingPath?.length) patch.headingPath = legacy.headingPath
+    if (legacy.prefixContext && !item.prefixContext) patch.prefixContext = legacy.prefixContext
+    if (legacy.suffixContext && !item.suffixContext) patch.suffixContext = legacy.suffixContext
+
+    if (Object.keys(patch).length === 0) {
+      nextComments.push(item)
+      continue
+    }
+
+    if (typeof options.updateComment === 'function') {
+      try {
+        const persisted = await options.updateComment({
+          workspaceRoot: options.workspaceRoot,
+          path: options.path,
+          id: item.id,
+          status: item.status,
+          ...patch
+        })
+        nextComments.push(persisted)
+        migratedCount += 1
+        continue
+      } catch {
+        allPersisted = false
+      }
+    } else {
+      allPersisted = false
+    }
+    nextComments.push({ ...item, ...patch })
+  }
+
+  if (allPersisted && migratedCount > 0) {
+    markLegacyReviewMetaMigrated(options.path)
+  }
+  return { comments: nextComments, migratedCount }
 }
 
 function extractHeadingPathClient(content: string, offset: number): string[] {
@@ -197,11 +296,30 @@ export function buildReviewResponseTableMarkdown(comments: readonly EnrichedComm
 const buttonClass = 'whitespace-nowrap rounded-lg border border-ds-border px-3 py-1.5 text-[12px] text-ds-ink transition hover:bg-ds-hover disabled:opacity-40'
 const fieldClass = 'w-full rounded-lg border border-ds-border bg-ds-panel px-3 py-2 text-[12px] text-ds-ink outline-none focus:border-accent'
 
-export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selection, readOnly, saveRevision, onChange, onOpenFile, onReviewComment, aiEditBusy, aiActionsSlot, onBeforeRestore, onRestoreHistory, onExportReviewResponseTable }: Props): ReactElement {
+export function WriteDocumentToolsPanel({
+  workspaceRoot,
+  path,
+  content,
+  selection,
+  readOnly,
+  saveRevision,
+  onChange,
+  onOpenFile,
+  onReviewComment,
+  aiEditBusy,
+  aiActionsSlot,
+  onBeforeRestore,
+  onRestoreHistory,
+  onExportReviewResponseTable,
+  focusedCommentRequest = null,
+  onCommentsChange,
+  onFocusCommentAnchor
+}: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
   const label = (cn: string, en: string): string => zh ? cn : en
   const [tool, setTool] = useState<Tool | null>(null)
+  const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null)
   const [autoTermPropagation, setAutoTermPropagation] = useState<boolean>(() => {
     try { return typeof localStorage !== 'undefined' && localStorage.getItem('workwise.write.autoTermPropagation') === '1' } catch { return false }
   })
@@ -210,12 +328,15 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
   const [historyTotal, setHistoryTotal] = useState(0)
   const [comments, setComments] = useState<EnrichedComment[]>([])
   const [importedComments, setImportedComments] = useState<EnrichedComment[]>([])
-  const [reviewMetaById, setReviewMetaById] = useState<Record<string, ReviewCommentMeta>>(() => loadLocalReviewMeta(path))
+  const [localReviewOverlayById, setLocalReviewOverlayById] = useState<Record<string, ReviewCommentMeta>>({})
   const [consistencyReport, setConsistencyReport] = useState<SchemeConsistencyReport | null>(null)
+  const [figureReconciliations, setFigureReconciliations] = useState<Array<{ manifestPath: string; manifest: SurveyPointManifestV1; result: SurveyManifestReconciliationResult }>>([])
   const [statusNotice, setStatusNotice] = useState<string | null>(null)
   const docxImportInputRef = useRef<HTMLInputElement | null>(null)
   const [raw, setRaw] = useState('')
   const [comment, setComment] = useState('')
+  const [newCommentSeverity, setNewCommentSeverity] = useState<CommentSeverity>('minor')
+  const [newCommentStandardRef, setNewCommentStandardRef] = useState('')
   const [commentAnchor, setCommentAnchor] = useState(selection)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -229,15 +350,51 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
   useLayoutEffect(() => { panelEpoch.current += 1 }, [tool, path, workspaceRoot])
   useEffect(() => {
     setTool(null)
+    setFocusedCommentId(null)
     setSelectedHistory(null)
     setError(null)
     setComment('')
+    setNewCommentSeverity('minor')
+    setNewCommentStandardRef('')
     setBusy(false)
     setImportedComments([])
+    setLocalReviewOverlayById({})
     setConsistencyReport(null)
+    setFigureReconciliations([])
     setStatusNotice(null)
-    setReviewMetaById(loadLocalReviewMeta(path))
   }, [path, workspaceRoot])
+
+  // Load sidecar comments on document open (and perform one-time non-destructive legacy migration)
+  // so inline CM6 comment highlights & gutter pins appear immediately without opening the drawer.
+  useEffect(() => {
+    if (typeof window.workwise?.listDocumentComments !== 'function') return
+    let cancelled = false
+    void window.workwise
+      .listDocumentComments({ workspaceRoot, path })
+      .then(async (rawList) => {
+        if (cancelled) return
+        const { comments: migrated } = await migrateLegacyLocalReviewComments({
+          workspaceRoot,
+          path,
+          sidecarComments: rawList,
+          updateComment:
+            typeof window.workwise?.updateDocumentComment === 'function'
+              ? (payload) => window.workwise.updateDocumentComment(payload)
+              : undefined
+        })
+        if (!cancelled) setComments(migrated)
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [path, workspaceRoot, refresh])
+
+  // External request from CM6 gutter pin or highlight click: open Comments drawer & focus comment
+  useEffect(() => {
+    if (!focusedCommentRequest?.commentId) return
+    setFocusedCommentId(focusedCommentRequest.commentId)
+    setTool('comments')
+  }, [focusedCommentRequest])
+
   useEffect(() => {
     if (!tool || tool === 'ai') return
     let cancelled = false
@@ -253,7 +410,18 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
           if (!cancelled) { setHistory(result.entries); setHistoryTotal(result.total) }
         } else {
           const result = await window.workwise.listDocumentComments({ workspaceRoot, path })
-          if (!cancelled) setComments(result)
+          if (!cancelled) {
+            const { comments: migrated } = await migrateLegacyLocalReviewComments({
+              workspaceRoot,
+              path,
+              sidecarComments: result,
+              updateComment:
+                typeof window.workwise?.updateDocumentComment === 'function'
+                  ? (payload) => window.workwise.updateDocumentComment(payload)
+                  : undefined
+            })
+            if (!cancelled) setComments(migrated)
+          }
         }
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
@@ -306,26 +474,155 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
   ]
 
   const updateReviewMeta = (commentId: string, patch: Partial<ReviewCommentMeta>): void => {
-    setReviewMetaById((prev) => {
-      const next = { ...prev, [commentId]: { ...prev[commentId], ...patch } }
-      saveLocalReviewMeta(path, next)
-      return next
-    })
+    setLocalReviewOverlayById((prev) => ({
+      ...prev,
+      [commentId]: { ...prev[commentId], ...patch }
+    }))
+    if (commentId.startsWith('docx-import-')) {
+      setImportedComments((prev) =>
+        prev.map((c) => (c.id === commentId ? { ...c, ...patch } : c))
+      )
+      return
+    }
+    setComments((prev) =>
+      prev.map((c) => (c.id === commentId ? { ...c, ...patch } : c))
+    )
+    if (typeof window.workwise?.updateDocumentComment === 'function') {
+      const current = comments.find((c) => c.id === commentId)
+      void window.workwise
+        .updateDocumentComment({
+          workspaceRoot,
+          path,
+          id: commentId,
+          status: current?.status ?? 'open',
+          ...patch
+        })
+        .then((persisted) => {
+          setComments((prev) => prev.map((c) => (c.id === persisted.id ? persisted : c)))
+        })
+        .catch(() => undefined)
+    }
   }
 
   const runConsistencyCheck = (): void => {
-    const report = validateSchemeConsistency(content)
-    setConsistencyReport(report)
+    const baseReport = validateSchemeConsistency(content)
+    setConsistencyReport(baseReport)
+    setFigureReconciliations([])
     setStatusNotice(
-      report.ok
+      baseReport.ok
         ? label('方案一致性检查通过，未发现规范废止、测点合计或阈值冲突。', 'Consistency check passed with zero errors.')
-        : label(`发现 ${report.summary.errorCount} 项错误、${report.summary.warningCount} 项提示，请逐项核查。`, `Found ${report.summary.errorCount} errors and ${report.summary.warningCount} warnings.`)
+        : label(`发现 ${baseReport.summary.errorCount} 项错误、${baseReport.summary.warningCount} 项提示，请逐项核查。`, `Found ${baseReport.summary.errorCount} errors and ${baseReport.summary.warningCount} warnings.`)
     )
+    if (typeof window.workwise?.readFigurePointManifests !== 'function') return
+    const epoch = panelEpoch.current
+    void window.workwise
+      .readFigurePointManifests({ documentPath: path, workspaceRoot, markdown: content })
+      .then((entries) => {
+        if (epoch !== panelEpoch.current || !entries.length) return
+        const nextErrors = [...baseReport.errors]
+        const nextWarnings = [...baseReport.warnings]
+        const reconciledList: Array<{ manifestPath: string; manifest: SurveyPointManifestV1; result: SurveyManifestReconciliationResult }> = []
+        for (const entry of entries) {
+          if (entry.status !== 'loaded' || !entry.manifest) {
+            if (entry.error) {
+              nextWarnings.push({
+                code: 'figure-manifest-unavailable',
+                severity: 'warning',
+                message: `${entry.manifestPath}: ${entry.error}`
+              })
+            }
+            continue
+          }
+          const rec = reconcileManifestWithMarkdown(entry.manifest, content)
+          reconciledList.push({ manifestPath: entry.manifestPath, manifest: entry.manifest, result: rec })
+          if (entry.sha256Mismatch) {
+            nextWarnings.push({
+              code: 'figure-manifest-drifted',
+              severity: 'warning',
+              message: label(
+                `布置图侧车 ${entry.manifestPath} 的 SHA-256 校验与文档标记不一致，建议重新导出布置图。`,
+                `Figure point manifest ${entry.manifestPath} SHA-256 differs from document marker.`
+              )
+            })
+          }
+          if (rec.missingInText.length > 0) {
+            nextErrors.push({
+              code: 'figure-points-missing-in-text',
+              severity: 'error',
+              message: label(
+                `布置图（${entry.manifestPath}）实布 ${rec.missingInText.length} 个测点未在方案正文提及：${rec.missingInText.slice(0, 8).join('、')}${rec.missingInText.length > 8 ? ' 等' : ''}`,
+                `Drawing (${entry.manifestPath}) has ${rec.missingInText.length} points missing from text: ${rec.missingInText.slice(0, 8).join(', ')}`
+              )
+            })
+          }
+          if (rec.extraInText.length > 0) {
+            nextWarnings.push({
+              code: 'text-points-missing-in-figure',
+              severity: 'warning',
+              message: label(
+                `方案正文提及但布置图（${entry.manifestPath}）未标出的测点：${rec.extraInText.slice(0, 8).join('、')}${rec.extraInText.length > 8 ? ' 等' : ''}`,
+                `Text cites points absent from drawing (${entry.manifestPath}): ${rec.extraInText.slice(0, 8).join(', ')}`
+              )
+            })
+          }
+          for (const mismatch of rec.categoryCountMismatches) {
+            nextErrors.push({
+              code: 'figure-category-count-mismatch',
+              severity: 'error',
+              message: label(
+                `布置图与方案表「${mismatch.category}」点数不一致：图面 ${mismatch.drawingCount} 点 vs 文本 ${mismatch.textCount} 点`,
+                `Category "${mismatch.category}" mismatch: drawing ${mismatch.drawingCount} vs text ${mismatch.textCount}`
+              )
+            })
+          }
+        }
+        setFigureReconciliations(reconciledList)
+        const mergedReport: SchemeConsistencyReport = {
+          ...baseReport,
+          ok: nextErrors.length === 0,
+          errors: nextErrors,
+          warnings: nextWarnings,
+          summary: {
+            ...baseReport.summary,
+            errorCount: nextErrors.length,
+            warningCount: nextWarnings.length
+          }
+        }
+        setConsistencyReport(mergedReport)
+        setStatusNotice(
+          mergedReport.ok
+            ? label(
+                `方案及 ${reconciledList.length} 份关联布置图测点一致性检查全部通过。`,
+                `Scheme and ${reconciledList.length} linked figure manifest(s) passed consistency checks.`
+              )
+            : label(
+                `发现 ${mergedReport.summary.errorCount} 项错误、${mergedReport.summary.warningCount} 项提示（含关联布置图测点核对）。`,
+                `Found ${mergedReport.summary.errorCount} errors and ${mergedReport.summary.warningCount} warnings (including figure point reconciliation).`
+              )
+        )
+      })
+      .catch(() => undefined)
+  }
+
+  const handleExportFigureLedger = (manifest: SurveyPointManifestV1, manifestPath: string): void => {
+    const ledger = manifestToInitialMonitoringLedger(manifest)
+    const blob = new Blob([JSON.stringify({ sourceManifest: manifestPath, exportedAt: new Date().toISOString(), points: ledger }, null, 2)], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${manifest.sourceDesignDocumentId || 'survey'}-initial-point-ledger.json`
+    a.click()
+    URL.revokeObjectURL(url)
+    setStatusNotice(label(`已导出 ${ledger.length} 个测点的内业初始监测台账 JSON。`, `Exported ${ledger.length}-point initial monitoring ledger JSON.`))
   }
 
   const mergedComments: EnrichedComment[] = [...comments, ...importedComments].map((item) =>
-    reviewMetaById[item.id] ? { ...item, ...reviewMetaById[item.id] } : item
+    localReviewOverlayById[item.id] ? { ...item, ...localReviewOverlayById[item.id] } : item
   )
+
+  useEffect(() => {
+    onCommentsChange?.(mergedComments)
+  }, [comments, importedComments, localReviewOverlayById, onCommentsChange])
 
   const handleImportDocxComments = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0]
@@ -333,6 +630,55 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
     if (!file) return
     await run(async () => {
       const buffer = await file.arrayBuffer()
+      // Prefer unified main-process IPC `write:import-docx-comments` when available
+      if (typeof window.workwise?.importDocxComments === 'function' && !readOnly) {
+        const bytes = new Uint8Array(buffer)
+        let binary = ''
+        for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!)
+        const docxBase64 = btoa(binary)
+        const ipcResult = await window.workwise.importDocxComments({
+          workspaceRoot,
+          path,
+          docxBase64,
+          reviewRound: 1
+        })
+        if (ipcResult.ok) {
+          if (ipcResult.imported.length === 0) {
+            setStatusNotice(label('该 Word 文档未包含批注（word/comments.xml 为空）。', 'No Word comments found in this .docx file.'))
+            return
+          }
+          if (ipcResult.unanchored.length > 0) {
+            const now = new Date().toISOString()
+            setImportedComments((prev) => [
+              ...prev,
+              ...ipcResult.unanchored.map((entry) => ({
+                id: `docx-import-${entry.commentId || crypto.randomUUID()}`,
+                path,
+                text: entry.text,
+                anchor: { from: 0, to: Math.min(content.length, 1), text: entry.quotedText || content.slice(0, 1) },
+                status: 'open' as const,
+                createdAt: entry.date ?? now,
+                updatedAt: now,
+                reviewer: entry.author,
+                reviewRound: entry.reviewRound ?? 1,
+                severity: 'minor' as const,
+                disposition: 'pending' as const
+              }))
+            ])
+          }
+          if (ipcResult.persisted.length > 0) {
+            setRefresh((value) => value + 1)
+          }
+          setStatusNotice(
+            label(
+              `已导入 ${ipcResult.imported.length} 条 Word 评审批注（其中 ${ipcResult.persisted.length} 条已自动锚定写入侧车）。`,
+              `Imported ${ipcResult.imported.length} Word comments (${ipcResult.persisted.length} anchored & saved).`
+            )
+          )
+          return
+        }
+      }
+
       const parsed = await parseDocxCommentsInRenderer(buffer)
       if (!parsed.length) {
         setStatusNotice(label('该 Word 文档未包含批注（word/comments.xml 为空）。', 'No Word comments found in this .docx file.'))
@@ -350,13 +696,11 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
         const headingPath = extractHeadingPathClient(content, anchorFrom)
         if (idx >= 0 && typeof window.workwise?.createDocumentComment === 'function' && !readOnly) {
           try {
-            const created = await window.workwise.createDocumentComment({
+            await window.workwise.createDocumentComment({
               path,
               workspaceRoot,
-              text: `[${entry.author}] ${entry.text}`,
-              anchor: { from: anchorFrom, to: anchorTo, text: anchorText }
-            })
-            updateReviewMeta(created.id, {
+              text: entry.text,
+              anchor: { from: anchorFrom, to: anchorTo, text: anchorText },
               reviewer: entry.author,
               reviewRound: 1,
               severity: 'minor',
@@ -401,7 +745,26 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
 
   const handleExportResponseTable = async (): Promise<void> => {
     const docTitle = content.match(/^#\s+(.+)$/m)?.[1]?.trim() || path.split(/[\\/]/).at(-1)?.replace(/\.[^.]+$/, '') || '工程方案'
-    const markdown = buildReviewResponseTableMarkdown(mergedComments, docTitle)
+    let markdown = buildReviewResponseTableMarkdown(mergedComments, docTitle)
+    // Prefer authoritative main-process IPC `write:export-review-response-table` when available and no unpersisted overlay overrides exist
+    if (
+      typeof window.workwise?.exportReviewResponseTable === 'function' &&
+      importedComments.length === 0 &&
+      Object.keys(localReviewOverlayById).length === 0
+    ) {
+      try {
+        const ipcExported = await window.workwise.exportReviewResponseTable({
+          workspaceRoot,
+          path,
+          docTitle
+        })
+        if (ipcExported.ok && ipcExported.markdown) {
+          markdown = ipcExported.markdown
+        }
+      } catch {
+        // Fall back to renderer-assembled markdown table.
+      }
+    }
     const suggestedTitle = `${docTitle}-评审意见回复表`
     if (onExportReviewResponseTable) {
       await run(async () => {
@@ -619,24 +982,81 @@ export function WriteDocumentToolsPanel({ workspaceRoot, path, content, selectio
                       {consistencyReport.warnings.map((issue, idx) => (
                         <div key={`c-warn-${idx}`} className="text-amber-700 dark:text-amber-300">• {issue.message}</div>
                       ))}
+                      {figureReconciliations.map((item) => (
+                        <div key={item.manifestPath} className="mt-1.5 flex items-center justify-between gap-2 border-t border-ds-border-muted pt-1.5 text-[11px] text-ds-muted">
+                          <span className="truncate">
+                            {label(`关联布置图：${item.manifest.points.length} 点（匹配 ${item.result.matchedPoints.length}）`, `Linked drawing: ${item.manifest.points.length} pts (${item.result.matchedPoints.length} matched)`)}
+                          </span>
+                          <button
+                            type="button"
+                            className="shrink-0 rounded border border-ds-border-muted bg-ds-panel px-1.5 py-0.5 text-[10.5px] text-ds-ink hover:bg-ds-hover"
+                            onClick={() => handleExportFigureLedger(item.manifest, item.manifestPath)}
+                          >
+                            {label('导出内业初始台账', 'Export survey ledger')}
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   ) : null}
                   {commentAnchor.text ? <blockquote className="max-h-24 overflow-auto rounded-lg border-l-2 border-accent bg-accent/5 p-2 text-[12px] text-ds-muted">{commentAnchor.text}</blockquote> : null}
                   <textarea rows={3} aria-label={label('添加批注', 'Add a comment')} value={comment} onChange={(event) => setComment(event.target.value)} className={fieldClass} placeholder={label('输入审阅意见…', 'Write a review comment…')} />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      aria-label={label('新增批注严重程度', 'New comment severity')}
+                      value={newCommentSeverity}
+                      onChange={(event) => setNewCommentSeverity(event.target.value as CommentSeverity)}
+                      className="rounded-md border border-ds-border-muted bg-ds-panel px-2 py-1 text-[11px] text-ds-ink"
+                    >
+                      <option value="major">{label('严重/必改', 'Major')}</option>
+                      <option value="minor">{label('一般', 'Minor')}</option>
+                      <option value="suggestion">{label('建议', 'Suggestion')}</option>
+                    </select>
+                    <input
+                      type="text"
+                      aria-label={label('关联规范条文', 'Standard reference')}
+                      value={newCommentStandardRef}
+                      onChange={(event) => setNewCommentStandardRef(event.target.value)}
+                      placeholder={label('规范条文 (如 GB 50911)', 'Standard ref (e.g. GB 50911)')}
+                      className="rounded-md border border-ds-border-muted bg-ds-panel px-2 py-1 text-[11px] text-ds-ink outline-none focus:border-accent"
+                    />
+                  </div>
                   <button type="button" className={buttonClass} disabled={!comment.trim() || !commentAnchor.ranges.length || busy || readOnly} onClick={() => void run(async () => {
                     const range = commentAnchor.ranges[0]
                     if (!await onBeforeRestore()) throw new Error(label('请先解决当前文档的保存冲突。', 'Resolve the current save conflict first.'))
-                    await window.workwise.createDocumentComment({ path, workspaceRoot, text: comment.trim(), anchor: { from: range?.from ?? 0, to: range?.to ?? 0, text: range?.text ?? '' } })
-                    setComment(''); setRefresh((value) => value + 1)
+                    await window.workwise.createDocumentComment({
+                      path,
+                      workspaceRoot,
+                      text: comment.trim(),
+                      anchor: { from: range?.from ?? 0, to: range?.to ?? 0, text: range?.text ?? '' },
+                      severity: newCommentSeverity,
+                      ...(newCommentStandardRef.trim() ? { standardRef: newCommentStandardRef.trim() } : {})
+                    })
+                    setComment('')
+                    setNewCommentStandardRef('')
+                    setRefresh((value) => value + 1)
                   })}>{label('保存批注', 'Save comment')}</button>
                   {mergedComments.map((item) => {
                     const anchorState = commentAnchorStatus(content, item)
                     const isImportedOnly = item.id.startsWith('docx-import-')
+                    const isFocused = focusedCommentId === item.id
                     return (
-                    <article key={item.id} className={`rounded-xl border border-ds-border-muted p-3 ${item.status === 'resolved' ? 'opacity-60' : ''}`}>
+                    <article
+                      key={item.id}
+                      data-testid={`comment-card-${item.id}`}
+                      className={`rounded-xl border p-3 transition ${
+                        isFocused ? 'border-accent ring-1 ring-accent/40' : 'border-ds-border-muted'
+                      } ${item.status === 'resolved' ? 'opacity-60' : ''}`}
+                      onClick={() => {
+                        setFocusedCommentId(item.id)
+                        onFocusCommentAnchor?.(item)
+                      }}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-ds-faint">
                         <span>{new Date(item.createdAt).toLocaleString()} · {item.status === 'resolved' ? label('已解决', 'Resolved') : label('待处理', 'Open')}</span>
-                        {item.reviewer ? <span className="rounded bg-ds-subtle px-1.5 py-0.5 text-ds-muted">{item.reviewer}</span> : null}
+                        <span className="flex items-center gap-1">
+                          {item.standardRef ? <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-emerald-700 dark:text-emerald-300">{item.standardRef}</span> : null}
+                          {item.reviewer ? <span className="rounded bg-ds-subtle px-1.5 py-0.5 text-ds-muted">{item.reviewer}</span> : null}
+                        </span>
                       </div>
                       {item.anchor.text ? (
                         <blockquote className="mt-2 max-h-20 overflow-auto border-l-2 border-ds-border pl-2 text-[11px] text-ds-faint">

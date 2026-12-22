@@ -193,8 +193,13 @@ export function WorkspacePptxViewer({
       const ok = await deckHostRef.current.save()
       if (!ok) return
     }
-    setLoading(true)
-    setMode((prev) => (prev === 'preview' ? 'edit' : 'preview'))
+    // Preserve the live PptxViewerInstance across preview <-> edit mode switches
+    // (no loading overlay flash, no OOXML re-parse, zoom & slide position retained).
+    setMode((prev) => {
+      const next = prev === 'preview' ? 'edit' : 'preview'
+      if (next === 'preview') setInspectorOpen(false)
+      return next
+    })
   }
 
   const exportPdf = async (): Promise<void> => {
@@ -472,7 +477,7 @@ export function WorkspacePptxViewer({
             onSlideChange={handleHostSlideChange}
             onDirtyChange={setDirty}
             onError={handleHostError}
-            onPersistBytes={mode === 'edit' ? handlePersistBytes : undefined}
+            onPersistBytes={handlePersistBytes}
             className="h-full w-full bg-ds-canvas"
           />
         </div>

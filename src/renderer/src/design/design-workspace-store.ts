@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import {
   collectDesignDescendantIds,
+  computeConnectorRoute,
   createDesignDocument,
   createDesignElement,
   createDesignPage,
@@ -12,6 +13,7 @@ import {
   normalizeDesignElement,
   validateDesignDocumentStructure,
   type DesignAsset,
+  type DesignCadUnderlay,
   type DesignDocumentV1,
   type DesignElement,
   type DesignElementType,
@@ -35,8 +37,11 @@ import {
   type DesignHistoryState
 } from './design-history'
 
-export type DesignTool = 'select' | DesignElementType
+export type DesignTool = 'select' | DesignElementType | 'measure-distance' | 'measure-area'
 export type DesignSaveState = 'idle' | 'saving' | 'saved' | 'error'
+export type DesignAlignMode = 'left' | 'center-h' | 'right' | 'top' | 'center-v' | 'bottom'
+export type DesignDistributeAxis = 'horizontal' | 'vertical'
+export type DesignMatchSizeDimension = 'width' | 'height'
 
 export type DesignWorkspaceState = {
   workspaceRoot: string
@@ -79,11 +84,15 @@ export type DesignWorkspaceState = {
   renamePage: (pageId: string, name: string) => void
   duplicatePage: (pageId: string) => void
   movePage: (fromIndex: number, toIndex: number) => void
+  resizePage: (pageId: string, width: number, height: number) => void
   setPageDisplayMode: (pageId: string, mode: 'editable' | 'fidelity') => void
   updatePageBackground: (pageId: string, background: string | undefined) => void
+  addCadUnderlay: (underlay: DesignCadUnderlay) => void
+  updateCadUnderlay: (underlayId: string, patch: Partial<DesignCadUnderlay>) => void
+  removeCadUnderlay: (underlayId: string) => void
 
   addElement: (element: DesignElement) => void
-  addDefaultElement: (type: DesignElementType) => void
+  addDefaultElement: (type: Exclude<DesignTool, 'select'>) => void
   addPresetElement: (input: {
     presetName: string
     pathData: string
@@ -110,11 +119,25 @@ export type DesignWorkspaceState = {
   ) => DesignCanvasCommandAckV1
 
   selectElement: (elementId: string) => void
+  selectElements: (elementIds: string[]) => void
   addToSelection: (elementId: string) => void
   removeFromSelection: (elementId: string) => void
   clearSelection: () => void
   selectAll: () => void
   setActiveTool: (tool: DesignTool) => void
+
+  reorderElementZOrder: (draggedId: string, targetId: string, position: 'before' | 'after') => void
+  bringForward: (elementIds?: string[]) => void
+  sendBackward: (elementIds?: string[]) => void
+  bringToFront: (elementIds?: string[]) => void
+  sendToBack: (elementIds?: string[]) => void
+  alignSelectedElements: (mode: DesignAlignMode) => void
+  distributeSelectedElements: (axis: DesignDistributeAxis) => void
+  matchSelectedSize: (dimension: DesignMatchSizeDimension) => void
+  scaleSelectedElements: (
+    fromBounds: { x: number; y: number; w: number; h: number },
+    toBounds: { x: number; y: number; w: number; h: number }
+  ) => void
 
   undo: () => void
   redo: () => void
@@ -160,6 +183,42 @@ function recalculateGroupBounds(elements: DesignElement[]): DesignElement[] {
     if (!changed) break
   }
   return result
+}
+
+function recalculateConnectors(elements: DesignElement[]): DesignElement[] {
+  let changed = false
+  const next = elements.map((el) => {
+    if (el.type !== 'connector') return el
+    if (!el.fromElementId && !el.toElementId) return el
+    const route = computeConnectorRoute(el, elements)
+    const nextX = route.start.x
+    const nextY = route.start.y
+    const nextW = route.end.x - route.start.x || 1
+    const nextH = route.end.y - route.start.y || 1
+    if (
+      el.pathData === route.pathData &&
+      Math.abs(el.x - nextX) < 0.01 &&
+      Math.abs(el.y - nextY) < 0.01 &&
+      Math.abs(el.w - nextW) < 0.01 &&
+      Math.abs(el.h - nextH) < 0.01
+    ) {
+      return el
+    }
+    changed = true
+    return {
+      ...el,
+      x: nextX,
+      y: nextY,
+      w: nextW,
+      h: nextH,
+      pathData: route.pathData
+    }
+  })
+  return changed ? next : elements
+}
+
+function recalculatePageDerivedGeometry(elements: DesignElement[]): DesignElement[] {
+  return recalculateGroupBounds(recalculateConnectors(elements))
 }
 
 function updateElementInPage(
@@ -216,7 +275,7 @@ function updateElementInPage(
       element.id === elementId ? { ...element, ...patch } : element
     )
   }
-  return { ...page, elements: recalculateGroupBounds(elements) }
+  return { ...page, elements: recalculatePageDerivedGeometry(elements) }
 }
 
 function canUpdateElement(page: DesignPage, elementId: string, patch: Partial<DesignElement> | DesignCanvasElementPatch): boolean {
@@ -236,16 +295,27 @@ function removeElementsFromPage(page: DesignPage, rootIds: ReadonlyArray<string>
   const removeIds = new Set(collectDesignDescendantIds(page.elements, rootIds))
   let elements = page.elements
     .filter((element) => !removeIds.has(element.id))
-    .map((element) =>
-      element.type === 'group'
-        ? {
-            ...element,
-            childIds: (element.childIds ?? []).filter((id) => !removeIds.has(id))
-          }
-        : element
-    )
+    .map((element) => {
+      if (element.type === 'group') {
+        return {
+          ...element,
+          childIds: (element.childIds ?? []).filter((id) => !removeIds.has(id))
+        }
+      }
+      if (element.type === 'connector') {
+        const dropFrom = Boolean(element.fromElementId && removeIds.has(element.fromElementId))
+        const dropTo = Boolean(element.toElementId && removeIds.has(element.toElementId))
+        if (dropFrom || dropTo) {
+          const next = { ...element }
+          if (dropFrom) delete next.fromElementId
+          if (dropTo) delete next.toElementId
+          return next
+        }
+      }
+      return element
+    })
     .filter((element) => element.type !== 'group' || (element.childIds?.length ?? 0) > 0)
-  elements = recalculateGroupBounds(elements)
+  elements = recalculatePageDerivedGeometry(elements)
   return { ...page, elements }
 }
 
@@ -334,11 +404,21 @@ function duplicateSelection(
             .map((id) => idMap.get(id))
             .filter((id): id is string => Boolean(id))
         }
+      : {}),
+    ...(element.type === 'connector'
+      ? {
+          ...(element.fromElementId && idMap.has(element.fromElementId)
+            ? { fromElementId: idMap.get(element.fromElementId) }
+            : {}),
+          ...(element.toElementId && idMap.has(element.toElementId)
+            ? { toElementId: idMap.get(element.toElementId) }
+            : {})
+        }
       : {})
   }))
   const nextPage = {
     ...page,
-    elements: recalculateGroupBounds([...page.elements, ...duplicates])
+    elements: recalculatePageDerivedGeometry([...page.elements, ...duplicates])
   }
   return {
     page: nextPage,
@@ -369,7 +449,10 @@ function applyCanvasOperations(
         return null
       }
       normalized.zIndex = nextZIndex(nextPage.elements)
-      nextPage = { ...nextPage, elements: [...nextPage.elements, normalized] }
+      nextPage = {
+        ...nextPage,
+        elements: recalculatePageDerivedGeometry([...nextPage.elements, normalized])
+      }
       selectedIds = [normalized.id]
     } else if (operation.kind === 'update') {
       const target = nextPage.elements.find((element) => element.id === operation.elementId)
@@ -687,6 +770,56 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
       pages.splice(toIndex, 0, moved)
       set({ document: touchDocument(document, pages), saveState: 'idle', saveError: null })
     },
+    resizePage: (pageId, width, height) => {
+      const document = get().document
+      if (!document || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return
+      if (!document.pages.some((p) => p.id === pageId)) return
+      commitBeforeChange()
+      const nextW = Math.max(1, Math.round(width))
+      const nextH = Math.max(1, Math.round(height))
+      set({
+        document: touchDocument(
+          document,
+          document.pages.map((p) => p.id === pageId ? { ...p, width: nextW, height: nextH } : p)
+        ),
+        saveState: 'idle',
+        saveError: null
+      })
+    },
+    addCadUnderlay: (underlay) => {
+      const page = get().getActivePage()
+      if (!page) return
+      commitBeforeChange()
+      updateActivePage((current) => ({
+        ...current,
+        cadUnderlays: [...(current.cadUnderlays ?? []).filter((u) => u.id !== underlay.id), underlay]
+      }))
+    },
+    updateCadUnderlay: (underlayId, patch) => {
+      const page = get().getActivePage()
+      if (!page || !page.cadUnderlays?.some((u) => u.id === underlayId)) return
+      commitBeforeChange()
+      updateActivePage((current) => ({
+        ...current,
+        cadUnderlays: (current.cadUnderlays ?? []).map((u) =>
+          u.id === underlayId ? { ...u, ...patch } : u
+        )
+      }))
+    },
+    removeCadUnderlay: (underlayId) => {
+      const page = get().getActivePage()
+      if (!page || !page.cadUnderlays?.some((u) => u.id === underlayId)) return
+      commitBeforeChange()
+      updateActivePage((current) => {
+        const remaining = (current.cadUnderlays ?? []).filter((u) => u.id !== underlayId)
+        if (remaining.length === 0) {
+          const rest = { ...current }
+          delete rest.cadUnderlays
+          return rest
+        }
+        return { ...current, cadUnderlays: remaining }
+      })
+    },
 
     addElement: (element) => {
       const normalized = normalizeDesignElement(element)
@@ -694,13 +827,16 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
       if (!normalized || !page || page.elements.some((item) => item.id === normalized.id)) return
       commitBeforeChange()
       updateActivePage(
-        (current) => ({ ...current, elements: [...current.elements, normalized] }),
+        (current) => ({
+          ...current,
+          elements: recalculatePageDerivedGeometry([...current.elements, normalized])
+        }),
         [normalized.id]
       )
     },
     addDefaultElement: (type) => {
       const page = get().getActivePage()
-      if (!page || type === 'group' || type === 'image') return
+      if (!page || type === 'group' || type === 'image' || type === 'measure-distance' || type === 'measure-area') return
       const element = createDesignElement(type, {
         x: Math.max(0, Math.round(page.width / 2 - 100)),
         y: Math.max(0, Math.round(page.height / 2 - 60)),
@@ -947,6 +1083,7 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
     },
 
     selectElement: (elementId) => set({ selectedElementIds: [elementId] }),
+    selectElements: (elementIds) => set({ selectedElementIds: [...new Set(elementIds)] }),
     addToSelection: (elementId) => {
       const ids = get().selectedElementIds
       if (!ids.includes(elementId)) set({ selectedElementIds: [...ids, elementId] })
@@ -967,6 +1104,225 @@ export const useDesignWorkspaceStore = create<DesignWorkspaceState>((rawSet, get
       })
     },
     setActiveTool: (activeTool) => set({ activeTool }),
+
+    reorderElementZOrder: (draggedId, targetId, position) => {
+      const page = get().getActivePage()
+      if (!page || draggedId === targetId) return
+      // Layers panel lists top-most (highest zIndex) first; sort descending for visual order
+      const descending = [...page.elements].sort((a, b) => b.zIndex - a.zIndex)
+      const fromIdx = descending.findIndex((el) => el.id === draggedId)
+      const targetIdx = descending.findIndex((el) => el.id === targetId)
+      if (fromIdx < 0 || targetIdx < 0) return
+      const [moved] = descending.splice(fromIdx, 1)
+      const insertBase = descending.findIndex((el) => el.id === targetId)
+      const insertIdx = position === 'before' ? insertBase : insertBase + 1
+      descending.splice(insertIdx, 0, moved!)
+      // Re-assign contiguous ascending zIndex (bottom = 0, top = N-1)
+      const total = descending.length
+      const zById = new Map<string, number>()
+      descending.forEach((el, idx) => {
+        zById.set(el.id, total - 1 - idx)
+      })
+      commitBeforeChange()
+      updateActivePage((current) => ({
+        ...current,
+        elements: current.elements.map((el) => {
+          const nextZ = zById.get(el.id)
+          return nextZ !== undefined && nextZ !== el.zIndex ? { ...el, zIndex: nextZ } : el
+        })
+      }))
+    },
+    bringForward: (elementIds) => {
+      const page = get().getActivePage()
+      if (!page) return
+      const targetSet = new Set(elementIds ?? get().selectedElementIds)
+      if (targetSet.size === 0) return
+      const ascending = [...page.elements].sort((a, b) => a.zIndex - b.zIndex)
+      let changed = false
+      for (let i = ascending.length - 2; i >= 0; i -= 1) {
+        if (targetSet.has(ascending[i]!.id) && !targetSet.has(ascending[i + 1]!.id)) {
+          const tmp = ascending[i]!
+          ascending[i] = ascending[i + 1]!
+          ascending[i + 1] = tmp
+          changed = true
+        }
+      }
+      if (!changed) return
+      const zById = new Map(ascending.map((el, idx) => [el.id, idx]))
+      commitBeforeChange()
+      updateActivePage((current) => ({
+        ...current,
+        elements: current.elements.map((el) => ({ ...el, zIndex: zById.get(el.id) ?? el.zIndex }))
+      }))
+    },
+    sendBackward: (elementIds) => {
+      const page = get().getActivePage()
+      if (!page) return
+      const targetSet = new Set(elementIds ?? get().selectedElementIds)
+      if (targetSet.size === 0) return
+      const ascending = [...page.elements].sort((a, b) => a.zIndex - b.zIndex)
+      let changed = false
+      for (let i = 1; i < ascending.length; i += 1) {
+        if (targetSet.has(ascending[i]!.id) && !targetSet.has(ascending[i - 1]!.id)) {
+          const tmp = ascending[i]!
+          ascending[i] = ascending[i - 1]!
+          ascending[i - 1] = tmp
+          changed = true
+        }
+      }
+      if (!changed) return
+      const zById = new Map(ascending.map((el, idx) => [el.id, idx]))
+      commitBeforeChange()
+      updateActivePage((current) => ({
+        ...current,
+        elements: current.elements.map((el) => ({ ...el, zIndex: zById.get(el.id) ?? el.zIndex }))
+      }))
+    },
+    bringToFront: (elementIds) => {
+      const page = get().getActivePage()
+      if (!page) return
+      const targetSet = new Set(elementIds ?? get().selectedElementIds)
+      if (targetSet.size === 0) return
+      const ascending = [...page.elements].sort((a, b) => a.zIndex - b.zIndex)
+      const rest = ascending.filter((el) => !targetSet.has(el.id))
+      const selected = ascending.filter((el) => targetSet.has(el.id))
+      const reordered = [...rest, ...selected]
+      const zById = new Map(reordered.map((el, idx) => [el.id, idx]))
+      commitBeforeChange()
+      updateActivePage((current) => ({
+        ...current,
+        elements: current.elements.map((el) => ({ ...el, zIndex: zById.get(el.id) ?? el.zIndex }))
+      }))
+    },
+    sendToBack: (elementIds) => {
+      const page = get().getActivePage()
+      if (!page) return
+      const targetSet = new Set(elementIds ?? get().selectedElementIds)
+      if (targetSet.size === 0) return
+      const ascending = [...page.elements].sort((a, b) => a.zIndex - b.zIndex)
+      const selected = ascending.filter((el) => targetSet.has(el.id))
+      const rest = ascending.filter((el) => !targetSet.has(el.id))
+      const reordered = [...selected, ...rest]
+      const zById = new Map(reordered.map((el, idx) => [el.id, idx]))
+      commitBeforeChange()
+      updateActivePage((current) => ({
+        ...current,
+        elements: current.elements.map((el) => ({ ...el, zIndex: zById.get(el.id) ?? el.zIndex }))
+      }))
+    },
+    alignSelectedElements: (mode) => {
+      const page = get().getActivePage()
+      if (!page) return
+      const ids = topLevelSelection(page.elements, get().selectedElementIds)
+      const targets = ids
+        .map((id) => page.elements.find((el) => el.id === id))
+        .filter((el): el is DesignElement => Boolean(el && !el.locked && !(el.type === 'group' && hasLockedDescendant(page, el))))
+      if (targets.length < 2) return
+      const minX = Math.min(...targets.map((e) => e.x))
+      const maxX = Math.max(...targets.map((e) => e.x + e.w))
+      const minY = Math.min(...targets.map((e) => e.y))
+      const maxY = Math.max(...targets.map((e) => e.y + e.h))
+      const midX = (minX + maxX) / 2
+      const midY = (minY + maxY) / 2
+      commitBeforeChange()
+      updateActivePage((current) => {
+        let next = current
+        for (const el of targets) {
+          const patch: Partial<DesignElement> = {}
+          if (mode === 'left') patch.x = Math.round(minX)
+          else if (mode === 'center-h') patch.x = Math.round(midX - el.w / 2)
+          else if (mode === 'right') patch.x = Math.round(maxX - el.w)
+          else if (mode === 'top') patch.y = Math.round(minY)
+          else if (mode === 'center-v') patch.y = Math.round(midY - el.h / 2)
+          else if (mode === 'bottom') patch.y = Math.round(maxY - el.h)
+          next = updateElementInPage(next, el.id, patch)
+        }
+        return next
+      })
+    },
+    distributeSelectedElements: (axis) => {
+      const page = get().getActivePage()
+      if (!page) return
+      const ids = topLevelSelection(page.elements, get().selectedElementIds)
+      const targets = ids
+        .map((id) => page.elements.find((el) => el.id === id))
+        .filter((el): el is DesignElement => Boolean(el && !el.locked && !(el.type === 'group' && hasLockedDescendant(page, el))))
+      if (targets.length < 3) return
+      const sorted = [...targets].sort((a, b) => (axis === 'horizontal' ? a.x - b.x : a.y - b.y))
+      const first = sorted[0]!
+      const last = sorted[sorted.length - 1]!
+      commitBeforeChange()
+      updateActivePage((current) => {
+        let next = current
+        if (axis === 'horizontal') {
+          const totalWidth = sorted.reduce((acc, el) => acc + el.w, 0)
+          const span = last.x + last.w - first.x
+          const gap = (span - totalWidth) / (sorted.length - 1)
+          let cursorX = first.x + first.w + gap
+          for (let i = 1; i < sorted.length - 1; i += 1) {
+            const el = sorted[i]!
+            next = updateElementInPage(next, el.id, { x: Math.round(cursorX) })
+            cursorX += el.w + gap
+          }
+        } else {
+          const totalHeight = sorted.reduce((acc, el) => acc + el.h, 0)
+          const span = last.y + last.h - first.y
+          const gap = (span - totalHeight) / (sorted.length - 1)
+          let cursorY = first.y + first.h + gap
+          for (let i = 1; i < sorted.length - 1; i += 1) {
+            const el = sorted[i]!
+            next = updateElementInPage(next, el.id, { y: Math.round(cursorY) })
+            cursorY += el.h + gap
+          }
+        }
+        return next
+      })
+    },
+    matchSelectedSize: (dimension) => {
+      const page = get().getActivePage()
+      if (!page) return
+      const ids = topLevelSelection(page.elements, get().selectedElementIds)
+      const targets = ids
+        .map((id) => page.elements.find((el) => el.id === id))
+        .filter((el): el is DesignElement => Boolean(el && !el.locked && !(el.type === 'group' && hasLockedDescendant(page, el))))
+      if (targets.length < 2) return
+      const refVal = dimension === 'width' ? targets[0]!.w : targets[0]!.h
+      commitBeforeChange()
+      updateActivePage((current) => {
+        let next = current
+        for (const el of targets.slice(1)) {
+          next = updateElementInPage(
+            next,
+            el.id,
+            dimension === 'width' ? { w: refVal } : { h: refVal }
+          )
+        }
+        return next
+      })
+    },
+    scaleSelectedElements: (fromBounds, toBounds) => {
+      const page = get().getActivePage()
+      if (!page || fromBounds.w <= 0 || fromBounds.h <= 0) return
+      const ids = topLevelSelection(page.elements, get().selectedElementIds)
+      const targets = ids
+        .map((id) => page.elements.find((el) => el.id === id))
+        .filter((el): el is DesignElement => Boolean(el && !el.locked && !(el.type === 'group' && hasLockedDescendant(page, el))))
+      if (targets.length === 0) return
+      const sx = toBounds.w / fromBounds.w
+      const sy = toBounds.h / fromBounds.h
+      commitBeforeChange()
+      updateActivePage((current) => {
+        let next = current
+        for (const el of targets) {
+          const nextX = Math.round(toBounds.x + (el.x - fromBounds.x) * sx)
+          const nextY = Math.round(toBounds.y + (el.y - fromBounds.y) * sy)
+          const nextW = Math.max(5, Math.round(el.w * sx))
+          const nextH = Math.max(5, Math.round(el.h * sy))
+          next = updateElementInPage(next, el.id, { x: nextX, y: nextY, w: nextW, h: nextH })
+        }
+        return next
+      })
+    },
 
     undo: () => {
       const { document, history } = get()

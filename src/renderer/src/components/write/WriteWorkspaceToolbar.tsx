@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode, RefObject } from 'react'
-import { BookOpenCheck, ChevronDown, Copy, Download, FileCode2, FilePenLine, FolderOpen, ImagePlus, Loader2, MoreHorizontal, Presentation, Save, Sparkles } from 'lucide-react'
+import { BookOpenCheck, ChevronDown, Copy, Download, FileCode2, FileInput, FilePenLine, FolderOpen, ImagePlus, ListTree, Loader2, MoreHorizontal, Presentation, Save, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WriteExportFormat } from '@shared/write-export'
 import type { WritePreviewMode, WriteSaveStatus } from '../../write/write-workspace-store'
@@ -35,6 +35,10 @@ type Props = {
   onGenerateImage: () => void
   onGeneratePresentation: () => void
   onAskKnowledgeBase: () => void
+  onImportDocument?: () => void
+  importDocumentBusy?: boolean
+  outlineOpen?: boolean
+  onToggleOutline?: () => void
   onPickWorkspace: () => void
   onSave: () => void
   onToggleLeftSidebar: () => void
@@ -72,6 +76,10 @@ export function WriteWorkspaceToolbar({
   onGenerateImage,
   onGeneratePresentation,
   onAskKnowledgeBase,
+  onImportDocument,
+  importDocumentBusy = false,
+  outlineOpen = false,
+  onToggleOutline,
   onPickWorkspace,
   onSave,
   onToggleLeftSidebar,
@@ -165,6 +173,19 @@ export function WriteWorkspaceToolbar({
 
         <div className="write-workspace-toolbar-actions flex min-w-0 items-center justify-end gap-1">
           {searchSlot ? <div className="flex items-center">{searchSlot}</div> : null}
+          {onToggleOutline && activeFilePath && activeFileIsText ? (
+            <button
+              type="button"
+              data-testid="write-outline-toggle"
+              onClick={onToggleOutline}
+              aria-pressed={outlineOpen}
+              className={toolbarIconButtonClass(outlineOpen)}
+              title={zh ? '切换文档大纲' : 'Toggle document outline'}
+              aria-label={zh ? '切换文档大纲' : 'Toggle document outline'}
+            >
+              <ListTree className="h-3.5 w-3.5" strokeWidth={1.85} />
+            </button>
+          ) : null}
           <div ref={exportMenuRef} className="relative">
             <button
               type="button"
@@ -239,7 +260,20 @@ export function WriteWorkspaceToolbar({
               <MoreHorizontal className="h-4 w-4" strokeWidth={1.9} />
             </button>
             {moreMenuOpen ? (
-              <div role="menu" className="absolute right-0 top-full z-30 mt-1.5 w-56 overflow-hidden rounded-xl border border-ds-border bg-ds-card/98 p-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.14)] backdrop-blur-xl">
+              <div role="menu" className="absolute right-0 top-full z-30 mt-1.5 w-60 overflow-hidden rounded-xl border border-ds-border bg-ds-card/98 p-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.14)] backdrop-blur-xl">
+                {onImportDocument ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="write-import-document-btn"
+                    disabled={importDocumentBusy}
+                    onClick={() => { setMoreMenuOpen(false); onImportDocument() }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80 disabled:opacity-50"
+                  >
+                    {importDocumentBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" /> : <FileInput className="h-3.5 w-3.5 text-accent" />}
+                    {zh ? '导入 Word / PDF 为 Markdown' : 'Import Word / PDF to Markdown'}
+                  </button>
+                ) : null}
                 <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onGeneratePresentation() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><Presentation className="h-3.5 w-3.5 text-ds-faint" />{generatePptLabel}</button>
                 <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onGenerateImage() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><ImagePlus className="h-3.5 w-3.5 text-ds-faint" />{t('writeAgnesImageGenerate')}</button>
                 <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onAskKnowledgeBase() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><BookOpenCheck className="h-3.5 w-3.5 text-emerald-600" />{t('writeKnowledgeBaseAskPrompt')}</button>

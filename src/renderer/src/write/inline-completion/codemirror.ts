@@ -40,7 +40,8 @@ type InlineCompletionConfig = {
   getModel?: () => string
   requestCompletion: (
     context: InlineCompletionRequestContext,
-    mode: WriteInlineCompletionMode
+    mode: WriteInlineCompletionMode,
+    signal?: AbortSignal
   ) => Promise<InlineCompletionSuggestion | null>
   onError?: (error: unknown) => void
   onFeedback?: (feedback: InlineCompletionFeedback) => void
@@ -472,6 +473,7 @@ const inlineCompletionController = (config: InlineCompletionConfig) =>
     destroy(): void {
       this.sequence += 1
       this.clearTimers()
+      this.abortInFlight()
     }
   })
 

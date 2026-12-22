@@ -17,8 +17,10 @@ import {
   type PptxSlide,
   type PptxViewerInstance,
   type PptxViewerOptions,
+  type ViewerPanelId,
   type ViewerTheme
 } from 'pptx-vanilla-viewer'
+import { PDFDocument, rgb } from 'pdf-lib'
 import 'pptx-vanilla-viewer/styles.css'
 import { translationsZhCN } from 'pptx-vanilla-viewer/i18n/zh-CN'
 import { nativeElementEntries } from './native-pptx-model'
@@ -143,26 +145,345 @@ export async function captureSlideImageFromViewer(
   }
 }
 
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
+
+type PptxViewerPdfBytesCapable = PptxViewerInstance & {
+  exportPdfBytes?: () => Promise<Uint8Array>
+  exportPdfBlob?: () => Promise<Blob>
+}
+
+export type ExportViewerPdfOptions = {
+  hostEl?: HTMLElement | null
+  canvasSize?: { width: number; height: number }
+  scale?: number
+  includeHiddenSlides?: boolean
+}
+
+function decodePngDataUrl(dataUrl: string): Uint8Array | null {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+    return null
+  }
+  const base64 = dataUrl.slice('data:image/png;base64,'.length).trim()
+  if (!base64) return null
+  try {
+    const binary = atob(base64)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i)
+    }
+    if (bytes.byteLength < PNG_MAGIC.length) return null
+    for (let i = 0; i < PNG_MAGIC.length; i += 1) {
+      if (bytes[i] !== PNG_MAGIC[i]) return null
+    }
+    return bytes
+  } catch {
+    return null
+  }
+}
+
+function waitForSlideRepaint(): Promise<void> {
+  if (typeof requestAnimationFrame === 'function') {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => resolve())
+      })
+    })
+  }
+  return Promise.resolve()
+}
+
+function parseHexColorRgb(color: string | undefined): { r: number; g: number; b: number } | null {
+  if (!color || typeof color !== 'string') return null
+  const hex = color.trim().replace(/^#/, '')
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null
+  return {
+    r: Number.parseInt(hex.slice(0, 2), 16) / 255,
+    g: Number.parseInt(hex.slice(2, 4), 16) / 255,
+    b: Number.parseInt(hex.slice(4, 6), 16) / 255
+  }
+}
+
+async function captureClonedStageToPngBytes(
+  stage: HTMLElement,
+  width: number,
+  height: number,
+  scale: number
+): Promise<Uint8Array | null> {
+  const captureHost = document.createElement('div')
+  Object.assign(captureHost.style, {
+    position: 'fixed',
+    left: '-100000px',
+    top: '0',
+    width: `${width}px`,
+    height: `${height}px`,
+    pointerEvents: 'none'
+  })
+  const clone = stage.cloneNode(true) as HTMLElement
+  if (typeof getComputedStyle === 'function') {
+    const computed = getComputedStyle(stage)
+    for (const key of Array.from(computed)) {
+      if (key.startsWith('--')) clone.style.setProperty(key, computed.getPropertyValue(key))
+    }
+  }
+  Object.assign(clone.style, {
+    transform: 'none',
+    width: `${width}px`,
+    height: `${height}px`,
+    margin: '0'
+  })
+  captureHost.append(clone)
+  document.body.append(captureHost)
+  try {
+    if (typeof renderToCanvas !== 'function') return null
+    const canvas = await renderToCanvas(clone, {
+      width,
+      height,
+      scale,
+      backgroundColor: '#ffffff',
+      useCORS: false,
+      allowTaint: false
+    })
+    return decodePngDataUrl(canvas.toDataURL('image/png'))
+  } catch {
+    return null
+  } finally {
+    captureHost.remove()
+  }
+}
+
+async function rasterizeSvgMarkupToPngBytes(
+  svgMarkup: string,
+  width: number,
+  height: number,
+  scale: number
+): Promise<Uint8Array | null> {
+  if (typeof document === 'undefined' || typeof Image !== 'function') return null
+  // Use a self-contained base64 data URI instead of URL.createObjectURL so no global URL APIs are touched.
+  const svgDataUrl = `data:image/svg+xml;base64,${encodeUtf8ToBase64(svgMarkup)}`
+  const img = new Image()
+  img.decoding = 'sync'
+  const loaded = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 5000)
+    img.onload = () => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    img.onerror = () => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    img.src = svgDataUrl
+  })
+  if (!loaded) return null
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(width * scale))
+    canvas.height = Math.max(1, Math.round(height * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    return decodePngDataUrl(canvas.toDataURL('image/png'))
+  } catch {
+    return null
+  }
+}
+
+type PptxStageModule = {
+  renderSlideStage?: (options: Record<string, unknown>) => HTMLElement
+  disposePptxRenderStage?: (stage: Element) => void
+  createTranslator?: () => (key: string) => string
+}
+
+async function captureSlideOffscreenViaRenderStage(
+  viewer: PptxViewerInstance,
+  slide: PptxSlide,
+  canvasSize: { width: number; height: number },
+  scale: number
+): Promise<Uint8Array | null> {
+  if (typeof document === 'undefined' || typeof viewer.getRegistry !== 'function') return null
+  try {
+    const mod = (await import('pptx-vanilla-viewer')) as unknown as PptxStageModule
+    if (typeof mod.renderSlideStage !== 'function' || typeof mod.createTranslator !== 'function') {
+      return null
+    }
+    const registry = viewer.getRegistry()
+    if (!registry) return null
+    const stage = mod.renderSlideStage({
+      document,
+      slide,
+      canvasSize,
+      mediaDataUrls: new Map(),
+      registry,
+      t: mod.createTranslator(),
+      scale: 1,
+      linkedContent: false,
+      presenting: false,
+      exposeElementIds: false
+    })
+    const offscreenHost = document.createElement('div')
+    Object.assign(offscreenHost.style, {
+      position: 'fixed',
+      left: '-100000px',
+      top: '0',
+      width: `${canvasSize.width}px`,
+      height: `${canvasSize.height}px`,
+      pointerEvents: 'none'
+    })
+    offscreenHost.append(stage)
+    document.body.append(offscreenHost)
+    try {
+      if (typeof renderToCanvas !== 'function') return null
+      const canvas = await renderToCanvas(stage, {
+        width: canvasSize.width,
+        height: canvasSize.height,
+        scale,
+        backgroundColor: '#ffffff',
+        useCORS: false,
+        allowTaint: false
+      })
+      return decodePngDataUrl(canvas.toDataURL('image/png'))
+    } finally {
+      if (typeof mod.disposePptxRenderStage === 'function') {
+        mod.disposePptxRenderStage(stage)
+      }
+      offscreenHost.remove()
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Generate a multi-page PDF byte array from a live PptxViewerInstance without
+ * mutating any global browser prototypes (such as URL.createObjectURL or
+ * HTMLAnchorElement.prototype.click).
+ */
+export async function buildViewerPdfBytes(
+  viewer: PptxViewerInstance,
+  suggestedName: string,
+  options: ExportViewerPdfOptions = {}
+): Promise<Uint8Array> {
+  const bytesCapable = viewer as PptxViewerPdfBytesCapable
+  if (typeof bytesCapable.exportPdfBytes === 'function') {
+    return new Uint8Array(await bytesCapable.exportPdfBytes())
+  }
+  if (typeof bytesCapable.exportPdfBlob === 'function') {
+    const blob = await bytesCapable.exportPdfBlob()
+    return new Uint8Array(await blob.arrayBuffer())
+  }
+
+  const allSlides = viewer.getSlides?.() ?? (viewer.getActiveSlide?.() ? [viewer.getActiveSlide()!] : [])
+  const indexedSlides = allSlides.map((slide, index) => ({ slide, index }))
+  const visibleSlides = options.includeHiddenSlides
+    ? indexedSlides
+    : indexedSlides.filter(({ slide }) => !slide.hidden)
+  const targetSlides = visibleSlides.length > 0 ? visibleSlides : indexedSlides
+  if (targetSlides.length === 0) {
+    return new Uint8Array()
+  }
+
+  const width = Math.max(1, Math.round(options.canvasSize?.width ?? 1280))
+  const height = Math.max(1, Math.round(options.canvasSize?.height ?? 720))
+  const scale = Math.min(2, Math.max(1, options.scale ?? 1.5))
+  const pageWidthPt = (width * 72) / 96
+  const pageHeightPt = (height * 72) / 96
+
+  const pdfDoc = await PDFDocument.create()
+  pdfDoc.setTitle(suggestedName.replace(/\.(?:pptx|pdf)$/i, '') || 'Presentation')
+  pdfDoc.setCreator('RailWise AI')
+
+  const hostEl = options.hostEl ?? null
+  const canUseLiveStage = Boolean(
+    hostEl?.querySelector<HTMLElement>('.pptxv-stage[aria-roledescription="slide"]')
+  )
+  const initialSlideIndex = viewer.getCurrentSlide?.() ?? 0
+  let currentIndex = initialSlideIndex
+  let navigated = false
+
+  try {
+    for (const { slide, index } of targetSlides) {
+      let pngBytes: Uint8Array | null = null
+
+      if (canUseLiveStage && hostEl) {
+        if (index !== currentIndex && typeof viewer.goToSlide === 'function') {
+          viewer.goToSlide(index)
+          currentIndex = index
+          navigated = true
+          await waitForSlideRepaint()
+        }
+        const liveStage = hostEl.querySelector<HTMLElement>('.pptxv-stage[aria-roledescription="slide"]')
+        if (liveStage) {
+          pngBytes = await captureClonedStageToPngBytes(liveStage, width, height, scale)
+        }
+      }
+
+      if (!pngBytes) {
+        pngBytes = await captureSlideOffscreenViaRenderStage(viewer, slide, { width, height }, scale)
+      }
+
+      if (!pngBytes && typeof exportSlideToSvg === 'function') {
+        try {
+          const svgMarkup = exportSlideToSvg(slide, width, height)
+          if (svgMarkup) {
+            pngBytes = await rasterizeSvgMarkupToPngBytes(svgMarkup, width, height, scale)
+          }
+        } catch {
+          pngBytes = null
+        }
+      }
+
+      const page = pdfDoc.addPage([pageWidthPt, pageHeightPt])
+      if (pngBytes) {
+        const embedded = await pdfDoc.embedPng(pngBytes)
+        page.drawImage(embedded, {
+          x: 0,
+          y: 0,
+          width: pageWidthPt,
+          height: pageHeightPt
+        })
+      } else {
+        const bgColor = parseHexColorRgb(slide.backgroundColor) ?? { r: 1, g: 1, b: 1 }
+        page.drawRectangle({
+          x: 0,
+          y: 0,
+          width: pageWidthPt,
+          height: pageHeightPt,
+          color: rgb(bgColor.r, bgColor.g, bgColor.b)
+        })
+      }
+    }
+  } finally {
+    if (navigated && typeof viewer.goToSlide === 'function') {
+      viewer.goToSlide(initialSlideIndex)
+    }
+  }
+
+  return new Uint8Array(await pdfDoc.save())
+}
+
 /**
  * Export PDF via the Electron main-process save dialog when available:
  * 1. Pick destination path BEFORE rendering/generating the PDF.
- * 2. Capture the PDF Blob generated by viewer.exportPdf() without triggering an
- *    uncontrolled browser anchor download.
+ * 2. Build PDF bytes cleanly via native bytes API or slide-by-slide pdf-lib
+ *    synthesis with zero global URL/anchor prototype mutation.
  * 3. Persist the PDF bytes via window.workwise.exportDesignPdfBytes.
  */
 export async function exportViewerPdfViaBridge(
   viewer: PptxViewerInstance,
-  suggestedName: string
+  suggestedName: string,
+  options: ExportViewerPdfOptions = {}
 ): Promise<{ ok: boolean; canceled?: boolean; path?: string; message?: string }> {
-  if (typeof viewer.exportPdf !== 'function') {
-    return { ok: false, message: 'PDF export is unavailable.' }
-  }
   const pdfFileName = suggestedName.toLowerCase().endsWith('.pdf')
     ? suggestedName
     : `${suggestedName.replace(/\.pptx$/i, '')}.pdf`
   const api = window.workwise
   const hasNativeBridge = typeof api?.exportDesignPdfBytes === 'function'
   if (!hasNativeBridge) {
+    if (typeof viewer.exportPdf !== 'function') {
+      return { ok: false, message: 'PDF export is unavailable.' }
+    }
     await viewer.exportPdf()
     return { ok: true }
   }
@@ -176,39 +497,7 @@ export async function exportViewerPdfViaBridge(
     outputPath = picked.path
   }
 
-  let capturedBlob: Blob | null = null
-  const origCreateObjectURL = URL.createObjectURL
-  const origAnchorClick = HTMLAnchorElement.prototype.click
-  const capturedUrls = new Set<string>()
-  try {
-    URL.createObjectURL = ((obj: Blob | MediaSource) => {
-      if (obj instanceof Blob && (obj.type === 'application/pdf' || obj.type === '' || obj.size > 4)) {
-        capturedBlob = obj
-        const fakeUrl = 'blob:railwise-pdf-capture'
-        capturedUrls.add(fakeUrl)
-        return fakeUrl
-      }
-      return origCreateObjectURL.call(URL, obj)
-    }) as typeof URL.createObjectURL
-    HTMLAnchorElement.prototype.click = function interceptedClick(this: HTMLAnchorElement) {
-      if (
-        capturedUrls.has(this.href) ||
-        (this.download && this.download.toLowerCase().endsWith('.pdf'))
-      ) {
-        return
-      }
-      return origAnchorClick.call(this)
-    }
-    await viewer.exportPdf()
-  } finally {
-    URL.createObjectURL = origCreateObjectURL
-    HTMLAnchorElement.prototype.click = origAnchorClick
-  }
-
-  if (!capturedBlob) {
-    return { ok: true }
-  }
-  const bytes = new Uint8Array(await (capturedBlob as Blob).arrayBuffer())
+  const bytes = await buildViewerPdfBytes(viewer, pdfFileName, options)
   if (bytes.byteLength === 0) {
     return { ok: false, message: 'Generated PDF was empty.' }
   }
@@ -305,8 +594,11 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
   const saveStateRef = useRef<'saved' | 'dirty' | 'saving' | 'error'>('saved')
   const readyRef = useRef(false)
   const themeRef = useRef<ViewerTheme>(viewerThemeFor(currentViewerThemeMode()))
+  const appliedEditableRef = useRef<boolean | null>(null)
+  const appliedShowToolbarRef = useRef<boolean | null>(null)
   const [themeMode, setThemeMode] = useState<ViewerThemeMode>(currentViewerThemeMode)
   const [ready, setReady] = useState(false)
+  const hiddenCardsKey = hiddenCards?.join(',') ?? ''
 
   const setSaveState = useCallback((next: 'saved' | 'dirty' | 'saving' | 'error'): void => {
     saveStateRef.current = next
@@ -336,19 +628,38 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
     viewerRef.current?.setLocale?.(locale)
   }, [locale])
 
-  // Panel visibility delegation
+  // Toggle editability / read-only in-place without tearing down the live viewer instance
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    if (appliedEditableRef.current === editable) return
+    appliedEditableRef.current = editable
+    viewer.setEditable?.(editable)
+    viewer.setReadOnly?.(!editable)
+  }, [editable, ready])
+
+  // Toggle toolbar chrome in-place without reloading the deck
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    if (appliedShowToolbarRef.current === showToolbar) return
+    appliedShowToolbarRef.current = showToolbar
+    viewer.setShowToolbar?.(showToolbar)
+  }, [ready, showToolbar])
+
+  // Panel visibility delegation (live updates without recreating viewer)
   useEffect(() => {
     const viewer = viewerRef.current
     if (!ready || !viewer) return
-    viewer.setPanelVisible?.('slidesPane', slidesPaneOpen)
-    viewer.setPanelVisible?.('inspector', editable && inspectorOpen)
-  }, [editable, inspectorOpen, ready, slidesPaneOpen])
+    viewer.setPanelVisible?.('slidesPane', showThumbnails && slidesPaneOpen)
+    viewer.setPanelVisible?.('inspector', showInspector && editable && inspectorOpen)
+  }, [editable, inspectorOpen, ready, showInspector, showThumbnails, slidesPaneOpen])
 
   const executeSerializedSave = useCallback(async (providedBytes?: Uint8Array): Promise<boolean> => {
     if (savePromiseRef.current) return savePromiseRef.current
     const viewer = viewerRef.current
     const persist = propsRef.current.onPersistBytes
-    if (!viewer || !readyRef.current || !persist) return false
+    if (!viewer || !readyRef.current || !persist || !propsRef.current.editable) return false
 
     const editRevision = revisionCounterRef.current
     const pending = (async () => {
@@ -387,7 +698,7 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
     return pending
   }, [setSaveState])
 
-  // Mount & lifecycle of pptx-vanilla-viewer
+  // Mount & lifecycle of pptx-vanilla-viewer (preserves instance across preview <-> edit mode switches)
   useEffect(() => {
     const host = hostRef.current
     const initialBytes = sourceBytesRef.current
@@ -400,7 +711,29 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
     protectedBaselinesRef.current = new Map()
     setSaveState('saved')
 
-    const initialLocale = propsRef.current.locale
+    const initialProps = propsRef.current
+    const initialLocale = initialProps.locale
+    const initialEditable = initialProps.editable
+    const initialShowToolbar = initialProps.showToolbar ?? initialEditable
+    const initialShowThumbnails = initialProps.showThumbnails ?? true
+    const initialShowInspector = initialProps.showInspector ?? initialEditable
+    const initialSlidesPaneOpen = initialProps.slidesPaneOpen ?? true
+    const initialInspectorOpen = initialProps.inspectorOpen ?? false
+    const initialHiddenCards = initialProps.hiddenCards
+    appliedEditableRef.current = initialEditable
+    appliedShowToolbarRef.current = initialShowToolbar
+
+    const initialHiddenPanels: ViewerPanelId[] = [
+      'titleBar',
+      'quickAccessToolbar'
+    ]
+    if (!(initialShowThumbnails && initialSlidesPaneOpen)) {
+      initialHiddenPanels.push('slidesPane')
+    }
+    if (!(initialShowInspector && initialEditable && initialInspectorOpen)) {
+      initialHiddenPanels.push('inspector')
+    }
+
     const viewer = createPptxViewer(host, {
       source: new Uint8Array(initialBytes),
       fileName,
@@ -408,11 +741,13 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
       locale: initialLocale,
       defaultLocale: initialLocale,
       messages: { 'zh-CN': translationsZhCN },
-      editable,
-      readOnly: !editable,
-      showToolbar,
-      showThumbnails,
-      showInspector,
+      editable: initialEditable,
+      readOnly: !initialEditable,
+      showToolbar: initialShowToolbar,
+      // Always enable panel capabilities so setPanelVisible can toggle slidesPane/inspector at runtime
+      // when switching between preview and edit mode without recreating the viewer.
+      showThumbnails: true,
+      showInspector: true,
       inspectorInitiallyOpen: false,
       showCompatibilityToasts,
       allowExternalContent: false,
@@ -421,10 +756,10 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
       limits: PPTX_VIEWER_LIMITS,
       hiddenActions: ['file', 'export', 'share', 'broadcast', 'record'],
       customization: {
-        hiddenPanels: ['titleBar', 'quickAccessToolbar'],
+        hiddenPanels: initialHiddenPanels,
         disabledFeatures: ['ai', 'collaboration'],
         ribbon: { hiddenTabs: ['design', 'animations'], hiddenGroups: ['view.masterViews'] },
-        ...(hiddenCards?.length ? { inspector: { hiddenCards } } : {})
+        ...(initialHiddenCards?.length ? { inspector: { hiddenCards: initialHiddenCards } } : {})
       },
       onHyperlinkClick: () => false,
       onLoad: (info) => {
@@ -507,10 +842,11 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
         setSaveState('error')
         propsRef.current.onError?.(error)
       },
-      ...(editable && propsRef.current.onPersistBytes
+      ...(initialProps.onPersistBytes
         ? {
             storage: {
               save: async (outBytes: Uint8Array) => {
+                if (!propsRef.current.editable || !propsRef.current.onPersistBytes) return
                 const ok = await executeSerializedSave(outBytes)
                 if (!ok) throw new Error('PPTX save failed')
               }
@@ -524,20 +860,18 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
     return () => {
       mounted = false
       readyRef.current = false
+      appliedEditableRef.current = null
+      appliedShowToolbarRef.current = null
       setReady(false)
       viewerRef.current = null
       viewer.destroy()
     }
   }, [
-    editable,
     executeSerializedSave,
     fileName,
-    hiddenCards,
+    hiddenCardsKey,
     setSaveState,
     showCompatibilityToasts,
-    showInspector,
-    showThumbnails,
-    showToolbar,
     sourceVersion
   ])
 
@@ -579,7 +913,10 @@ export const PptxDeckHost = forwardRef<PptxDeckHostHandle, PptxDeckHostProps>(fu
   const exportPdf = useCallback(async (suggestedName: string) => {
     const viewer = viewerRef.current
     if (!viewer || !readyRef.current) return { ok: false, message: 'PPTX viewer is not ready.' }
-    return exportViewerPdfViaBridge(viewer, suggestedName)
+    return exportViewerPdfViaBridge(viewer, suggestedName, {
+      hostEl: hostRef.current,
+      canvasSize: canvasSizeRef.current
+    })
   }, [])
 
   useImperativeHandle(

@@ -8,10 +8,13 @@ import {
   computeDocumentRevision,
   createDocumentComment,
   exportReviewResponseTable,
+  exportReviewResponseTableForDocument,
   extractMarkdownLinks,
   getDocumentHistoryEntry,
   getDocumentSemantics,
   importDocxComments,
+  importDocxCommentsForDocument,
+  importDocumentToEditableMarkdown,
   listDocumentComments,
   listDocumentHistory,
   parseMarkdownFrontmatter,
@@ -346,5 +349,89 @@ describe('write document semantics', () => {
       text: '此处应引用 GB 50026-2020。',
       quotedText: '依据 GB 50026-2007 执行'
     })
+  })
+
+  it('persists full ExpertReviewComment metadata, imports docx comments via IPC handler helper, exports response table, and imports docx to editable markdown', async () => {
+    const workspaceRoot = await realpath(await mkdtemp(join(tmpdir(), 'write-v070-doc-')))
+    const path = join(workspaceRoot, 'scheme.md')
+    const content = '# 1 监测依据\n\n依据 GB 50026-2007 执行。\n'
+    await writeFile(path, content, 'utf8')
+    const from = content.indexOf('GB 50026-2007')
+
+    const created = await createDocumentComment({
+      workspaceRoot,
+      path,
+      text: '规范已废止，请更新为 GB 50026-2020。',
+      anchor: { from, to: from + 'GB 50026-2007'.length, text: 'GB 50026-2007' },
+      severity: 'major',
+      category: 'standard',
+      reviewRound: 2,
+      reviewer: '李总工',
+      authorRole: '评审组长',
+      standardRef: 'GB 50026-2020',
+      resolution: '已替换全文规范号'
+    })
+    expect(created).toMatchObject({
+      severity: 'major',
+      category: 'standard',
+      reviewRound: 2,
+      reviewer: '李总工',
+      authorRole: '评审组长',
+      standardRef: 'GB 50026-2020',
+      resolution: '已替换全文规范号'
+    })
+
+    // Update metadata without requiring explicit status override
+    const updated = await updateDocumentComment({
+      workspaceRoot,
+      path,
+      id: created.id,
+      disposition: 'accepted',
+      responseNote: '已同步修订第 1 章与附表'
+    })
+    expect(updated.status).toBe('open')
+    expect(updated.disposition).toBe('accepted')
+    expect(updated.standardRef).toBe('GB 50026-2020')
+
+    // Import comments from .docx base64 directly into sidecar
+    const zip = new JSZip()
+    zip.file(
+      'word/comments.xml',
+      '<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1" w:author="外部专家"><w:p><w:r><w:t>请核对沉降预警值</w:t></w:r></w:p></w:comment></w:comments>'
+    )
+    zip.file(
+      'word/document.xml',
+      '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>导入测试文档</w:t></w:r></w:p><w:p><w:commentRangeStart w:id="1"/><w:r><w:t>依据 GB 50026-2007 执行</w:t></w:r><w:commentRangeEnd w:id="1"/></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>点号</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>沉降</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>DB-01</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>-1.2mm</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>'
+    )
+    const docxBuffer = await zip.generateAsync({ type: 'nodebuffer' })
+    const importRes = await importDocxCommentsForDocument({
+      workspaceRoot,
+      path,
+      docxBase64: docxBuffer.toString('base64'),
+      reviewRound: 2
+    })
+    expect(importRes.ok).toBe(true)
+    if (importRes.ok) {
+      expect(importRes.persisted).toHaveLength(1)
+      expect(importRes.persisted[0]?.reviewer).toBe('外部专家')
+    }
+
+    const exported = await exportReviewResponseTableForDocument({ workspaceRoot, path })
+    expect(exported.ok).toBe(true)
+    expect(exported.stats.total).toBe(2)
+    expect(exported.markdown).toContain('李总工')
+    expect(exported.markdown).toContain('外部专家')
+
+    // One-click import .docx -> editable Markdown (OOXML fallback path)
+    const docxPath = join(workspaceRoot, 'sample-import.docx')
+    await writeFile(docxPath, docxBuffer)
+    const mdImport = await importDocumentToEditableMarkdown({ workspaceRoot, sourcePath: docxPath })
+    expect(mdImport.ok).toBe(true)
+    if (mdImport.ok) {
+      const savedMd = await readFile(mdImport.markdownPath, 'utf8')
+      expect(savedMd).toContain('# 导入测试文档')
+      expect(savedMd).toContain('| 点号 | 沉降 |')
+      expect(savedMd).toContain('| DB-01 | -1.2mm |')
+    }
   })
 })

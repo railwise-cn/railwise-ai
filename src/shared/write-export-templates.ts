@@ -134,6 +134,8 @@ export type ExportStyleTemplate = ExportTemplateFeatureOptions & {
   updatedAt: number
 }
 
+export type WriteExportTemplateFeatures = ExportTemplateFeatureOptions
+
 export type WriteExportTemplate = ExportStyleTemplate
 
 // ---------------------------------------------------------------------------

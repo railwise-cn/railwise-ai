@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { copyFile, lstat, mkdir, open, readdir, readFile } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import JSZip from 'jszip'
 import { DOMParser } from '@xmldom/xmldom'
 import { parse as parseYaml } from 'yaml'
 import type {
+  CommentDisposition,
+  CommentSeverity,
   DocumentConflict,
   CheckedDocumentWritePayload,
   CheckedDocumentWriteResult,
@@ -21,10 +23,19 @@ import type {
   DocumentSemanticsPayload,
   DocumentRevision,
   DocumentSnapshot,
+  ExpertReviewComment,
+  ExportReviewResponseTablePayload,
+  ExportReviewResponseTableResult,
   FrontmatterParseResult,
+  ImportDocxCommentsPayload,
+  ImportDocxCommentsResult,
+  ImportDocumentToMarkdownPayload,
+  ImportDocumentToMarkdownResult,
+  ImportedDocxComment,
   MarkdownLink,
   WorkspaceSearchResponse
 } from '../../shared/write-document'
+import type { DocumentEngineService } from './document-engine-service'
 import { atomicWriteFile, runSerialized } from './durable-file'
 import { expandHomePath } from './workspace-paths'
 import { canonicalizeContainmentRoot, recheckContainedParent, resolveContainedPath } from './canonical-containment'
@@ -329,58 +340,21 @@ export async function restoreDocumentHistory(input: DocumentRestorePayload): Pro
   return writeDocumentChecked({ ...input, content: entry.content, source: 'restore' })
 }
 
-export type CommentSeverity = 'major' | 'minor' | 'suggestion'
-export type CommentDisposition = 'pending' | 'accepted' | 'partially-accepted' | 'rejected'
+export type {
+  CommentSeverity,
+  CommentDisposition,
+  ExpertReviewComment,
+  ImportedDocxComment
+} from '../../shared/write-document'
 
-export type ExpertReviewComment = DocumentComment & {
-  headingPath?: string[]
-  paragraphFingerprint?: string
-  prefixContext?: string
-  suffixContext?: string
-  reviewer?: string
-  reviewRound?: number
-  severity?: CommentSeverity
-  disposition?: CommentDisposition
-  responseNote?: string
-  revisedLocation?: string
-}
-
-export type ExpertReviewCommentCreatePayload = DocumentCommentCreatePayload & {
-  headingPath?: string[]
-  paragraphFingerprint?: string
-  prefixContext?: string
-  suffixContext?: string
-  reviewer?: string
-  reviewRound?: number
-  severity?: CommentSeverity
-  disposition?: CommentDisposition
-  responseNote?: string
-  revisedLocation?: string
-}
-
-export type ExpertReviewCommentUpdatePayload = DocumentCommentUpdatePayload & {
-  reviewer?: string
-  reviewRound?: number
-  severity?: CommentSeverity
-  disposition?: CommentDisposition
-  responseNote?: string
-  revisedLocation?: string
-}
+export type ExpertReviewCommentCreatePayload = DocumentCommentCreatePayload
+export type ExpertReviewCommentUpdatePayload = DocumentCommentUpdatePayload
 
 export type RelocatedCommentAnchor = {
   from: number
   to: number
   text: string
   strategy: 'exact' | 'context' | 'paragraph-fingerprint' | 'nearest-occurrence'
-}
-
-export type ImportedDocxComment = {
-  commentId: string
-  author: string
-  date?: string
-  text: string
-  quotedText?: string
-  reviewRound?: number
 }
 
 const VALID_SEVERITIES = new Set<CommentSeverity>(['major', 'minor', 'suggestion'])
@@ -609,11 +583,15 @@ export async function createDocumentComment(input: ExpertReviewCommentCreatePayl
     prefixContext,
     suffixContext,
     ...(typeof input.reviewer === 'string' && input.reviewer.trim() ? { reviewer: input.reviewer.trim().slice(0, 120) } : {}),
+    ...(typeof input.authorRole === 'string' && input.authorRole.trim() ? { authorRole: input.authorRole.trim().slice(0, 120) } : {}),
     ...(typeof input.reviewRound === 'number' && Number.isInteger(input.reviewRound) && input.reviewRound > 0 ? { reviewRound: input.reviewRound } : {}),
     ...(input.severity && VALID_SEVERITIES.has(input.severity) ? { severity: input.severity } : {}),
+    ...(typeof input.category === 'string' && input.category.trim() ? { category: input.category.trim().slice(0, 80) } : {}),
     ...(input.disposition && VALID_DISPOSITIONS.has(input.disposition) ? { disposition: input.disposition } : { disposition: 'pending' }),
-    ...(typeof input.responseNote === 'string' && input.responseNote.trim() ? { responseNote: input.responseNote.trim().slice(0, 4_000) } : {}),
-    ...(typeof input.revisedLocation === 'string' && input.revisedLocation.trim() ? { revisedLocation: input.revisedLocation.trim().slice(0, 240) } : {})
+    ...(typeof input.responseNote === 'string' && input.responseNote.trim() ? { responseNote: input.responseNote.trim().slice(0, 20_000) } : {}),
+    ...(typeof input.resolution === 'string' && input.resolution.trim() ? { resolution: input.resolution.trim().slice(0, 20_000) } : {}),
+    ...(typeof input.revisedLocation === 'string' && input.revisedLocation.trim() ? { revisedLocation: input.revisedLocation.trim().slice(0, 500) } : {}),
+    ...(typeof input.standardRef === 'string' && input.standardRef.trim() ? { standardRef: input.standardRef.trim().slice(0, 240) } : {})
   }
   const root = await canonicalizeContainmentRoot(expandHomePath(input.workspaceRoot))
   await persistComment(root, comment)
@@ -621,21 +599,31 @@ export async function createDocumentComment(input: ExpertReviewCommentCreatePayl
 }
 
 export async function updateDocumentComment(input: ExpertReviewCommentUpdatePayload): Promise<ExpertReviewComment> {
-  if (!COMMENT_ID.test(input.id) || !['open', 'resolved'].includes(input.status)) throw new Error('Invalid document comment update.')
+  if (!COMMENT_ID.test(input.id) || (input.status !== undefined && !['open', 'resolved'].includes(input.status))) {
+    throw new Error('Invalid document comment update.')
+  }
   const target = await documentTarget(input.path, input.workspaceRoot)
   return runSerialized(`comment:${target.path}:${input.id}`, async () => {
     const current = (await listDocumentComments(input)).find((comment) => comment.id === input.id)
     if (!current) throw new Error('Document comment was not found.')
     const updated: ExpertReviewComment = {
       ...current,
-      status: input.status,
+      status: input.status ?? current.status,
       updatedAt: new Date().toISOString(),
+      ...(Array.isArray(input.headingPath) ? { headingPath: input.headingPath.map((s) => String(s).trim().slice(0, 240)).filter(Boolean).slice(0, 12) } : {}),
+      ...(typeof input.prefixContext === 'string' ? { prefixContext: input.prefixContext.slice(0, 240) } : {}),
+      ...(typeof input.suffixContext === 'string' ? { suffixContext: input.suffixContext.slice(0, 240) } : {}),
+      ...(typeof input.paragraphFingerprint === 'string' ? { paragraphFingerprint: input.paragraphFingerprint.slice(0, 64) } : {}),
       ...(typeof input.reviewer === 'string' ? { reviewer: input.reviewer.trim().slice(0, 120) || undefined } : {}),
+      ...(typeof input.authorRole === 'string' ? { authorRole: input.authorRole.trim().slice(0, 120) || undefined } : {}),
       ...(typeof input.reviewRound === 'number' && Number.isInteger(input.reviewRound) && input.reviewRound > 0 ? { reviewRound: input.reviewRound } : {}),
       ...(input.severity && VALID_SEVERITIES.has(input.severity) ? { severity: input.severity } : {}),
+      ...(typeof input.category === 'string' ? { category: input.category.trim().slice(0, 80) || undefined } : {}),
       ...(input.disposition && VALID_DISPOSITIONS.has(input.disposition) ? { disposition: input.disposition } : {}),
-      ...(typeof input.responseNote === 'string' ? { responseNote: input.responseNote.trim().slice(0, 4_000) || undefined } : {}),
-      ...(typeof input.revisedLocation === 'string' ? { revisedLocation: input.revisedLocation.trim().slice(0, 240) || undefined } : {})
+      ...(typeof input.responseNote === 'string' ? { responseNote: input.responseNote.trim().slice(0, 20_000) || undefined } : {}),
+      ...(typeof input.resolution === 'string' ? { resolution: input.resolution.trim().slice(0, 20_000) || undefined } : {}),
+      ...(typeof input.revisedLocation === 'string' ? { revisedLocation: input.revisedLocation.trim().slice(0, 500) || undefined } : {}),
+      ...(typeof input.standardRef === 'string' ? { standardRef: input.standardRef.trim().slice(0, 240) || undefined } : {})
     }
     await persistComment(target.root, updated)
     return updated
@@ -752,7 +740,7 @@ export function exportReviewResponseTable(
     const severity = item.severity ? SEVERITY_LABELS[item.severity] : '一般'
     const quote = item.anchor?.text ? item.anchor.text.slice(0, 80) : '—'
     const disposition = DISPOSITION_LABELS[item.disposition ?? 'pending']
-    const response = item.responseNote || (item.status === 'resolved' ? '已按意见修订' : '待补充回复说明')
+    const response = item.responseNote || item.resolution || (item.status === 'resolved' ? '已按意见修订' : '待补充回复说明')
     const revisedLoc = item.revisedLocation || sectionPath
     const statusLabel = item.status === 'resolved' ? '已闭环' : '待闭环'
     return `| ${idx + 1} | ${roundLabel} | ${escapeResponseCell(sectionPath)} | ${escapeResponseCell(reviewer)} | ${severity} | ${escapeResponseCell(quote)} | ${escapeResponseCell(item.text)} | ${disposition} | ${escapeResponseCell(response)} | ${escapeResponseCell(revisedLoc)} | ${statusLabel} |`
@@ -798,6 +786,375 @@ export function exportReviewResponseTable(
   ].join('\n')
 
   return { title: tableTitle, markdown, stats }
+}
+
+/**
+ * IPC-backed DOCX comment importer: parses a `.docx` file (from path or base64),
+ * anchors every comment onto the active Markdown document, persists anchored items
+ * into the JSON sidecar with full ExpertReviewComment metadata, and returns both
+ * persisted and unanchored comments.
+ */
+export async function importDocxCommentsForDocument(
+  payload: ImportDocxCommentsPayload
+): Promise<ImportDocxCommentsResult> {
+  try {
+    let buffer: Buffer
+    if (typeof payload.docxBase64 === 'string' && payload.docxBase64.trim()) {
+      buffer = Buffer.from(payload.docxBase64.trim(), 'base64')
+    } else if (typeof payload.docxPath === 'string' && payload.docxPath.trim()) {
+      buffer = await readFile(expandHomePath(payload.docxPath.trim()))
+    } else {
+      return { ok: false, message: 'No .docx file was provided.' }
+    }
+    const imported = await importDocxComments(buffer)
+    if (imported.length === 0) {
+      return { ok: true, imported: [], persisted: [], unanchored: [] }
+    }
+    const snapshot = await readDocumentSnapshot(payload.path, payload.workspaceRoot)
+    const round = typeof payload.reviewRound === 'number' && Number.isInteger(payload.reviewRound) && payload.reviewRound > 0
+      ? payload.reviewRound
+      : 1
+    const persisted: ExpertReviewComment[] = []
+    const unanchored: ImportedDocxComment[] = []
+
+    for (const entry of imported) {
+      const quoted = entry.quotedText?.trim() ?? ''
+      let matchedFrom = quoted ? snapshot.content.indexOf(quoted) : -1
+      let matchedText = quoted
+      if (matchedFrom < 0 && quoted.length >= 8) {
+        const snippet = quoted.slice(0, Math.min(32, quoted.length))
+        const partialIdx = snapshot.content.indexOf(snippet)
+        if (partialIdx >= 0) {
+          matchedFrom = partialIdx
+          matchedText = snippet
+        }
+      }
+      if (matchedFrom >= 0 && matchedText.length > 0) {
+        const created = await createDocumentComment({
+          workspaceRoot: payload.workspaceRoot,
+          path: payload.path,
+          text: entry.text,
+          anchor: {
+            from: matchedFrom,
+            to: matchedFrom + matchedText.length,
+            text: matchedText
+          },
+          reviewer: entry.author,
+          reviewRound: entry.reviewRound ?? round,
+          severity: 'minor',
+          disposition: 'pending'
+        })
+        persisted.push(created)
+      } else {
+        unanchored.push({ ...entry, reviewRound: entry.reviewRound ?? round })
+      }
+    }
+    return { ok: true, imported, persisted, unanchored }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+export async function exportReviewResponseTableForDocument(
+  payload: ExportReviewResponseTablePayload
+): Promise<ExportReviewResponseTableResult> {
+  const comments = await listDocumentComments({
+    workspaceRoot: payload.workspaceRoot,
+    path: payload.path
+  })
+  let docTitle = payload.docTitle?.trim() || ''
+  if (!docTitle) {
+    try {
+      const snapshot = await readDocumentSnapshot(payload.path, payload.workspaceRoot)
+      const fm = parseMarkdownFrontmatter(snapshot.content)
+      docTitle =
+        (typeof fm.data.title === 'string' && fm.data.title.trim()) ||
+        fm.body.match(/^#\s+(.+)$/m)?.[1]?.trim() ||
+        basename(snapshot.path, extname(snapshot.path))
+    } catch {
+      docTitle = basename(payload.path, extname(payload.path))
+    }
+  }
+  const exported = exportReviewResponseTable(comments, docTitle)
+  return { ok: true, ...exported }
+}
+
+function sanitizeImportedSlug(rawName: string): string {
+  const cleaned = rawName
+    .replace(/[\\/:*?"<>|\r\n]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64)
+  return cleaned || `imported-${Date.now()}`
+}
+
+async function fallbackExtractDocxToMarkdown(
+  docxPath: string,
+  imgDirAbs: string,
+  imgRelPrefix: string
+): Promise<{ markdown: string; extractedImages: number }> {
+  const zip = await JSZip.loadAsync(await readFile(docxPath))
+  const docXml = await zip.file('word/document.xml')?.async('string')
+  if (!docXml) throw new Error('Invalid .docx archive: missing word/document.xml')
+  const parser = new DOMParser()
+  const doc = parser.parseFromString(docXml, 'application/xml')
+  const relsXml = await zip.file('word/_rels/document.xml.rels')?.async('string')
+  const relTargetById = new Map<string, string>()
+  if (relsXml) {
+    const relsDoc = parser.parseFromString(relsXml, 'application/xml')
+    for (const rel of Array.from(relsDoc.getElementsByTagName('Relationship'))) {
+      const id = rel.getAttribute('Id')
+      const target = rel.getAttribute('Target')
+      if (id && target) relTargetById.set(id, target)
+    }
+  }
+
+  let extractedImages = 0
+  const savedMedia = new Map<string, string>()
+  const extractImageRel = async (relId: string): Promise<string | null> => {
+    const target = relTargetById.get(relId)
+    if (!target) return null
+    const zipEntryPath = target.startsWith('/') ? target.slice(1) : `word/${target.replace(/^\.\//, '')}`
+    if (savedMedia.has(zipEntryPath)) return savedMedia.get(zipEntryPath)!
+    const entry = zip.file(zipEntryPath)
+    if (!entry) return null
+    const bytes = await entry.async('nodebuffer')
+    const ext = extname(zipEntryPath) || '.png'
+    extractedImages += 1
+    const fileName = `fig-${String(extractedImages).padStart(2, '0')}${ext}`
+    await mkdir(imgDirAbs, { recursive: true })
+    await atomicWriteFile(join(imgDirAbs, fileName), bytes)
+    const relPath = `${imgRelPrefix}/${fileName}`
+    savedMedia.set(zipEntryPath, relPath)
+    return relPath
+  }
+
+  const lines: string[] = []
+  const body = doc.getElementsByTagName('w:body')[0]
+  const children = body ? Array.from(body.childNodes) : []
+  for (const node of children) {
+    if (node.nodeType !== 1) continue
+    type XmlElementLike = {
+      tagName: string
+      textContent: string | null
+      getAttribute: (attr: string) => string | null
+      getElementsByTagName: (name: string) => ArrayLike<XmlElementLike>
+    }
+    const el = node as unknown as XmlElementLike
+    if (el.tagName === 'w:p') {
+      const pStyle = el.getElementsByTagName('w:pStyle')[0]?.getAttribute('w:val') ?? ''
+      const headingMatch = /^(?:Heading|标题)(\d)$/i.exec(pStyle)
+      const blips = Array.from(el.getElementsByTagName('a:blip'))
+      for (const blip of blips) {
+        const embedId = blip.getAttribute('r:embed')
+        if (embedId) {
+          const imgPath = await extractImageRel(embedId)
+          if (imgPath) lines.push(`![插图 ${extractedImages}](${imgPath})`, '')
+        }
+      }
+      const text = Array.from(el.getElementsByTagName('w:t'))
+        .map((t) => t.textContent ?? '')
+        .join('')
+        .trim()
+      if (!text) continue
+      if (headingMatch) {
+        const level = Math.max(1, Math.min(6, Number(headingMatch[1])))
+        lines.push(`${'#'.repeat(level)} ${text}`, '')
+      } else {
+        lines.push(text, '')
+      }
+    } else if (el.tagName === 'w:tbl') {
+      const trs = Array.from(el.getElementsByTagName('w:tr'))
+      const rows = trs.map((tr) =>
+        Array.from(tr.getElementsByTagName('w:tc')).map((tc) =>
+          Array.from(tc.getElementsByTagName('w:t'))
+            .map((t) => t.textContent ?? '')
+            .join('')
+            .replace(/\s+/g, ' ')
+            .replaceAll('|', '\\|')
+            .trim()
+        )
+      ).filter((row) => row.length > 0)
+      if (rows.length > 0) {
+        const colCount = Math.max(...rows.map((r) => r.length))
+        const padRow = (row: string[]): string[] => [...row, ...Array(Math.max(0, colCount - row.length)).fill('')]
+        const header = padRow(rows[0]!)
+        lines.push(`| ${header.join(' | ')} |`)
+        lines.push(`| ${header.map(() => '---').join(' | ')} |`)
+        for (const row of rows.slice(1)) {
+          lines.push(`| ${padRow(row).join(' | ')} |`)
+        }
+        lines.push('')
+      }
+    }
+  }
+
+  return { markdown: `${lines.join('\n').trim()}\n`, extractedImages }
+}
+
+/**
+ * One-click import of a `.docx` or `.pdf` document into editable Markdown inside the workspace.
+ * Reuses `DocumentEngineService.parse()` (MarkItDown / MinerU / OCR) and extracts embedded images
+ * into `img/<slug>/`, falling back to direct OOXML extraction for `.docx` if the sidecar is unavailable.
+ */
+export async function importDocumentToEditableMarkdown(
+  payload: ImportDocumentToMarkdownPayload,
+  options?: {
+    documentEngineService?: DocumentEngineService
+    unlimitedOcrServerUrl?: string
+  }
+): Promise<ImportDocumentToMarkdownResult> {
+  try {
+    if (!payload.sourcePath?.trim()) {
+      return { ok: false, canceled: true }
+    }
+    const workspaceRoot = await canonicalizeContainmentRoot(expandHomePath(payload.workspaceRoot))
+    const rawSourcePath = expandHomePath(payload.sourcePath.trim())
+    const ext = extname(rawSourcePath).toLowerCase()
+    if (ext !== '.docx' && ext !== '.pdf') {
+      return { ok: false, message: '仅支持导入 .docx 或 .pdf 文档。' }
+    }
+
+    const baseName = basename(rawSourcePath, ext)
+    const slug = sanitizeImportedSlug(baseName)
+    let sourceRelPath: string
+    let stagedCopyPath: string | null = null
+
+    if (isContained(workspaceRoot, rawSourcePath)) {
+      sourceRelPath = relative(workspaceRoot, rawSourcePath).split(sep).join('/')
+    } else {
+      const stageDir = resolve(workspaceRoot, '.workwise', 'imports')
+      await mkdir(stageDir, { recursive: true })
+      stagedCopyPath = resolve(stageDir, `${slug}-${Date.now()}${ext}`)
+      await copyFile(rawSourcePath, stagedCopyPath)
+      sourceRelPath = relative(workspaceRoot, stagedCopyPath).split(sep).join('/')
+    }
+
+    const imgRelPrefix = `img/${slug}`
+    const imgDirAbs = resolve(workspaceRoot, 'img', slug)
+    let markdown = ''
+    let extractedImages = 0
+    let engine = 'ooxml-fallback'
+    const warnings: string[] = []
+
+    if (options?.documentEngineService) {
+      try {
+        const parsed = await options.documentEngineService.parse({
+          workspaceRoot,
+          relativePath: sourceRelPath,
+          mode: 'auto',
+          idempotencyKey: `write-import-${slug}-${Date.now()}`,
+          unlimitedOcrServerUrl: options.unlimitedOcrServerUrl
+        })
+        markdown = parsed.markdown
+        engine = parsed.engine
+        warnings.push(...parsed.warnings)
+        for (const media of parsed.media) {
+          try {
+            const mediaAbs = resolve(workspaceRoot, media.relativePath)
+            const fileName = basename(media.relativePath)
+            await mkdir(imgDirAbs, { recursive: true })
+            const destAbs = join(imgDirAbs, fileName)
+            await copyFile(mediaAbs, destAbs)
+            const nextRel = `${imgRelPrefix}/${fileName}`
+            markdown = markdown.replaceAll(media.relativePath, nextRel)
+            extractedImages += 1
+          } catch {
+            // Skip unreadable media references without failing the markdown import.
+          }
+        }
+      } catch (parseError) {
+        if (ext !== '.docx') {
+          throw parseError
+        }
+        warnings.push(`文档解析引擎降级为本地 DOCX 提取：${parseError instanceof Error ? parseError.message : String(parseError)}`)
+      }
+    }
+
+    if (!markdown.trim() && ext === '.docx') {
+      const fallback = await fallbackExtractDocxToMarkdown(stagedCopyPath ?? rawSourcePath, imgDirAbs, imgRelPrefix)
+      markdown = fallback.markdown
+      extractedImages = fallback.extractedImages
+      engine = 'ooxml-fallback'
+    }
+
+    if (!markdown.trim()) {
+      return { ok: false, message: '未能从该文档中提取到可编辑文本内容。' }
+    }
+
+    // Also copy images from .docx if documentEngineService returned text without media
+    if (ext === '.docx' && extractedImages === 0) {
+      try {
+        const zip = await JSZip.loadAsync(await readFile(stagedCopyPath ?? rawSourcePath))
+        const mediaFiles = Object.keys(zip.files).filter((name) => /^word\/media\/.+\.(?:png|jpe?g|gif|webp|bmp|svg)$/i.test(name))
+        if (mediaFiles.length > 0) {
+          await mkdir(imgDirAbs, { recursive: true })
+          const appendedRefs: string[] = []
+          for (const entryName of mediaFiles) {
+            const bytes = await zip.file(entryName)?.async('nodebuffer')
+            if (!bytes) continue
+            extractedImages += 1
+            const fileName = basename(entryName)
+            await atomicWriteFile(join(imgDirAbs, fileName), bytes)
+            const relImg = `${imgRelPrefix}/${fileName}`
+            if (!markdown.includes(fileName)) {
+              appendedRefs.push(`![提取图片 ${extractedImages}](${relImg})`)
+            }
+          }
+          if (appendedRefs.length > 0) {
+            markdown = `${markdown.trimEnd()}\n\n## 提取图片附录\n\n${appendedRefs.join('\n\n')}\n`
+          }
+        }
+      } catch {
+        // Non-fatal image extraction.
+      }
+    }
+
+    const frontmatterBlock = [
+      '---',
+      `title: "${baseName.replaceAll('"', '\\"')}"`,
+      `importedFrom: "${basename(rawSourcePath).replaceAll('"', '\\"')}"`,
+      `importedAt: "${new Date().toISOString()}"`,
+      `importEngine: "${engine}"`,
+      '---',
+      ''
+    ].join('\n')
+    const finalMarkdown = markdown.trimStart().startsWith('---')
+      ? markdown
+      : `${frontmatterBlock}\n${markdown.trimStart()}`
+
+    // Pick a non-clobbering destination .md path in workspaceRoot
+    let candidateName = `${baseName}.md`
+    for (let suffix = 2; suffix < 100; suffix += 1) {
+      try {
+        await lstat(resolve(workspaceRoot, candidateName))
+        candidateName = `${baseName}-${suffix}.md`
+      } catch (err) {
+        if (isMissing(err)) break
+        throw err
+      }
+    }
+    const targetPath = resolve(workspaceRoot, candidateName)
+    await writeDocumentChecked({
+      workspaceRoot,
+      path: targetPath,
+      content: finalMarkdown,
+      source: 'user'
+    })
+
+    return {
+      ok: true,
+      markdownPath: targetPath,
+      relativePath: relative(workspaceRoot, targetPath).split(sep).join('/'),
+      sourcePath: rawSourcePath,
+      extractedImages,
+      engine,
+      warnings
+    }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 /** Copy metadata to the new identity before an internal rename; old records remain available for recovery. */

@@ -72,6 +72,12 @@ import type {
   DocumentComment,
   DocumentCommentCreatePayload,
   DocumentCommentUpdatePayload,
+  ImportDocxCommentsPayload,
+  ImportDocxCommentsResult,
+  ExportReviewResponseTablePayload,
+  ExportReviewResponseTableResult,
+  ImportDocumentToMarkdownPayload,
+  ImportDocumentToMarkdownResult,
   DocumentSemantics,
   DocumentSemanticsPayload,
   WorkspaceSearchResponse
@@ -94,11 +100,19 @@ import type {
 } from './write-infographic'
 import type {
   WriteExportPayload,
+  WriteExportPreviewHtmlPayload,
+  WriteExportPreviewHtmlResult,
   WriteExportResult,
+  WritePickReferenceDocxResult,
   WriteRichClipboardPayload,
   WriteRichClipboardResult
 } from './write-export'
-import type { DesignWriteAssetPayload, DesignWriteAssetResult } from './design-write'
+import type {
+  DesignWriteAssetPayload,
+  DesignWriteAssetResult,
+  ReadFigurePointManifestEntry,
+  ReadFigurePointManifestsPayload
+} from './design-write'
 import type { WriteMermaidPreviewRequest, WriteMermaidPreviewResult } from './write-mermaid-preview'
 import type {
   DesignAssetReadPayload,
@@ -751,6 +765,9 @@ export type WorkWiseApi = {
   listDocumentComments: (payload: DocumentReadPayload) => Promise<DocumentComment[]>
   createDocumentComment: (payload: DocumentCommentCreatePayload) => Promise<DocumentComment>
   updateDocumentComment: (payload: DocumentCommentUpdatePayload) => Promise<DocumentComment>
+  importDocxComments: (payload: ImportDocxCommentsPayload) => Promise<ImportDocxCommentsResult>
+  exportReviewResponseTable: (payload: ExportReviewResponseTablePayload) => Promise<ExportReviewResponseTableResult>
+  importWriteDocumentToMarkdown: (payload: ImportDocumentToMarkdownPayload) => Promise<ImportDocumentToMarkdownResult>
   getDocumentSemantics: (payload: DocumentSemanticsPayload) => Promise<DocumentSemantics>
   createWorkspaceFile: (payload: WorkspaceFileCreatePayload) => Promise<WorkspaceFileCreateResult>
   createWorkspaceDirectory: (
@@ -780,6 +797,7 @@ export type WorkWiseApi = {
   requestWriteInlineCompletion: (
     payload: WriteInlineCompletionRequest
   ) => Promise<WriteInlineCompletionResult>
+  cancelWriteInlineCompletion: (payload: { requestId: string }) => Promise<boolean>
   generateWriteInfographic: (
     payload: WriteInfographicRequest
   ) => Promise<WriteInfographicResult>
@@ -789,6 +807,10 @@ export type WorkWiseApi = {
   refreshWriteKnowledgeBase: () => Promise<WriteKnowledgeBaseStatus>
   searchWriteKnowledge: (query: string) => Promise<WriteKnowledgeSearchResult>
   exportWriteDocument: (payload: WriteExportPayload) => Promise<WriteExportResult>
+  buildWriteExportPreviewHtml: (
+    payload: WriteExportPreviewHtmlPayload
+  ) => Promise<WriteExportPreviewHtmlResult>
+  pickWriteReferenceDocx: () => Promise<WritePickReferenceDocxResult>
   renderWriteMermaidPreview: (payload: WriteMermaidPreviewRequest) => Promise<WriteMermaidPreviewResult>
   copyWriteDocumentAsRichText: (
     payload: WriteRichClipboardPayload
@@ -815,6 +837,9 @@ export type WorkWiseApi = {
   saveDesignAssetToWrite: (
     payload: DesignWriteAssetPayload
   ) => Promise<DesignWriteAssetResult>
+  readFigurePointManifests: (
+    payload: ReadFigurePointManifestsPayload
+  ) => Promise<ReadFigurePointManifestEntry[]>
   renderPresetShape: (
     payload: { presetName: string; x: number; y: number; w: number; h: number; fill?: string }
   ) => Promise<{ ok: boolean; svg?: string; message?: string }>

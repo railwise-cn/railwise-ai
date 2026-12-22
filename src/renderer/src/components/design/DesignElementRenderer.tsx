@@ -1,74 +1,243 @@
-import type { ReactNode } from 'react'
-import { formatSvgColor, type DesignElement } from '@shared/design-document'
+import type { ReactElement, ReactNode } from 'react'
+import {
+  computeConnectorRoute,
+  formatSvgColor,
+  resolveStrokeDasharray,
+  type DesignElement,
+  type DesignLineMarker
+} from '@shared/design-document'
 import {
   computePathLocalTransform,
   DEFAULT_DESIGN_FONT_FAMILY,
   wrapDesignTextLines
 } from '@shared/design-svg-serializer'
+import {
+  gradientDefId,
+  linearGradientCoordinates,
+  markerDefId,
+  shadowDefId
+} from '../../design/design-svg'
+
+/**
+ * 为当前页面内的渐变、投影与线端符输出 <defs> 节点。
+ * 仅在存在任意 V2 效果时渲染，避免空 <defs> 污染极简 SVG 结构。
+ */
+export function DesignSvgDefs({
+  elements,
+  idPrefix = ''
+}: {
+  elements: ReadonlyArray<DesignElement>
+  idPrefix?: string
+}): ReactElement | null {
+  const nodes: ReactElement[] = []
+
+  for (const el of elements) {
+    if (el.hidden) continue
+    if (el.gradient && el.gradient.stops.length >= 2) {
+      const coords = linearGradientCoordinates(el.gradient.angle)
+      const gid = gradientDefId(el.id, idPrefix)
+      nodes.push(
+        <linearGradient
+          key={gid}
+          id={gid}
+          x1={coords.x1}
+          y1={coords.y1}
+          x2={coords.x2}
+          y2={coords.y2}
+        >
+          {el.gradient.stops.map((stop, idx) => (
+            <stop
+              key={`${gid}-s-${idx}`}
+              offset={`${stop.offset}%`}
+              stopColor={formatSvgColor(stop.color) ?? '#000000'}
+              {...(stop.opacity !== undefined ? { stopOpacity: stop.opacity } : {})}
+            />
+          ))}
+        </linearGradient>
+      )
+    }
+    if (el.shadow) {
+      const sid = shadowDefId(el.id, idPrefix)
+      nodes.push(
+        <filter key={sid} id={sid} x="-30%" y="-30%" width="160%" height="160%">
+          <feDropShadow
+            dx={el.shadow.offsetX}
+            dy={el.shadow.offsetY}
+            stdDeviation={Number((el.shadow.blur / 2).toFixed(2))}
+            floodColor={formatSvgColor(el.shadow.color) ?? '#0F172A'}
+            floodOpacity={el.shadow.opacity}
+          />
+        </filter>
+      )
+    }
+    const markerColor = formatSvgColor(el.stroke) ?? '#1E3A5F'
+    if (el.markerStart && el.markerStart !== 'none') {
+      const mid = markerDefId(el.id, 'start', idPrefix)
+      const markerNode = renderMarkerDef(mid, el.markerStart, markerColor)
+      if (markerNode) nodes.push(markerNode)
+    }
+    if (el.markerEnd && el.markerEnd !== 'none') {
+      const mid = markerDefId(el.id, 'end', idPrefix)
+      const markerNode = renderMarkerDef(mid, el.markerEnd, markerColor)
+      if (markerNode) nodes.push(markerNode)
+    }
+  }
+
+  if (nodes.length === 0) return null
+  return <defs>{nodes}</defs>
+}
+
+function renderMarkerDef(
+  id: string,
+  kind: DesignLineMarker,
+  color: string
+): ReactElement | null {
+  switch (kind) {
+    case 'arrow':
+      return (
+        <marker
+          key={id}
+          id={id}
+          viewBox="0 0 10 10"
+          refX={8}
+          refY={5}
+          markerWidth={7}
+          markerHeight={7}
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 1 L 10 5 L 0 9 z" fill={color} />
+        </marker>
+      )
+    case 'open-arrow':
+      return (
+        <marker
+          key={id}
+          id={id}
+          viewBox="0 0 10 10"
+          refX={8}
+          refY={5}
+          markerWidth={7}
+          markerHeight={7}
+          orient="auto-start-reverse"
+        >
+          <path
+            d="M 1 1 L 9 5 L 1 9"
+            fill="none"
+            stroke={color}
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </marker>
+      )
+    case 'dot':
+      return (
+        <marker
+          key={id}
+          id={id}
+          viewBox="0 0 10 10"
+          refX={5}
+          refY={5}
+          markerWidth={6}
+          markerHeight={6}
+          orient="auto"
+        >
+          <circle cx={5} cy={5} r={3.5} fill={color} />
+        </marker>
+      )
+    case 'dimension-tick':
+      return (
+        <marker
+          key={id}
+          id={id}
+          viewBox="0 0 10 10"
+          refX={5}
+          refY={5}
+          markerWidth={8}
+          markerHeight={8}
+          orient="auto"
+        >
+          <path d="M 2 8 L 8 2" fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+        </marker>
+      )
+    case 'none':
+    default:
+      return null
+  }
+}
 
 /**
  * 把单个 DesignElement 渲染为对应的 SVG 子节点。
- *
- * 这是画布渲染的核心——每种元素类型映射到一个 SVG 标签：
- *   rect → <rect>
- *   ellipse → <ellipse>
- *   line → <line>（用 x1/y1/x2/y2 从 x/y/w/h 计算）
- *   path → <path d>
- *   text → <text>
- *   image → <image>（资源尚未加载时显示安全占位）
- *   preset → 由 presetPaths/pathData 渲染，缺少几何时显示标记占位
- *   group → 透明结构边界；子元素按各自 zIndex 独立渲染
- *
- * 颜色渲染：数据模型存无 # 的 hex（如 '1E3A5F'），
- * 通过 formatSvgColor() 补 # 输出（如 '#1E3A5F'），符合 SVG 规范。
- * ✅ 已核实 parse_svg_color (utils.py:1650) 和 example SVG 都用带 # 格式。
- *
- * 旋转：用 SVG transform="rotate(deg, cx, cy)"，cx/cy 为元素中心。
+ * 支持 V2 矢量图元（圆角 rx/ry、虚线、端符、线性渐变、柔和投影、connector 智能连线、真嵌套 <g> 分组）。
  */
 export function DesignElementRenderer({
   element,
-  assetDataUrl
+  assetDataUrl,
+  assetDataUrls,
+  allElements,
+  defsPrefix = '',
+  visitedGroupIds
 }: {
   element: DesignElement
   assetDataUrl?: string
+  assetDataUrls?: Readonly<Record<string, string>>
+  allElements?: ReadonlyArray<DesignElement>
+  defsPrefix?: string
+  visitedGroupIds?: ReadonlySet<string>
 }): ReactNode {
-  // hidden 元素不渲染
   if (element.hidden) return null
 
-  const fill = formatSvgColor(element.fill)
+  const fill = element.gradient && element.gradient.stops.length >= 2
+    ? `url(#${gradientDefId(element.id, defsPrefix)})`
+    : formatSvgColor(element.fill)
   const stroke = formatSvgColor(element.stroke)
   const strokeWidth = element.strokeWidth
   const strokeLinecap = element.strokeLinecap
   const strokeLinejoin = element.strokeLinejoin
+  const strokeDasharray = resolveStrokeDasharray(element.strokeDasharray)
   const opacity = element.opacity
+  const filter = element.shadow ? `url(#${shadowDefId(element.id, defsPrefix)})` : undefined
+  const markerStart =
+    element.markerStart && element.markerStart !== 'none'
+      ? `url(#${markerDefId(element.id, 'start', defsPrefix)})`
+      : undefined
+  const markerEnd =
+    element.markerEnd && element.markerEnd !== 'none'
+      ? `url(#${markerDefId(element.id, 'end', defsPrefix)})`
+      : undefined
 
-  // 通用样式属性（全 inline，符合 svg_quality_checker 约束）
   const styleProps = {
     ...(fill !== undefined ? { fill } : { fill: 'none' }),
     ...(stroke !== undefined ? { stroke } : {}),
     ...(strokeWidth !== undefined ? { strokeWidth } : {}),
+    ...(strokeDasharray ? { strokeDasharray } : {}),
     ...(strokeLinecap !== undefined ? { strokeLinecap } : {}),
     ...(strokeLinejoin !== undefined ? { strokeLinejoin } : {}),
-    ...(opacity !== undefined ? { opacity } : {})
+    ...(opacity !== undefined ? { opacity } : {}),
+    ...(filter ? { filter } : {})
   }
 
-  // 旋转 transform（以元素中心为锚点）
   const transform = element.rotation !== 0
     ? `rotate(${element.rotation} ${element.x + element.w / 2} ${element.y + element.h / 2})`
     : undefined
 
   switch (element.type) {
-    case 'rect':
+    case 'rect': {
+      const rx = element.rx && element.rx > 0 ? element.rx : undefined
+      const ry = element.ry && element.ry > 0 ? element.ry : rx
       return (
         <rect
           x={element.x}
           y={element.y}
           width={element.w}
           height={element.h}
+          {...(rx !== undefined ? { rx } : {})}
+          {...(ry !== undefined ? { ry } : {})}
           {...styleProps}
           {...(transform ? { transform } : {})}
         />
       )
+    }
 
     case 'ellipse':
       return (
@@ -91,9 +260,35 @@ export function DesignElementRenderer({
           y2={element.y + element.h}
           {...styleProps}
           fill="none"
+          {...(markerStart ? { markerStart } : {})}
+          {...(markerEnd ? { markerEnd } : {})}
           {...(transform ? { transform } : {})}
         />
       )
+
+    case 'connector': {
+      const route = computeConnectorRoute(element, allElements ?? [])
+      return (
+        <g>
+          {/* Wide invisible stroke for comfortable pointer hit-testing */}
+          <path
+            d={route.pathData}
+            fill="none"
+            stroke="transparent"
+            strokeWidth={Math.max(12, (strokeWidth ?? 2) + 8)}
+          />
+          <path
+            d={route.pathData}
+            {...styleProps}
+            fill="none"
+            stroke={stroke ?? '#1E3A5F'}
+            strokeWidth={strokeWidth ?? 2}
+            {...(markerStart ? { markerStart } : {})}
+            {...(markerEnd ? { markerEnd } : {})}
+          />
+        </g>
+      )
+    }
 
     case 'path': {
       const pathD = element.pathData ?? `M${element.x},${element.y} L${element.x + element.w},${element.y + element.h}`
@@ -103,6 +298,8 @@ export function DesignElementRenderer({
         <path
           d={pathD}
           {...styleProps}
+          {...(markerStart ? { markerStart } : {})}
+          {...(markerEnd ? { markerEnd } : {})}
           {...(combinedTransform ? { transform: combinedTransform } : {})}
         />
       )
@@ -141,16 +338,18 @@ export function DesignElementRenderer({
       )
     }
 
-    case 'image':
-      return assetDataUrl ? (
+    case 'image': {
+      const resolvedUrl = assetDataUrl ?? (element.imageAssetId ? assetDataUrls?.[element.imageAssetId] : undefined)
+      return resolvedUrl ? (
         <image
-          href={assetDataUrl}
+          href={resolvedUrl}
           x={element.x}
           y={element.y}
           width={element.w}
           height={element.h}
           preserveAspectRatio="xMidYMid meet"
           {...(opacity !== undefined ? { opacity } : {})}
+          {...(filter ? { filter } : {})}
           {...(transform ? { transform } : {})}
         />
       ) : (
@@ -165,6 +364,7 @@ export function DesignElementRenderer({
           {...(transform ? { transform } : {})}
         />
       )
+    }
 
     case 'preset':
       if (element.presetPaths?.length || element.pathData) {
@@ -172,13 +372,14 @@ export function DesignElementRenderer({
           ? element.presetPaths
           : [{ d: element.pathData ?? '', fill: element.fill }]
         return (
-          <g {...(transform ? { transform } : {})}>
+          <g {...(transform ? { transform } : {})} {...(filter ? { filter } : {})}>
             <g transform={`translate(${element.x} ${element.y}) scale(${element.w / 200} ${element.h / 150})`}>
               {presetPaths.map((path, index) => (
                 <path
                   key={`${element.id}-path-${index}`}
                   d={path.d}
                   {...styleProps}
+                  filter={undefined}
                   fill={path.fill === null ? 'none' : formatSvgColor(path.fill) ?? styleProps.fill}
                   stroke={path.stroke === null ? 'none' : formatSvgColor(path.stroke) ?? styleProps.stroke}
                   {...(path.strokeWidth !== undefined ? { strokeWidth: path.strokeWidth } : {})}
@@ -214,8 +415,46 @@ export function DesignElementRenderer({
         </g>
       )
 
-    case 'group':
-      // 子元素仍按自身 zIndex 渲染；透明边界只负责让结构分组可被点击选中。
+    case 'group': {
+      // 当提供全页 elements 时渲染真嵌套 <g>（完整保留组 opacity/filter 与子元素树）
+      if (allElements && element.childIds?.length) {
+        const seen = visitedGroupIds ?? new Set<string>()
+        if (seen.has(element.id)) return null
+        const nextSeen = new Set(seen)
+        nextSeen.add(element.id)
+        const byId = new Map(allElements.map((item) => [item.id, item]))
+        const children = element.childIds
+          .map((id) => byId.get(id))
+          .filter((item): item is DesignElement => Boolean(item && !item.hidden))
+          .sort((a, b) => a.zIndex - b.zIndex)
+        return (
+          <g
+            data-design-group={element.id}
+            {...(opacity !== undefined ? { opacity } : {})}
+            {...(filter ? { filter } : {})}
+          >
+            {children.map((child) => (
+              <DesignElementRenderer
+                key={child.id}
+                element={child}
+                assetDataUrl={child.imageAssetId ? assetDataUrls?.[child.imageAssetId] : undefined}
+                assetDataUrls={assetDataUrls}
+                allElements={allElements}
+                defsPrefix={defsPrefix}
+                visitedGroupIds={nextSeen}
+              />
+            ))}
+            <rect
+              x={element.x}
+              y={element.y}
+              width={element.w}
+              height={element.h}
+              fill="transparent"
+              stroke="none"
+            />
+          </g>
+        )
+      }
       return (
         <rect
           x={element.x}
@@ -227,13 +466,13 @@ export function DesignElementRenderer({
           {...(transform ? { transform } : {})}
         />
       )
+    }
 
     default:
       return null
   }
 }
 
-/** textAlign 内部值 → SVG textAnchor 属性 */
 function textAnchorForAlign(align: DesignElement['textAlign']): 'start' | 'middle' | 'end' {
   switch (align) {
     case 'center':

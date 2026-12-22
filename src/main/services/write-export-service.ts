@@ -1,30 +1,52 @@
 import { BrowserWindow, clipboard, dialog } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { PDFDocument, PDFHexString, PDFName, PDFNumber, type PDFDict, type PDFRef } from 'pdf-lib'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createWriteMarkdownIt } from '../../shared/write-advanced-markdown'
 import type {
   WriteExportFormat,
   WriteExportPayload,
+  WriteExportPdfEngine,
+  WriteExportPreviewHtmlPayload,
+  WriteExportPreviewHtmlResult,
   WriteExportResult,
+  WritePickReferenceDocxResult,
   WriteRichClipboardPayload,
   WriteRichClipboardResult
 } from '../../shared/write-export'
 import { resolveWriteMarkdownResource } from '../../shared/write-markdown-resource'
-import type { ExportElementStyle, ExportStyleTemplate } from '../../shared/write-export-templates'
+import type { ExportElementStyle, ExportStyleTemplate, ExportTemplateFeatureOptions } from '../../shared/write-export-templates'
 import { resolveWorkspaceFile } from './workspace-service'
-import { buildDocxFromMarkdown } from './write-docx-service'
+import { buildDocxFromMarkdown, extractReferenceDocxMetadata } from './write-docx-service'
 import { parseMarkdownFrontmatter } from './write-document-service'
 import { readWriteImageResource } from './write-image-resource'
 import { resolveExportTemplate, resolveH4Style } from './write-docx-styles'
 import { loadWriteMathExportCss, renderWriteMermaidDiagrams } from './write-advanced-renderer'
 import { assignWriteExportHeadings, resolveWriteExportLink } from './write-export-link'
 import { atomicWriteFile as durableWriteFile } from './durable-file'
+
+const nodeRequire = createRequire(import.meta.url)
+
+export type ExportDocumentHeading = {
+  level: number
+  text: string
+  htmlId: string
+  pageIndex?: number
+}
+
+const EXPLICIT_HEADING_NUMBER_RE = /^(?:\d+(?:\.\d+)*[\s、.）)]|第[一二三四五六七八九十百\d]+[章节部分条款]|[一二三四五六七八九十]+[、.])/
+const LANDSCAPE_START_LINE_RE = /^\s*<!--\s*landscape:start\s*-->\s*$/i
+const LANDSCAPE_END_LINE_RE = /^\s*<!--\s*landscape:end\s*-->\s*$/i
+const TABLE_CAPTION_PREFIX_RE = /^(?:表|Table)\s*(?:\d+(?:[.-]\d+)?)?[:：.\s]/i
+const EXPLICIT_TABLE_CAPTION_NUM_RE = /^(?:表|Table)\s*\d/i
+const EXPLICIT_FIGURE_CAPTION_NUM_RE = /^(?:图|Fig(?:ure)?\.?)\s*\d/i
 
 const EXPORT_CSS = `
   :root {
@@ -229,9 +251,42 @@ const EXPORT_CSS = `
   .markdown-body h5,
   .markdown-body h6,
   .markdown-body img,
-  .markdown-body table,
+  .markdown-body figure,
   .markdown-body pre {
     break-inside: avoid;
+  }
+
+  .markdown-body table {
+    break-inside: auto;
+  }
+
+  .markdown-body thead {
+    display: table-header-group;
+  }
+
+  .markdown-body tfoot {
+    display: table-footer-group;
+  }
+
+  .markdown-body tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .engineering-figure {
+    margin: 1rem auto;
+    text-align: center;
+    break-inside: avoid;
+  }
+
+  .engineering-caption,
+  .engineering-table-caption {
+    text-align: center;
+    text-indent: 0 !important;
+    font-size: 0.92em;
+    color: #334155;
+    margin: 0.4em 0 0.8em;
+    font-weight: 600;
   }
 
   .plain-text {
@@ -341,63 +396,230 @@ function renderPlainTextFragment(content: string): string {
   )
 }
 
-async function renderMarkdownFragment(content: string, sourcePath: string, workspaceRoot?: string): Promise<string> {
-  const markdown = createWriteMarkdownIt({ html: false, linkify: false })
-  const env = {}
-  const tokens = markdown.parse(content, env)
-  const headings = assignWriteExportHeadings(tokens)
-  for (const token of tokens) {
-    if (token.type === 'heading_open') {
-      const heading = headings.get(token.attrGet('id') ?? '')
-      if (heading) token.attrSet('id', heading.htmlId)
-    }
-  }
-  const prepareLinks = async (items: typeof tokens): Promise<void> => {
-    for (const token of items) {
-      if (token.type === 'link_open') {
-        let href = await resolveWriteExportLink({ href: token.attrGet('href') ?? '', sourcePath, workspaceRoot })
-        let fragmentExists = true
-        if (href?.startsWith('#')) {
-          try {
-            const heading = headings.get(decodeURIComponent(href.slice(1)))
-            fragmentExists = !!heading
-            if (heading) href = `#${encodeURI(heading.htmlId)}`
-          } catch { fragmentExists = false }
-        }
-        if (href && fragmentExists) token.attrSet('href', href)
-        else token.attrs = token.attrs?.filter(([name]) => name !== 'href') ?? null
+function splitMarkdownLandscapeSegments(content: string): Array<{ landscape: boolean; markdown: string }> {
+  const lines = content.replace(/\r\n?/g, '\n').split('\n')
+  const segments: Array<{ landscape: boolean; lines: string[] }> = [{ landscape: false, lines: [] }]
+  let inFence = false
+  let fenceChar = ''
+  let fenceLen = 0
+  let inLandscape = false
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!
+      if (!inFence) {
+        inFence = true
+        fenceChar = marker[0]!
+        fenceLen = marker.length
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen) {
+        inFence = false
       }
-      if (token.children) await prepareLinks(token.children)
+      segments[segments.length - 1]!.lines.push(line)
+      continue
     }
+    if (!inFence && LANDSCAPE_START_LINE_RE.test(line)) {
+      if (!inLandscape) {
+        inLandscape = true
+        segments.push({ landscape: true, lines: [] })
+      }
+      continue
+    }
+    if (!inFence && LANDSCAPE_END_LINE_RE.test(line)) {
+      if (inLandscape) {
+        inLandscape = false
+        segments.push({ landscape: false, lines: [] })
+      }
+      continue
+    }
+    segments[segments.length - 1]!.lines.push(line)
   }
-  await prepareLinks(tokens)
-  const SAFE_RASTER_DATA_IMAGE_URL = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i
-  const image = markdown.renderer.rules.image!
-  markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
-    const src = (tokens[index].attrGet('src') ?? '').trim()
-    if (SAFE_RASTER_DATA_IMAGE_URL.test(src)) {
-      tokens[index].attrSet('src', src)
-    } else if (/^https?:\/\//i.test(src) || /^data:/i.test(src)) {
-      tokens[index].attrSet('src', '')
+
+  return segments
+    .map((segment) => ({ landscape: segment.landscape, markdown: segment.lines.join('\n') }))
+    .filter((segment) => segment.markdown.trim().length > 0)
+}
+
+function nextAutoHeadingPrefix(counters: [number, number, number, number], level: number): string {
+  const idx = Math.max(0, Math.min(3, level - 1))
+  counters[idx] += 1
+  for (let i = idx + 1; i < counters.length; i += 1) counters[i] = 0
+  if (idx === 0) return `${counters[0]} `
+  if (idx === 1) return `${counters[0] || 1}.${counters[1]} `
+  if (idx === 2) return `${counters[0] || 1}.${counters[1] || 1}.${counters[2]} `
+  return `${counters[0] || 1}.${counters[1] || 1}.${counters[2] || 1}.${counters[3]} `
+}
+
+async function renderMarkdownFragmentDetailed(
+  content: string,
+  sourcePath: string,
+  workspaceRoot?: string,
+  template?: ExportStyleTemplate
+): Promise<{ html: string; headings: ExportDocumentHeading[]; landscapeCount: number }> {
+  const segments = splitMarkdownLandscapeSegments(content)
+  if (segments.length === 0) {
+    return { html: '', headings: [], landscapeCount: 0 }
+  }
+
+  const allHeadings: ExportDocumentHeading[] = []
+  const headingCounters: [number, number, number, number] = [0, 0, 0, 0]
+  const usedHtmlIds = new Set<string>()
+  let figureIndex = 0
+  let tableIndex = 0
+  let landscapeCount = 0
+  const renderedSegments: string[] = []
+
+  for (const segment of segments) {
+    const markdown = createWriteMarkdownIt({ html: false, linkify: false })
+    const env = {}
+    const tokens = markdown.parse(segment.markdown, env)
+    const headings = assignWriteExportHeadings(tokens)
+
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i]!
+      if (token.type === 'heading_open') {
+        const level = Number(token.tag.slice(1)) || 1
+        const heading = headings.get(token.attrGet('id') ?? '')
+        let htmlId = heading?.htmlId || `sec-${allHeadings.length + 1}`
+        if (usedHtmlIds.has(htmlId)) {
+          let suffix = 2
+          while (usedHtmlIds.has(`${htmlId}-${suffix}`)) suffix += 1
+          htmlId = `${htmlId}-${suffix}`
+        }
+        usedHtmlIds.add(htmlId)
+        token.attrSet('id', htmlId)
+
+        const inlineToken = tokens[i + 1]
+        let headingText = inlineToken?.type === 'inline' ? inlineToken.content.trim() : ''
+        if (template?.autoNumberHeadings && level >= 1 && level <= 4 && inlineToken?.type === 'inline') {
+          if (headingText && !EXPLICIT_HEADING_NUMBER_RE.test(headingText)) {
+            const prefix = nextAutoHeadingPrefix(headingCounters, level)
+            headingText = `${prefix}${headingText}`
+            inlineToken.content = headingText
+            if (inlineToken.children && inlineToken.children.length > 0) {
+              const firstText = inlineToken.children.find((child) => child.type === 'text')
+              if (firstText) {
+                firstText.content = `${prefix}${firstText.content}`
+              } else {
+                const sampleChild = inlineToken.children[0]!
+                const TokenCtor = sampleChild.constructor as new (type: string, tag: string, nesting: number) => typeof sampleChild
+                const prefixToken = new TokenCtor('text', '', 0)
+                prefixToken.content = prefix
+                inlineToken.children.unshift(prefixToken)
+              }
+            }
+          }
+        }
+        if (headingText) {
+          allHeadings.push({ level, text: headingText, htmlId })
+        }
+      }
+
+      if (template?.autoNumberCaptions && token.type === 'paragraph_open') {
+        const inlineToken = tokens[i + 1]
+        const closeToken = tokens[i + 2]
+        const afterToken = tokens[i + 3]
+        if (
+          inlineToken?.type === 'inline' &&
+          closeToken?.type === 'paragraph_close' &&
+          afterToken?.type === 'table_open'
+        ) {
+          const rawText = inlineToken.content.trim()
+          if (TABLE_CAPTION_PREFIX_RE.test(rawText)) {
+            tableIndex += 1
+            token.attrJoin('class', 'engineering-table-caption')
+            if (!EXPLICIT_TABLE_CAPTION_NUM_RE.test(rawText)) {
+              const cleaned = rawText.replace(/^(?:表|Table)\s*[:：.\s]*/i, '').trim()
+              const nextCaption = `表 ${tableIndex} ${cleaned}`
+              inlineToken.content = nextCaption
+              if (inlineToken.children && inlineToken.children.length > 0) {
+                inlineToken.children[0]!.content = nextCaption
+                inlineToken.children = [inlineToken.children[0]!]
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const prepareLinks = async (items: typeof tokens): Promise<void> => {
+      for (const token of items) {
+        if (token.type === 'link_open') {
+          let href = await resolveWriteExportLink({ href: token.attrGet('href') ?? '', sourcePath, workspaceRoot })
+          let fragmentExists = true
+          if (href?.startsWith('#')) {
+            try {
+              const heading = headings.get(decodeURIComponent(href.slice(1)))
+              fragmentExists = !!heading
+              if (heading) href = `#${encodeURI(heading.htmlId)}`
+            } catch { fragmentExists = false }
+          }
+          if (href && fragmentExists) token.attrSet('href', href)
+          else token.attrs = token.attrs?.filter(([name]) => name !== 'href') ?? null
+        }
+        if (token.children) await prepareLinks(token.children)
+      }
+    }
+    await prepareLinks(tokens)
+    const SAFE_RASTER_DATA_IMAGE_URL = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i
+    const image = markdown.renderer.rules.image!
+    markdown.renderer.rules.image = (imgTokens, index, options, renderEnv, renderer) => {
+      const src = (imgTokens[index].attrGet('src') ?? '').trim()
+      if (SAFE_RASTER_DATA_IMAGE_URL.test(src)) {
+        imgTokens[index].attrSet('src', src)
+      } else if (/^https?:\/\//i.test(src) || /^data:/i.test(src)) {
+        imgTokens[index].attrSet('src', '')
+      } else {
+        imgTokens[index].attrSet('src', resolveWriteMarkdownResource(src, sourcePath) ?? '')
+      }
+      const renderedImg = image(imgTokens, index, options, renderEnv, renderer)
+      if (template?.autoNumberCaptions) {
+        const alt = (imgTokens[index].content || imgTokens[index].attrGet('alt') || '').trim()
+        if (alt) {
+          figureIndex += 1
+          const captionText = EXPLICIT_FIGURE_CAPTION_NUM_RE.test(alt) ? alt : `图 ${figureIndex} ${alt}`
+          return `<figure class="engineering-figure">${renderedImg}<figcaption class="engineering-caption">${escapeHtml(captionText)}</figcaption></figure>`
+        }
+      }
+      return renderedImg
+    }
+    let fragment = markdown.renderer.render(tokens, markdown.options, env)
+    const placeholders = [...fragment.matchAll(/<div class="write-mermaid" data-write-mermaid="([^"]*)"><pre>[\s\S]*?<\/pre><\/div>/g)]
+    if (placeholders.length) {
+      const sources = placeholders.map((match) => decodeURIComponent(match[1]))
+      const diagrams = await renderWriteMermaidDiagrams(sources)
+      placeholders.forEach((match, index) => {
+        const diagram = diagrams.get(sources[index])
+        const replacement = diagram
+          ? `<figure class="write-mermaid">${diagram.svg}</figure>`
+          : `<figure class="write-mermaid"><p class="write-mermaid-error">Mermaid 图表未能绘制，保留原始代码。</p><pre><code class="language-mermaid">${escapeHtml(sources[index])}</code></pre></figure>`
+        fragment = fragment.replace(match[0], () => replacement)
+      })
+    }
+
+    if (segment.landscape) {
+      landscapeCount += 1
+      renderedSegments.push(`<section class="engineering-landscape-section" data-landscape="true">${fragment}</section>`)
     } else {
-      tokens[index].attrSet('src', resolveWriteMarkdownResource(src, sourcePath) ?? '')
+      renderedSegments.push(fragment)
     }
-    return image(tokens, index, options, env, renderer)
   }
-  let fragment = markdown.renderer.render(tokens, markdown.options, env)
-  const placeholders = [...fragment.matchAll(/<div class="write-mermaid" data-write-mermaid="([^"]*)"><pre>[\s\S]*?<\/pre><\/div>/g)]
-  if (placeholders.length) {
-    const sources = placeholders.map((match) => decodeURIComponent(match[1]))
-    const diagrams = await renderWriteMermaidDiagrams(sources)
-    placeholders.forEach((match, index) => {
-      const diagram = diagrams.get(sources[index])
-      const replacement = diagram
-        ? `<figure class="write-mermaid">${diagram.svg}</figure>`
-        : `<figure class="write-mermaid"><p class="write-mermaid-error">Mermaid 图表未能绘制，保留原始代码。</p><pre><code class="language-mermaid">${escapeHtml(sources[index])}</code></pre></figure>`
-      fragment = fragment.replace(match[0], () => replacement)
-    })
+
+  return {
+    html: renderedSegments.join('\n'),
+    headings: allHeadings,
+    landscapeCount
   }
-  return fragment
+}
+
+async function renderMarkdownFragment(
+  content: string,
+  sourcePath: string,
+  workspaceRoot?: string,
+  template?: ExportStyleTemplate
+): Promise<string> {
+  const detailed = await renderMarkdownFragmentDetailed(content, sourcePath, workspaceRoot, template)
+  return detailed.html
 }
 
 const RICH_TEXT_INLINE_STYLES: Record<string, string> = {
@@ -532,6 +754,21 @@ function stringFrontmatterMeta(data: Record<string, unknown>, ...keys: string[])
   return ''
 }
 
+function buildEngineeringTocHtml(headings: readonly ExportDocumentHeading[]): string {
+  const tocHeadings = headings.filter((heading) => heading.level >= 1 && heading.level <= 3)
+  const items = tocHeadings.length > 0
+    ? tocHeadings.map((heading) => (
+        `<li class="engineering-toc-item engineering-toc-level-${heading.level}"><a class="engineering-toc-link" href="#${encodeURI(heading.htmlId)}"><span class="engineering-toc-text">${escapeHtml(heading.text)}</span></a></li>`
+      )).join('\n')
+    : '<li class="engineering-toc-empty">（文档暂无 1–3 级标题）</li>'
+  return [
+    '<nav class="engineering-toc" data-engineering-toc="true" aria-label="目录">',
+    '  <div class="engineering-toc-title">目 录</div>',
+    `  <ol class="engineering-toc-list">\n${items}\n  </ol>`,
+    '</nav>'
+  ].join('\n')
+}
+
 function buildTemplateExportCss(template: ExportStyleTemplate, headerLabel: string): string {
   const mTop = twipsToMm(template.pageLayout.marginTop)
   const mRight = twipsToMm(template.pageLayout.marginRight)
@@ -540,6 +777,13 @@ function buildTemplateExportCss(template: ExportStyleTemplate, headerLabel: stri
   const h4Style = resolveH4Style(template)
   const headerFooterCss = template.includeHeaderFooter
     ? `
+    @top-left {
+      content: string(section-heading, first);
+      font-size: 9pt;
+      color: #64748b;
+      border-bottom: 0.5pt solid #cbd5e1;
+      padding-bottom: 4pt;
+    }
     @top-right {
       content: "${escapeCssContent(headerLabel)}";
       font-size: 9pt;
@@ -554,6 +798,70 @@ function buildTemplateExportCss(template: ExportStyleTemplate, headerLabel: stri
       border-top: 0.5pt solid #cbd5e1;
       padding-top: 4pt;
     }`
+    : ''
+
+  const firstPageRule = template.includeCoverPage && template.includeHeaderFooter
+    ? `
+  @page :first {
+    @top-left { content: none; border-bottom: none; }
+    @top-right { content: none; border-bottom: none; }
+    @bottom-center { content: none; border-top: none; }
+  }`
+    : ''
+
+  const landscapeRule = `
+  @page landscape-page {
+    size: A4 landscape;
+    margin: ${mTop} ${mRight} ${mBottom} ${mLeft};
+    ${headerFooterCss}
+  }
+  .engineering-landscape-section {
+    page: landscape-page;
+    break-before: page;
+    break-after: page;
+  }`
+
+  const tocCss = template.includeToc
+    ? `
+  .engineering-toc {
+    page-break-after: always;
+    break-after: page;
+    margin-bottom: 10mm;
+  }
+  .engineering-toc-title {
+    text-align: center;
+    font-family: ${cssFontStack(template.styles.h1)};
+    font-size: 16pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 4mm 0 6mm;
+    letter-spacing: 0.2em;
+  }
+  .engineering-toc-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .engineering-toc-item {
+    margin: 0.35em 0;
+    line-height: 1.5;
+  }
+  .engineering-toc-level-1 { font-weight: 700; padding-left: 0; }
+  .engineering-toc-level-2 { padding-left: 1.2em; }
+  .engineering-toc-level-3 { padding-left: 2.4em; font-size: 0.94em; color: #334155; }
+  .engineering-toc-link {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    color: inherit;
+    text-decoration: none;
+  }
+  .engineering-toc-link::after {
+    content: leader('.') target-counter(attr(href), page);
+    margin-left: 8pt;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+  }`
     : ''
 
   const threeLineCss = template.threeLineTable
@@ -635,9 +943,12 @@ function buildTemplateExportCss(template: ExportStyleTemplate, headerLabel: stri
 
   return [
     `  @page { size: A4; margin: ${mTop} ${mRight} ${mBottom} ${mLeft}; ${headerFooterCss} }`,
+    firstPageRule,
+    landscapeRule,
     `  .document-shell { padding: ${mTop} ${mRight} ${mBottom} ${mLeft}; }`,
     `  body { font-family: ${cssFontStack(template.styles.p)}; font-size: ${template.styles.p.fontSize}pt; color: #${template.styles.p.color}; line-height: ${cssLineHeight(template.styles.p)}; }`,
     cssElementRule('  .markdown-body h1', template.styles.h1),
+    '  .markdown-body h1 { string-set: section-heading content(text); }',
     cssElementRule('  .markdown-body h2', template.styles.h2),
     cssElementRule('  .markdown-body h3', template.styles.h3),
     cssElementRule('  .markdown-body h4', h4Style),
@@ -646,6 +957,7 @@ function buildTemplateExportCss(template: ExportStyleTemplate, headerLabel: stri
     '  .markdown-body li p, .markdown-body blockquote p, .markdown-body td p, .markdown-body th p { text-indent: 0; }',
     `  .markdown-body table { font-family: ${cssFontStack(template.styles.table)}; font-size: ${template.styles.table.fontSize}pt; line-height: ${cssLineHeight(template.styles.table)}; }`,
     `  .markdown-body pre, .markdown-body code { font-family: ${cssFontStack(template.styles.code, 'monospace')}; font-size: ${template.styles.code.fontSize}pt; }`,
+    tocCss,
     threeLineCss,
     coverCss
   ].filter(Boolean).join('\n')
@@ -691,7 +1003,30 @@ function buildEngineeringCoverHtml(data: Record<string, unknown>, fallbackTitle:
   ].join('\n')
 }
 
-export async function buildWriteExportHtmlDocument(options: {
+async function applyReferenceDocxMetadataToTemplate(
+  template: ExportStyleTemplate
+): Promise<{ template: ExportStyleTemplate; headerText?: string }> {
+  if (!template.referenceDocxPath) return { template }
+  const refMeta = await extractReferenceDocxMetadata(template.referenceDocxPath)
+  if (!refMeta) return { template }
+  const next: ExportStyleTemplate = JSON.parse(JSON.stringify(template)) as ExportStyleTemplate
+  if (refMeta.margins) {
+    next.pageLayout = { ...next.pageLayout, ...refMeta.margins }
+  }
+  if (refMeta.asciiFont || refMeta.eastAsiaFont) {
+    for (const key of ['h1', 'h2', 'h3', 'p', 'table'] as const) {
+      if (refMeta.asciiFont) next.styles[key].fontFamilyAscii = refMeta.asciiFont
+      if (refMeta.eastAsiaFont) next.styles[key].fontFamilyEastAsia = refMeta.eastAsiaFont
+    }
+    if (next.h4Style) {
+      if (refMeta.asciiFont) next.h4Style.fontFamilyAscii = refMeta.asciiFont
+      if (refMeta.eastAsiaFont) next.h4Style.fontFamilyEastAsia = refMeta.eastAsiaFont
+    }
+  }
+  return { template: next, headerText: refMeta.headerText }
+}
+
+async function buildWriteExportHtmlDocumentDetailed(options: {
   sourcePath: string
   content: string
   title?: string
@@ -699,31 +1034,52 @@ export async function buildWriteExportHtmlDocument(options: {
   workspaceRoot?: string
   strictImages?: boolean
   template?: ExportStyleTemplate
-}): Promise<string> {
+}): Promise<{ html: string; headings: ExportDocumentHeading[]; landscapeCount: number; docTitle: string; author: string }> {
   const frontmatter = parseMarkdownFrontmatter(options.content)
   const title = options.title?.trim() || basenameWithoutExtension(options.sourcePath)
-  const docTitle = options.template?.includeCoverPage
+  const appliedRef = options.template ? await applyReferenceDocxMetadataToTemplate(options.template) : { template: undefined, headerText: undefined }
+  const effectiveTemplate = appliedRef.template
+  const docTitle = effectiveTemplate?.includeCoverPage
     ? (stringFrontmatterMeta(frontmatter.data, 'title', 'projectName') || title)
     : title
+  const author = effectiveTemplate?.includeCoverPage
+    ? (stringFrontmatterMeta(frontmatter.data, 'author', 'organization') || 'RailWise AI')
+    : 'RailWise AI'
   const projectCode = stringFrontmatterMeta(frontmatter.data, 'projectCode')
-  const headerLabel = projectCode ? `${projectCode} | ${docTitle}` : docTitle
-  const body = await buildWriteClipboardHtmlFragment({
-    sourcePath: options.sourcePath,
-    workspaceRoot: options.workspaceRoot,
-    content: options.content,
-    strictImages: options.strictImages
-  })
-  const coverHtml = options.template?.includeCoverPage
+  const headerBase = appliedRef.headerText || stringFrontmatterMeta(frontmatter.data, 'headerText') || docTitle
+  const headerLabel = projectCode && !headerBase.includes(projectCode) ? `${projectCode} | ${headerBase}` : headerBase
+
+  const markdownInput = frontmatter.endOffset ? frontmatter.body : options.content
+  let fragmentHtml: string
+  let headings: ExportDocumentHeading[] = []
+  let landscapeCount = 0
+  if (isMarkdownFile(options.sourcePath)) {
+    const detailed = await renderMarkdownFragmentDetailed(markdownInput, options.sourcePath, options.workspaceRoot, effectiveTemplate)
+    fragmentHtml = detailed.html
+    headings = detailed.headings
+    landscapeCount = detailed.landscapeCount
+  } else {
+    fragmentHtml = renderPlainTextFragment(options.content)
+  }
+
+  const inlinedImages = await inlineLocalImagesInHtml(fragmentHtml, options.sourcePath, options.workspaceRoot, options.strictImages)
+  const mathStyles = inlinedImages.includes('class="katex"') ? `<style>${await loadWriteMathExportCss()}</style>` : ''
+  const body = `<article class="markdown-body">${mathStyles}${inlinedImages}</article>`
+
+  const coverHtml = effectiveTemplate?.includeCoverPage
     ? buildEngineeringCoverHtml(frontmatter.data, docTitle)
     : ''
-  const templateCss = options.template
-    ? `\n${buildTemplateExportCss(options.template, headerLabel)}`
+  const tocHtml = effectiveTemplate?.includeToc && isMarkdownFile(options.sourcePath)
+    ? buildEngineeringTocHtml(headings)
+    : ''
+  const templateCss = effectiveTemplate
+    ? `\n${buildTemplateExportCss(effectiveTemplate, headerLabel)}`
     : ''
   const namespaces = options.wordCompatible
     ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"'
     : ''
 
-  return [
+  const html = [
     '<!DOCTYPE html>',
     `<html lang="zh-CN"${namespaces}>`,
     '<head>',
@@ -736,11 +1092,27 @@ export async function buildWriteExportHtmlDocument(options: {
     '<body>',
     '  <main class="document-shell">',
     ...(coverHtml ? [`    ${coverHtml}`] : []),
+    ...(tocHtml ? [`    ${tocHtml}`] : []),
     `    ${body}`,
     '  </main>',
     '</body>',
     '</html>'
   ].join('\n')
+
+  return { html, headings, landscapeCount, docTitle, author }
+}
+
+export async function buildWriteExportHtmlDocument(options: {
+  sourcePath: string
+  content: string
+  title?: string
+  wordCompatible?: boolean
+  workspaceRoot?: string
+  strictImages?: boolean
+  template?: ExportStyleTemplate
+}): Promise<string> {
+  const detailed = await buildWriteExportHtmlDocumentDetailed(options)
+  return detailed.html
 }
 
 export async function copyWriteDocumentAsRichText(
@@ -782,7 +1154,138 @@ export async function copyWriteDocumentAsRichText(
   }
 }
 
-export async function renderWriteExportHtmlToPdf(html: string, options: { strictImages?: boolean } = {}): Promise<Buffer> {
+let cachedPagedPolyfillScript: string | null | undefined
+
+async function loadPagedJsPolyfillScript(): Promise<string | null> {
+  if (cachedPagedPolyfillScript !== undefined) return cachedPagedPolyfillScript
+  try {
+    const scriptPath = nodeRequire.resolve('pagedjs/dist/paged.polyfill.min.js')
+    cachedPagedPolyfillScript = await readFile(scriptPath, 'utf8')
+    return cachedPagedPolyfillScript
+  } catch {
+    try {
+      const fallbackPath = nodeRequire.resolve('pagedjs/dist/paged.polyfill.js')
+      cachedPagedPolyfillScript = await readFile(fallbackPath, 'utf8')
+      return cachedPagedPolyfillScript
+    } catch {
+      cachedPagedPolyfillScript = null
+      return null
+    }
+  }
+}
+
+type OutlineBuildNode = {
+  level: number
+  text: string
+  pageIndex: number
+  children: OutlineBuildNode[]
+}
+
+function buildOutlineTree(headings: readonly ExportDocumentHeading[], pageCount: number): OutlineBuildNode[] {
+  const roots: OutlineBuildNode[] = []
+  const stack: OutlineBuildNode[] = []
+  const maxPage = Math.max(0, pageCount - 1)
+  for (const heading of headings) {
+    if (!heading.text.trim()) continue
+    const node: OutlineBuildNode = {
+      level: Math.max(1, Math.min(6, heading.level)),
+      text: heading.text.trim(),
+      pageIndex: Math.max(0, Math.min(maxPage, heading.pageIndex ?? 0)),
+      children: []
+    }
+    while (stack.length > 0 && stack[stack.length - 1]!.level >= node.level) {
+      stack.pop()
+    }
+    if (stack.length === 0) roots.push(node)
+    else stack[stack.length - 1]!.children.push(node)
+    stack.push(node)
+  }
+  return roots
+}
+
+/**
+ * Post-process PDF bytes with pdf-lib to set document metadata (title/author/producer)
+ * and construct a native hierarchical PDF Outline / Bookmarks tree from headings.
+ */
+export async function postProcessPdfWithMetadataAndOutlines(
+  pdfBytes: Buffer | Uint8Array,
+  options: {
+    title?: string
+    author?: string
+    subject?: string
+    pdfEngine?: WriteExportPdfEngine
+    headings?: readonly ExportDocumentHeading[]
+  } = {}
+): Promise<Buffer> {
+  const pdfDoc = await PDFDocument.load(pdfBytes, { updateMetadata: false })
+  if (options.title?.trim()) pdfDoc.setTitle(options.title.trim(), { showInWindowTitleBar: true })
+  pdfDoc.setAuthor(options.author?.trim() || 'RailWise AI')
+  if (options.subject?.trim()) pdfDoc.setSubject(options.subject.trim())
+  const engineLabel = options.pdfEngine === 'chromium' ? 'Chromium' : 'Paged.js'
+  pdfDoc.setCreator(`RailWise AI Writing Studio (${engineLabel})`)
+  pdfDoc.setProducer(`RailWise ${engineLabel} + pdf-lib`)
+
+  const pages = pdfDoc.getPages()
+  const headings = options.headings ?? []
+  if (pages.length > 0 && headings.length > 0) {
+    const roots = buildOutlineTree(headings, pages.length)
+    if (roots.length > 0) {
+      const outlinesDict = pdfDoc.context.obj({ Type: PDFName.of('Outlines') }) as PDFDict
+      const outlinesRef = pdfDoc.context.register(outlinesDict)
+
+      const attachChildren = (
+        parentDict: PDFDict,
+        parentRef: PDFRef,
+        nodes: OutlineBuildNode[]
+      ): number => {
+        if (nodes.length === 0) return 0
+        const items: Array<{ dict: PDFDict; ref: PDFRef; descendantCount: number }> = []
+        let totalCount = 0
+        for (const node of nodes) {
+          const page = pages[node.pageIndex] ?? pages[0]!
+          const itemDict = pdfDoc.context.obj({
+            Title: PDFHexString.fromText(node.text),
+            Parent: parentRef,
+            Dest: [page.ref, PDFName.of('Fit')]
+          }) as PDFDict
+          const itemRef = pdfDoc.context.register(itemDict)
+          const descendantCount = attachChildren(itemDict, itemRef, node.children)
+          if (descendantCount > 0) {
+            itemDict.set(PDFName.of('Count'), PDFNumber.of(descendantCount))
+          }
+          items.push({ dict: itemDict, ref: itemRef, descendantCount })
+          totalCount += 1 + descendantCount
+        }
+        for (let i = 0; i < items.length; i += 1) {
+          if (i > 0) items[i]!.dict.set(PDFName.of('Prev'), items[i - 1]!.ref)
+          if (i < items.length - 1) items[i]!.dict.set(PDFName.of('Next'), items[i + 1]!.ref)
+        }
+        parentDict.set(PDFName.of('First'), items[0]!.ref)
+        parentDict.set(PDFName.of('Last'), items[items.length - 1]!.ref)
+        return totalCount
+      }
+
+      const totalVisible = attachChildren(outlinesDict, outlinesRef, roots)
+      outlinesDict.set(PDFName.of('Count'), PDFNumber.of(totalVisible))
+      pdfDoc.catalog.set(PDFName.of('Outlines'), outlinesRef)
+      pdfDoc.catalog.set(PDFName.of('PageMode'), PDFName.of('UseOutlines'))
+    }
+  }
+
+  return Buffer.from(await pdfDoc.save())
+}
+
+export async function renderWriteExportHtmlToPdf(
+  html: string,
+  options: {
+    strictImages?: boolean
+    pdfEngine?: WriteExportPdfEngine
+    title?: string
+    author?: string
+    headings?: readonly ExportDocumentHeading[]
+  } = {}
+): Promise<Buffer> {
+  const pdfEngine: WriteExportPdfEngine = options.pdfEngine ?? 'pagedjs'
   const tempDir = await mkdtemp(join(tmpdir(), 'kun-export-'))
   const tempHtmlPath = join(tempDir, 'document.html')
   await writeFile(tempHtmlPath, html, 'utf8')
@@ -831,17 +1334,137 @@ export async function renderWriteExportHtmlToPdf(html: string, options: { strict
         }
       })
     `)
+
+    let resolvedHeadings: ExportDocumentHeading[] = (options.headings ?? []).map((h) => ({ ...h }))
+    if (pdfEngine === 'pagedjs') {
+      const pagedScript = await loadPagedJsPolyfillScript()
+      if (pagedScript) {
+        try {
+          await hiddenWindow.webContents.executeJavaScript(`
+            window.PagedConfig = { auto: false };
+            ${pagedScript}
+            ;(async () => {
+              if (window.PagedPolyfill && typeof window.PagedPolyfill.preview === 'function') {
+                await window.PagedPolyfill.preview();
+              }
+            })();
+          `)
+          const headingPageMap = await hiddenWindow.webContents.executeJavaScript(`
+            (() => {
+              const map = {};
+              const pages = Array.from(document.querySelectorAll('.pagedjs_page'));
+              pages.forEach((pageEl, pageIndex) => {
+                pageEl.querySelectorAll('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]').forEach((heading) => {
+                  if (heading.id && map[heading.id] === undefined) map[heading.id] = pageIndex;
+                });
+              });
+              return map;
+            })()
+          `) as Record<string, number>
+          if (headingPageMap && typeof headingPageMap === 'object') {
+            resolvedHeadings = resolvedHeadings.map((heading) => ({
+              ...heading,
+              ...(typeof headingPageMap[heading.htmlId] === 'number' ? { pageIndex: headingPageMap[heading.htmlId] } : {})
+            }))
+          }
+        } catch {
+          // Graceful fallback to native Chromium pagination if Paged.js fails on malformed CSS/DOM.
+        }
+      }
+    }
+
     await delay(120)
     const pdf = await hiddenWindow.webContents.printToPDF({
       printBackground: true,
       preferCSSPageSize: true
     })
-    return Buffer.from(pdf)
+    const rawBuffer = Buffer.from(pdf)
+    try {
+      return await postProcessPdfWithMetadataAndOutlines(rawBuffer, {
+        title: options.title,
+        author: options.author,
+        pdfEngine,
+        headings: resolvedHeadings
+      })
+    } catch {
+      return rawBuffer
+    }
   } finally {
     hiddenWindow.webContents.removeListener('will-navigate', denyNavigation)
     hiddenWindow.webContents.removeListener('will-redirect', denyNavigation)
     if (!hiddenWindow.isDestroyed()) hiddenWindow.destroy()
     await rm(tempDir, { recursive: true, force: true })
+  }
+}
+
+export async function pickWriteReferenceDocx(
+  parentWindow?: BrowserWindow | null
+): Promise<WritePickReferenceDocxResult> {
+  const options: Electron.OpenDialogOptions = {
+    title: '选择参考 Word 模板 (.docx / .dotx)',
+    properties: ['openFile'],
+    filters: [{ name: 'Word Template / Document', extensions: ['docx', 'dotx'] }]
+  }
+  const result = parentWindow
+    ? await dialog.showOpenDialog(parentWindow, options)
+    : await dialog.showOpenDialog(options)
+  if (result.canceled || !result.filePaths[0]) {
+    return { canceled: true, path: null }
+  }
+  return { canceled: false, path: result.filePaths[0] }
+}
+
+function mergeFeatureOverrideWithReference(
+  featureOverride?: Partial<ExportTemplateFeatureOptions>,
+  referenceDocxPath?: string
+): ExportTemplateFeatureOptions | undefined {
+  const merged: ExportTemplateFeatureOptions = { ...(featureOverride ?? {}) }
+  if (typeof referenceDocxPath === 'string' && referenceDocxPath.trim()) {
+    merged.referenceDocxPath = referenceDocxPath.trim()
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined
+}
+
+export async function buildWriteExportPreviewHtml(
+  payload: WriteExportPreviewHtmlPayload,
+  options?: {
+    userExportTemplates?: ExportStyleTemplate[]
+    defaultExportTemplateId?: string
+  }
+): Promise<WriteExportPreviewHtmlResult> {
+  try {
+    const resolved = await resolveWorkspaceFile({
+      path: payload.path,
+      workspaceRoot: payload.workspaceRoot
+    })
+    const sourcePath = resolved.ok ? resolved.path : payload.path
+    const title = basenameWithoutExtension(sourcePath)
+    const effectiveTemplateId = payload.templateId ?? options?.defaultExportTemplateId
+    const mergedFeatures = mergeFeatureOverrideWithReference(payload.featureOverride, payload.referenceDocxPath)
+    const resolvedTemplate = resolveExportTemplate(
+      effectiveTemplateId,
+      options?.userExportTemplates,
+      payload.styleOverride,
+      mergedFeatures
+    )
+    const detailed = await buildWriteExportHtmlDocumentDetailed({
+      sourcePath,
+      workspaceRoot: payload.workspaceRoot,
+      content: payload.content,
+      title,
+      template: resolvedTemplate
+    })
+    return {
+      ok: true,
+      html: detailed.html,
+      headings: detailed.headings.map(({ level, text, htmlId }) => ({ level, text, htmlId })),
+      landscapeCount: detailed.landscapeCount
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error)
+    }
   }
 }
 
@@ -895,23 +1518,27 @@ export async function exportWriteDocument(
     const targetPath = ensureExportExtension(exportDialogResult.filePath, payload.format)
     const title = basenameWithoutExtension(sourcePath)
     const effectiveTemplateId = payload.templateId ?? options?.defaultExportTemplateId
+    const mergedFeatures = mergeFeatureOverrideWithReference(payload.featureOverride, payload.referenceDocxPath)
     const resolvedTemplate = resolveExportTemplate(
       effectiveTemplateId,
       options?.userExportTemplates,
-      payload.styleOverride
+      payload.styleOverride,
+      mergedFeatures
     )
-    const useTemplateForHtml = payload.format === 'pdf' || Boolean(payload.templateId || payload.styleOverride)
-    const html = payload.format === 'docx' ? '' : await buildWriteExportHtmlDocument({
-      sourcePath,
-      workspaceRoot: payload.workspaceRoot,
-      content: payload.content,
-      title,
-      wordCompatible: payload.format === 'doc',
-      ...(useTemplateForHtml ? { template: resolvedTemplate } : {})
-    })
+    const useTemplateForHtml = payload.format === 'pdf' || Boolean(payload.templateId || payload.styleOverride || mergedFeatures)
+    const detailedHtml = payload.format === 'docx'
+      ? null
+      : await buildWriteExportHtmlDocumentDetailed({
+          sourcePath,
+          workspaceRoot: payload.workspaceRoot,
+          content: payload.content,
+          title,
+          wordCompatible: payload.format === 'doc',
+          ...(useTemplateForHtml ? { template: resolvedTemplate } : {})
+        })
 
     if (payload.format === 'html' || payload.format === 'doc') {
-      await durableWriteFile(targetPath, html)
+      await durableWriteFile(targetPath, detailedHtml!.html)
     } else if (payload.format === 'docx') {
       if (isMarkdownFile(sourcePath)) {
         await durableWriteFile(targetPath, await buildDocxFromMarkdown({
@@ -932,7 +1559,15 @@ export async function exportWriteDocument(
         }))
       }
     } else {
-      await durableWriteFile(targetPath, await renderWriteExportHtmlToPdf(html))
+      await durableWriteFile(
+        targetPath,
+        await renderWriteExportHtmlToPdf(detailedHtml!.html, {
+          pdfEngine: payload.pdfEngine ?? 'pagedjs',
+          title: detailedHtml!.docTitle,
+          author: detailedHtml!.author,
+          headings: detailedHtml!.headings
+        })
+      )
     }
 
     return {

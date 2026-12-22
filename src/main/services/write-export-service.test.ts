@@ -27,12 +27,15 @@ vi.mock('./write-advanced-renderer', async (importOriginal) => ({
   renderWriteMermaidDiagrams: vi.fn(async () => new Map())
 }))
 
+import { PDFDocument, PDFName } from 'pdf-lib'
 import {
   buildWriteClipboardHtmlFragment,
   buildWriteExportFileName,
   buildWriteExportHtmlDocument,
+  buildWriteExportPreviewHtml,
   copyWriteDocumentAsRichText,
-  exportWriteDocument
+  exportWriteDocument,
+  postProcessPdfWithMetadataAndOutlines
 } from './write-export-service'
 import { buildDocxFromMarkdown, decodeHtmlEntities, extractReferenceDocxMetadata } from './write-docx-service'
 import { resolveExportTemplate } from './write-docx-styles'
@@ -1100,5 +1103,136 @@ describe('engineering DOCX & template-driven PDF/HTML export features', () => {
     expect(html).toContain('counter(pages)')
     expect(html).toContain('border-top: 1.5pt solid #1e293b')
     expect(html).toContain('"宋体"')
+  })
+
+  it('applies featureOverride and referenceDocxPath end-to-end across exportWriteDocument, Paged.js CSS, and pdf-lib bookmarks', async () => {
+    const sourcePath = join(workspaceRoot, 'override-scheme.md')
+    const refDocxPath = join(workspaceRoot, 'corporate-ref.docx')
+    const outDocxPath = join(workspaceRoot, 'override-out.docx')
+    const imgPath = join(workspaceRoot, 'chart.png')
+    await writeFile(imgPath, TINY_PNG)
+
+    const md = [
+      '---',
+      'title: 运营期长期变形监测方案',
+      'projectCode: RW-V070',
+      'author: 轨交监测总工办',
+      '---',
+      '# 工程概况',
+      '',
+      '## 监测依据',
+      '',
+      '![沉降监测点布置图](./chart.png)',
+      '',
+      '表：监测控制指标汇总',
+      '',
+      '| 监测项目 | 预警值 |',
+      '| --- | --- |',
+      '| 轨道沉降 | 8 mm |',
+      '',
+      '<!-- landscape:start -->',
+      '',
+      '## 横版成果总表',
+      '',
+      '| 点号 | 初值 | 累计 |',
+      '| --- | --- | --- |',
+      '| DB-01 | 0.00 | -1.20 |',
+      '',
+      '<!-- landscape:end -->'
+    ].join('\n')
+    await writeFile(sourcePath, md, 'utf8')
+
+    // Generate a reference .docx with distinct margins and header
+    const refTemplate = resolveExportTemplate('builtin-engineering-scheme')
+    refTemplate.pageLayout.marginLeft = 1800
+    const refBytes = await buildDocxFromMarkdown({
+      sourcePath,
+      workspaceRoot,
+      content: '---\ntitle: 企业母版页眉\nprojectCode: CORP-REF-01\n---\n# 母版\n',
+      template: refTemplate
+    })
+    await writeFile(refDocxPath, refBytes)
+
+    // Export DOCX with featureOverride disabling cover & TOC while binding referenceDocxPath
+    vi.mocked(dialog.showSaveDialog).mockResolvedValueOnce({ canceled: false, filePath: outDocxPath })
+    const exportRes = await exportWriteDocument({
+      path: sourcePath,
+      workspaceRoot,
+      format: 'docx',
+      content: md,
+      templateId: 'builtin-engineering-scheme',
+      featureOverride: {
+        includeCoverPage: false,
+        includeToc: false,
+        includeHeaderFooter: true,
+        autoNumberHeadings: true,
+        autoNumberCaptions: true,
+        threeLineTable: true
+      },
+      referenceDocxPath: refDocxPath
+    })
+    expect(exportRes.ok).toBe(true)
+
+    const outZip = await JSZip.loadAsync(await readFile(outDocxPath))
+    const outDocXml = await outZip.file('word/document.xml')!.async('string')
+    expect(outDocXml).not.toContain('文档修订记录')
+    expect(outDocXml).not.toContain('TOC \\o')
+    expect(outDocXml).toContain('w:left="1800"')
+
+    // Verify Paged.js CSS & HTML/PDF features via buildWriteExportPreviewHtml
+    const preview = await buildWriteExportPreviewHtml({
+      path: sourcePath,
+      workspaceRoot,
+      content: md,
+      templateId: 'builtin-engineering-scheme',
+      featureOverride: {
+        includeCoverPage: true,
+        includeToc: true,
+        includeHeaderFooter: true,
+        autoNumberHeadings: true,
+        autoNumberCaptions: true,
+        threeLineTable: true
+      },
+      referenceDocxPath: refDocxPath,
+      pdfEngine: 'pagedjs'
+    })
+    expect(preview.ok).toBe(true)
+    if (preview.ok) {
+      expect(preview.landscapeCount).toBe(1)
+      expect(preview.html).toContain('string-set: section-heading content(text)')
+      expect(preview.html).toContain('target-counter(attr(href), page)')
+      expect(preview.html).toContain('display: table-header-group')
+      expect(preview.html).toContain('@page landscape-page')
+      expect(preview.html).toContain('data-landscape="true"')
+      expect(preview.html).toContain('data-engineering-toc="true"')
+      expect(preview.html).toContain('1 工程概况')
+      expect(preview.html).toContain('1.1 监测依据')
+      expect(preview.html).toContain('图 1 沉降监测点布置图')
+      expect(preview.html).toContain('表 1 监测控制指标汇总')
+      expect(preview.html).toContain('CORP-REF-01')
+    }
+
+    // Verify pdf-lib post-processing writes title, author, and native PDF Outline/Bookmarks tree
+    const rawPdf = await PDFDocument.create()
+    rawPdf.addPage()
+    rawPdf.addPage()
+    const rawBytes = Buffer.from(await rawPdf.save())
+    const processed = await postProcessPdfWithMetadataAndOutlines(rawBytes, {
+      title: '运营期长期变形监测方案',
+      author: '轨交监测总工办',
+      pdfEngine: 'pagedjs',
+      headings: [
+        { level: 1, text: '1 工程概况', htmlId: 'h1', pageIndex: 0 },
+        { level: 2, text: '1.1 监测依据', htmlId: 'h2', pageIndex: 0 },
+        { level: 1, text: '2 横版成果总表', htmlId: 'h3', pageIndex: 1 }
+      ]
+    })
+    const reloaded = await PDFDocument.load(processed, { updateMetadata: false })
+    expect(reloaded.getTitle()).toBe('运营期长期变形监测方案')
+    expect(reloaded.getAuthor()).toBe('轨交监测总工办')
+    expect(reloaded.getCreator()).toContain('Paged.js')
+    expect(reloaded.getProducer()).toContain('Paged.js')
+    expect(reloaded.catalog.get(PDFName.of('Outlines'))).toBeDefined()
+    expect(reloaded.catalog.get(PDFName.of('PageMode'))).toBe(PDFName.of('UseOutlines'))
   })
 })

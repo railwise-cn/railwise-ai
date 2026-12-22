@@ -6,9 +6,11 @@ import {
   DESIGN_DOCUMENT_LIMITS,
   DESIGN_ELEMENT_TYPES,
   canvasSizeForFormat,
+  computeConnectorRoute,
   createDesignDocument,
   createDesignElement,
   createDesignPage,
+  duplicateDesignPage,
   formatSvgColor,
   generateDesignElementId,
   generateDesignPageId,
@@ -16,6 +18,7 @@ import {
   nextZIndex,
   normalizeDesignDocument,
   normalizeDesignElement,
+  resolveStrokeDasharray,
   validateDesignDocumentResourceLimits,
   type DesignDocumentV1,
   type DesignElement
@@ -105,8 +108,8 @@ describe('PPTX import report persistence', () => {
 })
 
 describe('元素类型', () => {
-  it('包含 8 种基础类型', () => {
-    expect(DESIGN_ELEMENT_TYPES).toHaveLength(8)
+  it('包含 9 种基础与 V2 类型（含 connector 智能连线）', () => {
+    expect(DESIGN_ELEMENT_TYPES).toHaveLength(9)
     expect(DESIGN_ELEMENT_TYPES).toContain('rect')
     expect(DESIGN_ELEMENT_TYPES).toContain('ellipse')
     expect(DESIGN_ELEMENT_TYPES).toContain('line')
@@ -115,6 +118,7 @@ describe('元素类型', () => {
     expect(DESIGN_ELEMENT_TYPES).toContain('image')
     expect(DESIGN_ELEMENT_TYPES).toContain('preset')
     expect(DESIGN_ELEMENT_TYPES).toContain('group')
+    expect(DESIGN_ELEMENT_TYPES).toContain('connector')
   })
 })
 
@@ -720,5 +724,110 @@ describe('Design document resource limits', () => {
       ok: false,
       message: expect.stringContaining('8 MiB')
     })
+  })
+})
+
+describe('DesignDocumentV2 矢量扩展与 V1 向后兼容', () => {
+  it('归一化保留 V2 属性（rx/ry、strokeDasharray、markerStart/End、gradient、shadow、surveyMeta、cadUnderlays）', () => {
+    const doc = createDesignDocument({ name: 'V2 工程图' })
+    const rect = createDesignElement('rect', {
+      id: 'el_rect_v2',
+      x: 50,
+      y: 60,
+      w: 200,
+      h: 120,
+      rx: 12,
+      ry: 12,
+      stroke: '1E3A5F',
+      strokeWidth: 2,
+      strokeDasharray: 'centerline',
+      gradient: {
+        type: 'linear',
+        angle: 45,
+        stops: [
+          { offset: 0, color: '1E3A5F' },
+          { offset: 100, color: '38BDF8', opacity: 0.8 }
+        ]
+      },
+      shadow: { offsetX: 2, offsetY: 4, blur: 10, color: '0F172A', opacity: 0.25 },
+      surveyMeta: {
+        symbolId: 'settlement-point',
+        pointId: 'DBC-01',
+        category: '变形监测点',
+        mileage: 'K12+350',
+        northM: 3451200.5,
+        eastM: 512340.25
+      }
+    })
+    doc.pages[0]!.elements.push(rect)
+    doc.pages[0]!.cadUnderlays = [
+      {
+        id: 'cad_1',
+        name: '区间平面图',
+        sourceFileName: 'tunnel.dxf',
+        scale: 1,
+        offsetX: 0,
+        offsetY: 0,
+        visible: true,
+        opacity: 0.8,
+        hiddenLayers: ['GRID']
+      }
+    ]
+
+    const restored = normalizeDesignDocument(JSON.parse(JSON.stringify(doc)))
+    expect(restored).not.toBeNull()
+    const el = restored!.pages[0]!.elements[0]!
+    expect(el.rx).toBe(12)
+    expect(el.ry).toBe(12)
+    expect(el.strokeDasharray).toBe(resolveStrokeDasharray('centerline'))
+    expect(el.gradient?.angle).toBe(45)
+    expect(el.gradient?.stops).toHaveLength(2)
+    expect(el.shadow).toEqual({ offsetX: 2, offsetY: 4, blur: 10, color: '0F172A', opacity: 0.25 })
+    expect(el.surveyMeta).toMatchObject({ pointId: 'DBC-01', mileage: 'K12+350' })
+    expect(restored!.pages[0]!.cadUnderlays).toHaveLength(1)
+    expect(restored!.pages[0]!.cadUnderlays?.[0]?.hiddenLayers).toEqual(['GRID'])
+  })
+
+  it('computeConnectorRoute 支持 straight / orthogonal / curved 路由并随节点移动自动重算', () => {
+    const a = createDesignElement('rect', { id: 'node_a', x: 100, y: 100, w: 120, h: 60 })
+    const b = createDesignElement('rect', { id: 'node_b', x: 400, y: 240, w: 120, h: 60 })
+    const conn = createDesignElement('connector', {
+      id: 'conn_1',
+      fromElementId: a.id,
+      toElementId: b.id,
+      routing: 'orthogonal',
+      markerEnd: 'arrow'
+    })
+
+    const ortho = computeConnectorRoute(conn, [a, b, conn])
+    expect(ortho.start).toEqual({ x: 220, y: 130 }) // right center of node_a
+    expect(ortho.end).toEqual({ x: 400, y: 270 }) // left center of node_b
+    expect(ortho.pathData).toContain('M 220 130')
+    expect(ortho.points.length).toBeGreaterThanOrEqual(4)
+
+    const straight = computeConnectorRoute({ ...conn, routing: 'straight' }, [a, b, conn])
+    expect(straight.pathData).toBe('M 220 130 L 400 270')
+
+    const curved = computeConnectorRoute({ ...conn, routing: 'curved' }, [a, b, conn])
+    expect(curved.pathData).toContain('C ')
+  })
+
+  it('duplicateDesignPage 自动重写 connector 的 fromElementId / toElementId 引用', () => {
+    const page = createDesignPage()
+    const a = createDesignElement('rect', { id: 'el_a', x: 10, y: 10, w: 80, h: 50, zIndex: 0 })
+    const b = createDesignElement('rect', { id: 'el_b', x: 200, y: 10, w: 80, h: 50, zIndex: 1 })
+    const conn = createDesignElement('connector', {
+      id: 'el_c',
+      fromElementId: a.id,
+      toElementId: b.id,
+      zIndex: 2
+    })
+    page.elements = [a, b, conn]
+    const dup = duplicateDesignPage(page)
+    const dupConn = dup.elements.find((e) => e.type === 'connector')!
+    expect(dupConn.fromElementId).not.toBe(a.id)
+    expect(dupConn.toElementId).not.toBe(b.id)
+    expect(dup.elements.some((e) => e.id === dupConn.fromElementId)).toBe(true)
+    expect(dup.elements.some((e) => e.id === dupConn.toElementId)).toBe(true)
   })
 })

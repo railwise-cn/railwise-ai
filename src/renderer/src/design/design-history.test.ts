@@ -7,10 +7,11 @@ import {
   commitHistorySnapshot,
   createDesignHistoryState,
   endTransientChange,
+  getDesignHistoryStats,
   redoHistory,
   undoHistory
 } from './design-history'
-import { createDesignDocument, createDesignElement } from '@shared/design-document'
+import { createDesignDocument, createDesignElement, createDesignPage } from '@shared/design-document'
 
 /** 创建一个带元素的测试文档 */
 function makeDoc(elementCount = 1): any {
@@ -188,5 +189,51 @@ describe('design-history - 空操作安全', () => {
     const h = createDesignHistoryState()
     const { restoredDoc } = redoHistory(h, makeDoc(1))
     expect(restoredDoc).toBeNull()
+  })
+})
+
+describe('design-history - 页面级与图元级结构共享补丁', () => {
+  it('多页大画布局部修改仅快照变更页与变更元素，未变更页面和元素跨条目共享引用', () => {
+    const doc = createDesignDocument({ name: '多页大型图纸' })
+    for (let p = 0; p < 5; p += 1) {
+      const page = p === 0 ? doc.pages[0]! : createDesignPage({ name: `Page ${p + 1}` })
+      for (let e = 0; e < 40; e += 1) {
+        page.elements.push(createDesignElement('rect', { id: `p${p}_el_${e}`, x: e * 10, y: p * 10, zIndex: e }))
+      }
+      if (p > 0) doc.pages.push(page)
+    }
+
+    let h = createDesignHistoryState()
+    let current = doc
+    for (let step = 0; step < 6; step += 1) {
+      h = commitHistorySnapshot(h, current)
+      // Immutably modify ONLY 1 element on page 0; pages 1..4 and 39 other elements on page 0 stay identical
+      const nextPage0 = {
+        ...current.pages[0]!,
+        elements: current.pages[0]!.elements.map((el, idx) =>
+          idx === 0 ? { ...el, x: el.x + 15 } : el
+        )
+      }
+      current = {
+        ...current,
+        revision: current.revision + 1,
+        pages: [nextPage0, ...current.pages.slice(1)]
+      }
+    }
+
+    const stats = getDesignHistoryStats(h)
+    expect(stats.undoCount).toBe(6)
+    // 6 commits * 5 pages = 30 page slots, yet pages 1..4 are shared (only 4 + 6 = 10 unique page snapshots!)
+    expect(stats.totalPageSlots).toBe(30)
+    expect(stats.uniquePageObjects).toBe(10)
+    // 6 commits * 200 elements = 1200 slots, yet 199 unchanged elements are shared across commits!
+    expect(stats.totalElementSlots).toBe(1200)
+    expect(stats.uniqueElementObjects).toBe(205)
+
+    // Undo restores exact x coordinate on page 0 step by step
+    const u1 = undoHistory(h, current)
+    expect(u1.restoredDoc!.pages[0]!.elements[0]!.x).toBe(75)
+    const u2 = undoHistory(u1.history, u1.restoredDoc!)
+    expect(u2.restoredDoc!.pages[0]!.elements[0]!.x).toBe(60)
   })
 })

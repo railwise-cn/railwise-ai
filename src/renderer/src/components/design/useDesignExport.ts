@@ -326,7 +326,10 @@ export function useDesignExport(options: {
           workspaceRoot: writeSnapshot.workspaceRoot,
           currentFilePath: writeSnapshot.activeFilePath,
           fileName: `${designExportFileStem(document.name)}-${pageTag}.${effectiveFormat}`,
-          dataBase64
+          dataBase64,
+          format: effectiveFormat,
+          designDocumentId: document.id,
+          designPageId: page.id
         })
         if (!result.ok) {
           setOperationNotice({ tone: 'error', message: result.message })
@@ -365,10 +368,11 @@ export function useDesignExport(options: {
               caption,
               markdownPath: result.markdownPath
             })
+            const blockWithManifest = result.figureMarker ? `${result.figureMarker}\n${linkedBlock}` : linkedBlock
             const insertion = insertDesignMarkdownIntoWrite(
               latest.fileContent,
               writeSnapshot.selection,
-              linkedBlock
+              blockWithManifest
             )
             if (!insertion.ok) {
               await cleanupAsset(result.path)
@@ -379,7 +383,9 @@ export function useDesignExport(options: {
           }
         } else {
           const altText = (insertOptions?.caption?.trim() || page.name || document.name).replaceAll(']', '\\]')
-          const reference = `![${altText}](${result.markdownPath})`
+          const reference = result.figureMarker
+            ? `${result.figureMarker}\n![${altText}](${result.markdownPath})`
+            : `![${altText}](${result.markdownPath})`
           const insertion = insertDesignMarkdownIntoWrite(latest.fileContent, writeSnapshot.selection, reference)
           if (!insertion.ok) {
             await cleanupAsset(result.path)

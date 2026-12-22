@@ -21,6 +21,45 @@ type SourceReference = { path: string; sha256: string; revision: string; workspa
 type ExportFormat = 'docx' | 'pdf' | 'html'
 type ExportItem = { format: ExportFormat; status: 'exported' | 'failed' | 'outcome_unknown' | 'pending_export'; path?: string; sha256?: string; size?: number; message?: string }
 
+type ResolvedDeliverySession = {
+  ownerId: string
+  workspaceRoot: string
+  templateId?: string
+  sessionKind: 'task' | 'writing'
+}
+
+/**
+ * Resolve the active delivery owner: prefers an active TaskRun bound to this thread,
+ * and falls back cleanly to a Writing workspace session when no TaskRun is active
+ * (as long as the turn has a valid writable workspace and no revoked task authority).
+ */
+function resolveDeliverySession(
+  repository: TaskRunRepository,
+  context: ToolHostContext,
+  options: { allowReadOnly?: boolean } = {}
+): ResolvedDeliverySession | null {
+  const task = repository.findActiveByThread(context.threadId)
+  if (task) {
+    if (task.authority?.revokedAt) return null
+    return {
+      ownerId: task.id,
+      workspaceRoot: task.workspaceRoot,
+      templateId: task.templateId,
+      sessionKind: 'task'
+    }
+  }
+  const workspace = context.workspace?.trim() ?? ''
+  const threadId = context.threadId?.trim() ?? ''
+  if (!workspace || !threadId) return null
+  if (!options.allowReadOnly && context.sandboxMode === 'read-only') return null
+  const sessionOwner = `write-${hash(threadId).slice(0, 16)}`
+  return {
+    ownerId: sessionOwner,
+    workspaceRoot: workspace,
+    sessionKind: 'writing'
+  }
+}
+
 /** Historical task roots may be aliases; filesystem authority belongs to this Turn. */
 async function deliveryWorkspaceContext(taskWorkspace: string, context: ToolHostContext): Promise<ToolHostContext> {
   if (!taskWorkspace.trim() || !context.workspace.trim() || await realpath(taskWorkspace) !== await realpath(context.workspace)) {
@@ -130,17 +169,17 @@ export function buildDocumentDeliveryToolProviders(repository: TaskRunRepository
       }, required: ['path', 'idempotency_key'], anyOf: [{ required: ['content'] }, { required: ['base_candidate_path', 'expected_candidate_hash', 'section_patches'] }], additionalProperties: false
     },
     execute: async (args, context) => {
-      const task = repository.findActiveByThread(context.threadId)
-      if (!task || task.authority?.revokedAt) return { output: { error: 'No authorized active delivery task for this turn.' }, isError: true }
+      const session = resolveDeliverySession(repository, context)
+      if (!session) return { output: { error: 'No authorized active delivery task or writable writing session for this turn.' }, isError: true }
       const rawPath = typeof args.path === 'string' ? args.path.trim() : ''
       let content = typeof args.content === 'string' ? args.content : ''
       const key = typeof args.idempotency_key === 'string' ? args.idempotency_key.trim() : ''
       if (!rawPath || !key) return { output: { error: 'path and idempotency_key are required' }, isError: true }
       if (!/\.(?:md|mdx|markdown)$/i.test(rawPath)) return { output: { error: 'Delivery candidates must be Markdown files.' }, isError: true }
       if (Buffer.byteLength(content, 'utf8') > MAX_DOCUMENT_BYTES) return { output: { error: 'Candidate is too large.' }, isError: true }
-      const scopedContext = await deliveryWorkspaceContext(task.workspaceRoot, context)
+      const scopedContext = await deliveryWorkspaceContext(session.workspaceRoot, context)
       const root = resolve(scopedContext.workspace)
-      const sidecar = resolve(root, '.workwise', 'delivery-candidates', task.id)
+      const sidecar = resolve(root, '.workwise', 'delivery-candidates', session.ownerId)
       const target = resolve(sidecar, rawPath)
       const rel = relative(sidecar, target)
       if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || resolve(target) === sidecar) return { output: { error: 'Candidate path escapes its task sidecar.' }, isError: true }
@@ -177,7 +216,7 @@ export function buildDocumentDeliveryToolProviders(repository: TaskRunRepository
       const images = await normalizeCandidateImages(content, target, scopedContext)
       content = images.content
       const operation = repository.beginOperation({
-        ownerId: task.id,
+        ownerId: session.ownerId,
         idempotencyKey: key,
         kind: 'document_candidate',
         request: { path: rel, contentHash: hash(content), targetPath: args.target_path, sources: args.source_refs ?? [], baseCandidatePath, baseCandidateHash, sectionPatches: args.section_patches },
@@ -191,12 +230,14 @@ export function buildDocumentDeliveryToolProviders(repository: TaskRunRepository
           return { output: { error: existing.error ?? 'Previous candidate operation requires inspection before retrying.' }, isError: true }
         }
       }
-      repository.finishOperation(task.id, key, { status: 'running' }, new Date().toISOString())
+      repository.finishOperation(session.ownerId, key, { status: 'running' }, new Date().toISOString())
       try {
         // Validate the final candidate path, including existing symlink parents,
         // before creating directories or writing the file.
         const safeTarget = await resolveWorkspacePath(relative(root, target), scopedContext)
-        const bundle = options.contextRuntime?.repository.latestContextBundleForTurn(task.id, context.turnId)
+        const bundle = session.sessionKind === 'task'
+          ? options.contextRuntime?.repository.latestContextBundleForTurn(session.ownerId, context.turnId)
+          : undefined
         if (bundle?.stale) throw new Error('A source changed after it was read into this task context. Read the affected source again before generating a candidate.')
         const requestedSources = Array.isArray(args.source_refs) ? args.source_refs.filter(item => item && typeof item === 'object').slice(0, 500) as Array<Record<string, unknown>> : []
         const inheritedSources = Array.isArray(previousMetadata?.sources) ? previousMetadata.sources.filter(item => item && typeof item === 'object').slice(0, 500) as Array<Record<string, unknown>> : []
@@ -246,7 +287,7 @@ export function buildDocumentDeliveryToolProviders(repository: TaskRunRepository
         await mkdir(dirname(safeTarget.absolutePath), { recursive: true })
         const safeMetadata = await resolveWorkspacePath(`${safeTarget.relativePath}.sources.json`, scopedContext)
         const metadataPath = safeMetadata.absolutePath
-        const metadata = { schemaVersion: 1, taskId: task.id, templateId: task.templateId, operationKey: key, candidateHash: hash(content), candidateVersion: previousMetadata && typeof previousMetadata.candidateVersion === 'number' ? previousMetadata.candidateVersion + 1 : 1, sources: sourceRefs, sections: sectionDependencies, targetPath, targetRevision: baseline?.revision ?? null, baseline, contextBundleId: bundle?.id, supersedesCandidatePath: baseCandidatePath, supersedesCandidateHash: baseCandidateHash, patchedSections: [...patchedSectionIds], createdAt: new Date().toISOString() }
+        const metadata = { schemaVersion: 1, taskId: session.ownerId, sessionKind: session.sessionKind, templateId: session.templateId, operationKey: key, candidateHash: hash(content), candidateVersion: previousMetadata && typeof previousMetadata.candidateVersion === 'number' ? previousMetadata.candidateVersion + 1 : 1, sources: sourceRefs, sections: sectionDependencies, targetPath, targetRevision: baseline?.revision ?? null, baseline, contextBundleId: bundle?.id, supersedesCandidatePath: baseCandidatePath, supersedesCandidateHash: baseCandidateHash, patchedSections: [...patchedSectionIds], createdAt: new Date().toISOString() }
         await writeExclusive(safeTarget.absolutePath, content).catch(async error => {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
           const previous = await readBounded(safeTarget.relativePath, scopedContext)
@@ -254,25 +295,25 @@ export function buildDocumentDeliveryToolProviders(repository: TaskRunRepository
           if (previous.snapshot.content !== content || oldMetadata.operationKey !== key) throw new Error('Candidate already exists; use a new idempotency key and path.')
         })
         await writeExclusive(metadataPath, JSON.stringify(metadata))
-        const result = { status: 'candidate', generatedFiles: [{ relativePath: safeTarget.relativePath, format: 'md', sha256: metadata.candidateHash }], path: safeTarget.relativePath, taskId: task.id, sources: sourceRefs, sections: sectionDependencies, targetPath, targetRevision: metadata.targetRevision, candidateHash: metadata.candidateHash, candidateVersion: metadata.candidateVersion, supersedesCandidatePath: baseCandidatePath, supersedesCandidateHash: baseCandidateHash, contextBundleId: bundle?.id }
-        repository.finishOperation(task.id, key, { status: 'succeeded', result }, new Date().toISOString())
+        const result = { status: 'candidate', sessionKind: session.sessionKind, generatedFiles: [{ relativePath: safeTarget.relativePath, format: 'md', sha256: metadata.candidateHash }], path: safeTarget.relativePath, taskId: session.ownerId, sources: sourceRefs, sections: sectionDependencies, targetPath, targetRevision: metadata.targetRevision, candidateHash: metadata.candidateHash, candidateVersion: metadata.candidateVersion, supersedesCandidatePath: baseCandidatePath, supersedesCandidateHash: baseCandidateHash, contextBundleId: bundle?.id }
+        repository.finishOperation(session.ownerId, key, { status: 'succeeded', result }, new Date().toISOString())
         return { output: result }
       } catch (error) {
-        repository.finishOperation(task.id, key, { status: 'failed', error: error instanceof Error ? error.message : String(error) }, new Date().toISOString())
+        repository.finishOperation(session.ownerId, key, { status: 'failed', error: error instanceof Error ? error.message : String(error) }, new Date().toISOString())
         throw error
       }
     }
   })
   const readSources = defineLocalTool({
     name: 'read_delivery_sources',
-    description: 'List and read bounded Markdown sources supplied for the current delivery task.',
+    description: 'List and read bounded Markdown sources supplied for the current delivery task or writing workspace session.',
     policy: 'auto',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, max_bytes: { type: 'integer', minimum: 1, maximum: 200000 } }, required: ['path'], additionalProperties: false },
     execute: async (args, context) => {
       const path = typeof args.path === 'string' ? args.path : ''
-      const task = repository.findActiveByThread(context.threadId)
-      if (!task || task.authority?.revokedAt) return { output: { error: 'No authorized active delivery task.' }, isError: true }
-      const scopedContext = await deliveryWorkspaceContext(task.workspaceRoot, context)
+      const session = resolveDeliverySession(repository, context, { allowReadOnly: true })
+      if (!session) return { output: { error: 'No authorized active delivery task or writing session.' }, isError: true }
+      const scopedContext = await deliveryWorkspaceContext(session.workspaceRoot, context)
       const resolved = await resolveWorkspacePath(path, scopedContext)
       const maxBytes = typeof args.max_bytes === 'number' ? Math.min(200_000, Math.max(1, Math.trunc(args.max_bytes))) : 100_000
       const read = await readBounded(resolved.relativePath, scopedContext, maxBytes)

@@ -1664,6 +1664,18 @@ async function buildDocxFromMarkdownInner(options: {
     if (refMeta?.headerText && !frontmatterData.headerText) {
       frontmatterData = { ...frontmatterData, headerText: refMeta.headerText }
     }
+    if (refMeta?.asciiFont || refMeta?.eastAsiaFont) {
+      for (const elementKey of ['h1', 'h2', 'h3', 'p', 'table'] as const) {
+        const currentStyle = template.styles[elementKey]
+        if (!currentStyle) continue
+        if (refMeta.asciiFont) currentStyle.fontFamilyAscii = refMeta.asciiFont
+        if (refMeta.eastAsiaFont) currentStyle.fontFamilyEastAsia = refMeta.eastAsiaFont
+      }
+      if (template.h4Style) {
+        if (refMeta.asciiFont) template.h4Style.fontFamilyAscii = refMeta.asciiFont
+        if (refMeta.eastAsiaFont) template.h4Style.fontFamilyEastAsia = refMeta.eastAsiaFont
+      }
+    }
   }
 
   if (options.plainText) {

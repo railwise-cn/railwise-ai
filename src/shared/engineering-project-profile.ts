@@ -122,6 +122,11 @@ export type SchemeConsistencyIssueCode =
   | 'frequency-missing'
   | 'ai-signoff-forbidden'
   | 'frontmatter-invalid'
+  | 'figure-manifest-unavailable'
+  | 'figure-manifest-drifted'
+  | 'figure-points-missing-in-text'
+  | 'text-points-missing-in-figure'
+  | 'figure-category-count-mismatch'
 
 export interface SchemeConsistencyIssue {
   code: SchemeConsistencyIssueCode
