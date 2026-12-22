@@ -520,7 +520,7 @@ export function MonitoringAdvancedWorkbench({
 
           <div
             data-testid="signal-svg-container"
-            className="overflow-x-auto rounded-xl border border-ds-border-muted bg-white p-3"
+            className="overflow-x-auto rounded-xl border border-ds-border-muted bg-white p-3 [&>svg]:h-auto [&>svg]:w-full"
             dangerouslySetInnerHTML={{ __html: signalSvg }}
           />
           <p className="text-[12px] text-ds-muted">{signalResult.thermalSeparation.summaryZh}</p>
@@ -588,7 +588,7 @@ export function MonitoringAdvancedWorkbench({
           </div>
 
           <div
-            className="overflow-x-auto rounded-xl border border-ds-border-muted bg-white p-3"
+            className="overflow-x-auto rounded-xl border border-ds-border-muted bg-white p-3 [&>svg]:h-auto [&>svg]:w-full"
             dangerouslySetInnerHTML={{ __html: forecastSvg }}
           />
 
@@ -724,12 +724,12 @@ export function MonitoringAdvancedWorkbench({
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="space-y-2 rounded-xl border border-ds-border-muted bg-ds-subtle p-3">
               <p className="text-[12.5px] font-semibold text-ds-ink">{isZh ? 'Peck 高斯沉降槽拟合与地层损失率' : 'Peck Gaussian Trough'}</p>
-              <div className="overflow-x-auto rounded-lg bg-white p-2" dangerouslySetInnerHTML={{ __html: profileClearanceBundle.peck.svg }} />
+              <div className="overflow-x-auto rounded-lg bg-white p-2 [&>svg]:h-auto [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: profileClearanceBundle.peck.svg }} />
               <p data-testid="peck-summary-text" className="text-[11.5px] text-ds-muted">{profileClearanceBundle.peck.summaryZh}</p>
             </div>
             <div className="space-y-2 rounded-xl border border-ds-border-muted bg-ds-subtle p-3">
               <p className="text-[12.5px] font-semibold text-ds-ink">{isZh ? 'GB 50157 地铁断面限界侵限包络' : 'Metro Clearance Envelope'}</p>
-              <div className="overflow-x-auto rounded-lg bg-white p-2" dangerouslySetInnerHTML={{ __html: profileClearanceBundle.clearance.clearanceSvg }} />
+              <div className="overflow-x-auto rounded-lg bg-white p-2 [&>svg]:h-auto [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: profileClearanceBundle.clearance.clearanceSvg }} />
               <p className="text-[11.5px] text-ds-muted">{profileClearanceBundle.clearance.summaryZh}</p>
             </div>
           </div>
@@ -764,7 +764,7 @@ export function MonitoringAdvancedWorkbench({
 
             <div className="space-y-2 rounded-xl border border-ds-border-muted bg-ds-subtle p-3">
               <p className="text-[12.5px] font-semibold text-ds-ink">{isZh ? '深层测斜校验和/螺旋/管口联测 & SAA 双端闭合' : 'Deep Inclinometer & SAA Audit'}</p>
-              <div className="overflow-x-auto rounded-lg bg-white p-2" dangerouslySetInnerHTML={{ __html: profileClearanceBundle.incSvg }} />
+              <div className="overflow-x-auto rounded-lg bg-white p-2 [&>svg]:h-auto [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: profileClearanceBundle.incSvg }} />
               <p className="text-[11px] text-ds-muted">{profileClearanceBundle.inclinometer.summaryZh}</p>
               <p className="text-[11px] text-ds-muted">{profileClearanceBundle.saa.summaryZh}</p>
             </div>

@@ -731,16 +731,16 @@ export function SurveyFieldCalcWorkbench({
                   className="w-full rounded border border-ds-border bg-ds-card px-2 py-1 font-mono text-[11.5px]"
                 />
               </label>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-[minmax(98px,1.25fr)_1fr_1fr] gap-1.5">
                 <label className="space-y-1">
                   <span className="block text-[11px] text-ds-muted">坐标系</span>
                   <select
                     value={axisOrder}
                     onChange={(e) => setAxisOrder(e.target.value as SurveyAxisOrder)}
-                    className="w-full rounded border border-ds-border bg-ds-card px-1.5 py-1 text-[11.5px]"
+                    className="w-full rounded border border-ds-border bg-ds-card py-1 pl-1.5 pr-6 text-[11.5px]"
                   >
-                    <option value="NE">NE (测量)</option>
-                    <option value="EN">EN (CAD)</option>
+                    <option value="NE">NE(测量)</option>
+                    <option value="EN">EN(CAD)</option>
                   </select>
                 </label>
                 <label className="space-y-1">

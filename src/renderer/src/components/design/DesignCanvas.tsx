@@ -755,6 +755,23 @@ export function DesignCanvas({
     }
   }, [finishPointerInteraction, pointerActive, processPointerMove])
 
+  const isMeasureMode = activeTool === 'measure-distance' || activeTool === 'measure-area'
+  const isDrawMode = DRAW_TOOLS.has(activeTool)
+  const mPerPx = surveyMetersPerCanvasPixel(gridScale)
+
+  const measureSummary = useMemo(() => {
+    if (!isMeasureMode || measurePoints.length === 0) return null
+    const pts = pointerSvgPos ? [...measurePoints, pointerSvgPos] : measurePoints
+    let totalPx = 0
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      totalPx += Math.hypot(pts[i + 1]!.x - pts[i]!.x, pts[i + 1]!.y - pts[i]!.y)
+    }
+    const totalMeters = totalPx * mPerPx
+    const areaPx2 = activeTool === 'measure-area' ? computePolygonAreaPx2(pts) : 0
+    const areaM2 = areaPx2 * mPerPx * mPerPx
+    return { pts, totalPx, totalMeters, areaPx2, areaM2 }
+  }, [activeTool, isMeasureMode, mPerPx, measurePoints, pointerSvgPos])
+
   if (!document || !activePageId) return null
   const page = activePage
   if (!page) return null
@@ -791,10 +808,6 @@ export function DesignCanvas({
     const maxY = Math.max(...boxes.map((b) => b.y + b.h))
     return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) }
   })()
-
-  const isMeasureMode = activeTool === 'measure-distance' || activeTool === 'measure-area'
-  const isDrawMode = DRAW_TOOLS.has(activeTool)
-  const mPerPx = surveyMetersPerCanvasPixel(gridScale)
 
   const handleBackgroundClick = (event: React.MouseEvent<SVGSVGElement>): void => {
     if (suppressNextBgClickRef.current) {
@@ -1112,19 +1125,6 @@ export function DesignCanvas({
     }))
     setCoordEntry('')
   }
-
-  const measureSummary = useMemo(() => {
-    if (!isMeasureMode || measurePoints.length === 0) return null
-    const pts = pointerSvgPos ? [...measurePoints, pointerSvgPos] : measurePoints
-    let totalPx = 0
-    for (let i = 0; i + 1 < pts.length; i += 1) {
-      totalPx += Math.hypot(pts[i + 1]!.x - pts[i]!.x, pts[i + 1]!.y - pts[i]!.y)
-    }
-    const totalMeters = totalPx * mPerPx
-    const areaPx2 = activeTool === 'measure-area' ? computePolygonAreaPx2(pts) : 0
-    const areaM2 = areaPx2 * mPerPx * mPerPx
-    return { pts, totalPx, totalMeters, areaPx2, areaM2 }
-  }, [activeTool, isMeasureMode, mPerPx, measurePoints, pointerSvgPos])
 
   const canvasCursor = isPanning
     ? 'grabbing'

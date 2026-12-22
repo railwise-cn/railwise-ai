@@ -485,7 +485,12 @@ export function WriteExportDialog({
         if (event.target === event.currentTarget && !exporting) onClose()
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-6xl min-w-0 flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_28px_80px_rgba(15,23,42,0.28)]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('writeExportDialogTitle')}
+        className="flex max-h-[90vh] w-full max-w-6xl min-w-0 flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card shadow-[0_28px_80px_rgba(15,23,42,0.28)]"
+      >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
