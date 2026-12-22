@@ -348,9 +348,12 @@ export class ManagedCuaDriverRuntime {
     const executable = cfg.executablePath!
     const isMac = process.platform === 'darwin'
     const hostBundleId = this.options.hostBundleId || DEFAULT_MAC_HOST_BUNDLE_ID
-    const args = isMac && cfg.source === 'managed'
-      ? ['mcp', '--direct', '--embedded', '--host-bundle-id', hostBundleId]
-      : ['mcp']
+    const args = buildCuaDriverMcpArgs({
+      platform: process.platform,
+      source: cfg.source,
+      version: cfg.version,
+      hostBundleId
+    })
     const env: Record<string, string> = scrubbedDriverEnv()
     if (isMac && cfg.source === 'managed') {
       env.CUA_DRIVER_EMBEDDED = '1'
@@ -361,7 +364,7 @@ export class ManagedCuaDriverRuntime {
       args,
       env
     })
-    const client = new Client({ name: 'railwise-cua-driver', version: '0.6.4' }, { capabilities: {} })
+    const client = new Client({ name: 'railwise-cua-driver', version: '0.7.0' }, { capabilities: {} })
     const handle: ManagedCuaDriverClientHandle = {
       callTool: (input, options) => client.callTool(input, undefined, options),
       close: async () => {
@@ -403,6 +406,32 @@ export class ManagedCuaDriverRuntime {
       await active.close().catch(() => undefined)
     }
   }
+}
+
+export function supportsLegacyMcpFlag(source: 'managed' | 'system' | undefined, version: string | undefined): boolean {
+  if (source === 'managed') return true
+  if (!version) return false
+  const match = version.match(/^(\d+)\.(\d+)\.(\d+)/)
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  return major > 0 || minor >= 80
+}
+
+export function buildCuaDriverMcpArgs(input: {
+  platform: NodeJS.Platform | string
+  source?: 'managed' | 'system'
+  version?: string
+  hostBundleId: string
+}): string[] {
+  const isMac = input.platform === 'darwin'
+  if (isMac && input.source === 'managed') {
+    return ['mcp', '--direct', '--embedded', '--host-bundle-id', input.hostBundleId]
+  }
+  if (!isMac && supportsLegacyMcpFlag(input.source, input.version)) {
+    return ['mcp', '--legacy-mcp']
+  }
+  return ['mcp']
 }
 
 function scrubbedDriverEnv(): Record<string, string> {

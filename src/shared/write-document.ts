@@ -99,7 +99,28 @@ export type CheckedDocumentWriteResult =
 export type DocumentHistoryPayload = DocumentReadPayload & { id: string }
 export type DocumentRestorePayload = DocumentHistoryPayload & { expectedRevision: DocumentRevision | null }
 export type DocumentCommentAnchor = { from: number; to: number; text: string }
-export type DocumentComment = {
+export type CommentSeverity = 'major' | 'minor' | 'suggestion'
+export type CommentDisposition = 'pending' | 'accepted' | 'partially-accepted' | 'rejected'
+export type CommentCategory = 'technical' | 'standard' | 'data' | 'formatting' | 'editorial' | 'other'
+
+export type ExpertReviewCommentMetadata = {
+  headingPath?: string[]
+  paragraphFingerprint?: string
+  prefixContext?: string
+  suffixContext?: string
+  reviewer?: string
+  authorRole?: string
+  reviewRound?: number
+  severity?: CommentSeverity
+  category?: CommentCategory | string
+  disposition?: CommentDisposition
+  responseNote?: string
+  resolution?: string
+  revisedLocation?: string
+  standardRef?: string
+}
+
+export type DocumentComment = ExpertReviewCommentMetadata & {
   id: string
   path: string
   text: string
@@ -108,8 +129,92 @@ export type DocumentComment = {
   createdAt: string
   updatedAt: string
 }
-export type DocumentCommentCreatePayload = DocumentReadPayload & { text: string; anchor: DocumentCommentAnchor }
-export type DocumentCommentUpdatePayload = DocumentReadPayload & { id: string; status: DocumentComment['status'] }
+
+export type ExpertReviewComment = DocumentComment
+
+export type DocumentCommentCreatePayload = DocumentReadPayload &
+  ExpertReviewCommentMetadata & {
+    text: string
+    anchor: DocumentCommentAnchor
+  }
+
+export type DocumentCommentUpdatePayload = DocumentReadPayload &
+  ExpertReviewCommentMetadata & {
+    id: string
+    status?: DocumentComment['status']
+  }
+
+export type ImportedDocxComment = {
+  commentId: string
+  author: string
+  date?: string
+  text: string
+  quotedText?: string
+  reviewRound?: number
+}
+
+export type ImportDocxCommentsPayload = DocumentReadPayload & {
+  /** Optional explicit .docx path; if omitted and docxBase64 is omitted, opens native file dialog. */
+  docxPath?: string
+  /** Optional base64-encoded .docx payload (useful for drag/drop or renderer file inputs). */
+  docxBase64?: string
+  reviewRound?: number
+}
+
+export type ImportDocxCommentsResult =
+  | {
+      ok: true
+      canceled?: false
+      imported: ImportedDocxComment[]
+      persisted: ExpertReviewComment[]
+      unanchored: ImportedDocxComment[]
+    }
+  | {
+      ok: false
+      canceled?: boolean
+      message?: string
+    }
+
+export type ExportReviewResponseTablePayload = DocumentReadPayload & {
+  docTitle?: string
+}
+
+export type ExportReviewResponseTableResult = {
+  ok: true
+  title: string
+  markdown: string
+  stats: {
+    total: number
+    accepted: number
+    partiallyAccepted: number
+    rejected: number
+    pending: number
+    resolved: number
+  }
+}
+
+export type ImportDocumentToMarkdownPayload = {
+  workspaceRoot: string
+  /** Optional source file path (.docx / .pdf). If omitted, opens native file picker. */
+  sourcePath?: string
+}
+
+export type ImportDocumentToMarkdownResult =
+  | {
+      ok: true
+      canceled?: false
+      markdownPath: string
+      relativePath: string
+      sourcePath: string
+      extractedImages: number
+      engine: string
+      warnings: string[]
+    }
+  | {
+      ok: false
+      canceled?: boolean
+      message?: string
+    }
 export type DocumentSemanticsPayload = DocumentReadPayload & { content?: string }
 export type DocumentLinkState = MarkdownLink & {
   resolvedPath: string | null

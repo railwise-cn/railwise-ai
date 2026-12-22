@@ -4,5 +4,23 @@
   "repo": "taste-skill",
   "path": "skills/taste-skill",
   "ref": "main",
-  "autoUpdate": false
+  "installedSha": "bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb",
+  "autoUpdate": false,
+  "slimmed": true,
+  "includePaths": [
+    "SKILL.md",
+    "references",
+    "subskills"
+  ],
+  "excludedPaths": [
+    "assets/",
+    "library/",
+    "scripts/",
+    "tools/"
+  ],
+  "upstreamVersion": "v2.6.0",
+  "upstreamRelease": "https://github.com/Leonxlnx/taste-skill/releases/tag/v2.6.0",
+  "upstreamSource": "https://github.com/Leonxlnx/taste-skill/tree/bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb/skills/taste-skill",
+  "slimNotes": "Controlled slim snapshot of taste-skill v2.6.0 (commit bada7b70eb0c). Retains SKILL.md, all references, and subskills; excludes ~106 MiB showcase assets, >1 MiB library/patterns.json, and >1 MiB scripts/consistency.mjs to remain within desktop package limits.",
+  "upgradedAt": "2026-12-22"
 }

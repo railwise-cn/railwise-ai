@@ -29,8 +29,8 @@ export type PptxEditorAdapter = {
 export const PPTX_EDITOR_SOURCE = Object.freeze({
   name: 'pptx-vanilla-viewer',
   repository: 'https://github.com/ChristopherVR/ooxml',
-  ref: '9ff78cf6a7c65dbeabb84a89a1099af4258decc7',
-  version: '3.80.0',
+  ref: '4db618526a5a5d69b2390dbd0f7904e444ff3f7d',
+  version: '4.18.2',
   license: 'Apache-2.0',
   integration: 'local-vanilla-dom'
 } as const)

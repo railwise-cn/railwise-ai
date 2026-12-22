@@ -606,7 +606,7 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
             <div className="space-y-4">
               <div className="space-y-1">
                 <h3 className="text-[14px] font-semibold text-ds-ink">
-                  {zh ? '安装 MIT 托管驱动（cua-driver v0.76.1）' : 'Install Managed Driver (cua-driver v0.76.1)'}
+                  {zh ? '安装 MIT 托管驱动（cua-driver v0.83.0）' : 'Install Managed Driver (cua-driver v0.83.0)'}
                 </h3>
                 <p className="text-[12px] leading-5 text-ds-muted">
                   {zh
@@ -620,7 +620,7 @@ export function CuaSetupWizardModal({ open, onClose, initialStatus, onReadyChang
                   <>
                     <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/12 px-3 py-1.5 text-[12px] font-medium text-emerald-700 dark:text-emerald-300">
                       <CheckCircle2 className="h-4 w-4" />
-                      {zh ? `已安装 v${status?.version || '0.76.1'}` : `Installed v${status?.version || '0.76.1'}`}
+                      {zh ? `已安装 v${status?.version || '0.83.0'}` : `Installed v${status?.version || '0.83.0'}`}
                     </span>
                     <button
                       type="button"

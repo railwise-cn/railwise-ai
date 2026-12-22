@@ -316,4 +316,212 @@ describe('Design canvas tool provider', () => {
       }
     })
   })
+
+  it('supports V2 connector, rx/ry, stroke_dasharray and markers in design_apply_canvas_commands', async () => {
+    const registry = new CapabilityRegistry(buildDesignToolProviders().providers)
+    const { tool } = registry.resolveTool('design_apply_canvas_commands', context(), 'design')
+    const result = await tool.execute(
+      {
+        document_id: 'design_1',
+        page_id: 'page_1',
+        expected_revision: 7,
+        idempotency_key: 'turn-v2-primitives',
+        operations: [
+          {
+            kind: 'add',
+            element: {
+              type: 'rect',
+              x: 100,
+              y: 100,
+              w: 180,
+              h: 80,
+              rx: 12,
+              ry: 12,
+              stroke: '#1E3A5F',
+              stroke_dasharray: 'dashed'
+            }
+          },
+          {
+            kind: 'add',
+            element: {
+              type: 'connector',
+              x: 280,
+              y: 140,
+              w: 120,
+              h: 60,
+              from_element_id: 'node_a',
+              to_element_id: 'node_b',
+              routing: 'orthogonal',
+              marker_end: 'arrow'
+            }
+          }
+        ]
+      },
+      context()
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(result.output).toMatchObject({
+      ok: true,
+      designCanvasCommand: {
+        operations: [
+          { kind: 'add', element: expect.objectContaining({ type: 'rect', rx: 12, ry: 12, strokeDasharray: 'dashed' }) },
+          {
+            kind: 'add',
+            element: expect.objectContaining({
+              type: 'connector',
+              fromElementId: 'node_a',
+              toElementId: 'node_b',
+              routing: 'orthogonal',
+              markerEnd: 'arrow'
+            })
+          }
+        ]
+      }
+    })
+  })
+
+  it('design_list_survey_symbols returns all 22 RailWise surveying symbols and supports category/search filtering', async () => {
+    const registry = new CapabilityRegistry(buildDesignToolProviders().providers)
+    const { tool } = registry.resolveTool('design_list_survey_symbols', context(), 'design')
+
+    const all = await tool.execute({}, context())
+    expect(all.isError).toBeUndefined()
+    expect(all.output).toMatchObject({
+      ok: true,
+      totalCatalogCount: 22,
+      count: 22
+    })
+
+    const monitoring = await tool.execute({ category: '变形监测点' }, context())
+    expect(monitoring.output).toMatchObject({
+      ok: true,
+      count: 8
+    })
+
+    const filtered = await tool.execute({ search: '盾构' }, context())
+    expect((filtered.output as { symbols: Array<{ id: string }> }).symbols.some((s) => s.id === 'shield-tunnel-section')).toBe(true)
+  })
+
+  it('design_insert_survey_symbol builds a scaled presetPaths command with survey metadata and callout label', async () => {
+    const registry = new CapabilityRegistry(buildDesignToolProviders().providers)
+    const { tool } = registry.resolveTool('design_insert_survey_symbol', context(), 'design')
+
+    const result = await tool.execute(
+      {
+        document_id: 'design_1',
+        page_id: 'page_1',
+        expected_revision: 7,
+        idempotency_key: 'insert-dbc-01',
+        symbol_id: 'settlement-point',
+        x: 320,
+        y: 240,
+        point_id: 'DBC-01',
+        mileage: 'K12+350',
+        north_m: 3451200.5,
+        east_m: 512340.25,
+        layer: 'MONITOR_CJ'
+      },
+      context()
+    )
+
+    expect(result.isError).toBeUndefined()
+    expect(result.output).toMatchObject({
+      ok: true,
+      status: 'pending_canvas_apply',
+      symbol: { id: 'settlement-point', code: 'CJ' },
+      designCanvasCommand: {
+        schema: 'workwise.design.command',
+        version: 1,
+        operations: [
+          {
+            kind: 'add',
+            element: expect.objectContaining({
+              type: 'preset',
+              presetName: 'survey:settlement-point',
+              x: 320,
+              y: 240,
+              surveyMeta: expect.objectContaining({
+                symbolId: 'settlement-point',
+                pointId: 'DBC-01',
+                mileage: 'K12+350',
+                northM: 3451200.5,
+                eastM: 512340.25,
+                layer: 'MONITOR_CJ'
+              })
+            })
+          },
+          {
+            kind: 'add',
+            element: expect.objectContaining({
+              type: 'text',
+              text: 'DBC-01 (K12+350)'
+            })
+          }
+        ]
+      }
+    })
+  })
+
+  it('design_manage_pages validates add/duplicate/reorder/delete/resize actions and enforces active document context', async () => {
+    const registry = new CapabilityRegistry(buildDesignToolProviders().providers)
+    const { tool } = registry.resolveTool('design_manage_pages', context(), 'design')
+
+    const addRes = await tool.execute(
+      {
+        document_id: 'design_1',
+        expected_revision: 7,
+        idempotency_key: 'page-add-1',
+        action: 'add',
+        name: '纵断面图',
+        format: 'a4'
+      },
+      context()
+    )
+    expect(addRes.isError).toBeUndefined()
+    expect(addRes.output).toMatchObject({
+      ok: true,
+      status: 'pending_page_action',
+      designPageCommand: {
+        schema: 'workwise.design.page_command',
+        version: 1,
+        action: 'add',
+        name: '纵断面图',
+        format: 'a4'
+      }
+    })
+
+    const resizeRes = await tool.execute(
+      {
+        document_id: 'design_1',
+        expected_revision: 7,
+        idempotency_key: 'page-resize-1',
+        action: 'resize',
+        page_id: 'page_1',
+        width: 1920,
+        height: 1080
+      },
+      context()
+    )
+    expect(resizeRes.output).toMatchObject({
+      ok: true,
+      designPageCommand: {
+        action: 'resize',
+        pageId: 'page_1',
+        width: 1920,
+        height: 1080
+      }
+    })
+
+    const staleRes = await tool.execute(
+      {
+        document_id: 'wrong_doc',
+        expected_revision: 7,
+        idempotency_key: 'page-stale',
+        action: 'delete'
+      },
+      context()
+    )
+    expect(staleRes.isError).toBe(true)
+  })
 })

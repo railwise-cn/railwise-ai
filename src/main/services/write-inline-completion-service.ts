@@ -86,6 +86,21 @@ function shouldDisableThinkingForInlineCompletion(model: string): boolean {
 }
 
 const inlineCompletionDebugEntries: WriteInlineCompletionDebugEntry[] = []
+const activeInlineCompletionControllers = new Map<string, AbortController>()
+
+export function cancelWriteInlineCompletion(requestId: string): boolean {
+  const key = requestId.trim()
+  if (!key) return false
+  const controller = activeInlineCompletionControllers.get(key)
+  if (!controller) return false
+  activeInlineCompletionControllers.delete(key)
+  controller.abort(new Error('Inline completion cancelled.'))
+  return true
+}
+
+export function activeWriteInlineCompletionCount(): number {
+  return activeInlineCompletionControllers.size
+}
 
 function clipDebugText(text = ''): string {
   const source = String(text || '')
@@ -899,38 +914,51 @@ export async function requestWriteInlineCompletion(
     : mode === 'long' || mode === 'edit' || actionMayEdit
     ? settings.write.inlineCompletion.longMaxTokens || settings.write.inlineCompletion.maxTokens || DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS
     : settings.write.inlineCompletion.maxTokens || DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS
-  const [retrieval, knowledge] = await Promise.all([
-    settings.write.inlineCompletion.retrievalEnabled === false
-      ? Promise.resolve(null)
-      : retrieveWriteInlineCompletionContext(request, {
-          maxSnippets: mode === 'long' || mode === 'edit' || actionMayEdit ? 5 : 3
-        }).catch(() => null),
-    settings.write.knowledgeBase.enabled === false
-      ? Promise.resolve(null)
-      : withinKnowledgeBudget(request, settings.write.knowledgeBase)
-  ])
-  const messages = useFimCompletions
-    ? null
-    : buildWriteInlineCompletionChatMessages(request, retrieval, knowledge)
-  const prompt = messages
-    ? debugPromptFromMessages(messages)
-    : buildWriteInlineCompletionPrompt(request, retrieval, knowledge)
-  const debugBase = {
-    id: randomUUID(),
-    createdAt: new Date(startedAt).toISOString(),
-    model,
-    mode,
-    currentFilePath: request.currentFilePath,
-    prompt,
-    suffix: request.suffix,
-    referenceCount: (retrieval?.snippets.length ?? 0) + (knowledge?.snippets.length ?? 0),
-    recentEditCount: request.recentEdits?.length ?? 0,
-    promptChars: prompt.length,
-    suffixChars: request.suffix.length
+  const requestId = request.requestId?.trim() || ''
+  let requestController: AbortController | null = null
+  if (requestId) {
+    // Cancel any stale request sharing the same id before registering the new one.
+    const previous = activeInlineCompletionControllers.get(requestId)
+    if (previous) previous.abort(new Error('Superseded inline completion request.'))
+    requestController = new AbortController()
+    activeInlineCompletionControllers.set(requestId, requestController)
   }
 
   let responseText = ''
   try {
+    const [retrieval, knowledge] = await Promise.all([
+      settings.write.inlineCompletion.retrievalEnabled === false
+        ? Promise.resolve(null)
+        : retrieveWriteInlineCompletionContext(request, {
+            maxSnippets: mode === 'long' || mode === 'edit' || actionMayEdit ? 5 : 3
+          }).catch(() => null),
+      settings.write.knowledgeBase.enabled === false
+        ? Promise.resolve(null)
+        : withinKnowledgeBudget(request, settings.write.knowledgeBase)
+    ])
+    if (requestController?.signal.aborted) {
+      return { ok: false, message: 'Inline completion cancelled.' }
+    }
+    const messages = useFimCompletions
+      ? null
+      : buildWriteInlineCompletionChatMessages(request, retrieval, knowledge)
+    const prompt = messages
+      ? debugPromptFromMessages(messages)
+      : buildWriteInlineCompletionPrompt(request, retrieval, knowledge)
+    const debugBase = {
+      id: randomUUID(),
+      createdAt: new Date(startedAt).toISOString(),
+      model,
+      mode,
+      currentFilePath: request.currentFilePath,
+      prompt,
+      suffix: request.suffix,
+      referenceCount: (retrieval?.snippets.length ?? 0) + (knowledge?.snippets.length ?? 0),
+      recentEditCount: request.recentEdits?.length ?? 0,
+      promptChars: prompt.length,
+      suffixChars: request.suffix.length
+    }
+
     const body = buildProviderRequestBody({
       responseFormat,
       model,
@@ -939,11 +967,15 @@ export async function requestWriteInlineCompletion(
       suffix: request.suffix,
       maxTokens
     })
+    const timeoutSignal = AbortSignal.timeout(explicitEdit ? DOCUMENT_EDIT_TIMEOUT_MS : INLINE_COMPLETION_TIMEOUT_MS)
+    const signal = requestController
+      ? AbortSignal.any([requestController.signal, timeoutSignal])
+      : timeoutSignal
     const response = await fetch(url, {
       method: 'POST',
       headers: buildProviderHeaders(apiKey, responseFormat),
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(explicitEdit ? DOCUMENT_EDIT_TIMEOUT_MS : INLINE_COMPLETION_TIMEOUT_MS)
+      signal
     })
     const text = await response.text()
     responseText = text
@@ -997,18 +1029,38 @@ export async function requestWriteInlineCompletion(
       mode: finalMode
     }
   } catch (error) {
+    const cancelled = Boolean(requestController?.signal.aborted)
+    const errorMessage = cancelled
+      ? 'Inline completion cancelled.'
+      : error instanceof Error
+        ? error.message
+        : String(error)
     appendInlineCompletionDebugEntry({
-      ...debugBase,
+      id: randomUUID(),
+      createdAt: new Date(startedAt).toISOString(),
       durationMs: Date.now() - startedAt,
       ok: false,
+      model,
+      mode,
+      currentFilePath: request.currentFilePath,
+      prompt: buildWriteInlineCompletionPrompt(request, null),
+      suffix: request.suffix,
       rawResponse: responseText,
       completion: '',
+      referenceCount: 0,
+      recentEditCount: request.recentEdits?.length ?? 0,
+      promptChars: request.prefix.length,
+      suffixChars: request.suffix.length,
       responseChars: responseText.length,
-      errorMessage: error instanceof Error ? error.message : String(error)
+      errorMessage
     })
     return {
       ok: false,
-      message: error instanceof Error ? error.message : String(error)
+      message: errorMessage
+    }
+  } finally {
+    if (requestId && activeInlineCompletionControllers.get(requestId) === requestController) {
+      activeInlineCompletionControllers.delete(requestId)
     }
   }
 }

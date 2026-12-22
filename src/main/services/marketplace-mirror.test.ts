@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JSZip from 'jszip'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MARKETPLACE_MIRROR_BASE, marketplaceMirrorPath, materializeMarketplaceMirror, mirrorRecordFor, type MirroredPackage } from './marketplace-mirror'
+import { MARKETPLACE_MIRROR_BASE, marketplaceMirrorPath, materializeMarketplaceMirror, mirrorRecordFor } from './marketplace-mirror'
+import { extractPluginArchive } from './plugin-archive-security'
 import { getOfficialMarketplaceCatalog } from './official-marketplace-catalog'
 import { marketplacePackageReviewSha256, PackageInstallationService } from './package-installation-service'
 import { materializeCatalogPackage, PluginManagementService } from './plugin-management-service'
@@ -16,13 +17,6 @@ import { marketplacePackageSkillRoots } from './skill-service'
 const packageItem = getOfficialMarketplaceCatalog().find(item => item.id === 'diagram-design')!
 const videoShotcraftItem = getOfficialMarketplaceCatalog().find(item => item.id === 'video-shotcraft')!
 const SUPERPOWERS_PREVIOUS_COMMIT = '44c9b2d6e889982ac18c27d05a19fefe335194e1'
-const SUPERPOWERS_PREVIOUS_WINDOWS_MIRROR: MirroredPackage = {
-  packageId: 'superpowers',
-  reviewSha256: 'f65a56ea8d796994dcb02a9b0ca3955938f816e52410124167eb8b4d2b084e2c',
-  platform: 'win32',
-  arch: 'x64',
-  parts: [{ sha256: '87c4c56e1cd9d4472517fe8e2d0628b8421951e2a5c929ddf8ff4e5aeb2bfeaa', size: 147368 }]
-}
 const temporary: string[] = []
 afterEach(async () => {
   vi.unstubAllGlobals()
@@ -118,8 +112,18 @@ describe('official marketplace mirror', () => {
     const item = getOfficialMarketplaceCatalog().find(entry => entry.id === 'superpowers')!
     const oldItem = previousSuperpowersItem(item)
     const oldReview = marketplacePackageReviewSha256(oldItem)
-    expect(oldReview).toBe(SUPERPOWERS_PREVIOUS_WINDOWS_MIRROR.reviewSha256)
     const record = mirrorRecordFor(item, undefined, 'win32', 'x64')!
+    // Build a deterministic previous-version archive from the current bundled Superpowers offline ZIP
+    // minus diagnosing-superpowers so upgrade/rollback exercises real on-disk skill reconciliation.
+    const currentZip = await JSZip.loadAsync(
+      await readFile(join(process.cwd(), 'src', 'asset', 'marketplace-offline', `${record.parts[0]!.sha256}.zip`))
+    )
+    for (const fileName of Object.keys(currentZip.files)) {
+      if (fileName === 'diagnosing-superpowers/' || fileName.startsWith('diagnosing-superpowers/')) {
+        currentZip.remove(fileName)
+      }
+    }
+    const previousBytes = await currentZip.generateAsync({ type: 'nodebuffer' })
     const root = await target()
     const workspace = join(root, 'workspace')
     await mkdir(workspace, { recursive: true })
@@ -128,9 +132,15 @@ describe('official marketplace mirror', () => {
     const service = new PluginManagementService({
       rootDirectory: join(root, 'imports'),
       installationService: installations,
-      catalogMaterializer: (candidate, directory) => materializeMarketplaceMirror(candidate,
-        candidate.version === oldItem.version ? SUPERPOWERS_PREVIOUS_WINDOWS_MIRROR : record,
-        directory, async () => { throw new Error('unexpected network') })
+      catalogMaterializer: async (candidate, directory) => {
+        if (candidate.version === oldItem.version) {
+          await extractPluginArchive(previousBytes, directory, { verifiedMirrorPart: true })
+          return
+        }
+        await materializeMarketplaceMirror(candidate, record, directory, async () => {
+          throw new Error('unexpected network')
+        })
+      }
     })
     const before = await service.prepareCatalogPackage(oldItem)
     const initial = await service.installPrepared({

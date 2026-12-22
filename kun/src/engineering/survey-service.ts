@@ -57,6 +57,7 @@ import {
   type SurveyControlPackageStationFile
 } from './survey-control-package.js'
 import {
+  computePlaneApproximateCoordinates,
   RHO_ARCSEC,
   solveRigorousHeightNetwork,
   solveRigorousPlaneNetwork,
@@ -99,7 +100,7 @@ import {
   evaluateSectionOverlapAndBuildTieConstraints,
   solveDualProjectionZoneCoordinates
 } from './survey-section-overlap-and-zone.js'
-import { choleskyDecompose, iterativeWeightedLeastSquares, numericalJacobian, surveyMatrix, weightedLeastSquares, whitenCorrelatedEquations, wrapRadians, type Matrix } from './survey-adjustment-core.js'
+import { choleskyDecompose, iterativeWeightedLeastSquares, surveyMatrix, weightedLeastSquares, whitenCorrelatedEquations, wrapRadians, type Matrix } from './survey-adjustment-core.js'
 import { applyHeightPlane, applyHelmert7, applySimilarity2d, fitHeightPlane, fitHelmert7, fitSimilarity2d, gaussKrugerForward, gaussKrugerInverse, resolveEllipsoid, type HeightPlaneParameters, type Helmert7Parameters, type Similarity2dParameters } from './survey-coordinate-transform.js'
 import { compareAdjustedEpochs, DEFORMATION_ALGORITHM_VERSION } from './survey-deformation.js'
 import { isGnssSurveyFormat, SurveyFormatRegistry, type SurveySourceEnvelope } from './survey-format-registry.js'
@@ -1676,12 +1677,163 @@ function buildGnssResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso:
   return AdjustmentResultV1.parse({ schemaVersion: 1, id: `adjustment_result_${randomUUID()}`, runId: run.id, networkId: network.id, observationCount: rows.length, unknownCount: parameterCount, redundancy: solved.dof, degreesOfFreedom: solved.dof, linearUnit: 'm', angularUnit: 'rad', closure: { baseline: closure, baselineX, baselineY, baselineZ }, closureUnits: { baseline: 'm', baselineX: 'm', baselineY: 'm', baselineZ: 'm' }, unitWeightStdDev: solved.unitWeightStdDev, varianceFactor: solved.varianceFactor, varianceFactorEstimated: solved.varianceFactorEstimated, points: pointResults, observations: observationResults, displacements, covariance: solved.covariance, precision: { maxPointStdDev: maxStd, passed: outlierFindings.length === 0 }, qualityFindings: mergeFindings(baseFindings, outlierFindings, reliabilityFindings), inputHash: run.inputHash, algorithmVersion: ALGORITHM_VERSION, validation: outlierFindings.length ? 'invalid' : 'valid', solverDiagnostics: { iterations: 1, rank: solved.rank, conditionEstimate: solved.conditionEstimate }, createdAt: nowIso() })
 }
 
-function buildPlaneControlResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso: () => string): AdjustmentResultV1 {
-  const baseFindings = mergeFindings(network.findings.filter((item) => item.status === 'open'), planeControlStrategyFindings(network, nowIso))
+type SurveyCoordinateOrder = 'NE' | 'EN'
+
+function resolveSurveyCoordinateOrder(
+  network: SurveyNetworkV1,
+  observation?: SurveyObservationV1,
+  explicitOrder?: SurveyCoordinateOrder
+): SurveyCoordinateOrder {
+  if (explicitOrder) return explicitOrder
+  if (observation?.rawFields?.coordinateAxisOrder === 'north-east') return 'NE'
+  if (observation?.rawFields?.coordinateAxisOrder === 'east-north') return 'EN'
+  if (network.instrumentParameters.coordinateOrder === 1) return 'NE'
+  if (network.instrumentParameters.coordinateOrder === 0) return 'EN'
+  if (network.observations.some((item) => item.rawFields?.coordinateAxisOrder === 'north-east')) return 'NE'
+  return 'EN'
+}
+
+function analyticBearing(from: { x: number; y: number }, to: { x: number; y: number }, order: SurveyCoordinateOrder): number {
+  return order === 'NE' ? Math.atan2(to.y - from.y, to.x - from.x) : Math.atan2(to.x - from.x, to.y - from.y)
+}
+
+function addAnalyticBearingDerivatives(
+  coefficients: number[],
+  coordinateIndexes: ReadonlyMap<string, { x: number; y: number }>,
+  fromId: string,
+  toId: string,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  order: SurveyCoordinateOrder,
+  scale = 1
+): boolean {
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const squared = dx * dx + dy * dy
+  if (!(squared > 1e-18)) return false
+  const sign = order === 'NE' ? -1 : 1
+  const s = scale * sign
+  const fromIdx = coordinateIndexes.get(fromId)
+  if (fromIdx) {
+    coefficients[fromIdx.x] = (coefficients[fromIdx.x] ?? 0) + s * (-dy / squared)
+    coefficients[fromIdx.y] = (coefficients[fromIdx.y] ?? 0) + s * (dx / squared)
+  }
+  const toIdx = coordinateIndexes.get(toId)
+  if (toIdx) {
+    coefficients[toIdx.x] = (coefficients[toIdx.x] ?? 0) + s * (dy / squared)
+    coefficients[toIdx.y] = (coefficients[toIdx.y] ?? 0) + s * (-dx / squared)
+  }
+  return true
+}
+
+function withSeededPlaneApproxCoordinates(
+  network: SurveyNetworkV1,
+  explicitOrder?: SurveyCoordinateOrder
+): { network: SurveyNetworkV1; coordinateOrder: SurveyCoordinateOrder; seededCount: number } {
+  const coordinateOrder = resolveSurveyCoordinateOrder(network, undefined, explicitOrder)
+  const planeTypes = ['plane-control', 'traverse', 'triangulation', 'cpiii-free-station', 'cpiii-resection']
+  if (!planeTypes.includes(network.networkType)) {
+    return { network, coordinateOrder, seededCount: 0 }
+  }
+  const missingUnknowns = network.unknownPoints.filter((pt) => !pt.known && (pt.x === undefined || pt.y === undefined))
+  if (missingUnknowns.length === 0) {
+    return { network, coordinateOrder, seededCount: 0 }
+  }
+  const toNe = (x: number, y: number): { x: number; y: number } =>
+    coordinateOrder === 'EN' ? { x: y, y: x } : { x, y }
+  const fromNe = (x: number, y: number): { x: number; y: number } =>
+    coordinateOrder === 'EN' ? { x: y, y: x } : { x, y }
+
+  const knownNe: PlaneKnownPoint[] = network.knownPoints
+    .filter((pt) => pt.known && pt.x !== undefined && pt.y !== undefined)
+    .map((pt) => {
+      const ne = toNe(pt.x!, pt.y!)
+      return { id: pt.id, x: ne.x, y: ne.y, ...(pt.height !== undefined ? { height: pt.height } : {}) }
+    })
+
+  const seedHints = new Map<string, { x: number; y: number }>()
+  for (const pt of network.unknownPoints) {
+    if (!pt.known && pt.x !== undefined && pt.y !== undefined) {
+      seedHints.set(pt.id, toNe(pt.x, pt.y))
+    }
+  }
+
+  const obsNe: PlaneObservationInput[] = []
+  const zenithByPair = new Map<string, number>()
+  for (const o of network.observations) {
+    if (o.type === 'zenith' && (o.station ?? o.from) && (o.target ?? o.to)) {
+      zenithByPair.set(`${o.station ?? o.from}::${o.target ?? o.to}`, angleRadians(o.value, o.unit))
+    }
+  }
+
+  // If traverse supplies startAzimuthDeg/Rad on first leg, seed as a fixed azimuth
+  if (network.networkType === 'traverse') {
+    const firstDist = network.observations.find((o) => o.type === 'distance' && o.from && o.to)
+    const startAz = network.instrumentParameters.startAzimuthRad
+      ?? (network.instrumentParameters.startAzimuthDeg === undefined ? undefined : (network.instrumentParameters.startAzimuthDeg * Math.PI) / 180)
+    if (firstDist?.from && firstDist.to && startAz !== undefined) {
+      obsNe.push({ id: '__seed_start_az', type: 'azimuth', station: firstDist.from, target: firstDist.to, value: positiveRadians(startAz) })
+    }
+  }
+
+  for (const o of network.observations) {
+    if (o.type === 'distance' && (o.from ?? o.station) && (o.to ?? o.target)) {
+      obsNe.push({ id: o.id, type: 'distance', station: (o.from ?? o.station)!, target: (o.to ?? o.target)!, value: normalizeObservationValue(o) })
+    } else if (o.type === 'slope-distance' && (o.station ?? o.from) && (o.target ?? o.to)) {
+      const st = (o.station ?? o.from)!
+      const tgt = (o.target ?? o.to)!
+      const zRad = zenithByPair.get(`${st}::${tgt}`) ?? Math.PI / 2
+      obsNe.push({ id: o.id, type: 'distance', station: st, target: tgt, value: normalizeObservationValue(o) * Math.abs(Math.sin(zRad)) })
+    } else if (o.type === 'direction' && (o.station ?? o.from) && (o.target ?? o.to)) {
+      const isCircle = o.rawFields?.directionReference === 'cosa-station-circle'
+        || network.networkType === 'cpiii-free-station'
+        || network.networkType === 'cpiii-resection'
+      obsNe.push({
+        id: o.id,
+        type: isCircle ? 'direction' : 'azimuth',
+        station: (o.station ?? o.from)!,
+        target: (o.target ?? o.to)!,
+        value: positiveRadians(angleRadians(o.value, o.unit))
+      })
+    } else if (o.type === 'angle' && o.station && o.left && o.right) {
+      obsNe.push({
+        id: o.id,
+        type: 'angle',
+        station: o.station,
+        backsight: o.left,
+        target: o.right,
+        value: positiveRadians(angleRadians(o.value, o.unit))
+      })
+    }
+  }
+
+  const approxNe = computePlaneApproximateCoordinates(knownNe, obsNe, seedHints)
+  let seededCount = 0
+  const unknownPoints = network.unknownPoints.map((pt) => {
+    if (pt.known || (pt.x !== undefined && pt.y !== undefined)) return pt
+    const solved = approxNe.get(pt.id)
+    if (!solved || !Number.isFinite(solved.x) || !Number.isFinite(solved.y)) return pt
+    seededCount += 1
+    const conv = fromNe(solved.x, solved.y)
+    return { ...pt, x: conv.x, y: conv.y }
+  })
+
+  if (seededCount === 0) return { network, coordinateOrder, seededCount: 0 }
+  return {
+    network: { ...network, unknownPoints },
+    coordinateOrder,
+    seededCount
+  }
+}
+
+function buildPlaneControlResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso: () => string, explicitOrder?: SurveyCoordinateOrder): AdjustmentResultV1 {
+  const seeded = withSeededPlaneApproxCoordinates(network, explicitOrder)
+  const workingNetwork = seeded.network
+  const baseFindings = mergeFindings(workingNetwork.findings.filter((item) => item.status === 'open'), planeControlStrategyFindings(workingNetwork, nowIso))
   if (baseFindings.some((item) => item.severity === 'blocking')) return invalidAdjustmentResult(network, run, baseFindings, nowIso)
-  const points = pointMap(network)
-  const observations = network.observations.filter((item) => ['distance', 'direction', 'angle'].includes(item.type))
-  const unknownIds = network.unknownPoints.filter((point) => !point.known).map((point) => point.id)
+  const points = pointMap(workingNetwork)
+  const observations = workingNetwork.observations.filter((item) => ['distance', 'direction', 'angle'].includes(item.type))
+  const unknownIds = workingNetwork.unknownPoints.filter((point) => !point.known).map((point) => point.id)
   const coordinateIndexes = new Map(unknownIds.map((id, index) => [id, { x: index * 2, y: index * 2 + 1 }]))
   const circleStationIds = [...new Set(observations
     .filter((item) => item.type === 'direction' && item.rawFields?.directionReference === 'cosa-station-circle')
@@ -1693,7 +1845,6 @@ function buildPlaneControlResult(network: SurveyNetworkV1, run: AdjustmentRunV1,
     const index = coordinateIndexes.get(id)
     return [id, !index ? { x: point.x!, y: point.y! } : { x: parameters[index.x]!, y: parameters[index.y]! }]
   }))
-  const bearing = (from: { x: number; y: number }, to: { x: number; y: number }): number => Math.atan2(to.x - from.x, to.y - from.y)
   const coordinate = (id: string, parameters: readonly number[]): { x: number; y: number } | undefined => {
     const point = points.get(id)
     const index = coordinateIndexes.get(id)
@@ -1708,37 +1859,18 @@ function buildPlaneControlResult(network: SurveyNetworkV1, run: AdjustmentRunV1,
     coefficients[index.x] = (coefficients[index.x] ?? 0) + x
     coefficients[index.y] = (coefficients[index.y] ?? 0) + y
   }
-  const bearingCoefficients = (
-    coefficients: number[],
-    fromId: string,
-    toId: string,
-    from: { x: number; y: number },
-    to: { x: number; y: number },
-    scale = 1
-  ): boolean => {
-    const dx = to.x - from.x
-    const dy = to.y - from.y
-    const squared = dx * dx + dy * dy
-    if (!(squared > 1e-18)) return false
-    addCoordinateCoefficients(coefficients, fromId, scale * -dy / squared, scale * dx / squared)
-    addCoordinateCoefficients(coefficients, toId, scale * dy / squared, scale * -dx / squared)
-    return true
-  }
-  // COSA uses X=north/Y=east; other explicitly supported inputs retain their
-  // existing axis convention. Legacy COSA is read-only until reimported.
-  const directionBearing = (observation: SurveyObservationV1, from: { x: number; y: number }, to: { x: number; y: number }): number =>
-    observation.rawFields?.coordinateAxisOrder === 'north-east' ? Math.atan2(to.y - from.y, to.x - from.x) : bearing(from, to)
   const modelWithCoefficients = (observation: SurveyObservationV1, parameters: readonly number[]): { computed: number; coefficients: number[]; angular: boolean } | null => {
     const coefficients = Array.from({ length: initialParameters.length }, () => 0)
+    const obsOrder = resolveSurveyCoordinateOrder(workingNetwork, observation, explicitOrder)
     if (observation.type === 'angle') {
       if (!observation.station || !observation.left || !observation.right) return null
       const station = coordinate(observation.station, parameters)
       const left = coordinate(observation.left, parameters)
       const right = coordinate(observation.right, parameters)
       if (!station || !left || !right) return null
-      if (!bearingCoefficients(coefficients, observation.station, observation.right, station, right, 1)
-        || !bearingCoefficients(coefficients, observation.station, observation.left, station, left, -1)) return null
-      const value = bearing(station, right) - bearing(station, left)
+      if (!addAnalyticBearingDerivatives(coefficients, coordinateIndexes, observation.station, observation.right, station, right, obsOrder, 1)
+        || !addAnalyticBearingDerivatives(coefficients, coordinateIndexes, observation.station, observation.left, station, left, obsOrder, -1)) return null
+      const value = analyticBearing(station, right, obsOrder) - analyticBearing(station, left, obsOrder)
       return { computed: value < 0 ? value + 2 * Math.PI : value, coefficients, angular: true }
     }
     const fromId = observation.from ?? observation.station
@@ -1752,16 +1884,17 @@ function buildPlaneControlResult(network: SurveyNetworkV1, run: AdjustmentRunV1,
     const length = Math.hypot(dx, dy)
     if (!(length > 1e-9)) return null
     if (observation.type === 'direction') {
-      if (!bearingCoefficients(coefficients, fromId, toId, from, to, observation.rawFields?.coordinateAxisOrder === 'north-east' ? -1 : 1)) return null
+      if (!addAnalyticBearingDerivatives(coefficients, coordinateIndexes, fromId, toId, from, to, obsOrder, 1)) return null
       const stationId = observation.station ?? observation.from
       const orientationIndex = observation.rawFields?.directionReference === 'cosa-station-circle' && stationId
         ? orientationIndexes.get(stationId)
         : undefined
       if (orientationIndex !== undefined) coefficients[orientationIndex] = -1
+      const az = analyticBearing(from, to, obsOrder)
       return {
         computed: orientationIndex === undefined
-          ? directionBearing(observation, from, to)
-          : positiveRadians(directionBearing(observation, from, to) - parameters[orientationIndex]!),
+          ? az
+          : positiveRadians(az - parameters[orientationIndex]!),
         coefficients,
         angular: true
       }
@@ -1777,8 +1910,9 @@ function buildPlaneControlResult(network: SurveyNetworkV1, run: AdjustmentRunV1,
     const orientationIndex = orientationIndexes.get(stationId)!
     let initialOrientation = 0
     if (firstDirection && station?.x !== undefined && station.y !== undefined && target?.x !== undefined && target.y !== undefined) {
+      const obsOrder = resolveSurveyCoordinateOrder(workingNetwork, firstDirection, explicitOrder)
       initialOrientation = positiveRadians(
-        directionBearing(firstDirection, { x: station.x, y: station.y }, { x: target.x, y: target.y })
+        analyticBearing({ x: station.x, y: station.y }, { x: target.x, y: target.y }, obsOrder)
         - angleRadians(firstDirection.value, firstDirection.unit)
       )
     }
@@ -1807,14 +1941,14 @@ function buildPlaneControlResult(network: SurveyNetworkV1, run: AdjustmentRunV1,
   const solved = iterativeWeightedLeastSquares(initialParameters, buildEquations, { maxIterations: 15, convergence: 1e-7, objective })
   if (!solved) return invalidAdjustmentResult(network, run, mergeFindings(baseFindings, [finding(network.id, 'rank_deficient', 'blocking', '平面控制网法方程秩亏或观测几何不足', '增加独立方向、测站角或距离观测，并检查固定控制点', undefined, nowIso)]), nowIso)
   const adjusted = coordinates(solved.parameters)
-  const pointResults: AdjustmentResultV1['points'] = [...network.knownPoints, ...network.unknownPoints].map((point) => {
-    const coordinate = adjusted.get(point.id)!
+  const pointResults: AdjustmentResultV1['points'] = [...workingNetwork.knownPoints, ...workingNetwork.unknownPoints].map((point) => {
+    const coordinateVal = adjusted.get(point.id)!
     const index = coordinateIndexes.get(point.id)
-    if (!index) return { id: point.id, x: coordinate.x, y: coordinate.y }
+    if (!index) return { id: point.id, x: coordinateVal.x, y: coordinateVal.y }
     const qx = solved.covariance[index.x]?.[index.x] ?? 0
     const qy = solved.covariance[index.y]?.[index.y] ?? 0
     const original = points.get(point.id)!
-    return { id: point.id, x: coordinate.x, y: coordinate.y, correctionX: coordinate.x - original.x!, correctionY: coordinate.y - original.y!, standardError: Math.sqrt(Math.max(0, (qx + qy) * solved.varianceFactor)), covariance: [...(solved.covariance[index.x] ?? []), ...(solved.covariance[index.y] ?? [])], ...pointErrorEllipse(run, solved, index.x, index.y) }
+    return { id: point.id, x: coordinateVal.x, y: coordinateVal.y, correctionX: coordinateVal.x - original.x!, correctionY: coordinateVal.y - original.y!, standardError: Math.sqrt(Math.max(0, (qx + qy) * solved.varianceFactor)), covariance: [...(solved.covariance[index.x] ?? []), ...(solved.covariance[index.y] ?? [])], ...pointErrorEllipse(run, solved, index.x, index.y) }
   })
   const equations = buildEquations(solved.parameters)
   const observationResults = observations.map((observation, index) => {
@@ -1834,45 +1968,74 @@ function buildPlaneControlResult(network: SurveyNetworkV1, run: AdjustmentRunV1,
   const convergenceFindings = solved.converged ? [] : [finding(network.id, 'not_converged', 'blocking', `平面控制网在 ${solved.iterations} 次迭代后未收敛`, '检查近似坐标、粗差和网形后重试', undefined, nowIso)]
   const reliabilityFindings = solved.varianceFactorEstimated ? [] : [finding(network.id, 'insufficient_redundancy', 'warning', '平面控制网没有多余观测，不能进行后验精度检验', '增加独立复测方向、角度或边长', undefined, nowIso)]
   const maxStd = pointResults.reduce((max, point) => Math.max(max, point.standardError ?? 0), 0)
-  const displacements = [...network.knownPoints, ...network.unknownPoints].map((point) => displacement(point, pointResults.find((candidate) => candidate.id === point.id) ?? {}))
+  const displacements = [...workingNetwork.knownPoints, ...workingNetwork.unknownPoints].map((point) => displacement(point, pointResults.find((candidate) => candidate.id === point.id) ?? {}))
   const parameters = Object.fromEntries(circleStationIds.map((id) => [`orientation:${id}`, positiveRadians(solved.parameters[orientationIndexes.get(id)!]!)]))
   const parameterUnits = Object.fromEntries(circleStationIds.map((id) => [`orientation:${id}`, 'rad' as const]))
   return AdjustmentResultV1.parse({ schemaVersion: 1, id: `adjustment_result_${randomUUID()}`, runId: run.id, networkId: network.id, observationCount: observations.length, unknownCount: initialParameters.length, redundancy: solved.dof, degreesOfFreedom: solved.dof, linearUnit: 'm', angularUnit: 'rad', closure, closureUnits, parameters, parameterUnits, unitWeightStdDev: solved.unitWeightStdDev, varianceFactor: solved.varianceFactor, varianceFactorEstimated: solved.varianceFactorEstimated, points: pointResults, observations: observationResults, displacements, covariance: solved.covariance, precision: { maxPointStdDev: maxStd, passed: outlierFindings.length === 0 && convergenceFindings.length === 0 }, qualityFindings: [...baseFindings, ...outlierFindings, ...convergenceFindings, ...reliabilityFindings], inputHash: run.inputHash, algorithmVersion: ALGORITHM_VERSION, validation: outlierFindings.length || convergenceFindings.length ? 'invalid' : 'valid', solverDiagnostics: { iterations: solved.iterations, rank: solved.rank, conditionEstimate: solved.conditionEstimate }, createdAt: nowIso() })
 }
 
-function buildTraverseResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso: () => string): AdjustmentResultV1 {
-  const distances = network.observations.filter((item) => item.type === 'distance')
-  const angular = network.observations.filter((item) => ['angle', 'direction'].includes(item.type))
-  const baseFindings = mergeFindings(network.findings.filter((item) => item.status === 'open'), traverseStrategyFindings(network, nowIso))
+function buildTraverseResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso: () => string, explicitOrder?: SurveyCoordinateOrder): AdjustmentResultV1 {
+  const seeded = withSeededPlaneApproxCoordinates(network, explicitOrder)
+  const workingNetwork = seeded.network
+  const order = seeded.coordinateOrder
+  const distances = workingNetwork.observations.filter((item) => item.type === 'distance')
+  const angular = workingNetwork.observations.filter((item) => ['angle', 'direction'].includes(item.type))
+  const baseFindings = mergeFindings(workingNetwork.findings.filter((item) => item.status === 'open'), traverseStrategyFindings(workingNetwork, nowIso))
   if (baseFindings.some((item) => item.severity === 'blocking')) return invalidAdjustmentResult(network, run, baseFindings, nowIso)
-  const points = pointMap(network)
+  const points = pointMap(workingNetwork)
   const start = points.get(distances[0]!.from!)
   const end = points.get(distances[distances.length - 1]!.to!)
   const routePointIds = [distances[0]!.from!, ...distances.map((item) => item.to!)]
 
-  const unknownIds = network.unknownPoints.filter((point) => !point.known).map((point) => point.id)
+  const unknownIds = workingNetwork.unknownPoints.filter((point) => !point.known).map((point) => point.id)
+  const coordinateIndexes = new Map(unknownIds.map((id, index) => [id, { x: index * 2, y: index * 2 + 1 }]))
   const initialParameters = unknownIds.flatMap((id) => {
     const point = points.get(id)!
     return [point.x ?? 0, point.y ?? 0]
   })
   const coordinates = (parameters: readonly number[]): Map<string, { x: number; y: number }> => new Map([...points].map(([id, point]) => {
-    const index = unknownIds.indexOf(id)
-    return [id, index < 0 ? { x: point.x ?? 0, y: point.y ?? 0 } : { x: parameters[index * 2]!, y: parameters[index * 2 + 1]! }]
+    const index = coordinateIndexes.get(id)
+    return [id, !index ? { x: point.x ?? 0, y: point.y ?? 0 } : { x: parameters[index.x]!, y: parameters[index.y]! }]
   }))
-  const bearing = (from: { x: number; y: number }, to: { x: number; y: number }): number => Math.atan2(to.x - from.x, to.y - from.y)
-  const model = (observation: SurveyObservationV1, parameters: readonly number[]): number | null => {
-    const map = coordinates(parameters)
+  const coordinate = (id: string, parameters: readonly number[]): { x: number; y: number } | undefined => {
+    const point = points.get(id)
+    const index = coordinateIndexes.get(id)
+    if (!point) return undefined
+    return index ? { x: parameters[index.x]!, y: parameters[index.y]! } : { x: point.x ?? 0, y: point.y ?? 0 }
+  }
+  const modelWithCoefficients = (observation: SurveyObservationV1, parameters: readonly number[]): { computed: number; coefficients: number[]; angular: boolean } | null => {
+    const coefficients = Array.from({ length: initialParameters.length }, () => 0)
+    const obsOrder = resolveSurveyCoordinateOrder(workingNetwork, observation, explicitOrder)
     if (observation.type === 'angle') {
       if (!observation.station || !observation.left || !observation.right) return null
-      const station = map.get(observation.station); const left = map.get(observation.left); const right = map.get(observation.right)
+      const station = coordinate(observation.station, parameters)
+      const left = coordinate(observation.left, parameters)
+      const right = coordinate(observation.right, parameters)
       if (!station || !left || !right) return null
-      const value = bearing(station, right) - bearing(station, left)
-      return value < 0 ? value + 2 * Math.PI : value
+      if (!addAnalyticBearingDerivatives(coefficients, coordinateIndexes, observation.station, observation.right, station, right, obsOrder, 1)
+        || !addAnalyticBearingDerivatives(coefficients, coordinateIndexes, observation.station, observation.left, station, left, obsOrder, -1)) return null
+      const value = analyticBearing(station, right, obsOrder) - analyticBearing(station, left, obsOrder)
+      return { computed: value < 0 ? value + 2 * Math.PI : value, coefficients, angular: true }
     }
-    const fromId = observation.from ?? observation.station; const toId = observation.to ?? observation.target
-    const from = fromId ? map.get(fromId) : undefined; const to = toId ? map.get(toId) : undefined
+    const fromId = observation.from ?? observation.station
+    const toId = observation.to ?? observation.target
+    if (!fromId || !toId) return null
+    const from = coordinate(fromId, parameters)
+    const to = coordinate(toId, parameters)
     if (!from || !to) return null
-    return observation.type === 'direction' ? bearing(from, to) : Math.hypot(to.x - from.x, to.y - from.y)
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const length = Math.hypot(dx, dy)
+    if (!(length > 1e-9)) return null
+    if (observation.type === 'direction') {
+      if (!addAnalyticBearingDerivatives(coefficients, coordinateIndexes, fromId, toId, from, to, obsOrder, 1)) return null
+      return { computed: analyticBearing(from, to, obsOrder), coefficients, angular: true }
+    }
+    const fromIdx = coordinateIndexes.get(fromId)
+    const toIdx = coordinateIndexes.get(toId)
+    if (fromIdx) { coefficients[fromIdx.x] = -dx / length; coefficients[fromIdx.y] = -dy / length }
+    if (toIdx) { coefficients[toIdx.x] = dx / length; coefficients[toIdx.y] = dy / length }
+    return { computed: length, coefficients, angular: false }
   }
   const usedObservations = [
     ...distances,
@@ -1881,20 +2044,29 @@ function buildTraverseResult(network: SurveyNetworkV1, run: AdjustmentRunV1, now
       : distances.slice(1).some((_, index) => item.station === routePointIds[index + 1] && item.left === routePointIds[index] && item.right === routePointIds[index + 2]))
   ]
   const buildEquations = (parameters: readonly number[]) => usedObservations.flatMap((observation) => {
-    const computed = model(observation, parameters)
-    if (computed === null) return []
-    const isAngular = observation.type === 'angle' || observation.type === 'direction'
-    const observed = isAngular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
-    const sigma = isAngular
+    const model = modelWithCoefficients(observation, parameters)
+    if (!model) return []
+    const observed = model.angular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
+    const sigma = model.angular
       ? angleRadians(observation.sigma ?? 2, observation.sigmaUnit ?? 'arcsec')
       : normalizeLengthUncertainty(observation.sigma ?? 0.002, observation.sigmaUnit ?? observation.unit)
-    return [{ coefficients: numericalJacobian((candidate) => model(observation, candidate) ?? computed, parameters, { angular: isAngular }), misclosure: isAngular ? wrapRadians(observed - computed) : observed - computed, weight: 1 / Math.max(1e-18, sigma * sigma) }]
+    return [{ coefficients: model.coefficients, misclosure: model.angular ? wrapRadians(observed - model.computed) : observed - model.computed, weight: 1 / Math.max(1e-18, sigma * sigma) }]
   })
-  const solved = iterativeWeightedLeastSquares(initialParameters, buildEquations, { maxIterations: 12, convergence: 1e-7 })
+  const objective = (parameters: readonly number[]) => usedObservations.reduce((sum, observation) => {
+    const model = modelWithCoefficients(observation, parameters)
+    if (!model) return Number.POSITIVE_INFINITY
+    const observed = model.angular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
+    const sigma = model.angular
+      ? angleRadians(observation.sigma ?? 2, observation.sigmaUnit ?? 'arcsec')
+      : normalizeLengthUncertainty(observation.sigma ?? 0.002, observation.sigmaUnit ?? observation.unit)
+    const misclosure = model.angular ? wrapRadians(observed - model.computed) : observed - model.computed
+    return sum + misclosure * misclosure / Math.max(1e-18, sigma * sigma)
+  }, 0)
+  const solved = iterativeWeightedLeastSquares(initialParameters, buildEquations, { maxIterations: 15, convergence: 1e-7, objective })
   if (!solved) return invalidAdjustmentResult(network, run, [finding(network.id, 'rank_deficient', 'blocking', '导线法方程秩亏，边长与方向/角度不足以确定全部坐标', '增加独立方向、角度或边长观测并检查固定端点', undefined, nowIso)], nowIso)
 
   const adjustedCoordinates = coordinates(solved.parameters)
-  const pointResults: AdjustmentResultV1['points'] = [...network.knownPoints, ...network.unknownPoints].map((point) => {
+  const pointResults: AdjustmentResultV1['points'] = [...workingNetwork.knownPoints, ...workingNetwork.unknownPoints].map((point) => {
     const adjusted = adjustedCoordinates.get(point.id)
     const index = unknownIds.indexOf(point.id)
     if (!adjusted || index < 0) return { id: point.id, x: point.x, y: point.y }
@@ -1908,14 +2080,24 @@ function buildTraverseResult(network: SurveyNetworkV1, run: AdjustmentRunV1, now
     const standardizedResidual = Math.abs(residual) / Math.max(1e-12, sigma)
     return { observationId: observation.id, correction: residual, residual, unit: normalizedResidualUnit(observation), standardizedResidual, outlier: standardizedResidual > 3, sourceRow: observation.sourceRow }
   })
-  const azimuths = traverseAzimuths(network, distances, angular)!
+  const azimuths = traverseAzimuths(workingNetwork, distances, angular)!
   let sumX = 0; let sumY = 0; let totalLength = 0
-  distances.forEach((observation, index) => { const length = normalizeObservationValue(observation); sumX += length * Math.sin(azimuths[index]!); sumY += length * Math.cos(azimuths[index]!); totalLength += Math.abs(length) })
+  distances.forEach((observation, index) => {
+    const length = normalizeObservationValue(observation)
+    if (order === 'NE') {
+      sumX += length * Math.cos(azimuths[index]!)
+      sumY += length * Math.sin(azimuths[index]!)
+    } else {
+      sumX += length * Math.sin(azimuths[index]!)
+      sumY += length * Math.cos(azimuths[index]!)
+    }
+    totalLength += Math.abs(length)
+  })
   const targetDeltaX = end!.x! - start!.x!
   const targetDeltaY = end!.y! - start!.y!
   const fx = sumX - targetDeltaX; const fy = sumY - targetDeltaY
   const relativeClosure = totalLength > 0 ? Math.hypot(fx, fy) / totalLength : 0
-  const endAzimuth = network.instrumentParameters.endAzimuthRad ?? (network.instrumentParameters.endAzimuthDeg === undefined ? undefined : network.instrumentParameters.endAzimuthDeg * Math.PI / 180)
+  const endAzimuth = workingNetwork.instrumentParameters.endAzimuthRad ?? (workingNetwork.instrumentParameters.endAzimuthDeg === undefined ? undefined : workingNetwork.instrumentParameters.endAzimuthDeg * Math.PI / 180)
   const angularClosure = endAzimuth === undefined ? undefined : wrapRadians(azimuths[azimuths.length - 1]! - endAzimuth)
   const closure = { fx, fy, relativeClosure, ...(angularClosure === undefined ? {} : { angular: angularClosure }) }
   const closureUnits = { fx: 'm' as const, fy: 'm' as const, relativeClosure: 'ratio' as const, ...(angularClosure === undefined ? {} : { angular: 'rad' as const }) }
@@ -1923,57 +2105,93 @@ function buildTraverseResult(network: SurveyNetworkV1, run: AdjustmentRunV1, now
   const convergenceFindings = solved.converged ? [] : [finding(network.id, 'not_converged', 'blocking', `导线平差在 ${solved.iterations} 次迭代后未收敛`, '检查近似坐标、粗差和网形后重试', undefined, nowIso)]
   const reliabilityFindings = solved.varianceFactorEstimated ? [] : [finding(network.id, 'insufficient_redundancy', 'warning', '导线没有多余观测，精度仅能按先验权评定', '增加独立复测边或方向观测', undefined, nowIso)]
   const maxStd = pointResults.reduce((max, point) => Math.max(max, point.standardError ?? 0), 0)
-  const displacements = [...network.knownPoints, ...network.unknownPoints].map((point) => displacement(point, pointResults.find((candidate) => candidate.id === point.id) ?? {}))
+  const displacements = [...workingNetwork.knownPoints, ...workingNetwork.unknownPoints].map((point) => displacement(point, pointResults.find((candidate) => candidate.id === point.id) ?? {}))
   return AdjustmentResultV1.parse({ schemaVersion: 1, id: `adjustment_result_${randomUUID()}`, runId: run.id, networkId: network.id, observationCount: usedObservations.length, unknownCount: unknownIds.length * 2, redundancy: solved.dof, degreesOfFreedom: solved.dof, linearUnit: 'm', angularUnit: 'rad', closure, closureUnits, unitWeightStdDev: solved.unitWeightStdDev, varianceFactor: solved.varianceFactor, varianceFactorEstimated: solved.varianceFactorEstimated, points: pointResults, observations: observationResults, displacements, covariance: solved.covariance, precision: { maxPointStdDev: maxStd, ...(relativeClosure > 0 ? { relativePrecision: 1 / relativeClosure } : {}), passed: outlierFindings.length === 0 && convergenceFindings.length === 0 }, qualityFindings: [...baseFindings, ...outlierFindings, ...convergenceFindings, ...reliabilityFindings], inputHash: run.inputHash, algorithmVersion: ALGORITHM_VERSION, validation: outlierFindings.length || convergenceFindings.length ? 'invalid' : 'valid', solverDiagnostics: { iterations: solved.iterations, rank: solved.rank, conditionEstimate: solved.conditionEstimate }, createdAt: nowIso() })
 }
 
-function buildTriangulationResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso: () => string): AdjustmentResultV1 {
-  const baseFindings = mergeFindings(network.findings.filter((item) => item.status === 'open'), triangulationStrategyFindings(network, nowIso))
+function buildTriangulationResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso: () => string, explicitOrder?: SurveyCoordinateOrder): AdjustmentResultV1 {
+  const seeded = withSeededPlaneApproxCoordinates(network, explicitOrder)
+  const workingNetwork = seeded.network
+  const baseFindings = mergeFindings(workingNetwork.findings.filter((item) => item.status === 'open'), triangulationStrategyFindings(workingNetwork, nowIso))
   if (baseFindings.some((item) => item.severity === 'blocking')) return invalidAdjustmentResult(network, run, baseFindings, nowIso)
-  const points = pointMap(network)
-  const observations = network.observations.filter((item) => ['angle', 'direction', 'distance'].includes(item.type))
-  const unknownIds = network.unknownPoints.filter((point) => !point.known).map((point) => point.id)
+  const points = pointMap(workingNetwork)
+  const observations = workingNetwork.observations.filter((item) => ['angle', 'direction', 'distance'].includes(item.type))
+  const unknownIds = workingNetwork.unknownPoints.filter((point) => !point.known).map((point) => point.id)
+  const coordinateIndexes = new Map(unknownIds.map((id, index) => [id, { x: index * 2, y: index * 2 + 1 }]))
   const initialParameters = unknownIds.flatMap((id) => [points.get(id)!.x!, points.get(id)!.y!])
   const coordinates = (parameters: readonly number[]): Map<string, { x: number; y: number }> => new Map([...points].map(([id, point]) => {
-    const index = unknownIds.indexOf(id)
-    return [id, index < 0 ? { x: point.x!, y: point.y! } : { x: parameters[index * 2]!, y: parameters[index * 2 + 1]! }]
+    const index = coordinateIndexes.get(id)
+    return [id, !index ? { x: point.x!, y: point.y! } : { x: parameters[index.x]!, y: parameters[index.y]! }]
   }))
-  const bearing = (from: { x: number; y: number }, to: { x: number; y: number }): number => Math.atan2(to.x - from.x, to.y - from.y)
-  const model = (observation: SurveyObservationV1, parameters: readonly number[]): number | null => {
-    const map = coordinates(parameters)
+  const coordinate = (id: string, parameters: readonly number[]): { x: number; y: number } | undefined => {
+    const point = points.get(id)
+    const index = coordinateIndexes.get(id)
+    if (!point) return undefined
+    return index ? { x: parameters[index.x]!, y: parameters[index.y]! } : { x: point.x!, y: point.y! }
+  }
+  const modelWithCoefficients = (observation: SurveyObservationV1, parameters: readonly number[]): { computed: number; coefficients: number[]; angular: boolean } | null => {
+    const coefficients = Array.from({ length: initialParameters.length }, () => 0)
+    const obsOrder = resolveSurveyCoordinateOrder(workingNetwork, observation, explicitOrder)
     if (observation.type === 'angle') {
-      const station = observation.station ? map.get(observation.station) : undefined
-      const left = observation.left ? map.get(observation.left) : undefined
-      const right = observation.right ? map.get(observation.right) : undefined
+      if (!observation.station || !observation.left || !observation.right) return null
+      const station = coordinate(observation.station, parameters)
+      const left = coordinate(observation.left, parameters)
+      const right = coordinate(observation.right, parameters)
       if (!station || !left || !right) return null
-      const result = bearing(station, right) - bearing(station, left)
-      return result < 0 ? result + 2 * Math.PI : result
+      if (!addAnalyticBearingDerivatives(coefficients, coordinateIndexes, observation.station, observation.right, station, right, obsOrder, 1)
+        || !addAnalyticBearingDerivatives(coefficients, coordinateIndexes, observation.station, observation.left, station, left, obsOrder, -1)) return null
+      const result = analyticBearing(station, right, obsOrder) - analyticBearing(station, left, obsOrder)
+      return { computed: result < 0 ? result + 2 * Math.PI : result, coefficients, angular: true }
     }
-    const from = map.get((observation.from ?? observation.station)!)
-    const to = map.get((observation.to ?? observation.target)!)
+    const fromId = observation.from ?? observation.station
+    const toId = observation.to ?? observation.target
+    if (!fromId || !toId) return null
+    const from = coordinate(fromId, parameters)
+    const to = coordinate(toId, parameters)
     if (!from || !to) return null
-    return observation.type === 'direction' ? bearing(from, to) : Math.hypot(to.x - from.x, to.y - from.y)
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const length = Math.hypot(dx, dy)
+    if (!(length > 1e-9)) return null
+    if (observation.type === 'direction') {
+      if (!addAnalyticBearingDerivatives(coefficients, coordinateIndexes, fromId, toId, from, to, obsOrder, 1)) return null
+      return { computed: analyticBearing(from, to, obsOrder), coefficients, angular: true }
+    }
+    const fromIdx = coordinateIndexes.get(fromId)
+    const toIdx = coordinateIndexes.get(toId)
+    if (fromIdx) { coefficients[fromIdx.x] = -dx / length; coefficients[fromIdx.y] = -dy / length }
+    if (toIdx) { coefficients[toIdx.x] = dx / length; coefficients[toIdx.y] = dy / length }
+    return { computed: length, coefficients, angular: false }
   }
   const buildEquations = (parameters: readonly number[]) => observations.flatMap((observation) => {
-    const computed = model(observation, parameters)
-    if (computed === null) return []
-    const angular = observation.type === 'angle' || observation.type === 'direction'
-    const observed = angular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
-    const sigma = angular
+    const model = modelWithCoefficients(observation, parameters)
+    if (!model) return []
+    const observed = model.angular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
+    const sigma = model.angular
       ? angleRadians(observation.sigma ?? 2, observation.sigmaUnit ?? 'arcsec')
       : normalizeLengthUncertainty(observation.sigma ?? 0.002, observation.sigmaUnit ?? observation.unit)
-    return [{ coefficients: numericalJacobian((candidate) => model(observation, candidate) ?? computed, parameters, { angular }), misclosure: angular ? wrapRadians(observed - computed) : observed - computed, weight: 1 / Math.max(1e-18, sigma * sigma) }]
+    return [{ coefficients: model.coefficients, misclosure: model.angular ? wrapRadians(observed - model.computed) : observed - model.computed, weight: 1 / Math.max(1e-18, sigma * sigma) }]
   })
-  const solved = iterativeWeightedLeastSquares(initialParameters, buildEquations, { maxIterations: 15, convergence: 1e-7 })
+  const objective = (parameters: readonly number[]) => observations.reduce((sum, observation) => {
+    const model = modelWithCoefficients(observation, parameters)
+    if (!model) return Number.POSITIVE_INFINITY
+    const observed = model.angular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
+    const sigma = model.angular
+      ? angleRadians(observation.sigma ?? 2, observation.sigmaUnit ?? 'arcsec')
+      : normalizeLengthUncertainty(observation.sigma ?? 0.002, observation.sigmaUnit ?? observation.unit)
+    const misclosure = model.angular ? wrapRadians(observed - model.computed) : observed - model.computed
+    return sum + misclosure * misclosure / Math.max(1e-18, sigma * sigma)
+  }, 0)
+  const solved = iterativeWeightedLeastSquares(initialParameters, buildEquations, { maxIterations: 15, convergence: 1e-7, objective })
   if (!solved) return invalidAdjustmentResult(network, run, mergeFindings(baseFindings, [finding(network.id, 'rank_deficient', 'blocking', '三角网角度方程秩亏或交会几何不足', '增加独立测站角并检查已知基线、点号和近似坐标', undefined, nowIso)]), nowIso)
   const adjusted = coordinates(solved.parameters)
-  const pointResults: AdjustmentResultV1['points'] = [...network.knownPoints, ...network.unknownPoints].map((point) => {
-    const coordinate = adjusted.get(point.id)!
+  const pointResults: AdjustmentResultV1['points'] = [...workingNetwork.knownPoints, ...workingNetwork.unknownPoints].map((point) => {
+    const coordinateVal = adjusted.get(point.id)!
     const index = unknownIds.indexOf(point.id)
-    if (index < 0) return { id: point.id, x: coordinate.x, y: coordinate.y }
+    if (index < 0) return { id: point.id, x: coordinateVal.x, y: coordinateVal.y }
     const qx = solved.covariance[index * 2]?.[index * 2] ?? 0
     const qy = solved.covariance[index * 2 + 1]?.[index * 2 + 1] ?? 0
-    return { id: point.id, x: coordinate.x, y: coordinate.y, correctionX: coordinate.x - point.x!, correctionY: coordinate.y - point.y!, standardError: Math.sqrt(Math.max(0, (qx + qy) * solved.varianceFactor)), covariance: [...(solved.covariance[index * 2] ?? []), ...(solved.covariance[index * 2 + 1] ?? [])], ...pointErrorEllipse(run, solved, index * 2, index * 2 + 1) }
+    return { id: point.id, x: coordinateVal.x, y: coordinateVal.y, correctionX: coordinateVal.x - point.x!, correctionY: coordinateVal.y - point.y!, standardError: Math.sqrt(Math.max(0, (qx + qy) * solved.varianceFactor)), covariance: [...(solved.covariance[index * 2] ?? []), ...(solved.covariance[index * 2 + 1] ?? [])], ...pointErrorEllipse(run, solved, index * 2, index * 2 + 1) }
   })
   const equations = buildEquations(solved.parameters)
   const observationResults = observations.map((observation, index) => {
@@ -1993,25 +2211,28 @@ function buildTriangulationResult(network: SurveyNetworkV1, run: AdjustmentRunV1
   const convergenceFindings = solved.converged ? [] : [finding(network.id, 'not_converged', 'blocking', `三角网在 ${solved.iterations} 次迭代后未收敛`, '检查近似坐标、病态交会和粗差后重试', undefined, nowIso)]
   const reliabilityFindings = solved.varianceFactorEstimated ? [] : [finding(network.id, 'insufficient_redundancy', 'warning', '三角网没有多余观测，不能进行后验精度检验', '增加独立测站角或复测测回', undefined, nowIso)]
   const maxStd = pointResults.reduce((max, point) => Math.max(max, point.standardError ?? 0), 0)
-  const displacements = [...network.knownPoints, ...network.unknownPoints].map((point) => displacement(point, pointResults.find((candidate) => candidate.id === point.id) ?? {}))
+  const displacements = [...workingNetwork.knownPoints, ...workingNetwork.unknownPoints].map((point) => displacement(point, pointResults.find((candidate) => candidate.id === point.id) ?? {}))
   return AdjustmentResultV1.parse({ schemaVersion: 1, id: `adjustment_result_${randomUUID()}`, runId: run.id, networkId: network.id, observationCount: observations.length, unknownCount: unknownIds.length * 2, redundancy: solved.dof, degreesOfFreedom: solved.dof, linearUnit: 'm', angularUnit: 'rad', closure, closureUnits, unitWeightStdDev: solved.unitWeightStdDev, varianceFactor: solved.varianceFactor, varianceFactorEstimated: solved.varianceFactorEstimated, points: pointResults, observations: observationResults, displacements, covariance: solved.covariance, precision: { maxPointStdDev: maxStd, passed: outlierFindings.length === 0 && convergenceFindings.length === 0 }, qualityFindings: [...baseFindings, ...outlierFindings, ...convergenceFindings, ...reliabilityFindings], inputHash: run.inputHash, algorithmVersion: ALGORITHM_VERSION, validation: outlierFindings.length || convergenceFindings.length ? 'invalid' : 'valid', solverDiagnostics: { iterations: solved.iterations, rank: solved.rank, conditionEstimate: solved.conditionEstimate }, createdAt: nowIso() })
 }
 
-function buildCpiiiResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso: () => string): AdjustmentResultV1 {
-  const baseFindings = mergeFindings(network.findings.filter((item) => item.status === 'open'), cpiiiStrategyFindings(network, nowIso))
+function buildCpiiiResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso: () => string, explicitOrder?: SurveyCoordinateOrder): AdjustmentResultV1 {
+  const seeded = withSeededPlaneApproxCoordinates(network, explicitOrder)
+  const workingNetwork = seeded.network
+  const baseFindings = mergeFindings(workingNetwork.findings.filter((item) => item.status === 'open'), cpiiiStrategyFindings(workingNetwork, nowIso))
   if (baseFindings.some((item) => item.severity === 'blocking')) return invalidAdjustmentResult(network, run, baseFindings, nowIso)
-  const points = pointMap(network)
-  const stations = network.unknownPoints.filter((point) => !point.known && point.pointClass === 'station')
-  const observations = network.observations.filter((item) => ['distance', 'slope-distance', 'direction', 'zenith'].includes(item.type))
+  const points = pointMap(workingNetwork)
+  const stations = workingNetwork.unknownPoints.filter((point) => !point.known && point.pointClass === 'station')
+  const observations = workingNetwork.observations.filter((item) => ['distance', 'slope-distance', 'direction', 'zenith'].includes(item.type))
   type StationIndex = { x: number; y: number; height?: number; orientation: number }
   const stationIndexes = new Map<string, StationIndex>()
+  const xyIndexes = new Map<string, { x: number; y: number }>()
   let parameterCount = 0
   for (const station of stations) {
     const hasVerticalEvidence = observations.some((item) => (item.station ?? item.from) === station.id && (item.type === 'slope-distance' || item.type === 'zenith'))
     const index: StationIndex = { x: parameterCount++, y: parameterCount++, ...(hasVerticalEvidence ? { height: parameterCount++ } : {}), orientation: parameterCount++ }
     stationIndexes.set(station.id, index)
+    xyIndexes.set(station.id, { x: index.x, y: index.y })
   }
-  const bearing = (from: { x: number; y: number }, to: { x: number; y: number }): number => Math.atan2(to.x - from.x, to.y - from.y)
   const initialParameters = Array.from({ length: parameterCount }, () => 0)
   for (const station of stations) {
     const index = stationIndexes.get(station.id)!
@@ -2020,43 +2241,79 @@ function buildCpiiiResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso
     if (index.height !== undefined) initialParameters[index.height] = station.height!
     const firstDirection = observations.find((item) => item.type === 'direction' && (item.station ?? item.from) === station.id)!
     const target = points.get((firstDirection.target ?? firstDirection.to)!)!
-    initialParameters[index.orientation] = positiveRadians(bearing({ x: station.x!, y: station.y! }, { x: target.x!, y: target.y! }) - angleRadians(firstDirection.value, firstDirection.unit))
+    const obsOrder = resolveSurveyCoordinateOrder(workingNetwork, firstDirection, explicitOrder)
+    initialParameters[index.orientation] = positiveRadians(analyticBearing({ x: station.x!, y: station.y! }, { x: target.x!, y: target.y! }, obsOrder) - angleRadians(firstDirection.value, firstDirection.unit))
   }
   const stationState = (stationId: string, parameters: readonly number[]) => {
     const point = points.get(stationId)!
     const index = stationIndexes.get(stationId)!
     return { x: parameters[index.x]!, y: parameters[index.y]!, height: index.height === undefined ? point.height : parameters[index.height]!, orientation: parameters[index.orientation]! }
   }
-  const model = (observation: SurveyObservationV1, parameters: readonly number[]): number | null => {
+  const modelWithCoefficients = (observation: SurveyObservationV1, parameters: readonly number[]): { computed: number; coefficients: number[]; angular: boolean } | null => {
     const stationId = observation.station ?? observation.from
     const targetId = observation.target ?? observation.to
     if (!stationId || !targetId) return null
+    const stIdx = stationIndexes.get(stationId)
+    if (!stIdx) return null
     const station = stationState(stationId, parameters)
     const target = points.get(targetId)
     if (!target || target.x === undefined || target.y === undefined) return null
     const dx = target.x - station.x
     const dy = target.y - station.y
     const horizontal = Math.hypot(dx, dy)
-    if (observation.type === 'direction') return positiveRadians(bearing(station, { x: target.x, y: target.y }) - station.orientation)
-    if (observation.type === 'distance') return horizontal
+    if (!(horizontal > 1e-9)) return null
+    const coefficients = Array.from({ length: parameterCount }, () => 0)
+    const obsOrder = resolveSurveyCoordinateOrder(workingNetwork, observation, explicitOrder)
+    if (observation.type === 'direction') {
+      if (!addAnalyticBearingDerivatives(coefficients, xyIndexes, stationId, targetId, station, { x: target.x, y: target.y }, obsOrder, 1)) return null
+      coefficients[stIdx.orientation] = -1
+      return { computed: positiveRadians(analyticBearing(station, { x: target.x, y: target.y }, obsOrder) - station.orientation), coefficients, angular: true }
+    }
+    if (observation.type === 'distance') {
+      coefficients[stIdx.x] = -dx / horizontal
+      coefficients[stIdx.y] = -dy / horizontal
+      return { computed: horizontal, coefficients, angular: false }
+    }
     const instrumentHeight = (station.height ?? 0) + (observation.stationHeightOffset ?? 0)
     const targetHeight = (target.height ?? 0) + (observation.targetHeightOffset ?? 0)
     const deltaHeight = targetHeight - instrumentHeight
-    return observation.type === 'slope-distance' ? Math.hypot(horizontal, deltaHeight) : Math.atan2(horizontal, deltaHeight)
+    const slope = Math.hypot(horizontal, deltaHeight)
+    if (!(slope > 1e-9)) return null
+    if (observation.type === 'slope-distance') {
+      coefficients[stIdx.x] = -dx / slope
+      coefficients[stIdx.y] = -dy / slope
+      if (stIdx.height !== undefined) coefficients[stIdx.height] = -deltaHeight / slope
+      return { computed: slope, coefficients, angular: false }
+    }
+    // Zenith angle Z = atan2(H, deltaHeight): exact analytic partials
+    const s2 = slope * slope
+    coefficients[stIdx.x] = (-deltaHeight * dx) / (horizontal * s2)
+    coefficients[stIdx.y] = (-deltaHeight * dy) / (horizontal * s2)
+    if (stIdx.height !== undefined) coefficients[stIdx.height] = horizontal / s2
+    return { computed: Math.atan2(horizontal, deltaHeight), coefficients, angular: true }
   }
   const buildEquations = (parameters: readonly number[]) => observations.flatMap((observation) => {
-    const computed = model(observation, parameters)
-    if (computed === null) return []
-    const angular = observation.type === 'direction' || observation.type === 'zenith'
-    const observed = angular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
-    const sigma = angular
+    const model = modelWithCoefficients(observation, parameters)
+    if (!model) return []
+    const observed = model.angular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
+    const sigma = model.angular
       ? angleRadians(observation.sigma ?? 2, observation.sigmaUnit ?? 'arcsec')
       : normalizeLengthUncertainty(observation.sigma ?? 0.002, observation.sigmaUnit ?? observation.unit)
-    return [{ coefficients: numericalJacobian((candidate) => model(observation, candidate) ?? computed, parameters, { angular }), misclosure: angular ? wrapRadians(observed - computed) : observed - computed, weight: 1 / Math.max(1e-18, sigma * sigma) }]
+    return [{ coefficients: model.coefficients, misclosure: model.angular ? wrapRadians(observed - model.computed) : observed - model.computed, weight: 1 / Math.max(1e-18, sigma * sigma) }]
   })
-  const solved = iterativeWeightedLeastSquares(initialParameters, buildEquations, { maxIterations: 20, convergence: 1e-7 })
+  const objective = (parameters: readonly number[]) => observations.reduce((sum, observation) => {
+    const model = modelWithCoefficients(observation, parameters)
+    if (!model) return Number.POSITIVE_INFINITY
+    const observed = model.angular ? angleRadians(observation.value, observation.unit) : normalizeObservationValue(observation)
+    const sigma = model.angular
+      ? angleRadians(observation.sigma ?? 2, observation.sigmaUnit ?? 'arcsec')
+      : normalizeLengthUncertainty(observation.sigma ?? 0.002, observation.sigmaUnit ?? observation.unit)
+    const misclosure = model.angular ? wrapRadians(observed - model.computed) : observed - model.computed
+    return sum + misclosure * misclosure / Math.max(1e-18, sigma * sigma)
+  }, 0)
+  const solved = iterativeWeightedLeastSquares(initialParameters, buildEquations, { maxIterations: 20, convergence: 1e-7, objective })
   if (!solved) return invalidAdjustmentResult(network, run, mergeFindings(baseFindings, [finding(network.id, 'rank_deficient', 'blocking', 'CPIII 自由测站法方程秩亏或目标几何不足', '增加分布合理的固定目标方向/距离，检查测站近似坐标', undefined, nowIso)]), nowIso)
-  const pointResults: AdjustmentResultV1['points'] = [...network.knownPoints, ...network.unknownPoints].map((point) => {
+  const pointResults: AdjustmentResultV1['points'] = [...workingNetwork.knownPoints, ...workingNetwork.unknownPoints].map((point) => {
     const index = stationIndexes.get(point.id)
     if (!index) return { id: point.id, x: point.x, y: point.y, height: point.height }
     const state = stationState(point.id, solved.parameters)
@@ -2085,7 +2342,7 @@ function buildCpiiiResult(network: SurveyNetworkV1, run: AdjustmentRunV1, nowIso
   const convergenceFindings = solved.converged ? [] : [finding(network.id, 'not_converged', 'blocking', `CPIII 自由测站在 ${solved.iterations} 次迭代后未收敛`, '检查近似坐标、目标分布和粗差后重试', undefined, nowIso)]
   const reliabilityFindings = solved.varianceFactorEstimated ? [] : [finding(network.id, 'insufficient_redundancy', 'warning', 'CPIII 自由测站没有多余观测，不能进行后验精度检验', '增加固定目标或独立测回', undefined, nowIso)]
   const maxStd = pointResults.reduce((max, point) => Math.max(max, 'standardError' in point ? point.standardError ?? 0 : 0), 0)
-  const displacements = [...network.knownPoints, ...network.unknownPoints].map((point) => displacement(point, pointResults.find((candidate) => candidate.id === point.id) ?? {}))
+  const displacements = [...workingNetwork.knownPoints, ...workingNetwork.unknownPoints].map((point) => displacement(point, pointResults.find((candidate) => candidate.id === point.id) ?? {}))
   return AdjustmentResultV1.parse({ schemaVersion: 1, id: `adjustment_result_${randomUUID()}`, runId: run.id, networkId: network.id, observationCount: observations.length, unknownCount: parameterCount, redundancy: solved.dof, degreesOfFreedom: solved.dof, linearUnit: 'm', angularUnit: 'rad', closure, closureUnits, parameters, parameterUnits, unitWeightStdDev: solved.unitWeightStdDev, varianceFactor: solved.varianceFactor, varianceFactorEstimated: solved.varianceFactorEstimated, points: pointResults, observations: observationResults, displacements, covariance: solved.covariance, precision: { maxPointStdDev: maxStd, passed: outlierFindings.length === 0 && convergenceFindings.length === 0 }, qualityFindings: [...baseFindings, ...outlierFindings, ...convergenceFindings, ...reliabilityFindings], inputHash: run.inputHash, algorithmVersion: ALGORITHM_VERSION, validation: outlierFindings.length || convergenceFindings.length ? 'invalid' : 'valid', solverDiagnostics: { iterations: solved.iterations, rank: solved.rank, conditionEstimate: solved.conditionEstimate }, createdAt: nowIso() })
 }
 
@@ -2497,8 +2754,9 @@ export class SurveyService {
         })
       }
       if (['plane-control', 'traverse', 'triangulation', 'cpiii-free-station', 'cpiii-resection'].includes(network.networkType)) {
+        const seededPoints = pointMap(withSeededPlaneApproxCoordinates(network).network)
         for (const id of observationEndpointIds(observation)) {
-          const point = points.get(id)
+          const point = seededPoints.get(id)
           if (point && (point.x === undefined || point.y === undefined)) {
             findings.push(finding(network.id, 'missing_point', 'blocking', `平面观测 ${observation.id} 的点 ${id} 缺少平面坐标`, '补充 X/Y 初始坐标后重新导入', observation.sourceRow, this.nowIso))
           }
@@ -2508,11 +2766,12 @@ export class SurveyService {
     if (!network.observations.length && network.networkType !== 'coordinate-transform') {
       findings.push(finding(network.id, 'invalid_observation', 'blocking', '网络没有观测记录', '导入至少一条有效观测', undefined, this.nowIso))
     }
+    const seededNetworkForStrategy = withSeededPlaneApproxCoordinates(network).network
     if (network.networkType === 'leveling' || network.networkType === 'height-control') findings.push(...levelingStrategyFindings(network, this.nowIso, options.checkWeighting !== false))
-    if (network.networkType === 'traverse') findings.push(...traverseStrategyFindings(network, this.nowIso))
-    if (network.networkType === 'plane-control') findings.push(...planeControlStrategyFindings(network, this.nowIso))
-    if (network.networkType === 'triangulation') findings.push(...triangulationStrategyFindings(network, this.nowIso))
-    if (network.networkType === 'cpiii-free-station' || network.networkType === 'cpiii-resection') findings.push(...cpiiiStrategyFindings(network, this.nowIso))
+    if (network.networkType === 'traverse') findings.push(...traverseStrategyFindings(seededNetworkForStrategy, this.nowIso))
+    if (network.networkType === 'plane-control') findings.push(...planeControlStrategyFindings(seededNetworkForStrategy, this.nowIso))
+    if (network.networkType === 'triangulation') findings.push(...triangulationStrategyFindings(seededNetworkForStrategy, this.nowIso))
+    if (network.networkType === 'cpiii-free-station' || network.networkType === 'cpiii-resection') findings.push(...cpiiiStrategyFindings(seededNetworkForStrategy, this.nowIso))
     if (network.networkType === 'gnss') findings.push(...gnssStrategyFindings(network, this.nowIso))
     if (network.networkType === 'coordinate-transform') findings.push(...coordinateTransformStrategyFindings(network, this.nowIso))
     if (network.networkType !== 'coordinate-transform' && options.includeConnectivity !== false) {

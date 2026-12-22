@@ -25,8 +25,8 @@ import { evaluateMarketplaceLicense } from '../../shared/marketplace'
 import { VIDEO_SHOTCRAFT_COMMIT, VIDEO_SHOTCRAFT_DISTRIBUTION_VERSION } from './video-shotcraft-distribution'
 
 const OFFICIAL_CATALOG_SOURCE_ID = 'workwise-official'
-const SUPERPOWERS_COMMIT = '22f0b463e7a5e579904dd6211a520321035526f7'
-const BLENDER_SKILLS_COMMIT = '8f778d2405a214b508d4c7d80742be8e43acdd52'
+const SUPERPOWERS_COMMIT = '522986dabe61efd8bee711a6ffe30df679cf6195'
+const BLENDER_SKILLS_COMMIT = '7b6c2b12b00c9774d4e504f785db32ce9761f250'
 const GIT_DISTRIBUTION_VERSIONS: Readonly<Record<string, string>> = {
   'video-shotcraft': VIDEO_SHOTCRAFT_DISTRIBUTION_VERSION,
   'superpowers': `${SUPERPOWERS_COMMIT}-railwise.1`,
@@ -36,7 +36,7 @@ const GIT_DISTRIBUTION_VERSIONS: Readonly<Record<string, string>> = {
 const SHA1_COMMIT = /^[0-9a-f]{40}$/
 const AUTOCAD_REDRAW_COMMIT = AUTOCAD_UPSTREAM.commit
 const AUTOCAD_REDRAW_ARCHIVE_SHA256 = AUTOCAD_UPSTREAM.sha256
-const MCP_SERVERS_PYTHON_LICENSE_COMMIT = '76d64c822f5125032f89eb71dbdb94e42b434821'
+const MCP_SERVERS_PYTHON_LICENSE_COMMIT = '27190e142ff46b7795382ebdb54bff916d751726'
 
 const PINNED_UPDATE = {
   strategy: 'pinned',
@@ -322,26 +322,26 @@ type WheelArtifact = {
 const NPM_ARTIFACTS = {
   playwrightMcp: {
     packageName: '@playwright/mcp',
-    version: '0.0.86',
-    integrity: 'sha512-4SL9OSINmik3+EObCYJIxH8BkhcqqGU6CM8XIgztW015iBVR9WR6Q0xF180Ery+xuEVyyK5r6nC2bOg3zjgCoA==',
+    version: '0.0.88',
+    integrity: 'sha512-NvUihuqaANa3zfMz3wS5NmbqfgH+ZPEYOkdydz6fIeQaKXgzIZrxEE9tSjUl3JPeuLVwbo0s5LLPWPEDGjz3qQ==',
     executable: 'playwright-mcp'
   },
   playwrightCli: {
     packageName: '@playwright/cli',
-    version: '0.1.25',
-    integrity: 'sha512-v1qjq3/ssK2lf9z/+Cu0gHGXm2uDgAQwq5fWPCBM1SxkJqcB0FOyvbbsTrpPn4j4WJey8bLTYT4tEB8o4FbwBw==',
+    version: '0.1.27',
+    integrity: 'sha512-DME+yOl1kdojXje+0sOSUUNaH+/tcRD2mfOCpvS1S0vgRf+UMuq4u8phMCUUNLcfEk/S1e+Ho47S8y4OUgFm5Q==',
     executable: 'playwright-cli'
   },
   context7: {
     packageName: '@upstash/context7-mcp',
-    version: '4.0.0',
-    integrity: 'sha512-7TlB85xbKbSHzI4G//3Qm+g8ryW11WZLd7PAOFdH5IxzAv1Yk+lcSBgDM4lDoYHXltzSwK7iUciiFNbFj7493Q==',
+    version: '4.9.15',
+    integrity: 'sha512-xRKsqgxQS2BAOXj4kD5rQUqnTYy9BzvdTHGF6umRQrabQGNHFLaKl5cbOumt/MoCQJUmTb5c9yChHb9mIOyEvQ==',
     executable: 'context7-mcp'
   },
   dbhub: {
     packageName: '@bytebase/dbhub',
-    version: '1.2.0',
-    integrity: 'sha512-EaSkcaDpVTF8zOjOGEZlowSTt8jjvLG8pxJ06J1ib46mdl63ryxz4Ga+xhPR2Z6opMf7G5F2d9CWgwG53QlRSQ==',
+    version: '2.4.0',
+    integrity: 'sha512-cUH2adhs3OLR2zLB+/nbTk9yMKBMWo5w7YlBq0jZ24sv/bxBsOjHxxlrPhnjdudLJESE0L0s3JDvWjn4pSEN1Q==',
     executable: 'dbhub'
   },
   antvChart: {
@@ -352,26 +352,26 @@ const NPM_ARTIFACTS = {
   },
   filesystem: {
     packageName: '@modelcontextprotocol/server-filesystem',
-    version: '2026.7.10',
-    integrity: 'sha512-Mmjg4anFBD5OzbPnGJOA0jPPN8645ERhQk38HQLpSenx1ox9bfdPkmAzUnNjeQtqQGFLtKe13J20RtLBmUKMZA==',
+    version: '2.5.0',
+    integrity: 'sha512-9G1lYOkaOFKsEOy5Uqewkk/343GcPCcRJdJ+dzGq7jqmre3U0zLdvgyXoe9MNIZb9cAOGFaMPin5vQBD0r+2AQ==',
     executable: 'mcp-server-filesystem'
   },
   memory: {
     packageName: '@modelcontextprotocol/server-memory',
-    version: '2026.7.4',
-    integrity: 'sha512-D+NNzChsOHN72y58ngDmO+TzjJijGi/sSY/gBydhB3TJCcm1XQEozVWwEpruHeXt/HSkMV3Z/BpHDhdt1MLD5w==',
+    version: '2.2.4',
+    integrity: 'sha512-8ltZxbSU3+dQKDB49UTfCMhSILKdvvTCtsGf8CKiLWq9Plq73fRmSKSJV9tS1Sa+OsKeexln+WXjWPkK9bg+Ow==',
     executable: 'mcp-server-memory'
   },
   sequentialThinking: {
     packageName: '@modelcontextprotocol/server-sequential-thinking',
-    version: '2026.7.4',
-    integrity: 'sha512-tmR/ieGaeweffLNBrDp1H1w4sn4M6TN5yWSbMS+YMfS+0GDyPjnNKzqCl2uqfdRiX3D44PJUhwiDGqtJp6tFhw==',
+    version: '2.2.2',
+    integrity: 'sha512-FcVD6RQVKQ0Pn80eb4Ju/5jxFVW4nRoa9OXT5RXht2EurhOlAauHkFi6v14/DPyFSqJWxA9Mv2kRCIOaoz7wOg==',
     executable: 'mcp-server-sequential-thinking'
   },
   mongodb: {
     packageName: 'mongodb-mcp-server',
-    version: '2.0.0',
-    integrity: 'sha512-5G1m202mFTfYRpIxYYkdRWzjerB48GEQIdgQOYUy9jeXUEwHakWN4vY+Aayyz/r7PChYf0fM3Ei02FcKIhEyIg==',
+    version: '3.6.0',
+    integrity: 'sha512-2V/Vziicf/Vg7C1I3GCtpJ0k6GQFay4QkzU4NqFfM1B4Qhz4n+Rs8S7MEVYUCbW7TKfBeYoU4jDo1Mg88Kvrrg==',
     executable: 'mongodb-mcp-server'
   }
 } as const satisfies Record<string, NpmArtifact>
@@ -393,20 +393,20 @@ const WHEEL_ARTIFACTS = {
   },
   fetch: {
     packageName: 'mcp-server-fetch',
-    version: '2026.7.10',
-    sha256: '6991b9a8133726b9f0b76d8c5e9607c8207e19e7c3a47c9e174a8b2e0742fc70',
+    version: '2026.12.18',
+    sha256: '8601c82a38800253830c0e633b5148d56d13690d3c727c092cca9d6db934f039',
     executable: 'mcp-server-fetch'
   },
   git: {
     packageName: 'mcp-server-git',
-    version: '2026.7.10',
-    sha256: '6eb8bb2cca00f39e7bf9752472268c2a037579d59d1373b2fb89cc606060fad5',
+    version: '2026.12.18',
+    sha256: '49c48539732edddaf6a36bb2b8fe922f3392b7db024914f2c9b984c4ebe150de',
     executable: 'mcp-server-git'
   },
   time: {
     packageName: 'mcp-server-time',
-    version: '2026.7.10',
-    sha256: 'b99cb0ecfe94ec8e05d4abb65c617b591a21e61a17a084ac782af0fa9e82c944',
+    version: '2026.12.18',
+    sha256: 'd640d8985bcc3611d0e56e68adc066739254316e20b5976e2463c43f9e96d547',
     executable: 'mcp-server-time'
   }
 } as const satisfies Record<string, WheelArtifact>
@@ -713,7 +713,7 @@ const officialPackages: MarketplacePackageV1[] = [
     summary: 'Guide agents in selecting and producing AntV charts.',
     tier: 'advanced',
     categories: ['visualization'],
-    version: 'b47f2feae59b1e792462d0edd8d1a7ea87c9bdfc',
+    version: '2651fffc6b3490cb4ff404a7ec7e2e9dd6c05509',
     publisher: publisher('antv', 'AntV', 'https://github.com/antvis', true),
     license: 'MIT',
     source: {
@@ -723,7 +723,7 @@ const officialPackages: MarketplacePackageV1[] = [
       repository: 'chart-visualization-skills',
       defaultBranch: 'master',
       requestedRef: 'master',
-      resolvedRef: 'b47f2feae59b1e792462d0edd8d1a7ea87c9bdfc',
+      resolvedRef: '2651fffc6b3490cb4ff404a7ec7e2e9dd6c05509',
       subpath: 'skills/chart-visualization'
     },
     components: [{
@@ -734,7 +734,7 @@ const officialPackages: MarketplacePackageV1[] = [
       runtime: {
         kind: 'github',
         repository: 'https://github.com/antvis/chart-visualization-skills',
-        resolvedCommit: 'b47f2feae59b1e792462d0edd8d1a7ea87c9bdfc',
+        resolvedCommit: '2651fffc6b3490cb4ff404a7ec7e2e9dd6c05509',
         subpath: 'skills/chart-visualization',
         install: { strategy: 'managed-git', verifyBeforeActivation: true }
       }
@@ -814,7 +814,7 @@ const officialPackages: MarketplacePackageV1[] = [
     categories: ['system'],
     permissions: [FILESYSTEM_READ_PERMISSION, FILESYSTEM_WRITE_PERMISSION],
     args: ['${workspaceRoot}'],
-    licenseEvidenceCommit: '9a96ea6e5913736f92b88345bf51caeaaa8e719f'
+    licenseEvidenceCommit: MCP_SERVERS_PYTHON_LICENSE_COMMIT
   }),
   npmMcpPackage({
     id: 'memory-mcp',
@@ -831,7 +831,7 @@ const officialPackages: MarketplacePackageV1[] = [
     categories: ['knowledge'],
     tier: 'advanced',
     permissions: [FILESYSTEM_READ_PERMISSION, FILESYSTEM_WRITE_PERMISSION],
-    licenseEvidenceCommit: '6dd0a683e198783e30feabf7abaf42f925bd18b1'
+    licenseEvidenceCommit: MCP_SERVERS_PYTHON_LICENSE_COMMIT
   }),
   npmMcpPackage({
     id: 'sequential-thinking-mcp',
@@ -847,7 +847,7 @@ const officialPackages: MarketplacePackageV1[] = [
     license: MCP_SERVERS_TRANSITIONAL_LICENSE,
     categories: ['agent-workflows'],
     tier: 'advanced',
-    licenseEvidenceCommit: '6dd0a683e198783e30feabf7abaf42f925bd18b1'
+    licenseEvidenceCommit: MCP_SERVERS_PYTHON_LICENSE_COMMIT
   }),
   managedPackage(
     'schedule',
@@ -984,7 +984,7 @@ const officialPackages: MarketplacePackageV1[] = [
     license: 'MIT',
     category: 'documents',
     tier: 'recommended',
-    version: '6.8.0',
+    version: '8.0.0',
     permissions: [FILESYSTEM_READ_PERMISSION, FILESYSTEM_WRITE_PERMISSION, PROCESS_EXECUTE_PERMISSION]
   }),
   managedSkillPackage({
@@ -1214,14 +1214,14 @@ const officialPackages: MarketplacePackageV1[] = [
     publisher: publisher('tencent', 'Tencent', 'https://github.com/Tencent/BrowserSkill'),
     owner: 'Tencent',
     repository: 'BrowserSkill',
-    commit: '361da1d75798b99b358dfb434b8ce1921fb90d9e',
+    commit: 'e311bc6d8d057e08551ef2efde761b9c17e96968',
     subpath: 'crates/bsk-cli/skill',
     skillNames: ['browser-skill'],
     license: 'MIT',
     categories: ['browser-automation'],
-    usage: { howToUse: '安装技能资料后，在“连接器 → BrowserSkill 浏览器”安装 CLI、连接官方扩展并选择浏览器与站点范围。连接检查通过后，在任务中说明网页地址和目标，再读取页面、点击控件或整理结果。', requirements: ['受管理的 BrowserSkill CLI 0.5.0', '用户在 Chrome 或 Edge 中安装官方扩展并启用本机连接；公开查询目标校验要求服务及所选扩展协议至少 1.8', '明确选择浏览器实例与任务站点范围'], examples: ['使用 BrowserSkill 打开 https://example.com，读取页面并保留资料来源。'] },
+    usage: { howToUse: '安装技能资料后，在“连接器 → BrowserSkill 浏览器”安装 CLI、连接官方扩展并选择浏览器与站点范围。连接检查通过后，在任务中说明网页地址和目标，再读取页面、点击控件或整理结果。', requirements: ['受管理的 BrowserSkill CLI 0.7.1', '用户在 Chrome 或 Edge 中安装官方扩展并启用本机连接；公开查询目标校验要求服务及所选扩展协议至少 1.8', '明确选择浏览器实例与任务站点范围'], examples: ['使用 BrowserSkill 打开 https://example.com，读取页面并保留资料来源。'] },
     dependencies: [
-      { id: 'bsk-cli', kind: 'system', requirement: 'BrowserSkill CLI 0.5.0（连接器中安装）', optional: false, managedBy: 'workwise' },
+      { id: 'bsk-cli', kind: 'system', requirement: 'BrowserSkill CLI 0.7.1（连接器中安装）', optional: false, managedBy: 'workwise' },
       { id: 'browser-extension', kind: 'system', requirement: 'Chrome or Edge extension', optional: false, managedBy: 'user' }
     ]
   }),
@@ -1275,7 +1275,7 @@ const officialPackages: MarketplacePackageV1[] = [
     publisher: publisher('cathrynlavery', 'Cathryn Lavery', 'https://github.com/cathrynlavery/diagram-design'),
     owner: 'cathrynlavery',
     repository: 'diagram-design',
-    commit: '0cf73c3fcc56667ad91a9a04c439ac6ccfabc9d1',
+    commit: '95425ddeaa260935288e498ac36f1a8a7cbd90e6',
     skillNames: ['diagram-design'],
     license: 'MIT',
     categories: ['visualization'],
@@ -1289,7 +1289,7 @@ const officialPackages: MarketplacePackageV1[] = [
     publisher: publisher('bassnova42', 'bassnova42', 'https://github.com/bassnova42/arch-diagram-skill'),
     owner: 'bassnova42',
     repository: 'arch-diagram-skill',
-    commit: '879ca7fa503a64ab46b5bc77d2062ded32fadc84',
+    commit: '0fccfd4e4cf20a91a3041b53a8e5fd3a93d0bc0d',
     subpath: 'skills/arch-diagram',
     skillNames: ['arch-diagram'],
     license: 'MIT',

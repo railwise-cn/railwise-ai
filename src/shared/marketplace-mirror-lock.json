@@ -2,6 +2,98 @@
   "version": 1,
   "packages": [
     {
+      "packageId": "playwright-mcp",
+      "reviewSha256": "b6081d7e5032f19ac9ecb3d7d74c0968916df8687606373a63755037a9a8bd50",
+      "platform": "darwin",
+      "arch": "arm64",
+      "parts": [
+        {
+          "sha256": "c44ffeca8869b24296397083f7d9155150b96e83d8baa6a242523a4e4601439e",
+          "size": 4348436
+        }
+      ]
+    },
+    {
+      "packageId": "playwright-cli-skills",
+      "reviewSha256": "546a8a374f331ce556d67da6172e9c6c7be1987114e4294f06da47594df024f1",
+      "platform": "darwin",
+      "arch": "arm64",
+      "parts": [
+        {
+          "sha256": "de31a26c537914db00032e2c286035fbee1c75fa868910ad70b6746712ab135e",
+          "size": 4399936
+        }
+      ]
+    },
+    {
+      "packageId": "context7-mcp",
+      "reviewSha256": "f0a2d30ed14c2083fc7a8f096c28b640e53f6a5c28fb81876dcb4b27a020ddd6",
+      "platform": "darwin",
+      "arch": "arm64",
+      "parts": [
+        {
+          "sha256": "30e347e82be52d7c72f20af40c008c5508872934f2ac00569d24f5c726f0dc4d",
+          "size": 3830945
+        },
+        {
+          "sha256": "de0fbe652f4d8baf587f82c959728a2405abbe70727916fe54cef296614231f1",
+          "size": 3807163
+        },
+        {
+          "sha256": "eff5224f96539ac7b8bcd2de8aea47b68ffa49a8ad80df0cfa30b43588c4bd50",
+          "size": 3401246
+        },
+        {
+          "sha256": "bb867c6e8e53e8a35061fd08d57dfd1d993de5949ae5a64c721053eac8f8b341",
+          "size": 765309
+        }
+      ]
+    },
+    {
+      "packageId": "dbhub",
+      "reviewSha256": "c713b9d2249b95967e04d92e66e723741193d818d1389c6ad42564d56f2e92fc",
+      "platform": "darwin",
+      "arch": "arm64",
+      "parts": [
+        {
+          "sha256": "eb0fff5c964c9e11982cc2ce89c49ea5f51690547d063d04bbb4d56a01059fe5",
+          "size": 1950612
+        },
+        {
+          "sha256": "b038756f705114e16a628a318d629f77e4a452b87b249aa7ac97fa537305f6d7",
+          "size": 2347106
+        },
+        {
+          "sha256": "3e7cc56267500d6f8e85935e87e375b7f7f2a11b20617b5ab7920844274a1ac2",
+          "size": 4553244
+        },
+        {
+          "sha256": "2628aa540bf08486fb317b2af385ed3652e6bb671b0169b3b868f361f07f7082",
+          "size": 2454804
+        },
+        {
+          "sha256": "a8ac40adf130141ddd7025a710b84d61d533285e0dbd8d7ec056ac8a97c297fa",
+          "size": 19131255
+        },
+        {
+          "sha256": "c94fb43ebaa50544a7b19fc322c4758e7d1ec8fcf5410f55faa1f414c7ed11e8",
+          "size": 3969248
+        },
+        {
+          "sha256": "28ce2cee3a99c9231cff20c7777cc551c133d9d115088773c1bce0c89df7ad6d",
+          "size": 2841348
+        },
+        {
+          "sha256": "486a40d92a685eb47136935bb0ebb1581965169ba8df45b7defe057337561240",
+          "size": 5594259
+        },
+        {
+          "sha256": "168aede3730a214b18d461034fafdc32212da0747052afec785e8b47ae8b0590",
+          "size": 3560289
+        }
+      ]
+    },
+    {
       "packageId": "antv-chart-mcp",
       "reviewSha256": "b28052824a8114e93d92e57cbaf37f0b6f5be5413195df0a346d6032c0fe0e48",
       "platform": "darwin",
@@ -19,7 +111,7 @@
     },
     {
       "packageId": "antv-chart-skill",
-      "reviewSha256": "7c2bd6af032af5a0a4d1a03812f2918d5a5ed0b034930190b973590ca3b60c99",
+      "reviewSha256": "f198e3db146d4a765144716a0238b33ba35fb8edf82b04eab9fb1a95177e1d92",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
@@ -30,102 +122,102 @@
       ]
     },
     {
-      "packageId": "arch-diagram-skill",
-      "reviewSha256": "fb4a311f1e0a4366fa3d5bb255e40deb7417a9c4262397c11780a5298ba7d58d",
+      "packageId": "superpowers",
+      "reviewSha256": "991d9328e5ea934c84adb62debbdeb2177c792e900d692fb72512926b7728593",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "4c40f413126a7818b4c71661b8a299ffddda01e11b70b6223118a3f51a3b4ca4",
-          "size": 42887
+          "sha256": "62230c70b43d0e0710acbbbd214bda8595d3e4b1cc99d7c27c8f9d538b4b7a18",
+          "size": 204182
         }
       ]
     },
     {
-      "packageId": "blender-skills",
-      "reviewSha256": "ab11bfd34b0bdf2e176620572f4a503f014f9e3652601a7ca2a57fd7fcfa0bd7",
+      "packageId": "filesystem-mcp",
+      "reviewSha256": "888be055bc212e340f0030ca9dab47526e81def672266e562b0786ebd0ef6f9f",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "71c3202272ecbe9e6496608d2eeeb4cea48a6efacd73ed00cbf0fc26396ada36",
-          "size": 195463
+          "sha256": "ef860aede30249f466cd552e134047e21d35d183b221ccfd227d3e58748146ab",
+          "size": 4998977
+        },
+        {
+          "sha256": "504bc2875f1994394f7ecddb0aa51a8dfa12f3dfc31267aec0f0a2d1baa6639c",
+          "size": 776968
         }
       ]
     },
     {
-      "packageId": "browser-skill",
-      "reviewSha256": "00bd03b5f36fdd2e111c4a323dc6a5269d4a9b16a1a670eaf853361734c229b2",
+      "packageId": "memory-mcp",
+      "reviewSha256": "0195396b4b87607d8908dff3dd41bea3a4d6431e7fa9d210bd46b96ba635c068",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "96a7ab91832f5ac8b3c03aa1244204b9457f5933ce2d60c5f2b16e5df0022a7a",
-          "size": 41696
+          "sha256": "3a8a4647bc86b3b4315ec0e7645a44dd837a71af85746b8e2d6d386a8a68b1c8",
+          "size": 4912545
+        },
+        {
+          "sha256": "3c1ea73da0fe991520a45503dfac784c2d55b14a597bae1bdae73b14c960d758",
+          "size": 233753
         }
       ]
     },
     {
-      "packageId": "context7-mcp",
-      "reviewSha256": "cd9e1f2c90234753d4dd699d9a6e1aa40bf5be18134f92b53a1e5aacbae620e2",
+      "packageId": "sequential-thinking-mcp",
+      "reviewSha256": "760b0cf1d017e52c22e69c44114b259dd6c4c5b59abcfe7fe30451c084e5e013",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "b10c12b570bf43e86ec58b91e7d9beab5656d0eaed014043ebf2fb18569d3e5d",
-          "size": 4937014
+          "sha256": "1610d17ec6f26debc7559946430481b4e1f1a2df2ebf1a0c1641eb647d2c84b5",
+          "size": 4896406
         },
         {
-          "sha256": "2e28aa508e7d5842a2d50075e228460e838b5461792b65690e5a27b2db479440",
-          "size": 1110738
+          "sha256": "f5de176943cf9b22ccfd04ca7b9ef97fc1bb4792842bf402bd0641640543ebba",
+          "size": 246660
         }
       ]
     },
     {
-      "packageId": "dbhub",
-      "reviewSha256": "8cb385dce30dd57149417e0276dcc642d6c3ff1b950a7c9bcc36f4c5567c53c3",
+      "packageId": "git-mcp",
+      "reviewSha256": "de9051fdb6ba1dee96b48ac7954ca0c7603e2247e87e8d96fe8ea17f38bb79cd",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "125e50169940f716020f9298af57bd7d58518d74a68428780e2d6d8c7ee32ff4",
-          "size": 1963867
-        },
-        {
-          "sha256": "5398372da2e7a5ddf17416937a9623c6c95f38b819368f907122cac7076e47a7",
-          "size": 2361007
-        },
-        {
-          "sha256": "d261e8adf02b255c1dbd81672c5973ae764bbdc8b6402906dbc3ba4fe00144c8",
-          "size": 4400811
-        },
-        {
-          "sha256": "2fc7283687abf92ed488ef1c08392e19c7d16f173f55e5d994664961f2a589ee",
-          "size": 5688108
-        },
-        {
-          "sha256": "5aca85ec8537f3fd6b266062aed6e91e178d736631c650cf77123068306278af",
-          "size": 2820704
-        },
-        {
-          "sha256": "61c2cc41511d7f241d4a6d2790bf970a3627c6a8fc7bf324918be4664b212e10",
-          "size": 4286223
-        },
-        {
-          "sha256": "bbc27212f873b752b7b7d779a5a5ee14897cbc0128ddadf8024e7ee7d0ce01bb",
-          "size": 3295809
+          "sha256": "c65239b16e9936051057adde46bd01a45c927e11cb41aa911ec6c0cc96673300",
+          "size": 9140019
         }
       ]
     },
     {
-      "packageId": "diagram-design",
-      "reviewSha256": "fc6220b3245b723d21ac701eea25bbdc0fa2dadb1a7ef7311bcdfab1431e1186",
+      "packageId": "fetch-mcp",
+      "reviewSha256": "f8c4f60a5f65f3c9b026e3310276872c794451d1bb337424cfd34283d71a48f3",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "f4eb283a8c78656a43ef82b3910fa13fa4f12c4db4e77400fba261592907a3ca",
-          "size": 21997504
+          "sha256": "4165d692d095eff83c57efb525b1537f9bd856cb4b64fef461b9f1e921a77b4e",
+          "size": 18312622
+        },
+        {
+          "sha256": "7499ba745933a5cdf16dd2994a5c34ed1bb755466459da451d948c42583cc1ec",
+          "size": 964963
+        }
+      ]
+    },
+    {
+      "packageId": "time-mcp",
+      "reviewSha256": "d24ecf623d50e3e3109b95b4077e968094272ec387a8a20b5f4bc3feb3604f54",
+      "platform": "darwin",
+      "arch": "arm64",
+      "parts": [
+        {
+          "sha256": "0a947705b49a8efc9b8193805854d303da15f8cfaff229e7b1fa22d0660c743e",
+          "size": 9177318
         }
       ]
     },
@@ -154,138 +246,6 @@
       ]
     },
     {
-      "packageId": "fetch-mcp",
-      "reviewSha256": "ced65391d97c5da31b528372a2f2a14840cf44be7cc426ae0215fea210450fcb",
-      "platform": "darwin",
-      "arch": "arm64",
-      "parts": [
-        {
-          "sha256": "d812c78cc8759090e9ad3d8b39736512508403d11516fd0928bda293be2262d3",
-          "size": 18171080
-        }
-      ]
-    },
-    {
-      "packageId": "filesystem-mcp",
-      "reviewSha256": "91163cdc69eb8924dbfa069fd31ad788734417bbceae50bc7ad1eaeb20504fb5",
-      "platform": "darwin",
-      "arch": "arm64",
-      "parts": [
-        {
-          "sha256": "a1922d968480ffe317b0354722bd82d67a72e9707cd01305453fea87a25eeb45",
-          "size": 2801680
-        },
-        {
-          "sha256": "83470c03b73dd04c648b347149775a9c030dc86998723f3560912584328c820d",
-          "size": 3573664
-        },
-        {
-          "sha256": "0d758f7c4a8b56a830ba38a8d3b9e8131dad20c3c70290aeb94b18d87b7f2783",
-          "size": 230132
-        }
-      ]
-    },
-    {
-      "packageId": "git-mcp",
-      "reviewSha256": "1649daaf6e5d3a9f4558b37b8fd35fa325fc0be5133efae244cda7376cf404a8",
-      "platform": "darwin",
-      "arch": "arm64",
-      "parts": [
-        {
-          "sha256": "02a22e351829d135233132f201a78c07330314247ceb0ddf37569311819ae6f9",
-          "size": 8721959
-        }
-      ]
-    },
-    {
-      "packageId": "memory-mcp",
-      "reviewSha256": "5a29aa65bb104395ddb5330f58d7740062a7a7b9f771eab88a89d95e574fcd47",
-      "platform": "darwin",
-      "arch": "arm64",
-      "parts": [
-        {
-          "sha256": "2606f2c2bc7d9d9fe1d650de7c9ae2d224b20f184ef97b834aa02eec574bf5aa",
-          "size": 2529483
-        },
-        {
-          "sha256": "18b4fcb9451f59c5e07e9cda12cbfb6866005b964a134b13dd311708cf8b8861",
-          "size": 2669195
-        }
-      ]
-    },
-    {
-      "packageId": "mongodb-mcp",
-      "reviewSha256": "99d2945dff1d07e5d30d2504d5374aab155c13a86b8e5557e13aa47a2f057f4e",
-      "platform": "darwin",
-      "arch": "arm64",
-      "parts": [
-        {
-          "sha256": "87bd5c3f0d10ae3b9ac2220eed7845fea1c5ee0f0fe86e16c4686495b6c4632f",
-          "size": 3219768
-        },
-        {
-          "sha256": "59f654486fbcbe5a4469fa36dc6623950d6d3734e4c8bfbeffbaee9aec2f35b8",
-          "size": 2306473
-        },
-        {
-          "sha256": "ebd39459a0ce22c22345b03b04a3326a98811c5d82b9d58dfe92e3c2cf43a7bd",
-          "size": 40323533
-        },
-        {
-          "sha256": "f5e20d4f42aa86219df973a5b0882639f9d80fbe01013db0c9d01601627e464e",
-          "size": 3663928
-        },
-        {
-          "sha256": "b6cb2aba8b03bbfb73889ec76c7a23afb440463007a8ad3f3b9b8c11a8d6d39c",
-          "size": 3376956
-        },
-        {
-          "sha256": "1ca5b0e0d066461d9312413910023c9c44a4b7a4ccc83919adbb1e26ff25ea08",
-          "size": 1727151
-        },
-        {
-          "sha256": "52f4b0b5ca9e3b9a366e972b504829dbb748d8e59a50863d4cc68f91ab4c638b",
-          "size": 2356171
-        },
-        {
-          "sha256": "107814350c9f8d316f59a0b0ca9e898c83011a5b39a867f0c74271d7a6a4f257",
-          "size": 4168138
-        },
-        {
-          "sha256": "63ddb0abdbb0d24f3ae923511daf3429ac38f2817900fd7fcfabdca7c02c499b",
-          "size": 4154576
-        },
-        {
-          "sha256": "ff7b578e4b8be811dce9332f00f089df5426bf0e845e5fc872e08db5b255147b",
-          "size": 3091821
-        }
-      ]
-    },
-    {
-      "packageId": "playwright-cli-skills",
-      "reviewSha256": "1af7f162f98247831bd89dc513fb86b405e9391951d4d63d37961afc0692d9d9",
-      "platform": "darwin",
-      "arch": "arm64",
-      "parts": [
-        {
-          "sha256": "7dbd91f6a8021bff9c119bde8596a10618ec31a1bfe4255d3a46b1ecfe7b1447",
-          "size": 4337751
-        }
-      ]
-    },
-    {
-      "packageId": "playwright-mcp",
-      "reviewSha256": "a67f4deae543dc83d9eaed91554f2c78d3e1725186df4e856b5f1310d87b50b7",
-      "platform": "darwin",
-      "arch": "arm64",
-      "parts": [
-        {
-          "sha256": "0df8a0a762352705974554d38676681bf3cfa446aceba25c65a7fff1aca469a8",
-          "size": 4292335
-        }
-      ]
-    },
-    {
       "packageId": "redis-mcp",
       "reviewSha256": "ea47419cfaedcaa2db102aaf0b7fd52be8198d21a18066504863e7a3f437a005",
       "platform": "darwin",
@@ -302,54 +262,198 @@
       ]
     },
     {
-      "packageId": "sequential-thinking-mcp",
-      "reviewSha256": "fec7e7b9321420f0d3854d68f5b057fa86747fb21ed20e985b44c8f4360297d9",
+      "packageId": "mongodb-mcp",
+      "reviewSha256": "788d2340eed0881ff3b8599061fcfc62b657e59a62ab3e36342322ab011c284a",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "ee27a858c66fc78974307d7dc37376b04bb5bab0c98cef557b1249ea10207202",
-          "size": 2557243
+          "sha256": "821a1bbe9c441f98e2e7e811998f5532e0f33140ff75a458a5b9d754e831103a",
+          "size": 3369510
         },
         {
-          "sha256": "f6adacb2684efac195a586b822b7f4fce5580cf322e81eedf8126406c8b09592",
-          "size": 2874680
+          "sha256": "a43c773cbc89f90b35549917e2796653308308bb9d4b9f9a0bc4f8a385c0469d",
+          "size": 6174779
+        },
+        {
+          "sha256": "c648f92fc0721322c3abe3df64a3bd1275e17cb527ff1df6d5a4b53975aeef08",
+          "size": 2457832
+        },
+        {
+          "sha256": "f7301319a4536f7d5eb2b3cc69dea2fad34463f863e0121332c6016347c05ca1",
+          "size": 3661988
+        },
+        {
+          "sha256": "ce11a74a6aac89eba2bf7b40f4ea2baed38ef2c4b8f82205c0abf50012a73d4e",
+          "size": 1493716
+        },
+        {
+          "sha256": "2518c73847b13cba5b18665e0358127cd1a5ede1a8e5cd58355e73ddd53a3848",
+          "size": 2773616
+        },
+        {
+          "sha256": "aff71e1008df3729c6bb9dd0012758647e1264961fb0813c04f384bf4fd0f2e1",
+          "size": 2982983
+        },
+        {
+          "sha256": "2ef6134a872029df1181e399bcb639c6baa1ec2fe19b5da23c613b26e9f96994",
+          "size": 5303069
+        },
+        {
+          "sha256": "496b3bb1a3791856e9bc3258e80b6eb1cce459cb9a33ef79847362cc328ee529",
+          "size": 853995
         }
       ]
     },
     {
-      "packageId": "superpowers",
-      "reviewSha256": "6fe17bde83bd861a3b29fdb2bd05b3e19dfeacac6510a6a427e89538bf3761e5",
+      "packageId": "browser-skill",
+      "reviewSha256": "953f5b6baa0be626a91263afcb5a174ea30d7d5bba05d84c8743c1672706548d",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "2adbbe2409aff31492b1e3b8c933b02fe2a158269e657123441f3f38615e5229",
-          "size": 192606
+          "sha256": "d68f642af10f49c687304f3478efdb9f9d99a60bc108f340866d93f71c935bf9",
+          "size": 46934
         }
       ]
     },
     {
-      "packageId": "time-mcp",
-      "reviewSha256": "2e14c205e2dfc0ff11cd43b84b786f844e55a20c5b2eed1cf360984e2e362d88",
+      "packageId": "blender-skills",
+      "reviewSha256": "e91f0066e091cc4ba1e98736ecd375efea9b5ee10ec79a8e860b3192b8c0f411",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "4450ad979e6ea4c0020c8100de72a1e57a6f1a7a88cc9d07862f527e50cc0f79",
-          "size": 8822046
+          "sha256": "c41c05b7df7bea80317f21dc62e1864e55a0fd2620973619171c21280284644b",
+          "size": 198999
         }
       ]
     },
     {
       "packageId": "video-shotcraft",
-      "reviewSha256": "459c0504a94bf7d8bebcb12bee3692fb89ff5565bf33fe63f1270582aa072748",
+      "reviewSha256": "276fd8699dcf0c5fc042de69cdee08e26ac27039a6157c4531b61aa61afe978f",
       "platform": "darwin",
       "arch": "arm64",
       "parts": [
         {
-          "sha256": "f520c27b6494bf71eb9ba062e754c7b80d6cdb47bc882cd62e3a8fd0ec566b71",
-          "size": 3060649
+          "sha256": "e3f2e5b44db75eaa199df9867d372408c98d90e58cbb64e084c73b7b72baf6cb",
+          "size": 3162918
+        }
+      ]
+    },
+    {
+      "packageId": "diagram-design",
+      "reviewSha256": "66417fd7df8daa817959203bb16acba9f876aa4a3efcd9c6cad8e9e77160f874",
+      "platform": "darwin",
+      "arch": "arm64",
+      "parts": [
+        {
+          "sha256": "a270028ec6a02db0a094a9f3258bac2360cb6c01a5a319472375a274b66c5119",
+          "size": 25491776
+        }
+      ]
+    },
+    {
+      "packageId": "arch-diagram-skill",
+      "reviewSha256": "96a3aba52b0624c09184f872acadc0b5ad4277df7230ddd1cd5a45521c806f09",
+      "platform": "darwin",
+      "arch": "arm64",
+      "parts": [
+        {
+          "sha256": "61157797de7ccce4dc6f5e4bc243ed4aa7fa84d73c83b15457181c9d6c86c0f9",
+          "size": 55143
+        }
+      ]
+    },
+    {
+      "packageId": "playwright-mcp",
+      "reviewSha256": "b6081d7e5032f19ac9ecb3d7d74c0968916df8687606373a63755037a9a8bd50",
+      "platform": "darwin",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "c44ffeca8869b24296397083f7d9155150b96e83d8baa6a242523a4e4601439e",
+          "size": 4348436
+        }
+      ]
+    },
+    {
+      "packageId": "playwright-cli-skills",
+      "reviewSha256": "546a8a374f331ce556d67da6172e9c6c7be1987114e4294f06da47594df024f1",
+      "platform": "darwin",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "de31a26c537914db00032e2c286035fbee1c75fa868910ad70b6746712ab135e",
+          "size": 4399936
+        }
+      ]
+    },
+    {
+      "packageId": "context7-mcp",
+      "reviewSha256": "f0a2d30ed14c2083fc7a8f096c28b640e53f6a5c28fb81876dcb4b27a020ddd6",
+      "platform": "darwin",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "30e347e82be52d7c72f20af40c008c5508872934f2ac00569d24f5c726f0dc4d",
+          "size": 3830945
+        },
+        {
+          "sha256": "de0fbe652f4d8baf587f82c959728a2405abbe70727916fe54cef296614231f1",
+          "size": 3807163
+        },
+        {
+          "sha256": "eff5224f96539ac7b8bcd2de8aea47b68ffa49a8ad80df0cfa30b43588c4bd50",
+          "size": 3401246
+        },
+        {
+          "sha256": "bb867c6e8e53e8a35061fd08d57dfd1d993de5949ae5a64c721053eac8f8b341",
+          "size": 765309
+        }
+      ]
+    },
+    {
+      "packageId": "dbhub",
+      "reviewSha256": "c713b9d2249b95967e04d92e66e723741193d818d1389c6ad42564d56f2e92fc",
+      "platform": "darwin",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "b340238efbaf3fd9c99f9ad18a6f01880cc98d19d193b44224dc2074fafae235",
+          "size": 1950612
+        },
+        {
+          "sha256": "b038756f705114e16a628a318d629f77e4a452b87b249aa7ac97fa537305f6d7",
+          "size": 2347106
+        },
+        {
+          "sha256": "3e7cc56267500d6f8e85935e87e375b7f7f2a11b20617b5ab7920844274a1ac2",
+          "size": 4553244
+        },
+        {
+          "sha256": "6fe01f600119d1bbb53b13eba90a6bd6c1e0d5a47b346272630c210f6cb71c9a",
+          "size": 2459328
+        },
+        {
+          "sha256": "d75a3d9d856befe0841c256fd3d1bf99e71cd44e73d335bb9d673507457c5d6e",
+          "size": 21446545
+        },
+        {
+          "sha256": "d7fd9c02dc788624d1af52f5a88534d90fb531cf9244492eb03215bdc4aa324c",
+          "size": 3969242
+        },
+        {
+          "sha256": "28ce2cee3a99c9231cff20c7777cc551c133d9d115088773c1bce0c89df7ad6d",
+          "size": 2841348
+        },
+        {
+          "sha256": "486a40d92a685eb47136935bb0ebb1581965169ba8df45b7defe057337561240",
+          "size": 5594259
+        },
+        {
+          "sha256": "168aede3730a214b18d461034fafdc32212da0747052afec785e8b47ae8b0590",
+          "size": 3560289
         }
       ]
     },
@@ -371,7 +475,7 @@
     },
     {
       "packageId": "antv-chart-skill",
-      "reviewSha256": "7c2bd6af032af5a0a4d1a03812f2918d5a5ed0b034930190b973590ca3b60c99",
+      "reviewSha256": "f198e3db146d4a765144716a0238b33ba35fb8edf82b04eab9fb1a95177e1d92",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
@@ -382,102 +486,102 @@
       ]
     },
     {
-      "packageId": "arch-diagram-skill",
-      "reviewSha256": "fb4a311f1e0a4366fa3d5bb255e40deb7417a9c4262397c11780a5298ba7d58d",
+      "packageId": "superpowers",
+      "reviewSha256": "991d9328e5ea934c84adb62debbdeb2177c792e900d692fb72512926b7728593",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "4c40f413126a7818b4c71661b8a299ffddda01e11b70b6223118a3f51a3b4ca4",
-          "size": 42887
+          "sha256": "62230c70b43d0e0710acbbbd214bda8595d3e4b1cc99d7c27c8f9d538b4b7a18",
+          "size": 204182
         }
       ]
     },
     {
-      "packageId": "blender-skills",
-      "reviewSha256": "ab11bfd34b0bdf2e176620572f4a503f014f9e3652601a7ca2a57fd7fcfa0bd7",
+      "packageId": "filesystem-mcp",
+      "reviewSha256": "888be055bc212e340f0030ca9dab47526e81def672266e562b0786ebd0ef6f9f",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "71c3202272ecbe9e6496608d2eeeb4cea48a6efacd73ed00cbf0fc26396ada36",
-          "size": 195463
+          "sha256": "ef860aede30249f466cd552e134047e21d35d183b221ccfd227d3e58748146ab",
+          "size": 4998977
+        },
+        {
+          "sha256": "504bc2875f1994394f7ecddb0aa51a8dfa12f3dfc31267aec0f0a2d1baa6639c",
+          "size": 776968
         }
       ]
     },
     {
-      "packageId": "browser-skill",
-      "reviewSha256": "00bd03b5f36fdd2e111c4a323dc6a5269d4a9b16a1a670eaf853361734c229b2",
+      "packageId": "memory-mcp",
+      "reviewSha256": "0195396b4b87607d8908dff3dd41bea3a4d6431e7fa9d210bd46b96ba635c068",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "96a7ab91832f5ac8b3c03aa1244204b9457f5933ce2d60c5f2b16e5df0022a7a",
-          "size": 41696
+          "sha256": "3a8a4647bc86b3b4315ec0e7645a44dd837a71af85746b8e2d6d386a8a68b1c8",
+          "size": 4912545
+        },
+        {
+          "sha256": "3c1ea73da0fe991520a45503dfac784c2d55b14a597bae1bdae73b14c960d758",
+          "size": 233753
         }
       ]
     },
     {
-      "packageId": "context7-mcp",
-      "reviewSha256": "cd9e1f2c90234753d4dd699d9a6e1aa40bf5be18134f92b53a1e5aacbae620e2",
+      "packageId": "sequential-thinking-mcp",
+      "reviewSha256": "760b0cf1d017e52c22e69c44114b259dd6c4c5b59abcfe7fe30451c084e5e013",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "b10c12b570bf43e86ec58b91e7d9beab5656d0eaed014043ebf2fb18569d3e5d",
-          "size": 4937014
+          "sha256": "1610d17ec6f26debc7559946430481b4e1f1a2df2ebf1a0c1641eb647d2c84b5",
+          "size": 4896406
         },
         {
-          "sha256": "2e28aa508e7d5842a2d50075e228460e838b5461792b65690e5a27b2db479440",
-          "size": 1110738
+          "sha256": "f5de176943cf9b22ccfd04ca7b9ef97fc1bb4792842bf402bd0641640543ebba",
+          "size": 246660
         }
       ]
     },
     {
-      "packageId": "dbhub",
-      "reviewSha256": "8cb385dce30dd57149417e0276dcc642d6c3ff1b950a7c9bcc36f4c5567c53c3",
+      "packageId": "git-mcp",
+      "reviewSha256": "de9051fdb6ba1dee96b48ac7954ca0c7603e2247e87e8d96fe8ea17f38bb79cd",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "125e50169940f716020f9298af57bd7d58518d74a68428780e2d6d8c7ee32ff4",
-          "size": 1963867
-        },
-        {
-          "sha256": "5398372da2e7a5ddf17416937a9623c6c95f38b819368f907122cac7076e47a7",
-          "size": 2361007
-        },
-        {
-          "sha256": "d261e8adf02b255c1dbd81672c5973ae764bbdc8b6402906dbc3ba4fe00144c8",
-          "size": 4400811
-        },
-        {
-          "sha256": "2fc7283687abf92ed488ef1c08392e19c7d16f173f55e5d994664961f2a589ee",
-          "size": 5688108
-        },
-        {
-          "sha256": "5aca85ec8537f3fd6b266062aed6e91e178d736631c650cf77123068306278af",
-          "size": 2820704
-        },
-        {
-          "sha256": "61c2cc41511d7f241d4a6d2790bf970a3627c6a8fc7bf324918be4664b212e10",
-          "size": 4286223
-        },
-        {
-          "sha256": "bbc27212f873b752b7b7d779a5a5ee14897cbc0128ddadf8024e7ee7d0ce01bb",
-          "size": 3295809
+          "sha256": "2a123c1e97a88aa21b7640173f2ea30df11a246f0e60dd51f26fb4fe72e1331e",
+          "size": 13239142
         }
       ]
     },
     {
-      "packageId": "diagram-design",
-      "reviewSha256": "fc6220b3245b723d21ac701eea25bbdc0fa2dadb1a7ef7311bcdfab1431e1186",
+      "packageId": "fetch-mcp",
+      "reviewSha256": "f8c4f60a5f65f3c9b026e3310276872c794451d1bb337424cfd34283d71a48f3",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "f4eb283a8c78656a43ef82b3910fa13fa4f12c4db4e77400fba261592907a3ca",
-          "size": 21997504
+          "sha256": "0eacbdcd587adabc7b8b3d55e26d647f068f65e1c1a46d3bdd2f09910b3bb0cd",
+          "size": 15714987
+        },
+        {
+          "sha256": "a754ba895f46e6f89731f31a4fafbbd33dee235241c2b28c15cce6529e4cf393",
+          "size": 3599845
+        }
+      ]
+    },
+    {
+      "packageId": "time-mcp",
+      "reviewSha256": "d24ecf623d50e3e3109b95b4077e968094272ec387a8a20b5f4bc3feb3604f54",
+      "platform": "darwin",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "63b417ad3d5546768568f15ddfd6ab316b91a2f994684a2bc761593563258b01",
+          "size": 13276437
         }
       ]
     },
@@ -506,150 +610,6 @@
       ]
     },
     {
-      "packageId": "fetch-mcp",
-      "reviewSha256": "ced65391d97c5da31b528372a2f2a14840cf44be7cc426ae0215fea210450fcb",
-      "platform": "darwin",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "5195a88d278a378e5ecf5f85e9cb4e55f1b47bdc9f8ead6009528214f030cad4",
-          "size": 17377513
-        },
-        {
-          "sha256": "bf0c707da8107ef20d3e64f9de21abcf89868e640015753e6f55652bf5cdbd5c",
-          "size": 956045
-        }
-      ]
-    },
-    {
-      "packageId": "filesystem-mcp",
-      "reviewSha256": "91163cdc69eb8924dbfa069fd31ad788734417bbceae50bc7ad1eaeb20504fb5",
-      "platform": "darwin",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "a1922d968480ffe317b0354722bd82d67a72e9707cd01305453fea87a25eeb45",
-          "size": 2801680
-        },
-        {
-          "sha256": "83470c03b73dd04c648b347149775a9c030dc86998723f3560912584328c820d",
-          "size": 3573664
-        },
-        {
-          "sha256": "0d758f7c4a8b56a830ba38a8d3b9e8131dad20c3c70290aeb94b18d87b7f2783",
-          "size": 230132
-        }
-      ]
-    },
-    {
-      "packageId": "git-mcp",
-      "reviewSha256": "1649daaf6e5d3a9f4558b37b8fd35fa325fc0be5133efae244cda7376cf404a8",
-      "platform": "darwin",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "1de088ca361fbb438a477e43b96550bd998130000b825d010d7d78484b29241e",
-          "size": 12828505
-        }
-      ]
-    },
-    {
-      "packageId": "memory-mcp",
-      "reviewSha256": "5a29aa65bb104395ddb5330f58d7740062a7a7b9f771eab88a89d95e574fcd47",
-      "platform": "darwin",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "2606f2c2bc7d9d9fe1d650de7c9ae2d224b20f184ef97b834aa02eec574bf5aa",
-          "size": 2529483
-        },
-        {
-          "sha256": "18b4fcb9451f59c5e07e9cda12cbfb6866005b964a134b13dd311708cf8b8861",
-          "size": 2669195
-        }
-      ]
-    },
-    {
-      "packageId": "mongodb-mcp",
-      "reviewSha256": "99d2945dff1d07e5d30d2504d5374aab155c13a86b8e5557e13aa47a2f057f4e",
-      "platform": "darwin",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "5d72b3f924f7c18a70bc29a0c27e1b8701cda8de30943cc01e06b12e2d13e8db",
-          "size": 3219852
-        },
-        {
-          "sha256": "2ba9dadd920aa93a296eca05cc4395735741e00f692069ca9c97d91373cd641f",
-          "size": 2358598
-        },
-        {
-          "sha256": "494b2bb5c53b8e1dfbf6d2d57044f18a541a2b5116adf09fe7f8b52cf0aeae65",
-          "size": 43442457
-        },
-        {
-          "sha256": "846a924fa24ca6e75ff2ad04874273384c65e2d9e9eb8fa2c8d25f02189b547e",
-          "size": 711
-        },
-        {
-          "sha256": "a15f102c4e88877aaaa72d451d1a152816b5087e6345ce6076f0aba3b49ba8ff",
-          "size": 43442439
-        },
-        {
-          "sha256": "3a74a3cecc652dc688c7b1beb12dc6de484b7c9b2a836782a8e52ea1841de4e8",
-          "size": 3731619
-        },
-        {
-          "sha256": "b6cb2aba8b03bbfb73889ec76c7a23afb440463007a8ad3f3b9b8c11a8d6d39c",
-          "size": 3376956
-        },
-        {
-          "sha256": "1ca5b0e0d066461d9312413910023c9c44a4b7a4ccc83919adbb1e26ff25ea08",
-          "size": 1727151
-        },
-        {
-          "sha256": "52f4b0b5ca9e3b9a366e972b504829dbb748d8e59a50863d4cc68f91ab4c638b",
-          "size": 2356171
-        },
-        {
-          "sha256": "107814350c9f8d316f59a0b0ca9e898c83011a5b39a867f0c74271d7a6a4f257",
-          "size": 4168138
-        },
-        {
-          "sha256": "63ddb0abdbb0d24f3ae923511daf3429ac38f2817900fd7fcfabdca7c02c499b",
-          "size": 4154576
-        },
-        {
-          "sha256": "ff7b578e4b8be811dce9332f00f089df5426bf0e845e5fc872e08db5b255147b",
-          "size": 3091821
-        }
-      ]
-    },
-    {
-      "packageId": "playwright-cli-skills",
-      "reviewSha256": "1af7f162f98247831bd89dc513fb86b405e9391951d4d63d37961afc0692d9d9",
-      "platform": "darwin",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "7dbd91f6a8021bff9c119bde8596a10618ec31a1bfe4255d3a46b1ecfe7b1447",
-          "size": 4337751
-        }
-      ]
-    },
-    {
-      "packageId": "playwright-mcp",
-      "reviewSha256": "a67f4deae543dc83d9eaed91554f2c78d3e1725186df4e856b5f1310d87b50b7",
-      "platform": "darwin",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "0df8a0a762352705974554d38676681bf3cfa446aceba25c65a7fff1aca469a8",
-          "size": 4292335
-        }
-      ]
-    },
-    {
       "packageId": "redis-mcp",
       "reviewSha256": "ea47419cfaedcaa2db102aaf0b7fd52be8198d21a18066504863e7a3f437a005",
       "platform": "darwin",
@@ -666,54 +626,198 @@
       ]
     },
     {
-      "packageId": "sequential-thinking-mcp",
-      "reviewSha256": "fec7e7b9321420f0d3854d68f5b057fa86747fb21ed20e985b44c8f4360297d9",
+      "packageId": "mongodb-mcp",
+      "reviewSha256": "788d2340eed0881ff3b8599061fcfc62b657e59a62ab3e36342322ab011c284a",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "ee27a858c66fc78974307d7dc37376b04bb5bab0c98cef557b1249ea10207202",
-          "size": 2557243
+          "sha256": "d24f5dfd75b9476725914de7b9cf4b9ac7a983a1276a0d65bcd874f8d9215b89",
+          "size": 3369594
         },
         {
-          "sha256": "f6adacb2684efac195a586b822b7f4fce5580cf322e81eedf8126406c8b09592",
-          "size": 2874680
+          "sha256": "470203614abc299f3c47da781ca50a11d5c2fedcc085794964d65f26c65f18e5",
+          "size": 6226768
+        },
+        {
+          "sha256": "321b1c85b944b788c39f16f63dd2d7be7a324d1400061524779c838ac73de70a",
+          "size": 2537358
+        },
+        {
+          "sha256": "f7301319a4536f7d5eb2b3cc69dea2fad34463f863e0121332c6016347c05ca1",
+          "size": 3661988
+        },
+        {
+          "sha256": "ce11a74a6aac89eba2bf7b40f4ea2baed38ef2c4b8f82205c0abf50012a73d4e",
+          "size": 1493716
+        },
+        {
+          "sha256": "2518c73847b13cba5b18665e0358127cd1a5ede1a8e5cd58355e73ddd53a3848",
+          "size": 2773616
+        },
+        {
+          "sha256": "aff71e1008df3729c6bb9dd0012758647e1264961fb0813c04f384bf4fd0f2e1",
+          "size": 2982983
+        },
+        {
+          "sha256": "2ef6134a872029df1181e399bcb639c6baa1ec2fe19b5da23c613b26e9f96994",
+          "size": 5303069
+        },
+        {
+          "sha256": "496b3bb1a3791856e9bc3258e80b6eb1cce459cb9a33ef79847362cc328ee529",
+          "size": 853995
         }
       ]
     },
     {
-      "packageId": "superpowers",
-      "reviewSha256": "6fe17bde83bd861a3b29fdb2bd05b3e19dfeacac6510a6a427e89538bf3761e5",
+      "packageId": "browser-skill",
+      "reviewSha256": "953f5b6baa0be626a91263afcb5a174ea30d7d5bba05d84c8743c1672706548d",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "2adbbe2409aff31492b1e3b8c933b02fe2a158269e657123441f3f38615e5229",
-          "size": 192606
+          "sha256": "d68f642af10f49c687304f3478efdb9f9d99a60bc108f340866d93f71c935bf9",
+          "size": 46934
         }
       ]
     },
     {
-      "packageId": "time-mcp",
-      "reviewSha256": "2e14c205e2dfc0ff11cd43b84b786f844e55a20c5b2eed1cf360984e2e362d88",
+      "packageId": "blender-skills",
+      "reviewSha256": "e91f0066e091cc4ba1e98736ecd375efea9b5ee10ec79a8e860b3192b8c0f411",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "0bcf250a999bbd719ad6800bc6af36900e23b3083929022ec118e06746343966",
-          "size": 12928576
+          "sha256": "c41c05b7df7bea80317f21dc62e1864e55a0fd2620973619171c21280284644b",
+          "size": 198999
         }
       ]
     },
     {
       "packageId": "video-shotcraft",
-      "reviewSha256": "459c0504a94bf7d8bebcb12bee3692fb89ff5565bf33fe63f1270582aa072748",
+      "reviewSha256": "276fd8699dcf0c5fc042de69cdee08e26ac27039a6157c4531b61aa61afe978f",
       "platform": "darwin",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "f520c27b6494bf71eb9ba062e754c7b80d6cdb47bc882cd62e3a8fd0ec566b71",
-          "size": 3060649
+          "sha256": "e3f2e5b44db75eaa199df9867d372408c98d90e58cbb64e084c73b7b72baf6cb",
+          "size": 3162918
+        }
+      ]
+    },
+    {
+      "packageId": "diagram-design",
+      "reviewSha256": "66417fd7df8daa817959203bb16acba9f876aa4a3efcd9c6cad8e9e77160f874",
+      "platform": "darwin",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "a270028ec6a02db0a094a9f3258bac2360cb6c01a5a319472375a274b66c5119",
+          "size": 25491776
+        }
+      ]
+    },
+    {
+      "packageId": "arch-diagram-skill",
+      "reviewSha256": "96a3aba52b0624c09184f872acadc0b5ad4277df7230ddd1cd5a45521c806f09",
+      "platform": "darwin",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "61157797de7ccce4dc6f5e4bc243ed4aa7fa84d73c83b15457181c9d6c86c0f9",
+          "size": 55143
+        }
+      ]
+    },
+    {
+      "packageId": "playwright-mcp",
+      "reviewSha256": "b6081d7e5032f19ac9ecb3d7d74c0968916df8687606373a63755037a9a8bd50",
+      "platform": "win32",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "63f8dfb39584fd3168ce288d297072e70ac824c0a7a474870a4ac56100152d7f",
+          "size": 4348436
+        }
+      ]
+    },
+    {
+      "packageId": "playwright-cli-skills",
+      "reviewSha256": "546a8a374f331ce556d67da6172e9c6c7be1987114e4294f06da47594df024f1",
+      "platform": "win32",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "45181628c4eee3d812414d6e2754639fc84f56c1b5becdfbc9ee4be4e36b993d",
+          "size": 4399936
+        }
+      ]
+    },
+    {
+      "packageId": "context7-mcp",
+      "reviewSha256": "f0a2d30ed14c2083fc7a8f096c28b640e53f6a5c28fb81876dcb4b27a020ddd6",
+      "platform": "win32",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "772b4d6c89e99707c20fd584e66fab3d66e9c096cf690f608b364c6a2440a9f4",
+          "size": 3830945
+        },
+        {
+          "sha256": "aa4ba729e98c38a0a53f9893035f4a11ede70a2ae02e8e102d63e9232537c754",
+          "size": 3807163
+        },
+        {
+          "sha256": "8cc3b876874d17a633dfd6351e87bb1fe487ba5a17b4ab691faf160bb5dab553",
+          "size": 3401246
+        },
+        {
+          "sha256": "cd9fcca77f76e8bf654bca31406e9f3776f157b3b9151fb81aadb541ae12ac14",
+          "size": 765309
+        }
+      ]
+    },
+    {
+      "packageId": "dbhub",
+      "reviewSha256": "c713b9d2249b95967e04d92e66e723741193d818d1389c6ad42564d56f2e92fc",
+      "platform": "win32",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "ac922ad942e6de46eb498d771a94c8c25dd65e3fb03dc8333a1e06ba7cb4ea90",
+          "size": 1950611
+        },
+        {
+          "sha256": "91423366bebe622a306e7a930b3d0ffb836deb55b2fb2cd3f5d3a6fe33adb7cb",
+          "size": 2347106
+        },
+        {
+          "sha256": "08f8311247f7b906629edb9a46cadb68c335014fc46e035d43c07c63f6d7eb37",
+          "size": 4553244
+        },
+        {
+          "sha256": "7a79c6761f792bd651afa29a3dac7c6d59a6ce2c5caa77c3a7b0a43dfc51c809",
+          "size": 2271578
+        },
+        {
+          "sha256": "53bd88bbbc955ba70e7cf6eb98e3373f8191a14bdf10324e18b7ac451840af93",
+          "size": 19548240
+        },
+        {
+          "sha256": "02514597cacd6ce45f30154e53a264baac8da8a52ef6eefff71e72c0da16c32f",
+          "size": 4461641
+        },
+        {
+          "sha256": "f2e7fec9bdc85c1518c9d464bfd5b599973049f3ac61e9afc7d7289ed3d0f096",
+          "size": 2841081
+        },
+        {
+          "sha256": "89ac74f36abc944d4b6a3f34222b6fabd10cf5f03003884e76b685ceab333592",
+          "size": 5592985
+        },
+        {
+          "sha256": "c7a71faa89d96ba69bc89ae96b7219c0e369acd9c5e694310ca5fd851cba44d6",
+          "size": 3562140
         }
       ]
     },
@@ -735,7 +839,7 @@
     },
     {
       "packageId": "antv-chart-skill",
-      "reviewSha256": "7c2bd6af032af5a0a4d1a03812f2918d5a5ed0b034930190b973590ca3b60c99",
+      "reviewSha256": "f198e3db146d4a765144716a0238b33ba35fb8edf82b04eab9fb1a95177e1d92",
       "platform": "win32",
       "arch": "x64",
       "parts": [
@@ -746,102 +850,106 @@
       ]
     },
     {
-      "packageId": "arch-diagram-skill",
-      "reviewSha256": "fb4a311f1e0a4366fa3d5bb255e40deb7417a9c4262397c11780a5298ba7d58d",
+      "packageId": "superpowers",
+      "reviewSha256": "991d9328e5ea934c84adb62debbdeb2177c792e900d692fb72512926b7728593",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "81325c0e6f22e5b8cdc92a8e31ff9f8014f4c96034ad195b466213aca8ad7525",
-          "size": 43093
+          "sha256": "0e633bbd0f979a949cdf1c2ea44649ab1bc3df8bdba5b5cb7b277209bf4bbee7",
+          "size": 204182
         }
       ]
     },
     {
-      "packageId": "blender-skills",
-      "reviewSha256": "ab11bfd34b0bdf2e176620572f4a503f014f9e3652601a7ca2a57fd7fcfa0bd7",
+      "packageId": "filesystem-mcp",
+      "reviewSha256": "888be055bc212e340f0030ca9dab47526e81def672266e562b0786ebd0ef6f9f",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "cd566fc3413fd8ae00fe8b0d3ec8ab2e148dfffb5c018b24e95c154eb0ea7316",
-          "size": 198053
+          "sha256": "90f87b8c1e804a3447a643e0615a9dafd85e833d6eaee48ef5b5622a8d78855f",
+          "size": 4998977
+        },
+        {
+          "sha256": "49b3f86e452153ba269439868bb85da7607c348aebdef0d7ac39ed82973bffd2",
+          "size": 776968
         }
       ]
     },
     {
-      "packageId": "browser-skill",
-      "reviewSha256": "00bd03b5f36fdd2e111c4a323dc6a5269d4a9b16a1a670eaf853361734c229b2",
+      "packageId": "memory-mcp",
+      "reviewSha256": "0195396b4b87607d8908dff3dd41bea3a4d6431e7fa9d210bd46b96ba635c068",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "b315933a3ba9fd26478071e78178166fcf4e3ee31f1ae7c72caf0590003a3708",
-          "size": 41696
+          "sha256": "473b4044cb6157427d72ca7adc486fe8edebc06d396cf4f231c88587e888ec61",
+          "size": 4912545
+        },
+        {
+          "sha256": "b58fc3032c0ded9620d7f8630d6af40c634914df0d12081a6001e0b98fc3281e",
+          "size": 233753
         }
       ]
     },
     {
-      "packageId": "context7-mcp",
-      "reviewSha256": "cd9e1f2c90234753d4dd699d9a6e1aa40bf5be18134f92b53a1e5aacbae620e2",
+      "packageId": "sequential-thinking-mcp",
+      "reviewSha256": "760b0cf1d017e52c22e69c44114b259dd6c4c5b59abcfe7fe30451c084e5e013",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "daa55c02645f433b9b15c2ba94fdd9a848e50b400c226823bfb86d6229252ed7",
-          "size": 4937014
+          "sha256": "e9301f039e70c63ce504dd9a25ab0a52eb861334b46fa6c4bbdcb7ee69b29d9e",
+          "size": 4896406
         },
         {
-          "sha256": "845aec0b35982143c2e51bcf665967f72b0e6730c4abc02a0f66a712822a41b7",
-          "size": 1110738
+          "sha256": "95d364285eb32f3efbfd6d7b1d3563c85764baf0192435ec412b526c7ce74e4c",
+          "size": 246660
         }
       ]
     },
     {
-      "packageId": "dbhub",
-      "reviewSha256": "8cb385dce30dd57149417e0276dcc642d6c3ff1b950a7c9bcc36f4c5567c53c3",
+      "packageId": "git-mcp",
+      "reviewSha256": "de9051fdb6ba1dee96b48ac7954ca0c7603e2247e87e8d96fe8ea17f38bb79cd",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "894813328915f9427c26c0a9f73b93f32b6a87180aef13a8d0de3d33e32129e8",
-          "size": 1963867
-        },
-        {
-          "sha256": "710a7c190477a55a3663760964fb0287b7539cca777889ce6f2b35fac066b3d8",
-          "size": 2361007
-        },
-        {
-          "sha256": "5f69f4850831c5f117ae30ed5ab5f8fc27b78390566d819687d8f6db3cf88235",
-          "size": 4400811
-        },
-        {
-          "sha256": "b7abd59f42412447b143fcf100d20a68d891a12b85e476fe75b73342dbbdfd49",
-          "size": 5688108
-        },
-        {
-          "sha256": "f5b5647b68fd90c010f6a858b0f9afd81e17f2aa383f6581d3c228de673df8b9",
-          "size": 2820704
-        },
-        {
-          "sha256": "31039daa035560469427d5d4883157e711c9ac5a19a0f70b6a93863d89ca23dc",
-          "size": 4286223
-        },
-        {
-          "sha256": "b8315d7c42a7a03a7468c6c97ce416f9d2783f2964664929cc3a1ba11905be3f",
-          "size": 3295809
+          "sha256": "79eac08d31ae700b19d9c7c0ee2a2732da5327ab4a576ad52f88d4d81203955c",
+          "size": 16025589
         }
       ]
     },
     {
-      "packageId": "diagram-design",
-      "reviewSha256": "fc6220b3245b723d21ac701eea25bbdc0fa2dadb1a7ef7311bcdfab1431e1186",
+      "packageId": "fetch-mcp",
+      "reviewSha256": "f8c4f60a5f65f3c9b026e3310276872c794451d1bb337424cfd34283d71a48f3",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "553279a410461b812ffee41bd13b90bd39ae04e04515ee24764f4401aec5af6a",
-          "size": 22005406
+          "sha256": "15d06f9e2d2dcd2acd68f348aa53810c078b1c516d3d11c2afb6b3166c2817d8",
+          "size": 19207624
+        },
+        {
+          "sha256": "bc5a3f92d62ac65058bfd7a2cdef42f61bf5fa5f8d3d8a1748bc3f52ad9e26c1",
+          "size": 2020615
+        }
+      ]
+    },
+    {
+      "packageId": "time-mcp",
+      "reviewSha256": "d24ecf623d50e3e3109b95b4077e968094272ec387a8a20b5f4bc3feb3604f54",
+      "platform": "win32",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "b6e373d6fe290f84fae47b834ab3bbeb63ef2a416da6cde347168486cd1bdb28",
+          "size": 14678694
+        },
+        {
+          "sha256": "e82dd8adb11c1551e3dc816cb428a23556bd194cdddbe10439ad42c18cac6dba",
+          "size": 1372138
         }
       ]
     },
@@ -870,150 +978,6 @@
       ]
     },
     {
-      "packageId": "fetch-mcp",
-      "reviewSha256": "ced65391d97c5da31b528372a2f2a14840cf44be7cc426ae0215fea210450fcb",
-      "platform": "win32",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "ae59bfd25a78221d7316f12a1f49372c87da44cff9508bb17b596781ff5e4b59",
-          "size": 19343475
-        },
-        {
-          "sha256": "4d9d75d314ebf508c9eeb2455b26fa515c6968456a51babfb7407e2b01e148ce",
-          "size": 784147
-        }
-      ]
-    },
-    {
-      "packageId": "filesystem-mcp",
-      "reviewSha256": "91163cdc69eb8924dbfa069fd31ad788734417bbceae50bc7ad1eaeb20504fb5",
-      "platform": "win32",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "deeb22d00cfa663164397337835e66f9a6a3b3401a91f4ad88e67bd810bd1d3d",
-          "size": 2801680
-        },
-        {
-          "sha256": "3798cc90a08bb8e82d3a4646ddb38d8cb4f6e67cae68876101598cc3b0c8d8a4",
-          "size": 3573664
-        },
-        {
-          "sha256": "0a6a4c286219e4b76188e844277a1a95a2c1c969928da8a6af8bec4b4d69df8f",
-          "size": 230132
-        }
-      ]
-    },
-    {
-      "packageId": "git-mcp",
-      "reviewSha256": "1649daaf6e5d3a9f4558b37b8fd35fa325fc0be5133efae244cda7376cf404a8",
-      "platform": "win32",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "b38efee699a732c27f31d2d7b7788d1cec91bb6e92d96549fef93718a4efc42f",
-          "size": 15424987
-        }
-      ]
-    },
-    {
-      "packageId": "memory-mcp",
-      "reviewSha256": "5a29aa65bb104395ddb5330f58d7740062a7a7b9f771eab88a89d95e574fcd47",
-      "platform": "win32",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "eacf6b0f102c48218baa0a24c43cc7938605ae26033bb470a7e0d8d54f929ef5",
-          "size": 2529483
-        },
-        {
-          "sha256": "576bc8bee9920631916af07179316f1487aa6eb5f344818d9b4e37c488d4d886",
-          "size": 2669195
-        }
-      ]
-    },
-    {
-      "packageId": "mongodb-mcp",
-      "reviewSha256": "99d2945dff1d07e5d30d2504d5374aab155c13a86b8e5557e13aa47a2f057f4e",
-      "platform": "win32",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "fb5c83ef9381f6ad6fb4c4330df28e67ec9b4c7e820edf3485c90f6bdc240045",
-          "size": 3219849
-        },
-        {
-          "sha256": "a4f9d7b11f21b80db01740386bb250e84490e0e8c3a74757507d1424e9a44cf3",
-          "size": 2456737
-        },
-        {
-          "sha256": "5ee22ee4e5b352c5d81b7700da0fce17b2e551ca70b33d7dcb6d16e74b2ed366",
-          "size": 54731534
-        },
-        {
-          "sha256": "a68bf0533ec698eecf0a5bd3272e9951c013cec8113e871bfae002dee16d54d2",
-          "size": 719
-        },
-        {
-          "sha256": "563883c2e4baeb4addc122340fdf73145f0206b5e7ca6ea39e1b09eea83f5fb3",
-          "size": 54731516
-        },
-        {
-          "sha256": "e2622f3e1114ef900ce86eacb49ce2a6de1722a948ee4bcf072d2286e0a805a5",
-          "size": 3798003
-        },
-        {
-          "sha256": "3f9a6c1d23dc8194dcaf54c4aa20b12479e8b3e1e90fe635965eac5ed3c65e8f",
-          "size": 3376956
-        },
-        {
-          "sha256": "bef4c605fc5c89df8b9216a1fad34602005e321aed3b5c10f6b653b99b48999e",
-          "size": 1727151
-        },
-        {
-          "sha256": "ad64898b5a12b61c1a4766612468fb826bb2fe80eedc5f323291e4697d5a9295",
-          "size": 2356171
-        },
-        {
-          "sha256": "852e3580ab11831c9a747176fc6e3b5fea6c496875ae1d4683656f76df6fbf71",
-          "size": 4168138
-        },
-        {
-          "sha256": "ef6f6baec790b2df3ef9e8c443c01d3010e9a7e53b8ee0fff4e603d93513287b",
-          "size": 4154576
-        },
-        {
-          "sha256": "9f83c7c8580f2ab3dd461f3a51e813e3ea8d99ebdca9c3d1d4bc43ed556416d5",
-          "size": 3104405
-        }
-      ]
-    },
-    {
-      "packageId": "playwright-cli-skills",
-      "reviewSha256": "1af7f162f98247831bd89dc513fb86b405e9391951d4d63d37961afc0692d9d9",
-      "platform": "win32",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "d6b5ed2fc03eaef7106b3f24945c79c2973490cb0591016ef75e5ea2b811d1e7",
-          "size": 4337751
-        }
-      ]
-    },
-    {
-      "packageId": "playwright-mcp",
-      "reviewSha256": "a67f4deae543dc83d9eaed91554f2c78d3e1725186df4e856b5f1310d87b50b7",
-      "platform": "win32",
-      "arch": "x64",
-      "parts": [
-        {
-          "sha256": "d724bbf2c67586c87d0b0df8fd93909211354e0f53295d77a65a25c2451a9bdd",
-          "size": 4292335
-        }
-      ]
-    },
-    {
       "packageId": "redis-mcp",
       "reviewSha256": "ea47419cfaedcaa2db102aaf0b7fd52be8198d21a18066504863e7a3f437a005",
       "platform": "win32",
@@ -1034,58 +998,106 @@
       ]
     },
     {
-      "packageId": "sequential-thinking-mcp",
-      "reviewSha256": "fec7e7b9321420f0d3854d68f5b057fa86747fb21ed20e985b44c8f4360297d9",
+      "packageId": "mongodb-mcp",
+      "reviewSha256": "788d2340eed0881ff3b8599061fcfc62b657e59a62ab3e36342322ab011c284a",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "de2b1a4c4c230a9793c9b63e4297dd68343e8a6c4f637c05060fb646b559eea0",
-          "size": 2557243
+          "sha256": "46fc166f5627380c3eeb8dc5fd4f3dd7fa9454b80403bb4e50fa9de2e1b83d89",
+          "size": 3369595
         },
         {
-          "sha256": "278b904614e17503a6b5240c3395d78247700588d30434f86f688967b1eb9d36",
-          "size": 2874680
+          "sha256": "e5463b41b472485a3f95a20f69b0b8fd891f88871425ba2bef23a85ffcb223d5",
+          "size": 6330591
+        },
+        {
+          "sha256": "9a3d8bafdade749a290dfc0bafd5860be5e83846d55a7e4c0edd1ea45e5568b5",
+          "size": 2637576
+        },
+        {
+          "sha256": "7dc107e811b8f141b6decc54840d70d3f55f053fbbfdcf1f8bc593bff87c3b64",
+          "size": 3661243
+        },
+        {
+          "sha256": "f11d3fbe5840707e58a2a73b6181971e0cad4e1780fe15e8b679dfde37963c86",
+          "size": 1494257
+        },
+        {
+          "sha256": "6c65aa89ee42806c9b762c16cdac4568e1ff2e0603bd2bdf8afc3ff62965c3b8",
+          "size": 2772926
+        },
+        {
+          "sha256": "f10ac2f9e356cee4b6efc60487a701b312652ec80c3dfb505f5455820762657d",
+          "size": 2982965
+        },
+        {
+          "sha256": "9e0506b63aa467974f6807336be00ae9535d5e26608e267f92b6587d1dc20a81",
+          "size": 5310849
+        },
+        {
+          "sha256": "81c134b0f10ab5d3f4ce32986ef2777d1da9d60e0ccafd24bdf2a0a612a4d745",
+          "size": 855393
         }
       ]
     },
     {
-      "packageId": "superpowers",
-      "reviewSha256": "6fe17bde83bd861a3b29fdb2bd05b3e19dfeacac6510a6a427e89538bf3761e5",
+      "packageId": "browser-skill",
+      "reviewSha256": "953f5b6baa0be626a91263afcb5a174ea30d7d5bba05d84c8743c1672706548d",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "c3178fcf05ec169f52c3b080921bdce5c4560ffc051e0cc8c77f31a8074a232b",
-          "size": 192785
+          "sha256": "b56b076d8ee68cbd23d357aaa586a8d5964cbd7892b96e6aba7f7712cb950abe",
+          "size": 46934
         }
       ]
     },
     {
-      "packageId": "time-mcp",
-      "reviewSha256": "2e14c205e2dfc0ff11cd43b84b786f844e55a20c5b2eed1cf360984e2e362d88",
+      "packageId": "blender-skills",
+      "reviewSha256": "e91f0066e091cc4ba1e98736ecd375efea9b5ee10ec79a8e860b3192b8c0f411",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "c98a08bfa96616d396c3d8286f48b5dc9814f05cb6e3e24c2b8eea6564ebdf71",
-          "size": 14256141
-        },
-        {
-          "sha256": "b6082cfe6364d1898767b5a969315f3d643005a8bec0c4e309894eb7de42433d",
-          "size": 1256874
+          "sha256": "fcb0bb659bd6b420dde89e522c674f8bfc405f7f83f8b81cc982c4956c2b4b22",
+          "size": 201613
         }
       ]
     },
     {
       "packageId": "video-shotcraft",
-      "reviewSha256": "459c0504a94bf7d8bebcb12bee3692fb89ff5565bf33fe63f1270582aa072748",
+      "reviewSha256": "276fd8699dcf0c5fc042de69cdee08e26ac27039a6157c4531b61aa61afe978f",
       "platform": "win32",
       "arch": "x64",
       "parts": [
         {
-          "sha256": "99b6f181c6600ae73a8ae75e8174adfa76ed44e8a038da994433c018f06c91a6",
-          "size": 3073727
+          "sha256": "18f1d99a9ddd29f9015ef1ec066096fa2e75f65389e436b3234777cbd0818d84",
+          "size": 3176218
+        }
+      ]
+    },
+    {
+      "packageId": "diagram-design",
+      "reviewSha256": "66417fd7df8daa817959203bb16acba9f876aa4a3efcd9c6cad8e9e77160f874",
+      "platform": "win32",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "c1b645d84484114d54680046d15193b99eeafcff469af9cdd031c693896f4d01",
+          "size": 25502850
+        }
+      ]
+    },
+    {
+      "packageId": "arch-diagram-skill",
+      "reviewSha256": "96a3aba52b0624c09184f872acadc0b5ad4277df7230ddd1cd5a45521c806f09",
+      "platform": "win32",
+      "arch": "x64",
+      "parts": [
+        {
+          "sha256": "38dbb8fcaf8bc377ad6fc45cf95977c07d554cae1301ffdd0828c3896f1f40f9",
+          "size": 55412
         }
       ]
     }

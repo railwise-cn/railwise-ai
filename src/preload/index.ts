@@ -379,6 +379,12 @@ const baseApi = {
     ipcRenderer.invoke('file:create-document-comment', payload),
   updateDocumentComment: (payload) =>
     ipcRenderer.invoke('file:update-document-comment', payload),
+  importDocxComments: (payload) =>
+    ipcRenderer.invoke('write:import-docx-comments', payload),
+  exportReviewResponseTable: (payload) =>
+    ipcRenderer.invoke('write:export-review-response-table', payload),
+  importWriteDocumentToMarkdown: (payload) =>
+    ipcRenderer.invoke('write:import-document-to-markdown', payload),
   getDocumentSemantics: (payload) =>
     ipcRenderer.invoke('file:get-document-semantics', payload),
   createWorkspaceFile: (payload) =>
@@ -421,6 +427,10 @@ const baseApi = {
   },
   exportWriteDocument: (payload) =>
     ipcRenderer.invoke('write:export', payload),
+  buildWriteExportPreviewHtml: (payload) =>
+    ipcRenderer.invoke('write:export-preview-html', payload),
+  pickWriteReferenceDocx: () =>
+    ipcRenderer.invoke('write:pick-reference-docx'),
   renderWriteMermaidPreview: (payload) =>
     ipcRenderer.invoke('write:mermaid-preview', payload),
   copyWriteDocumentAsRichText: (payload) =>
@@ -461,6 +471,8 @@ const baseApi = {
     ipcRenderer.invoke('design:export-pdf-bytes', payload),
   saveDesignAssetToWrite: (payload) =>
     ipcRenderer.invoke('design:save-to-write', payload),
+  readFigurePointManifests: (payload) =>
+    ipcRenderer.invoke('write:read-figure-point-manifests', payload),
   renderPresetShape: (payload) =>
     ipcRenderer.invoke('design:render-preset', payload),
   listPresetShapes: () =>
@@ -469,6 +481,8 @@ const baseApi = {
     ipcRenderer.invoke('write:agnes-image-generate', payload),
   requestWriteInlineCompletion: (payload) =>
     ipcRenderer.invoke('write:inline-completion', payload),
+  cancelWriteInlineCompletion: (payload) =>
+    ipcRenderer.invoke('write:inline-completion:cancel', payload),
   generateWriteInfographic: (payload) =>
     ipcRenderer.invoke('write:generate-infographic', payload),
   listWriteInlineCompletionDebugEntries: () =>

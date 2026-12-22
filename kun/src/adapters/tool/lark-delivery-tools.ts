@@ -13,7 +13,8 @@ import { grantPathBlock } from './sandbox-policy.js'
 
 type Json = Record<string, unknown>
 type Run = (args: string[], scopes: string[], context: ToolHostContext, action?: { operation: string; target: string }, cwd?: string) => Promise<LarkCommandResult>
-// Scopes and argv are pinned to official larksuite/cli ac22a60 (v1.0.100).
+// Scopes and argv are pinned to verified official larksuite/cli releases (1.0.100, 1.0.101).
+const VERIFIED_LARK_DELIVERY_VERSIONS = new Set(['1.0.100', '1.0.101'])
 export const LARK_DELIVERY_SCOPES = {
   mail: ['mail:user_mailbox.message:send', 'mail:user_mailbox.message:modify', 'mail:user_mailbox:readonly', 'mail:user_mailbox.message:readonly'],
   im: ['im:message.send_as_user', 'im:message', 'im:message.group_msg:get_as_user', 'im:message.p2p_msg:get_as_user'],
@@ -38,7 +39,7 @@ const fileReadInput = z.object({ fileToken: identifier, expectedHash: digest }).
 
 /** Narrow user-identity delivery commands. Every mutation has a separate readback tool. */
 export function buildLarkDeliveryTools(config: LarkCapabilityConfig, run: Run): LocalTool[] {
-  if (config.executableVersion !== '1.0.100') return []
+  if (!config.executableVersion || !VERIFIED_LARK_DELIVERY_VERSIONS.has(config.executableVersion)) return []
   const accountFingerprint = config.identityFingerprint
   const read = async (args: string[], scopes: string[], context: ToolHostContext, cwd?: string) => {
     const result = await run([...args, ...jsonFlags], scopes, context, undefined, cwd)

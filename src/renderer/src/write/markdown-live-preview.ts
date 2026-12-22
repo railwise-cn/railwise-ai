@@ -118,6 +118,44 @@ const writeMarkdownLiveTheme = EditorView.theme({
     borderRadius: '4px',
     backgroundColor: 'color-mix(in srgb, #f7d154 48%, transparent)',
     padding: '0 2px'
+  },
+  '&.cm-write-live-preview .cm-write-md-table-grid-wrap': {
+    margin: '0.65rem 0',
+    borderRadius: '10px',
+    border: '1px solid var(--ds-border-muted, #e2e8f0)',
+    backgroundColor: 'var(--ds-card, #ffffff)',
+    overflowX: 'auto'
+  },
+  '&.cm-write-live-preview .cm-write-table-toolbar': {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '4px 8px',
+    borderBottom: '1px solid var(--ds-border-muted, #e2e8f0)',
+    backgroundColor: 'var(--ds-subtle, #f8fafc)'
+  },
+  '&.cm-write-live-preview .cm-write-table-tool-btn': {
+    border: '1px solid var(--ds-border, #cbd5e1)',
+    borderRadius: '6px',
+    backgroundColor: 'var(--ds-card, #ffffff)',
+    color: 'var(--ds-text, #0f172a)',
+    fontSize: '11px',
+    fontWeight: '500',
+    padding: '2px 7px',
+    cursor: 'pointer'
+  },
+  '&.cm-write-live-preview .cm-write-table-tool-source': {
+    marginLeft: 'auto',
+    color: 'var(--ds-text-muted, #64748b)'
+  },
+  '&.cm-write-live-preview .cm-write-md-table-grid th, &.cm-write-live-preview .cm-write-md-table-grid td': {
+    minWidth: '64px',
+    padding: '6px 10px',
+    outline: 'none'
+  },
+  '&.cm-write-live-preview .cm-write-md-table-grid th:focus, &.cm-write-live-preview .cm-write-md-table-grid td:focus': {
+    boxShadow: 'inset 0 0 0 2px var(--ds-accent, #2563eb)',
+    backgroundColor: 'color-mix(in srgb, var(--ds-accent, #2563eb) 6%, transparent)'
   }
 })
 
@@ -189,12 +227,20 @@ function parseMarkdownTable(source: string): ParsedTable | null {
   if (headers.length === 0 || delimiter.length !== headers.length) return null
   const validDelimiter = delimiter.every((cell) => /^:?-{3,}:?$/.test(cell))
   if (!validDelimiter) return null
+  const alignments = delimiter.map((cell) => {
+    const left = cell.startsWith(':')
+    const right = cell.endsWith(':')
+    if (left && right) return 'center' as const
+    if (right) return 'right' as const
+    if (left) return 'left' as const
+    return 'none' as const
+  })
   const rows = lines.slice(2).map((line) => {
     const cells = splitTableLine(line)
     while (cells.length < headers.length) cells.push('')
     return cells.slice(0, headers.length)
   })
-  return { headers, rows }
+  return { headers, rows, alignments }
 }
 
 function looksLikeTableRow(line: string): boolean {

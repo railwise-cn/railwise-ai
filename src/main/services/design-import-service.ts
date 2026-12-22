@@ -210,7 +210,7 @@ function createNativeOnlyPptxDocument(
     pages,
     pptx: {
       editorBackend: 'pptx-vanilla-viewer',
-      editorVersion: '3.80.0',
+      editorVersion: '4.18.2',
       source: { sha256: sourceSha256, bytes: sourceBytes, cachedFilename: 'source.pptx' },
       importReport: nativeReport,
       editorModel: {

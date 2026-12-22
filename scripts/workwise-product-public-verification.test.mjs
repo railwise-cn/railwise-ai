@@ -407,6 +407,42 @@ ${operations}
   }
 })
 
+test('discovers the actual canonical website release root even when locations contain URL #fragments', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'workwise-nginx-roots-'))
+  const dumpPath = join(directory, 'nginx-dump.txt')
+  try {
+    writeFileSync(dumpPath, String.raw`http {
+  server {
+    server_name www.railwise.cn;
+    root /www/releases/20261220-104240-85e89dd/site;
+    # real nginx comment { ignored }
+    location = /products/cli { return 301 /products/railwise-ai/$is_args$args#cli; }
+    location = /products/cli/ { return 301 /products/railwise-ai/$is_args$args#cli; }
+  }
+}`)
+    const roots = execFileSync('python3', ['-c', NGINX_VHOST_ROOTS_PYTHON, dumpPath], { encoding: 'utf8' })
+    assert.deepEqual(roots.trim().split('\n'), ['/www/releases/20261220-104240-85e89dd/site'])
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('accepts the refactored 正式版 product page banner as well as legacy 已发布 wording', async () => {
+  const formalHtml = `"softwareVersion":"v${manifest.version}" ${manifest.name} v${manifest.version} 正式版 releases/tag/v${manifest.version} ${manifest.platforms.map((item) => item.url).join(' ')}`
+  await verifyProductPublication(manifest, {
+    ...options,
+    fetcher: async (url) => (String(url).includes('/products/') ? new Response(formalHtml) : goodResponse(url))
+  })
+  const missingBannerHtml = `"softwareVersion":"v${manifest.version}" releases/tag/v${manifest.version} ${manifest.platforms.map((item) => item.url).join(' ')}`
+  await assert.rejects(
+    verifyProductPublication(manifest, {
+      ...options,
+      fetcher: async (url) => (String(url).includes('/products/') ? new Response(missingBannerHtml) : goodResponse(url))
+    }),
+    /missing expected content/
+  )
+})
+
 test('live canonical guard accepts its own deployed shim on a second run and rejects unknown PHP', () => {
   const source = readFileSync(new URL('./deploy-workwise-product-page.mjs', import.meta.url), 'utf8')
   const guard = source.match(/verify_live_targets\(\) \{[\s\S]*?\n\}/)?.[0]

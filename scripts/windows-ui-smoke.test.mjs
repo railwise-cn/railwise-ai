@@ -734,7 +734,7 @@ function report() {
       defaultSkills: ['ppt-master', 'tender-master', 'di-bao-monitoring'].map(id => ({
         id, name: id,
         source: id === 'ppt-master'
-          ? { type: 'github', owner: 'hugohe3', repo: 'ppt-master', path: 'skills/ppt-master', ref: 'v6.8.0', installedSha: '5e8856be0da8e6bc85c4aa28acc614478f7b7137', overlaySkillId: 'ppt-master', autoUpdate: false }
+          ? { type: 'github', owner: 'hugohe3', repo: 'ppt-master', path: 'skills/ppt-master', ref: 'v8.0.0', installedSha: 'd643acb3e500deafd46ad53f05a6b540fc96c725', overlaySkillId: 'ppt-master', autoUpdate: false }
           : { type: 'bundled', id },
         entryRelativePath: `resources/app.asar.unpacked/src/asset/skills/${id}/SKILL.md`,
         entrySha256: 'd'.repeat(64), entryRegisteredInAsar: true
@@ -743,9 +743,9 @@ function report() {
       connectors: ['amap-maps', 'zotero-mcp'].map(id => ({ id, detailsReady: true, catalogSourceType: 'built-in' })),
       connectionsUnchanged: true,
       cad: ['autocad-dwg-redraw', 'autocad-image-redraw'].map(id => ({
-        id, catalogSourceType: 'built-in', commit: 'ed182ec5966caaaf1d82d6ad4015435a27a8a909',
-        archiveSha256: '1981737a34085f1e9d1e9f9cb5a1d989b6bb75506f2d9b064bc20cda35239b0e',
-        sourceUrl: `https://github.com/pengxiaoan/autocad-dwg-redraw-skill/tree/ed182ec5966caaaf1d82d6ad4015435a27a8a909/skills/${id}`,
+        id, catalogSourceType: 'built-in', commit: 'ec93379044f76605e00405070ce6a92751124f96',
+        archiveSha256: 'a9a36f0d366e92ddebea9b6dd84795eeafe70aeae2fb228866b09c91d13c324e',
+        sourceUrl: `https://github.com/pengxiaoan/autocad-dwg-redraw-skill/tree/ec93379044f76605e00405070ce6a92751124f96/skills/${id}`,
         installEnabled: true, dependenciesVisible: true, licenseNoticeVisible: true
       }))
     },
@@ -878,8 +878,8 @@ test('readonly connector DOM observations compile with their exact Chinese dialo
 
 test('default Skills retain the exact packaged PPT upstream overlay provenance', () => {
   const skills = report().resources.defaultSkills
-  skills[0].source = { type: 'github', owner: 'hugohe3', repo: 'ppt-master', path: 'skills/ppt-master', ref: 'v6.8.0',
-    installedSha: '5e8856be0da8e6bc85c4aa28acc614478f7b7137', overlaySkillId: 'ppt-master', autoUpdate: false }
+  skills[0].source = { type: 'github', owner: 'hugohe3', repo: 'ppt-master', path: 'skills/ppt-master', ref: 'v8.0.0',
+    installedSha: 'd643acb3e500deafd46ad53f05a6b540fc96c725', overlaySkillId: 'ppt-master', autoUpdate: false }
   assert.deepEqual(validateDefaultSkillSources(skills), skills)
   for (const patch of [{ installedSha: '0'.repeat(40) }, { repo: 'other' }, { path: 'skills/other' }, { autoUpdate: true }, { overlaySkillId: 'other' }]) {
     const changed = structuredClone(skills)
@@ -1119,7 +1119,7 @@ test('task execution is opt-in and cannot be omitted when explicitly requested',
 test('browser evidence requires the actual extension, HTML tool output and closed session', () => {
   // Only exercises the evidence validator, never substitutes for a real extension session.
   const evidence = { status: 'passed', fixturePageRead: true, htmlFromBrowserTool: true, sessionStopped: true, cliVersion: '0.7.1', protocolVersion: '2.1',
-    skillInstallation: { packageId: 'browser-skill', sourceCommit: '361da1d75798b99b358dfb434b8ce1921fb90d9e',
+    skillInstallation: { packageId: 'browser-skill', sourceCommit: 'e311bc6d8d057e08551ef2efde761b9c17e96968',
       runtimeHotLoaded: true, runtimeUnchanged: true, sameConversation: true, activeInTask: true, entrySha256: 'b'.repeat(64),
       guiScheduleMcp: { id: 'gui_schedule', enabled: true, available: true, status: 'connected', toolCount: 8 } },
     extension: { version: '0.7.1', sha256: browserSmokeDependency.extensionSha256 }, browser: { version: browserSmokeDependency.chromeVersion },

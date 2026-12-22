@@ -2,183 +2,59 @@
 
 # Image Layout Specification
 
-Neutral geometry and review rules for every image or rendered-formula placement. This file calculates the selected composition; it never chooses a resource, pattern, or automatic left/right or top/bottom layout.
-
-**When to run**: whenever an image or rendered formula will be placed. Use the current page composition to select its region first, then apply the relevant single-item, adjacent, overlay, or multi-item calculation below.
+Neutral geometry and review rules for image placement. Select each region from page hierarchy first, then apply the matching calculation below.
 
 ---
 
-## 1. Ownership and Inputs
+## 1. Geometry Notation & Measured Source Rule
 
-| Role | Owns |
-|---|---|
-| Default Strategist | Resource choice, semantic role, crop boundary, and preferred image/content or image/shape relationship |
-| Image_Generator | Composition inside each generated bitmap for its planned container |
-| Default Executor | Final SVG regions and geometry; may adapt the preferred relationship while preserving binding resource, content, and crop constraints |
-| Quick Generate main agent | The planning and realization decisions above in one active context |
-
-This specification and [`image-layout-patterns.md`](./image-layout-patterns.md) are the always-read geometry and composition vocabulary; [`svg-image-embedding.md`](./svg-image-embedding.md) owns embedding. Default and Quick SVG authoring also load [`svg-effects.md`](./svg-effects.md) and [`native-shape-authoring.md`](./native-shape-authoring.md) before realization, so apply their contracts directly when a selected construction needs effects, preset geometry, or Boolean geometry. Other routes follow their own documented load triggers.
-
-### 1.1 Geometry notation
-
-| Symbol | Meaning |
-|---|---|
-| `(x0, y0, W, H)` | Current selected page region |
-| `(ws, hs)` | Measured source width and height |
-| `R = ws / hs` | Source aspect ratio |
-| `Q = W / H` | Selected-region aspect ratio |
-| `g`, `gx`, `gy` | Gap between adjacent regions, columns, or rows |
-| `ax`, `ay` | Horizontal and vertical anchor fractions in `[0,1]` |
-
-All dimensions must be finite and positive. Derive `R` from current measured source data rather than a requested or previously planned size.
+`(x0, y0, W, H)` selected region; `(ws, hs)` measured source size; `R = ws / hs`; `Q = W / H`; `g`, `gx`, `gy` gaps; `ax`, `ay ∈ [0,1]` anchor fractions (`0.5` = centered). All dimensions are finite and positive; **always derive `R` from current measured source data** (`analysis/image_analysis.csv`, or own `viewBox` for standalone `.svg`), never a planned size.
 
 ---
 
 ## 2. Aspect-Ratio Placement
 
-### 2.1 Contain
-
-Contain keeps the complete source visible inside `(W,H)`:
-
 ```text
-if R >= Q:
-    w = W
-    h = W / R
-else:
-    h = H
-    w = H × R
-
-x = x0 + ax × (W - w)
-y = y0 + ay × (H - h)
+contain (meet): s = min(W / ws, H / hs)   # complete source visible
+fill   (slice): s = max(W / ws, H / hs)   # covers (W, H) without distortion; use only when crop permits and focus stays intact
+w = ws × s;  h = hs × s;  x = x0 + ax × (W - w);  y = y0 + ay × (H - h)
 ```
 
-Centered contain uses `ax = ay = 0.5`. SVG realization normally maps this to a legal `meet` anchor.
+**Narrative intent before geometry**: choose whether the image is a hero/full-bleed page, a canvas for native evidence overlays (`#P2-*`), a receded backdrop, a coequal block, or a small accent — do not default every image page to side-by-side. On portrait canvases and `4:3` (`ppt43`), narrow side columns often read worse than stacked regions. Complete source or required edge detail → contain; region coverage preserving focal content → fill; complete source plus detail view → one contain placement plus a justified crop.
 
-### 2.2 Fill
+---
 
-Fill covers `(W,H)` without distortion and crops overflow:
+## 3. Single Image & Multi-Image Grids
 
-```text
-if R >= Q:
-    h = H
-    w = H × R
-else:
-    w = W
-    h = W / R
+- **Adjacent split**: divide `W - g` (or `H - g`) by positive visual weights `q_item` and `q_other`; the source ratio shapes the image inside its region, not the page split. Overlays keep image and overlay regions independently measurable; insets select `(xi, yi, Wi, Hi)` and reapply §2.
+- **Grids & weighted tracks** (`c` columns, `r` rows; equal cells use `u[j] = v[k] = 1` for peer comparison; spanning items sum their tracks plus crossed gaps):
+  ```text
+  column_width[j] = (W - (c - 1) × gx) × u[j] / sum(u)
+  row_height[k]   = (H - (r - 1) × gy) × v[k] / sum(v)
+  ```
 
-overflow_x = w - W
-overflow_y = h - H
-x = x0 - ax × overflow_x
-y = y0 - ay × overflow_y
-```
+---
 
-Centered fill uses `ax = ay = 0.5`. SVG realization normally maps this to a legal `slice` anchor. Use fill only when the active crop boundary permits the computed loss and the anchor protects the declared focal content.
+## 4. Free Multi-Item Composition
 
-### 2.3 Mode selection
+**Mandatory**: for montage, arc, overlap, or non-grid layouts, give every carrier a finite center `p[i] = (cx[i], cy[i])`, positive size `(w[i], h[i])`, and explicit stacking rank `z[i]` for every intended overlap; verify the visible union against `(W, H)`. Omit a parent contour `P` unless it visibly controls silhouette, seam, reveal, or attachment.
 
-| Need | Geometry |
+**Default — shared direction (may override with a bounded disorder rule when deliberate disorder serves the job)**: derive related carriers from one direction generator. For direction `θ`: `d = (cos θ, sin θ)`, `n = (-sin θ, cos θ)`, `p[i] = p0 + t[i] × d + e[i] × n`.
+
+| Generator | Executable rule |
 |---|---|
-| Complete source, formula, evidence, or edge content | Contain |
-| Region coverage with a focal-safe crop | Fill |
-| Complete source plus a detail view | One contain placement plus a separately justified crop |
-| Irregular or repeated source windows | Apply the selected region math first, then load the owning crop/shape reference |
+| `vector` | `t[i+1] = t[i] + advance[i]` (`advance[i] > 0`); control overlap through `advance[i]` |
+| `shared-baseline` | `B(t) = b + t × d`; `p[i] = B(t[i]) + r[i] × n` (`r[i]` = half-extent along `n`) aligns one edge across varied sizes |
+| `curve-spine` | Ordered `u[i]` on `C(u)` (`‖C'(u[i])‖ > 0`); `d[i] = normalize(C'(u[i]))`, `n[i] = (-d[i].y, d[i].x)`, `p[i] = C(u[i]) + e[i] × n[i]` |
+| `panel` | Convex quad `A,B,C,D` (consistent winding): `F(u,v) = (1-u)(1-v)A + u(1-v)B + uvC + (1-u)vD`; split monotone `u`/`v` intervals into 2D quad cells |
+
+**Angle mechanisms**: clip-shape angle (bitmap upright, contour angled), parent-group rotation (rotate carriers/frames/labels together around one pivot), or curve-spine tangent `atan2(d[i].y, d[i].x)`. **Forbidden — unsupported deformation**: no shear, skew, or true perspective; a `panel` is a set of 2D quadrilateral clips/crops, never a warped image plane.
 
 ---
 
-## 3. Single Image or Formula
+## 5. Invariants
 
-Place a standalone item by applying §2 to its selected region. The region itself comes from the page hierarchy; source ratio determines the item geometry inside it, not the page structure.
-
-For an item adjacent to another region, divide only the available selected region. Let `q_item` and `q_other` be positive visual weights for the image/formula and the other content.
-
-### 3.1 Horizontal adjacency
-
-```text
-available = W - g
-item_width  = available × q_item / (q_item + q_other)
-other_width = available - item_width
-```
-
-Both regions use height `H`. Place either region first according to the selected composition; no fixed share is implied.
-
-### 3.2 Vertical adjacency
-
-```text
-available = H - g
-item_height  = available × q_item / (q_item + q_other)
-other_height = available - item_height
-```
-
-Both regions use width `W`. Place either region first according to the selected composition.
-
-### 3.3 Overlay and inset
-
-An overlay keeps the image region and overlay region independently measurable. An inset selects a child region `(xi, yi, Wi, Hi)` inside the current region, then reapplies §2 using the same source ratio. Do not derive either region from an assumed percentage; size it from the actual hierarchy, copy, focal content, and required separation.
-
----
-
-## 4. Multiple Images
-
-### 4.1 Equal grid
-
-For `c` columns and `r` rows:
-
-```text
-cell_width  = (W - (c - 1) × gx) / c
-cell_height = (H - (r - 1) × gy) / r
-
-cell_x(col) = x0 + col × (cell_width + gx)
-cell_y(row) = y0 + row × (cell_height + gy)
-```
-
-Use equal cells when peer comparison is the message. Apply contain or fill independently to each source within its cell.
-
-### 4.2 Weighted tracks
-
-For column weights `u[1]…u[c]` and row weights `v[1]…v[r]`:
-
-```text
-available_width  = W - (c - 1) × gx
-available_height = H - (r - 1) × gy
-
-column_width[j] = available_width  × u[j] / sum(u)
-row_height[k]   = available_height × v[k] / sum(v)
-```
-
-Use weighted tracks when one item is primary. A spanning item receives the sum of its tracks plus the internal gaps it crosses.
-
-### 4.3 Free multi-item composition
-
-For montage, arc, overlap, or another non-grid arrangement, assign one explicit region to every item and verify the union against `(W,H)`. Reuse one gap/rhythm system where separation is intended; overlap is explicit geometry, not a negative-gap accident.
-
----
-
-## 5. Rendered Formula Geometry
-
-Treat a rendered formula as an aspect-ratio source and apply contain within its selected mathematical region. Centering is the default geometric anchor; align to a nearby baseline or relation only when the page composition defines that relationship.
-
-For `n` vertically stacked formula regions with equal lanes:
-
-```text
-lane_height = (H - (n - 1) × g) / n
-lane_y[i]   = y0 + i × (lane_height + g)
-```
-
-Contain each formula independently in its lane. When formulas are visual peers, a common effective scale may improve comparison; otherwise let their selected regions reflect their semantic weight and source ratios.
-
----
-
-## 6. Composition Checks
-
-| Check | Required response |
-|---|---|
-| Computed width or height is non-positive | Re-select the page regions or reduce gaps |
-| Contain leaves unusable residual space | Recompose the surrounding regions; do not stretch the source |
-| Fill removes focal or required content | Change anchor, enlarge the region, or use contain |
-| Adjacent text/content region cannot carry its material | Reweight or change the selected relationship |
-| Equal cells imply equality that the content does not have | Use weighted tracks or a free composition |
-| Peer images use inconsistent visual scale without meaning | Normalize their regions or make the hierarchy explicit |
-| Formula symbols become unreadable at the intended viewing size | Enlarge its region or restructure the page |
-| Gaps, alignments, or overlaps drift without purpose | Recalculate from the shared region and gap values |
-
-The final geometry must express the active page hierarchy, preserve the selected resource relationships, and remain valid under the conditionally loaded technical contracts.
+- Never stretch an image to fit residual space — recompose regions, adjust gaps, or switch between contain and fill.
+- Never let fill crop out focal or required content — adjust anchor, enlarge region, or switch to contain.
+- Keep peer scale, spacing, and shared direction consistent (or explicitly weighted/bounded) and remove any parent contour with no visible structural role.
+- Replace any shear/skew/perspective intent with 2D quadrilateral carriers and focal-safe crops.

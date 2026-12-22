@@ -1,320 +1,127 @@
-> See [`shared-standards-core.md`](./shared-standards-core.md) §§1.4–1.5 for the native-shape metadata and validation contracts.
+> Machine metadata and validation details: [`svg-contract.md`](../scripts/docs/svg-contract.md) §1.4–§1.5. Full 187-name preset list: [`preset-shape-vocabulary.md`](./preset-shape-vocabulary.md) (on demand in Generate).
 
 # Native Shape Authoring Reference
 
-Use this reference during Executor SVG construction or project-owned canonical
-template maintenance when basic primitives, one standard PowerPoint shape, or
-supported shape/text operands can express the intended object. Prefer, in order:
-editable basic primitives, one exact Office preset, then a PowerPoint-style
-Boolean result from closed shapes and/or resolvable text. Hand-authored freeform
-geometry is allowed only when those
-constructions cannot faithfully express the object. Neither helper writes a
-page. The preset helper does not create the shape's own `p:txBody`; keep visible
-text outside the atomic fragment.
+Author editable DrawingML presets and PowerPoint-style Boolean contours. For allowed preset generators and atom integrity follow [`shared-standards-core.md`](./shared-standards-core.md) §1.5; for contour selection by visual role see [`executor-base.md`](./executor-base.md) §1.3.
 
-## 1. Selection Gate
+## 1. Inline Preset Shorthand (Default) and Fragment Helpers
 
-Apply this decision order before drawing any new geometric contour.
+**Inline shorthand (Generate default)** — Write empty elements in `svg_output/*.svg`. Live Preview renders them immediately. Give drawn shapes visible paint. Omit a shape ID for automatic naming. Connector presets infer their object kind and need a stroke.
 
-> This gate is for picking the **highest-level faithful native construction**.
-> Do not hand-author a freeform merely because an SVG path is convenient.
+```xml
+<g id="stage" data-pptx-preset="homePlate" data-pptx-frame="80 200 240 72" fill="#2563EB"/>
+```
 
-| Condition | Action |
+**Shaped photo** — Match the clip frame to the prepared image placement.
+
+```xml
+<defs>
+  <clipPath id="photo-cut" data-pptx-preset="snip1Rect" data-pptx-frame="640 100 520 420"/>
+</defs>
+<g id="photo" data-pptx-bounds="640 100 520 420">
+  <image href="../images/photo.jpg" x="640" y="100" width="520" height="420"
+         preserveAspectRatio="xMidYMid slice" clip-path="url(#photo-cut)"/>
+</g>
+```
+
+**Expansion** — For Generate follow [`executor-base.md`](./executor-base.md) §3. For Create Template or Edit Native PPTX pass explicit SVG files or directories to `preset_shape_svg.py expand`, or insert rendered fragments directly.
+
+**DrawingML text layout reference** — `expand --json` reports `text_rect_px` for newly expanded shapes only. In a fragment, `Draft.preset()` returns the same `(x, y, w, h)` bounds, e.g. `d.preset("homePlate", 80, 200, 240, 72, fill="#2563EB")`. Missing or nonfinite rectangles and nonpositive widths or heights yield `null` / `None`.
+
+Bounds are axis-aligned in the parent’s local coordinates after the shape’s own frame-center rotation. They can extend outside the painted area. For rotated labels check the actual lettering against `text_corners_px` and match the shape’s `transform` when rotating from the original layout. Check the `chevron` notch and `donut` / `blockArc` holes. A `pie` can yield negative extents. For solved diagrams use the solver’s measured insets.
+
+Use `data-pptx-frame` for `<g>`. A `<rect>` or `<clipPath>` may instead use `x`/`y`/`width`/`height`. Supply adjustments via `data-pptx-adj="adj=25%"` or `data-pptx-av-<guide>`. Shapes accept `data-pptx-rotate` or centered `transform="rotate(deg cx cy)"`, `data-pptx-shape-name`, `filter="url(#id)"`, template atom attributes and direct SVG paint, stroke and marker attributes.
+
+**Ordering** — Expand presets before reading SVG operands or stamping SVG-first chart/table fallbacks. For JSON Boolean operands use `"type":"preset"` directly. Keep presets outside `icons/`, `<symbol>` and local `<use>` targets.
+
+**Direct fragment helpers** — `preset_shape_svg.py describe <preset> --frame X Y W H --compact`, `render <preset> --id <id> --frame X Y W H` (pass visible paint for shapes, or `--as-clip-path` for clips), and `render-batch --input -` (`<subcmd> --help` for full CLI flags).
+
+**Preset adjustments** — Use `describe --compact` for guide names and default units. Pass the target `--frame` and optional `--rotate` for `text_rectangle_px` and connection sites. Repeat `--adjust` as needed. Supply raw integers, DrawingML `val` formulas, or unclamped human units (`<num>deg` × 60000, `<num>%` × 1000). Render at the target dimensions to preserve aspect-sensitive geometry.
+
+**Batch** — For multiple presets on one page, pass one JSON array to `render-batch`. Each item uses these fields.
+
+| Fields | Contract |
 |---|---|
-| Plain rectangle, symmetric rounded rectangle, circle, or ellipse | Write the ordinary SVG primitive; the exporter already emits an editable native shape. |
-| Straight relationship, divider, or leader | Write `<line>`; use a registered marker only when direction is meaningful. |
-| One DrawingML preset exactly expresses the intended object | Run `preset_shape_svg.py render`, then insert its complete stdout fragment into the hand-authored page or canonical template. |
-| A stock `bentConnector*` / `curvedConnector*` contour exactly expresses a bent or curved relationship and endpoint attachment is not required | Run `preset_shape_svg.py render --object-kind connector`; the result is an unconnected native Connector shape. |
-| Two or more supported closed-shape / resolvable-text operands require Union, Combine, Fragment, Intersect, or Subtract | Run `shape_boolean_svg.py render`, then replace the operands with every stdout path; the result remains ordinary editable custom geometry. |
-| Basic primitives, one preset, and Boolean materialization cannot faithfully express the visual meaning or contour | Write ordinary `<path>` / `<polygon>` geometry; export keeps it as editable custom geometry. |
-| The shape only resembles a preset | Never infer a preset; continue to the Boolean gate, then use freeform only if no faithful construction exists. |
-| Mirror/preserve input already owns native-shape metadata | Keep the existing object and metadata; never reselect its preset. |
+| `preset`, `id`, `frame` | Required. Use unique IDs and `[x, y, w, h]` |
+| `object_kind`, `name`, `rotate`, `start_target`, `end_target`, `as_clip_path`, `adjustments` | Optional. Supply adjustments as a guide map or array of `NAME=FORMULA` strings |
+| `fill`, `fill_opacity`, `stroke`, `stroke_width`, `stroke_opacity`, `stroke_dasharray`, `stroke_linecap`, `stroke_linejoin`, `stroke_miterlimit`, `marker_start`, `marker_end`, `filter_id` | Optional paint and effects. Use visible paint for drawn objects. Omit all styling for clips |
 
-**Hard rule**: `preset_shape_svg.py` is the only authoring entry for
-`data-pptx-authoring="preset"`. Never add `data-pptx-prst`, frame, adjustment,
-or registry path data by hand. Insert the helper's complete compact `<g>` and
-rerun the helper whenever its geometry or paint changes.
+**Preset paint** — Follow [`shared-standards-core.md`](./shared-standards-core.md) §1.5. Use solid HEX strokes for horizontal or vertical line components. Multi-path gradient presets export as `Native-normalized` (`a:prstGeom` + `a:gradFill`).
 
----
+**Connectors** — Use `--object-kind connector --fill none` and a visible stroke. To attach either end, align it with a same-slide shape site (`describe --frame`) and pass `--start-target ID:IDX` or `--end-target ID:IDX`. Unattached diagram elbows use fixed routes.
 
-## 2. Semantic Preset Candidate Guide
+**Line syntax** — `--stroke-dasharray` accepts preset sequences or a custom pair of positive unitless decimals separated by spaces or a single comma. Set an explicit miter limit with `--stroke-linejoin miter --stroke-miterlimit <limit>`.
 
-Use the table below as the **go-to menu**: match the page's visual intent to a
-candidate preset *before* defaulting to a plain rect or path. Reaching here
-first is exactly how presets get used instead of forgotten.
+**Image clips** — `--as-clip-path` or `"as_clip_path": true` emits a geometry-only `<clipPath id="…"><path d="…"/></clipPath>` for `<defs>`. Each result needs one simple closed contour without holes or disconnected parts. For presets omit `name`, paint, and filters. Connectors and multi-layer presets are ineligible. Rotation bakes into the path before the in-frame bounds check.
 
-"Automatic" means the Executor independently applies this semantic decision
-gate before drawing a new object. It does not scan existing SVG, classify
-paths or contours, or upgrade ordinary SVG during export.
+**Placement** — Group editable `<text>` labels beside the atom in a bounded parent `<g>` ([`shared-standards-core.md`](./shared-standards-core.md) §4.3). Avoid ancestor paint or opacity overrides.
 
-| Visual intent | Candidate presets | Boundary |
-|---|---|---|
-| Literal geometric body | `triangle`, `diamond`, `pentagon`, `hexagon`, `octagon`, `star5` | Use only when the named geometry itself is the intent. |
-| Solid block direction | `rightArrow`, `leftArrow`, `upArrow`, `downArrow`, `leftRightArrow`, `upDownArrow`, `chevron` | Use `<line>` for a thin straight relationship; do not fake a solid directional object with a stroked path. |
-| Standard flowchart node | `flowChartProcess`, `flowChartDecision`, `flowChartInputOutput`, `flowChartTerminator`, `flowChartDocument` | Use only for an actual flowchart; ordinary content cards remain cards. |
-| Stock bent / curved relationship contour | `bentConnector*`, `curvedConnector*` | Prefer when the contour fits and endpoint attachment is not required. The authored object is an unconnected native Connector, so moving nodes does not reroute it. |
-| Stock callout | `wedgeRectCallout`, `wedgeRoundRectCallout`, `wedgeEllipseCallout`, `cloudCallout` | For a brand-specific or custom tail, continue through the Boolean gate; use freeform only if the result still cannot be expressed faithfully. |
-| Stock ribbon or scroll | `ribbon*`, `ellipseRibbon*`, `verticalScroll`, `horizontalScroll` | Select only when the stock contour is visually acceptable. |
-| Standalone math symbol | `mathPlus`, `mathMinus`, `mathMultiply`, `mathDivide`, `mathEqual`, `mathNotEqual` | Inline formulas and prose symbols remain text/formula assets. |
-| Literal Office symbol | `heart`, `sun`, `moon`, `lightningBolt`, `gear6`, `gear9` | Never replace an icon required by `spec_lock.icons`. |
-
-Use registry search for a less common literal shape:
-
-```bash
-python3 ${SKILL_DIR}/scripts/preset_shape_svg.py list --search arrow
-python3 ${SKILL_DIR}/scripts/preset_shape_svg.py describe rightArrow
-```
-
-**Shape-first diagram rule**: use `<line>` for straight thin relationships;
-use an exact connector-family preset for a stock bent or curved contour; use a
-block-arrow / chevron preset for a solid direction. Resort to an open freeform
-path only when those native constructions cannot faithfully express the
-relationship, data geometry, or locked hand-drawn / organic style. Newly
-authored connector-family presets remain unconnected and do not gain attachment
-semantics. Existing Connector topology imported from a source PPTX remains
-owned by the preserve/mirror round-trip contract.
-
-**Forbidden — false native semantics**:
-
-- `actionButton*` when navigation or trigger behavior is expected; the helper
-  maps its visual preset geometry only and never creates an action or hyperlink;
-- `chartX`, `chartStar`, or `chartPlus` as a substitute for native charts;
-- logo, icon glyph, illustration, brand contour, or data-chart marks.
+**Preset semantics** — Respect `literal_only` / `scope`. Never misuse `chartX`/`chartStar` as data charts or `actionButton*` as interactive buttons.
 
 ---
 
-## 3. Fragment Generation
+## 2. Contour Selection and Compound Geometry
 
-Run one command for one selected object. Generated project pages choose the
-object's solid paint from the current page context, using `spec_lock.md` roles as
-reusable anchors rather than an exhaustive palette; `create-template` takes colors
-from the confirmed brief and template `design_spec.md`. Mirror/preserve input
-keeps the source object's paint instead of regenerating this authored form.
+**Boolean input** — Run `shape_boolean_svg.py describe` for a working inline declaration. Supply `operation` (`union`, `combine`/`xor`, `fragment`, `intersect`, `subtract`, `partition`), at least two closed `operands` and visible `fill`, `fills` or `stroke` unless emitting clips.
 
-```bash
-python3 ${SKILL_DIR}/scripts/preset_shape_svg.py render rightArrow \
-  --id p03-growth-arrow \
-  --frame 160 210 320 112 \
-  --fill "#2563EB" \
-  --stroke none \
-  --adjust "adj1=val 50000"
-```
-
-For a stock bent / curved contour that does not require endpoint attachment:
-
-```bash
-python3 ${SKILL_DIR}/scripts/preset_shape_svg.py render bentConnector3 \
-  --id p03-flow-connector \
-  --object-kind connector \
-  --frame 420 180 220 140 \
-  --fill none \
-  --stroke "#475569" \
-  --stroke-width 2
-```
-
-Every connector-family preset requires `--object-kind connector`, `--fill none`,
-and a visible stroke. It exports as an unconnected `p:cxnSp`; a connector
-preset can never be authored as an ordinary `shape`.
-
-**Hard rule — stdout-only exception**: the helper prints one deterministic
-`<g>` fragment. Read that output and insert it with the normal page/template
-`apply_patch` edit. Do not redirect it into `svg_output/`, loop over pages or
-templates, batch shapes, or let it choose layout. The main Agent still authors
-every complete SVG page sequentially and maintains each reusable template
-explicitly.
-
----
-
-## 4. Atomic Fragment Contract
-
-The helper emits one compact logical group. Metadata and base paint are written
-once on the group; its direct children are the visible paths regenerated from
-the locked preset registry.
-
-| Component | Ownership |
+| Context | Handoff |
 |---|---|
-| Logical `<g data-pptx-authoring="preset">` | Stable id, object kind, preset, frame, adjustments, and explicit local base paint. |
-| Direct `<path>` children | Ordered browser-visible registry layers. A child writes only a path-specific fill/stroke override when the preset requires one. |
-| Deliberately absent transport fields | No hidden carrier, preview wrapper, `data-pptx-part`, or stored fingerprint belongs in project-authored SVG. Those fields remain part of expanded PPTX import/round-trip transport. |
+| Slide | Put one XML-escaped JSON spec in `<g id="..." data-pptx-boolean='…'/>` using group coordinates. Run `shape_boolean_svg.py expand <project_path>` |
+| Local `svg_draft.py` fragment | `d.boolean(operation, operands, fill=paint, elem_id=name)` accepts Draft gradients, alpha paints and optional `piece_fills` |
+| Direct output | `shape_boolean_svg.py render-spec --input -` takes one spec with `id`, an array or a `shared`/`items` wrapper |
+| Existing SVG | `shape_boolean_svg.py render - --operation subtract --source body --source cutout --id result` (§6) |
 
-**Hard rule**: treat the returned group as atomic. Keep it as the content group
-when it stands alone. When it needs labels, icons, or other decorations, put
-the preset and those siblings in a separate parent content group; never put
-them inside the preset group itself. Do not edit the direct paths; they are
-validation evidence generated from the registry, not a freehand contour
-surface.
+**Operands** (`shape_boolean_svg.py describe` shows full operand shapes): `rect` (`frame` or `x/y/width/height`, optional `rx/ry`), `circle`/`ellipse`, `polygon`/`path`, `preset` (`preset`, `frame`, optional `adjustments` with `deg`/`%`), and `text` (`text`, `x`, `y`, `font_size`, `font_family`, `font_weight`). Use either `rotate` (auto-pivots around the geometry center or `text` anchor `(x,y)`) or `transform` (standard SVG coordinates). Boolean `text` operands require resolvable horizontal LTR glyphs (pass `--font-dir` or item `font_dirs` when needed) and accept `font_style`, `text_anchor`, and `letter_spacing`; reserve them for actual cutouts or silhouettes and keep semantic copy as editable `<text>`. Never run Booleans on mirror/preserve source structure.
 
-Canonical page/template authoring also keeps paint and opacity off ancestor
-groups that contain the preset. Compatible ancestor paint still exports under
-the general SVG composition rules, but the checker warns because the atom is no
-longer paint-self-contained; rerun the helper with channel alpha instead.
+### 2.1 Shared Cutter
 
-On a structured template, a validated authored-preset group is one semantic
-atom. It may be Slide-local, the single carrier of an `object` slot, or a direct
-Master/Layout fixed atom. This narrow exception does not permit ordinary nested
-`<g>` structures in Master/Layout layers or placeholder carriers. The template
-workflow may add the registered structural ownership attributes to the complete
-helper group; it still must not alter preset metadata, paint, or direct paths.
+**Independent results** — Keep separate siblings when units must remain editable. Use compound geometry when shared seams, cuts, or unified contours clarify the relationship.
 
-**Frame coordinate space**: `--frame x y w h` is expressed in the coordinate
-space where you insert the fragment. At the page root that is page coordinates;
-inside a `<g transform="translate(…)">` use **group-local** coordinates — the
-ancestor transform stacks on top, so page-absolute values would double-offset
-the shape off-canvas. Keep the helper's exact space-separated ordinary-decimal
-`data-pptx-frame` spelling; compact authoring does not accept alternate numeric
-spellings.
+**`render-spec`** — Define the cutter once in `shared` so every subtraction uses the same boundary. Write one item per semantic unit. A `$ref` may override individual operand fields. Shared definitions cannot nest references.
 
-**Regeneration rule**: rerun the helper when preset, frame, adjustment, fill,
-stroke, or stroke width changes. Moving, scaling, rotating, or flipping the
-complete logical group is allowed; zero-scale transforms and shear/skew are
-forbidden, and the transformed frame must remain inside DrawingML's coordinate
-range. Stroke width must remain inside DrawingML's line-width range. To freely
-edit the contour, replace the whole fragment with ordinary SVG rather than
-modifying a generated direct path.
+```json
+{"shared":{"cut":{"type":"circle","cx":240,"cy":160,"r":48}},
+ "items":[
+  {"operation":"subtract","id":"part-a","fill":"#555555",
+   "operands":[{"type":"rect","frame":[80,80,156,160]},{"$ref":"cut"}]},
+  {"operation":"subtract","id":"part-b","fill":"#999999",
+   "operands":[{"type":"rect","frame":[244,80,156,160]},{"$ref":"cut"}]}
+ ]}
+```
 
-For a canonical reusable template, the complete helper fragment may remain as
-an executable exemplar. A final-page adaptation may copy it unchanged only
-when all registry metadata, frame, adjustments, and paint remain unchanged;
-otherwise regenerate the complete compact group.
+### 2.2 Partition and Piece Fills
+
+**`partition`** — Split only `operands[0]`. Cutter extensions outside it disappear. Set `exclude_cutters` to remove the cutter regions too. `partition` and `fragment` emit separate editable pieces. Direct output numbers IDs from `<id>-1`. For painted pieces, `fills` cycles in top-then-left order.
+
+```json
+{"shared":{"cut":{"type":"rect","frame":[40,156,400,8]}},
+ "items":[{"operation":"partition","id":"part","exclude_cutters":true,
+           "fills":["#555555","#999999"],
+           "operands":[{"type":"polygon","points":[[120,60],[380,80],[360,240],[100,260]]},
+                       {"$ref":"cut"},{"$ref":"cut","rotate":90}]}]}
+```
 
 ---
 
-## 5. Boundaries
+## 3–5. Key Boundaries
 
 | Concern | Behavior |
 |---|---|
-| Shape text | Keep visible SVG `<text>` outside the atomic fragment. It remains editable but may export as a grouped text box rather than the preset's own `p:txBody`. |
-| Connector attachment | Authoring helper v1 creates an unconnected `p:cxnSp` and does not accept endpoint/site metadata. Do not hand-add it. The imported-shape contract may preserve an attachment that already exists in a source PPTX; creating a new attached connector is currently unsupported. |
-| Action button behavior | `actionButton*` presets map visual geometry only. No action, navigation target, or hyperlink is created automatically. |
-| Gradient/pattern paint | Authoring helper v1 accepts solid HEX paint only. Use ordinary SVG when a complex paint treatment is essential. |
-| Multi-path darken/lighten | Direct visible layers use the shared normalized paint behavior from the PPTX importer. Their registry-derived HEX values are authorized derivatives of the selected base color and need no separate lock row. |
-| Expanded compatibility | Existing helper-authored carrier/preview fragments remain readable as ordinary Slide-local input and receive a non-blocking migration warning; they do not become structured fixed atoms or object-slot carriers. Imported expanded fragments remain the lossless mirror/preserve form. |
-| External edits | Any registry-path, style, or semantic mismatch fails quality check and export; regenerate the fragment. |
+| Shape text | Stays outside atomic preset fragments as editable sibling `<text>` |
+| Open strokes | For an unfilled `arc` or connector, add `--marker-start "url(#tip)"` or `--marker-end "url(#tip)"`. Define the marker in page `<defs>` per [`shared-standards-core.md`](./shared-standards-core.md) §1.1. |
+| Gradient / pattern / dash | Supported directly on `preset_shape_svg.py` (solid/gradient/pattern fill; solid/gradient/dash stroke); exports as native `a:gradFill`, `a:pattFill`, and line dashes |
+| Shadows & glows | Pass one page-defined filter via `--filter-id` (shape presets only, [`svg-effects.md`](./svg-effects.md) §6.4) |
+| Booleans in PPTX | Export as editable `a:custGeom` (discarding operand history); keep siblings independent when separate editing or Morphing matters |
 
-**Validation**: `svg_quality_checker.py` independently rerenders every compact
-authored preset from registry metadata and compares its direct visible paths
-and paint. The exporter performs the same validation, then expands the compact
-group only in memory to reuse the lossless native-shape conversion path.
-Compatible expanded authored input remains under its separate carrier/preview
-freshness contract.
+## 6. Boolean Materialization Contract
+
+- With `render`, replace the consumed SVG operands with the emitted paths at the primary operand's z-order. The paths already include ancestor transforms in root coordinates. Never apply them twice.
+- Structured routes: operand structured identity (`data-pptx-layer`, `data-pptx-placeholder`, `data-pptx-carrier`) never transfers automatically — re-declare `data-pptx-layer="master|layout"` if promoted, and never let multiple `fragment`/`partition` outputs impersonate one single-carrier slot.
 
 ---
 
-## 6. Shape Boolean Materialization
+## 7. Dimensional Geometry
 
-**Trigger**: Current page construction has two or more supported shape/text operands
-whose faithful result calls for PowerPoint-style Union, Combine, Fragment,
-Intersect, or Subtract. A §IX `Native shape suggestion` is a semantic candidate,
-not a prerequisite or tool command; Executor may adopt, adapt, or decline it
-from the actual content and explicit user/template constraints.
+### 7.1 Editable Facets
 
-```bash
-python3 ${SKILL_DIR}/scripts/shape_boolean_svg.py render <svg-file> \
-  --operation subtract \
-  --source body \
-  --source cutout \
-  --id result
-```
-
-| Concern | Contract |
-|---|---|
-| Sources | Closed `path`, `polygon`, `rect`, `circle`, `ellipse`, one validated compact authored shape preset, or supported horizontal implicit-LTR direct `<text>` with a resolvable exact OpenType weight/style (`--font-dir` adds search roots). Text becomes glyph geometry and is no longer editable text. Open geometry, groups, nested text, images, definitions, and nested SVG viewports fail closed. |
-| Primary shape | The first `--source` supplies result paint. For `subtract`, all later operands are removed from that primary geometry. Explicit paint flags override only their named channels. |
-| Coordinates | Ancestor and local transforms are baked into SVG-root coordinate space. Place stdout in the primary operand's z-order with no additional transform; never reinsert it under an original transformed ancestor. Root-coordinate space does not require each result path to be a direct `<svg>` child. |
-| Placement | Ordinary Slide-local results belong in the applicable untransformed direct-root semantic `<g>` with its normal `id` / `data-pptx-bounds`. Master/Layout results remain direct-root path atoms and redeclare `data-pptx-layer`. One non-fragment result may be the direct `data-pptx-carrier="true"` child of an `object` slot. |
-| Fragment roles | Fragment paths may share one ordinary Slide-local semantic group, but remain separate shapes and cannot collectively claim one carrier or one Master/Layout atom. Helper output inherits no structural role metadata from its operands; redeclare only the final layer/carrier/role contract. |
-| Result | `union`, `combine`, `intersect`, and `subtract` emit one ordinary `<path>`. `fragment` emits stable sibling paths named `<id>-1`, `<id>-2`, ... in top/left/bottom/right/area order. |
-| Winding | Results use explicit nonzero contour direction and never emit `fill-rule`, `clip-rule`, `clip-path`, `mask`, or Merge Shapes metadata. Operands that depend on even-odd fill, clipping, or masking fail closed. |
-| Preservation | This helper authors new geometry only. Never use it to merge or split mirror/preserve source structure. |
-
-Operation semantics match PowerPoint's visible Merge Shapes result: `union`
-keeps every covered region, `combine` keeps the symmetric difference,
-`intersect` keeps only common coverage, `subtract` removes every later source
-from the primary, and `fragment` returns each atomic filled region. The PPTX
-stores the materialized freeform geometry, not replayable operation history.
-
-**Hard rule — stdout-only replacement**: The helper never writes the source
-page. In one normal `apply_patch` edit, remove every selected operand and insert
-every returned path in root coordinate space at the primary operand's z-order,
-using the placement contract above. Fragment paths remain separate shapes; an
-ordinary semantic group does not turn them into one structural atom.
-
----
-
-## 7. Shape-Only Modelling Techniques
-
-Applies to any page built from shapes, **with or without images** — a text-only,
-data-only, or icon-only deck reaches these the same way. Each technique below is
-plain geometry plus gradient paint, so all of it survives native export.
-
-### 7.1 Alternating light/dark gradient = dimensional form
-
-The single highest-yield shape technique. A cylinder, metallic band, dimensional
-numeral, or curved panel is produced by one gradient whose stops **alternate
-light and dark** across the shape — light · dark · light for a three-stop ramp,
-or light · dark · light · dark · light for a five-stop one. The alternation
-imitates a curved surface catching light twice; a plain two-stop ramp always
-reads flat no matter how strong the contrast.
-
-Keep every stop on one hue and vary only lightness, hold one light direction for
-the whole page, and remove strokes so adjacent facets meet cleanly. For a
-cylinder, apply the alternating ramp across the body and cap it with an ellipse
-carrying its own shallower ramp. The same light logic applies across separate
-facets of any folded form.
-
-### 7.2 Reflection without a reflection effect
-
-Native reflection is `Bake-required` ([`svg-effects.md`](./svg-effects.md) §6.12),
-so build it from geometry instead:
-
-1. Duplicate the object and flip it with `transform="translate(0, 2·y_bottom) scale(1, -1)"`.
-2. Keep only the top **10–25 %** of the flipped copy — that is all a reflection
-   ever shows.
-3. Lay a rectangle over it filled with a gradient running from fully transparent
-   at the object's base to the page background color at the cut line, so the
-   copy dissolves into the page.
-4. Drop the whole reflection to roughly **60–70 %** opacity.
-
-Seat rows of certificates, product shots, logo tiles, and cylinders this way. Do
-not add a blur — it will not survive export, and a short gradient fade already
-reads correctly at slide scale.
-
-### 7.3 Fragment as a modelling tool, not just a boolean
-
-`fragment` (§6) is the fastest way to build layered diagrams from one silhouette:
-lay evenly distributed bars across a triangle and fragment it into pyramid tiers;
-cross a circle with two bars for a quadrant wheel; slice an annulus radially for
-ring segments. Every piece inherits the parent contour, so the assembly stays
-perfectly registered — impossible to achieve by drawing the tiers separately.
-
-Distribute the cutting bars with a constant step before fragmenting; uneven tiers
-read as a mistake rather than a hierarchy. Paint the resulting pieces with one
-gradient family per §7.1 so the stack reads as a single solid.
-
-### 7.4 Soft edges without the soft-edge effect
-
-Feathered edges are `Bake-required` ([`svg-effects.md`](./svg-effects.md) §6.12),
-but the four jobs they normally do are all reachable with gradients:
-
-| Intent | Build instead |
-|---|---|
-| Contact shadow under an object | Ellipse filled with a `radialGradient` from dark-transparent at the centre to fully transparent at the rim |
-| Spotlight / stage pool | Cone or ellipse filled with a gradient fading to transparent at its far end, at low opacity over the scene |
-| Object dissolving into the page | Overlay a rectangle whose gradient runs from transparent to the exact page background hex |
-| Hiding an object while keeping it live | Full transparency, or a background-registered fill ([`image-layout-patterns.md`](./image-layout-patterns.md) `#M1-08`) |
-
-A radial or linear alpha ramp reads the same as a feathered edge at slide scale
-and, unlike a filter, exports intact. Never approximate a soft edge with a stack
-of stroked outlines — the banding is visible on projection.
-
-### 7.5 Ground plane and staging
-
-An object floating in empty canvas looks pasted on. Give it a surface: a wide
-shallow ellipse or trapezoid beneath it, filled with a gradient that fades to the
-background at its edges, optionally with a soft dark ellipse directly under the
-object as contact shadow. A trapezoid narrowing away from the viewer reads as a
-receding floor; a cylinder or slab reads as a pedestal.
-
-Keep the plane low-contrast — it is staging, not content. This is what makes
-certificate rows, product hero shots, and trophy/award pages look composed
-rather than floating, and it costs two shapes.
+Keep shared vertices coincident across independently editable faces. Follow [`svg-effects.md`](./svg-effects.md) §6.11 for lighting and layers.

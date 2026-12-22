@@ -45,6 +45,8 @@ export type SettlementModelFitResult = Readonly<{
   curveSamples: Array<{ day: number; fittedSettlementMm: number }>
 }>
 
+export type SettlementSignConvention = 'auto' | 'negative-down' | 'positive-down'
+
 export type PierSettlementPointEvaluation = Readonly<{
   pointId: string
   structureType: HsrStructureType
@@ -54,8 +56,18 @@ export type PierSettlementPointEvaluation = Readonly<{
   totalSpanDays: number
   constantLoadDays: number
   latestSettlementMm: number
+  /** Dominant deformation direction without truncating heave (uplift) readings. */
+  deformationDirection: 'settlement' | 'heave' | 'mixed' | 'stable'
+  /** Signed latest cumulative deformation relative to epoch 0 (mm, negative = settlement when negative-down, positive = heave). */
+  signedLatestMm: number
+  /** Signed predicted asymptotic final deformation relative to epoch 0 (mm). */
+  signedFinalMm: number
+  /** Maximum positive uplift / heave excursion preserved without zero-clipping (mm >= 0). */
+  maxHeaveMm: number
+  /** Maximum downward settlement magnitude (mm >= 0). */
+  maxSettlementMm: number
   recentMonthlyRateMm: number
-  observedSamples: Array<{ day: number; settlementMm: number; loadRatio: number }>
+  observedSamples: Array<{ day: number; settlementMm: number; signedDeformationMm?: number; loadRatio: number }>
   selectedModel: SettlementModelFitResult
   allModels: SettlementModelFitResult[]
   postSettlementLimitMm: number
@@ -173,7 +185,7 @@ function fitLoadTimeExponential(
   // S_t = S_inf * (N_t / N_inf) * (1 - exp(-alpha * dt))
   const latestY = samples[samples.length - 1]?.y ?? 0
   let bestAlpha = 0.02
-  let bestSInf = Math.max(latestY, 0.1)
+  let bestSInf = Math.abs(latestY) > 1e-6 ? latestY : 0.1
   let bestSse = Number.POSITIVE_INFINITY
 
   // Two-stage logarithmic + fine grid search over alpha in [0.0005, 0.25] day^-1
@@ -190,7 +202,12 @@ function fitLoadTimeExponential(
       den += phi * phi
     }
     if (den < 1e-12) continue
-    const sInf = Math.max(latestY * 0.95, num / den)
+    const rawSInf = num / den
+    // Preserve sign direction without clipping opposite-sign (heave/settlement) values to zero
+    const sInf =
+      latestY >= 0
+        ? Math.max(latestY * 0.95, rawSInf)
+        : Math.min(latestY * 0.95, rawSInf)
     let sse = 0
     for (const s of samples) {
       const pred = sInf * s.loadRatio * (1 - Math.exp(-alpha * Math.max(0, s.dt)))
@@ -213,7 +230,7 @@ function fitLoadTimeExponential(
     modelLabelZh: '荷载-时间指数曲线法（铁三院课件标准模型）',
     formulaText: `S(t) = ${bestSInf.toFixed(2)} · (Nt/N∞) · (1 - e^(-${bestAlpha.toFixed(4)}·Δt))`,
     finalSettlementMm: bestSInf,
-    postConstructionResidualMm: Math.max(0, bestSInf - latestY),
+    postConstructionResidualMm: Math.abs(bestSInf - latestY),
     correlationR: r,
     rmseMm: rmse,
     parameters: { sInfMm: bestSInf, alphaPerDay: bestAlpha },
@@ -252,13 +269,10 @@ function fitExponentialThreePoint(
     }
     const det = n * sxx - sx * sx
     let s0 = s0Fixed
-    let ds = Math.max(0, latestY - s0Fixed)
+    let ds = latestY - s0Fixed
     if (Math.abs(det) > 1e-10) {
       s0 = (sxx * sy - sx * sxy) / det
-      ds = Math.max(0, (n * sxy - sx * sy) / det)
-    }
-    if (s0 + ds < latestY * 0.96) {
-      ds = Math.max(0, latestY - s0)
+      ds = (n * sxy - sx * sy) / det
     }
     let sse = 0
     for (const s of samples) {
@@ -273,7 +287,7 @@ function fitExponentialThreePoint(
     }
   }
 
-  const sInf = Math.max(latestY, bestS0 + bestDs)
+  const sInf = bestS0 + bestDs
   const preds = samples.map(
     (s) => bestS0 + bestDs * (1 - Math.exp(-bestAlpha * Math.max(0, s.dt)))
   )
@@ -284,7 +298,7 @@ function fitExponentialThreePoint(
     modelLabelZh: '指数曲线法（三点法广义回归）',
     formulaText: `S(t) = ${bestS0.toFixed(2)} + ${bestDs.toFixed(2)} · (1 - e^(-${bestAlpha.toFixed(4)}·Δt))`,
     finalSettlementMm: sInf,
-    postConstructionResidualMm: Math.max(0, sInf - latestY),
+    postConstructionResidualMm: Math.abs(sInf - latestY),
     correlationR: r,
     rmseMm: rmse,
     parameters: { s0Mm: bestS0, deltaSMm: bestDs, alphaPerDay: bestAlpha },
@@ -327,10 +341,10 @@ function fitHyperbolic(
     }
     const det = n * sxx - sx * sx
     let s0 = s0Base
-    let G = Math.max(0.05, latestY - s0Base)
+    let G = latestY - s0Base
     if (Math.abs(det) > 1e-10) {
       s0 = (sxx * sy - sx * sxy) / det
-      G = Math.max(0.01, (n * sxy - sx * sy) / det)
+      G = (n * sxy - sx * sy) / det
     }
     let sse = 0
     for (const s of samples) {
@@ -345,9 +359,10 @@ function fitHyperbolic(
     }
   }
 
-  const bParam = 1 / Math.max(1e-6, bestG)
+  const signedGain = Math.abs(bestG) < 1e-6 ? (bestG < 0 ? -1e-6 : 1e-6) : bestG
+  const bParam = 1 / signedGain
   const aParam = bestTau * bParam
-  const sInf = Math.max(latestY, bestS0 + bestG)
+  const sInf = bestS0 + bestG
   const preds = samples.map(
     (s) => bestS0 + (bestG * Math.max(0, s.dt)) / (bestTau + Math.max(0, s.dt))
   )
@@ -358,7 +373,7 @@ function fitHyperbolic(
     modelLabelZh: '双曲线法（铁建设〔2006〕158号标准法）',
     formulaText: `S(t) = ${bestS0.toFixed(2)} + Δt / (${aParam.toFixed(3)} + ${bParam.toFixed(4)}·Δt)`,
     finalSettlementMm: sInf,
-    postConstructionResidualMm: Math.max(0, sInf - latestY),
+    postConstructionResidualMm: Math.abs(sInf - latestY),
     correlationR: r,
     rmseMm: rmse,
     parameters: { s0Mm: bestS0, a: aParam, b: bParam, halfTimeDays: bestTau },
@@ -400,10 +415,10 @@ function fitHoshino(
     }
     const det = n * sxx - sx * sx
     let s0 = s0Base
-    let G = Math.max(0.05, latestY - s0Base)
+    let G = latestY - s0Base
     if (Math.abs(det) > 1e-10) {
       s0 = (sxx * sy - sx * sxy) / det
-      G = Math.max(0.01, (n * sxy - sx * sy) / det)
+      G = (n * sxy - sx * sy) / det
     }
     let sse = 0
     for (const s of samples) {
@@ -421,7 +436,7 @@ function fitHoshino(
 
   const B = 1 / Math.max(1e-6, bestC)
   const A = bestG * B
-  const sInf = Math.max(latestY, bestS0 + bestG)
+  const sInf = bestS0 + bestG
   const preds = samples.map((s) => {
     const rt = Math.sqrt(Math.max(0, s.dt))
     return bestS0 + (bestG * rt) / (bestC + rt)
@@ -433,7 +448,7 @@ function fitHoshino(
     modelLabelZh: '星野法（√t 地基固结经验模型）',
     formulaText: `S(t) = ${bestS0.toFixed(2)} + ${A.toFixed(3)}√Δt / (1 + ${B.toFixed(3)}√Δt)`,
     finalSettlementMm: sInf,
-    postConstructionResidualMm: Math.max(0, sInf - latestY),
+    postConstructionResidualMm: Math.abs(sInf - latestY),
     correlationR: r,
     rmseMm: rmse,
     parameters: { s0Mm: bestS0, A, B },
@@ -448,6 +463,8 @@ export function evaluateSubgradeSettlementPrediction(params: Readonly<{
   structureType?: HsrStructureType
   settlementStandard?: SettlementStandardId
   preferredModel?: SettlementModelId | 'auto-best'
+  /** Sign convention: 'negative-down' (negative=settlement, positive=heave), 'positive-down', or 'auto' (default). */
+  signConvention?: SettlementSignConvention
   postSettlementLimitMm?: number
   differentialLimitMm?: number
   minConstantLoadDays?: number // TB 10601 / 铁建设158号: >= 180 days (6 months); varies by standard
@@ -460,6 +477,7 @@ export function evaluateSubgradeSettlementPrediction(params: Readonly<{
   const settlementStandard: SettlementStandardId = params.settlementStandard ?? 'hsr-tb10601'
   const spec = SETTLEMENT_STANDARD_SPECS[settlementStandard]
   const preferredModel = params.preferredModel ?? 'auto-best'
+  const signConvention: SettlementSignConvention = params.signConvention ?? 'auto'
   const postLimitMm =
     params.postSettlementLimitMm ?? spec.postLimitsMm[structureType]
   const diffLimitMm = params.differentialLimitMm ?? spec.differentialLimitMm
@@ -472,12 +490,73 @@ export function evaluateSubgradeSettlementPrediction(params: Readonly<{
     if (item.samples.length < 3) continue
     const sorted = [...item.samples].sort((a, b) => a.day - b.day)
     const t0 = sorted[0]!.day
-    // Normalize settlement magnitude to positive downward settlement (mm)
-    const lastRaw = sorted[sorted.length - 1]!.settlementMm - sorted[0]!.settlementMm
-    const signFlip = lastRaw < 0 ? -1 : 1
-    const normSamples = sorted.map((s) => ({
+    const baseVal = sorted[0]!.settlementMm
+
+    // Preserve bidirectional settlement & heave (隆起) without ANY Math.max(0, ...) zero-clipping!
+    const signedDeltas = sorted.map((s) => s.settlementMm - baseVal)
+    const lastSigned = signedDeltas[signedDeltas.length - 1] ?? 0
+    const maxPos = Math.max(0, ...signedDeltas)
+    const maxNegAbs = Math.max(0, ...signedDeltas.map((v) => -v))
+
+    // Determine coordinate alignment sign:
+    // - 'negative-down': standard geotechnical convention (- = settlement, + = heave)
+    // - 'positive-down': legacy settlement magnitude convention (+ = settlement, - = heave)
+    // - 'auto': keep native signed values for fitting when all positive (or align negative settlement
+    //   magnitude when series is predominantly downward), NEVER clipping opposite-sign heave points to 0!
+    let signFlip = 1
+    let maxHeaveMm = 0
+    let maxSettlementMm = 0
+    let deformationDirection: PierSettlementPointEvaluation['deformationDirection'] = 'stable'
+
+    if (signConvention === 'negative-down') {
+      signFlip = 1 // Keep native signed values (+ heave, - settlement) directly in regression!
+      maxHeaveMm = maxPos
+      maxSettlementMm = maxNegAbs
+      deformationDirection =
+        maxHeaveMm > 0.1 && maxSettlementMm > 0.1
+          ? 'mixed'
+          : lastSigned > 0.05
+            ? 'heave'
+            : lastSigned < -0.05
+              ? 'settlement'
+              : 'stable'
+    } else if (signConvention === 'positive-down') {
+      signFlip = 1
+      maxSettlementMm = maxPos
+      maxHeaveMm = maxNegAbs
+      deformationDirection =
+        maxHeaveMm > 0.1 && maxSettlementMm > 0.1
+          ? 'mixed'
+          : lastSigned < -0.05
+            ? 'heave'
+            : lastSigned > 0.05
+              ? 'settlement'
+              : 'stable'
+    } else {
+      // Auto mode: backward-compatible magnitude alignment for purely negative settlement series,
+      // while preserving exact sign (no clipping!) for mixed/heave excursions.
+      signFlip = lastSigned < 0 && maxPos < 0.05 ? -1 : 1
+      if (maxPos > 0.05 && maxNegAbs > 0.05) {
+        maxHeaveMm = maxPos
+        maxSettlementMm = maxNegAbs
+        deformationDirection = 'mixed'
+      } else if (lastSigned < -0.05) {
+        maxSettlementMm = maxNegAbs
+        maxHeaveMm = maxPos
+        deformationDirection = 'settlement'
+      } else if (lastSigned > 0.05) {
+        // Purely positive series in auto mode: preserve backward-compatible positive settlement interpretation
+        // while keeping signedLatestMm intact (explicit negative-down classifies positive as heave)
+        maxSettlementMm = maxPos
+        maxHeaveMm = 0
+        deformationDirection = 'settlement'
+      }
+    }
+
+    const normSamples = sorted.map((s, idx) => ({
       dt: Math.max(0, s.day - t0),
-      y: Math.max(0, (s.settlementMm - sorted[0]!.settlementMm) * signFlip),
+      y: signedDeltas[idx]! * signFlip,
+      signedY: signedDeltas[idx]!,
       loadRatio: Math.max(0.1, Math.min(1, s.loadRatio ?? 1.0))
     }))
 
@@ -512,18 +591,20 @@ export function evaluateSubgradeSettlementPrediction(params: Readonly<{
         ? [...allModels].sort((a, b) => b.correlationR - a.correlationR)[0]!
         : allModels.find((m) => m.modelId === preferredModel) ?? mLoadExp
 
+    const signedFinalMm = selectedModel.finalSettlementMm * signFlip
     const correlationPassed = selectedModel.correlationR >= correlationLimitR
     const durationPassed = constantLoadDays >= minConstDays
-    const postSettlementPassed = selectedModel.postConstructionResidualMm <= postLimitMm
+    const postSettlementPassed = Math.abs(selectedModel.postConstructionResidualMm) <= postLimitMm
     const passed = correlationPassed && postSettlementPassed
 
+    const dirTag = deformationDirection === 'heave' ? '隆起' : deformationDirection === 'mixed' ? '隆沉复合变形' : '沉降'
     const verdictZh = !postSettlementPassed
-      ? `按${spec.labelZh}：预测工后剩余沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm > 限差 ${postLimitMm.toFixed(1)} mm，暂不满足${spec.verdictTargetZh}，需延长观测/预压期或采取加固处置。`
+      ? `按${spec.labelZh}：预测工后剩余${dirTag} ${selectedModel.postConstructionResidualMm.toFixed(2)} mm > 限差 ${postLimitMm.toFixed(1)} mm，暂不满足${spec.verdictTargetZh}，需延长观测/预压期或采取加固处置。`
       : !correlationPassed
-        ? `按${spec.labelZh}：预测工后沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm 达标，但回归相关系数 R=${selectedModel.correlationR.toFixed(3)} < ${correlationLimitR.toFixed(2)}，沉降尚未进入稳定收敛段，需加密继续观测。`
+        ? `按${spec.labelZh}：预测工后${dirTag} ${selectedModel.postConstructionResidualMm.toFixed(2)} mm 达标，但回归相关系数 R=${selectedModel.correlationR.toFixed(3)} < ${correlationLimitR.toFixed(2)}，变形尚未进入稳定收敛段，需加密继续观测。`
         : !durationPassed
-          ? `按${spec.labelZh}：拟合 R=${selectedModel.correlationR.toFixed(3)} 且预测工后沉降 ${selectedModel.postConstructionResidualMm.toFixed(2)} mm ≤ ${postLimitMm.toFixed(1)} mm（恒载期 ${constantLoadDays.toFixed(0)} 天，距规范 ${minConstDays} 天尚需继续跟踪确认）。`
-          : `满足${spec.verdictTargetZh}（${spec.labelZh}：R=${selectedModel.correlationR.toFixed(3)} ≥ ${correlationLimitR.toFixed(2)}，工后剩余沉降 ΔS=${selectedModel.postConstructionResidualMm.toFixed(2)} mm ≤ ${postLimitMm.toFixed(1)} mm）。`
+          ? `按${spec.labelZh}：拟合 R=${selectedModel.correlationR.toFixed(3)} 且预测工后${dirTag} ${selectedModel.postConstructionResidualMm.toFixed(2)} mm ≤ ${postLimitMm.toFixed(1)} mm（恒载期 ${constantLoadDays.toFixed(0)} 天，距规范 ${minConstDays} 天尚需继续跟踪确认）。`
+          : `满足${spec.verdictTargetZh}（${spec.labelZh}：R=${selectedModel.correlationR.toFixed(3)} ≥ ${correlationLimitR.toFixed(2)}，工后剩余${dirTag} ΔS=${selectedModel.postConstructionResidualMm.toFixed(2)} mm ≤ ${postLimitMm.toFixed(1)} mm）。`
 
     pointEvaluations.push({
       pointId: item.pointId,
@@ -534,10 +615,16 @@ export function evaluateSubgradeSettlementPrediction(params: Readonly<{
       totalSpanDays,
       constantLoadDays,
       latestSettlementMm,
+      deformationDirection,
+      signedLatestMm: lastSigned,
+      signedFinalMm,
+      maxHeaveMm,
+      maxSettlementMm,
       recentMonthlyRateMm,
       observedSamples: normSamples.map((s) => ({
         day: s.dt,
         settlementMm: s.y,
+        signedDeformationMm: s.signedY,
         loadRatio: s.loadRatio
       })),
       selectedModel,
@@ -626,6 +713,32 @@ export type TunnelSaaNodePoint = Readonly<{
   radialInwardMm: number
 }>
 
+export type TunnelSaaAnchorPoint = Readonly<{
+  nodeIndex: number
+  /** Known or total-station-measured current (X, Z) in meters. */
+  measuredX: number
+  measuredZ: number
+  label?: string
+}>
+
+export type TunnelSaaClosureDiagnostics = Readonly<{
+  dualEndClosed: boolean
+  rawEndClosureDxMm: number
+  rawEndClosureDzMm: number
+  rawEndClosureNormMm: number
+  anchorCount: number
+  preFusionAnchorRmseMm: number
+  postFusionAnchorRmseMm: number
+  anchorResiduals: Array<{
+    nodeIndex: number
+    label?: string
+    preDxMm: number
+    preDzMm: number
+    postDxMm: number
+    postDzMm: number
+  }>
+}>
+
 export type TunnelSaaReconstructionResult = Readonly<{
   sectionName: string
   tunnelStandard: TunnelStandardId
@@ -639,6 +752,7 @@ export type TunnelSaaReconstructionResult = Readonly<{
   maxRadialInwardMm: number
   nodes: TunnelSaaNodePoint[]
   alertLevel: 'normal' | 'warning-ii' | 'alarm-i'
+  closureDiagnostics?: TunnelSaaClosureDiagnostics
   summaryZh: string
 }>
 
@@ -674,6 +788,10 @@ export function reconstructTunnelSaaSection(params: Readonly<{
   baselineAnglesDeg: ReadonlyArray<number>
   currentEpoch: TunnelSaaEpochInput
   ultimateAllowanceMm?: number // U_0, default 60 mm for weak rock HSR tunnel
+  /** Optional known right-end (terminal node) coordinates in meters for dual-end Bowditch closure adjustment. */
+  rightEndAnchor?: Readonly<{ measuredX: number; measuredZ: number }>
+  /** Optional total-station prism anchors along the SAA chain for piecewise residual fusion. */
+  totalStationAnchors?: ReadonlyArray<TunnelSaaAnchorPoint>
 }>): TunnelSaaReconstructionResult {
   const tunnelStandard: TunnelStandardId = params.tunnelStandard ?? 'railway-75'
   const stdSpec = TUNNEL_STANDARD_SPECS[tunnelStandard]
@@ -699,6 +817,101 @@ export function reconstructTunnelSaaSection(params: Readonly<{
       x: prevC.x + segLen * Math.cos(cRad),
       z: prevC.z + segLen * Math.sin(cRad)
     })
+  }
+
+  // Optional dual-end closure + total-station anchor point fusion
+  let closureDiagnostics: TunnelSaaClosureDiagnostics | undefined
+  const anchors: TunnelSaaAnchorPoint[] = [...(params.totalStationAnchors ?? [])]
+  if (params.rightEndAnchor && m > 0) {
+    if (!anchors.some((a) => a.nodeIndex === m)) {
+      anchors.push({
+        nodeIndex: m,
+        measuredX: params.rightEndAnchor.measuredX,
+        measuredZ: params.rightEndAnchor.measuredZ,
+        label: 'Right-End Closure Anchor'
+      })
+    }
+  }
+
+  if (anchors.length > 0 && m > 0) {
+    const validAnchors = anchors
+      .filter((a) => Number.isInteger(a.nodeIndex) && a.nodeIndex >= 0 && a.nodeIndex <= m)
+      .sort((a, b) => a.nodeIndex - b.nodeIndex)
+
+    if (validAnchors.length > 0) {
+      const preResMap = new Map<number, { dx: number; dz: number }>()
+      let preSqSum = 0
+      for (const a of validAnchors) {
+        const cur = curCoords[a.nodeIndex]!
+        const dx = a.measuredX - cur.x
+        const dz = a.measuredZ - cur.z
+        preResMap.set(a.nodeIndex, { dx, dz })
+        preSqSum += (dx * 1000) ** 2 + (dz * 1000) ** 2
+      }
+      const rawEnd = params.rightEndAnchor
+        ? {
+            dxMm: (params.rightEndAnchor.measuredX - curCoords[m]!.x) * 1000,
+            dzMm: (params.rightEndAnchor.measuredZ - curCoords[m]!.z) * 1000
+          }
+        : { dxMm: 0, dzMm: 0 }
+
+      // Build piecewise-linear control knots including node 0 (fixed origin if not anchored)
+      const knots: Array<{ idx: number; dx: number; dz: number }> = []
+      if (validAnchors[0]!.nodeIndex > 0) {
+        knots.push({ idx: 0, dx: 0, dz: 0 })
+      }
+      for (const a of validAnchors) {
+        const d = preResMap.get(a.nodeIndex)!
+        knots.push({ idx: a.nodeIndex, dx: d.dx, dz: d.dz })
+      }
+      if (knots[knots.length - 1]!.idx < m) {
+        const lastK = knots[knots.length - 1]!
+        knots.push({ idx: m, dx: lastK.dx, dz: lastK.dz })
+      }
+
+      // Apply piecewise arc-length-proportional correction (Bowditch / spline anchor fusion)
+      for (let i = 0; i <= m; i += 1) {
+        let seg = 0
+        while (seg < knots.length - 2 && knots[seg + 1]!.idx < i) {
+          seg += 1
+        }
+        const k0 = knots[seg]!
+        const k1 = knots[Math.min(knots.length - 1, seg + 1)]!
+        const span = k1.idx - k0.idx
+        const t = span > 0 ? Math.max(0, Math.min(1, (i - k0.idx) / span)) : 0
+        curCoords[i] = {
+          x: curCoords[i]!.x + k0.dx * (1 - t) + k1.dx * t,
+          z: curCoords[i]!.z + k0.dz * (1 - t) + k1.dz * t
+        }
+      }
+
+      let postSqSum = 0
+      const anchorResiduals = validAnchors.map((a) => {
+        const pre = preResMap.get(a.nodeIndex)!
+        const postDx = (a.measuredX - curCoords[a.nodeIndex]!.x) * 1000
+        const postDz = (a.measuredZ - curCoords[a.nodeIndex]!.z) * 1000
+        postSqSum += postDx * postDx + postDz * postDz
+        return {
+          nodeIndex: a.nodeIndex,
+          ...(a.label ? { label: a.label } : {}),
+          preDxMm: Math.round(pre.dx * 100000) / 100,
+          preDzMm: Math.round(pre.dz * 100000) / 100,
+          postDxMm: Math.round(postDx * 100) / 100,
+          postDzMm: Math.round(postDz * 100) / 100
+        }
+      })
+
+      closureDiagnostics = {
+        dualEndClosed: Boolean(params.rightEndAnchor),
+        rawEndClosureDxMm: Math.round(rawEnd.dxMm * 100) / 100,
+        rawEndClosureDzMm: Math.round(rawEnd.dzMm * 100) / 100,
+        rawEndClosureNormMm: Math.round(Math.hypot(rawEnd.dxMm, rawEnd.dzMm) * 100) / 100,
+        anchorCount: validAnchors.length,
+        preFusionAnchorRmseMm: Math.round(Math.sqrt(preSqSum / validAnchors.length) * 100) / 100,
+        postFusionAnchorRmseMm: Math.round(Math.sqrt(postSqSum / validAnchors.length) * 100) / 100,
+        anchorResiduals
+      }
+    }
   }
 
   // Center of arch curvature (approximate centroid at base Z)
@@ -768,7 +981,8 @@ export function reconstructTunnelSaaSection(params: Readonly<{
     maxRadialInwardMm,
     nodes,
     alertLevel,
-    summaryZh: `断面 ${params.sectionName}（${m} 节 × ${segLen}m SAA 传感器链）：拱顶累计下沉 ${crownSettlementMm.toFixed(2)} mm，拱腰水平收敛 ${waistConvergenceMm.toFixed(2)} mm，最大径向净空变形 ${maxRadialInwardMm.toFixed(2)} mm，按${stdSpec.labelZh}判定为「${alertLevel === 'alarm-i' ? 'Ⅰ级红色报警（U ≥ 2U₀/3）' : alertLevel === 'warning-ii' ? 'Ⅱ级综合预警（U₀/3 ≤ U < 2U₀/3）' : 'Ⅲ级正常施工状态（U < U₀/3）'}」。`
+    ...(closureDiagnostics ? { closureDiagnostics } : {}),
+    summaryZh: `断面 ${params.sectionName}（${m} 节 × ${segLen}m SAA 传感器链${closureDiagnostics ? `，双端闭合/锚点融合 ${closureDiagnostics.anchorCount} 点，融合前残差 ${closureDiagnostics.preFusionAnchorRmseMm.toFixed(2)}mm → ${closureDiagnostics.postFusionAnchorRmseMm.toFixed(2)}mm` : ''}）：拱顶累计下沉 ${crownSettlementMm.toFixed(2)} mm，拱腰水平收敛 ${waistConvergenceMm.toFixed(2)} mm，最大径向净空变形 ${maxRadialInwardMm.toFixed(2)} mm，按${stdSpec.labelZh}判定为「${alertLevel === 'alarm-i' ? 'Ⅰ级红色报警（U ≥ 2U₀/3）' : alertLevel === 'warning-ii' ? 'Ⅱ级综合预警（U₀/3 ≤ U < 2U₀/3）' : 'Ⅲ级正常施工状态（U < U₀/3）'}」。`
   }
 }
 
@@ -1081,5 +1295,302 @@ export function evaluateSlabTrackFineAdjustment(
     exceededCount,
     passed: exceededCount === 0,
     rows
+  }
+}
+
+// ======================= 4. Deep Inclinometer Checksum Drift, Spiral Correction & Collar Tie-In =======================
+
+export interface InclinometerDepthReading {
+  /** Depth below collar (m, positive downward, e.g. 0.5, 1.0, ..., 30.0). */
+  depthM: number
+  /** A0 (A+) reading in mm per step (or calibrated displacement increment). */
+  aPlusMm: number
+  /** A180 (A-) reading in mm per step. */
+  aMinusMm: number
+  /** Optional B0 (B+) reading in mm per step. */
+  bPlusMm?: number
+  /** Optional B180 (B-) reading in mm per step. */
+  bMinusMm?: number
+  /** Optional measured casing groove spiral twist azimuth at this depth (degrees). */
+  spiralAngleDeg?: number
+}
+
+export interface InclinometerDeepAuditInput {
+  holeId: string
+  /** Optional baseline (initial epoch) readings for computing differential deformation vs initial casing shape. */
+  baselineReadings?: ReadonlyArray<InclinometerDepthReading>
+  /** Current epoch readings along depth. */
+  currentReadings: ReadonlyArray<InclinometerDepthReading>
+  /** Optional uniform casing spiral twist rate (deg/m) when per-depth spiralAngleDeg is not supplied. */
+  spiralRateDegPerM?: number
+  /** Maximum allowed |checksum - meanChecksum| drift in mm (default 0.35 mm). */
+  checksumDriftLimitMm?: number
+  /** Optional total-station-measured collar horizontal displacement (mm) for collar tie-in correction. */
+  collarTieIn?: Readonly<{
+    measuredCollarXMm: number
+    measuredCollarYMm?: number
+    /** 'shift-toe' shifts the entire bottom-integrated profile by the collar discrepancy (when toe moved); 'top-down' integrates directly downward from collar. Default 'shift-toe'. */
+    mode?: 'shift-toe' | 'top-down'
+  }>
+}
+
+export interface InclinometerDepthAuditRow {
+  depthM: number
+  checksumAMm: number
+  checksumADriftMm: number
+  checksumAPassed: boolean
+  checksumBMm?: number
+  checksumBDriftMm?: number
+  checksumBPassed?: boolean
+  spiralAngleDeg: number
+  rawIncAMm: number
+  rawIncBMm: number
+  correctedIncXMm: number
+  correctedIncYMm: number
+  /** Cumulative displacement X assuming fixed toe before collar tie-in (mm). */
+  bottomFixedCumXMm: number
+  bottomFixedCumYMm: number
+  /** Final cumulative displacement X after spiral correction & collar tie-in (mm). */
+  finalCumXMm: number
+  finalCumYMm: number
+}
+
+export interface InclinometerDeepAuditResult {
+  holeId: string
+  depthCount: number
+  maxDepthM: number
+  meanChecksumAMm: number
+  stdChecksumAMm: number
+  maxChecksumADriftMm: number
+  checksumDriftLimitMm: number
+  checksumPassed: boolean
+  failedChecksumDepthsM: number[]
+  spiralCorrectionApplied: boolean
+  collarTieInApplied: boolean
+  collarDiscrepancyXMm: number
+  collarDiscrepancyYMm: number
+  maxAbsDisplacementXMm: number
+  maxDisplacementDepthM: number
+  rows: InclinometerDepthAuditRow[]
+  summaryZh: string
+}
+
+function roundInc(val: number, digits = 3): number {
+  if (!Number.isFinite(val)) return 0
+  const f = 10 ** digits
+  return Math.round((val + Number.EPSILON) * f) / f
+}
+
+/**
+ * Deep inclinometer quality audit & profile calculation:
+ * 1. A+ + A- (and B+ + B-) checksum zero-drift audit across all depths
+ * 2. Casing spiral azimuth correction rotating (A, B) increments into true engineering (X, Y)
+ * 3. Collar total-station horizontal displacement tie-in eliminating floating-toe bias
+ */
+export function auditInclinometerDeepProfile(
+  input: InclinometerDeepAuditInput
+): InclinometerDeepAuditResult {
+  const holeId = input.holeId?.trim() || 'CX-01'
+  const sorted = [...input.currentReadings].sort((a, b) => a.depthM - b.depthM)
+  const limitMm = Math.max(0.05, input.checksumDriftLimitMm ?? 0.35)
+  const spiralRate = input.spiralRateDegPerM ?? 0
+
+  if (sorted.length === 0) {
+    return {
+      holeId,
+      depthCount: 0,
+      maxDepthM: 0,
+      meanChecksumAMm: 0,
+      stdChecksumAMm: 0,
+      maxChecksumADriftMm: 0,
+      checksumDriftLimitMm: limitMm,
+      checksumPassed: true,
+      failedChecksumDepthsM: [],
+      spiralCorrectionApplied: false,
+      collarTieInApplied: false,
+      collarDiscrepancyXMm: 0,
+      collarDiscrepancyYMm: 0,
+      maxAbsDisplacementXMm: 0,
+      maxDisplacementDepthM: 0,
+      rows: [],
+      summaryZh: `测斜孔 ${holeId} 无有效深度读数。`
+    }
+  }
+
+  const baseMap = new Map<number, InclinometerDepthReading>()
+  for (const b of input.baselineReadings ?? []) {
+    baseMap.set(Math.round(b.depthM * 1000), b)
+  }
+
+  const checksumsA = sorted.map((r) => r.aPlusMm + r.aMinusMm)
+  const meanChecksumA = checksumsA.reduce((s, v) => s + v, 0) / checksumsA.length
+  const stdChecksumA = Math.sqrt(
+    checksumsA.reduce((s, v) => s + (v - meanChecksumA) ** 2, 0) / checksumsA.length
+  )
+
+  const hasB = sorted.every((r) => r.bPlusMm !== undefined && r.bMinusMm !== undefined)
+  const checksumsB = hasB ? sorted.map((r) => r.bPlusMm! + r.bMinusMm!) : []
+  const meanChecksumB = hasB
+    ? checksumsB.reduce((s, v) => s + v, 0) / checksumsB.length
+    : 0
+
+  const spiralCorrectionApplied =
+    Math.abs(spiralRate) > 1e-6 ||
+    sorted.some((r) => r.spiralAngleDeg !== undefined && Math.abs(r.spiralAngleDeg) > 1e-6)
+
+  // Step 1: Compute per-depth checksum drift and spiral-corrected incremental displacements
+  const perDepth = sorted.map((r, idx) => {
+    const base = baseMap.get(Math.round(r.depthM * 1000))
+    const curIncA = 0.5 * (r.aPlusMm - r.aMinusMm)
+    const baseIncA = base ? 0.5 * (base.aPlusMm - base.aMinusMm) : 0
+    const rawIncA = curIncA - baseIncA
+
+    const curIncB = hasB ? 0.5 * (r.bPlusMm! - r.bMinusMm!) : 0
+    const baseIncB =
+      hasB && base && base.bPlusMm !== undefined && base.bMinusMm !== undefined
+        ? 0.5 * (base.bPlusMm - base.bMinusMm)
+        : 0
+    const rawIncB = curIncB - baseIncB
+
+    const spiralAngleDeg = r.spiralAngleDeg ?? r.depthM * spiralRate
+    const rad = (spiralAngleDeg * Math.PI) / 180
+    const cosT = Math.cos(rad)
+    const sinT = Math.sin(rad)
+
+    const correctedIncX = rawIncA * cosT - rawIncB * sinT
+    const correctedIncY = rawIncA * sinT + rawIncB * cosT
+
+    const cA = checksumsA[idx]!
+    const driftA = cA - meanChecksumA
+    const cAPass = Math.abs(driftA) <= limitMm
+
+    const cB = hasB ? checksumsB[idx]! : undefined
+    const driftB = cB !== undefined ? cB - meanChecksumB : undefined
+    const cBPass = driftB !== undefined ? Math.abs(driftB) <= limitMm : undefined
+
+    return {
+      depthM: r.depthM,
+      cA,
+      driftA,
+      cAPass,
+      cB,
+      driftB,
+      cBPass,
+      spiralAngleDeg,
+      rawIncA,
+      rawIncB,
+      correctedIncX,
+      correctedIncY
+    }
+  })
+
+  // Step 2: Integrate from bottom (fixed toe at deepest reading) upward to collar
+  const n = perDepth.length
+  const bottomFixedX = Array<number>(n).fill(0)
+  const bottomFixedY = Array<number>(n).fill(0)
+  let accX = 0
+  let accY = 0
+  for (let i = n - 1; i >= 0; i -= 1) {
+    accX += perDepth[i]!.correctedIncX
+    accY += perDepth[i]!.correctedIncY
+    bottomFixedX[i] = accX
+    bottomFixedY[i] = accY
+  }
+
+  // Step 3: Collar total-station tie-in correction
+  let collarTieInApplied = false
+  let collarDiscrepancyX = 0
+  let collarDiscrepancyY = 0
+  const finalX = [...bottomFixedX]
+  const finalY = [...bottomFixedY]
+
+  if (input.collarTieIn) {
+    collarTieInApplied = true
+    const collarTargetX = input.collarTieIn.measuredCollarXMm
+    const collarTargetY = input.collarTieIn.measuredCollarYMm ?? bottomFixedY[0]!
+    collarDiscrepancyX = collarTargetX - bottomFixedX[0]!
+    collarDiscrepancyY = collarTargetY - bottomFixedY[0]!
+    const mode = input.collarTieIn.mode ?? 'shift-toe'
+    if (mode === 'top-down') {
+      // Top-down integration starting from exact total-station collar coordinate
+      let curX = collarTargetX
+      let curY = collarTargetY
+      for (let i = 0; i < n; i += 1) {
+        finalX[i] = curX
+        finalY[i] = curY
+        curX -= perDepth[i]!.correctedIncX
+        curY -= perDepth[i]!.correctedIncY
+      }
+    } else {
+      // Rigid shift (floating toe assumption): shift entire profile so collar matches TS exactly
+      for (let i = 0; i < n; i += 1) {
+        finalX[i] = bottomFixedX[i]! + collarDiscrepancyX
+        finalY[i] = bottomFixedY[i]! + collarDiscrepancyY
+      }
+    }
+  }
+
+  let maxChecksumADrift = 0
+  const failedDepths: number[] = []
+  let maxAbsDispX = 0
+  let maxDispDepthM = sorted[0]!.depthM
+
+  const rows: InclinometerDepthAuditRow[] = perDepth.map((d, idx) => {
+    const absDrift = Math.abs(d.driftA)
+    if (absDrift > maxChecksumADrift) maxChecksumADrift = absDrift
+    if (!d.cAPass || d.cBPass === false) failedDepths.push(d.depthM)
+    if (Math.abs(finalX[idx]!) > maxAbsDispX) {
+      maxAbsDispX = Math.abs(finalX[idx]!)
+      maxDispDepthM = d.depthM
+    }
+    return {
+      depthM: d.depthM,
+      checksumAMm: roundInc(d.cA, 4),
+      checksumADriftMm: roundInc(d.driftA, 4),
+      checksumAPassed: d.cAPass,
+      ...(d.cB !== undefined ? { checksumBMm: roundInc(d.cB, 4) } : {}),
+      ...(d.driftB !== undefined ? { checksumBDriftMm: roundInc(d.driftB, 4) } : {}),
+      ...(d.cBPass !== undefined ? { checksumBPassed: d.cBPass } : {}),
+      spiralAngleDeg: roundInc(d.spiralAngleDeg, 3),
+      rawIncAMm: roundInc(d.rawIncA, 4),
+      rawIncBMm: roundInc(d.rawIncB, 4),
+      correctedIncXMm: roundInc(d.correctedIncX, 4),
+      correctedIncYMm: roundInc(d.correctedIncY, 4),
+      bottomFixedCumXMm: roundInc(bottomFixedX[idx]!, 3),
+      bottomFixedCumYMm: roundInc(bottomFixedY[idx]!, 3),
+      finalCumXMm: roundInc(finalX[idx]!, 3),
+      finalCumYMm: roundInc(finalY[idx]!, 3)
+    }
+  })
+
+  const checksumPassed = failedDepths.length === 0
+  const maxDepthM = sorted[sorted.length - 1]!.depthM
+
+  return {
+    holeId,
+    depthCount: n,
+    maxDepthM,
+    meanChecksumAMm: roundInc(meanChecksumA, 4),
+    stdChecksumAMm: roundInc(stdChecksumA, 4),
+    maxChecksumADriftMm: roundInc(maxChecksumADrift, 4),
+    checksumDriftLimitMm: limitMm,
+    checksumPassed,
+    failedChecksumDepthsM: failedDepths,
+    spiralCorrectionApplied,
+    collarTieInApplied,
+    collarDiscrepancyXMm: roundInc(collarDiscrepancyX, 3),
+    collarDiscrepancyYMm: roundInc(collarDiscrepancyY, 3),
+    maxAbsDisplacementXMm: roundInc(maxAbsDispX, 3),
+    maxDisplacementDepthM: maxDispDepthM,
+    rows,
+    summaryZh: [
+      `测斜孔 ${holeId}（最大孔深 ${maxDepthM.toFixed(1)}m，${n} 个深度点）`,
+      `A++A- 校验和审计${checksumPassed ? '通过' : `发现 ${failedDepths.length} 处漂移超限`}（均值 ${meanChecksumA.toFixed(3)}mm，最大漂移 ${maxChecksumADrift.toFixed(3)}mm / 限值 ${limitMm.toFixed(2)}mm）`,
+      spiralCorrectionApplied ? '已应用套管螺旋角修正' : '无套管螺旋角输入',
+      collarTieInApplied
+        ? `已联测管口全站仪水平位移（管口较差 ΔX=${collarDiscrepancyX >= 0 ? '+' : ''}${collarDiscrepancyX.toFixed(2)}mm）`
+        : '按孔底固定端积分',
+      `最大水平位移 ${maxAbsDispX.toFixed(2)}mm（位于深度 ${maxDispDepthM.toFixed(1)}m）`
+    ].join('；')
   }
 }

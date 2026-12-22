@@ -276,12 +276,13 @@ async function pythonLaunch(
     pythonVersion?: unknown
     wheel?: { sha256?: unknown }
   }
+  const compatibleUvVersions = new Set([MANAGED_UV_VERSION, '0.12.3'])
   if (metadata.schema !== 'workwise.python-runtime' || metadata.version !== 1 ||
       metadata.packageName !== packageName || metadata.packageVersion !== version ||
       !Array.isArray(metadata.entrypoints) || !metadata.entrypoints.includes(executable) ||
       typeof metadata.sitePackages !== 'string' || !metadata.sitePackages ||
       typeof metadata.lockSha256 !== 'string' || !SHA256.test(metadata.lockSha256) ||
-      metadata.uvVersion !== MANAGED_UV_VERSION ||
+      typeof metadata.uvVersion !== 'string' || !compatibleUvVersions.has(metadata.uvVersion) ||
       metadata.pythonVersion !== MANAGED_PYTHON_VERSION ||
       metadata.wheel?.sha256 !== wheelSha256) {
     throw new Error('Plugin Python runtime metadata does not match its reviewed component.')
@@ -296,7 +297,7 @@ async function pythonLaunch(
   const launcher = await verifiedArtifactPath(root, 'workwise-python-launcher.py')
   const sitePackages = await verifiedArtifactDirectory(root, metadata.sitePackages)
   const managed = await provider.ensure()
-  if (managed.uvVersion !== metadata.uvVersion || managed.pythonVersion !== metadata.pythonVersion) {
+  if (managed.uvVersion !== MANAGED_UV_VERSION || managed.pythonVersion !== metadata.pythonVersion) {
     throw new Error('Managed Python runtime version does not match the reviewed plugin environment.')
   }
   const python = await realpath(managed.pythonPath)

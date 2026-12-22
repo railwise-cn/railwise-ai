@@ -1987,7 +1987,7 @@ def _validate_chart_semantics(
             if _element_val(explosion) not in {None, "0"}:
                 raise _UnsupportedChart("unsupported-chart-pie-options")
         first_slice = _element_val(plot.find("c:firstSliceAng", C_NS))
-        if first_slice not in {None, "0"}:
+        if first_slice not in {None, "0", "360"}:
             raise _UnsupportedChart("unsupported-chart-pie-options")
     if chart_type == "doughnut":
         raw_hole_size = _element_val(plot.find("c:holeSize", C_NS))
@@ -2626,11 +2626,14 @@ def _data_label_text_style(tx_pr: ET.Element) -> dict[str, Any]:
 
 
 _DATA_LABEL_POSITION_ALIASES = {
+    "b": "below",
     "bestFit": "best_fit",
     "ctr": "center",
     "inBase": "inside_base",
     "inEnd": "inside_end",
+    "l": "left",
     "outEnd": "outside_end",
+    "r": "right",
     "t": "above",
 }
 

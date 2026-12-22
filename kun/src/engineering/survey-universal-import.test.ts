@@ -1,6 +1,18 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
-import { parseUniversalLeicaGsi, parseUniversalTrimbleDini } from './survey-universal-import.js'
+import {
+  ingestUniversalSurveyFiles,
+  isDxfText,
+  isLeicaHexmlText,
+  isSokkiaTopconSouthLevelText,
+  isTrimbleJobXmlText,
+  parseUniversalDxf,
+  parseUniversalLeicaGsi,
+  parseUniversalLeicaHexml,
+  parseUniversalSokkiaTopconSouthLevel,
+  parseUniversalTrimbleDini,
+  parseUniversalTrimbleJxl
+} from './survey-universal-import.js'
 
 const RAD_TO_DEG = 180 / Math.PI
 
@@ -147,5 +159,157 @@ describe('parseUniversalLeicaGsi — TPS vs DNA03 classification & multi-round z
     expect(parsed.qc.stations[0]?.backsightReadingDiffMm).toBeCloseTo(0.1, 2)
     expect(parsed.qc.stations[0]?.foresightReadingDiffMm).toBeCloseTo(0.03, 2)
     expect(parsed.qc.stations[0]?.heightDiffDiscrepancyMm).toBeCloseTo(0.13, 2)
+  })
+})
+
+describe('v0.7.0 universal instrument importers (Leica HeXML/DBX, Trimble .jxl, Sokkia/Topcon/South Level, DXF)', () => {
+  it('parses Leica HeXML / DBX XML multi-round Face I/II observations with prism constant and QC', () => {
+    const hexml = `<?xml version="1.0" encoding="UTF-8"?>
+<HeXML version="1.0">
+  <AngleUnit>degrees</AngleUnit>
+  <Point id="ST01"><Coordinates><Grid n="3320100.000" e="500200.000" h="25.500"/></Coordinates></Point>
+  <Setup stationID="ST01" instrumentHeight="1.500">
+    <TPSObservation targetID="CP01" face="I" hz="0.0000" v="89.5000" sd="100.000" targetHeight="1.500" prismConstant="-34.4"/>
+    <TPSObservation targetID="CP02" face="I" hz="45.0000" v="90.2500" sd="125.000" targetHeight="1.500" prismConstant="-34.4"/>
+    <TPSObservation targetID="CP02" face="II" hz="225.0005" v="269.7500" sd="125.0004" targetHeight="1.500" prismConstant="-34.4"/>
+    <TPSObservation targetID="CP01" face="II" hz="180.0005" v="270.5000" sd="100.0002" targetHeight="1.500" prismConstant="-34.4"/>
+  </Setup>
+</HeXML>`
+
+    expect(isLeicaHexmlText(hexml)).toBe(true)
+    const parsed = parseUniversalLeicaHexml('leica-captivate.xml', hexml, 'cpiii-1sec')
+    expect(parsed.planeKnownPoints).toEqual([{ id: 'ST01', x: 3320100, y: 500200, height: 25.5 }])
+    expect(parsed.tpsStationChecks).toHaveLength(1)
+    const st = parsed.tpsStationChecks[0]!
+    expect(st.stationId).toBe('ST01')
+    expect(st.passed).toBe(true)
+    expect(st.targets).toHaveLength(2)
+    expect(st.targets[1]!.prismConstantMm).toBeCloseTo(-34.4, 2)
+    expect(st.targets[1]!.meanDirectionRad * RAD_TO_DEG).toBeCloseTo(45.0, 4)
+    expect(parsed.planeObservations.filter((o) => o.type === 'distance')).toHaveLength(2)
+    expect(parsed.heightObservations).toHaveLength(2)
+  })
+
+  it('parses Trimble JobXML (.jxl) StationRecord, TargetRecord, PointRecord, and ObservationRecord with Face1/Face2 averaging', () => {
+    const jxl = `<?xml version="1.0" encoding="UTF-8"?>
+<JOBFile jobName="Metro-CPIII" version="6.2">
+  <Environment><DisplaySettings><AngleUnits>Degrees</AngleUnits></DisplaySettings></Environment>
+  <FieldBook>
+    <PointRecord ID="0001"><Name>ST10</Name><Grid><North>3100000.000</North><East>485000.000</East><Elevation>12.000</Elevation></Grid></PointRecord>
+    <StationRecord ID="ST_REC_1"><StationName>ST10</StationName><TheodoliteHeight>1.550</TheodoliteHeight></StationRecord>
+    <TargetRecord ID="TGT_1"><TargetHeight>1.350</TargetHeight><PrismConstant>-0.030</PrismConstant></TargetRecord>
+    <ObservationRecord><Name>P1</Name><StationID>ST_REC_1</StationID><TargetID>TGT_1</TargetID><Circle><HorizontalCircle>0.0000</HorizontalCircle><VerticalCircle>90.0000</VerticalCircle><EDMDistance>80.0000</EDMDistance><Face>Face1</Face></Circle></ObservationRecord>
+    <ObservationRecord><Name>P2</Name><StationID>ST_REC_1</StationID><TargetID>TGT_1</TargetID><Circle><HorizontalCircle>60.0000</HorizontalCircle><VerticalCircle>89.0000</VerticalCircle><EDMDistance>95.0000</EDMDistance><Face>Face1</Face></Circle></ObservationRecord>
+    <ObservationRecord><Name>P2</Name><StationID>ST_REC_1</StationID><TargetID>TGT_1</TargetID><Circle><HorizontalCircle>240.0004</HorizontalCircle><VerticalCircle>271.0000</VerticalCircle><EDMDistance>95.0003</EDMDistance><Face>Face2</Face></Circle></ObservationRecord>
+    <ObservationRecord><Name>P1</Name><StationID>ST_REC_1</StationID><TargetID>TGT_1</TargetID><Circle><HorizontalCircle>180.0004</HorizontalCircle><VerticalCircle>270.0000</VerticalCircle><EDMDistance>80.0002</EDMDistance><Face>Face2</Face></Circle></ObservationRecord>
+  </FieldBook>
+</JOBFile>`
+
+    expect(isTrimbleJobXmlText(jxl)).toBe(true)
+    const parsed = parseUniversalTrimbleJxl('trimble-s9.jxl', jxl, 'cpiii-1sec')
+    expect(parsed.planeKnownPoints).toEqual([{ id: 'ST10', x: 3100000, y: 485000, height: 12 }])
+    expect(parsed.tpsStationChecks).toHaveLength(1)
+    const st = parsed.tpsStationChecks[0]!
+    expect(st.passed).toBe(true)
+    expect(st.targets[1]!.targetId).toBe('P2')
+    expect(st.targets[1]!.meanDirectionRad * RAD_TO_DEG).toBeCloseTo(60.0, 4)
+    expect(st.targets[1]!.prismConstantMm).toBeCloseTo(-30, 1)
+    expect(parsed.heightObservations).toHaveLength(2)
+  })
+
+  it('parses Sokkia SDL / Topcon DL / South (南方) digital level BFFB fieldbook with turning-point collapse and QC', () => {
+    const sokkiaText = [
+      'SOKKIA SDL30 FIELD BOOK',
+      'BM, BM01, 25.0000',
+      'B1, BM01, 1.52000, 24.80',
+      'F1, TP01, 1.12000, 25.10',
+      'F2, TP01, 1.12005, 25.10',
+      'B2, BM01, 1.52008, 24.80',
+      'B1, TP01, 1.41000, 25.20',
+      'F1, BM02, 1.21000, 24.90',
+      'F2, BM02, 1.21004, 24.90',
+      'B2, TP01, 1.41002, 25.20'
+    ].join('\n')
+
+    expect(isSokkiaTopconSouthLevelText(sokkiaText)).toBe(true)
+    const parsed = parseUniversalSokkiaTopconSouthLevel('sokkia-sdl30.txt', sokkiaText, 'leveling-grade-2')
+    expect(parsed.benchmarks).toEqual([{ id: 'BM01', height: 25 }])
+    expect(parsed.qc.stationCount).toBe(2)
+    expect(parsed.qc.passed).toBe(true)
+    expect(parsed.qc.stations[0]!.mode).toBe('BFFB')
+    // Turning point TP01 is collapsed into single benchmark-to-benchmark section BM01 -> BM02!
+    expect(parsed.observations).toHaveLength(1)
+    expect(parsed.observations[0]!.from).toBe('BM01')
+    expect(parsed.observations[0]!.to).toBe('BM02')
+    // dh1 ≈ +0.400015m, dh2 ≈ +0.19999m -> total ≈ +0.6000m
+    expect(parsed.observations[0]!.deltaHeightM).toBeCloseTo(0.6, 4)
+  })
+
+  it('parses DXF control points (POINT/INSERT+TEXT), route centerline (LINE/ARC/LWPOLYLINE+BULGE), and cross-section polylines', async () => {
+    // Bulge = -tan(90°/4) = -(sqrt(2)-1) = -0.4142135624 -> 90° clockwise (right turn) arc of radius 100m from (E=0,N=100) to (E=100,N=200)
+    const bulge90Right = -(Math.SQRT2 - 1)
+    const dxf = [
+      '0', 'SECTION', '2', 'ENTITIES',
+      // Control POINT + nearby TEXT label
+      '0', 'POINT', '8', 'CONTROL', '10', '500100.0', '20', '3320200.0', '30', '42.5',
+      '0', 'TEXT', '8', 'CONTROL_TXT', '10', '500101.2', '20', '3320200.8', '1', 'CP01',
+      // INSERT block control point + TEXT
+      '0', 'INSERT', '8', 'CONTROL', '2', 'BM_MARK', '10', '500300.0', '20', '3320400.0', '30', '43.8',
+      '0', 'TEXT', '8', 'CONTROL_TXT', '10', '500301.0', '20', '3320401.0', '1', 'BM02',
+      // Centerline LWPOLYLINE with straight + 90-deg right bulge arc
+      '0', 'LWPOLYLINE', '8', 'CENTERLINE', '70', '0',
+      '10', '0.0', '20', '0.0', '42', '0.0',
+      '10', '0.0', '20', '100.0', '42', bulge90Right.toFixed(10),
+      '10', '100.0', '20', '200.0', '42', '0.0',
+      // Closed design cross-section polyline
+      '0', 'LWPOLYLINE', '8', 'TUNNEL_SECTION', '70', '1',
+      '10', '-3.0', '20', '0.0',
+      '10', '3.0', '20', '0.0',
+      '10', '3.0', '20', '5.0',
+      '10', '-3.0', '20', '5.0',
+      '0', 'ENDSEC', '0', 'EOF'
+    ].join('\n')
+
+    expect(isDxfText(dxf)).toBe(true)
+    const parsed = parseUniversalDxf('metro-design.dxf', dxf)
+    expect(parsed.engineering.controlPoints).toHaveLength(2)
+    expect(parsed.engineering.controlPoints[0]).toMatchObject({
+      id: 'CP01',
+      x: 3320200,
+      y: 500100,
+      height: 42.5,
+      sourceEntity: 'POINT'
+    })
+    expect(parsed.engineering.controlPoints[1]).toMatchObject({
+      id: 'BM02',
+      x: 3320400,
+      y: 500300,
+      height: 43.8,
+      sourceEntity: 'INSERT'
+    })
+
+    // Centerline: 100m line + 90° right arc of R=100m (arc length = 50*pi ≈ 157.0796m)
+    expect(parsed.engineering.centerlineSegments).toHaveLength(2)
+    expect(parsed.engineering.centerlineSegments[0]).toMatchObject({ kind: 'line', lengthM: 100 })
+    const arcSeg = parsed.engineering.centerlineSegments[1]!
+    expect(arcSeg.kind).toBe('arc')
+    if (arcSeg.kind === 'arc') {
+      expect(arcSeg.radiusM).toBeCloseTo(100, 4)
+      expect(arcSeg.lengthM).toBeCloseTo(50 * Math.PI, 4)
+      expect(arcSeg.turnDirection).toBe('right')
+    }
+
+    // Closed tunnel cross-section polyline
+    expect(parsed.engineering.crossSections).toHaveLength(1)
+    expect(parsed.engineering.crossSections[0]!.closed).toBe(true)
+    expect(parsed.engineering.crossSections[0]!.vertices).toHaveLength(4)
+
+    // End-to-end ingestUniversalSurveyFiles integration
+    const bundle = await ingestUniversalSurveyFiles({
+      files: [{ fileName: 'metro-design.dxf', bytes: Buffer.from(dxf, 'utf8') }]
+    })
+    expect(bundle.detectedFormats).toContain('AutoCAD DXF 工程图纸 (.dxf)')
+    expect(bundle.planeKnownPoints).toHaveLength(2)
+    expect(bundle.dxfEngineering).toHaveLength(1)
   })
 })

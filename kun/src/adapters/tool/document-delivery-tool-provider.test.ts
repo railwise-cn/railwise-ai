@@ -416,3 +416,63 @@ it.each([false,true])('keeps historical spill bytes independent from server coll
   expect((await nullable.execute(args,scoped)).output).toEqual(legacy)
  }finally {repository.close()}
 })
+
+it('allows propose_document and read_delivery_sources in Writing workspace sessions without an active TaskRun', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'railwise-writing-session-')))
+  roots.push(root)
+  await writeFile(join(root, 'scheme.md'), '# 原稿\n\n原始正文。\n')
+  await writeFile(join(root, 'data.md'), '实测最大沉降 -1.8 mm。\n')
+  const repository = new TaskRunRepository(join(root, 'tasks.sqlite3'))
+  try {
+    const tools = buildDocumentDeliveryToolProviders(repository)[0]!.tools
+    const propose = tools.find((item) => item.name === 'propose_document')!
+    const read = tools.find((item) => item.name === 'read_delivery_sources')!
+
+    const writingCtx: ToolHostContext = {
+      threadId: 'writing-thread-42',
+      turnId: 'turn-1',
+      workspace: root,
+      threadMode: 'agent',
+      approvalPolicy: 'auto',
+      sandboxMode: 'workspace-write',
+      abortSignal: new AbortController().signal,
+      awaitApproval: async () => 'allow'
+    }
+
+    const sourceRead = await read.execute({ path: 'data.md' }, writingCtx)
+    expect(sourceRead.isError).not.toBe(true)
+    expect(sourceRead.output).toMatchObject({ path: 'data.md', content: '实测最大沉降 -1.8 mm。\n' })
+
+    const res = await propose.execute(
+      {
+        path: 'revised-scheme.md',
+        target_path: 'scheme.md',
+        content: '# 修订稿\n\n实测最大沉降 -1.8 mm [data.md:1]。\n',
+        source_refs: [{ path: 'data.md' }],
+        idempotency_key: 'write-session-rev-1'
+      },
+      writingCtx
+    )
+    expect(res.isError).not.toBe(true)
+    const out = res.output as { status: string; sessionKind: string; path: string; targetPath: string }
+    expect(out.status).toBe('candidate')
+    expect(out.sessionKind).toBe('writing')
+    expect(out.path).toMatch(/^\.workwise\/delivery-candidates\/write-[a-f0-9]{16}\/revised-scheme\.md$/)
+    expect(out.targetPath).toBe('scheme.md')
+    // Original user file on disk is NOT clobbered
+    expect(await readFile(join(root, 'scheme.md'), 'utf8')).toBe('# 原稿\n\n原始正文。\n')
+    const sidecarMeta = JSON.parse(await readFile(join(root, `${out.path}.sources.json`), 'utf8'))
+    expect(sidecarMeta.sessionKind).toBe('writing')
+    expect(sidecarMeta.sources[0].path).toBe('data.md')
+    expect(sidecarMeta.baseline.content).toBe('# 原稿\n\n原始正文。\n')
+
+    // Read-only writing sessions are still rejected for propose_document
+    const readOnlyRes = await propose.execute(
+      { path: 'blocked.md', content: '# blocked', idempotency_key: 'ro-1' },
+      { ...writingCtx, sandboxMode: 'read-only' }
+    )
+    expect(readOnlyRes.isError).toBe(true)
+  } finally {
+    repository.close()
+  }
+})

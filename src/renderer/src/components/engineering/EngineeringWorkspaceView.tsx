@@ -11,7 +11,12 @@ import {
 import { ControlNetworkGuidedWorkbench, type ControlPackageView } from './ControlNetworkGuidedWorkbench'
 import { SurveyPreDesignWorkbench, type SchemeWriteHandoffPayload } from './SurveyPreDesignWorkbench'
 import { SurveyFieldGuidancePanel } from './SurveyFieldGuidancePanel'
+import { SurveyFieldCalcWorkbench } from './SurveyFieldCalcWorkbench'
+import { SurveyCoordinateWorkbench } from './SurveyCoordinateWorkbench'
 import { HsrSpecialAnalysisPanel } from './HsrSpecialAnalysisPanel'
+import { MonitoringAdvancedWorkbench } from './MonitoringAdvancedWorkbench'
+import { CrossingExpressPanel } from './CrossingExpressPanel'
+import { MonitoringAlarmCenter } from './MonitoringAlarmCenter'
 import { useWriteWorkspaceStore } from '../../write/write-workspace-store'
 import { SURVEY_FILE_ACCEPT } from './survey-file-selection'
 import { openGeneratedWorkspaceFile, saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
@@ -573,6 +578,8 @@ export function EngineeringWorkspaceView({
   const [chart, setChart] = useState<Chart | null>(null)
   const [inlineChartSvg, setInlineChartSvg] = useState<string | null>(null)
   const [resultFilter, setResultFilter] = useState<'all' | 'warn-alarm' | 'anomaly'>('all')
+  const [fieldSubTab, setFieldSubTab] = useState<'guidance' | 'field-calc' | 'coordinate'>('guidance')
+  const [analysisSubTab, setAnalysisSubTab] = useState<'overview' | 'advanced' | 'crossing' | 'alarms'>('overview')
   const [emptyTierFilter, setEmptyTierFilter] = useState<'all' | EngineeringSurveyTierId>('all')
   const [dropActive, setDropActive] = useState(false)
   const [projectParamsOpen, setProjectParamsOpen] = useState(false)
@@ -1842,6 +1849,79 @@ export function EngineeringWorkspaceView({
     }
   }, [locale, openWrite, setRoute, workspaceRoot])
 
+  const handleSendMonitoringReportToWrite = useCallback(async (payload: {
+    fileName: string
+    markdown: string
+    projectName: string
+    reportType?: string
+  }): Promise<void> => {
+    const writeStore = useWriteWorkspaceStore.getState()
+    const targetWorkspace = writeStore.workspaceRoot || workspaceRoot
+    if (!targetWorkspace) {
+      setNotice({
+        tone: 'warning',
+        message: locale.startsWith('zh') ? '当前未选择工作区，无法发送至写作台。' : 'No active workspace selected.'
+      })
+      return
+    }
+    let createdPath: string | null = null
+    if (typeof window !== 'undefined' && typeof window.workwise?.createWorkspaceFile === 'function') {
+      const res = await window.workwise.createWorkspaceFile({
+        workspaceRoot: targetWorkspace,
+        path: payload.fileName,
+        content: payload.markdown
+      })
+      if (res.ok) {
+        createdPath = res.path
+      } else {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+        const uniqueName = payload.fileName.replace(/\.md$/i, `_${stamp}.md`)
+        const retry = await window.workwise.createWorkspaceFile({
+          workspaceRoot: targetWorkspace,
+          path: uniqueName,
+          content: payload.markdown
+        })
+        if (!retry.ok) {
+          throw new Error(retry.message || res.message)
+        }
+        createdPath = retry.path
+      }
+    } else if (typeof window !== 'undefined' && typeof window.workwise?.writeWorkspaceFile === 'function') {
+      const res = await window.workwise.writeWorkspaceFile({
+        workspaceRoot: targetWorkspace,
+        path: payload.fileName,
+        content: payload.markdown
+      })
+      if (!res.ok) throw new Error(res.message)
+      createdPath = res.path ?? payload.fileName
+    } else {
+      throw new Error(locale.startsWith('zh') ? '工作区文件写入接口暂不可用。' : 'Workspace file creation API unavailable.')
+    }
+    if (createdPath) {
+      try {
+        if (typeof writeStore.refreshWorkspace === 'function') {
+          await writeStore.refreshWorkspace(targetWorkspace)
+        }
+        if (typeof writeStore.openFile === 'function') {
+          await writeStore.openFile(targetWorkspace, createdPath)
+        }
+      } catch {
+        // Non-fatal in isolated DOM tests
+      }
+      if (typeof openWrite === 'function') {
+        await openWrite()
+      } else if (typeof setRoute === 'function') {
+        setRoute('write')
+      }
+      setNotice({
+        tone: 'success',
+        message: locale.startsWith('zh')
+          ? `已生成监测成果文档并发送至写作台：${createdPath}`
+          : `Sent monitoring report to Write: ${createdPath}`
+      })
+    }
+  }, [locale, openWrite, setRoute, workspaceRoot])
+
   const activePrimaryView: PrimaryView = displayTab === 'design'
     ? 'design'
     : displayTab === 'field'
@@ -2433,11 +2513,53 @@ export function EngineeringWorkspaceView({
             ) : null}
 
             {displayTab === 'field' ? (
-              <div className="p-4 sm:p-5">
-                <SurveyFieldGuidancePanel
-                  projectName={overview.project.name}
-                  workspaceRoot={overview.project.workspace}
-                />
+              <div className="space-y-4 p-4 sm:p-5">
+                <div
+                  data-testid="eng-field-subtabs"
+                  role="tablist"
+                  aria-label={locale.startsWith('zh') ? '现场与外业计算工具切换' : 'Field & Survey Calculation Tools'}
+                  className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-ds-border-muted bg-ds-subtle p-1"
+                >
+                  {([
+                    ['guidance', locale.startsWith('zh') ? '现场指导与离线作业' : 'Field Guidance'],
+                    ['field-calc', locale.startsWith('zh') ? '外业计算与三维放样' : 'Field Calc & 3D Alignment'],
+                    ['coordinate', locale.startsWith('zh') ? '坐标与高程转换' : 'Coordinate Workbench']
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={fieldSubTab === key}
+                      data-testid={`eng-field-subtab-${key}`}
+                      onClick={() => setFieldSubTab(key)}
+                      className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-[12px] font-medium transition ${
+                        fieldSubTab === key
+                          ? 'bg-ds-card text-ds-ink shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-inset ring-ds-border-muted'
+                          : 'text-ds-muted hover:text-ds-ink'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {fieldSubTab === 'guidance' ? (
+                  <SurveyFieldGuidancePanel
+                    projectName={overview.project.name}
+                    workspaceRoot={overview.project.workspace}
+                  />
+                ) : fieldSubTab === 'field-calc' ? (
+                  <SurveyFieldCalcWorkbench
+                    workspaceRoot={overview.project.workspace}
+                    projectId={overview.project.id}
+                    runtimeReady={runtimeReady}
+                  />
+                ) : (
+                  <SurveyCoordinateWorkbench
+                    workspaceRoot={overview.project.workspace}
+                    projectId={overview.project.id}
+                    runtimeReady={runtimeReady}
+                  />
+                )}
               </div>
             ) : null}
 
@@ -3285,7 +3407,38 @@ export function EngineeringWorkspaceView({
               )}
             </section> : null}
 
-            {displayTab === 'analysis' ? <section tabIndex={-1} data-evidence-key={JSON.stringify(['analysis', activeAnalysis?.id])} className="p-4 sm:p-5 focus:outline focus:outline-2 focus:outline-accent">
+            {displayTab === 'analysis' ? <section tabIndex={-1} data-evidence-key={JSON.stringify(['analysis', activeAnalysis?.id])} className="space-y-4 p-4 sm:p-5 focus:outline focus:outline-2 focus:outline-accent">
+              <div
+                data-testid="eng-analysis-subtabs"
+                role="tablist"
+                aria-label={locale.startsWith('zh') ? '监测分析工作台切换' : 'Monitoring Analysis Views'}
+                className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-ds-border-muted bg-ds-subtle p-1"
+              >
+                {([
+                  ['overview', locale.startsWith('zh') ? '监测统计与专项' : 'Overview & HSR'],
+                  ['advanced', locale.startsWith('zh') ? '高级时序、预测与净空' : 'Signal, Forecast & Clearance'],
+                  ['crossing', locale.startsWith('zh') ? '穿越工况快报' : 'Crossing Express'],
+                  ['alarms', locale.startsWith('zh') ? '三色预警与消警闭环' : 'Alarm & Clearance Center']
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={analysisSubTab === key}
+                    data-testid={`eng-analysis-subtab-${key}`}
+                    onClick={() => setAnalysisSubTab(key)}
+                    className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-[12px] font-medium transition ${
+                      analysisSubTab === key
+                        ? 'bg-ds-card text-ds-ink shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-inset ring-ds-border-muted'
+                        : 'text-ds-muted hover:text-ds-ink'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {analysisSubTab === 'overview' ? (
+                <>
               <div className="engineering-studio-card overflow-hidden">
                 <PanelHeading title={t('engineeringAnalysisPanelTitle')} description={t('engineeringAnalysisPanelDescription')} action={<div className="flex flex-wrap items-center gap-2">{surveyNetworks.length > 0 ? <button type="button" onClick={() => setTab('precision', 'survey')} className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-accent hover:bg-ds-hover">{locale.startsWith('zh') ? '查看平差成果' : 'Survey Results'}</button> : null}<button type="button" onClick={() => void createChart()} disabled={!runtimeReady || busy || !activeAnalysis} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:border-accent/40 hover:text-accent disabled:opacity-50"><BarChart3 className="h-3.5 w-3.5 text-accent" />{t('engineeringTrendChart')}</button><button type="button" onClick={() => void runAnalysis()} disabled={!runtimeReady || busy || !activeDataset || blockingFindings.length > 0 || warningFindings.length > 0 || activeDataset.status !== 'validated'} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink disabled:opacity-50"><Activity className="h-3.5 w-3.5" />{t('engineeringRunAnalysis')}</button></div>} />
                 {!activeDataset ? <EmptyState title={t('engineeringNoMonitoringSelected')} detail={t('engineeringAnalysisEmptyDetail')} /> : !activeAnalysis ? <EmptyState title={t('engineeringNoAnalysis')} detail={t('engineeringAnalysisResultDetail')} action={<button type="button" onClick={() => void runAnalysis()} disabled={!runtimeReady || busy} className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3.5 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"><Activity className="h-3.5 w-3.5" />{t('engineeringRunDeterministicAnalysis')}</button>} /> : <div className="p-5"><div className="grid grid-cols-2 gap-3 lg:grid-cols-5"><Metric label={t('engineeringStatusNormal')} value={analysisCounts.normal} detail={t('engineeringBelowWarningThreshold')} tone="success" /><Metric label={t('engineeringStatusWarning')} value={analysisCounts.warning} detail={t('engineeringAttentionRange')} tone={analysisCounts.warning ? 'warning' : 'neutral'} /><Metric label={t('engineeringStatusAlarm')} value={analysisCounts.alarm} detail={t('engineeringAtOrAboveThreshold')} tone={analysisCounts.alarm ? 'danger' : 'neutral'} /><Metric label={t('engineeringStatusControl')} value={analysisCounts.control} detail={t('engineeringControlState')} tone={analysisCounts.control ? 'danger' : 'neutral'} /><Metric label={t('engineeringStatusUnresolved')} value={analysisCounts.unresolved} detail={t('engineeringThresholdUnresolvedReason')} tone={analysisCounts.unresolved ? 'warning' : 'neutral'} /></div><InteractiveMonitoringTrendChart datasetId={activeDataset.id} runtimeReady={runtimeReady} locale={locale} runtimeRequest={runtimeRequest} thresholdsOverride={overview.project.thresholds} />{chart || inlineChartSvg ? <div className="mt-4 overflow-hidden rounded-xl border border-ds-border-muted bg-ds-card"><div className="flex flex-wrap items-center gap-2 border-b border-ds-border-muted bg-ds-subtle px-4 py-2.5 text-[12px]"><BarChart3 className="h-4 w-4 text-accent" /><span className="min-w-0 flex-1 truncate font-semibold text-ds-ink">{t('engineeringChartCreated')}</span>{chartPath ? <button type="button" onClick={() => previewWorkspaceFile({ workspaceRoot, path: chartPath })} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-accent hover:underline"><PanelRightOpen className="h-3.5 w-3.5" />{locale.startsWith('zh') ? '右侧大图预览' : 'Open in sidebar'}</button> : null}{chartPath ? <button type="button" onClick={() => void saveGeneratedWorkspaceFileAs({ workspaceRoot, sourcePath: chartPath, suggestedName: chartPath.split('/').pop(), mimeType: 'image/svg+xml' })} className="shrink-0 whitespace-nowrap text-[11.5px] text-ds-muted hover:text-ds-ink">{locale.startsWith('zh') ? '导出 SVG' : 'Export SVG'}</button> : null}{chart ? <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">{statusLabel(chart.validation, t)}</span> : null}</div>{inlineChartSvg ? <div className="overflow-x-auto bg-ds-card p-3.5" data-testid="engineering-inline-trend-svg" dangerouslySetInnerHTML={{ __html: inlineChartSvg }} /> : null}</div> : <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-ds-border bg-ds-subtle px-4 py-3 text-[12px]"><span className="text-ds-muted">{locale.startsWith('zh') ? '已生成测点统计结果，可一键渲染多测点时序变形趋势 SVG 曲线图：' : 'Generate interactive SVG deformation trend curves for current monitoring results:'}</span><button type="button" disabled={!runtimeReady || busy} onClick={() => void createChart()} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50"><BarChart3 className="h-3.5 w-3.5" />{t('engineeringTrendChart')}</button></div>}<div className="mt-4 flex flex-wrap items-center gap-1.5 text-[12px]">{([['all', locale.startsWith('zh') ? `全部测点 (${activeAnalysis.results.length})` : `All (${activeAnalysis.results.length})`], ['warn-alarm', locale.startsWith('zh') ? `预警与报警 (${analysisCounts.warning + analysisCounts.alarm + analysisCounts.control})` : `Alerts (${analysisCounts.warning + analysisCounts.alarm + analysisCounts.control})`], ['anomaly', locale.startsWith('zh') ? `异常突变 (${activeAnalysis.results.filter(r => r.anomaly).length})` : `Anomalies (${activeAnalysis.results.filter(r => r.anomaly).length})`]] as const).map(([filterKey, filterLabel]) => <button key={filterKey} type="button" onClick={() => setResultFilter(filterKey)} className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 font-medium transition ${resultFilter === filterKey ? 'bg-accent text-white hover:brightness-105' : 'border border-ds-border-muted bg-ds-card text-ds-muted hover:text-ds-ink'}`}>{filterLabel}</button>)}</div><div className="mt-3 overflow-hidden rounded-xl border border-ds-border-muted"><div className="overflow-x-auto"><table className="min-w-full text-left text-[12px]"><thead className="sticky top-0 border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted"><tr><th className="px-3.5 py-2.5 font-medium">{t('engineeringAnalysisTableItemPoint')}</th><th className="px-3.5 py-2.5 font-medium">{t('engineeringCurrentValue')}</th><th className="px-3.5 py-2.5 font-medium">{t('engineeringCumulativeChange')}</th><th className="px-3.5 py-2.5 font-medium">{t('engineeringChangeRate')}</th><th className="px-3.5 py-2.5 font-medium">{t('engineeringTrend')}</th><th className="px-3.5 py-2.5 font-medium">{t('engineeringThresholdStatus')}</th></tr></thead><tbody className="divide-y divide-ds-border-muted/70">{filteredAnalysisResults.map((result, index) => <tr key={`${result.monitoringItem}-${result.point}`} className={monitoringThresholdStatus(result) === 'alarm' || monitoringThresholdStatus(result) === 'control' ? 'bg-rose-50/55 dark:bg-rose-500/5' : monitoringThresholdStatus(result) === 'warning' ? 'bg-amber-50/45 dark:bg-amber-500/5' : 'transition hover:bg-ds-hover'}><td className="px-3.5 py-3"><p className="font-medium text-ds-ink">{result.point}<EngineeringEvidenceQuestion label={`${result.monitoringItem} / ${result.point}`} reference={{ kind: 'monitoring-analysis', analysisId: activeAnalysis.id, datasetId: activeAnalysis.datasetId, inputHash: activeAnalysis.inputHash, algorithmVersion: activeAnalysis.algorithmVersion, selector: { path: ['results', activeAnalysis.results.indexOf(result) >= 0 ? activeAnalysis.results.indexOf(result) : index], identity: { monitoringItem: result.monitoringItem, point: result.point } } }} /></p><p className="mt-0.5 text-[11px] text-ds-faint">{result.monitoringItem}</p></td><td className="px-3.5 py-3 tabular-nums font-medium text-ds-ink"><MonitoringResultValue value={result.currentValue} unit={result.unit} locale={locale} t={t} /></td><td className="px-3.5 py-3 tabular-nums text-ds-ink"><MonitoringResultValue value={result.cumulativeChange} unit={result.unit} locale={locale} t={t} /></td><td className="px-3.5 py-3 tabular-nums text-ds-ink"><MonitoringResultValue value={result.changeRate} unit={result.unit} perDay locale={locale} t={t} /></td><td className="px-3.5 py-3"><span className="text-ds-muted">{statusLabel(result.trend, t)}{result.anomaly ? <span className="ml-1.5 text-rose-600 dark:text-rose-300">{t('engineeringAnomaly')}</span> : null}</span></td><td className="px-3.5 py-3"><span className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${thresholdTone[monitoringThresholdStatus(result)]}`}>{statusLabel(monitoringThresholdStatus(result), t)}</span>{result.unitStatus === 'source-differs' ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringSourceUnitDiffers', { sourceUnit: result.unit, projectUnit: overview.project.unit })}</p> : result.unitStatus === 'conflict' ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringUnitConflict')}</p> : !result.unit?.trim() || !result.unitStatus ? <p className="mt-1 max-w-64 text-[11px] text-ds-muted">{t('engineeringMonitoringLegacyThreshold', { status: statusLabel(result.thresholdStatus, t) })}</p> : null}</td></tr>)}</tbody></table></div></div><div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-ds-border-muted/70 pt-3.5"><p className="text-[11.5px] text-ds-faint">{activeDataset.sourceFileName} · {formatDate(activeAnalysis.createdAt, locale)}</p><button type="button" onClick={() => setTab('deliverables')} className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-[12.5px] font-semibold text-white shadow-2xs transition hover:brightness-105">{t('engineeringExportDraft')}</button></div></div>}
@@ -3306,6 +3459,38 @@ export function EngineeringWorkspaceView({
                   )
                 }}
               />
+                </>
+              ) : analysisSubTab === 'advanced' ? (
+                <MonitoringAdvancedWorkbench
+                  projectId={overview.project.id}
+                  projectName={overview.project.name}
+                  workspaceRoot={overview.project.workspace}
+                  locale={locale}
+                  runtimeReady={runtimeReady}
+                  runtimeRequest={runtimeRequest}
+                  onSendToWrite={handleSendMonitoringReportToWrite}
+                />
+              ) : analysisSubTab === 'crossing' ? (
+                <CrossingExpressPanel
+                  projectId={overview.project.id}
+                  projectName={overview.project.name}
+                  workspaceRoot={overview.project.workspace}
+                  locale={locale}
+                  runtimeReady={runtimeReady}
+                  runtimeRequest={runtimeRequest}
+                  onSendToWrite={handleSendMonitoringReportToWrite}
+                />
+              ) : (
+                <MonitoringAlarmCenter
+                  projectId={overview.project.id}
+                  projectName={overview.project.name}
+                  workspaceRoot={overview.project.workspace}
+                  locale={locale}
+                  runtimeReady={runtimeReady}
+                  runtimeRequest={runtimeRequest}
+                  onSendToWrite={handleSendMonitoringReportToWrite}
+                />
+              )}
             </section> : null}
 
             {(displayTab === 'deliverables' || displayTab === 'review') &&

@@ -658,3 +658,210 @@ export function buildCosaOu1Text(projectName: string, sol: HeightAdjustmentSolut
   }
   return `${lines.join('\r\n')}\r\n`
 }
+
+// ======================= South CASS .dat & COSA .in3 3D Exporters =======================
+
+export interface SouthCassDatPoint {
+  id: string
+  /** Optional CASS feature code (e.g. KZD / CP3 / BM / empty string) */
+  code?: string
+  /** Northing X (m, Chinese surveying convention) */
+  x: number
+  /** Easting Y (m, Chinese surveying convention) */
+  y: number
+  /** Elevation H (m, optional — defaults to 0.0000 if omitted) */
+  height?: number
+}
+
+export interface SouthCassDatOptions {
+  /** Coordinate decimal places (default 4) */
+  coordDecimals?: number
+  /** Elevation decimal places (default 4) */
+  heightDecimals?: number
+  /** Default CASS code when point.code is omitted (default '') */
+  defaultCode?: string
+}
+
+/**
+ * Export control or stakeout points to South CASS `.dat` 5-column format:
+ *   PointId,Code,East(Y),North(X),Elevation(H)
+ *
+ * Strictly follows CASS standard column order: 点名,编码,Y(东),X(北),H(高程).
+ */
+export function buildSouthCassDatText(
+  points: ReadonlyArray<SouthCassDatPoint>,
+  options?: SouthCassDatOptions
+): string {
+  const coordDec = options?.coordDecimals ?? 4
+  const heightDec = options?.heightDecimals ?? 4
+  const defaultCode = options?.defaultCode ?? ''
+  const lines: string[] = []
+  for (const pt of points) {
+    const id = pt.id.trim()
+    if (!id) continue
+    const code = (pt.code ?? defaultCode).replace(/[\r\n,]+/g, ' ').trim()
+    const eastY = pt.y.toFixed(coordDec)
+    const northX = pt.x.toFixed(coordDec)
+    const elevH = (pt.height ?? 0).toFixed(heightDec)
+    lines.push(`${id},${code},${eastY},${northX},${elevH}`)
+  }
+  return lines.length > 0 ? `${lines.join('\r\n')}\r\n` : ''
+}
+
+export function buildSouthCassDatFromPlaneSolution(
+  sol: PlaneAdjustmentSolution,
+  heights?: ReadonlyMap<string, number>,
+  options?: SouthCassDatOptions
+): string {
+  const pts: SouthCassDatPoint[] = sol.points.map((p) => ({
+    id: p.id,
+    code: p.isFixed || p.role === 'known' ? 'KZD' : p.role === 'station' ? 'STN' : 'CP',
+    x: p.x,
+    y: p.y,
+    height: heights?.get(p.id) ?? 0
+  }))
+  return buildSouthCassDatText(pts, options)
+}
+
+export interface CosaIn3KnownPoint {
+  id: string
+  /** Northing X (m) */
+  x: number
+  /** Easting Y (m) */
+  y: number
+  /** Elevation H (m) */
+  height: number
+  /** Whether horizontal (X, Y) is fixed (default true) */
+  fixedPlane?: boolean
+  /** Whether elevation H is fixed (default true) */
+  fixedHeight?: boolean
+}
+
+export interface CosaIn3TargetObservation {
+  targetId: string
+  /** Reduced horizontal direction (radians) */
+  directionRad?: number
+  /** Reduced zenith angle (radians, Face-I equivalent in [0, π]) */
+  zenithRad?: number
+  /** Slope distance S (m) */
+  slopeDistanceM?: number
+  /** Horizontal distance D (m) if slope distance unavailable */
+  horizontalDistanceM?: number
+  /** Target prism height (m, default 0) */
+  targetHeightM?: number
+  /** Optional observed leveling/trigonometric height diff dH (m) */
+  heightDiffM?: number
+}
+
+export interface CosaIn3StationBlock {
+  stationId: string
+  /** Instrument height (m, default 0) */
+  instrumentHeightM?: number
+  observations: ReadonlyArray<CosaIn3TargetObservation>
+}
+
+export interface CosaIn3GnssBaseline {
+  from: string
+  to: string
+  dx: number
+  dy: number
+  dz: number
+  sigmaXMm?: number
+  sigmaYMm?: number
+  sigmaZMm?: number
+}
+
+export interface CosaIn3ExportInput {
+  projectName?: string
+  priors: {
+    directionSigmaArcSec: number
+    zenithSigmaArcSec: number
+    distanceFixedMm: number
+    distancePpm: number
+    instrumentCenteringMm?: number
+    targetCenteringMm?: number
+    refractionK?: number
+  }
+  knownPoints: ReadonlyArray<CosaIn3KnownPoint>
+  stations: ReadonlyArray<CosaIn3StationBlock>
+  gnssBaselines?: ReadonlyArray<CosaIn3GnssBaseline>
+}
+
+/**
+ * Export a 3D Terrestrial / Combined GNSS Control Network to Wuhan University COSA 3D `.in3` format.
+ *
+ * Structure:
+ *  - Header prior line: m_dir("), m_zenith("), a(mm), b(ppm), e_inst(mm), e_tgt(mm), k_refraction
+ *  - Known 3D control points: PointId, X(North), Y(East), H, PlaneFlag, HeightFlag
+ *  - Station blocks: StationId, InstrumentHeightM
+ *    followed by L (direction D.MMSS), Z (zenith angle D.MMSS), S (slope dist m, target height m),
+ *    D (horiz dist m), and H (height diff m) observation records
+ *  - Optional [GNSS_BASELINES] 3D baseline vector records: From, To, DX, DY, DZ, mX(mm), mY(mm), mZ(mm)
+ */
+export function buildCosaIn3Text(input: CosaIn3ExportInput): string {
+  const lines: string[] = []
+  if (input.projectName) {
+    lines.push(`; ${input.projectName} - COSA 3D Control Network (.in3)`)
+  }
+  const p = input.priors
+  lines.push(
+    [
+      p.directionSigmaArcSec.toFixed(2),
+      p.zenithSigmaArcSec.toFixed(2),
+      p.distanceFixedMm.toFixed(2),
+      p.distancePpm.toFixed(2),
+      (p.instrumentCenteringMm ?? 0.5).toFixed(2),
+      (p.targetCenteringMm ?? 0.5).toFixed(2),
+      (p.refractionK ?? 0.14).toFixed(3)
+    ].join(',')
+  )
+
+  for (const kp of input.knownPoints) {
+    const planeFlag = kp.fixedPlane === false ? 0 : 1
+    const heightFlag = kp.fixedHeight === false ? 0 : 1
+    lines.push(
+      `${kp.id},${kp.x.toFixed(4)},${kp.y.toFixed(4)},${kp.height.toFixed(4)},${planeFlag},${heightFlag}`
+    )
+  }
+
+  for (const st of input.stations) {
+    lines.push(`${st.stationId},${(st.instrumentHeightM ?? 0).toFixed(4)}`)
+    for (const obs of st.observations) {
+      const th = (obs.targetHeightM ?? 0).toFixed(4)
+      if (obs.directionRad !== undefined) {
+        lines.push(`${obs.targetId},L,${radiansToCosaDms(obs.directionRad, 2)}`)
+      }
+      if (obs.zenithRad !== undefined) {
+        lines.push(`${obs.targetId},Z,${radiansToCosaDms(obs.zenithRad, 2)},${th}`)
+      }
+      if (obs.slopeDistanceM !== undefined && obs.slopeDistanceM > 0) {
+        lines.push(`${obs.targetId},S,${obs.slopeDistanceM.toFixed(5)},${th}`)
+      } else if (obs.horizontalDistanceM !== undefined && obs.horizontalDistanceM > 0) {
+        lines.push(`${obs.targetId},D,${obs.horizontalDistanceM.toFixed(5)}`)
+      }
+      if (obs.heightDiffM !== undefined) {
+        lines.push(`${obs.targetId},H,${obs.heightDiffM.toFixed(5)}`)
+      }
+    }
+  }
+
+  if (input.gnssBaselines && input.gnssBaselines.length > 0) {
+    lines.push('[GNSS_BASELINES]')
+    for (const bl of input.gnssBaselines) {
+      lines.push(
+        [
+          bl.from,
+          bl.to,
+          bl.dx.toFixed(5),
+          bl.dy.toFixed(5),
+          bl.dz.toFixed(5),
+          (bl.sigmaXMm ?? 3.0).toFixed(2),
+          (bl.sigmaYMm ?? 3.0).toFixed(2),
+          (bl.sigmaZMm ?? 5.0).toFixed(2)
+        ].join(',')
+      )
+    }
+  }
+
+  return `${lines.join('\r\n')}\r\n`
+}

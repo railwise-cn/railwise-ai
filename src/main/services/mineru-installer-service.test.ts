@@ -3,7 +3,7 @@ import { MINERU_VERSION, MINERU_WHEEL, validateMineruResources } from './mineru-
 
 describe('MinerU installer policy', () => {
   it('pins the audited package and SHA-256', () => {
-    expect(MINERU_VERSION).toBe('3.4.4')
+    expect(MINERU_VERSION).toBe('4.4.6')
     expect(MINERU_WHEEL.sha256).toMatch(/^[a-f0-9]{64}$/)
     expect(new URL(MINERU_WHEEL.url).hostname).toBe('files.pythonhosted.org')
   })

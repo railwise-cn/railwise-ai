@@ -1,10 +1,10 @@
 ---
-description: Generate source-intake stage that fills externally verifiable factual gaps before planning or direct SVG authoring.
+description: Generate source-intake stage that fills factual gaps and records adopted webpage provenance before planning or direct SVG authoring.
 ---
 
 # Topic Research Stage
 
-> Factual preparation inside the active Generate profile's source intake: Default hands its output to Strategist; Quick's main agent consumes it. Run immediately for topic-only input, or after supplied material is converted and read when it leaves planning-critical factual gaps. Output is a research supplement plus stable fact provenance for project import. The facts JSON is provenance, not a page-download queue: `import-sources` imports the pair without fetching `source_url` values. This stage makes no deck image selection and performs no image search or generation.
+> Factual preparation inside the active Generate profile's source intake: Guided Mode hands its output to Strategist. In Quick Mode the main agent consumes it directly. Run immediately for topic-only input, or after supplied material is converted and read when it leaves planning-critical factual gaps. Output is exactly a research supplement plus stable fact provenance for project import. The facts JSON is provenance, not a page-download queue: `import-sources` imports the pair without fetching `source_url` values; a page may be fetched later only through the bounded image fallback below. This stage makes no deck image selection and performs no image search or generation.
 
 ## When to Run
 
@@ -27,19 +27,21 @@ description: Generate source-intake stage that fills externally verifiable factu
 |---|---|
 | Topic / scope / outcome | From the request; otherwise broad overview |
 | Supplied-material baseline | Facts and claims already available |
-| Research gaps | Only facts needed to support the outcome |
+| Research gaps | Only facts that materially affect audience decisions or support planned slides. Skip macroeconomic and industry statistics unless the outcome requires them. |
 | External-source boundary | External enrichment allowed; supplied facts remain authoritative |
 | Output language | Match user input |
-| Audience / communication intent | Use what is explicit; Default leaves confirmation to Strategist, Quick resolves routine gaps in context |
+| Audience / communication intent | Use what is explicit; Guided Mode leaves confirmation to Strategist, Quick Mode resolves routine gaps in context |
 | Research stem `<research_slug>` | `<topic_slug>_research`, or another unused snake_case stem rather than overwriting |
 
-Default bundles only genuinely missing scope or research-boundary decisions into one clarifier; Quick applies the defaults and continues, stopping only when a required permission or safety boundary cannot be inferred responsibly. Do not repeat the full-pipeline confirmation here.
+Guided Mode bundles only genuinely missing scope or research-boundary decisions into one clarifier; Quick Mode applies the defaults and continues, stopping only when a required permission or safety boundary cannot be inferred responsibly. Do not repeat the full-pipeline confirmation here.
 
 ---
 
 ## Execution Context
 
 **Default — isolated research when available**: the main agent owns the sufficiency decision and brief. When the host supports an isolated subagent with web/fetch access and write access to the declared outputs, dispatch exactly one research worker with the topic/outcome, baseline or source paths, declared gaps, output language, two exact unused output paths, and this stage's absolute path as execution authority (paths, not pasted source bodies). The worker reads this file completely, follows Steps 2–3, limits project writes to the two artifacts, and makes no image, deck-planning, or design decisions. Otherwise the main agent runs Steps 2–3 locally.
+
+**Worker** — Follow **Source authority** in [`SKILL.md`](../../SKILL.md#global-execution-discipline).
 
 **Hard rule — isolate retrieval, not research**: raw page content stays in the worker context. The 250-word limit applies only to its chat receipt (`status`, artifact paths, covered/unresolved gap counts, external-fact count, material conflicts), never to the artifacts. After validation and import, the content owner reads the complete imported pair into the main context; never use the receipt as content.
 
@@ -49,36 +51,23 @@ Default bundles only genuinely missing scope or research-boundary decisions into
 
 ## Step 2: Gather factual sources
 
-Use the web search and fetch tools available in the research context; fetch with `--no-images` so no companion image directory is imported as content. Search results are leads, not evidence: open a page and verify its contents before using it. If direct reading fails, try the connected Ego or BrowserSkill session, record only content actually read, and avoid repeating the same failed fetch. An isolated worker without web tools returns `blocked: web-tools-unavailable`. With no usable search/fetch context, pause and ask the user for authoritative URLs covering the gaps, then fetch each with:
+Use available search and fetch tools. Pass `--no-images` to `source_to_md.py` / `web_to_md.py` to keep image links remote and `_files/` out of the image pool. An isolated worker without tools returns `blocked: web-tools-unavailable`. If no context has search/fetch tools, pause for authoritative URLs from the user, then fetch each with `python3 ${SKILL_DIR}/scripts/source_to_md/web_to_md.py <URL> -o projects/<research_slug>_web_sources/<source_slug>.md --no-images`.
 
-```bash
-python3 ${SKILL_DIR}/scripts/source_to_md/web_to_md.py <URL> -o projects/<research_slug>_web_sources/<source_slug>.md --no-images
-```
+**Retrieval budget** — For a 10–15 slide topic-only deck, use approximate ceilings of 15–25 focused web searches and 10–15 deep fetches. About 20–40 high-signal facts typically suffice. Never set fact quotas. Stop once the declared gaps are covered. Scale up only for long or data-heavy decks.
 
-| Phase | Action |
-|---|---|
-Orient | Map authoritative sources to the declared gaps |
-Deep fetch | Read the highest-signal primary pages in full |
-Targeted fill | Search only for gaps still unsupported after those reads |
+Map gaps to sources → read the strongest primary pages in full → search only remaining gaps. Prefer official sites, institutional releases, standards and original research. Follow citations from encyclopedias, academic references and reputable reporting to the originals. Avoid unsourced reposts, unverifiable summaries and stock aggregators.
 
-| Priority | Source |
-|---|---|
-| 1 | Primary sources, official sites, institutional releases, standards, or original research |
-| 2 | Authoritative reference works and reputable academic sources |
-| 3 | Reputable reporting or analysis when primary evidence is unavailable |
-| Avoid | Unsourced reposts, unverifiable summaries, and stock-aggregator pages |
-
-**Adopted webpage boundary**: record a URL only in the matching fact's `source_url`, and only when it materially supports that fact — never because its images may be useful, and never from unopened search results or a separate image-search pass. Stop when every declared gap has enough sourced evidence for the content owner to decide inclusion; do not add unrelated overview/history/outlook sections to look complete.
+**Adopted webpage boundary** — Verify each claim on a live primary page you fetched and read, or drop it. Record only that page as the fact's `source_url`. Never cite snippets, unreadable pages or image leads. On 403/404, timeout or anti-bot blocks, switch to an accessible source — never write ad hoc `curl` or Python HTML-scraping retry loops.
 
 ---
 
 ## Step 3: Save the factual supplement
 
-Write `projects/<research_slug>.md` and `projects/<research_slug>.facts.json` under `projects/`, never the repository root. Do not overwrite an existing user file. This stage creates no image manifest or downloaded images.
+Write `projects/<research_slug>.md` and `projects/<research_slug>.facts.json` — under `projects/`, never the repository root; never overwrite an existing user file; no research-image manifest or downloaded images.
 
-Begin the research Markdown with a compact `## Research Brief` containing the supplied-material baseline, declared gaps, audience / intent already known, and requested outcome. Organize the body by gap, include concrete facts only, flag material conflicts, and cite claims by `fact_id`. Do not add a `## Sources` section or URLs to the Markdown; the JSON is the sole URL authority.
+Start Markdown with a compact `## Research Brief` (baseline, declared gaps, known audience/intent, requested outcome). Group concrete facts by gap, flag material conflicts and cite claims by `fact_id`. Omit background filler, `## Sources` and URLs.
 
-Write every externally sourced claim that may enter the deck to `<research_slug>.facts.json` with a stable sequential ID, especially quantitative, date, ranking, attribution, and named-entity claims. Do not include user-supplied claims or invented scenario values. When no external claim is retained, write the schema with an empty `facts` array.
+Record every external claim that may enter the deck in JSON, especially numbers, dates, rankings, attributions and named entities. Preserve applicability qualifiers (peak vs off-peak prices, effective dates, transit transfer restrictions) in each `claim`. Assign immutable sequential IDs. Keep IDs on correction and never reuse removed IDs. Exclude user-supplied claims and invented scenarios. Use `"facts": []` when none remain.
 
 ```json
 {
@@ -97,21 +86,21 @@ Write every externally sourced claim that may enter the deck to `<research_slug>
 }
 ```
 
-IDs are immutable within the file. Correct a claim under the same ID; never reuse a removed ID for a different fact. The research Markdown and provenance file must agree. When no external claim is retained, write an empty `facts` array.
-
 ---
 
 ## Hand-off
 
-After project initialization, import the pair alongside user sources. The facts JSON is an ordinary source file; importing it does not retrieve its webpage URLs:
+After initialization, import both files with user sources. Importing facts JSON fetches no webpages.
 
 ```bash
 python3 ${SKILL_DIR}/scripts/project_manager.py import-sources projects/<project_name> [<source_paths...>] projects/<research_slug>.md projects/<research_slug>.facts.json
 ```
 
-If planning reveals a required gap, return here and repair the pair before continuing; Strategist or Quick never consumes a newly fetched claim without updating it. The imported pair is evidence-facing context, not a locked contract: Default's Strategist reads both files completely before confirmation; Quick's agent does the same before making content and design decisions.
+Use the pair as the evidence authority. Plans remain flexible. Read both in full before Guided Mode confirmation or Quick Mode content, design and resource decisions. If planning reveals a required gap, repair the pair here before using new claims.
 
-**Single-page image fallback**: only after normal web-image providers, ranked thumbnail pages, and materially different queries fail may an image owner with visual capability select one relevant `source_url` from the facts JSON and fetch that page package. Review its companion image directory and copy only accepted images into the project image pool. Never pass the URL to `import-sources`, which would promote every companion image into the pool. Fetch another page only when the current package has no usable image; without visual capability, retain `Needs-Manual`.
+**Single-page image fallback**: After normal providers, ranked thumbnail pages and materially different queries all fail, an image owner with vision may choose one relevant facts JSON `source_url`. Without vision, retain `Needs-Manual`.
+Fetch with `python3 ${SKILL_DIR}/scripts/source_to_md/web_to_md.py "<source_url>" -o <project_path>/sources/<source_slug>.md`. For selective downloads, preview with `--inspect-images`, then use `--select-images 1,3` with chosen indices.
+Review `<source_slug>_files/` visually and copy only accepted images into `<project_path>/images/`. Never pass the URL to `import-sources` (promotes all images); stay within this single adopted page and keep unresolved rows as `Needs-Manual`.
 
 ```markdown
 ## ✅ Topic Research Complete
@@ -120,5 +109,5 @@ If planning reveals a required gap, return here and repair the pair before conti
 - [x] Fact provenance: `projects/<research_slug>.facts.json` (N external facts)
 - [x] Artifact contract validated: `## Research Brief`, no Markdown source list, `ppt-master.fact-provenance.v1`, unique sequential IDs, Markdown/JSON agreement
 - [x] Adopted webpage URLs: N unique `source_url` values; no webpage auto-imported, no image copied into the runtime pool
-- [ ] **Next**: Default returns to [`generate-pptx`](../generate-pptx.md) Step 2; Quick returns to [`quick-generate`](../profiles/quick-generate.md) §2. Import all source artifacts, then read the complete research pair before planning
+- [ ] **Next**: Guided Mode returns to [`generate-pptx`](../generate-pptx.md) Step 2; Quick Mode returns to [`quick-generate`](../profiles/quick-generate.md) §2. Import the sources plus research pair, then fully read the imported pair before planning or direct SVG authoring
 ```

@@ -1,11 +1,13 @@
 /**
- * PPT Master 4.3 native confirmation contract.
+ * PPT Master v8.0.0 constraint-first native confirmation contract.
  *
- * The WorkWise agent authors `confirm_ui/recommendations.stage1.json`
- * (AI-authored proposal, per PPT Master confirm_ui.md). The renderer turns
- * that proposal into an interactive panel; on confirm it writes the upstream
- * compatible `confirm_ui/result.json` and injects a confirmation message into
- * the current conversation so the agent continues the generation.
+ * The WorkWise agent authors `confirm_ui/recommendations.stage1.json` (and
+ * optional `recommendations.stage2.json`, per PPT Master confirm_ui.md /
+ * confirm-surface.md). The renderer turns that proposal into an interactive
+ * panel; on confirm it writes the upstream-compatible `confirm_ui/result.json`
+ * and injects a confirmation message into the current conversation so the
+ * agent continues generation. Legacy fields such as `generation_mode` remain
+ * silently deserializable for older specs without being surfaced in the UI.
  */
 
 export type PptMasterRecommendations = Record<string, unknown>
@@ -111,7 +113,9 @@ function unwrapChoiceValue(value: unknown): unknown {
       typeof record.value === 'number' ||
       typeof record.value === 'boolean'
     ) {
-      if (keys.length === 1) return record.value
+      if (keys.length === 1 || keys.every((key) => key === 'value' || key === 'locked')) {
+        return record.value
+      }
     }
   }
   return value
@@ -121,7 +125,8 @@ function unwrapChoiceValue(value: unknown): unknown {
  * Decide which result stage a confirmation should persist. Upstream stage
  * files map 1:1 to stage names; a WorkWise single-pass
  * `recommendations.stage1.json` that already carries the complete solution
- * (mode + style + page count + production flags) confirms directly to final.
+ * (mode + style + page count + production flags, or v8.0.0 constraint-first
+ * Stage 2 fields) confirms directly to final.
  */
 export function classifyPptMasterStage(
   fileName: string,
@@ -134,37 +139,53 @@ export function classifyPptMasterStage(
     recommendations.mode !== undefined &&
     recommendations.visual_style !== undefined &&
     recommendations.page_count !== undefined
+  const hasConstraintFirstStage2 =
+    recommendations.outline_mode !== undefined ||
+    recommendations.design_spec_depth !== undefined ||
+    recommendations.custom_requirements !== undefined ||
+    recommendations.delivery_purpose !== undefined
   const hasProduction =
     recommendations.proactive_speaker_notes !== undefined ||
+    recommendations.refine_spec !== undefined ||
+    recommendations.outline_mode !== undefined ||
+    recommendations.design_spec_depth !== undefined ||
+    // Silent backward compatibility with pre-v8.0.0 specs that carry legacy keys.
     recommendations.generation_mode !== undefined ||
     recommendations.formula_policy !== undefined
-  if (hasSolution && hasProduction) return 'final'
+  if ((hasSolution || hasConstraintFirstStage2) && hasProduction) return 'final'
   return 'stage1'
 }
 
 export const PPT_CONFIRM_DISPLAY_FIELDS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: 'primary_language', label: '主要语言' },
+  { key: 'canvas', label: '画布' },
+  { key: 'reference_doc', label: '参考文档' },
+  { key: 'audience', label: '受众' },
+  { key: 'communication_intent', label: '沟通意图' },
+  { key: 'core_message', label: '核心信息' },
+  { key: 'audience_outcome', label: '受众行动' },
+  { key: 'delivery_context', label: '交付场景' },
+  { key: 'artifact_afterlife', label: '交付物后续用途' },
+  { key: 'content_divergence', label: '内容与源材料差异' },
+  { key: 'delivery_purpose', label: '阅读方式' },
+  { key: 'page_count', label: '页数' },
+  { key: 'custom_requirements', label: '自定义约束' },
   { key: 'mode', label: '模式' },
   { key: 'visual_style', label: '视觉风格' },
-  { key: 'canvas', label: '画布' },
   { key: 'color', label: '配色' },
   { key: 'typography', label: '字体' },
   { key: 'icons', label: '图标库' },
   { key: 'image_usage', label: '图片来源' },
-  { key: 'page_count', label: '页数' },
-  { key: 'audience', label: '受众' },
-  { key: 'communication_intent', label: '沟通意图' },
-  { key: 'delivery_context', label: '交付场景' },
-  { key: 'content_divergence', label: '内容与源材料差异' },
-  { key: 'generation_mode', label: '生成模式' },
-  { key: 'formula_policy', label: '公式策略' },
   { key: 'image_ai_path', label: 'AI 图片路径' },
+  { key: 'image_notes', label: '配图说明' },
+  { key: 'template_application', label: '模板应用说明' },
+  { key: 'outline_mode', label: '大纲模式' },
+  { key: 'design_spec_depth', label: '设计规格深度' },
   { key: 'refine_spec', label: '细化规格' },
+  { key: 'formula_policy', label: '公式策略' },
   { key: 'proactive_speaker_notes', label: '自动演讲备注' },
   { key: 'proactive_custom_animations', label: '自动自定义动画' },
-  { key: 'proactive_narration_audio', label: '自动旁白音频' },
-  { key: 'core_message', label: '核心信息' },
-  { key: 'audience_outcome', label: '受众行动' },
-  { key: 'artifact_afterlife', label: '交付物后续用途' }
+  { key: 'proactive_narration_audio', label: '自动旁白音频' }
 ]
 
 function choiceLabel(value: unknown): string {

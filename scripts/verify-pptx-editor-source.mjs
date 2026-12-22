@@ -5,20 +5,19 @@ import { resolve } from 'node:path'
 const readJson = async (path) => JSON.parse(await readFile(resolve(path), 'utf8'))
 const sha1 = (bytes) => createHash('sha1').update(bytes).digest('hex')
 const source = await readJson('src/asset/pptx-editors/pptx-vanilla-viewer-source.json')
-const pausedPptist = await readJson('src/asset/pptx-editors/pptist-source.json')
 const packageJson = await readJson('package.json')
 const lock = await readJson('package-lock.json')
 const installed = await readJson('node_modules/pptx-vanilla-viewer/package.json')
 const builderConfig = await readFile(resolve('electron-builder.cjs'), 'utf8')
 
 const fullSha = /^[0-9a-f]{40}$/
-if (source.name !== 'pptx-vanilla-viewer' || source.version !== '3.80.0') {
+if (source.name !== 'pptx-vanilla-viewer' || source.version !== '4.18.2') {
   throw new Error('Unexpected PPTX editor package or version.')
 }
 if (source.repository !== 'https://github.com/ChristopherVR/ooxml') {
   throw new Error('PPTX editor source must use the canonical upstream repository.')
 }
-if (!fullSha.test(source.ref) || source.ref !== '9ff78cf6a7c65dbeabb84a89a1099af4258decc7') {
+if (!fullSha.test(source.ref) || source.ref !== '4db618526a5a5d69b2390dbd0f7904e444ff3f7d') {
   throw new Error('PPTX editor source must be pinned to the audited full release commit.')
 }
 if (source.license !== 'Apache-2.0' || source.integration !== 'local-vanilla-dom') {
@@ -197,8 +196,4 @@ if (
 ) {
   throw new Error('The vendored MTX source manifest is incomplete or contains an unexpected entry.')
 }
-if (pausedPptist.license !== 'AGPL-3.0' || pausedPptist.status !== 'paused-license-decision') {
-  throw new Error('The rejected PPTist source record must remain marked as paused.')
-}
-
 console.log(`PPTX editor source verified: ${source.name} ${source.version} ${source.ref} (${source.license}; bundled MPL-2.0 component recorded)`)

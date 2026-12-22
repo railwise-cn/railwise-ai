@@ -49,8 +49,8 @@ function responseBody(bytes: Buffer): ArrayBuffer {
 describe('ManagedUvRuntimeService', () => {
   it('pins every supported platform asset to the audited uv release', () => {
     expect(managedUvAsset('darwin', 'arm64')).toMatchObject({
-      name: 'uv-0.12.3-py3-none-macosx_11_0_arm64.whl',
-      sha256: '7c99f2524fe4b11d74dec85cef9b4d8b725d142dec04cd237f1c06fbdae1ee54'
+      name: 'uv-0.14.0-py3-none-macosx_11_0_arm64.whl',
+      sha256: 'facb765f1064d5831935155ff350e181a691aeb57671edac3df03e4fc19c43ee'
     })
     expect(managedUvAsset('darwin', 'x64').sha256).toHaveLength(64)
     expect(managedUvAsset('win32', 'arm64').sha256).toHaveLength(64)

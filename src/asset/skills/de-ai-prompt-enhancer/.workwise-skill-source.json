@@ -4,5 +4,9 @@
   "repo": "De-AI-Prompt-Enhancer-Writer-Booster-SKILL",
   "path": "de-AI-writing",
   "ref": "main",
-  "autoUpdate": false
+  "installedSha": "962f9ae2895eb0a4b4b63388b1a2e67d2364bb36",
+  "autoUpdate": false,
+  "upstreamVersion": "2.2",
+  "upstreamSource": "https://github.com/OUBIGFA/De-AI-Prompt-Enhancer-Writer-Booster-SKILL/tree/962f9ae2895eb0a4b4b63388b1a2e67d2364bb36/de-AI-writing",
+  "upgradedAt": "2026-12-22"
 }

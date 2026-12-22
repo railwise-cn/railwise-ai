@@ -21,6 +21,9 @@ import { registerSurveyAdvancedTrialsWorkspaceRoutes } from './survey-advanced-t
 import { registerSurveySamplingWorkspaceRoutes } from './survey-sampling-workspace.js'
 import { registerSurveyQualityWorkspaceRoutes } from './survey-quality-workspace.js'
 import { registerSurveyQualityWorkflowRoutes } from './survey-quality-workflow.js'
+import { registerSurveyAdjustmentV070Routes } from './survey-v070-adjustment.js'
+import { registerSurveyFieldCalcRoutes } from './survey-v070-field-calc.js'
+import { registerMonitoringAdvancedRoutes } from './monitoring-v070-advanced.js'
 import { healthJsonResponse } from './health.js'
 import {
   buildWorkspaceStatusResponse,
@@ -161,6 +164,9 @@ export function buildRouter(runtime: ServerRuntime): Router {
     getService: () => runtime.surveySamplingWorkspaceService,
     authorize: (request) => authorize(request, runtime)
   })
+  registerSurveyAdjustmentV070Routes(router, runtime)
+  registerSurveyFieldCalcRoutes(router, runtime)
+  registerMonitoringAdvancedRoutes(router, runtime)
   router.add('GET', '/health', () => healthJsonResponse())
   router.add('GET', '/v1/runtime/info', async (request) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()

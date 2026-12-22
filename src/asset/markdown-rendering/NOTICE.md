@@ -7,8 +7,8 @@ The workbench uses the following open-source libraries for local document render
 | Component | Version | Purpose | License |
 | --- | --- | --- | --- |
 | KaTeX | 0.19.1 | Local mathematical notation and bundled fonts | KaTeX-LICENSE.txt |
-| Mermaid | 11.16.1 | Local diagram layout and SVG rendering | Mermaid-LICENSE.txt |
-| DOMPurify | 3.4.17 | Sanitizer used by the core ESM-derived offline Mermaid bundle | DOMPurify-LICENSE.txt (Apache-2.0 alternative) |
+| Mermaid | 13.0.0 | Local diagram layout and SVG rendering | Mermaid-LICENSE.txt |
+| DOMPurify | 3.5.2 | Sanitizer used by the core ESM-derived offline Mermaid bundle | DOMPurify-LICENSE.txt (Apache-2.0 alternative) |
 | markdown-it-footnote | 4.0.0 | Markdown footnote parsing | markdown-it-footnote-LICENSE.txt |
 
 The original notices accompany this file. KaTeX and Mermaid were already present as transitive dependencies; they are now explicit, pinned document-rendering dependencies. No CDN or remote rendering service is required.

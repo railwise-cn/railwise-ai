@@ -1,25 +1,56 @@
-# AGENTS.md
+# Guide for agents
 
-Guidance for AI coding agents (Claude Code, Codex, Warp, etc.) working in this repository.
+This file explains how to change Humanizer without breaking its package or prompt.
 
-## What this repo is
+## What this repo contains
 
-A **Claude Code / OpenCode skill** implemented entirely as Markdown. The runtime artifact is `SKILL.md`: the agent reads its YAML frontmatter (metadata + allowed tools) followed by the editor prompt. There is no build step and no code to run.
+Humanizer is an agent skill written in Markdown. `SKILL.md` is the prompt that agents read. The repo has no build step.
+
+Keep the skill portable. Do not write instructions that limit it to one or two agent tools.
 
 ## Key files
 
-- `SKILL.md` — the skill itself. YAML frontmatter (`name`, `version`, `description`, `allowed-tools`) followed by the canonical, numbered pattern list with before/after examples. **This is the source of truth.**
-- `README.md` — for humans: installation, usage, a summary table of the patterns, and a version history.
+- `SKILL.md` at the repo root is the source of truth. It contains portable YAML metadata, editing instructions and 26 patterns grouped in six sections.
+- GitHub CLI reads a copy at `skills/humanizer/SKILL.md`. After editing the root prompt, run `cp SKILL.md skills/humanizer/SKILL.md`. Keep the copy out of ZIP downloads via `.gitattributes`.
+- `README.md` explains installation, use, and patterns.
+- `CHANGELOG.md` holds the release notes, newest first. Old notes keep the pattern numbers their release used.
+- `.claude-plugin/plugin.json` describes the Claude plugin and points its skill loader at the root `SKILL.md`.
+- `.claude-plugin/marketplace.json` lets users add this repo as a Claude marketplace.
+- `.cursor-plugin/plugin.json` describes the Cursor plugin. Omit a `skills` path so Cursor loads the root `SKILL.md`.
+- `package.json` makes the repo a pi package. Its `pi.skills` entry points at the repo root so pi loads the root `SKILL.md`. Do not add a `version` field; pi installs from git.
+- `agents/openai.yaml` holds the display name, short description, and default prompt for OpenAI-compatible agents.
+- `scripts/validate-package.py` checks package files and shared values. [Editing checks](tests/edits.md) cover behavior.
 
-## The maintenance contract
+## Rules for changes
 
-`SKILL.md` and `README.md` must stay in sync. When you change behavior or content:
+Keep `SKILL.md` and `README.md` in sync.
 
-- **Patterns:** the skill currently defines **33 numbered patterns**. If you add, remove, or renumber any, update the README pattern table, its "N Patterns Detected" heading, and every cross-reference in the same change. Keep numbering stable unless you are deliberately renumbering.
-- **Version:** `SKILL.md` frontmatter has a `version:` field and `README.md` has a "Version History" section. Bump both together.
-- **Non-obvious fixes:** if you change the prompt to handle a tricky failure mode (a repeated mis-edit, an unexpected tone shift), add a short note to the README version history explaining what was fixed and why.
+- **Patterns:** Patterns are numbered from 1 without gaps, strongest and most frequent first. A new tell earns a pattern only when no existing pattern already implies it; prefer folding it into an existing pattern. If you add, remove, or renumber a pattern, update the README tables, the README section title, and every §reference. The validator derives the count from the headings and checks that README pattern names match them.
+- **Version:** Keep the same version in `SKILL.md` under `metadata.version`, the first `CHANGELOG.md` heading, `.claude-plugin/plugin.json`, `.cursor-plugin/plugin.json`, and `.codex-plugin/plugin.json`. Do not add a top-level `version` field to the skill.
+- **Compatibility:** Keep install and use instructions neutral across agents. Names such as Claude Code, Cursor, OpenCode, and Codex are examples, not limits.
+- **Description:** The plugin manifests use the first sentence of the `SKILL.md` description.
+- **Length:** Every word of `SKILL.md` is read on each use. The validator caps it at 5,500 words; a change that adds words should earn them.
+- **History:** Add a short `CHANGELOG.md` note for any behavior change or non-obvious fix.
+- **Checks:** Before publishing, run `python3 scripts/validate-package.py`, `npx skills add . --list`, `claude plugin validate .`, and `gh skill publish ./skills --dry-run`.
 
-## Editing SKILL.md
+## Writing style
 
-- Preserve valid YAML frontmatter (formatting and indentation).
-- The prompt below the frontmatter is the product. Edit it like a careful instruction document, not code.
+Use Plain Language in code comments, prompts, documentation, descriptions, validation messages, and progress reports.
+
+- Lead with the main point.
+- Use common words and active voice.
+- Keep sentences and paragraphs short.
+- Use one term for the same item.
+- Use `must` for requirements.
+- Use headings, lists, and tables when they help the reader.
+- Remove repeated or unnecessary words.
+- Limit acronyms and explain technical terms.
+- Avoid double negatives.
+- Keep exact identifiers, commands, paths, schema fields, quotations, watched phrases, and behavior-bearing examples.
+- Keep the full technical meaning.
+
+## Editing the skill
+
+- Keep the YAML metadata valid.
+- Treat the prompt below the metadata as the product.
+- Prefer a short, clear instruction over another exception or repeated explanation.

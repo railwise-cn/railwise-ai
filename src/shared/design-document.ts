@@ -161,10 +161,111 @@ export const DESIGN_ELEMENT_TYPES = [
   'text',
   'image',
   'preset',
-  'group'
+  'group',
+  'connector'
 ] as const
 
 export type DesignElementType = (typeof DESIGN_ELEMENT_TYPES)[number]
+
+export const DESIGN_LINE_MARKERS = [
+  'none',
+  'arrow',
+  'open-arrow',
+  'dot',
+  'dimension-tick'
+] as const
+
+export type DesignLineMarker = (typeof DESIGN_LINE_MARKERS)[number]
+
+export const DESIGN_STROKE_DASH_PRESETS: Readonly<Record<'solid' | 'dashed' | 'dashdot' | 'centerline', string>> = {
+  solid: '',
+  dashed: '8 4',
+  dashdot: '12 4 2 4',
+  centerline: '20 4 3 4'
+}
+
+export function resolveStrokeDasharray(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === 'solid' || trimmed === 'none') return undefined
+  if (trimmed in DESIGN_STROKE_DASH_PRESETS) {
+    return DESIGN_STROKE_DASH_PRESETS[trimmed as keyof typeof DESIGN_STROKE_DASH_PRESETS] || undefined
+  }
+  if (/^[0-9.,\s]+$/.test(trimmed)) return trimmed
+  return undefined
+}
+
+export type DesignGradientStop = {
+  /** 0-100 percentage offset */
+  offset: number
+  /** 6-digit hex without '#' */
+  color: string
+  /** Optional 0-1 stop opacity */
+  opacity?: number
+}
+
+export type DesignLinearGradient = {
+  type: 'linear'
+  /** Gradient angle in degrees (0 = left-to-right, 90 = top-to-bottom) */
+  angle: number
+  stops: DesignGradientStop[]
+}
+
+export type DesignShadow = {
+  offsetX: number
+  offsetY: number
+  blur: number
+  /** 6-digit hex without '#' */
+  color: string
+  /** 0-1 opacity */
+  opacity: number
+}
+
+export const DESIGN_CONNECTOR_ANCHORS = [
+  'auto',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'center'
+] as const
+
+export type DesignConnectorAnchor = (typeof DESIGN_CONNECTOR_ANCHORS)[number]
+
+export const DESIGN_CONNECTOR_ROUTINGS = [
+  'straight',
+  'orthogonal',
+  'curved'
+] as const
+
+export type DesignConnectorRouting = (typeof DESIGN_CONNECTOR_ROUTINGS)[number]
+
+export type DesignElementSurveyMeta = {
+  symbolId?: string
+  pointId?: string
+  category?: string
+  mileage?: string
+  northM?: number
+  eastM?: number
+  layer?: string
+}
+
+export type DesignCadUnderlay = {
+  id: string
+  name: string
+  sourceFileName?: string
+  /** Optional inline ASCII DXF source (persisted when compact; large DXFs stay cached in renderer runtime). */
+  dxfContent?: string
+  scale: number
+  offsetX: number
+  offsetY: number
+  rotation?: number
+  visible: boolean
+  opacity: number
+  hiddenLayers?: string[]
+  autoRotateTall?: boolean
+  entityCount?: number
+}
 
 export type DesignPresetPath = {
   d: string
@@ -213,6 +314,19 @@ export type DesignElement = {
   strokeLinecap?: 'butt' | 'round' | 'square'
   /** 描边拐角样式 */
   strokeLinejoin?: 'miter' | 'round' | 'bevel'
+  /** 描边虚线样式（preset 名 'solid' | 'dashed' | 'dashdot' | 'centerline' 或 SVG dasharray 数值串） */
+  strokeDasharray?: string
+  /** 线条起点端符 */
+  markerStart?: DesignLineMarker
+  /** 线条终点端符 */
+  markerEnd?: DesignLineMarker
+  /** 矩形圆角半径 X / Y */
+  rx?: number
+  ry?: number
+  /** 线性渐变填充（优先于纯色 fill） */
+  gradient?: DesignLinearGradient
+  /** 柔和投影效果 */
+  shadow?: DesignShadow
   /** 不透明度 0-1。注意：svg_quality_checker 禁止 <g opacity=> 和 rgba，
    *  导出器会把透明度施加到具体元素，而不是结构分组。 */
   opacity?: number
@@ -246,6 +360,16 @@ export type DesignElement = {
   // type=group 特有
   /** 子元素 id 列表（文档内引用） */
   childIds?: string[]
+
+  // type=connector 特有（智能连线，拖动关联节点自动重算路由）
+  fromElementId?: string
+  toElementId?: string
+  fromAnchor?: DesignConnectorAnchor
+  toAnchor?: DesignConnectorAnchor
+  routing?: DesignConnectorRouting
+
+  // 测绘/监测工程元数据（可选）
+  surveyMeta?: DesignElementSurveyMeta
 
   // 通用元数据
   /** 图层面板显示名。缺省时用 type + 序号 */
@@ -282,6 +406,8 @@ export type DesignPage = {
   fidelityImageAssetId?: string
   /** 页面显示模式：editable=矢量元素可编辑；fidelity=整页参考图（视觉保真） */
   displayMode?: 'editable' | 'fidelity'
+  /** 锁定式 CAD 矢量底图图层元数据（DXF 离屏 Canvas2D 渲染 + OSNAP 空间索引） */
+  cadUnderlays?: DesignCadUnderlay[]
 }
 
 export type DesignImportDiagnosticSeverity = 'info' | 'warning' | 'error'
@@ -500,6 +626,15 @@ export function createDesignElement(
   if (type === 'group') {
     base.childIds = overrides.childIds ?? []
     base.fill = undefined
+  }
+  if (type === 'connector') {
+    base.stroke = overrides.stroke ?? '1E3A5F'
+    base.strokeWidth = overrides.strokeWidth ?? 2
+    base.fill = undefined
+    base.markerEnd = overrides.markerEnd ?? 'arrow'
+    base.routing = overrides.routing ?? 'orthogonal'
+    base.fromAnchor = overrides.fromAnchor ?? 'auto'
+    base.toAnchor = overrides.toAnchor ?? 'auto'
   }
   return base
 }
@@ -861,18 +996,22 @@ export function normalizeDesignElement(input: Partial<DesignElement> | null | un
   ) return null
   if (!input.type || !DESIGN_ELEMENT_TYPES.includes(input.type as DesignElementType)) return null
 
-  const isLine = input.type === 'line'
+  const isLineLike = input.type === 'line' || input.type === 'connector'
+  const normalizedStrokeDash = resolveStrokeDasharray(input.strokeDasharray)
+  const normalizedGradient = normalizeDesignGradient(input.gradient)
+  const normalizedShadow = normalizeDesignShadow(input.shadow)
+  const normalizedSurveyMeta = normalizeDesignSurveyMeta(input.surveyMeta)
   const element: DesignElement = {
     id: input.id,
     type: input.type as DesignElementType,
     x: typeof input.x === 'number' && Number.isFinite(input.x) ? input.x : 0,
     y: typeof input.y === 'number' && Number.isFinite(input.y) ? input.y : 0,
-    // 线条用带符号的 w/h 表达方向（向左/向上的线为负值），归一化时必须保留；
+    // 线条/连线用带符号的 w/h 表达方向（向左/向上的线为负值），归一化时必须保留；
     // 其他元素仍要求正尺寸，缺失或非法时回退默认值。
-    w: typeof input.w === 'number' && Number.isFinite(input.w) && (isLine ? input.w !== 0 : input.w > 0)
+    w: typeof input.w === 'number' && Number.isFinite(input.w) && (isLineLike ? input.w !== 0 : input.w > 0)
       ? input.w
       : 100,
-    h: typeof input.h === 'number' && Number.isFinite(input.h) && (isLine ? input.h !== 0 : input.h > 0)
+    h: typeof input.h === 'number' && Number.isFinite(input.h) && (isLineLike ? input.h !== 0 : input.h > 0)
       ? input.h
       : 100,
     rotation: typeof input.rotation === 'number' && Number.isFinite(input.rotation) ? input.rotation : 0,
@@ -890,6 +1029,17 @@ export function normalizeDesignElement(input: Partial<DesignElement> | null | un
       input.strokeLinejoin === 'bevel'
       ? { strokeLinejoin: input.strokeLinejoin }
       : {}),
+    ...(normalizedStrokeDash ? { strokeDasharray: normalizedStrokeDash } : {}),
+    ...(input.markerStart && DESIGN_LINE_MARKERS.includes(input.markerStart)
+      ? { markerStart: input.markerStart }
+      : {}),
+    ...(input.markerEnd && DESIGN_LINE_MARKERS.includes(input.markerEnd)
+      ? { markerEnd: input.markerEnd }
+      : {}),
+    ...(typeof input.rx === 'number' && Number.isFinite(input.rx) && input.rx >= 0 ? { rx: input.rx } : {}),
+    ...(typeof input.ry === 'number' && Number.isFinite(input.ry) && input.ry >= 0 ? { ry: input.ry } : {}),
+    ...(normalizedGradient ? { gradient: normalizedGradient } : {}),
+    ...(normalizedShadow ? { shadow: normalizedShadow } : {}),
     ...(typeof input.opacity === 'number' && input.opacity >= 0 && input.opacity <= 1 ? { opacity: input.opacity } : {}),
     ...(typeof input.text === 'string' ? { text: input.text } : {}),
     ...(typeof input.fontSize === 'number' && input.fontSize > 0 ? { fontSize: input.fontSize } : {}),
@@ -930,11 +1080,127 @@ export function normalizeDesignElement(input: Partial<DesignElement> | null | un
         }
       : {}),
     ...(Array.isArray(input.childIds) ? { childIds: input.childIds.filter((id): id is string => typeof id === 'string') } : {}),
+    ...(typeof input.fromElementId === 'string' && input.fromElementId.length <= DESIGN_DOCUMENT_LIMITS.idChars
+      ? { fromElementId: input.fromElementId }
+      : {}),
+    ...(typeof input.toElementId === 'string' && input.toElementId.length <= DESIGN_DOCUMENT_LIMITS.idChars
+      ? { toElementId: input.toElementId }
+      : {}),
+    ...(input.fromAnchor && DESIGN_CONNECTOR_ANCHORS.includes(input.fromAnchor)
+      ? { fromAnchor: input.fromAnchor }
+      : {}),
+    ...(input.toAnchor && DESIGN_CONNECTOR_ANCHORS.includes(input.toAnchor)
+      ? { toAnchor: input.toAnchor }
+      : {}),
+    ...(input.routing && DESIGN_CONNECTOR_ROUTINGS.includes(input.routing)
+      ? { routing: input.routing }
+      : {}),
+    ...(normalizedSurveyMeta ? { surveyMeta: normalizedSurveyMeta } : {}),
     ...(typeof input.name === 'string' ? { name: input.name } : {}),
     ...(input.locked === true ? { locked: true } : {}),
     ...(input.hidden === true ? { hidden: true } : {})
   }
   return element
+}
+
+function normalizeDesignGradient(input: unknown): DesignLinearGradient | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const raw = input as Partial<DesignLinearGradient>
+  if (raw.type !== 'linear' || !Array.isArray(raw.stops) || raw.stops.length < 2) return undefined
+  const stops: DesignGradientStop[] = []
+  for (const s of raw.stops.slice(0, 16)) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) continue
+    const offset = typeof s.offset === 'number' && Number.isFinite(s.offset)
+      ? Math.max(0, Math.min(100, s.offset))
+      : null
+    if (offset === null || !isValidDesignColor(s.color)) continue
+    stops.push({
+      offset,
+      color: s.color.toUpperCase(),
+      ...(typeof s.opacity === 'number' && Number.isFinite(s.opacity) && s.opacity >= 0 && s.opacity <= 1
+        ? { opacity: s.opacity }
+        : {})
+    })
+  }
+  if (stops.length < 2) return undefined
+  const angle = typeof raw.angle === 'number' && Number.isFinite(raw.angle) ? ((raw.angle % 360) + 360) % 360 : 0
+  return { type: 'linear', angle, stops }
+}
+
+function normalizeDesignShadow(input: unknown): DesignShadow | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const raw = input as Partial<DesignShadow>
+  if (!isValidDesignColor(raw.color)) return undefined
+  const offsetX = typeof raw.offsetX === 'number' && Number.isFinite(raw.offsetX) ? raw.offsetX : 0
+  const offsetY = typeof raw.offsetY === 'number' && Number.isFinite(raw.offsetY) ? raw.offsetY : 4
+  const blur = typeof raw.blur === 'number' && Number.isFinite(raw.blur) && raw.blur >= 0 ? Math.min(100, raw.blur) : 8
+  const opacity = typeof raw.opacity === 'number' && Number.isFinite(raw.opacity)
+    ? Math.max(0, Math.min(1, raw.opacity))
+    : 0.2
+  return { offsetX, offsetY, blur, color: raw.color.toUpperCase(), opacity }
+}
+
+function normalizeDesignSurveyMeta(input: unknown): DesignElementSurveyMeta | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const raw = input as Record<string, unknown>
+  const meta: DesignElementSurveyMeta = {}
+  const symbolId = boundedString(raw.symbolId, 128)
+  const pointId = boundedString(raw.pointId, 128)
+  const category = boundedString(raw.category, 128)
+  const mileage = boundedString(raw.mileage, 128)
+  const layer = boundedString(raw.layer, 128)
+  if (symbolId) meta.symbolId = symbolId
+  if (pointId) meta.pointId = pointId
+  if (category) meta.category = category
+  if (mileage) meta.mileage = mileage
+  if (layer) meta.layer = layer
+  if (typeof raw.northM === 'number' && Number.isFinite(raw.northM)) meta.northM = raw.northM
+  if (typeof raw.eastM === 'number' && Number.isFinite(raw.eastM)) meta.eastM = raw.eastM
+  return Object.keys(meta).length > 0 ? meta : undefined
+}
+
+function normalizeDesignCadUnderlays(input: unknown): DesignCadUnderlay[] | undefined {
+  if (!Array.isArray(input) || input.length === 0) return undefined
+  const seen = new Set<string>()
+  const result: DesignCadUnderlay[] = []
+  for (const item of input.slice(0, 16)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const raw = item as Partial<DesignCadUnderlay>
+    const id = boundedString(raw.id, DESIGN_DOCUMENT_LIMITS.idChars)
+    const name = boundedString(raw.name, DESIGN_DOCUMENT_LIMITS.nameChars)
+    if (!id || !name || seen.has(id)) continue
+    seen.add(id)
+    const scale = typeof raw.scale === 'number' && Number.isFinite(raw.scale) && raw.scale > 0 ? raw.scale : 1
+    const offsetX = typeof raw.offsetX === 'number' && Number.isFinite(raw.offsetX) ? raw.offsetX : 0
+    const offsetY = typeof raw.offsetY === 'number' && Number.isFinite(raw.offsetY) ? raw.offsetY : 0
+    const opacity = typeof raw.opacity === 'number' && Number.isFinite(raw.opacity)
+      ? Math.max(0, Math.min(1, raw.opacity))
+      : 0.85
+    const sourceFileName = boundedString(raw.sourceFileName, 255)
+    const hiddenLayers = Array.isArray(raw.hiddenLayers)
+      ? raw.hiddenLayers.filter((l): l is string => typeof l === 'string' && l.length <= 256).slice(0, 512)
+      : undefined
+    result.push({
+      id,
+      name,
+      ...(sourceFileName ? { sourceFileName } : {}),
+      ...(typeof raw.dxfContent === 'string' && raw.dxfContent.length <= DESIGN_DOCUMENT_LIMITS.genericStringChars
+        ? { dxfContent: raw.dxfContent }
+        : {}),
+      scale,
+      offsetX,
+      offsetY,
+      ...(typeof raw.rotation === 'number' && Number.isFinite(raw.rotation) ? { rotation: raw.rotation } : {}),
+      visible: raw.visible !== false,
+      opacity,
+      ...(hiddenLayers && hiddenLayers.length > 0 ? { hiddenLayers } : {}),
+      ...(raw.autoRotateTall === true ? { autoRotateTall: true } : {}),
+      ...(typeof raw.entityCount === 'number' && Number.isFinite(raw.entityCount) && raw.entityCount >= 0
+        ? { entityCount: Math.round(raw.entityCount) }
+        : {})
+    })
+  }
+  return result.length > 0 ? result : undefined
 }
 
 function normalizeDesignImportReport(input: unknown): DesignImportReportV1 | null {
@@ -1022,6 +1288,7 @@ export function normalizeDesignDocument(input: Partial<DesignDocumentV1> | null 
           if (element) elements.push(element)
         }
       }
+      const cadUnderlays = normalizeDesignCadUnderlays(page.cadUnderlays)
       pages.push({
         id: page.id,
         name: typeof page.name === 'string' && page.name.trim() ? page.name.trim() : 'Page',
@@ -1034,7 +1301,8 @@ export function normalizeDesignDocument(input: Partial<DesignDocumentV1> | null 
           : {}),
         ...(page.displayMode === 'fidelity' || page.displayMode === 'editable'
           ? { displayMode: page.displayMode }
-          : {})
+          : {}),
+        ...(cadUnderlays ? { cadUnderlays } : {})
       })
     }
   }
@@ -1346,7 +1614,7 @@ export function collectDesignDescendantIds(
   return collected
 }
 
-/** 深复制页面并重写 group childIds，避免副本继续引用源页元素。 */
+/** 深复制页面并重写 group childIds 与 connector 引用，避免副本继续引用源页元素。 */
 export function duplicateDesignPage(sourcePage: DesignPage): DesignPage {
   const idMap = new Map(sourcePage.elements.map((element) => [element.id, generateDesignElementId()]))
   const elements = sourcePage.elements.map((element) => ({
@@ -1354,6 +1622,16 @@ export function duplicateDesignPage(sourcePage: DesignPage): DesignPage {
     id: idMap.get(element.id)!,
     ...(element.type === 'group'
       ? { childIds: (element.childIds ?? []).map((id) => idMap.get(id)).filter((id): id is string => Boolean(id)) }
+      : {}),
+    ...(element.type === 'connector'
+      ? {
+          ...(element.fromElementId && idMap.has(element.fromElementId)
+            ? { fromElementId: idMap.get(element.fromElementId) }
+            : {}),
+          ...(element.toElementId && idMap.has(element.toElementId)
+            ? { toElementId: idMap.get(element.toElementId) }
+            : {})
+        }
       : {})
   }))
   return {
@@ -1361,5 +1639,223 @@ export function duplicateDesignPage(sourcePage: DesignPage): DesignPage {
     id: generateDesignPageId(),
     name: `${sourcePage.name} copy`,
     elements
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 智能连线路由（connector：straight / orthogonal / curved）
+// ---------------------------------------------------------------------------
+
+export type ConnectorRoutePoint = { x: number; y: number }
+
+export type ConnectorAnchorDirection = 'top' | 'right' | 'bottom' | 'left' | 'center'
+
+export type ComputedConnectorRoute = {
+  start: ConnectorRoutePoint
+  end: ConnectorRoutePoint
+  startSide: ConnectorAnchorDirection
+  endSide: ConnectorAnchorDirection
+  points: ConnectorRoutePoint[]
+  pathData: string
+  bounds: { x: number; y: number; w: number; h: number }
+}
+
+function elementCenter(el: DesignElement): ConnectorRoutePoint {
+  return { x: el.x + el.w / 2, y: el.y + el.h / 2 }
+}
+
+function resolveAnchorSide(
+  el: DesignElement,
+  anchor: DesignConnectorAnchor | undefined,
+  toward: ConnectorRoutePoint
+): ConnectorAnchorDirection {
+  if (anchor && anchor !== 'auto') return anchor
+  const c = elementCenter(el)
+  const dx = toward.x - c.x
+  const dy = toward.y - c.y
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0 ? 'right' : 'left'
+  }
+  return dy >= 0 ? 'bottom' : 'top'
+}
+
+function pointOnElementAnchor(
+  el: DesignElement,
+  side: ConnectorAnchorDirection
+): ConnectorRoutePoint {
+  const cx = el.x + el.w / 2
+  const cy = el.y + el.h / 2
+  let localX = cx
+  let localY = cy
+  switch (side) {
+    case 'top':
+      localY = el.y
+      break
+    case 'bottom':
+      localY = el.y + el.h
+      break
+    case 'left':
+      localX = el.x
+      break
+    case 'right':
+      localX = el.x + el.w
+      break
+    case 'center':
+    default:
+      break
+  }
+  if (!el.rotation) return { x: localX, y: localY }
+  const rad = (el.rotation * Math.PI) / 180
+  const cos = Math.cos(rad)
+  const sin = Math.sin(rad)
+  const rx = localX - cx
+  const ry = localY - cy
+  return {
+    x: cx + rx * cos - ry * sin,
+    y: cy + rx * sin + ry * cos
+  }
+}
+
+function anchorNormal(side: ConnectorAnchorDirection): ConnectorRoutePoint {
+  switch (side) {
+    case 'top': return { x: 0, y: -1 }
+    case 'bottom': return { x: 0, y: 1 }
+    case 'left': return { x: -1, y: 0 }
+    case 'right': return { x: 1, y: 0 }
+    default: return { x: 0, y: 0 }
+  }
+}
+
+/**
+ * 计算 connector 元素的起止锚点、路径点集、SVG pathData 及外包框。
+ * 支持直线（straight）、正交折线（orthogonal）、平滑贝塞尔曲线（curved）。
+ */
+export function computeConnectorRoute(
+  connector: DesignElement,
+  elements: ReadonlyArray<DesignElement>
+): ComputedConnectorRoute {
+  const byId = new Map(elements.map((el) => [el.id, el]))
+  const fromEl = connector.fromElementId ? byId.get(connector.fromElementId) : undefined
+  const toEl = connector.toElementId ? byId.get(connector.toElementId) : undefined
+
+  const fallbackStart: ConnectorRoutePoint = { x: connector.x, y: connector.y }
+  const fallbackEnd: ConnectorRoutePoint = {
+    x: connector.x + connector.w,
+    y: connector.y + connector.h
+  }
+
+  const targetHint = toEl ? elementCenter(toEl) : fallbackEnd
+  const sourceHint = fromEl ? elementCenter(fromEl) : fallbackStart
+
+  const startSide: ConnectorAnchorDirection = fromEl
+    ? resolveAnchorSide(fromEl, connector.fromAnchor, targetHint)
+    : connector.fromAnchor && connector.fromAnchor !== 'auto'
+      ? connector.fromAnchor
+      : Math.abs(fallbackEnd.x - fallbackStart.x) >= Math.abs(fallbackEnd.y - fallbackStart.y)
+        ? (fallbackEnd.x >= fallbackStart.x ? 'right' : 'left')
+        : (fallbackEnd.y >= fallbackStart.y ? 'bottom' : 'top')
+
+  const endSide: ConnectorAnchorDirection = toEl
+    ? resolveAnchorSide(toEl, connector.toAnchor, sourceHint)
+    : connector.toAnchor && connector.toAnchor !== 'auto'
+      ? connector.toAnchor
+      : Math.abs(fallbackEnd.x - fallbackStart.x) >= Math.abs(fallbackEnd.y - fallbackStart.y)
+        ? (fallbackEnd.x >= fallbackStart.x ? 'left' : 'right')
+        : (fallbackEnd.y >= fallbackStart.y ? 'top' : 'bottom')
+
+  const start = fromEl ? pointOnElementAnchor(fromEl, startSide) : fallbackStart
+  const end = toEl ? pointOnElementAnchor(toEl, endSide) : fallbackEnd
+
+  const routing: DesignConnectorRouting = connector.routing ?? 'orthogonal'
+  const fmt = (n: number): string => String(Number(n.toFixed(2)))
+  let points: ConnectorRoutePoint[] = [start, end]
+  let pathData: string
+
+  if (routing === 'straight') {
+    points = [start, end]
+    pathData = `M ${fmt(start.x)} ${fmt(start.y)} L ${fmt(end.x)} ${fmt(end.y)}`
+  } else if (routing === 'curved') {
+    const dist = Math.hypot(end.x - start.x, end.y - start.y)
+    const handleLen = Math.max(28, Math.min(180, dist * 0.42))
+    const n1 = anchorNormal(startSide)
+    const n2 = anchorNormal(endSide)
+    const c1: ConnectorRoutePoint = n1.x === 0 && n1.y === 0
+      ? { x: start.x + (end.x - start.x) * 0.4, y: start.y }
+      : { x: start.x + n1.x * handleLen, y: start.y + n1.y * handleLen }
+    const c2: ConnectorRoutePoint = n2.x === 0 && n2.y === 0
+      ? { x: end.x - (end.x - start.x) * 0.4, y: end.y }
+      : { x: end.x + n2.x * handleLen, y: end.y + n2.y * handleLen }
+    points = [start, c1, c2, end]
+    pathData = `M ${fmt(start.x)} ${fmt(start.y)} C ${fmt(c1.x)} ${fmt(c1.y)} ${fmt(c2.x)} ${fmt(c2.y)} ${fmt(end.x)} ${fmt(end.y)}`
+  } else {
+    // Orthogonal Manhattan routing respecting anchor exit directions
+    const horizontalStart = startSide === 'left' || startSide === 'right'
+    const horizontalEnd = endSide === 'left' || endSide === 'right'
+    const stub = 20
+    const n1 = anchorNormal(startSide)
+    const n2 = anchorNormal(endSide)
+    if (horizontalStart && horizontalEnd) {
+      const sOutX = start.x + n1.x * stub
+      const eOutX = end.x + n2.x * stub
+      const facing = (n1.x > 0 && end.x >= start.x + stub) || (n1.x < 0 && end.x <= start.x - stub)
+      if (facing && n1.x === -n2.x) {
+        const midX = (start.x + end.x) / 2
+        points = [start, { x: midX, y: start.y }, { x: midX, y: end.y }, end]
+      } else {
+        const midY = (start.y + end.y) / 2
+        points = [
+          start,
+          { x: sOutX, y: start.y },
+          { x: sOutX, y: midY },
+          { x: eOutX, y: midY },
+          { x: eOutX, y: end.y },
+          end
+        ]
+      }
+    } else if (!horizontalStart && !horizontalEnd) {
+      const sOutY = start.y + n1.y * stub
+      const eOutY = end.y + n2.y * stub
+      const facing = (n1.y > 0 && end.y >= start.y + stub) || (n1.y < 0 && end.y <= start.y - stub)
+      if (facing && n1.y === -n2.y) {
+        const midY = (start.y + end.y) / 2
+        points = [start, { x: start.x, y: midY }, { x: end.x, y: midY }, end]
+      } else {
+        const midX = (start.x + end.x) / 2
+        points = [
+          start,
+          { x: start.x, y: sOutY },
+          { x: midX, y: sOutY },
+          { x: midX, y: eOutY },
+          { x: end.x, y: eOutY },
+          end
+        ]
+      }
+    } else if (horizontalStart) {
+      points = [start, { x: end.x, y: start.y }, end]
+    } else {
+      points = [start, { x: start.x, y: end.y }, end]
+    }
+    pathData = points.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${fmt(pt.x)} ${fmt(pt.y)}`).join(' ')
+  }
+
+  const xs = points.map((p) => p.x)
+  const ys = points.map((p) => p.y)
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minY = Math.min(...ys)
+  const maxY = Math.max(...ys)
+  return {
+    start,
+    end,
+    startSide,
+    endSide,
+    points,
+    pathData,
+    bounds: {
+      x: Number(minX.toFixed(2)),
+      y: Number(minY.toFixed(2)),
+      w: Math.max(1, Number((maxX - minX).toFixed(2))),
+      h: Math.max(1, Number((maxY - minY).toFixed(2)))
+    }
   }
 }

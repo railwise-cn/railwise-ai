@@ -8,7 +8,9 @@ import { ExecutionGrantSchema } from '../src/contracts/permissions.js'
 import {
   buildPptMasterToolProviders,
   type PptMasterExportRunner,
-  type PptMasterQualityCheckRunner
+  type PptMasterInspectReferenceRunner,
+  type PptMasterQualityCheckRunner,
+  type PptMasterQuickVerifyRunner
 } from '../src/adapters/tool/ppt-master-tool-provider.js'
 
 describe('PPT Master export tool provider', () => {
@@ -55,7 +57,12 @@ describe('PPT Master export tool provider', () => {
     expect(await host.listTools(baseContext)).toEqual([])
     const context = { ...baseContext, activeSkillIds: ['ppt-master'] }
     expect((await host.listTools(context)).map((tool) => tool.name)).toEqual([
-      'ppt_master_init_project', 'ppt_master_export', 'ppt_master_quality_check', 'ppt_master_env'
+      'ppt_master_init_project',
+      'ppt_master_export',
+      'ppt_master_quality_check',
+      'ppt_master_quick_verify',
+      'ppt_master_inspect_reference',
+      'ppt_master_env'
     ])
 
     const result = await host.execute({
@@ -251,5 +258,110 @@ describe('PPT Master export tool provider', () => {
     } finally {
       if (prevSidecar !== undefined) process.env.WORKWISE_PPT_MASTER_SIDECAR = prevSidecar
     }
+  })
+
+  it('exposes ppt_master_quick_verify, ppt_master_inspect_reference, and draft/publish_draft export flows', async () => {
+    const runner = vi.fn<PptMasterExportRunner>(async (input) => {
+      if (input.publishDraft) {
+        const exportsDir = join(input.projectPath, 'exports')
+        await mkdir(exportsDir, { recursive: true })
+        const published = join(exportsDir, 'deck_20261222_120000.pptx')
+        await writeFile(published, 'published-pptx-bytes', 'utf8')
+        return { outputPath: published, reportPath: join(input.projectPath, 'validation', 'deck_20261222_120000.report.json') }
+      }
+      await writeFile(input.outputPath, 'draft-pptx-bytes', 'utf8')
+    })
+    const quickVerifyRunner = vi.fn<PptMasterQuickVerifyRunner>(async ({ projectPath, mode }) => {
+      await mkdir(join(projectPath, 'validation', 'preview'), { recursive: true })
+      await writeFile(join(projectPath, 'validation', 'preview', 'draft.pptx'), 'staged-draft', 'utf8')
+      return {
+        exitCode: 0,
+        receipt: { status: 'passed', mode, slide_count: 1, delivery: { status: 'passed', blockers: 0, warnings: 0 } }
+      }
+    })
+    const inspectReferenceRunner = vi.fn<PptMasterInspectReferenceRunner>(async () => ({
+      exitCode: 0,
+      receipt: {
+        index_path: 'analysis/reference_decks/index.json',
+        references: [{ name: 'ref.pptx', slide_count: 3 }]
+      }
+    }))
+
+    await writeFile(join(workspace, 'ref.pptx'), 'fake-ref-pptx', 'utf8')
+    const built = buildPptMasterToolProviders({
+      skillRoot,
+      runner,
+      quickVerifyRunner,
+      inspectReferenceRunner
+    })
+    const host = new LocalToolHost({ registry: new CapabilityRegistry(built.providers) })
+    const context = {
+      threadId: 'thread_v8',
+      turnId: 'turn_v8',
+      workspace,
+      activeSkillIds: ['ppt-master'],
+      approvalPolicy: 'auto' as const,
+      sandboxMode: 'workspace-write' as const,
+      abortSignal: new AbortController().signal,
+      awaitApproval: async () => 'allow' as const
+    }
+
+    const qv = await host.execute({
+      callId: 'qv_1',
+      toolName: 'ppt_master_quick_verify',
+      arguments: { project_path: 'deck', mode: 'quick', skip_preview: true }
+    }, context)
+    expect(qv.item).toMatchObject({
+      kind: 'tool_result',
+      isError: false,
+      output: { ok: true, mode: 'quick', status: 'passed', draftPath: 'deck/validation/preview/draft.pptx' }
+    })
+    expect(quickVerifyRunner).toHaveBeenCalledWith(expect.objectContaining({
+      projectPath: join(workspace, 'deck'),
+      mode: 'quick',
+      skipPreview: true,
+      skipExpand: false
+    }))
+
+    const ref = await host.execute({
+      callId: 'ref_1',
+      toolName: 'ppt_master_inspect_reference',
+      arguments: { project_path: 'deck', reference_paths: ['ref.pptx'], skip_preview: true }
+    }, context)
+    expect(ref.item).toMatchObject({
+      kind: 'tool_result',
+      isError: false,
+      output: { ok: true, indexPath: 'analysis/reference_decks/index.json', references: [{ name: 'ref.pptx', slide_count: 3 }] }
+    })
+
+    const draftRes = await host.execute({
+      callId: 'draft_1',
+      toolName: 'ppt_master_export',
+      arguments: { project_path: 'deck', draft: true }
+    }, context)
+    expect(draftRes.item).toMatchObject({
+      kind: 'tool_result',
+      isError: false,
+      output: { ok: true, draft: true, path: 'deck/validation/preview/draft.pptx' }
+    })
+
+    const pubRes = await host.execute({
+      callId: 'pub_1',
+      toolName: 'ppt_master_export',
+      arguments: { project_path: 'deck', publish_draft: true }
+    }, context)
+    expect(pubRes.item).toMatchObject({
+      kind: 'tool_result',
+      isError: false,
+      output: { ok: true, publishedDraft: true, path: 'deck/exports/deck_20261222_120000.pptx' }
+    })
+
+    const conflicting = await host.execute({
+      callId: 'bad_1',
+      toolName: 'ppt_master_export',
+      arguments: { project_path: 'deck', draft: true, publish_draft: true }
+    }, context)
+    expect(conflicting.item).toMatchObject({ kind: 'tool_result', isError: true })
+    expect(JSON.stringify(conflicting.item)).toContain('mutually exclusive')
   })
 })

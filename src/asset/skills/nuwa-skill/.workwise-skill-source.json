@@ -4,6 +4,7 @@
   "repo": "nuwa-skill",
   "path": "",
   "ref": "main",
+  "installedSha": "5512559b3a37f2466e28a421216c152bca2ccb5f",
   "autoUpdate": false,
   "includePaths": [
     "SKILL.md",
@@ -12,5 +13,9 @@
     "LICENSE",
     "references",
     "scripts"
-  ]
+  ],
+  "upstreamVersion": "v2.0.2",
+  "upstreamRelease": "https://github.com/alchaincyf/nuwa-skill/releases/tag/v2.0.2",
+  "upstreamSource": "https://github.com/alchaincyf/nuwa-skill/tree/5512559b3a37f2466e28a421216c152bca2ccb5f",
+  "upgradedAt": "2026-12-22"
 }

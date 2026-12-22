@@ -13,6 +13,10 @@ export type PptMasterSidecarOperation =
   | 'ppt-master-import-pptx'
   | 'ppt-master-import-pptx-native'
   | 'ppt-master-export-pptx'
+  | 'ppt-master-quality-check'
+  | 'ppt-master-quick-verify'
+  | 'ppt-master-inspect-reference'
+  | 'ppt-master-publish-draft'
 
 export type PptMasterSidecarRequest = {
   operation: PptMasterSidecarOperation
@@ -23,6 +27,14 @@ export type PptMasterSidecarRequest = {
   outputPath?: string
   source?: 'output' | 'final'
   format?: 'ppt169' | 'ppt43'
+  stage?: 'first-page' | 'final'
+  mode?: 'auto' | 'quick' | 'guided'
+  referencePaths?: string[]
+  skipPreview?: boolean
+  skipExpand?: boolean
+  draft?: boolean
+  publishDraft?: boolean
+  alsoPdf?: boolean
   presetName?: string
   frame?: [number, number, number, number]
   fill?: string
@@ -31,9 +43,14 @@ export type PptMasterSidecarRequest = {
 export type PptMasterSidecarResponse = {
   ok: boolean
   operation?: PptMasterSidecarOperation
+  exitCode?: number
   stdout?: string
   outputDirectory?: string
   outputPath?: string
+  reportPath?: string
+  report?: unknown
+  pdfPath?: string
+  receipt?: unknown
   warnings?: string[]
   durationMs?: number
   code?: string

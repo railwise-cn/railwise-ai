@@ -23,10 +23,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import re
 import statistics
+import subprocess
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
@@ -35,11 +38,14 @@ from typing import Any, Iterable
 from urllib.parse import unquote
 
 from console_encoding import configure_utf8_stdio
+from project_management.spec_blocks import markdown_lines
 
 configure_utf8_stdio()
 
 
-_MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
+_MARKDOWN_LINK_RE = re.compile(r"(?<![!\\])\[([^\]]+)\]\(((?:[^()]|\([^()]*\))+)\)")
+_HTML_ANCHOR_RE = re.compile(r"""<[a-z][^>]*?\s(?:id|name)\s*=\s*["']([^"']+)["']""", re.I)
+_CODE_SPAN_RE = re.compile(r"(`+)(.+?)\1")
 _WORD_RE = re.compile(r"[0-9A-Za-z_./<>:+-]+|[\u3400-\u9fff]")
 _HEADING_RE = re.compile(r"^#{1,6}\s+")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
@@ -55,6 +61,9 @@ _AUTHORITY_TERMS_RE = re.compile(
 )
 _EXTERNAL_SCHEMES = ("http://", "https://", "mailto:", "data:", "javascript:")
 _SEVERITY_ORDER = {"error": 0, "warning": 1}
+_SCHEMA_PROJECTION_ROLES = frozenset(
+    {"producer", "consumer", "reference", "compatibility"}
+)
 
 
 class AuditError(RuntimeError):
@@ -107,6 +116,17 @@ def _read_utf8(path: Path) -> str:
         raise AuditError(f"Cannot read UTF-8 file {path}: {exc}") from exc
 
 
+def _validate_fixed_budget(label: str, budget: Any) -> None:
+    """Require durable rounded ceilings instead of current-count ratchets."""
+    if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
+        raise AuditError(f"{label} must be a positive integer")
+    increment = 250 if budget < 10_000 else 1_000 if budget < 100_000 else 5_000
+    if budget % increment:
+        raise AuditError(
+            f"{label} must use a fixed {increment}-token increment, got {budget}"
+        )
+
+
 def load_manifest(path: Path) -> dict[str, Any]:
     """Load and validate the prompt-audit manifest."""
     try:
@@ -128,21 +148,54 @@ def load_manifest(path: Path) -> dict[str, Any]:
             raise AuditError(f"Manifest is missing required key: {key}")
     if raw["audit_only"] is not True or raw["runtime_consumed"] is not False:
         raise AuditError("Manifest must remain audit-only and excluded from runtime loading")
-    if raw["budget_policy"] != "current_growth_ceiling":
-        raise AuditError("Manifest budget_policy must remain current_growth_ceiling")
+    if raw["budget_policy"] != "fixed_upper_bound":
+        raise AuditError("Manifest budget_policy must remain fixed_upper_bound")
     if raw["encoding"] != "o200k_base":
         raise AuditError("Manifest encoding must remain o200k_base")
     documents = raw["documents"]
     if not isinstance(documents, dict):
         raise AuditError("documents must be an object")
-    if not isinstance(documents.get("max_tokens"), int) or documents["max_tokens"] < 1:
-        raise AuditError("documents.max_tokens must be a positive integer")
+    generated = documents.get("generated", [])
+    if not isinstance(generated, list):
+        raise AuditError("documents.generated must be an array")
+    seen_generated: set[str] = set()
+    for index, item in enumerate(generated):
+        item_label = f"documents.generated[{index}]"
+        item_id = item.get("id") if isinstance(item, dict) else None
+        script = item.get("script") if isinstance(item, dict) else None
+        args = item.get("args", []) if isinstance(item, dict) else None
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item_id, str)
+            or not item_id.strip()
+            or item_id.endswith(".md")
+            or not isinstance(script, str)
+            or not script.strip()
+            or not isinstance(args, list)
+            or not all(isinstance(arg, str) for arg in args)
+        ):
+            raise AuditError(
+                f"{item_label} requires non-Markdown string id, script path, and string args array"
+            )
+        if item_id in seen_generated:
+            raise AuditError(f"Duplicate documents.generated id: {item_id}")
+        seen_generated.add(item_id)
+    _validate_fixed_budget("documents.max_tokens", documents.get("max_tokens"))
     for key in ("load_sets", "file_budgets", "duplicates", "coverage"):
         if key in raw and not isinstance(raw[key], dict):
             raise AuditError(f"{key} must be an object")
     for key in ("authority_edges", "registries", "schema_grammars"):
         if key in raw and not isinstance(raw[key], list):
             raise AuditError(f"{key} must be an array")
+    for file_path, budget in raw.get("file_budgets", {}).items():
+        _validate_fixed_budget(f"file_budgets.{file_path}", budget)
+    for name, load_set in raw.get("load_sets", {}).items():
+        if not isinstance(load_set, dict):
+            raise AuditError(f"load_sets.{name} must be an object")
+        _validate_fixed_budget(
+            f"load_sets.{name}.max_tokens",
+            load_set.get("max_tokens"),
+        )
 
     schema_configs = raw.get("schema_grammars", [])
     for index, config in enumerate(schema_configs):
@@ -171,6 +224,76 @@ def load_manifest(path: Path) -> dict[str, Any]:
             raise AuditError(
                 f"{label}.scan must be a non-empty array of path patterns"
             )
+        accepted = config.get("accepted", [])
+        if not isinstance(accepted, list):
+            raise AuditError(f"{label}.accepted must be an array")
+        accepted_fields: set[str] = set()
+        for accepted_index, entry in enumerate(accepted):
+            accepted_label = f"{label}.accepted[{accepted_index}]"
+            field_name = entry.get("field") if isinstance(entry, dict) else None
+            owner_fingerprint = (
+                entry.get("owner_fingerprint") if isinstance(entry, dict) else None
+            )
+            projections = entry.get("projections") if isinstance(entry, dict) else None
+            if (
+                not isinstance(entry, dict)
+                or not isinstance(field_name, str)
+                or not field_name.strip()
+                or not isinstance(owner_fingerprint, str)
+                or re.fullmatch(r"[0-9a-f]{12}", owner_fingerprint) is None
+                or not isinstance(projections, list)
+                or not projections
+            ):
+                raise AuditError(
+                    f"{accepted_label} requires field, a 12-hex owner_fingerprint, "
+                    "and non-empty projections"
+                )
+            if field_name in accepted_fields:
+                raise AuditError(
+                    f"{label}.accepted repeats field {field_name!r}"
+                )
+            accepted_fields.add(field_name)
+            projection_paths: set[str] = set()
+            for projection_index, projection in enumerate(projections):
+                projection_label = (
+                    f"{accepted_label}.projections[{projection_index}]"
+                )
+                reason = (
+                    projection.get("reason")
+                    if isinstance(projection, dict)
+                    else None
+                )
+                projection_path = (
+                    projection.get("path")
+                    if isinstance(projection, dict)
+                    else None
+                )
+                if (
+                    not isinstance(projection, dict)
+                    or not isinstance(projection_path, str)
+                    or not projection_path.strip()
+                    or projection.get("role") not in _SCHEMA_PROJECTION_ROLES
+                    or not isinstance(projection.get("fingerprint"), str)
+                    or re.fullmatch(
+                        r"[0-9a-f]{12}", projection["fingerprint"]
+                    )
+                    is None
+                    or not isinstance(reason, str)
+                    or not reason.strip()
+                    or "\n" in reason
+                    or "\r" in reason
+                ):
+                    raise AuditError(
+                        f"{projection_label} requires path, role "
+                        "(producer|consumer|reference|compatibility), a 12-hex "
+                        "fingerprint, and a one-line reason"
+                    )
+                if projection_path in projection_paths:
+                    raise AuditError(
+                        f"{accepted_label}.projections repeats path "
+                        f"{projection_path!r}"
+                    )
+                projection_paths.add(projection_path)
 
     exempt_entries = raw.get("coverage", {}).get("exempt", [])
     if not isinstance(exempt_entries, list):
@@ -287,6 +410,54 @@ def count_documents(root: Path, paths: list[Path], encoding_name: str) -> list[D
     return documents
 
 
+def count_generated_documents(
+    root: Path,
+    config: dict[str, Any],
+    encoding_name: str,
+) -> list[Document]:
+    """Run declared read-only CLI helpers and meter their stdout as corpus documents."""
+    entries = config.get("generated", [])
+    if not entries:
+        return []
+    encoder = _load_encoder(encoding_name)
+    root_resolved = root.resolve()
+    documents: list[Document] = []
+    for entry in entries:
+        doc_id = entry["id"]
+        script_path = (root / entry["script"]).resolve()
+        try:
+            script_path.relative_to(root_resolved)
+        except ValueError as exc:
+            raise AuditError(
+                f"Generated document script escapes repository root: {entry['script']}"
+            ) from exc
+        if not script_path.is_file():
+            raise AuditError(f"Generated document script does not exist: {entry['script']}")
+        proc = subprocess.run(
+            [sys.executable, str(script_path), *entry.get("args", [])],
+            cwd=root_resolved,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()[:240]
+            raise AuditError(
+                f"Generated document command failed for {doc_id} (exit {proc.returncode}): {detail}"
+            )
+        documents.append(
+            Document(
+                path=doc_id,
+                absolute_path=script_path,
+                text=proc.stdout,
+                tokens=len(encoder.encode(proc.stdout, disallowed_special=())),
+            )
+        )
+    return documents
+
+
 def _matches_any(path: str, patterns: Iterable[str]) -> bool:
     candidate = PurePosixPath(path)
     return any(candidate.match(pattern) for pattern in patterns)
@@ -330,8 +501,14 @@ def audit_load_sets(
     token_counts: dict[str, int],
     manifest_label: str,
     registry_members: dict[str, set[Any]],
+    generated_ids: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[Finding], set[str]]:
-    """Resolve declared load scenarios and enforce their maximum budgets."""
+    """Resolve manifest-defined load scenarios and enforce their maximum budgets.
+
+    Set names are opaque. Only ``include`` and ``files`` determine membership,
+    including for cumulative sets. The ``scope`` label is report metadata.
+    """
+    generated_ids = generated_ids or set()
     findings: list[Finding] = []
     results: list[dict[str, Any]] = []
     resolved_cache: dict[str, list[Any]] = {}
@@ -388,8 +565,13 @@ def audit_load_sets(
         selectors: list[dict[str, Any]] = []
         claimed_options: set[str] = set()
         for entry in entries:
-            paths, select, label = _load_entry_paths(root, entry)
-            relative = [_relative_path(root, path) for path in paths]
+            if isinstance(entry, str) and entry in generated_ids:
+                relative = [entry]
+                select = None
+                label = entry
+            else:
+                paths, select, label = _load_entry_paths(root, entry)
+                relative = [_relative_path(root, path) for path in paths]
             covered_paths.update(relative)
             missing_counts = [path for path in relative if path not in token_counts]
             if missing_counts:
@@ -834,7 +1016,64 @@ def _clean_link_target(raw: str) -> str:
         target = target[1 : target.index(">")]
     elif " " in target:
         target = target.split(" ", 1)[0]
-    return unquote(target.strip())
+    return target.strip()
+
+
+def _heading_slug(heading: str) -> str:
+    """Slug rendered heading text, retaining GitHub's consecutive hyphens."""
+    text = _MARKDOWN_LINK_RE.sub(r"\1", heading)
+    # A code span can contain literal tag names and paired underscores.
+    text = _CODE_SPAN_RE.sub(lambda m: html.escape(m[2]).replace("_", "&#95;"), text)
+    text = re.sub(r"</?[A-Za-z][^>]*>", "", text)
+    text = re.sub(r"(?<!\w)(_+)(\S.*?)(?<!\s)\1(?!\w)", r"\2", text)
+    text = html.unescape(text).strip().lower()
+    return "".join(
+        char for char in text
+        if char in " -_" or unicodedata.category(char)[0] in "LMN"
+    ).replace(" ", "-")
+
+
+def _reference_lines(text: str) -> Iterable[tuple[int, str]]:
+    """Keep source line numbers while excluding fenced examples and HTML comments."""
+    last_offset = 0
+    line_number = 1
+    commented = False
+    for offset, line in markdown_lines(text):
+        line_number += text.count("\n", last_offset, offset)
+        last_offset = offset
+        if commented:
+            _, end, line = line.partition("-->")
+            commented = not end
+        line = re.sub(r"<!--.*?-->", " ", line)
+        if "<!--" in line:
+            line = line.partition("<!--")[0]
+            commented = True
+        yield line_number, line
+
+
+def _markdown_anchors(text: str) -> set[str]:
+    """Collect ATX, Setext and explicit HTML targets outside fenced examples."""
+    anchors = set()
+    headings = set()
+    previous = ""
+    for _, line in _reference_lines(text):
+        anchors.update(_HTML_ANCHOR_RE.findall(line))
+        match = re.match(r"^ {0,3}#{1,6}[ \t]+(.+)", line)
+        if match:
+            heading = re.sub(r"\s+#+\s*$", "", match[1]).strip()
+        elif previous and re.fullmatch(r" {0,3}(?:=+|-+)\s*", line):
+            heading = previous
+        else:
+            previous = line.strip()
+            continue
+        previous = ""
+        base = slug = _heading_slug(heading)
+        suffix = 0
+        while slug in headings:
+            suffix += 1
+            slug = f"{base}-{suffix}"
+        headings.add(slug)
+    return anchors | headings
 
 
 def extract_references(
@@ -844,31 +1083,31 @@ def extract_references(
     """Extract local Markdown links and report missing targets."""
     edges: list[ReferenceEdge] = []
     findings: list[Finding] = []
+    anchors: dict[str, set[str]] = {}
+    sources = {document.path: document.text for document in documents}
 
     for document in documents:
         if not document.path.endswith(".md"):
             continue
-        in_fence = False
-        for line_number, line in enumerate(document.text.splitlines(), start=1):
-            if _FENCE_RE.match(line):
-                in_fence = not in_fence
-                continue
-            if in_fence:
-                continue
-            for match in _MARKDOWN_LINK_RE.finditer(line):
-                raw_target = _clean_link_target(match.group(1))
+        for line_number, line in _reference_lines(document.text):
+            prose = _CODE_SPAN_RE.sub("code", line)
+            for match in _MARKDOWN_LINK_RE.finditer(prose):
+                raw_target = _clean_link_target(match[2])
                 if (
                     not raw_target
-                    or raw_target.startswith("#")
-                    or raw_target.startswith(_EXTERNAL_SCHEMES)
+                    or raw_target.lower().startswith((*_EXTERNAL_SCHEMES, "//"))
                     or "${" in raw_target
                     or "<" in raw_target
                 ):
                     continue
-                target_without_anchor = raw_target.split("#", 1)[0].split("?", 1)[0]
-                if not target_without_anchor:
+                destination, _, fragment = raw_target.partition("#")
+                target_without_anchor = unquote(destination.split("?", 1)[0])
+                if not target_without_anchor and not fragment:
                     continue
-                target_path = (document.absolute_path.parent / target_without_anchor).resolve()
+                target_path = (
+                    (document.absolute_path.parent / target_without_anchor).resolve()
+                    if target_without_anchor else document.absolute_path
+                )
                 try:
                     target_relative = _relative_path(root, target_path)
                 except ValueError:
@@ -882,7 +1121,7 @@ def extract_references(
                         )
                     )
                     continue
-                if not target_path.exists():
+                if target_relative not in sources and not target_path.exists():
                     findings.append(
                         Finding(
                             severity="error",
@@ -892,6 +1131,21 @@ def extract_references(
                             line=line_number,
                         )
                     )
+                    continue
+                if fragment and target_path.suffix.lower() == ".md" and not target_path.is_dir():
+                    if target_relative not in anchors:
+                        text = sources.get(target_relative)
+                        content = text if text is not None else _read_utf8(target_path)
+                        anchors[target_relative] = _markdown_anchors(content)
+                    if unquote(fragment) not in anchors[target_relative]:
+                        findings.append(Finding(
+                            severity="error",
+                            code="REFERENCE_ANCHOR_MISSING",
+                            message=f"Markdown anchor does not exist: {raw_target}",
+                            path=document.path,
+                            line=line_number,
+                        ))
+                if not target_without_anchor:
                     continue
                 edges.append(
                     ReferenceEdge(
@@ -1029,7 +1283,7 @@ def _registry_ids(
     if not isinstance(source, str) or not (root / source).is_file():
         raise AuditError(f"Registry has missing source: {source}")
 
-    if kind in {"structured_markdown", "numbered_markdown"}:
+    if kind == "structured_markdown":
         pattern = config.get("entry_pattern")
         if not isinstance(pattern, str):
             raise AuditError(f"Registry {config.get('name')} needs entry_pattern")
@@ -1078,10 +1332,89 @@ def _registry_ids(
         if isinstance(value, dict):
             return set(value), source, [], None
         if isinstance(value, list):
+            id_field = config.get("id_field")
+            if id_field is not None:
+                if not isinstance(id_field, str) or not id_field:
+                    raise AuditError(
+                        f"Registry {config.get('name')} id_field must be a non-empty string"
+                    )
+                matched_ids: list[str] = []
+                for index, item in enumerate(value):
+                    if not isinstance(item, dict):
+                        raise AuditError(
+                            f"Registry {config.get('name')} item {index} is not an object"
+                        )
+                    item_id = item.get(id_field)
+                    if not isinstance(item_id, str) or not item_id.strip():
+                        raise AuditError(
+                            f"Registry {config.get('name')} item {index} has no "
+                            f"non-empty {id_field!r}"
+                        )
+                    matched_ids.append(item_id.strip())
+                duplicates = sorted(
+                    item
+                    for item, count in Counter(matched_ids).items()
+                    if count > 1
+                )
+                return set(matched_ids), source, duplicates, matched_ids
             return set(range(len(value))), source, [], None
         raise AuditError(f"Registry key {key} in {source} is not a collection")
 
+    if kind == "line_collection":
+        values = [
+            line.strip()
+            for line in _read_utf8(root / source).splitlines()
+            if line.strip()
+        ]
+        duplicates = sorted(
+            item for item, count in Counter(values).items() if count > 1
+        )
+        return set(values), source, duplicates, values
+
     raise AuditError(f"Unsupported registry kind: {kind}")
+
+
+def _registry_projection_ids(
+    root: Path,
+    registry_name: str,
+    config: dict[str, Any],
+) -> tuple[set[str], str, list[str]] | None:
+    """Extract one declared Markdown projection of canonical registry ids."""
+    projection = config.get("projection")
+    if projection is None:
+        return None
+    if not isinstance(projection, dict):
+        raise AuditError(
+            f"Registry {registry_name} projection must be an object"
+        )
+    source = projection.get("source")
+    if not isinstance(source, str) or not (root / source).is_file():
+        raise AuditError(
+            f"Registry {registry_name} projection has missing source: {source}"
+        )
+    pattern = projection.get("entry_pattern")
+    if not isinstance(pattern, str):
+        raise AuditError(
+            f"Registry {registry_name} projection needs entry_pattern"
+        )
+    try:
+        regex = re.compile(pattern, re.MULTILINE)
+    except re.error as exc:
+        raise AuditError(
+            f"Invalid registry projection entry_pattern: {exc}"
+        ) from exc
+    if "id" not in regex.groupindex:
+        raise AuditError(
+            f"Registry {registry_name} projection entry_pattern needs an id group"
+        )
+    matched_ids = [
+        match.group("id")
+        for match in regex.finditer(_read_utf8(root / source))
+    ]
+    duplicates = sorted(
+        item for item, count in Counter(matched_ids).items() if count > 1
+    )
+    return set(matched_ids), source, duplicates
 
 
 def _registry_count_claims(paragraph: Paragraph, nouns: list[str]) -> list[int]:
@@ -1126,6 +1459,38 @@ def audit_registries(
                     path=source,
                 )
             )
+        projection = _registry_projection_ids(root, name, config)
+        projection_source: str | None = None
+        projection_ids: set[str] | None = None
+        projection_duplicates: list[str] = []
+        if projection is not None:
+            projection_ids, projection_source, projection_duplicates = projection
+            for duplicate_id in projection_duplicates:
+                findings.append(
+                    Finding(
+                        severity="error",
+                        code="REGISTRY_PROJECTION_ID_DUPLICATE",
+                        message=(
+                            f"{name} projection repeats id {duplicate_id!r}"
+                        ),
+                        path=projection_source,
+                    )
+                )
+            canonical_ids = {str(item) for item in ids}
+            missing_ids = sorted(canonical_ids - projection_ids)
+            extra_ids = sorted(projection_ids - canonical_ids)
+            if missing_ids or extra_ids:
+                findings.append(
+                    Finding(
+                        severity="error",
+                        code="REGISTRY_PROJECTION_MISMATCH",
+                        message=(
+                            f"{name} projection differs from its registry; "
+                            f"missing={missing_ids}, extra={extra_ids}"
+                        ),
+                        path=projection_source,
+                    )
+                )
         expected_order: list[str] | None = None
         expected_ids: set[str] | None = None
         if config.get("kind") == "structured_markdown":
@@ -1354,30 +1719,222 @@ def audit_registries(
                 "expected_entries": len(expected_ids) if expected_ids is not None else None,
                 "index_labels": index_labels,
                 "index_targets": index_targets,
+                "projection": (
+                    {
+                        "source": projection_source,
+                        "entries": len(projection_ids),
+                        "duplicate_ids": projection_duplicates,
+                    }
+                    if projection_ids is not None
+                    else None
+                ),
                 "claims": sorted(claims, key=lambda item: (item["path"], item["line"])),
             }
         )
     return sorted(reports, key=lambda item: item["name"]), findings
 
 
-def _has_schema_grammar_signal(line: str, schema_field: str) -> bool:
-    heading = _SCHEMA_HEADING_RE.match(line)
-    return bool(
-        (heading and heading.group(1) == schema_field)
-        or re.search(r"\b(formats?|grammars?|schemas?|syntaxes?|keys?|values?)\b", line, re.I)
-        or re.search(r"P<NN>\s*:", line)
-        or re.search(rf"{re.escape(schema_field)}\s*[:=]", line)
-        or re.search(rf'"{re.escape(schema_field)}"\s*:', line)
-        or (" | " in line and re.search(r"<[^>]+>", line))
+def _schema_fingerprint(payload: Any) -> str:
+    serialized = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
     )
+    return hashlib.sha1(serialized.encode("utf-8")).hexdigest()[:12]
+
+
+def _schema_field_pattern(schema_field: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?<![A-Za-z0-9_]){re.escape(schema_field)}(?![A-Za-z0-9_])"
+    )
+
+
+def _schema_owner_fragments(value: Any, schema_field: str) -> list[dict[str, Any]]:
+    """Extract stable, field-local fragments from a JSON schema owner."""
+    field_re = _schema_field_pattern(schema_field)
+    negative_field_re = re.compile(
+        rf"\(\?!{re.escape(schema_field)}(?:\\?\$)?\)"
+    )
+    fragments: list[dict[str, Any]] = []
+
+    def walk(item: Any, path: tuple[str, ...]) -> None:
+        if isinstance(item, dict):
+            direct_rule = any(
+                isinstance(child, str)
+                and field_re.search(negative_field_re.sub("", child))
+                for key, child in item.items()
+                if key != schema_field
+            )
+            if direct_rule:
+                fragments.append(
+                    {
+                        "kind": "rule",
+                        "path": "/".join(path),
+                        "value": item,
+                    }
+                )
+                return
+
+            for key, child in item.items():
+                child_path = (*path, str(key))
+                if key == schema_field:
+                    fragments.append(
+                        {
+                            "kind": "definition",
+                            "path": "/".join(child_path),
+                            "value": child,
+                        }
+                    )
+                    continue
+                walk(child, child_path)
+            return
+
+        if not isinstance(item, list):
+            return
+        for child in item:
+            if isinstance(child, str) and child == schema_field:
+                fragments.append(
+                    {
+                        "kind": "membership",
+                        "path": "/".join(path),
+                        "value": child,
+                    }
+                )
+                continue
+            child_path = path
+            if isinstance(child, dict):
+                semantic_id = child.get("id")
+                if isinstance(semantic_id, str) and semantic_id:
+                    child_path = (*path, f"id={semantic_id}")
+            walk(child, child_path)
+
+    walk(value, ())
+    unique = {
+        json.dumps(
+            fragment,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ): fragment
+        for fragment in fragments
+    }
+    return [unique[key] for key in sorted(unique)]
+
+
+def _schema_owner_fingerprint(
+    source_path: Path,
+    source_text: str,
+    schema_field: str,
+) -> str:
+    """Fingerprint only the owner's field-related contract fragments."""
+    if source_path.suffix.casefold() == ".json":
+        try:
+            payload = json.loads(source_text)
+        except json.JSONDecodeError as exc:
+            raise AuditError(f"Invalid JSON schema owner {source_path}: {exc}") from exc
+
+        fragments = _schema_owner_fragments(payload, schema_field)
+        if not fragments:
+            raise AuditError(
+                f"Schema owner {source_path} has no fingerprintable contract "
+                f"for {schema_field}"
+            )
+        return _schema_fingerprint(fragments)
+
+    field_re = _schema_field_pattern(schema_field)
+    lines: list[str] = []
+    in_fence = False
+    for line in source_text.splitlines():
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if not in_fence and field_re.search(line):
+            lines.append(line.strip())
+    if not lines:
+        raise AuditError(
+            f"Schema owner {source_path} has no fingerprintable contract "
+            f"for {schema_field}"
+        )
+    return _schema_fingerprint(lines)
+
+
+def _has_schema_grammar_signal(line: str, schema_field: str) -> bool:
+    """Detect field-local grammar text without treating unrelated key prose as syntax."""
+    heading = _SCHEMA_HEADING_RE.match(line)
+    if heading and heading.group(1) == schema_field:
+        return True
+
+    field_re = _schema_field_pattern(schema_field)
+    for match in field_re.finditer(line):
+        before = line[max(0, match.start() - 160) : match.start()]
+        after = line[match.end() : match.end() + 240]
+        context = f"{before} {schema_field} {after}"
+        if re.match(r'''\s*[`*'\"]*\s*[:=]''', after):
+            return True
+        if re.search(
+            r"\b(?:"
+            r"grammars?|syntaxes?|formats?|schemas?|key formats?|"
+            r"allowed values?|one of|uses? one|accepts? only|followed by"
+            r")\b",
+            context,
+            re.I,
+        ):
+            return True
+        if re.search(r"\bas\s+`?<[^>]+>", context, re.I):
+            return True
+        if re.search(r"(?:P<NN>|<[^>\n]+>)\s*:", context):
+            return True
+        if re.search(
+            r"\b(?:writes?|written|records?|recorded|declares?|declared|"
+            r"projects?|projected|assigns?|assigned|emits?|emitted|authors?|"
+            r"authored)\b.{0,140}$",
+            before,
+            re.I,
+        ):
+            return True
+        if re.search(
+            r"^.{0,140}\b(?:is|are|must be|may be)?\s*(?:written|recorded|"
+            r"declared|projected|assigned|emitted|authored)\b",
+            after,
+            re.I,
+        ):
+            return True
+    return False
+
+
+def _schema_projection(
+    schema_field: str,
+    path: str,
+    sites: list[dict[str, Any]],
+) -> dict[str, Any]:
+    fingerprint = _schema_fingerprint(
+        {
+            "field": schema_field,
+            "path": path,
+            "lines": [site["text"] for site in sites],
+        }
+    )
+    return {
+        "path": path,
+        "fingerprint": fingerprint,
+        "definition_candidates": [
+            {
+                "line": site["line"],
+                "excerpt": site["text"].strip()[:240],
+            }
+            for site in sites
+        ],
+    }
 
 
 def audit_schema_grammars(
     root: Path,
     configs: list[dict[str, Any]],
     documents: list[Document],
+    manifest_label: str,
 ) -> tuple[list[dict[str, Any]], list[Finding]]:
-    """Surface fields with grammar-like definitions in multiple non-owner files."""
+    """Surface open grammar projections and validate accepted projections."""
     findings: list[Finding] = []
     results: list[dict[str, Any]] = []
     document_map = {document.path: document for document in documents}
@@ -1395,6 +1952,10 @@ def audit_schema_grammars(
         else:
             raise AuditError("schema_grammars fields must be a list when present")
         scan_patterns = config.get("scan", ["skills/ppt-master/**/*.md"])
+        accepted_by_field = {
+            str(entry["field"]): entry for entry in config.get("accepted", [])
+        }
+        processed_accepted_fields: set[str] = set()
 
         for schema_field in fields:
             owner_defines_field = any(
@@ -1409,7 +1970,12 @@ def audit_schema_grammars(
                 raise AuditError(
                     f"Schema owner {source} does not define configured field {schema_field}"
                 )
-            sites: list[dict[str, Any]] = []
+            owner_fingerprint = _schema_owner_fingerprint(
+                root / source,
+                source_text,
+                schema_field,
+            )
+            sites_by_path: dict[str, list[dict[str, Any]]] = defaultdict(list)
             field_re = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(schema_field)}(?![A-Za-z0-9_])")
             for path, document in sorted(document_map.items()):
                 if path == source or not _matches_any(path, scan_patterns):
@@ -1423,34 +1989,166 @@ def audit_schema_grammars(
                         continue
                     if not _has_schema_grammar_signal(line, schema_field):
                         continue
-                    sites.append(
+                    sites_by_path[path].append(
                         {
-                            "path": path,
                             "line": line_number,
-                            "excerpt": line.strip()[:240],
+                            "text": line,
                         }
                     )
 
-            unique_files = sorted({site["path"] for site in sites})
-            if not unique_files:
+            projections = {
+                path: _schema_projection(schema_field, path, sites)
+                for path, sites in sorted(sites_by_path.items())
+            }
+            accepted_config = accepted_by_field.get(schema_field)
+            if accepted_config is not None:
+                processed_accepted_fields.add(schema_field)
+            owner_matches = bool(
+                accepted_config is not None
+                and accepted_config["owner_fingerprint"] == owner_fingerprint
+            )
+            if accepted_config is not None and not owner_matches:
+                findings.append(
+                    Finding(
+                        severity="error",
+                        code="SCHEMA_ACCEPTED_STALE",
+                        message=(
+                            f"schema_grammars accepted owner fingerprint for "
+                            f"{schema_field} is stale; expected "
+                            f"{accepted_config['owner_fingerprint']}, current "
+                            f"{owner_fingerprint}"
+                        ),
+                        path=manifest_label,
+                        related=[source],
+                    )
+                )
+
+            configured_projections = {
+                projection["path"]: projection
+                for projection in (
+                    accepted_config.get("projections", [])
+                    if accepted_config is not None
+                    else []
+                )
+            }
+            open_projections: list[dict[str, Any]] = []
+            accepted_projections: list[dict[str, Any]] = []
+            stale_projections: list[dict[str, Any]] = []
+            for path, projection in projections.items():
+                configured = configured_projections.get(path)
+                projection_matches = bool(
+                    configured is not None
+                    and configured["fingerprint"] == projection["fingerprint"]
+                )
+                if owner_matches and projection_matches:
+                    accepted_projections.append(
+                        {
+                            **projection,
+                            "role": configured["role"],
+                            "reason": configured["reason"],
+                        }
+                    )
+                    continue
+
+                if configured is None:
+                    open_projections.append(projection)
+                    first_line = projection["definition_candidates"][0]["line"]
+                    findings.append(
+                        Finding(
+                            severity="warning",
+                            code="SCHEMA_MULTIDEF_CANDIDATE",
+                            message=(
+                                f"{source} owns {schema_field}, but this file carries "
+                                "an unaccepted grammar-like projection"
+                            ),
+                            path=path,
+                            line=first_line,
+                            related=[source],
+                        )
+                    )
+                    continue
+
+                stale_projections.append(
+                    {
+                        **projection,
+                        "role": configured["role"],
+                        "reason": configured["reason"],
+                        "expected_fingerprint": configured["fingerprint"],
+                        "stale_reason": (
+                            "owner_fingerprint" if not owner_matches else "fingerprint"
+                        ),
+                    }
+                )
+                if owner_matches and not projection_matches:
+                    findings.append(
+                        Finding(
+                            severity="error",
+                            code="SCHEMA_ACCEPTED_STALE",
+                            message=(
+                                f"schema_grammars accepted projection fingerprint "
+                                f"for {schema_field} at {path} is stale; expected "
+                                f"{configured['fingerprint']}, current "
+                                f"{projection['fingerprint']}"
+                            ),
+                            path=manifest_label,
+                            related=[source, path],
+                        )
+                    )
+
+            if owner_matches:
+                for path, configured in configured_projections.items():
+                    if path in projections:
+                        continue
+                    stale_projections.append(
+                        {
+                            "path": path,
+                            "fingerprint": None,
+                            "definition_candidates": [],
+                            "role": configured["role"],
+                            "reason": configured["reason"],
+                            "expected_fingerprint": configured["fingerprint"],
+                            "stale_reason": "missing",
+                        }
+                    )
+                    findings.append(
+                        Finding(
+                            severity="error",
+                            code="SCHEMA_ACCEPTED_STALE",
+                            message=(
+                                f"schema_grammars accepted projection for "
+                                f"{schema_field} at {path} no longer exists"
+                            ),
+                            path=manifest_label,
+                            related=[source, path],
+                        )
+                    )
+
+            if not projections and accepted_config is None:
                 continue
             results.append(
                 {
                     "field": schema_field,
                     "owner": source,
-                    "definition_candidates": sites,
+                    "owner_fingerprint": owner_fingerprint,
+                    "open": open_projections,
+                    "accepted": accepted_projections,
+                    "stale": stale_projections,
                 }
             )
+
+        for schema_field in sorted(
+            set(accepted_by_field) - processed_accepted_fields
+        ):
             findings.append(
                 Finding(
-                    severity="warning",
-                    code="SCHEMA_MULTIDEF_CANDIDATE",
+                    severity="error",
+                    code="SCHEMA_ACCEPTED_STALE",
                     message=(
-                        f"owns {schema_field}, but {len(unique_files)} non-owner "
-                        "files carry grammar-like text for it"
+                        f"schema_grammars accepted field {schema_field} is no "
+                        "longer configured for this owner"
                     ),
-                    path=source,
-                    related=unique_files,
+                    path=manifest_label,
+                    related=[source],
                 )
             )
     results.sort(key=lambda item: item["field"])
@@ -1479,6 +2177,15 @@ def run_audit(
     encoding_name = str(manifest["encoding"])
     paths = discover_documents(root, manifest["documents"])
     documents = count_documents(root, paths, encoding_name)
+    generated_documents = count_generated_documents(root, manifest["documents"], encoding_name)
+    generated_ids = {document.path for document in generated_documents}
+    overlap_generated = generated_ids & {document.path for document in documents}
+    if overlap_generated:
+        raise AuditError(
+            "documents.generated id collides with corpus file: "
+            + ", ".join(sorted(overlap_generated))
+        )
+    documents.extend(generated_documents)
     token_counts = {document.path: document.tokens for document in documents}
     findings: list[Finding] = []
     try:
@@ -1515,6 +2222,7 @@ def run_audit(
         token_counts,
         manifest_label,
         registry_members,
+        generated_ids=generated_ids,
     )
     findings.extend(load_findings)
 
@@ -1584,14 +2292,6 @@ def run_audit(
                 message=f"Found {exact_total} cross-file exact paragraph groups",
             )
         )
-    if near_total:
-        findings.append(
-            Finding(
-                severity="warning",
-                code="DUPLICATE_NEAR_CANDIDATES",
-                message=f"Found {near_total} cross-file near-duplicate paragraph pairs",
-            )
-        )
 
     references, reference_findings = extract_references(root, documents)
     findings.extend(reference_findings)
@@ -1635,6 +2335,7 @@ def run_audit(
         root,
         manifest.get("schema_grammars", []),
         documents,
+        manifest_label,
     )
     findings.extend(schema_findings)
 
@@ -1693,7 +2394,7 @@ def render_text(report: dict[str, Any]) -> str:
     lines = [
         "PPT Master Prompt Audit",
         "=======================",
-        "Manifest: audit-only | runtime loading: disabled | budgets: current growth ceilings",
+        "Manifest: audit-only | runtime loading: disabled | budgets: fixed upper bounds",
         (
             f"Corpus: {summary['files']} files | {summary['tokens']} tokens "
             f"(budget {summary['max_tokens']})"
@@ -1723,6 +2424,11 @@ def render_text(report: dict[str, Any]) -> str:
 
     references = report["references"]
     duplicates = report["duplicates"]
+    schema_open = sum(len(item["open"]) for item in report["schema_grammars"])
+    schema_accepted = sum(
+        len(item["accepted"]) for item in report["schema_grammars"]
+    )
+    schema_stale = sum(len(item["stale"]) for item in report["schema_grammars"])
     near_summary = (
         (
             f"{duplicates['near_total']} near pair(s) + "
@@ -1748,7 +2454,10 @@ def render_text(report: dict[str, Any]) -> str:
                 f"  authority candidates: {len(references['authority_candidates'])} edge(s), "
                 f"{len(references['authority_candidate_cycles'])} candidate cycle(s)"
             ),
-            f"  schema multi-definition candidates: {len(report['schema_grammars'])}",
+            (
+                f"  schema grammar projections: {schema_open} open + "
+                f"{schema_accepted} accepted + {schema_stale} stale"
+            ),
         ]
     )
     if duplicates["exact"]:

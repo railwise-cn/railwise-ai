@@ -1,25 +1,29 @@
+<p align="right">🌐 <b>中文</b> · <a href="README_EN.md"><b>English README →</b></a> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a> · <a href="README_ES.md">Español</a></p>
+
 <div align="center">
 
-# 女娲.skill
+# 女娲.skill · Nuwa
 
 <p align="center">
-  <img src="assets/hero.gif" alt="nuwa-skill Hero Animation" />
+  <img src="assets/hero.gif" alt="女娲.skill 宣传动画" />
   <br/>
-  <sub>动画由 <a href="https://github.com/alchaincyf/huashu-design">huashu-design</a> skill 制作</sub>
+  <sub>动画由 huashu-motion 制作，女娲形象与每一种画风都由代码绘制</sub>
 </p>
 
-> *「你想蒸馏的下一个员工，何必是同事」*
+> *「你想蒸馏的下一个员工，何必是同事」*<br>
+> *"The next person you want to distill doesn't have to be a colleague."*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Standard-green)](https://agentskills.io)
 [![skills.sh](https://img.shields.io/badge/skills.sh-Compatible-blue)](https://skills.sh)
-[![Multi-Runtime](https://img.shields.io/badge/Runtime-Claude%20Code%20·%20Codex%20·%20Cursor%20·%20OpenClaw%20·%20Hermes-blueviolet)](#安装)
+[![Multi-Runtime](https://img.shields.io/badge/Runtime-Claude%20Code%20·%20Codex%20·%20Cursor%20·%20OpenClaw%20·%20Hermes%20·%20DeepSeek%20Harness-blueviolet)](#安装)
 
 <br>
 
-**女娲帮你蒸馏任何人的思维方式，让乔布斯、马斯克、芒格、费曼都给你打工。**
+**女娲帮你蒸馏任何人的思维方式，让乔布斯、马斯克、芒格、费曼都给你打工。**<br>
+<sub>Nuwa distills how anyone thinks: their mental models, decision heuristics and voice. Type a name; it researches, extracts and validates on its own.</sub>
 
-<sub>基于开放的 [Agent Skills 协议](https://agentskills.io)，可在 Claude Code、Codex、Cursor、OpenClaw、Hermes Agent、CodeBuddy、Workbuddy、Gemini CLI、OpenCode 等 50+ 兼容 runtime 中运行。</sub>
+<sub>基于开放的 [Agent Skills 协议](https://agentskills.io)，可在 Claude Code、Codex、Cursor、OpenClaw、Hermes Agent、CodeBuddy、Workbuddy、Gemini CLI、OpenCode、DeepSeek Harness 等 50+ 兼容 runtime 中运行。</sub>
 
 <br>
 
@@ -27,13 +31,10 @@
 那何必蒸馏同事？去蒸馏乔布斯、芒格、费曼、马斯克。<br>
 只需输入一个名字，女娲自动完成调研、提炼、验证全流程。
 
-[看效果](#效果示例) · [安装](#安装) · [它蒸馏了什么](#女娲蒸馏了什么) · [工作原理](#工作原理) · [不想自己蒸馏？试试 Bloome](#不想自己蒸馏试试-bloome)
+[看效果](#效果示例) · [安装](#安装) · [它蒸馏了什么](#女娲蒸馏了什么) · [工作原理](#工作原理)
 
 <br>
 
-**其他语言 / Other Languages:**
-
-[English](README_EN.md) · [日本語](README_JA.md) · [한국어](README_KO.md) · [Español](README_ES.md)
 
 <br>
 
@@ -41,9 +42,13 @@
 
 </div>
 
+> 🌐 **官方图文指南 & 安装速查**：[中文指南 →](https://www.huasheng.ai/skills/nuwa-skill/?utm_source=github&utm_medium=readme&utm_campaign=nuwa-skill) ｜ [English Guide →](https://www.huasheng.ai/en/skills/nuwa-skill/?utm_source=github&utm_medium=readme&utm_campaign=nuwa-skill)
+
 ---
 
-## 效果示例
+<a name="效果示例"></a>
+
+## 效果示例 · Examples
 
 ```
 用户      ❯ 我同时想做自媒体、写书、做独立开发，精力完全不够
@@ -97,17 +102,9 @@ Naval     ❯ 你列了三个欲望。每个欲望都是你跟不快乐签的一
 
 ---
 
-## 不想自己蒸馏？试试 Bloome
+<a name="安装"></a>
 
-[<img src="bloome-advisors.jpg" alt="Bloome - 让他们成为你的智囊团" width="720">](https://www.bloome.im/?utm_source=huashu-leon-202605&utm_medium=github&utm_campaign=nuwa-skill)
-
-想随时找乔布斯和张小龙聊产品？和芒格聊投资？
-
-[Bloome](https://www.bloome.im/?utm_source=huashu-leon-202605&utm_medium=github&utm_campaign=nuwa-skill) —— 让他们成为你的智囊团，人和多个 Agent 在同一个对话里协作。[www.bloome.im](https://www.bloome.im/?utm_source=huashu-leon-202605&utm_medium=github&utm_campaign=nuwa-skill)
-
----
-
-## 安装
+## 安装 · Install
 
 女娲基于开放的 [Agent Skills](https://agentskills.io) 协议，可在任何 skills-compatible 的 AI agent runtime 中运行。
 
@@ -138,6 +135,7 @@ npx skills add alchaincyf/nuwa-skill
 | Codex CLI | `~/.codex/skills/nuwa-skill/` |
 | Cursor | `~/.cursor/skills/nuwa-skill/` |
 | OpenClaw | `~/.openclaw/workspace/skills/nuwa-skill/` |
+| DeepSeek Harness | `~/.dsh/skills/nuwa-skill/` |
 | Hermes Agent | 跑 `tools/install_hermes_skill.py` |
 | 其他 runtime | clone 到对应 runtime 的 `skills/` 目录 |
 
@@ -146,6 +144,16 @@ git clone https://github.com/alchaincyf/nuwa-skill <上面对应的路径>
 ```
 
 </details>
+
+### DeepSeek Harness 插件
+
+女娲也是一个 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，一行命令装进你的 profile（以 `web` 为例），重新启动 DSH 后生效：
+
+```bash
+dsh plugin --profile web add github:alchaincyf/nuwa-skill
+```
+
+卸载：`dsh plugin --profile web remove huashu-nuwa`。在 DSH 里蒸馏出的人物 Skill 会写进项目的 `.dsh/skills/`，DSH 会自动加载。
 
 ### 方式三：作为参考资料使用
 
@@ -173,7 +181,9 @@ git clone https://github.com/alchaincyf/nuwa-skill <上面对应的路径>
 
 ---
 
-## 女娲蒸馏了什么
+<a name="女娲蒸馏了什么"></a>
+
+## 女娲蒸馏了什么 · What Nuwa distills
 
 蒸馏各领域最强的人，需要提取比日常工作习惯更深的东西。女娲提取五层：
 
@@ -199,9 +209,11 @@ git clone https://github.com/alchaincyf/nuwa-skill <上面对应的路径>
 
 ---
 
-## 已蒸馏人物
+<a name="已蒸馏人物"></a>
 
-女娲已蒸馏了13位人物 + 1个主题。每个都是独立的、可直接安装使用的Skill，全部基于 Agent Skills 协议，可在 Claude Code / Codex / Cursor / OpenClaw / Hermes 等 runtime 通用：
+## 已蒸馏人物 · Distilled people
+
+女娲已蒸馏了14位人物 + 1个主题。每个都是独立的、可直接安装使用的Skill，全部基于 Agent Skills 协议，可在 Claude Code / Codex / Cursor / OpenClaw / Hermes 等 runtime 通用：
 
 ### 人物Skill
 
@@ -219,6 +231,8 @@ git clone https://github.com/alchaincyf/nuwa-skill <上面对应的路径>
 | **费曼** | 学习/教学/科学思维 | [feynman-skill](https://github.com/alchaincyf/feynman-skill) | `npx skills add alchaincyf/feynman-skill` |
 | **纳瓦尔** | 财富/杠杆/人生哲学 | [naval-skill](https://github.com/alchaincyf/naval-skill) | `npx skills add alchaincyf/naval-skill` |
 | **塔勒布** | 风险/反脆弱/不确定性 | [taleb-skill](https://github.com/alchaincyf/taleb-skill) | `npx skills add alchaincyf/taleb-skill` |
+| **张雪峰** | 教育选择/职业规划/阶层流动 | [zhangxuefeng-skill](https://github.com/alchaincyf/zhangxuefeng-skill) | `npx skills add alchaincyf/zhangxuefeng-skill` |
+| **孙宇晨** | 营销/注意力经济/叙事操控 | [仓库内examples/](examples/sun-yuchen-perspective/) | 复制 `examples/sun-yuchen-perspective/` 到skills目录 |
 
 ### 主题Skill
 
@@ -228,11 +242,28 @@ git clone https://github.com/alchaincyf/nuwa-skill <上面对应的路径>
 
 人物Skill蒸馏一个人的思维方式；主题Skill蒸馏一个领域的方法论。每个仓库都包含完整的调研数据和效果示例对话。
 
+🧪 **保真度评分卡**：15个官方Skill已全部通过独立双agent盲测（立场一致性/风格辨识度/边缘诚实度/来源透明度/结构完整度，方法论见 [references/fidelity-scorecard.md](references/fidelity-scorecard.md)），**全员A级（≥85分）**。各分数：MrBeast/纳瓦尔/塔勒布/乔布斯/Karpathy/Paul Graham/张雪峰 97 · 芒格/费曼/X导师 96 · 特朗普 95 · Ilya 94 · 张一鸣 93 · 孙宇晨 91 · 马斯克 89。完整评分卡见各skill目录内的 `FIDELITY.md`。
+
 想蒸馏不在列表里的人或主题？安装女娲，说「蒸馏一个XXX」就行。
 
 ---
 
-## 达尔文.skill：让所有Skill持续进化
+<a name="贡献与社区"></a>
+
+## 贡献与社区 · Contribute
+
+女娲的生态由社区一起长大，但走两条不同的路：
+
+- **`SKILL.md` 是核心资产，不接受外部PR改动**。发现方法论的bug或改进点→开issue讨论，被采纳的想法由维护者实现并在commit中致谢（先例见PR #59）
+- **社区蒸馏的人物skill走 [COMMUNITY.md](COMMUNITY.md) 索引**：放你自己的仓库（star归你），跑一遍[保真度评分卡](references/fidelity-scorecard.md)拿到B级以上，提一行PR即可收录
+
+完整规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。社区已有的合集、多人格编排和主题应用，见 [COMMUNITY.md](COMMUNITY.md)。
+
+---
+
+<a name="达尔文skill让所有skill持续进化"></a>
+
+## 达尔文.skill：让所有Skill持续进化 · Darwin.skill: keep every skill evolving
 
 <div align="center">
 
@@ -252,29 +283,39 @@ npx skills add alchaincyf/darwin-skill
 
 ---
 
-## 工作原理
+<a name="工作原理"></a>
 
-输入一个名字后，女娲做四件事：
+## 工作原理 · How it works
 
-**1. 六路并行采集**——著作、播客/访谈、社交媒体、批评者视角、决策记录、人生时间线，6个Agent同时跑，各自存档。
+输入一个名字后，女娲做五件事：
 
-**2. 三重验证提炼**——一个观点要被收录为心智模型，必须：跨2+个领域出现过（不是随口一说）、能推断对新问题的立场（有预测力）、不是所有聪明人都会这么想（有排他性）。三个都过才收录。
+**1. 先写先验快照**——调研之前，先把模型不查资料就知道的内容写下来。之后的调研只找三种东西：推翻它的、比它深的、它没有的。模型本来就答得出的内容，不占Skill的篇幅。
 
-**3. 构建Skill**——3-7个心智模型 + 5-10条决策启发式 + 表达DNA + 价值观与反模式 + 诚实边界，写入SKILL.md。
+**2. 采集与封存**——著作、播客/访谈、社交媒体、批评者视角、决策记录、人生时间线，各自存档。同时封存一批此人真实做过的决策和完整回答，不给提炼环节看，留到最后当考题。
 
-**4. 质量验证**——拿3个此人公开回答过的问题测试，方向一致才通过。再用1个他没讨论过的问题测试，Skill应该表现出适度不确定而非斩钉截铁。
+**3. 提炼**——5–8个招式（遇到某类问题时他具体怎么做）、3–7个心智模型、决策启发式、带出处的案例卡、至少2条常见误读、声音、张力与边界。心智模型仍要过三重验证：跨2+个领域出现过、能推断对新问题的立场、不是所有聪明人都会这么想。
 
-完整方法论在 `references/extraction-framework.md`。
+**4. 成形**——产物分三层：350行以内的SKILL.md、案例库 `references/casebook.md`、原话库 `references/voice.md`。每个Skill自带七条运行纪律，比如「材料里没有，不等于他没说过」「原话和推演分开说」。
+
+**5. 验证**——由独立agent盲测：同一组任务题，带Skill和不带Skill各答一遍，评审不知道哪份是哪份；再加封存题和边界题。结果写进FIDELITY.md，输了也照写。
+
+两种走法：能力强的模型按每一步的过关条件放手做，轻量模型照 `references/` 里的手册一步步走。v1.x 造出来的Skill可以说「升级XX」，调研底稿还在就不用重新调研。`examples/` 里芒格和乔布斯两个示例已升到v2，其余仍是v1格式。
+
+方法细节在 `references/`：`research-playbook.md`（采集）、`extraction-framework.md`（提炼）、`validation-playbook.md`（验证）。
 
 ---
 
-## 仓库结构
+<a name="仓库结构"></a>
+
+## 仓库结构 · Repository structure
 
 ```
 nuwa-skill/
 ├── SKILL.md                      # 女娲本体
 ├── references/
 │   ├── extraction-framework.md   # 提炼方法论（想深入了解看这个）
+│   ├── research-playbook.md / validation-playbook.md / diagnose-playbook.md
+│   ├── special-cases.md / fidelity-scorecard.md
 │   └── skill-template.md         # 生成Skill的模板
 └── examples/                          # 13个人物 + 1个主题，含完整调研数据
     ├── steve-jobs-perspective/        # ⭐ 乔布斯（含实战对话记录）
@@ -296,7 +337,9 @@ nuwa-skill/
 
 ---
 
-## 背后的故事
+<a name="背后的故事"></a>
+
+## 背后的故事 · The story behind it
 
 [同事.skill](https://github.com/titanwings/colleague-skill) 最近在GitHub爆火——把离职同事蒸馏成AI Skill，几天破5000星。它证明了一件事：蒸馏一个人是完全可行的。
 
@@ -310,13 +353,15 @@ nuwa-skill/
 
 ---
 
-## 关于作者
+<a name="关于作者"></a>
+
+## 关于作者 · About the author
 
 **花叔 Huashu** — AI Native Coder，独立开发者，代表作：小猫补光灯（AppStore 付费榜 Top1）
 
 | 平台 | 链接 |
 |------|------|
-| 🌐 官网 | [bookai.top](https://bookai.top) · [huasheng.ai](https://www.huasheng.ai) |
+| 🌐 官网 | [bookai.top](https://bookai.top) · [huasheng.ai](https://www.huasheng.ai) · [coderwithai.top](https://www.coderwithai.top/)（AI编程入门） |
 | 𝕏 Twitter | [@AlchainHust](https://x.com/AlchainHust) |
 | 📺 B站 | [花叔](https://space.bilibili.com/14097567) |
 | ▶️ YouTube | [@Alchain](https://www.youtube.com/@Alchain) |
@@ -325,7 +370,9 @@ nuwa-skill/
 
 <img src="wechat-qrcode.jpg" alt="公众号二维码" width="360">
 
-## 许可证
+<a name="许可证"></a>
+
+## 许可证 · License
 
 MIT — 随便用，随便改，随便造。
 
@@ -366,8 +413,12 @@ Not role-playing. Cognitive architecture extraction.
 
 **Install** (cross-runtime, auto-detects your agent): `npx skills add alchaincyf/nuwa-skill`
 
+**DeepSeek Harness**: `dsh plugin --profile web add github:alchaincyf/nuwa-skill`, then restart DSH. Remove with `dsh plugin --profile web remove huashu-nuwa`.
+
 **How it works**: Input a name → 6 parallel research agents → 40+ primary sources → triple-verified mental models → quality-validated SKILL.md
 
 **13 person skills + 1 topic skill included** — all with full research data. The Jobs example includes a complete multi-turn conversation demo.
 
 See the Chinese README above for live examples and methodology.
+
+**花叔的其他作品**：[Bird Album 鸟类图鉴](https://birdalbum.com/zh/?utm_source=github&utm_medium=readme&utm_campaign=footer-nuwa-skill)，世界上每一种鸟一张插画 · [Sea Album 海洋生物图鉴](https://seaalbum.com/zh/?utm_source=github&utm_medium=readme&utm_campaign=footer-nuwa-skill)，按颜色和类别认海洋生物 · [全部作品](https://www.huasheng.ai/works/?utm_source=github&utm_medium=readme&utm_campaign=footer-nuwa-skill)

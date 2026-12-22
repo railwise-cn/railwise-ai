@@ -1,0 +1,8 @@
+{
+  "type": "bundled",
+  "id": "document-illustrator",
+  "autoUpdate": false,
+  "installedSha": "8344815d407cc25cc04c327557f36ed839f0aaef",
+  "upstreamRepo": "op7418/Document-illustrator-skill",
+  "upstreamSource": "https://github.com/op7418/Document-illustrator-skill/tree/8344815d407cc25cc04c327557f36ed839f0aaef"
+}

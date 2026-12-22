@@ -1,8 +1,11 @@
 import { type MutableRefObject, type ReactElement, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WriteInlineCompletionSettingsV1 } from '@shared/app-settings'
+import type { DocumentComment } from '@shared/write-document'
 import type { WriteRenderSafety } from '../../write/write-render-safety'
 import type { WriteRecentEdit } from '../../write/recent-edits'
+import type { InlineDiffHunk } from '../../write/inline-diff-plugin'
+import type { CitationMatch, CitationSourceMeta } from '../../write/citation-pill-plugin'
 import type { WriteEditorSelectionState, WriteRichEditorHandle } from './WriteMarkdownEditor'
 import { WriteMarkdownEditor } from './WriteMarkdownEditor'
 import { WriteMarkdownPreview } from './WriteMarkdownPreview'
@@ -32,9 +35,27 @@ type Props = {
   editorWidth: string
   previewWidth: string
   editorAppearance: 'source' | 'live'
-  richModeActive: boolean
   richHandleRef: MutableRefObject<WriteRichEditorHandle | null>
   scrollToLine?: { line: number; token: number } | null
+  comments?: DocumentComment[]
+  activeCommentId?: string | null
+  onSelectComment?: (commentId: string) => void
+  inlineDiffHunks?: InlineDiffHunk[]
+  onAcceptDiffHunk?: (hunk: InlineDiffHunk) => void
+  onRejectDiffHunk?: (hunk: InlineDiffHunk) => void
+  onRefineDiffHunk?: (hunk: InlineDiffHunk) => void
+  citationSources?: Record<string, CitationSourceMeta>
+  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta) => void
+  onActiveLineChange?: (line: number) => void
+  citationPreview?: {
+    title: string
+    path: string
+    locationLabel: string
+    content: string
+    drifted?: boolean
+    onClose: () => void
+    onOpenSource?: () => void
+  } | null
   debouncedPreviewContent: string
   isMarkdown: boolean
   inlineCompletion: WriteInlineCompletionSettingsV1
@@ -78,9 +99,19 @@ export function WriteWorkspaceDocumentPane({
   editorWidth,
   previewWidth,
   editorAppearance,
-  richModeActive: _richModeActive,
   richHandleRef,
   scrollToLine = null,
+  comments = [],
+  activeCommentId = null,
+  onSelectComment,
+  inlineDiffHunks = [],
+  onAcceptDiffHunk,
+  onRejectDiffHunk,
+  onRefineDiffHunk,
+  citationSources = {},
+  onCitationClick,
+  onActiveLineChange,
+  citationPreview = null,
   debouncedPreviewContent,
   isMarkdown,
   inlineCompletion,
@@ -183,8 +214,63 @@ export function WriteWorkspaceDocumentPane({
               onImagePasteError={onImagePasteError}
               scrollToLine={scrollToLine}
               handleRef={richHandleRef}
+              comments={comments}
+              activeCommentId={activeCommentId}
+              onSelectComment={onSelectComment}
+              inlineDiffHunks={inlineDiffHunks}
+              onAcceptDiffHunk={onAcceptDiffHunk}
+              onRejectDiffHunk={onRejectDiffHunk}
+              onRefineDiffHunk={onRefineDiffHunk}
+              citationSources={citationSources}
+              onCitationClick={onCitationClick}
+              onActiveLineChange={onActiveLineChange}
             />
           </div>
+        ) : null}
+
+        {citationPreview ? (
+          <aside
+            data-testid="write-citation-split-preview"
+            className="flex min-h-0 min-w-[260px] max-w-[44%] flex-1 flex-col border-l border-ds-border-muted bg-ds-card"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ds-border-muted px-3 py-2 text-[12px]">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 font-semibold text-ds-ink">
+                  <span className="truncate">{citationPreview.title}</span>
+                  <span className="shrink-0 rounded bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                    {citationPreview.locationLabel}
+                  </span>
+                  {citationPreview.drifted ? (
+                    <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                      来源已变更
+                    </span>
+                  ) : null}
+                </div>
+                <div className="truncate text-[10.5px] text-ds-faint">{citationPreview.path}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {citationPreview.onOpenSource ? (
+                  <button
+                    type="button"
+                    onClick={citationPreview.onOpenSource}
+                    className="rounded-md border border-ds-border px-2 py-0.5 text-[11px] font-medium text-ds-ink hover:bg-ds-hover"
+                  >
+                    打开源文件
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={citationPreview.onClose}
+                  className="rounded-md px-2 py-0.5 text-[11px] text-ds-muted hover:bg-ds-hover hover:text-ds-ink"
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+            <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[11.5px] leading-6 text-ds-ink">
+              {citationPreview.content}
+            </pre>
+          </aside>
         ) : null}
 
         {previewVisible ? (

@@ -110,18 +110,19 @@ test('canvas smoke discovers the actual packaged callers after dependency hoisti
   })
   const packagedCallers = packagedCanvasCallerManifests(archivePaths,
     path => packageFiles.get(path), lock)
-  assert.equal(packagedCallers.length, 5)
+  assert.equal(packagedCallers.length, callers.length)
+  assert.equal(packagedCallers.length, 3)
   assert(packagedCallers.includes('node_modules/emf-converter/package.json'))
   assert(!packagedCallers.includes('node_modules/ooxml-ui/node_modules/emf-converter/package.json'))
 
   const smoke = canvasSmokeScript('/packaged/Resources', packagedCallers)
   assert(smoke.includes('node_modules/pdfjs-dist/package.json'))
   assert(smoke.includes('node_modules/ooxml-ui/node_modules/ooxml-core/package.json') || smoke.includes('node_modules/ooxml-core/package.json'))
-  assert(smoke.includes('node_modules/pptx-vanilla-viewer/node_modules/emf-converter/package.json'))
+  assert(smoke.includes('node_modules/pptx-vanilla-viewer/node_modules/emf-converter/package.json') || smoke.includes('node_modules/emf-converter/package.json'))
   assert(smoke.includes('createCanvas(8, 8)'))
   assert(smoke.includes('loadCanvas.resolve'))
   assert(smoke.includes('"1.1.0"'))
-  assert(smoke.includes('CALLERS=5'))
+  assert(smoke.includes(`CALLERS=${packagedCallers.length}`))
   assert.throws(() => canvasSmokeScript('/packaged/Resources'), /caller paths are required/)
 })
 

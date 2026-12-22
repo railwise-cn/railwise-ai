@@ -109,7 +109,7 @@ export function ReadonlyConnectorSetup({ entry, onClose, onInstall, onChanged }:
           <label className="mt-4 block text-sm">{t('readonlyConnectorAmapKeyLabel', 'Web 服务 Key')}<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} placeholder={server?.credentialRef ? t('readonlyConnectorAmapKeyPlaceholderExisting', '已保存，可填写新的 Key') : t('readonlyConnectorAmapKeyPlaceholderNew', '在高德控制台创建的 Key')} className="mt-2 h-9 w-full rounded-lg border border-ds-border bg-ds-main px-3 text-[13px]" /></label>
         </> : <>
           <p className="mt-4 text-sm leading-6">{t('readonlyConnectorZoteroSetup', '打开 Zotero，在“设置 → 高级”中允许本机应用连接。此连接器仅访问本机已同步文献。')}</p>
-          <p className="mt-3 text-xs leading-5 text-ds-muted">{t('readonlyConnectorZoteroLicense', '固定版本 0.17.0，采用 MIT AND AGPL-3.0-or-later，由用户独立从上游安装。保留完整许可证，仅启用本机只读工具。semantic、PDF 扩展和写入授权保持关闭。')}</p>
+          <p className="mt-3 text-xs leading-5 text-ds-muted">{t('readonlyConnectorZoteroLicense', '固定版本 0.18.0，采用 MIT AND AGPL-3.0-or-later，由用户独立从上游安装。保留完整许可证，仅启用本机只读工具。semantic、PDF 扩展和写入授权保持关闭。')}</p>
           {!server ? <button type="button" onClick={onInstall} className="mt-4 h-9 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium transition hover:bg-ds-hover">{t('readonlyConnectorReviewInstall', '审阅并安装')}</button> : null}
         </>}
         <div className="mt-5 flex flex-wrap gap-2.5">

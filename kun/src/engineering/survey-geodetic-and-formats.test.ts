@@ -526,4 +526,55 @@ describe('Domestic-Standard Dual-Network Geodetic Engine, Universal Formats & AI
       eng.close()
     }
   })
+
+  it('unifies SurveyService traverse & triangulation with analytic Jacobian, automatic approximate coordinates, and explicit NE coordinateOrder', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'workwise-unified-ne-'))
+    const service = new SurveyService({ rootDir: root })
+    try {
+      // Canonical Chinese NE traverse: X=North, Y=East, startAzimuthDeg=0 (due North: +X), turn=90 deg clockwise -> due East (+Y)!
+      // Deliberately OMIT approximate coordinates on unknown point P!
+      const rawJson = JSON.stringify({
+        format: 'workwise-survey-network',
+        formatVersion: 1,
+        network: {
+          networkType: 'traverse',
+          unit: 'm',
+          knownPoints: [
+            { id: 'A', pointClass: 'known', x: 1000, y: 2000, known: true },
+            { id: 'B', pointClass: 'known', x: 1100, y: 2100, known: true }
+          ],
+          unknownPoints: [
+            { id: 'P', pointClass: 'unknown', known: false } // Missing approx x, y -> auto-computed!
+          ],
+          observations: [
+            { id: 'A-P', type: 'distance', from: 'A', to: 'P', value: 100, unit: 'm', sigma: 0.002, sigmaUnit: 'm' },
+            { id: 'P-B', type: 'distance', from: 'P', to: 'B', value: 100, unit: 'm', sigma: 0.002, sigmaUnit: 'm' },
+            { id: 'turn-P', type: 'angle', station: 'P', left: 'A', right: 'B', value: 270, unit: 'deg', sigma: 2, sigmaUnit: 'arcsec' }
+          ],
+          instrumentParameters: { startAzimuthDeg: 0, endAzimuthDeg: 90, coordinateOrder: 1 } // 1 = canonical NE!
+        }
+      })
+      const net = await service.importNetwork({
+        projectId: 'unified-ne-traverse',
+        expectedRevision: 0,
+        idempotencyKey: 'unified-ne-traverse-import',
+        networkType: 'traverse',
+        name: 'ne-traverse.json',
+        referenceDeclaration: { coordinateSystem: 'CGCS2000-NE-TEST' },
+        dataBase64: Buffer.from(rawJson, 'utf8').toString('base64')
+      })
+      const validated = service.validateNetwork(net.id, { expectedRevision: net.revision, idempotencyKey: 'unified-ne-traverse-val' })
+      expect(validated.qualityStatus).toBe('validated')
+      const adj = service.createAdjustment({ networkId: net.id, expectedRevision: validated.revision, idempotencyKey: 'unified-ne-traverse-adj' })
+      expect(adj.run.status).toBe('completed')
+      const pAdj = adj.result.points.find((p) => p.id === 'P')!
+      // Under NE: A=(1000,2000) + 100m North (az=0) -> P=(1100,2000); turn right 270 deg (= left 90 deg from South -> East, az=90) + 100m -> B=(1100,2100)!
+      expect(pAdj.x).toBeCloseTo(1100, 6)
+      expect(pAdj.y).toBeCloseTo(2000, 6)
+      expect(adj.result.closure.fx).toBeCloseTo(0, 10)
+      expect(adj.result.closure.fy).toBeCloseTo(0, 10)
+    } finally {
+      service.close()
+    }
+  })
 })

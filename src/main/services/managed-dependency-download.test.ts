@@ -55,11 +55,11 @@ describe('managed dependency download', () => {
       expect(browser.license).toBe('MIT')
     }
     const source = managedDependency('browser-skill-source'), license = managedDependency('browser-skill-license')
-    expect(source.sourceUrl).toBe('https://codeload.github.com/Tencent/BrowserSkill/zip/361da1d75798b99b358dfb434b8ce1921fb90d9e')
-    expect(license.sourceUrl).toBe('https://raw.githubusercontent.com/Tencent/BrowserSkill/361da1d75798b99b358dfb434b8ce1921fb90d9e/LICENSE')
+    expect(source.sourceUrl).toBe('https://codeload.github.com/Tencent/BrowserSkill/zip/e311bc6d8d057e08551ef2efde761b9c17e96968')
+    expect(license.sourceUrl).toBe('https://raw.githubusercontent.com/Tencent/BrowserSkill/e311bc6d8d057e08551ef2efde761b9c17e96968/LICENSE')
     for (const asset of [source, license]) {
-      expect(asset.version).toBe('0.5.0')
-      expect(asset.mirrorPath).toBe(`browser-skill/0.5.0/${asset.sha256}/${asset.name}`)
+      expect(asset.version).toBe('0.7.1')
+      expect(asset.mirrorPath).toBe(`browser-skill/0.7.1/${asset.sha256}/${asset.name}`)
     }
   })
 })

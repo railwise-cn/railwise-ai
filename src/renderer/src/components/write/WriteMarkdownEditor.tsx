@@ -7,11 +7,35 @@ import { bracketMatching, indentOnInput } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { Decoration, type DecorationSet, drawSelection, EditorView, highlightActiveLine, keymap, type ViewUpdate } from '@codemirror/view'
 import { ChevronDown, ChevronUp, Replace, X } from 'lucide-react'
+import type { DocumentComment } from '@shared/write-document'
 import { buildInlineCompletionExtension, buildInlineCompletionPayload } from '../../write/inline-completion'
 import { writeMarkdownLivePreviewExtensions, writeMarkdownSourceExtensions } from '../../write/markdown-live-preview'
 import { createWriteRecentEdit, type WriteRecentEdit } from '../../write/recent-edits'
 import { sddRequirementBadgeExtension } from '../../write/sdd-requirement-plugin'
-import { filterWriteSlashCommands, type WriteSlashCommandItem } from '../../write/slash-commands'
+import {
+  filterWriteSlashCommands,
+  resolveWorkspaceEngineeringSlashCommand,
+  type WriteSlashCommandItem
+} from '../../write/slash-commands'
+import {
+  buildWriteCommentHighlightExtension,
+  resolveTrackedCommentAnchors,
+  setActiveWriteCommentEffect,
+  setWriteCommentsEffect
+} from '../../write/comment-highlight-plugin'
+import {
+  buildInlineDiffExtension,
+  clearInlineDiffEffect,
+  navigateInlineDiffHunkInView,
+  setInlineDiffHunksEffect,
+  type InlineDiffHunk
+} from '../../write/inline-diff-plugin'
+import {
+  buildCitationPillExtension,
+  setCitationSourcesEffect,
+  type CitationMatch,
+  type CitationSourceMeta
+} from '../../write/citation-pill-plugin'
 import { buildWriteTemplateShortcutExpansion } from '../../write/template-shortcuts'
 import {
   buildWriteCanonicalTermPropagationChanges,
@@ -24,6 +48,8 @@ export type WriteEditorHandle = {
   getProjectionText: () => string
   applyProjectedReplacement: (range: { from: number; to: number }, expected: string, replacement: string) => boolean
   insertAtCursor?: (text: string) => boolean
+  navigateDiffHunk?: (direction: 'prev' | 'next') => void
+  scrollToOffset?: (offset: number) => void
 }
 
 export type WriteRichEditorHandle = WriteEditorHandle
@@ -80,6 +106,20 @@ type Props = {
   requirementBadges?: boolean
   scrollToLine?: { line: number; token: number } | null
   handleRef?: MutableRefObject<WriteRichEditorHandle | null>
+  /** Review comments to highlight inline with clickable gutter pins. */
+  comments?: DocumentComment[]
+  activeCommentId?: string | null
+  onSelectComment?: (commentId: string) => void
+  /** Non-blocking inline word-level Track Changes hunks. */
+  inlineDiffHunks?: InlineDiffHunk[]
+  onAcceptDiffHunk?: (hunk: InlineDiffHunk) => void
+  onRejectDiffHunk?: (hunk: InlineDiffHunk) => void
+  onRefineDiffHunk?: (hunk: InlineDiffHunk) => void
+  /** Citation provenance freshness metadata and click jump callback. */
+  citationSources?: Record<string, CitationSourceMeta>
+  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta) => void
+  /** Active cursor line number reported for scroll-synced Outline Rail. */
+  onActiveLineChange?: (line: number) => void
 }
 
 const externalValueSyncAnnotation = Annotation.define<boolean>()
@@ -313,7 +353,8 @@ function buildEditorTheme(appearance: 'source' | 'live'): Extension {
       color: 'var(--write-selection-text, inherit)'
     },
     '.cm-gutters': {
-      display: 'none'
+      backgroundColor: 'transparent',
+      borderRight: 'none'
     },
     '.cm-activeLine': {
       backgroundColor: 'rgba(0, 0, 0, 0.025)'
@@ -407,7 +448,17 @@ export function WriteMarkdownEditor({
   onImagePasteError,
   requirementBadges = false,
   scrollToLine = null,
-  handleRef
+  handleRef,
+  comments = [],
+  activeCommentId = null,
+  onSelectComment,
+  inlineDiffHunks = [],
+  onAcceptDiffHunk,
+  onRejectDiffHunk,
+  onRefineDiffHunk,
+  citationSources = {},
+  onCitationClick,
+  onActiveLineChange
 }: Props): ReactElement {
   const { i18n } = useTranslation('common')
   const isZh = i18n.language.startsWith('zh')
@@ -452,6 +503,13 @@ export function WriteMarkdownEditor({
   const onSaveShortcutRef = useRef(onSaveShortcut)
   const onImagePasteSavedRef = useRef(onImagePasteSaved)
   const onImagePasteErrorRef = useRef(onImagePasteError)
+  const onSelectCommentRef = useRef(onSelectComment)
+  const onAcceptDiffHunkRef = useRef(onAcceptDiffHunk)
+  const onRejectDiffHunkRef = useRef(onRejectDiffHunk)
+  const onRefineDiffHunkRef = useRef(onRefineDiffHunk)
+  const onCitationClickRef = useRef(onCitationClick)
+  const onActiveLineChangeRef = useRef(onActiveLineChange)
+  const lastReportedLineRef = useRef<number>(1)
   const valueRef = useRef(value)
   const lastSelectionRef = useRef<WriteEditorSelectionState | null>(null)
   const lastEmittedValueRef = useRef<string | null>(null)
@@ -476,6 +534,12 @@ export function WriteMarkdownEditor({
   onSaveShortcutRef.current = onSaveShortcut
   onImagePasteSavedRef.current = onImagePasteSaved
   onImagePasteErrorRef.current = onImagePasteError
+  onSelectCommentRef.current = onSelectComment
+  onAcceptDiffHunkRef.current = onAcceptDiffHunk
+  onRejectDiffHunkRef.current = onRejectDiffHunk
+  onRefineDiffHunkRef.current = onRefineDiffHunk
+  onCitationClickRef.current = onCitationClick
+  onActiveLineChangeRef.current = onActiveLineChange
   valueRef.current = value
 
   useEffect(() => {
@@ -498,30 +562,43 @@ export function WriteMarkdownEditor({
       getFilePath: () => filePathRef.current,
       language: 'markdown',
       getModel: () => completionModelRef.current,
-      requestCompletion: async (context, mode) => {
+      requestCompletion: async (context, mode, signal) => {
         if (typeof window.workwise?.requestWriteInlineCompletion !== 'function') return null
-        const result = await window.workwise.requestWriteInlineCompletion(
-          buildInlineCompletionPayload(context, {
-            model: completionModelRef.current,
-            workspaceRoot: workspaceRootRef.current,
-            mode,
-            recentEdits: recentEditsRef.current
+        if (signal?.aborted) return null
+        const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `ic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+        const onAbort = (): void => {
+          void window.workwise?.cancelWriteInlineCompletion?.({ requestId })?.catch(() => undefined)
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
+        try {
+          const result = await window.workwise.requestWriteInlineCompletion({
+            requestId,
+            ...buildInlineCompletionPayload(context, {
+              model: completionModelRef.current,
+              workspaceRoot: workspaceRootRef.current,
+              mode,
+              recentEdits: recentEditsRef.current
+            })
           })
-        )
-        if (!result.ok) return null
-        if (result.action?.kind === 'edit') {
+          if (signal?.aborted || !result.ok) return null
+          if (result.action?.kind === 'edit') {
+            return {
+              text: result.action.replacement,
+              action: result.action,
+              mode
+            }
+          }
+          const completionText = result.action ? result.action.text : result.completion
+          if (!completionText) return null
           return {
-            text: result.action.replacement,
+            text: completionText,
             action: result.action,
             mode
           }
-        }
-        const completionText = result.action ? result.action.text : result.completion
-        if (!completionText) return null
-        return {
-          text: completionText,
-          action: result.action,
-          mode
+        } finally {
+          signal?.removeEventListener('abort', onAbort)
         }
       }
     })
@@ -536,6 +613,17 @@ export function WriteMarkdownEditor({
             : writeMarkdownSourceExtensions()
         ),
         findHighlightField,
+        buildWriteCommentHighlightExtension({
+          onSelectComment: (commentId) => onSelectCommentRef.current?.(commentId)
+        }),
+        buildInlineDiffExtension({
+          onAcceptHunk: (hunk) => onAcceptDiffHunkRef.current?.(hunk),
+          onRejectHunk: (hunk) => onRejectDiffHunkRef.current?.(hunk),
+          onRefineHunk: (hunk) => onRefineDiffHunkRef.current?.(hunk)
+        }),
+        buildCitationPillExtension({
+          onCitationClick: (citation, meta) => onCitationClickRef.current?.(citation, meta)
+        }),
         ...(requirementBadges ? [sddRequirementBadgeExtension()] : []),
         editableCompartment.of(buildInteractionExtensions(readOnlyRef.current, appearanceRef.current)),
         markdown({ base: markdownLanguage, codeLanguages: languages }),
@@ -666,6 +754,11 @@ export function WriteMarkdownEditor({
               lastSelectionRef.current = nextSelection
               onSelectionChangeRef.current(nextSelection)
             }
+            const activeLine = update.state.doc.lineAt(update.state.selection.main.head).number
+            if (activeLine !== lastReportedLineRef.current) {
+              lastReportedLineRef.current = activeLine
+              onActiveLineChangeRef.current?.(activeLine)
+            }
             updateSlashTriggerRef.current(update.view)
           }
           if (
@@ -784,6 +877,36 @@ export function WriteMarkdownEditor({
     })
   }, [value])
 
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const anchors = resolveTrackedCommentAnchors(view.state.doc.toString(), comments)
+    view.dispatch({
+      effects: [
+        setWriteCommentsEffect.of(anchors),
+        setActiveWriteCommentEffect.of(activeCommentId)
+      ]
+    })
+  }, [comments, activeCommentId, value])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: inlineDiffHunks.length > 0
+        ? setInlineDiffHunksEffect.of(inlineDiffHunks)
+        : clearInlineDiffEffect.of(null)
+    })
+  }, [inlineDiffHunks])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: setCitationSourcesEffect.of(citationSources)
+    })
+  }, [citationSources])
+
   const slashItems = slashState ? filterWriteSlashCommands(slashState.query) : []
   slashStateRef.current = slashState
   slashSelectedIndexRef.current = slashSelectedIndex
@@ -792,17 +915,37 @@ export function WriteMarkdownEditor({
     const view = viewRef.current
     const current = slashStateRef.current
     if (!view || !current) return
-    const { text, cursorOffset } = item.insert(new Date())
     const from = Math.min(current.from, view.state.doc.length)
     const to = Math.min(current.to, view.state.doc.length)
-    view.dispatch({
-      changes: { from, to, insert: text },
-      selection: EditorSelection.cursor(from + cursorOffset),
-      scrollIntoView: true
-    })
     setSlashState(null)
     setSlashSelectedIndex(0)
-    view.focus()
+
+    const dispatchInsert = (text: string, cursorOffset: number): void => {
+      const liveView = viewRef.current
+      if (!liveView) return
+      const safeFrom = Math.min(from, liveView.state.doc.length)
+      const safeTo = Math.min(to, liveView.state.doc.length)
+      liveView.dispatch({
+        changes: { from: safeFrom, to: safeTo, insert: text },
+        selection: EditorSelection.cursor(safeFrom + cursorOffset),
+        scrollIntoView: true
+      })
+      liveView.focus()
+    }
+
+    if (item.asyncResolve) {
+      void resolveWorkspaceEngineeringSlashCommand(item.id, {
+        workspaceRoot: workspaceRootRef.current || undefined,
+        currentFilePath: filePathRef.current || undefined
+      }).then((resolved) => {
+        const result = resolved ?? item.insert(new Date())
+        dispatchInsert(result.text, result.cursorOffset)
+      })
+      return
+    }
+
+    const { text, cursorOffset } = item.insert(new Date())
+    dispatchInsert(text, cursorOffset)
   }, [])
 
   openFindBarRef.current = (withReplace: boolean, view: EditorView) => {
@@ -946,6 +1089,21 @@ export function WriteMarkdownEditor({
         })
         view.focus()
         return true
+      },
+      navigateDiffHunk: (direction: 'prev' | 'next'): void => {
+        const view = viewRef.current
+        if (!view) return
+        navigateInlineDiffHunkInView(view, direction)
+      },
+      scrollToOffset: (offset: number): void => {
+        const view = viewRef.current
+        if (!view) return
+        const pos = Math.max(0, Math.min(view.state.doc.length, offset))
+        view.dispatch({
+          selection: EditorSelection.cursor(pos),
+          scrollIntoView: true
+        })
+        view.focus()
       }
     }
     return () => {

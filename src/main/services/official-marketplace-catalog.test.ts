@@ -11,40 +11,40 @@ import {
 
 const PINNED_NPM_COMPONENTS = {
   '@playwright/mcp': {
-    version: '0.0.86',
-    integrity: 'sha512-4SL9OSINmik3+EObCYJIxH8BkhcqqGU6CM8XIgztW015iBVR9WR6Q0xF180Ery+xuEVyyK5r6nC2bOg3zjgCoA=='
+    version: '0.0.88',
+    integrity: 'sha512-NvUihuqaANa3zfMz3wS5NmbqfgH+ZPEYOkdydz6fIeQaKXgzIZrxEE9tSjUl3JPeuLVwbo0s5LLPWPEDGjz3qQ=='
   },
   '@playwright/cli': {
-    version: '0.1.25',
-    integrity: 'sha512-v1qjq3/ssK2lf9z/+Cu0gHGXm2uDgAQwq5fWPCBM1SxkJqcB0FOyvbbsTrpPn4j4WJey8bLTYT4tEB8o4FbwBw=='
+    version: '0.1.27',
+    integrity: 'sha512-DME+yOl1kdojXje+0sOSUUNaH+/tcRD2mfOCpvS1S0vgRf+UMuq4u8phMCUUNLcfEk/S1e+Ho47S8y4OUgFm5Q=='
   },
   '@upstash/context7-mcp': {
-    version: '4.0.0',
-    integrity: 'sha512-7TlB85xbKbSHzI4G//3Qm+g8ryW11WZLd7PAOFdH5IxzAv1Yk+lcSBgDM4lDoYHXltzSwK7iUciiFNbFj7493Q=='
+    version: '4.9.15',
+    integrity: 'sha512-xRKsqgxQS2BAOXj4kD5rQUqnTYy9BzvdTHGF6umRQrabQGNHFLaKl5cbOumt/MoCQJUmTb5c9yChHb9mIOyEvQ=='
   },
   '@bytebase/dbhub': {
-    version: '1.2.0',
-    integrity: 'sha512-EaSkcaDpVTF8zOjOGEZlowSTt8jjvLG8pxJ06J1ib46mdl63ryxz4Ga+xhPR2Z6opMf7G5F2d9CWgwG53QlRSQ=='
+    version: '2.4.0',
+    integrity: 'sha512-cUH2adhs3OLR2zLB+/nbTk9yMKBMWo5w7YlBq0jZ24sv/bxBsOjHxxlrPhnjdudLJESE0L0s3JDvWjn4pSEN1Q=='
   },
   '@antv/mcp-server-chart': {
     version: '0.9.10',
     integrity: 'sha512-km14tIp6xoTw2whXpFvmm9dVlC+8G+W+uORb0xcRan+0zos8GgQl7D2Vxn+D6OEQZmSHd/vNbRP9/4vaXiBfLQ=='
   },
   '@modelcontextprotocol/server-filesystem': {
-    version: '2026.7.10',
-    integrity: 'sha512-Mmjg4anFBD5OzbPnGJOA0jPPN8645ERhQk38HQLpSenx1ox9bfdPkmAzUnNjeQtqQGFLtKe13J20RtLBmUKMZA=='
+    version: '2.5.0',
+    integrity: 'sha512-9G1lYOkaOFKsEOy5Uqewkk/343GcPCcRJdJ+dzGq7jqmre3U0zLdvgyXoe9MNIZb9cAOGFaMPin5vQBD0r+2AQ=='
   },
   '@modelcontextprotocol/server-memory': {
-    version: '2026.7.4',
-    integrity: 'sha512-D+NNzChsOHN72y58ngDmO+TzjJijGi/sSY/gBydhB3TJCcm1XQEozVWwEpruHeXt/HSkMV3Z/BpHDhdt1MLD5w=='
+    version: '2.2.4',
+    integrity: 'sha512-8ltZxbSU3+dQKDB49UTfCMhSILKdvvTCtsGf8CKiLWq9Plq73fRmSKSJV9tS1Sa+OsKeexln+WXjWPkK9bg+Ow=='
   },
   '@modelcontextprotocol/server-sequential-thinking': {
-    version: '2026.7.4',
-    integrity: 'sha512-tmR/ieGaeweffLNBrDp1H1w4sn4M6TN5yWSbMS+YMfS+0GDyPjnNKzqCl2uqfdRiX3D44PJUhwiDGqtJp6tFhw=='
+    version: '2.2.2',
+    integrity: 'sha512-FcVD6RQVKQ0Pn80eb4Ju/5jxFVW4nRoa9OXT5RXht2EurhOlAauHkFi6v14/DPyFSqJWxA9Mv2kRCIOaoz7wOg=='
   },
   'mongodb-mcp-server': {
-    version: '2.0.0',
-    integrity: 'sha512-5G1m202mFTfYRpIxYYkdRWzjerB48GEQIdgQOYUy9jeXUEwHakWN4vY+Aayyz/r7PChYf0fM3Ei02FcKIhEyIg=='
+    version: '3.6.0',
+    integrity: 'sha512-2V/Vziicf/Vg7C1I3GCtpJ0k6GQFay4QkzU4NqFfM1B4Qhz4n+Rs8S7MEVYUCbW7TKfBeYoU4jDo1Mg88Kvrrg=='
   }
 } as const
 
@@ -56,18 +56,18 @@ const PINNED_WHEEL_COMPONENTS = {
     executable: 'docling-mcp-server'
   },
   'mcp-server-fetch': {
-    version: '2026.7.10',
-    sha256: '6991b9a8133726b9f0b76d8c5e9607c8207e19e7c3a47c9e174a8b2e0742fc70',
+    version: '2026.12.18',
+    sha256: '8601c82a38800253830c0e633b5148d56d13690d3c727c092cca9d6db934f039',
     executable: 'mcp-server-fetch'
   },
   'mcp-server-git': {
-    version: '2026.7.10',
-    sha256: '6eb8bb2cca00f39e7bf9752472268c2a037579d59d1373b2fb89cc606060fad5',
+    version: '2026.12.18',
+    sha256: '49c48539732edddaf6a36bb2b8fe922f3392b7db024914f2c9b984c4ebe150de',
     executable: 'mcp-server-git'
   },
   'mcp-server-time': {
-    version: '2026.7.10',
-    sha256: 'b99cb0ecfe94ec8e05d4abb65c617b591a21e61a17a084ac782af0fa9e82c944',
+    version: '2026.12.18',
+    sha256: 'd640d8985bcc3611d0e56e68adc066739254316e20b5976e2463c43f9e96d547',
     executable: 'mcp-server-time'
   },
   'redis-mcp-server': {
@@ -155,10 +155,10 @@ describe('official marketplace catalog', () => {
 
   it('pins Arch Diagram to its latest inspected commit and preserves its runtime requirements', () => {
     const item = packageById('arch-diagram-skill')
-    expect(item.version).toBe('879ca7fa503a64ab46b5bc77d2062ded32fadc84')
+    expect(item.version).toBe('0fccfd4e4cf20a91a3041b53a8e5fd3a93d0bc0d')
     expect(item.source.kind).toBe('github')
     if (item.source.kind !== 'github') throw new Error('Arch Diagram source must be GitHub.')
-    expect(item.source.resolvedRef).toBe('879ca7fa503a64ab46b5bc77d2062ded32fadc84')
+    expect(item.source.resolvedRef).toBe('0fccfd4e4cf20a91a3041b53a8e5fd3a93d0bc0d')
     expect(item.source.subpath).toBe('skills/arch-diagram')
     expect(item.license).toBe('MIT')
     expect(item.dependencies.map((dependency) => dependency.id)).toEqual(['node', 'browser', 'ffmpeg'])
@@ -366,17 +366,17 @@ describe('official marketplace catalog', () => {
     })
 
     expect(mongodb).toMatchObject({
-      version: '2.0.0',
+      version: '3.6.0',
       license: 'Apache-2.0',
       publisher: { id: 'mongodb', verified: true },
       source: {
         kind: 'npm',
         packageName: 'mongodb-mcp-server',
-        version: '2.0.0',
-        resolvedRef: '2.0.0',
+        version: '3.6.0',
+        resolvedRef: '3.6.0',
         digest: {
           algorithm: 'sha512-sri',
-          value: 'sha512-5G1m202mFTfYRpIxYYkdRWzjerB48GEQIdgQOYUy9jeXUEwHakWN4vY+Aayyz/r7PChYf0fM3Ei02FcKIhEyIg=='
+          value: 'sha512-2V/Vziicf/Vg7C1I3GCtpJ0k6GQFay4QkzU4NqFfM1B4Qhz4n+Rs8S7MEVYUCbW7TKfBeYoU4jDo1Mg88Kvrrg=='
         }
       },
       installation: { mode: 'direct-mirror' },
@@ -385,7 +385,7 @@ describe('official marketplace catalog', () => {
     expect(mongodb.components[0]?.runtime).toMatchObject({
       kind: 'npm',
       packageName: 'mongodb-mcp-server',
-      version: '2.0.0',
+      version: '3.6.0',
       executable: 'mongodb-mcp-server'
     })
 
@@ -483,7 +483,7 @@ describe('official marketplace catalog', () => {
     expect(component?.runtime).toMatchObject({
       kind: 'npm',
       packageName: '@playwright/mcp',
-      version: '0.0.86',
+      version: '0.0.88',
       executable: 'playwright-mcp'
     })
   })
@@ -499,18 +499,18 @@ describe('official marketplace catalog', () => {
       repository: 'chart-visualization-skills',
       defaultBranch: 'master',
       subpath: 'skills/chart-visualization',
-      resolvedRef: 'b47f2feae59b1e792462d0edd8d1a7ea87c9bdfc'
+      resolvedRef: '2651fffc6b3490cb4ff404a7ec7e2e9dd6c05509'
     })
     expect(antv.components[0]).toMatchObject({
       sourceId: antv.source.id,
       runtime: {
         kind: 'github',
         repository: 'https://github.com/antvis/chart-visualization-skills',
-        resolvedCommit: 'b47f2feae59b1e792462d0edd8d1a7ea87c9bdfc',
+        resolvedCommit: '2651fffc6b3490cb4ff404a7ec7e2e9dd6c05509',
         subpath: 'skills/chart-visualization'
       }
     })
-    expect(superpowers.version).toBe('22f0b463e7a5e579904dd6211a520321035526f7-railwise.1')
+    expect(superpowers.version).toBe('522986dabe61efd8bee711a6ffe30df679cf6195-railwise.1')
     expect(superpowers.components[0]).toMatchObject({ skillNames: [
       'brainstorming', 'diagnosing-superpowers', 'dispatching-parallel-agents', 'executing-plans',
       'finishing-a-development-branch', 'receiving-code-review', 'requesting-code-review',
@@ -519,11 +519,11 @@ describe('official marketplace catalog', () => {
     ] })
     expect(superpowers.source).toMatchObject({
       kind: 'github',
-      resolvedRef: '22f0b463e7a5e579904dd6211a520321035526f7'
+      resolvedRef: '522986dabe61efd8bee711a6ffe30df679cf6195'
     })
     expect(superpowers.components[0]?.runtime).toMatchObject({
       kind: 'github',
-      resolvedCommit: '22f0b463e7a5e579904dd6211a520321035526f7'
+      resolvedCommit: '522986dabe61efd8bee711a6ffe30df679cf6195'
     })
   })
 
@@ -532,8 +532,8 @@ describe('official marketplace catalog', () => {
       const item = packageById(id)
       expect(item.productType).toBe('workflow')
       expect(item.source).toMatchObject({ kind: 'github', owner: 'pengxiaoan', repository: 'autocad-dwg-redraw-skill',
-        requestedRef: 'ed182ec5966caaaf1d82d6ad4015435a27a8a909', resolvedRef: 'ed182ec5966caaaf1d82d6ad4015435a27a8a909', subpath: `skills/${id}`,
-        digest: { algorithm: 'sha256', value: '1981737a34085f1e9d1e9f9cb5a1d989b6bb75506f2d9b064bc20cda35239b0e' } })
+        requestedRef: 'ec93379044f76605e00405070ce6a92751124f96', resolvedRef: 'ec93379044f76605e00405070ce6a92751124f96', subpath: `skills/${id}`,
+        digest: { algorithm: 'sha256', value: 'a9a36f0d366e92ddebea9b6dd84795eeafe70aeae2fb228866b09c91d13c324e' } })
       expect(item.source.location).toBe(`https://github.com/pengxiaoan/autocad-dwg-redraw-skill/tree/${item.version}/skills/${id}`)
       expect(item.components).toMatchObject([{ type: 'skill', skillNames: [id] }])
       expect(item.publisher).toMatchObject({ id: 'pengxiaoan', verified: false })
@@ -566,11 +566,11 @@ describe('official marketplace catalog', () => {
 
   it('ships the five GitHub skills as pinned, installable packages with license evidence', () => {
     const expected = new Map([
-      ['browser-skill', ['361da1d75798b99b358dfb434b8ce1921fb90d9e', 'MIT', 'crates/bsk-cli/skill']],
-      ['blender-skills', ['8f778d2405a214b508d4c7d80742be8e43acdd52', 'MIT', '.claude/skills']],
-      ['video-shotcraft', ['1152363da5c824b32dba6d8a2ef7f935b677e445', 'Apache-2.0', undefined]],
-      ['diagram-design', ['0cf73c3fcc56667ad91a9a04c439ac6ccfabc9d1', 'MIT', undefined]],
-      ['arch-diagram-skill', ['879ca7fa503a64ab46b5bc77d2062ded32fadc84', 'MIT', 'skills/arch-diagram']]
+      ['browser-skill', ['e311bc6d8d057e08551ef2efde761b9c17e96968', 'MIT', 'crates/bsk-cli/skill']],
+      ['blender-skills', ['7b6c2b12b00c9774d4e504f785db32ce9761f250', 'MIT', '.claude/skills']],
+      ['video-shotcraft', ['ea1eaab4ede71761e7c12ae0ddfb00d364e845b0', 'Apache-2.0', undefined]],
+      ['diagram-design', ['95425ddeaa260935288e498ac36f1a8a7cbd90e6', 'MIT', undefined]],
+      ['arch-diagram-skill', ['0fccfd4e4cf20a91a3041b53a8e5fd3a93d0bc0d', 'MIT', 'skills/arch-diagram']]
     ] as const)
 
     for (const [id, [commit, license, subpath]] of expected) {
@@ -605,12 +605,12 @@ describe('official marketplace catalog', () => {
 
   it('retains immutable root license evidence for official MCP server artifacts', () => {
     const expectedCommits = new Map([
-      ['filesystem-mcp', '9a96ea6e5913736f92b88345bf51caeaaa8e719f'],
-      ['memory-mcp', '6dd0a683e198783e30feabf7abaf42f925bd18b1'],
-      ['sequential-thinking-mcp', '6dd0a683e198783e30feabf7abaf42f925bd18b1'],
-      ['git-mcp', '76d64c822f5125032f89eb71dbdb94e42b434821'],
-      ['fetch-mcp', '76d64c822f5125032f89eb71dbdb94e42b434821'],
-      ['time-mcp', '76d64c822f5125032f89eb71dbdb94e42b434821']
+      ['filesystem-mcp', '27190e142ff46b7795382ebdb54bff916d751726'],
+      ['memory-mcp', '27190e142ff46b7795382ebdb54bff916d751726'],
+      ['sequential-thinking-mcp', '27190e142ff46b7795382ebdb54bff916d751726'],
+      ['git-mcp', '27190e142ff46b7795382ebdb54bff916d751726'],
+      ['fetch-mcp', '27190e142ff46b7795382ebdb54bff916d751726'],
+      ['time-mcp', '27190e142ff46b7795382ebdb54bff916d751726']
     ])
 
     for (const [id, commit] of expectedCommits) {

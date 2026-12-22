@@ -38,6 +38,10 @@ const releaseHighlights = {
   '0.6.4': {
     zh: '电脑操控（CUA）跨平台实机可用性全面跃升：Windows 原生桌面驱动与多笔连续作画、macOS Retina 2× 坐标对齐与远程桌面可见 HUD、CUA 轮次强制切换原生视觉模型并剔除浮窗干扰按笔画区校验、BrowserSkill 0.7.1 升级，以及 402 余额不足/401 密钥无效等中文错误直达提示。',
     en: 'Cross-platform Computer Use (CUA) reliability overhaul: native Windows desktop pointer & multi-stroke drawing, macOS Retina 2x coordinate parity & remote-desktop-visible HUD, automatic DeepSeek vision upgrade on CUA turns with HUD-masked stroke ROI verification, BrowserSkill 0.7.1, and actionable localized 402/401/429 error banners.'
+  },
+  '0.7.0': {
+    zh: '全栈大版本升级：PPT Master 8.0 与全部内置技能/插件/受管工具同步至上游最新稳定版；写作工作台升级 Paged.js 出版级排版、词级修订追踪、大纲拖拽、可视化表格与引用溯源；设计画布升级多选对齐、CAD 高清矢量底图与 OSNAP 捕捉、AI 视觉自检及跨工作区测点联动；测量与监测内业全面重构稀疏 CPIII 严密平差、Baarda DIA/IGG-III/HVCE、3D GNSS 联合平差、非线性七参/高斯改化/三维线元 LandXML 1.2、多模型双向预测、Peck 沉降槽/地铁限界/TQI、穿越快报与三色消警闭环。',
+    en: 'Major v0.7.0 release: PPT Master 8.0 and full upstream sync across bundled skills, marketplace plugins, and managed runtimes; next-gen Writing studio (Paged.js print export, word-level track changes, outline drag, visual table editor, citation popover); CAD-grade Design canvas (multi-select/align, high-DPI DXF underlay + OSNAP, VLM visual critic, SurveyPointManifest cross-workspace bridge); and flagship Survey & Monitoring overhaul (sparse Schur/RCM/Skyline CPIII adjustment, Baarda DIA/IGG-III/HVCE, 3D GNSS combined adjustment, nonlinear 7-param/Gauss reduction/3D alignment LandXML 1.2, 7-model bidirectional forecast, Peck trough/clearance/TQI, crossing express, and 3-color alarm/clearance ledger).'
   }
 } satisfies Record<string, { zh: string; en: string }>
 

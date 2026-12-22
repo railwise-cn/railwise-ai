@@ -1,66 +1,23 @@
 # Layout Templates
 
-**Layout = a structure-only reusable template bundle.** It owns canvas,
-Master/Layout structure, page types, slot geometry, semantic text roles,
-alignment/wrapping/capacity behavior, and the SVG roster. It does not own
-brand color, typeface/weight identity, the final resolved type scale, logo,
-voice, or icon style. Those identity decisions come from an explicit
-brand/deck source or from the Strategist confirmation stage.
-
-A layout may describe the content shapes and delivery conditions its geometry
-can support. It must not own a communication objective, audience outcome,
-scenario-specific narrative sequence, fixed boilerplate, or example content
-that downstream generation is expected to preserve. Those application rules
-belong to a Deck. A structurally useful “board update” page can remain a
-Layout; a board-update sequence with required decision, risk, and action roles
-is a Deck.
-
-Neutral colors, safe fonts, and provisional sizes may appear in SVG prototypes
-so the structure is reviewable. They are preview values, not a locked identity
-segment or final type scale. The reusable rule is the role hierarchy and its
-spatial behavior. When the workspace is used, Strategist inspects the actual
-prototypes and current content, decides how much structure to reuse, and writes
-the internal exporter plan automatically.
+**Layout = a structure-only reusable template bundle**: canvas, Master/Layout structure, page types, slot geometry, semantic text roles, alignment/wrapping/capacity behavior, and the SVG roster — no brand color, typeface/weight identity, final type scale, logo, voice, or icon style (those come from a Brand/Deck or the confirmation stage). A layout may describe the content shapes and delivery conditions its geometry supports but never owns a communication objective, audience outcome, narrative sequence, boilerplate, or example content downstream must preserve — a structurally useful "board update" page stays a Layout; a board-update sequence with required decision, risk, and action roles is a Deck. Neutral colors, safe fonts, and provisional sizes in prototypes are preview values, not identity or a locked scale; Guided Mode Strategist (or Quick Mode's active agent) inspects the prototypes and content, decides how much structure to reuse, and derives the exporter plan automatically. The shared kind and workspace model lives in the parent [`README.md`](../README.md).
 
 | Axis | Layout behavior |
 |---|---|
 | Template kind | `layout`: structure only |
-| Internal creation strategy | AI derives `standard` / `fidelity` for a new system or `mirror` for validated source-package materialization; the field is tool provenance, not a user choice |
-| Application planning | Strategist automatically decides literal, structural, or style-only use and derives any strict/adaptive exporter value |
-| PPTX structure | The workspace is `structured`; the derived application plan decides whether generated pages compile its structure or use it only as visual reference |
+| Internal creation strategy | AI-derived `standard` / `fidelity` for a new system or `mirror` for validated source materialization; tool provenance, not a user choice — Layout mirror additionally requires a brand-neutral, application-neutral source (otherwise author through `standard` / `fidelity` or create a Deck; removing rules is never mirror) |
+| Application planning | Guided Mode Strategist (or Quick Mode active context) decides literal, structural, or style-only use and any strict/adaptive value |
+| PPTX structure | The workspace is `structured`; the plan decides whether pages compile its structure or use it as visual reference |
 
-The discovery source of truth is [`layouts_index.json`](./layouts_index.json)
-(`layout_id → { summary, canvas_format, page_count, page_types }`). This README
-defines the kind and intentionally does not enumerate installed layouts. The
-shared kind and workspace model lives in the parent
-[`README.md`](../README.md).
+The tracked built-in [`layouts_index.json`](./layouts_index.json) maps `layout_id → { summary, canvas_format, page_count, page_types }`; this README defines the kind and enumerates no layouts.
 
-Layout mirror has one additional eligibility rule: the validated source
-contract must already be brand-neutral and application-neutral. A source
-outside that boundary can become a Layout only through `standard` or
-`fidelity`, which deliberately authors a new neutral system. If its identity or
-application rules must remain literal, create a Deck instead. Removing either
-kind of rule is never a mirror operation.
+## Selection and identity boundary
 
----
-
-## Trigger and identity boundary
-
-Selection uses the common explicit-path trigger in
-[`generate-pptx`](../../workflows/generate-pptx.md) Step 3. Supplying a bare ID
-or reading the discovery index does not trigger template use. The conditional
-[`apply-template-workspace`](../../workflows/stages/apply-template-workspace.md)
-stage owns path normalization, compatibility checks, installation, and fusion.
-This file owns the Layout schema and its identity/application boundary.
-
----
+Selection and installation follow [`routing.md`](../../workflows/routing.md) §7 and [`apply-template-workspace`](../../workflows/stages/apply-template-workspace.md).
 
 ## `design_spec.md` contract
 
-The spec stores portable structural metadata plus rules unique to this layout.
-It omits the deck-only Template Overview/application contract and every
-identity section. The frontmatter `summary` carries the concise selection
-context.
+Portable structural metadata plus rules unique to this layout; no Template Overview, application contract, or identity section — the frontmatter `summary` carries selection context.
 
 ```markdown
 ---
@@ -85,64 +42,14 @@ page_types: [cover, toc, chapter, content, ending]
 ## VII. Placeholder Overrides      # omit when none
 ```
 
-`replication_mode` records how the workspace was produced. Create Template
-derives it from the natural-language brief and source evidence; users do not
-need to select or understand this field.
-
-`Signature Design Elements` describes only reusable structure: grids, zones,
-image behavior, density rhythm, semantic text roles, alignment/wrapping/
-capacity behavior, and slot conventions. It must not introduce a brand
-palette, typeface identity, final type scale, communication objective, or
-required narrative sequence. `Page Roster` lists every SVG with its Layout
-key, PowerPoint picker name, supported content shape, and slot behavior.
-
----
+`replication_mode` records how the workspace was produced. `Signature Design Elements` describes only reusable structure (grids, zones, image behavior, density rhythm, text roles, alignment/wrapping/capacity, slot conventions) and introduces no palette, typeface identity, type scale, objective, or narrative sequence; `Page Roster` lists every SVG with Layout key, picker name, content shape, and slot behavior.
 
 ## Structured SVG and slot contract
 
-Every SVG is a complete preview and declares one root Master and Layout.
-Master/Layout fixed visuals are direct atoms. A reusable slot is a top-level
-`<g id>` with positive design-zone bounds and exactly one compatible carrier;
-zero-slot Layouts are valid. A typed `picture`, `chart`, or `table` slot does
-not by itself promise an inserted picture or native data object: the generated
-Slide supplies its content, and Chart/Table native replacement remains an
-explicit export choice.
-
-Use canonical `{{PLACEHOLDER}}` names where they fit. A layout with intentional
-vocabulary overrides declares a `placeholders:` map in frontmatter. Full rules:
-[`template-designer.md`](../../references/template-designer.md#4-placeholder-reference-canonical-convention-overridable-per-template).
-
-`standard` and `fidelity` author new SVGs and a new Master/Layout/slot system.
-`mirror` preserves existing source identities, parentage, assignments,
-placeholder facts, and supported visuals in a new workspace without semantic
-synthesis. Legacy semantic contracts are not upgraded in place; create a new
-workspace through [`create-template`](../../workflows/create-template.md). A
-flat directory shape alone is not a legacy signal.
-
----
+Every SVG is a complete Slide preview under the contract of [`pptx-structure-interface.md`](../../references/pptx-structure-interface.md) §2; a typed `picture` slot promises no inserted picture, and a typed `chart` / `table` slot is filled by its native-replacement marker, so a deck that uses one exports only with `--native-charts-and-tables` — the generated Slide supplies the content. Use canonical `{{PLACEHOLDER}}` names ([`template-designer.md`](../../references/template-designer.md#4-placeholder-reference-canonical-convention-overridable-per-template)) with a `placeholders:` frontmatter map for overrides. `standard` / `fidelity` author new SVGs and structure; `mirror` preserves source identities, parentage, assignments, placeholder facts, and supported visuals without synthesis; legacy contracts are never upgraded in place, and a flat directory shape alone is not a legacy signal.
 
 ## Workspace and creation
 
-```text
-<template_workspace>/
-├── templates/                # design_spec.md + SVG prototypes
-├── images/                   # optional bitmaps; SVG href is ../images/<name>
-├── icons/
-│   └── imported/             # optional canonical imported vectors
-└── exports/                  # review evidence; ignored during template use
-    └── <layout_id>_template_preview.pptx
-```
+`templates/` (spec + prototypes), optional `images/` (`../images/<name>`), optional `icons/imported/`, and `exports/<layout_id>_template_preview.pptx` as review evidence. Official workspaces live in `skills/ppt-master/templates/layouts/<layout_id>/`. Library creation defaults to Git-ignored `skills/ppt-master/templates/local/layouts/<layout_id>/` and its local `layouts_index.json`; project scope uses an initialized `projects/<name>/` root without registration.
 
-Library scope writes `skills/ppt-master/templates/layouts/<layout_id>/` and
-updates the index. Project scope uses an initialized `projects/<name>/`
-workspace and does not register globally. Empty optional directories are
-omitted.
-
-1. Enter [`workflows/create-template.md`](../../workflows/create-template.md), which dispatches structure-only output to [`create-layout.md`](../../workflows/create-template/create-layout.md).
-2. Validate with `svg_quality_checker.py --template-mode`.
-3. Run `template_preview_pptx.py` when review is requested and always when the roster declares multiple Masters.
-4. In library scope, register with `register_template.py <id> --kind layout`.
-
-General SVG/PPT rules remain authoritative in
-[`shared-standards-core.md`](../../references/shared-standards-core.md) and
-[`pptx-structure-interface.md`](../../references/pptx-structure-interface.md).
+Enter [`create-template.md`](../../workflows/create-template.md) (dispatching to [`create-layout.md`](../../workflows/create-template/create-layout.md)), validate with `svg_quality_checker.py --template-mode`, run `template_preview_pptx.py` on request and always for multiple Masters, and in library scope register with `register_template.py <id> --kind layout`. Official maintenance alone adds `--builtin` ([`template-tools.md`](../../scripts/docs/template-tools.md#register_templatepy)). General SVG/PPT rules stay in [`shared-standards-core.md`](../../references/shared-standards-core.md) and [`pptx-structure-interface.md`](../../references/pptx-structure-interface.md); see [`styles/`](../styles/) to combine method and direction with this structure.

@@ -418,7 +418,7 @@ describe('activatePluginPackage', () => {
       packageName: source.packageName,
       packageVersion: source.version,
       entrypoints: ['example-python-mcp'],
-      uvVersion: '0.12.3',
+      uvVersion: MANAGED_UV_VERSION,
       pythonVersion: '3.12.12',
       wheel: { sha256: source.digest.value },
       sitePackages: process.platform === 'win32'
@@ -435,7 +435,7 @@ describe('activatePluginPackage', () => {
       mcpConfigService: { list: vi.fn(async () => []), save } as never,
       managedUvRuntime: { ensure: async () => ({
         uvPath: python,
-        uvVersion: '0.12.3',
+        uvVersion: MANAGED_UV_VERSION,
         pythonPath: python,
         pythonVersion: '3.12.12',
         cacheDirectory: join(installed.artifact.location, 'cache'),
@@ -581,7 +581,7 @@ describe('activatePluginPackage', () => {
     installed.components = [{ componentId: 'example-uv-mcp', sourceId: item.source.id }]
     const ensure = vi.fn(async () => ({
       uvPath,
-      uvVersion: '0.12.3',
+      uvVersion: MANAGED_UV_VERSION,
       pythonPath,
       pythonVersion: '3.12.12',
       cacheDirectory,

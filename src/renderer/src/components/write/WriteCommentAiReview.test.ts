@@ -13,8 +13,8 @@ vi.mock('../../agent/runtime-client', () => ({ rendererRuntimeClient: {} }))
 vi.mock('../engineering/SurveyDraftEditorNotice', () => ({ SurveyDraftEditorNotice: () => null }))
 vi.mock('./WriteWorkspaceToolbar', () => ({ WriteWorkspaceToolbar: () => null }))
 const richEditor = vi.hoisted(() => ({ projection: null as string | null, apply: vi.fn(() => true) }))
-vi.mock('./WriteWorkspaceDocumentPane', () => ({ WriteWorkspaceDocumentPane: ({ richModeActive, richHandleRef }: { richModeActive: boolean; richHandleRef: { current: WriteRichEditorHandle | null } }) => {
-  richHandleRef.current = richModeActive && richEditor.projection !== null
+vi.mock('./WriteWorkspaceDocumentPane', () => ({ WriteWorkspaceDocumentPane: ({ richHandleRef }: { richHandleRef: { current: WriteRichEditorHandle | null } }) => {
+  richHandleRef.current = richEditor.projection !== null
     ? { getProjectionText: () => richEditor.projection!, applyProjectedReplacement: richEditor.apply }
     : null
   return null
@@ -135,9 +135,9 @@ describe('comment to document AI review', () => {
     expect(useWriteWorkspaceStore.getState().fileContent).toBe(content)
   })
 
-  it('rejects acceptance when the rich projection lags behind a newer store document', async () => {
+  it('rejects acceptance when the live editor projection lags behind a newer store document', async () => {
     richEditor.projection = content
-    useWriteWorkspaceStore.setState({ previewMode: 'rich' })
+    useWriteWorkspaceStore.setState({ previewMode: 'live' })
     await openComments()
     await act(async () => button('生成修改建议').click())
     expect(container.textContent).toContain('审阅 AI 修改')

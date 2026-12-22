@@ -4,6 +4,7 @@
   "repo": "writing-agent",
   "path": "plugins/writing-agent",
   "ref": "main",
+  "installedSha": "393bb6662b9c477096f0844f20e575646cc1192c",
   "autoUpdate": false,
   "includePaths": [
     ".claude-plugin",
@@ -13,5 +14,8 @@
     "workflows",
     "templates"
   ],
-  "overlaySkillId": "writing-agent"
+  "overlaySkillId": "writing-agent",
+  "upstreamVersion": "0.11.0",
+  "upstreamSource": "https://github.com/dongbeixiaohuo/writing-agent/tree/393bb6662b9c477096f0844f20e575646cc1192c/plugins/writing-agent",
+  "upgradedAt": "2026-12-22"
 }

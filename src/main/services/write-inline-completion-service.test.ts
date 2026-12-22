@@ -13,8 +13,10 @@ import {
 } from '../../shared/app-settings'
 import type { WriteInlineCompletionRequest } from '../../shared/write-inline-completion'
 import {
+  activeWriteInlineCompletionCount,
   buildWriteInlineCompletionChatMessages,
   buildWriteInlineCompletionPrompt,
+  cancelWriteInlineCompletion,
   clearWriteInlineCompletionDebugEntries,
   listWriteInlineCompletionDebugEntries,
   parseWriteInlineAction,
@@ -989,5 +991,72 @@ describe('parseWriteInlineAction', () => {
       original: 'old text',
       scopeKind: 'selection'
     })
+  })
+})
+
+describe('cancelWriteInlineCompletion (true IPC abort)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('aborts an in-flight upstream fetch immediately when cancelled by requestId', async () => {
+    let observedSignal: AbortSignal | undefined
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      observedSignal = init?.signal ?? undefined
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const settings = createSettings({ retrievalEnabled: false })
+    settings.write.knowledgeBase.enabled = false
+    const req: WriteInlineCompletionRequest = {
+      requestId: 'req-cancel-test-1',
+      prefix: '# Title\n\nSome text ',
+      suffix: '',
+      mode: 'short',
+      cursor: { line: 3, column: 11 },
+      context: {
+        language: 'markdown',
+        currentLinePrefix: 'Some text ',
+        currentLineSuffix: '',
+        previousLine: '',
+        previousNonEmptyLine: '# Title',
+        nextLine: '',
+        indentation: '',
+        signals: {
+          list: false,
+          quote: false,
+          heading: false,
+          table: false,
+          atLineEnd: true,
+          endsWithSentencePunctuation: false,
+          previousLineEndsWithSentencePunctuation: false,
+          prefersNewLineCompletion: false,
+          paragraphBreakOpportunity: false
+        }
+      },
+      policy: { name: 'prose', instruction: 'Continue.', acceptanceCriteria: [], rejectionCriteria: [] },
+      preview: { local: 'Some text ', documentTail: 'Some text ' }
+    }
+
+    const pending = requestWriteInlineCompletion(settings, req)
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    expect(activeWriteInlineCompletionCount()).toBe(1)
+    expect(observedSignal?.aborted).toBe(false)
+
+    expect(cancelWriteInlineCompletion('req-cancel-test-1')).toBe(true)
+    expect(cancelWriteInlineCompletion('nonexistent')).toBe(false)
+    expect(observedSignal?.aborted).toBe(true)
+
+    const result = await pending
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.message).toContain('cancelled')
+    }
+    expect(activeWriteInlineCompletionCount()).toBe(0)
   })
 })

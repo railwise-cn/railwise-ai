@@ -24,7 +24,7 @@ import { systemFetch } from './system-network'
 import { pathToFileURL } from 'node:url'
 import { downloadManagedDependency, managedDependency, managedPythonDownload, type ManagedDependency } from './managed-dependency-download'
 
-export const MANAGED_UV_VERSION = '0.12.3'
+export const MANAGED_UV_VERSION = '0.14.0'
 export const MANAGED_PYTHON_VERSION = '3.12.12'
 export function defaultManagedUvRoot(): string {
   return join(homedir(), '.workwise', 'runtimes', 'uv')

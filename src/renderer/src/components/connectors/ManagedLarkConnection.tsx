@@ -79,7 +79,7 @@ export function ManagedLarkConnection({ onChanged, initialState, initialSkillWar
   const connect = useCallback(async (): Promise<void> => {
     let status = await managed(false)
     if (status.state === 'not_installed') status = await managed(true)
-    if (capability !== 'tasks' && status.installedVersion !== '1.0.100') status = await managed(true)
+    if (capability !== 'tasks' && !['1.0.100', '1.0.101'].includes(status.installedVersion ?? '')) status = await managed(true)
     if (status.state === 'error' || status.state === 'not_installed') throw new Error(status.message || t('capabilityManaged_error'))
     await beginLogin(true)
   }, [beginLogin, capability, managed, t])

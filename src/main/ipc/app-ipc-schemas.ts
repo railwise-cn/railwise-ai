@@ -132,6 +132,36 @@ import {
   ,RUNTIME_ENGINEERING_DEFORMATION_TEMPLATE
   ,RUNTIME_ENGINEERING_INITIAL_VALUES_TEMPLATE
   ,RUNTIME_ENGINEERING_SEGMENT_COMPARISONS_TEMPLATE
+  ,RUNTIME_ENGINEERING_ADJUSTMENT_DIA_TEMPLATE
+  ,RUNTIME_ENGINEERING_ADJUSTMENT_GNSS_3D_TEMPLATE
+  ,RUNTIME_ENGINEERING_ADJUSTMENT_SPARSE_BENCHMARK_TEMPLATE
+  ,RUNTIME_ENGINEERING_FIELD_CALC_POLAR_STAKEOUT_TEMPLATE
+  ,RUNTIME_ENGINEERING_FIELD_CALC_ALIGNMENT_FORWARD_TEMPLATE
+  ,RUNTIME_ENGINEERING_FIELD_CALC_ALIGNMENT_INVERSE_TEMPLATE
+  ,RUNTIME_ENGINEERING_FIELD_CALC_ALIGNMENT_LANDXML_TEMPLATE
+  ,RUNTIME_ENGINEERING_FIELD_CALC_SHIELD_ATTITUDE_TEMPLATE
+  ,RUNTIME_ENGINEERING_FIELD_CALC_SECTION_OVERBREAK_TEMPLATE
+  ,RUNTIME_ENGINEERING_FIELD_CALC_GEOTECH_CHECK_TEMPLATE
+  ,RUNTIME_ENGINEERING_COORDINATE_WORKBENCH_FIT_TEMPLATE
+  ,RUNTIME_ENGINEERING_COORDINATE_WORKBENCH_TRANSFORM_TEMPLATE
+  ,RUNTIME_ENGINEERING_COORDINATE_WORKBENCH_HEIGHT_FIT_TEMPLATE
+  ,RUNTIME_ENGINEERING_COORDINATE_WORKBENCH_GAUSS_REDUCTION_TEMPLATE
+  ,RUNTIME_ENGINEERING_INTEROP_EXPORT_CASS_DAT_TEMPLATE
+  ,RUNTIME_ENGINEERING_INTEROP_EXPORT_COSA_IN3_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_SIGNAL_PROCESS_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_FORECAST_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_DATUM_STABILITY_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_PROFILE_PECK_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_CLEARANCE_TQI_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_ALARMS_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_ALARMS_EVALUATE_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_ALARM_ACKNOWLEDGE_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_ALARM_CLEARANCE_VERIFY_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_ALARM_CLEARANCE_REQUEST_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_ALARM_CLEARANCE_CONFIRM_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_CROSSING_EXPRESS_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_SPECIAL_REPORTS_CATALOG_TEMPLATE
+  ,RUNTIME_ENGINEERING_MONITORING_V070_SPECIAL_REPORTS_TEMPLATE
 } from '../../shared/runtime-endpoints'
 import {
   CLAW_MODEL_IDS,
@@ -421,6 +451,36 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_ENGINEERING_DEFORMATION_TEMPLATE, ['GET']),
   compileEndpoint(RUNTIME_ENGINEERING_INITIAL_VALUES_TEMPLATE, ['GET', 'POST'], []),
   compileEndpoint(RUNTIME_ENGINEERING_SEGMENT_COMPARISONS_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_ADJUSTMENT_DIA_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_ADJUSTMENT_GNSS_3D_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_ADJUSTMENT_SPARSE_BENCHMARK_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_FIELD_CALC_POLAR_STAKEOUT_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_FIELD_CALC_ALIGNMENT_FORWARD_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_FIELD_CALC_ALIGNMENT_INVERSE_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_FIELD_CALC_ALIGNMENT_LANDXML_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_FIELD_CALC_SHIELD_ATTITUDE_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_FIELD_CALC_SECTION_OVERBREAK_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_FIELD_CALC_GEOTECH_CHECK_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_COORDINATE_WORKBENCH_FIT_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_COORDINATE_WORKBENCH_TRANSFORM_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_COORDINATE_WORKBENCH_HEIGHT_FIT_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_COORDINATE_WORKBENCH_GAUSS_REDUCTION_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_INTEROP_EXPORT_CASS_DAT_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_INTEROP_EXPORT_COSA_IN3_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_SIGNAL_PROCESS_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_FORECAST_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_DATUM_STABILITY_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_PROFILE_PECK_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_CLEARANCE_TQI_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_ALARMS_TEMPLATE, ['GET'], ['projectId', 'state', 'severity']),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_ALARMS_EVALUATE_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_ALARM_ACKNOWLEDGE_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_ALARM_CLEARANCE_VERIFY_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_ALARM_CLEARANCE_REQUEST_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_ALARM_CLEARANCE_CONFIRM_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_CROSSING_EXPRESS_TEMPLATE, ['POST'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_SPECIAL_REPORTS_CATALOG_TEMPLATE, ['GET'], []),
+  compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_SPECIAL_REPORTS_TEMPLATE, ['POST'], []),
   compileEndpoint(RUNTIME_MEMORY_TEMPLATE, ['GET', 'POST']),
   compileEndpoint(RUNTIME_MEMORY_DIAGNOSTICS_TEMPLATE, ['GET']),
   compileEndpoint(RUNTIME_MEMORY_RECORD_TEMPLATE, ['PATCH', 'DELETE']),
@@ -748,7 +808,9 @@ export const runtimeRequestPayloadSchema = z
     }
     const limit =
       compileEndpoint(RUNTIME_ATTACHMENTS_TEMPLATE, ['POST']).match(pathname) ||
-      compileEndpoint(RUNTIME_ENGINEERING_SURVEY_PROJECT_PACKAGE_IMPORT_TEMPLATE, ['POST']).match(pathname)
+      compileEndpoint(RUNTIME_ENGINEERING_SURVEY_PROJECT_PACKAGE_IMPORT_TEMPLATE, ['POST']).match(pathname) ||
+      compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_CLEARANCE_TQI_TEMPLATE, ['POST']).match(pathname) ||
+      compileEndpoint(RUNTIME_ENGINEERING_MONITORING_V070_CROSSING_EXPRESS_TEMPLATE, ['POST']).match(pathname)
         ? RUNTIME_RESOURCE_LIMITS_V1.attachmentRequestBodyBytes
         : RUNTIME_RESOURCE_LIMITS_V1.jsonRequestBodyBytes
     if (Buffer.byteLength(payload.body, 'utf8') > limit) {
@@ -1429,20 +1491,48 @@ export const documentRestorePayloadSchema = documentHistoryPayloadSchema.extend(
   expectedRevision: documentRevisionSchema.nullable()
 }).strict()
 
+const documentCommentExpertMetadataShape = {
+  headingPath: z.array(z.string().max(240)).max(12).optional(),
+  paragraphFingerprint: z.string().max(64).optional(),
+  prefixContext: z.string().max(240).optional(),
+  suffixContext: z.string().max(240).optional(),
+  reviewer: z.string().max(120).optional(),
+  authorRole: z.string().max(120).optional(),
+  reviewRound: z.number().int().min(1).max(99).optional(),
+  severity: z.enum(['major', 'minor', 'suggestion']).optional(),
+  category: z.string().max(80).optional(),
+  disposition: z.enum(['pending', 'accepted', 'partially-accepted', 'rejected']).optional(),
+  responseNote: z.string().max(20_000).optional(),
+  resolution: z.string().max(20_000).optional(),
+  revisedLocation: z.string().max(500).optional(),
+  standardRef: z.string().max(240).optional()
+}
+
 export const documentCommentCreatePayloadSchema = documentReadPayloadSchema.extend({
   text: z.string().trim().min(1).max(20_000),
-  anchor: z.object({ from: z.number().int().nonnegative(), to: z.number().int().positive(), text: z.string().min(1).max(MAX_BODY_BYTES) }).strict()
+  anchor: z.object({ from: z.number().int().nonnegative(), to: z.number().int().positive(), text: z.string().min(1).max(MAX_BODY_BYTES) }).strict(),
+  ...documentCommentExpertMetadataShape
 }).strict()
 
 export const documentCommentUpdatePayloadSchema = documentReadPayloadSchema.extend({
   id: z.string().uuid(),
-  status: z.enum(['open', 'resolved']),
-  disposition: z.enum(['pending', 'accepted', 'partially-accepted', 'rejected']).optional(),
-  severity: z.enum(['major', 'minor', 'suggestion']).optional(),
-  reviewer: z.string().max(120).optional(),
-  reviewRound: z.number().int().min(1).max(99).optional(),
-  responseNote: z.string().max(20_000).optional(),
-  revisedLocation: z.string().max(500).optional()
+  status: z.enum(['open', 'resolved']).optional(),
+  ...documentCommentExpertMetadataShape
+}).strict()
+
+export const writeImportDocxCommentsPayloadSchema = documentReadPayloadSchema.extend({
+  docxPath: optionalTrimmedString(MAX_PATH_LENGTH),
+  docxBase64: z.string().max(MAX_SAVE_FILE_BASE64_BYTES).optional(),
+  reviewRound: z.number().int().min(1).max(99).optional()
+}).strict()
+
+export const writeExportReviewResponseTablePayloadSchema = documentReadPayloadSchema.extend({
+  docTitle: optionalTrimmedString(256)
+}).strict()
+
+export const writeImportDocumentToMarkdownPayloadSchema = z.object({
+  workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+  sourcePath: optionalTrimmedString(MAX_PATH_LENGTH)
 }).strict()
 
 export const documentSemanticsPayloadSchema = documentReadPayloadSchema.extend({
@@ -1548,7 +1638,24 @@ export const writeExportPayloadSchema = z
     styleOverride: z
       .record(z.enum(EXPORT_ELEMENT_TYPES), exportElementStyleOverrideSchema)
       .optional(),
-    featureOverride: writeExportFeatureOverrideSchema.optional()
+    featureOverride: writeExportFeatureOverrideSchema.optional(),
+    referenceDocxPath: optionalTrimmedString(MAX_PATH_LENGTH),
+    pdfEngine: z.enum(['pagedjs', 'chromium']).optional()
+  })
+  .strict()
+
+export const writeExportPreviewHtmlPayloadSchema = z
+  .object({
+    path: trimmedString(MAX_PATH_LENGTH),
+    workspaceRoot: optionalTrimmedString(MAX_PATH_LENGTH),
+    content: z.string().max(MAX_BODY_BYTES),
+    templateId: z.string().max(128).optional(),
+    styleOverride: z
+      .record(z.enum(EXPORT_ELEMENT_TYPES), exportElementStyleOverrideSchema)
+      .optional(),
+    featureOverride: writeExportFeatureOverrideSchema.optional(),
+    referenceDocxPath: optionalTrimmedString(MAX_PATH_LENGTH),
+    pdfEngine: z.enum(['pagedjs', 'chromium']).optional()
   })
   .strict()
 
@@ -1750,7 +1857,21 @@ export const designWriteAssetPayloadSchema = z
     workspaceRoot: trimmedString(MAX_PATH_LENGTH),
     currentFilePath: trimmedString(MAX_PATH_LENGTH),
     fileName: trimmedString(255),
-    dataBase64: z.string().min(1).max(16 * 1024 * 1024)
+    dataBase64: z.string().min(1).max(16 * 1024 * 1024),
+    format: z.enum(['png', 'svg']).optional(),
+    designDocumentId: optionalTrimmedString(160),
+    designPageId: optionalTrimmedString(160),
+    designPageIndex: z.number().int().min(0).max(500).optional(),
+    scaleDenominator: z.union([z.literal(100), z.literal(200), z.literal(500), z.literal(1000), z.literal(2000)]).optional(),
+    coordOrigin: z.object({ northM: z.number().finite().optional(), eastM: z.number().finite().optional() }).strict().optional()
+  })
+  .strict()
+
+export const readFigurePointManifestsPayloadSchema = z
+  .object({
+    documentPath: trimmedString(MAX_PATH_LENGTH),
+    workspaceRoot: trimmedString(MAX_PATH_LENGTH),
+    markdown: z.string().max(8 * 1024 * 1024)
   })
   .strict()
 
@@ -1804,6 +1925,7 @@ const writeInlineCompletionEditCandidateSchema = z
 
 export const writeInlineCompletionPayloadSchema = z
   .object({
+    requestId: optionalTrimmedString(128),
     prefix: z.string().max(MAX_EDITOR_COMPLETION_TEXT),
     suffix: z.string().max(MAX_EDITOR_COMPLETION_TEXT),
     mode: z.enum(['short', 'long', 'edit']).optional(),
@@ -1856,6 +1978,12 @@ export const writeInlineCompletionPayloadSchema = z
     editCandidate: writeInlineCompletionEditCandidateSchema.optional(),
     recentEdits: z.array(writeInlineEditRecentEditSchema).max(12).optional(),
     model: optionalTrimmedString(128)
+  })
+  .strict()
+
+export const writeInlineCompletionCancelPayloadSchema = z
+  .object({
+    requestId: trimmedString(128)
   })
   .strict()
 

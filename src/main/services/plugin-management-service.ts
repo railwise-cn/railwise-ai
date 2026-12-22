@@ -216,7 +216,7 @@ export class PluginManagementService {
         reviewSha256: marketplacePackageReviewSha256(item),
         warnings: isApprovedAutocadUpstreamSkill(item)
           ? ['安装仅导入技能资料，完整保留脚本和参考文件。运行 Python/CAD 脚本需要相应依赖和任务权限。']
-          : isApprovedUpstreamPackage(item) ? ['Zotero MCP 0.17.0 采用 MIT AND AGPL-3.0-or-later。由用户独立从上游安装，保留完整许可证。仅启用本机只读工具，未启用附带的 Zotero 写入插件或 semantic 扩展。'] : [],
+          : isApprovedUpstreamPackage(item) ? ['Zotero MCP 0.18.0 采用 MIT AND AGPL-3.0-or-later。由用户独立从上游安装，保留完整许可证。仅启用本机只读工具，未启用附带的 Zotero 写入插件或 semantic 扩展。'] : [],
         compatibility: {
           workwiseCompatible:
             item.compatibility.platforms.includes(process.platform as 'darwin' | 'win32' | 'linux') &&
@@ -657,6 +657,10 @@ async function materializeNpmPackage(
     spec
   ], { cwd: targetDirectory })
   await rm(join(targetDirectory, 'node_modules', '.bin'), { recursive: true, force: true })
+  // Managed npm MCP servers always run under RailWise's Node.js runtime; prune
+  // transitive optional Bun binaries (e.g. @modelcontextprotocol/ext-apps -> @oven/bun-*)
+  // which are unused at runtime and exceed the 128 MiB per-file archive limit.
+  await rm(join(targetDirectory, 'node_modules', '@oven'), { recursive: true, force: true })
   const installedPackageRoot = packageDirectory(targetDirectory, source.packageName)
   if (item.components.some((component) => component.type === 'skill')) {
     const skillSource = join(installedPackageRoot, 'skills')
@@ -701,7 +705,7 @@ async function materializeGithubPackage(
   }
   let archive: Buffer
   try {
-    archive = await archivePinnedGithubCommit(source.owner, source.repository, source.resolvedRef, targetDirectory)
+    archive = await archivePinnedGithubCommit(source.owner, source.repository, source.resolvedRef, targetDirectory, source.subpath)
   } catch (error) {
     if (preferDownload || (!isGithubNetworkFailure(error) && (error as NodeJS.ErrnoException).code !== 'ENOENT')) throw error
     await packageArchive()
@@ -714,7 +718,8 @@ async function archivePinnedGithubCommit(
   owner: string,
   repository: string,
   commit: string,
-  targetDirectory: string
+  targetDirectory: string,
+  subpath?: string
 ): Promise<Buffer> {
   const work = await mkdtemp(join(dirname(targetDirectory), '.github-package-'))
   const checkout = join(work, 'checkout')
@@ -731,10 +736,33 @@ async function archivePinnedGithubCommit(
     // Windows. Use Git's portable archive mode and the same vetted extraction
     // as codeload, including internal link expansion, on all release runners.
     await command('git', ['archive', '--format=zip', '--prefix=repository/', `--output=${archive}`, fetched], { cwd: checkout })
+    let info = await lstat(archive)
+    const normalizedSubpath = subpath?.replace(/^\/+|\/+$/g, '')
+    if (
+      info.isFile() &&
+      info.size > MAX_GITHUB_ARCHIVE_BYTES &&
+      normalizedSubpath &&
+      !normalizedSubpath.startsWith('-') &&
+      !normalizedSubpath.split('/').includes('..')
+    ) {
+      // If a repository contains large unrelated media outside the pinned Skill
+      // subpath, re-archive strictly the subpath plus root license/notice files
+      // while keeping the bounded archive size limit enforced.
+      const rootEntries = (await command('git', ['ls-tree', '--name-only', fetched], { cwd: checkout }))
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((name) => /^(?:LICENSE|COPYING|NOTICE)(?:\.[^/]+)?$/i.test(name))
+      await command(
+        'git',
+        ['archive', '--format=zip', '--prefix=repository/', `--output=${archive}`, fetched, '--', normalizedSubpath, ...rootEntries],
+        { cwd: checkout }
+      )
+      info = await lstat(archive)
+    }
     const handle = await open(archive, 'r')
     try {
-      const info = await handle.stat()
-      if (!info.isFile() || info.size > MAX_GITHUB_ARCHIVE_BYTES) {
+      const openedInfo = await handle.stat()
+      if (!openedInfo.isFile() || openedInfo.size > MAX_GITHUB_ARCHIVE_BYTES) {
         throw new Error(`GitHub archive exceeds the ${Math.floor(MAX_GITHUB_ARCHIVE_BYTES / (1024 * 1024))} MiB limit.`)
       }
       return await handle.readFile()
