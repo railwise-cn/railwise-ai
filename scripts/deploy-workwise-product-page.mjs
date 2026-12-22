@@ -624,6 +624,10 @@ async function runManifestCommand(command, source, version, flags) {
     const report = runRemote(readSshConfig(), String.raw`
 set -eu
 audit_root=/home/ubuntu/railwise-ops/website-audit
+if [ ! -f "$audit_root/website-ops-check.py" ]; then
+  echo "Optional remote website-ops-check.py is not installed at $audit_root; skipping host-local audit script."
+  exit 0
+fi
 python3 "$audit_root/website-ops-check.py" || [ "$?" -eq 1 ]
 python3 - "$audit_root/logs/latest.json" <<'PY'
 import json, sys
