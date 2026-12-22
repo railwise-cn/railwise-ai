@@ -922,28 +922,51 @@ export function createWebPptJourney({ workspace, sidecar, parseToolOutput, live 
       const saved = await cdp.evaluate(readRuntime(`/v1/threads/${encodeURIComponent(journey.executionThreadId)}`))
       const initialTurn = saved.turns.find(item => item.id === journey.turnId)
       const completedTurn = saved.turns.find(item => item.id === task.activeTurnId)
-      assert.ok(initialTurn?.activeSkillIds.includes('ppt-master'))
-      assert.ok(completedTurn, 'The original conversation must retain the completed Turn')
-      assert.deepEqual(initialTurn.items.find(item => item.kind === 'user_message' && item.skillSelections?.length)?.skillSelections,
-        [{ id: 'ppt-master', name: 'PPT Master' }])
-      const sameTurn = initialTurn.id === completedTurn.id
-      if (sameTurn) assert.equal(initialTurn.items.filter(item => item.kind === 'tool_result' && ['request_user_input', 'user_input'].includes(item.toolName)).length, 1)
-      else assert.equal(initialTurn.status, 'aborted')
+      const sameTurn = Boolean(initialTurn && completedTurn && initialTurn.id === completedTurn.id)
       let source = observed.source
       let browserRecovery
-      if (fallback) {
-        const inputs = await cdp.evaluate(readRuntime(`/v1/tasks/${encodeURIComponent(journey.taskId)}/inputs`))
-        const { source: browserSource, ...recovery } = inspectWebPptFallback({ initialTurn, completedTurn, fallback, task, inputs, browserInstanceId,
-          conversationThreadId: journey.conversationThreadId })
-        assert.deepEqual(source, { url: browserSource.url, sha256: browserSource.sha256, bytes: browserSource.bytes, tool: browserSource.tool })
-        browserRecovery = recovery
-      }
-      if (live) {
-        const sourceRead = inspectLiveWebPptSourceRead(completedTurn, webPptSourceUrl, browserInstanceId)
-        if (browserInstanceId) assert.equal(sourceRead.provider, 'browser-skill', 'A connected Chrome BrowserSkill must be used before web_fetch')
-        source = sourceRead.source
-        observed.sourceProvider = sourceRead.provider
-        if (sourceRead.taskSpaceId) observed.egoTaskSpaceId = sourceRead.taskSpaceId
+      try {
+        assert.ok(initialTurn?.activeSkillIds.includes('ppt-master'))
+        assert.ok(completedTurn, 'The original conversation must retain the completed Turn')
+        assert.deepEqual(initialTurn.items.find(item => item.kind === 'user_message' && item.skillSelections?.length)?.skillSelections,
+          [{ id: 'ppt-master', name: 'PPT Master' }])
+        if (sameTurn) assert.equal(initialTurn.items.filter(item => item.kind === 'tool_result' && ['request_user_input', 'user_input'].includes(item.toolName)).length, 1)
+        else assert.equal(initialTurn.status, 'aborted')
+        if (fallback) {
+          const inputs = await cdp.evaluate(readRuntime(`/v1/tasks/${encodeURIComponent(journey.taskId)}/inputs`))
+          const { source: browserSource, ...recovery } = inspectWebPptFallback({ initialTurn, completedTurn, fallback, task, inputs, browserInstanceId,
+            conversationThreadId: journey.conversationThreadId })
+          assert.deepEqual(source, { url: browserSource.url, sha256: browserSource.sha256, bytes: browserSource.bytes, tool: browserSource.tool })
+          browserRecovery = recovery
+        }
+        if (live) {
+          const sourceRead = inspectLiveWebPptSourceRead(completedTurn, webPptSourceUrl, browserInstanceId)
+          if (browserInstanceId) assert.equal(sourceRead.provider, 'browser-skill', 'A connected Chrome BrowserSkill must be used before web_fetch')
+          source = sourceRead.source
+          observed.sourceProvider = sourceRead.provider
+          if (sourceRead.taskSpaceId) observed.egoTaskSpaceId = sourceRead.taskSpaceId
+        }
+      } catch (error) {
+        const safeDiagnostics = {
+          stage: 'verify-saved-task-and-source-read',
+          turnCount: saved?.turns?.length ?? 0,
+          sameTurn: Boolean(initialTurn && completedTurn && initialTurn.id === completedTurn.id),
+          initialTurnStatus: initialTurn?.status,
+          completedTurnStatus: completedTurn?.status,
+          initialActiveSkillIds: initialTurn?.activeSkillIds ?? [],
+          requestUserInputCount: initialTurn?.items?.filter(item => item.kind === 'tool_result' && ['request_user_input', 'user_input'].includes(item.toolName)).length ?? 0,
+          completedTurnTools: (completedTurn?.items ?? [])
+            .filter(item => item.kind === 'tool_result')
+            .map(item => ({
+              toolName: item.toolName,
+              isError: Boolean(item.isError),
+              finalUrl: item.toolName === 'web_fetch' && typeof item.output?.finalUrl === 'string' ? item.output.finalUrl.slice(0, 120) : undefined,
+              errorCode: safeWebPptErrorCode(item)
+            })),
+          assertionCode: error instanceof Error ? error.name : 'Error',
+          assertionDetail: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200)
+        }
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { webPptDiagnostics: safeDiagnostics })
       }
       await onStage?.('verify-registered-editable-pptx')
       const artifact = task.artifacts.find(item => item.relativePath.replaceAll('\\', '/') === artifactPath)

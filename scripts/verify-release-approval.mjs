@@ -76,6 +76,7 @@ const PACKAGE_EXTERNAL_EVIDENCE_FILES = new Set([
   'scripts/verify-windows-cold-marketplace.mjs',
   'scripts/verify-windows-composer-acceptance.mjs',
   'scripts/verify-windows-install-smoke.mjs',
+  'scripts/verify-windows-video-evaluation.mjs',
   'scripts/verify-packaged-startup-appearance.mjs',
   'scripts/verify-windows-startup-appearance.test.mjs',
   'scripts/verify-reviewed-release-artifacts.mjs',
