@@ -1,0 +1,375 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "scope": "private-exact-package-install",
+  "platform": "win32",
+  "arch": "x64",
+  "version": "0.7.0",
+  "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+  "productionTouched": false,
+  "provenance": {
+    "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "packageSourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "driverSourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "runId": "50973949199",
+    "runAttempt": "1"
+  },
+  "runner": {
+    "environment": "github-hosted",
+    "tempRoot": "D:\\a\\_temp",
+    "os": "Windows"
+  },
+  "errors": [],
+  "cleanup": {
+    "ownedInstanceVerified": true,
+    "shortcutsAbsent": true,
+    "attempted": true,
+    "appExecutableAbsent": true,
+    "exitCode": 0,
+    "registryAbsent": true
+  },
+  "profileSentinels": [
+    {
+      "afterSha256": "de038833ee3b0c3d4cceeb3a7322b35d47ee9d7ad246873242bebc74d26946cf",
+      "path": "C:\\Users\\runneradmin\\AppData\\Roaming\\RailWise AI\\railwise-install-smoke-c19758a4d93e42c3b4ce9dc2f7d237ee.txt",
+      "beforeSha256": "de038833ee3b0c3d4cceeb3a7322b35d47ee9d7ad246873242bebc74d26946cf"
+    },
+    {
+      "afterSha256": "de038833ee3b0c3d4cceeb3a7322b35d47ee9d7ad246873242bebc74d26946cf",
+      "path": "C:\\Users\\runneradmin\\AppData\\Roaming\\workwise\\railwise-install-smoke-c19758a4d93e42c3b4ce9dc2f7d237ee.txt",
+      "beforeSha256": "de038833ee3b0c3d4cceeb3a7322b35d47ee9d7ad246873242bebc74d26946cf"
+    }
+  ],
+  "installer": {
+    "path": "D:\\a\\_temp\\exact-windows-packages\\RailWise-AI-0.7.0-win-x64.exe",
+    "name": "RailWise-AI-0.7.0-win-x64.exe",
+    "sha256": "f27c7345833c489d7430fd600cb56406b2a8ed7511c466ceb20f64f5602e78a7",
+    "size": 348052557,
+    "versionInfo": {
+      "fileVersion": "0.7.0",
+      "productName": "RailWise AI",
+      "productVersion": "0.7.0"
+    },
+    "authenticode": {
+      "statusMessage": "The file D:\\a\\_temp\\exact-windows-packages\\RailWise-AI-0.7.0-win-x64.exe is not digitally signed. You cannot run this script on the current system. For more information about running scripts and setting execution policy, see about_Execution_Policies at https://go.microsoft.com/fwlink/?LinkID=135170",
+      "status": "NotSigned",
+      "signerThumbprint": null
+    }
+  },
+  "cleanScope": {
+    "targetAbsent": true,
+    "registryAbsent": true,
+    "shortcutsAbsent": true
+  },
+  "target": {
+    "package": {
+      "name": "workwise",
+      "productName": "RailWise AI",
+      "version": "0.7.0",
+      "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+      "asarSha256": "51be51f6e3fee5e39265a5e5812f45e09014110e9091d11e2b4115dc2a91e0a2",
+      "asarSize": 541818136
+    },
+    "executable": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\RailWise AI.exe",
+    "authenticode": {
+      "statusMessage": "The file D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\RailWise AI.exe is not digitally signed. You cannot run this script on the current system. For more information about running scripts and setting execution policy, see about_Execution_Policies at https://go.microsoft.com/fwlink/?LinkID=135170",
+      "status": "NotSigned",
+      "signerThumbprint": null
+    },
+    "versionInfo": {
+      "fileVersion": "0.7.0",
+      "productName": "RailWise AI",
+      "productVersion": "0.7.0.0"
+    },
+    "uninstaller": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\Uninstall RailWise AI.exe",
+    "directory": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI"
+  },
+  "install": {
+    "exitCode": 0
+  },
+  "registry": {
+    "install": {
+      "key": "Software\\0daef81e-c00a-5e19-aa76-e6b9a68e0938",
+      "hive": "CurrentUser",
+      "view": "Registry64",
+      "values": {
+        "ShortcutName": "RailWise AI",
+        "KeepShortcuts": "true",
+        "InstallLocation": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI"
+      }
+    },
+    "uninstall": {
+      "key": "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\0daef81e-c00a-5e19-aa76-e6b9a68e0938",
+      "hive": "CurrentUser",
+      "view": "Registry64",
+      "values": {
+        "UninstallString": "\"D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\Uninstall RailWise AI.exe\" /currentuser",
+        "DisplayName": "RailWise AI",
+        "HelpLink": "https://github.com/railwise-cn/railwise-ai",
+        "NoRepair": 1,
+        "URLInfoAbout": "https://github.com/railwise-cn/railwise-ai",
+        "EstimatedSize": 1337756,
+        "Publisher": "RailWise AI Contributors",
+        "Readme": "https://github.com/railwise-cn/railwise-ai",
+        "QuietUninstallString": "\"D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\Uninstall RailWise AI.exe\" /currentuser /S",
+        "DisplayIcon": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\RailWise AI.exe,0",
+        "NoModify": 1,
+        "DisplayVersion": "0.7.0",
+        "URLUpdateInfo": "https://github.com/railwise-cn/railwise-ai",
+        "Comments": "AI workbench for engineering, infrastructure, and operations workflows"
+      }
+    }
+  },
+  "shortcuts": [
+    {
+      "name": "RailWise AI.lnk",
+      "path": "C:\\Users\\runneradmin\\Desktop\\RailWise AI.lnk",
+      "scope": "current-user",
+      "kind": "desktop",
+      "target": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\RailWise AI.exe"
+    },
+    {
+      "name": "RailWise AI.lnk",
+      "path": "C:\\Users\\runneradmin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\RailWise AI.lnk",
+      "scope": "current-user",
+      "kind": "start-menu",
+      "target": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\RailWise AI.exe"
+    }
+  ],
+  "ui": {
+    "schemaVersion": 1,
+    "status": "passed",
+    "scope": "private-exact-package-chinese-ui",
+    "platform": "win32",
+    "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "version": "0.7.0",
+    "provenance": {
+      "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+      "packageSourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+      "driverSourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+      "runId": "50973949199",
+      "runAttempt": "1"
+    },
+    "taskSmokeRequested": false,
+    "browserSmokeRequested": false,
+    "locale": "zh",
+    "theme": "dark",
+    "workspaceRoot": "D:\\a\\_temp\\railwise-windows-ui-UuLiey\\中文 验收工作区",
+    "productionTouched": false,
+    "checks": [
+      "installed-chinese-renderer",
+      "skills-default-and-tab-order",
+      "packaged-skills-and-engineering-entries",
+      "autocad-fixed-upstream-entries",
+      "plugins-tab",
+      "connectors-tab",
+      "amap-zotero-actionable-setup",
+      "github-actionable-setup",
+      "no-update-control-hidden",
+      "offline-help-thirteen-chapters",
+      "personal-homepage-absent",
+      "offline-help-search-and-navigation",
+      "offline-help-images"
+    ],
+    "errors": [],
+    "installedAsarSha256": "51be51f6e3fee5e39265a5e5812f45e09014110e9091d11e2b4115dc2a91e0a2",
+    "profile": "D:\\a\\_temp\\railwise-windows-ui-UuLiey\\profile",
+    "cleanExit": true,
+    "packageUnchanged": true,
+    "viewport": {
+      "width": 1024,
+      "height": 728,
+      "scale": 1
+    },
+    "tabs": [
+      "技能",
+      "插件",
+      "连接器"
+    ],
+    "resources": {
+      "defaultSkills": [
+        {
+          "id": "ppt-master",
+          "name": "PPT Master",
+          "root": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\resources\\app.asar.unpacked\\src\\asset\\skills\\ppt-master",
+          "entryPath": "D:\\a\\_temp\\railwise-install-c19758a4d93e42c3b4ce9dc2f7d237ee\\RailWise AI\\resources\\app.asar.unpacked\\src\\asset\\skills\\ppt-master\\SKILL.md",
+          "source": {
+            "type": "github",
+            "owner": "hugohe3",
+            "repo": "ppt-master",
+            "path": "skills/ppt-master",
+            "ref": "v8.0.0",
+            "installedSha": "d643acb3e500deafd46ad53f05a6b540fc96c725",
+            "overlaySkillId": "ppt-master",
+            "autoUpdate": false
+          },
+          "entryRelativePath": "resources/app.asar.unpacked/src/asset/skills/ppt-master/SKILL.md",
+          "entrySha256": "919315917898aa7343203f9b8d6a5b1fa37e708c4c3b30333f104350dd2e4f50",
+          "entryRegisteredInAsar": true
+        },
+        {
+          "id": "tender-master",
+          "name": "tender-master",
+          "root": "D:\\a\\_temp\\railwise-windows-ui-UuLiey\\home\\.workwise\\skills\\tender-master",
+          "entryPath": "D:\\a\\_temp\\railwise-windows-ui-UuLiey\\home\\.workwise\\skills\\tender-master\\SKILL.md",
+          "source": {
+            "type": "bundled",
+            "id": "tender-master",
+            "autoUpdate": false
+          },
+          "entrySha256": "79fefb450e34806d74afac061b3fdea5093abdd85b6a21eb7f6be44ad31d7820",
+          "entryRelativePath": "home/.workwise/skills/tender-master/SKILL.md",
+          "entryRegisteredInAsar": true,
+          "bundledCopySource": {
+            "id": "tender-master",
+            "entryRelativePath": "resources/app.asar.unpacked/src/asset/skills/tender-master/SKILL.md",
+            "entrySha256": "79fefb450e34806d74afac061b3fdea5093abdd85b6a21eb7f6be44ad31d7820",
+            "entryRegisteredInAsar": true,
+            "metadataVerified": true,
+            "ownedPathVerified": true
+          }
+        },
+        {
+          "id": "di-bao-monitoring",
+          "name": "Di Bao Monitoring",
+          "root": "D:\\a\\_temp\\railwise-windows-ui-UuLiey\\home\\.codex\\skills\\di-bao-monitoring",
+          "entryPath": "D:\\a\\_temp\\railwise-windows-ui-UuLiey\\home\\.codex\\skills\\di-bao-monitoring\\SKILL.md",
+          "entrySha256": "d9bf5b9befdc6844137e23f46e55536f9355120178d6178778e04330303a3606",
+          "entryRelativePath": "home/.codex/skills/di-bao-monitoring/SKILL.md",
+          "entryRegisteredInAsar": false,
+          "agentPackSource": {
+            "type": "bundled-agent-pack",
+            "id": "metro-monitoring-agent-pack",
+            "version": "1.2.34",
+            "component": "di-bao-monitoring",
+            "directory": "assets/skill/di-bao-monitoring",
+            "entryRelativePath": "resources/src/asset/agent-packs/metro-monitoring-agent-pack/assets/skill/di-bao-monitoring/SKILL.md",
+            "entrySha256": "d9bf5b9befdc6844137e23f46e55536f9355120178d6178778e04330303a3606",
+            "metadataVerified": true,
+            "installManifestVerified": true,
+            "ownedPathVerified": true
+          }
+        }
+      ],
+      "engineeringSkills": [
+        {
+          "name": "资料盘点与来源索引",
+          "installEnabled": true
+        },
+        {
+          "name": "监测质检与图表",
+          "installEnabled": true
+        },
+        {
+          "name": "工程文档差异审阅",
+          "installEnabled": true
+        },
+        {
+          "name": "会议纪要与待办",
+          "installEnabled": true
+        }
+      ],
+      "connectors": [
+        {
+          "id": "amap-maps",
+          "name": "高德地图",
+          "catalogSourceType": "built-in",
+          "sourceUrl": "https://developer.amap.com/api/mcp-server/gettingstarted",
+          "detailsReady": true
+        },
+        {
+          "id": "zotero-mcp",
+          "name": "Zotero 本机文献",
+          "catalogSourceType": "built-in",
+          "commit": "0.18.0",
+          "sourceUrl": "https://pypi.org/project/zotero-mcp-server/0.18.0/",
+          "archiveSha256": "143a7366df1389281b958badda4208199d89111a2f5c9ab49010db29421893cd",
+          "detailsReady": true
+        }
+      ],
+      "cad": [
+        {
+          "id": "autocad-dwg-redraw",
+          "name": "AutoCAD DWG 重绘",
+          "catalogSourceType": "built-in",
+          "commit": "ec93379044f76605e00405070ce6a92751124f96",
+          "sourceUrl": "https://github.com/pengxiaoan/autocad-dwg-redraw-skill/tree/ec93379044f76605e00405070ce6a92751124f96/skills/autocad-dwg-redraw",
+          "archiveSha256": "a9a36f0d366e92ddebea9b6dd84795eeafe70aeae2fb228866b09c91d13c324e",
+          "installEnabled": true,
+          "dependenciesVisible": true,
+          "licenseNoticeVisible": true,
+          "versionVisible": true,
+          "publisherVisible": true
+        },
+        {
+          "id": "autocad-image-redraw",
+          "name": "图片转 CAD 重绘",
+          "catalogSourceType": "built-in",
+          "commit": "ec93379044f76605e00405070ce6a92751124f96",
+          "sourceUrl": "https://github.com/pengxiaoan/autocad-dwg-redraw-skill/tree/ec93379044f76605e00405070ce6a92751124f96/skills/autocad-image-redraw",
+          "archiveSha256": "a9a36f0d366e92ddebea9b6dd84795eeafe70aeae2fb228866b09c91d13c324e",
+          "installEnabled": true,
+          "dependenciesVisible": true,
+          "licenseNoticeVisible": true,
+          "versionVisible": true,
+          "publisherVisible": true
+        }
+      ],
+      "connectionsUnchanged": true
+    },
+    "updateChecks": {
+      "mode": "read-only-metadata",
+      "maxAttempts": 2,
+      "recheckDelayMs": 2000,
+      "attempts": [
+        {
+          "attempt": 1,
+          "ok": true,
+          "hasUpdate": false,
+          "currentVersion": "0.7.0",
+          "latestVersion": "0.6.4",
+          "category": "none",
+          "phase": "metadata-check"
+        }
+      ]
+    },
+    "update": {
+      "ok": true,
+      "hasUpdate": false,
+      "currentVersion": "0.7.0",
+      "latestVersion": "0.6.4",
+      "category": "none",
+      "phase": "metadata-check"
+    },
+    "helpOffline": true,
+    "chapters": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+    ],
+    "installedProcessExit": {
+      "exitCode": 0,
+      "signal": null
+    }
+  },
+  "verification": {
+    "status": "passed",
+    "installerSha256": "f27c7345833c489d7430fd600cb56406b2a8ed7511c466ceb20f64f5602e78a7",
+    "installedAsarSha256": "51be51f6e3fee5e39265a5e5812f45e09014110e9091d11e2b4115dc2a91e0a2",
+    "windowsSigning": "not-configured",
+    "signatureStatuses": {
+      "installer": "NotSigned",
+      "installedExecutable": "NotSigned"
+    }
+  }
+}
