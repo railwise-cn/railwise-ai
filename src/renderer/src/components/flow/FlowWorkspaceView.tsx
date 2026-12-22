@@ -269,7 +269,15 @@ export function FlowWorkspaceView({ leftSidebarCollapsed, onToggleLeftSidebar, f
     setDraft(current => {
       if (!current || current.id !== flowId) return current
       const previous: Edge[] = current.edges.map(edge => ({ id: edge.id, source: edge.sourceNodeId, sourceHandle: edge.sourcePortId, target: edge.targetNodeId, targetHandle: edge.targetPortId }))
-      const next = changes.applyTo(previous).map(edge => {
+      const updated = typeof (changes as { applyTo?: (edges: Edge[]) => Edge[] }).applyTo === 'function'
+        ? changes.applyTo(previous)
+        : previous.filter(edge => {
+            for (const change of changes) {
+              if (change.type === 'remove' && change.id === edge.id) return false
+            }
+            return true
+          })
+      const next = updated.map(edge => {
         const existing = current.edges.find(item => item.id === edge.id)
         const sourcePortId = edge.sourceHandle ?? 'output', targetPortId = edge.targetHandle ?? 'input'
         if (existing && existing.sourceNodeId === edge.source && existing.sourcePortId === sourcePortId && existing.targetNodeId === edge.target && existing.targetPortId === targetPortId) return existing

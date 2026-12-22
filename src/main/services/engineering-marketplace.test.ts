@@ -14,7 +14,7 @@ describe('engineering marketplace additions', () => {
     expect(evaluateMarketplaceLicense(item.license).disposition).toBe('rejected')
     expect(isApprovedUpstreamPackage(item)).toBe(true)
     for (const altered of [
-      { ...item, id: 'another-package' }, { ...item, version: '0.18.0' },
+      { ...item, id: 'another-package' }, { ...item, version: '0.19.0-unreviewed' },
       { ...item, source: { ...item.source, digest: { algorithm: 'sha256', value: 'a'.repeat(64) } } },
       { ...item, components: [...item.components, item.components[0]] }
     ]) expect(isApprovedUpstreamPackage(altered as typeof item)).toBe(false)
