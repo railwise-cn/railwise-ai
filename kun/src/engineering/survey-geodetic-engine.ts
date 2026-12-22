@@ -19,11 +19,33 @@ import {
   type HeightGradePresetId,
   type PlaneGradePresetId
 } from './survey-grade-standards.js'
+import {
+  computeRcmOrdering,
+  computeSchurObservationCofactor,
+  computeSchurOrientationCofactor,
+  schurBackSubstituteOrientations,
+  schurEliminateOrientations,
+  solveKktBorderedDense,
+  solveKktSparse,
+  solveSparseSymmetricSystem,
+  SparseSymmetricBuilder,
+  type RcmOrderingResult,
+  type SparseEntry,
+  type SparsePlaneObservationRow
+} from './survey-sparse-solver.js'
+import {
+  computeExactHvceStep,
+  computeReliabilitySuite,
+  computeRobustWeightUpdate,
+  runIterativeBaardaDia,
+  type BaardaBMethodParameters,
+  type GlobalChi2TestResult,
+  type IterativeBaardaDiaResult,
+  type PopeTauCriticalResult
+} from './survey-statistical-engine.js'
 
 export const RHO_ARCSEC = (180 * 3_600) / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
-const BAARDA_CRITICAL_001 = 3.29 // alpha = 0.001 two-tailed normal critical value
-const BAARDA_DELTA0 = 4.13 // alpha = 0.001, power 1 - beta = 0.80 non-centrality parameter
 
 export type EllipsoidId = 'CGCS2000' | 'XIAN80' | 'BEIJING54' | 'WGS84'
 
@@ -144,7 +166,12 @@ export type PlaneObservationAdjusted = Readonly<{
   redundancy: number
   residualSigma: number
   baardaW: number
+  signedBaardaW?: number
   mdb: number
+  bnr?: number
+  tauStatistic?: number
+  popeOutlier?: boolean
+  estimatedBlunder?: number
   iggWeightFactor: number
   outlier: boolean
   /** Normative TB 10601 post-adjustment residual limit (arcsec or mm) when defined by grade standard. */
@@ -171,9 +198,28 @@ export type PlaneEdgeRelativePrecision = Readonly<{
   relEllipseAzimuthDeg: number
 }>
 
+export type SurveyStatisticalTestsSummary = Readonly<{
+  bMethod: BaardaBMethodParameters
+  globalChi2: GlobalChi2TestResult
+  popeTau: PopeTauCriticalResult
+  meanRedundancy: number
+  minRedundancy: number
+  flaggedByBaarda: string[]
+  flaggedByPope: string[]
+}>
+
 export type PlaneAdjustmentSolution = Readonly<{
   converged: boolean
   datumMode: 'fixed' | 'minimum-constraint' | 'free'
+  coordinateOrder?: 'NE' | 'EN'
+  solverUsed?: 'dense' | 'dense-kkt' | 'dense-free-pinv' | 'sparse-schur-ldlt' | 'sparse-kkt'
+  datumDefect?: number
+  nullspaceVerifiedMaxResidual?: number
+  bandwidthStats?: {
+    originalBandwidth: number
+    reducedBandwidth: number
+    solveTimeMs: number
+  }
   gradePreset: PlaneGradePresetId
   hvceEnabled: boolean
   robustIgg3Enabled: boolean
@@ -189,6 +235,13 @@ export type PlaneAdjustmentSolution = Readonly<{
   distanceFixedMmUsed: number
   distancePpmUsed: number
   hvceHistory: HvceIterationStep[]
+  hvceMultiGroup?: {
+    converged: boolean
+    iterations: number
+    groupVariances: Record<string, number>
+    groupStdDevs: Record<string, number>
+    method: 'exact-helmert' | 'forstner-fallback'
+  }
   distanceReductions: DistanceReductionRecord[]
   closures: PlaneClosureEntry[]
   points: PlanePointAdjusted[]
@@ -198,7 +251,8 @@ export type PlaneAdjustmentSolution = Readonly<{
   weakestPoint: { id: string; mpMm: number; limitMm: number; passed: boolean } | null
   weakestAdjacentPair: { from: string; to: string; mdpMm: number; limitMm: number; passed: boolean } | null
   weakestRelativeEdge: { from: string; to: string; denom: number; limitDenom: number; passed: boolean } | null
-    outlierCount: number
+  outlierCount: number
+  statisticalTests?: SurveyStatisticalTestsSummary
   tb10601ResidualCheck?: {
     passed: boolean
     exceededCount: number
@@ -273,7 +327,12 @@ export type HeightObservationAdjusted = Readonly<{
   weight: number
   redundancy: number
   baardaW: number
+  signedBaardaW?: number
   mdbMm: number
+  bnr?: number
+  tauStatistic?: number
+  popeOutlier?: boolean
+  estimatedBlunderMm?: number
   adjustedDhSigmaMm: number
   iggWeightFactor: number
   outlier: boolean
@@ -293,6 +352,7 @@ export type HeightAdjustmentSolution = Readonly<{
   /** Per-km full standard error mu (mm/sqrt(km)) or per-station (mm/sqrt(station)). */
   unitWeightMuMm: number
   unitWeightLabel: 'mm/√km' | 'mm/√站' | '无量纲'
+  priorUnitWeightSigmaUsed?: number
   /** Per-km accidental standard error M_Delta from round-trip sections, if available. */
   accidentalPerKmMm: number | null
   closures: HeightClosureEntry[]
@@ -300,6 +360,7 @@ export type HeightAdjustmentSolution = Readonly<{
   observations: HeightObservationAdjusted[]
   weakestPoint: { id: string; mhMm: number; limitMm: number; passed: boolean } | null
   outlierCount: number
+  statisticalTests?: SurveyStatisticalTestsSummary
   freeComparison?: {
     freeMuMm: number
     freeDof: number
@@ -1517,65 +1578,119 @@ function computeEllipseFrom2x2Mm(sxxM2: number, sxyM2: number, syyM2: number): {
   }
 }
 
-export function solveRigorousPlaneNetwork(params: Readonly<{
+export type PlaneAdjustmentOptions = Readonly<{
   knownPoints: ReadonlyArray<PlaneKnownPoint>
   observations: ReadonlyArray<PlaneObservationInput>
   seedCoordinates?: ReadonlyMap<string, { x: number; y: number }>
   datumMode?: 'fixed' | 'minimum-constraint' | 'free'
+  /** Canonical Chinese NE (X=North, Y=East, default) or legacy EN (X=East, Y=North). */
+  coordinateOrder?: 'NE' | 'EN'
   gradePreset?: PlaneGradePresetId
   directionSigmaArcSec?: number
   distanceFixedMm?: number
   distancePpm?: number
   enableHvce?: boolean
+  /** Exact multi-group Helmert VCE (default) or legacy 2-group ratio. */
+  hvceMode?: 'exact-multi-group' | 'legacy-2group'
   enableRobustIgg3?: boolean
+  /** Robust M-estimator schedule when enableRobustIgg3 is true (default Huber warm-start -> MAD-IGG3). */
+  robustMode?: 'huber-igg3' | 'mad-igg3'
+  /** Solver backend: 'auto' chooses sparse Schur+RCM+LDL^T above 120 unknowns. */
+  solverMode?: 'auto' | 'dense' | 'sparse'
+  maxIterations?: number
+  convergenceTolerance?: number
+  alpha0?: number
+  beta0?: number
+  globalAlpha?: number
   projectionReduction?: ProjectionReductionConfig
   skipFreeComparison?: boolean
-}>): PlaneAdjustmentSolution {
+}>
+
+function orthonormalizeColumns(vectors: number[][]): number[][] {
+  const basis: number[][] = []
+  for (const raw of vectors) {
+    const v = [...raw]
+    for (const q of basis) {
+      let dot = 0
+      for (let i = 0; i < v.length; i += 1) dot += v[i]! * q[i]!
+      for (let i = 0; i < v.length; i += 1) v[i]! -= dot * q[i]!
+    }
+    let norm2 = 0
+    for (let i = 0; i < v.length; i += 1) norm2 += v[i]! * v[i]!
+    const norm = Math.sqrt(norm2)
+    if (norm > 1e-12) {
+      basis.push(v.map((val) => val / norm))
+    }
+  }
+  return basis
+}
+
+export function solveRigorousPlaneNetwork(params: PlaneAdjustmentOptions): PlaneAdjustmentSolution {
+  const tStart = performance.now()
+  const coordinateOrder = params.coordinateOrder ?? 'NE'
+  // If caller uses EN convention (X=East, Y=North), swap X<->Y at boundary so all
+  // internal geodetic geometry, Tienstra, closures, and nullspaces run in canonical NE.
+  const swapPt = <T extends { x: number; y: number }>(pt: T): T =>
+    coordinateOrder === 'EN' ? { ...pt, x: pt.y, y: pt.x } : pt
+  const effectiveKnownInputs: PlaneKnownPoint[] =
+    coordinateOrder === 'EN' ? params.knownPoints.map((kp) => swapPt(kp)) : [...params.knownPoints]
+  const effectiveSeedInputs: Map<string, { x: number; y: number }> | undefined =
+    params.seedCoordinates
+      ? new Map([...params.seedCoordinates.entries()].map(([id, pt]) => [id, swapPt(pt)]))
+      : undefined
+
   const gradePreset = params.gradePreset ?? 'cpiii-1sec'
   const std = PLANE_GRADE_STANDARDS[gradePreset]
   const baseDirSigma = params.directionSigmaArcSec ?? std.directionSigmaArcSec
   const distFixedMm = params.distanceFixedMm ?? std.distanceFixedMm
   const distPpm = params.distancePpm ?? std.distancePpm
-  const requestedDatum = params.datumMode ?? (params.knownPoints.length >= 2 ? 'fixed' : 'minimum-constraint')
+  const requestedDatum = params.datumMode ?? (effectiveKnownInputs.length >= 2 ? 'fixed' : 'minimum-constraint')
+  const maxIterations = params.maxIterations ?? 30
+  const convTol = params.convergenceTolerance ?? 1e-8
+  const alpha0 = params.alpha0 ?? 0.001
+  const beta0 = params.beta0 ?? 0.80
+  const globalAlpha = params.globalAlpha ?? 0.05
 
   // Step 1: Approximate coordinates
   const rawActiveObs = params.observations.filter((o) => !o.disabled)
-  const approxMap = computePlaneApproximateCoordinates(params.knownPoints, rawActiveObs, params.seedCoordinates)
+  const approxMap = computePlaneApproximateCoordinates(effectiveKnownInputs, rawActiveObs, effectiveSeedInputs)
 
   // Step 2: Optional Geodetic Distance Two-Reductions
   const coordWithH = new Map<string, { x: number; y: number; height?: number }>()
   for (const [id, xy] of approxMap) coordWithH.set(id, { ...xy })
-  for (const kp of params.knownPoints) coordWithH.set(kp.id, { x: kp.x, y: kp.y, height: kp.height })
+  for (const kp of effectiveKnownInputs) coordWithH.set(kp.id, { x: kp.x, y: kp.y, height: kp.height })
   const { observations: reducedObs, records: distanceReductions } = applyGeodeticDistanceReductions(
     rawActiveObs,
     coordWithH,
     params.projectionReduction
   )
 
-  // Step 3: Pre-adjustment closures
-  const closures = computePlaneClosures(params.knownPoints, reducedObs, gradePreset)
+  // Step 3: Pre-adjustment closures (skip on huge sparse networks > 300 obs unless needed)
+  const closures = reducedObs.length <= 600 ? computePlaneClosures(effectiveKnownInputs, reducedObs, gradePreset) : []
 
   // Step 4: Determine fixed points vs minimal-constraint vs free inner-constraint
-  let effectiveKnownMap = new Map<string, PlaneKnownPoint>()
-  let minimalAzimuthPair: { from: string; to: string; azimuthRad: number } | null = null
+  const hasDistanceObs = reducedObs.some((o) => o.type === 'distance')
+  const hasAzimuthObs = reducedObs.some((o) => o.type === 'azimuth')
+  const effectiveKnownMap = new Map<string, PlaneKnownPoint>()
+  let minimalAzimuthPair: { from: string; to: string; azimuthRad: number; distanceM: number } | null = null
   let effectiveDatumMode: 'fixed' | 'minimum-constraint' | 'free' = requestedDatum
 
-  if (requestedDatum === 'fixed' && params.knownPoints.length >= 2) {
-    for (const kp of params.knownPoints) effectiveKnownMap.set(kp.id, kp)
+  if (requestedDatum === 'fixed' && effectiveKnownInputs.length >= 2) {
+    for (const kp of effectiveKnownInputs) effectiveKnownMap.set(kp.id, kp)
   } else if (requestedDatum === 'free') {
-    effectiveKnownMap = new Map()
+    effectiveDatumMode = 'free'
   } else {
-    // True 3-DOF minimal constraint: fix 1 point (X, Y) + 1 azimuth (NO scale distortion!)
+    // True 3-DOF minimal constraint (or 4-DOF for pure triangulation without distances):
+    // fix 1 point (X, Y) + 1 azimuth (+ 1 scale distance only when no distance obs exist)
     effectiveDatumMode = 'minimum-constraint'
-    const anchor = params.knownPoints[0] ?? (() => {
+    const anchor = effectiveKnownInputs[0] ?? (() => {
       const firstId = [...approxMap.keys()][0]!
       const pt = approxMap.get(firstId)!
       return { id: firstId, x: pt.x, y: pt.y }
     })()
     effectiveKnownMap.set(anchor.id, anchor)
-    // Pick the farthest point (or second known point) to define reference azimuth without short-backsight lever-arm blowup!
     const peerId =
-      params.knownPoints[1]?.id ??
+      effectiveKnownInputs[1]?.id ??
       (() => {
         const aPt = approxMap.get(anchor.id)
         if (!aPt) return [...approxMap.keys()].find((id) => id !== anchor.id)
@@ -1592,10 +1707,13 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
         return farthestId
       })()
     if (peerId && approxMap.has(anchor.id) && approxMap.has(peerId)) {
+      const pA = approxMap.get(anchor.id)!
+      const pB = approxMap.get(peerId)!
       minimalAzimuthPair = {
         from: anchor.id,
         to: peerId,
-        azimuthRad: northEastAzimuth(approxMap.get(anchor.id)!, approxMap.get(peerId)!)
+        azimuthRad: northEastAzimuth(pA, pB),
+        distanceM: Math.hypot(pB.x - pA.x, pB.y - pA.y)
       }
     }
   }
@@ -1609,7 +1727,7 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
       allIds.push(id)
     }
   }
-  for (const kp of params.knownPoints) registerId(kp.id)
+  for (const kp of effectiveKnownInputs) registerId(kp.id)
   for (const o of reducedObs) {
     registerId(o.station)
     registerId(o.target)
@@ -1619,9 +1737,17 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
   const directionStations = [...new Set(reducedObs.filter((o) => o.type === 'direction').map((o) => o.station))]
   const stationSet = new Set(reducedObs.map((o) => o.station))
   const unknownPointIds = allIds.filter((id) => !effectiveKnownMap.has(id))
+  const coordUnknownCount = 2 * unknownPointIds.length
+  const oriUnknownCount = directionStations.length
   const ptIdx = new Map(unknownPointIds.map((id, i) => [id, 2 * i]))
-  const oriIdx = new Map(directionStations.map((st, i) => [st, 2 * unknownPointIds.length + i]))
-  const u = 2 * unknownPointIds.length + directionStations.length
+  const oriIdx = new Map(directionStations.map((st, i) => [st, coordUnknownCount + i]))
+  const oriLocalIdx = new Map(directionStations.map((st, i) => [st, i]))
+  const u = coordUnknownCount + oriUnknownCount
+
+  const useSparse =
+    effectiveDatumMode !== 'free' &&
+    u > 0 &&
+    (params.solverMode === 'sparse' || (params.solverMode !== 'dense' && u > 120))
 
   // Initialize parameter vector x = [X_1, Y_1, ..., omega_1 (rad), ...]
   const x = new Array<number>(u).fill(0)
@@ -1650,6 +1776,7 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
   // Prior sigmas (angular in arcsec, linear in mm -> Jacobian rows scaled to arcsec and mm!)
   const isAngularObs = reducedObs.map((o) => o.type !== 'distance')
   const isDistanceObs = reducedObs.map((o) => o.type === 'distance')
+  const isAzimuthObs = reducedObs.map((o) => o.type === 'azimuth')
   const baseSigmas = reducedObs.map((o) => {
     if (o.sigmaOverride !== undefined && o.sigmaOverride > 0) return o.sigmaOverride
     if (o.type === 'distance') {
@@ -1661,312 +1788,785 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     return baseDirSigma
   })
 
+  // Sparse observation linearization helper (shared by both dense and sparse solvers)
+  const buildSparseLinearization = (
+    vec: readonly number[],
+    effSigmas: readonly number[]
+  ): { rows: SparsePlaneObservationRow[]; lVec: number[]; valid: boolean } => {
+    const rows: SparsePlaneObservationRow[] = new Array(reducedObs.length)
+    const lVec = new Array<number>(reducedObs.length).fill(0)
+    let valid = true
+
+    for (let row = 0; row < reducedObs.length; row += 1) {
+      const obs = reducedObs[row]!
+      const coordMap = new Map<number, number>()
+      const addPt = (id: string, cx: number, cy: number): void => {
+        const idx = ptIdx.get(id)
+        if (idx !== undefined) {
+          coordMap.set(idx, (coordMap.get(idx) ?? 0) + cx)
+          coordMap.set(idx + 1, (coordMap.get(idx + 1) ?? 0) + cy)
+        }
+      }
+
+      let orientationIndex: number | undefined
+      let orientationCoeff: number | undefined
+
+      if (obs.type === 'direction' || obs.type === 'azimuth') {
+        const pS = getCoord(obs.station, vec)
+        const pT = getCoord(obs.target, vec)
+        const dx = pT.x - pS.x
+        const dy = pT.y - pS.y
+        const r2 = dx * dx + dy * dy
+        if (!(r2 > 1e-12)) {
+          valid = false
+          rows[row] = { coordEntries: [], misclosure: Number.NaN, weight: 0 }
+          lVec[row] = Number.NaN
+          continue
+        }
+        const az = Math.atan2(dy, dx)
+        const omega = obs.type === 'direction' ? vec[oriIdx.get(obs.station)!]! : 0
+        const pred = az - omega
+        lVec[row] = wrapSignedRad(obs.value - pred) * RHO_ARCSEC
+        const dXTarget = (-dy / r2) * RHO_ARCSEC
+        const dYTarget = (dx / r2) * RHO_ARCSEC
+        addPt(obs.station, -dXTarget, -dYTarget)
+        addPt(obs.target, dXTarget, dYTarget)
+        if (obs.type === 'direction') {
+          orientationIndex = oriLocalIdx.get(obs.station)!
+          orientationCoeff = -RHO_ARCSEC
+        }
+      } else if (obs.type === 'angle' && obs.backsight) {
+        const pS = getCoord(obs.station, vec)
+        const pB = getCoord(obs.backsight, vec)
+        const pF = getCoord(obs.target, vec)
+        const dxB = pB.x - pS.x
+        const dyB = pB.y - pS.y
+        const r2B = dxB * dxB + dyB * dyB
+        const dxF = pF.x - pS.x
+        const dyF = pF.y - pS.y
+        const r2F = dxF * dxF + dyF * dyF
+        if (!(r2B > 1e-12) || !(r2F > 1e-12)) {
+          valid = false
+          rows[row] = { coordEntries: [], misclosure: Number.NaN, weight: 0 }
+          lVec[row] = Number.NaN
+          continue
+        }
+        const pred = Math.atan2(dyF, dxF) - Math.atan2(dyB, dxB)
+        lVec[row] = wrapSignedRad(obs.value - pred) * RHO_ARCSEC
+        const dXF = (-dyF / r2F) * RHO_ARCSEC
+        const dYF = (dxF / r2F) * RHO_ARCSEC
+        const dXB = (-dyB / r2B) * RHO_ARCSEC
+        const dYB = (dxB / r2B) * RHO_ARCSEC
+        addPt(obs.target, dXF, dYF)
+        addPt(obs.backsight, -dXB, -dYB)
+        addPt(obs.station, -(dXF - dXB), -(dYF - dYB))
+      } else if (obs.type === 'distance') {
+        const pS = getCoord(obs.station, vec)
+        const pT = getCoord(obs.target, vec)
+        const dx = pT.x - pS.x
+        const dy = pT.y - pS.y
+        const dist = Math.hypot(dx, dy)
+        if (!(dist > 1e-9)) {
+          valid = false
+          rows[row] = { coordEntries: [], misclosure: Number.NaN, weight: 0 }
+          lVec[row] = Number.NaN
+          continue
+        }
+        lVec[row] = (obs.value - dist) * 1_000
+        const cx = (dx / dist) * 1_000
+        const cy = (dy / dist) * 1_000
+        addPt(obs.station, -cx, -cy)
+        addPt(obs.target, cx, cy)
+      }
+
+      const coordEntries: SparseEntry[] = []
+      for (const [index, value] of coordMap) {
+        if (value !== 0) coordEntries.push({ index, value })
+      }
+      const sig = effSigmas[row]!
+      const weight = 1 / (sig * sig)
+      rows[row] = {
+        coordEntries,
+        ...(orientationIndex !== undefined ? { orientationIndex, orientationCoeff } : {}),
+        misclosure: lVec[row]!,
+        weight
+      }
+    }
+
+    return { rows, lVec, valid }
+  }
+
+  // Exact nonlinear weighted residual sum of squares J(x) = v(x)^T P v(x)
+  const evalPlaneObjective = (vec: readonly number[], effSigmas: readonly number[]): number => {
+    let sum = 0
+    for (let row = 0; row < reducedObs.length; row += 1) {
+      const obs = reducedObs[row]!
+      let misclosure = 0
+      if (obs.type === 'direction' || obs.type === 'azimuth') {
+        const pS = getCoord(obs.station, vec)
+        const pT = getCoord(obs.target, vec)
+        const dx = pT.x - pS.x
+        const dy = pT.y - pS.y
+        if (!(dx * dx + dy * dy > 1e-12)) return Number.POSITIVE_INFINITY
+        const omega = obs.type === 'direction' ? vec[oriIdx.get(obs.station)!]! : 0
+        misclosure = wrapSignedRad(obs.value - (Math.atan2(dy, dx) - omega)) * RHO_ARCSEC
+      } else if (obs.type === 'angle' && obs.backsight) {
+        const pS = getCoord(obs.station, vec)
+        const pB = getCoord(obs.backsight, vec)
+        const pF = getCoord(obs.target, vec)
+        const dxB = pB.x - pS.x
+        const dyB = pB.y - pS.y
+        const dxF = pF.x - pS.x
+        const dyF = pF.y - pS.y
+        if (!(dxB * dxB + dyB * dyB > 1e-12) || !(dxF * dxF + dyF * dyF > 1e-12)) return Number.POSITIVE_INFINITY
+        misclosure = wrapSignedRad(obs.value - (Math.atan2(dyF, dxF) - Math.atan2(dyB, dxB))) * RHO_ARCSEC
+      } else if (obs.type === 'distance') {
+        const pS = getCoord(obs.station, vec)
+        const pT = getCoord(obs.target, vec)
+        const dist = Math.hypot(pT.x - pS.x, pT.y - pS.y)
+        if (!(dist > 1e-9)) return Number.POSITIVE_INFINITY
+        misclosure = (obs.value - dist) * 1_000
+      }
+      if (!Number.isFinite(misclosure)) return Number.POSITIVE_INFINITY
+      const scaled = misclosure / effSigmas[row]!
+      sum += scaled * scaled
+    }
+    return sum
+  }
+
+  // Helper to build minimal-constraint KKT rows C * dx = w
+  const buildMinimalConstraintKkt = (vec: readonly number[]): Array<{ entries: SparseEntry[]; rhs: number }> => {
+    if (effectiveDatumMode !== 'minimum-constraint' || !minimalAzimuthPair) return []
+    const idxB = ptIdx.get(minimalAzimuthPair.to)
+    if (idxB === undefined) return []
+    const pA = getCoord(minimalAzimuthPair.from, vec)
+    const pB = getCoord(minimalAzimuthPair.to, vec)
+    const dx = pB.x - pA.x
+    const dy = pB.y - pA.y
+    const r2 = Math.max(1e-9, dx * dx + dy * dy)
+    const r = Math.sqrt(r2)
+    const rows: Array<{ entries: SparseEntry[]; rhs: number }> = [
+      {
+        entries: [
+          { index: idxB, value: (-dy / r2) * RHO_ARCSEC },
+          { index: idxB + 1, value: (dx / r2) * RHO_ARCSEC }
+        ],
+        rhs: wrapSignedRad(minimalAzimuthPair.azimuthRad - Math.atan2(dy, dx)) * RHO_ARCSEC
+      }
+    ]
+    // For pure triangulation (no distances) in minimum-constraint mode, fix anchor->peer distance too
+    if (!hasDistanceObs && minimalAzimuthPair.distanceM > 1e-6) {
+      rows.push({
+        entries: [
+          { index: idxB, value: (dx / r) * 1_000 },
+          { index: idxB + 1, value: (dy / r) * 1_000 }
+        ],
+        rhs: (minimalAzimuthPair.distanceM - r) * 1_000
+      })
+    }
+    return rows
+  }
+
+  // Helper to build exact free-network nullspace basis G spanning ker(N)
+  const buildFreeNullspaceBasis = (vec: readonly number[]): number[][] => {
+    if (effectiveDatumMode !== 'free' || unknownPointIds.length < 2) return []
+    let cx = 0
+    let cy = 0
+    for (const id of unknownPointIds) {
+      const c = getCoord(id, vec)
+      cx += c.x
+      cy += c.y
+    }
+    cx /= unknownPointIds.length
+    cy /= unknownPointIds.length
+
+    const g0 = new Array<number>(u).fill(0)
+    const g1 = new Array<number>(u).fill(0)
+    const g2 = new Array<number>(u).fill(0)
+    const g3 = new Array<number>(u).fill(0)
+    for (const id of unknownPointIds) {
+      const idx = ptIdx.get(id)!
+      const c = getCoord(id, vec)
+      g0[idx] = 1
+      g1[idx + 1] = 1
+      g2[idx] = -(c.y - cy)
+      g2[idx + 1] = c.x - cx
+      g3[idx] = c.x - cx
+      g3[idx + 1] = c.y - cy
+    }
+    // Crucial: populate station orientation unknown entries delta_omega_j = +1 in g2
+    // so that A * g2 = 0 and N * g2 = 0 identically!
+    for (const st of directionStations) {
+      g2[oriIdx.get(st)!] = 1
+    }
+
+    const rawBasis: number[][] = [g0, g1]
+    if (!hasAzimuthObs) rawBasis.push(g2)
+    // Pure triangulation (no distance observations) has an additional scale rank deficiency
+    if (!hasDistanceObs) rawBasis.push(g3)
+    return orthonormalizeColumns(rawBasis)
+  }
+
   let distSigmaScale = 1.0
+  let azSigmaScale = 1.0
   const iggFactors = new Array<number>(reducedObs.length).fill(1.0)
   const hvceHistory: HvceIterationStep[] = []
+  let hvceMultiGroupSummary: PlaneAdjustmentSolution['hvceMultiGroup']
   let totalGaussNewtonIters = 0
   let converged = false
 
-  let finalA: number[][] = []
-  let finalL: number[] = []
-  let finalV: number[] = []
-  let finalEffSigmas: number[] = []
+  let finalV: number[] = new Array<number>(reducedObs.length).fill(0)
+  let finalEffSigmas: number[] = [...baseSigmas]
   let finalQxx: number[][] = []
-  let finalRedundancies: number[] = []
+  let finalSparseGetQ: ((i: number, j: number) => number) | null = null
+  let finalOrientationCofactors: number[] = new Array<number>(oriUnknownCount).fill(0)
+  let finalRedundancies: number[] = new Array<number>(reducedObs.length).fill(0)
+  let finalDatumDefect = 0
+  let finalNullspaceResidual: number | undefined
+  let finalSolverUsed: PlaneAdjustmentSolution['solverUsed'] = useSparse
+    ? effectiveDatumMode === 'minimum-constraint'
+      ? 'sparse-kkt'
+      : 'sparse-schur-ldlt'
+    : effectiveDatumMode === 'free'
+      ? 'dense-free-pinv'
+      : effectiveDatumMode === 'minimum-constraint'
+        ? 'dense-kkt'
+        : 'dense'
+  let cachedRcm: RcmOrderingResult | undefined
+  let finalDenseA: number[][] = []
 
   const hasBothGroups = isAngularObs.some(Boolean) && isDistanceObs.some(Boolean)
+  const hasSeparateAzimuth = isAzimuthObs.some(Boolean) && reducedObs.some((o) => o.type === 'direction' || o.type === 'angle')
   const outerLoops = params.enableHvce && hasBothGroups ? 10 : 1
 
   for (let outer = 0; outer < outerLoops; outer += 1) {
-    const robustPasses = params.enableRobustIgg3 ? 6 : 1
-    for (let rPass = 0; rPass < robustPasses; rPass += 1) {
+    const robustSchedule: Array<'none' | 'huber' | 'igg3'> = !params.enableRobustIgg3
+      ? ['none']
+      : params.robustMode === 'mad-igg3'
+        ? ['none', 'igg3', 'igg3', 'igg3', 'igg3', 'igg3', 'igg3']
+        : ['none', 'huber', 'huber', 'igg3', 'igg3', 'igg3', 'igg3', 'igg3', 'igg3']
+
+    for (let rPass = 0; rPass < robustSchedule.length; rPass += 1) {
       const effSigmas = baseSigmas.map((s, i) => {
-        const groupScale = isDistanceObs[i] ? distSigmaScale : 1.0
+        const groupScale = isDistanceObs[i]
+          ? distSigmaScale
+          : isAzimuthObs[i] && hasSeparateAzimuth
+            ? azSigmaScale
+            : 1.0
         const iggW = Math.max(1e-4, iggFactors[i]!)
         return (s * groupScale) / Math.sqrt(iggW)
       })
 
-      let innerConverged = false
-      let lastCorrection: number[] = new Array<number>(u).fill(0)
-      let A: number[][] = []
-      let lVec: number[] = []
-      let GNorm: number[][] = []
-      let Qinv: number[][] | null = null
+      let innerConverged = u === 0
+      let solvedAtFinal = u === 0
+      let lmLambda = 0
+      const initialObj = evalPlaneObjective(x, effSigmas)
+      let currentObj = initialObj
 
-      for (let iter = 0; iter < 30; iter += 1) {
-        totalGaussNewtonIters += 1
-        A = Array.from({ length: reducedObs.length }, () => new Array<number>(u).fill(0))
-        lVec = new Array<number>(reducedObs.length).fill(0)
+      // Helper to solve linearized system at (rows, vec) with optional LM damping lambda
+      const solveLinearStep = (
+        rows: ReadonlyArray<SparsePlaneObservationRow>,
+        vec: readonly number[],
+        lambda: number,
+        needCovariance: boolean
+      ): {
+        ok: boolean
+        step: number[]
+        qxxDense?: number[][]
+        getSparseQ?: (i: number, j: number) => number
+        oriCofactors?: number[]
+        redundancies?: number[]
+        datumDefect: number
+        nullspaceRes?: number
+        denseA?: number[][]
+      } => {
+        if (u === 0) {
+          return { ok: true, step: [], qxxDense: [], redundancies: new Array(reducedObs.length).fill(1), datumDefect: 0 }
+        }
 
-        for (let row = 0; row < reducedObs.length; row += 1) {
-          const obs = reducedObs[row]!
-          const rowA = A[row]!
-          const addPt = (id: string, cx: number, cy: number): void => {
-            const idx = ptIdx.get(id)
-            if (idx !== undefined) {
-              rowA[idx]! += cx
-              rowA[idx + 1]! += cy
+        if (useSparse) {
+          const schur = schurEliminateOrientations(coordUnknownCount, oriUnknownCount, rows)
+          if (schur.singularOrientations.length > 0 && lambda === 0) {
+            return { ok: false, step: [], datumDefect: 0 }
+          }
+          if (!cachedRcm) {
+            cachedRcm = computeRcmOrdering(schur.reducedMatrix)
+          }
+
+          if (effectiveDatumMode === 'minimum-constraint') {
+            const kktRows = buildMinimalConstraintKkt(vec)
+            const kktSolved = solveKktSparse(schur.reducedMatrix, schur.reducedRhs, kktRows, {
+              ordering: cachedRcm,
+              computeSelectedInverse: needCovariance,
+              lmLambda: lambda
+            })
+            if (!kktSolved.ok) return { ok: false, step: [], datumDefect: kktRows.length }
+            const omegaStep = schurBackSubstituteOrientations(schur, kktSolved.solution)
+            const fullStep = new Array<number>(u)
+            for (let i = 0; i < coordUnknownCount; i += 1) fullStep[i] = kktSolved.solution[i]!
+            for (let j = 0; j < oriUnknownCount; j += 1) fullStep[coordUnknownCount + j] = omegaStep[j]!
+            let getSparseQ: ((i: number, j: number) => number) | undefined
+            let oriCofactors: number[] | undefined
+            let redundancies: number[] | undefined
+            if (needCovariance) {
+              getSparseQ = (i: number, j: number) => kktSolved.getInverseEntry(i, j) ?? 0
+              oriCofactors = new Array<number>(oriUnknownCount)
+              for (let j = 0; j < oriUnknownCount; j += 1) {
+                oriCofactors[j] = computeSchurOrientationCofactor(schur, j, getSparseQ)
+              }
+              redundancies = rows.map((obs) => {
+                const qObs = computeSchurObservationCofactor(schur, obs, getSparseQ!)
+                return Math.max(0, Math.min(1, 1 - obs.weight * qObs))
+              })
+            }
+            return {
+              ok: true,
+              step: fullStep,
+              getSparseQ,
+              oriCofactors,
+              redundancies,
+              datumDefect: kktRows.length
             }
           }
 
-          if (obs.type === 'direction' || obs.type === 'azimuth') {
-            const pS = getCoord(obs.station, x)
-            const pT = getCoord(obs.target, x)
-            const dx = pT.x - pS.x
-            const dy = pT.y - pS.y
-            const r2 = Math.max(1e-12, dx * dx + dy * dy)
-            const az = Math.atan2(dy, dx)
-            const omega = obs.type === 'direction' ? x[oriIdx.get(obs.station)!]! : 0
-            const pred = az - omega
-            lVec[row] = wrapSignedRad(obs.value - pred) * RHO_ARCSEC
-            const dXTarget = (-dy / r2) * RHO_ARCSEC
-            const dYTarget = (dx / r2) * RHO_ARCSEC
-            addPt(obs.station, -dXTarget, -dYTarget)
-            addPt(obs.target, dXTarget, dYTarget)
-            if (obs.type === 'direction') {
-              rowA[oriIdx.get(obs.station)!] = -RHO_ARCSEC
+          // Sparse fixed mode: Schur + RCM + Skyline LDL^T + Takahashi inverse
+          const sparseRes = solveSparseSymmetricSystem(schur.reducedMatrix, schur.reducedRhs, {
+            ordering: cachedRcm,
+            computeSelectedInverse: needCovariance,
+            lmLambda: lambda
+          })
+          if (!sparseRes.ok) return { ok: false, step: [], datumDefect: 0 }
+          const omegaStep = schurBackSubstituteOrientations(schur, sparseRes.solution)
+          const fullStep = new Array<number>(u)
+          for (let i = 0; i < coordUnknownCount; i += 1) fullStep[i] = sparseRes.solution[i]!
+          for (let j = 0; j < oriUnknownCount; j += 1) fullStep[coordUnknownCount + j] = omegaStep[j]!
+          let getSparseQ: ((i: number, j: number) => number) | undefined
+          let oriCofactors: number[] | undefined
+          let redundancies: number[] | undefined
+          if (needCovariance) {
+            getSparseQ = (i: number, j: number) => sparseRes.getInverseEntry(i, j) ?? 0
+            oriCofactors = new Array<number>(oriUnknownCount)
+            for (let j = 0; j < oriUnknownCount; j += 1) {
+              oriCofactors[j] = computeSchurOrientationCofactor(schur, j, getSparseQ)
             }
-          } else if (obs.type === 'angle' && obs.backsight) {
-            const pS = getCoord(obs.station, x)
-            const pB = getCoord(obs.backsight, x)
-            const pF = getCoord(obs.target, x)
-            const dxB = pB.x - pS.x
-            const dyB = pB.y - pS.y
-            const r2B = Math.max(1e-12, dxB * dxB + dyB * dyB)
-            const dxF = pF.x - pS.x
-            const dyF = pF.y - pS.y
-            const r2F = Math.max(1e-12, dxF * dxF + dyF * dyF)
-            const pred = Math.atan2(dyF, dxF) - Math.atan2(dyB, dxB)
-            lVec[row] = wrapSignedRad(obs.value - pred) * RHO_ARCSEC
-            const dXF = (-dyF / r2F) * RHO_ARCSEC
-            const dYF = (dxF / r2F) * RHO_ARCSEC
-            const dXB = (-dyB / r2B) * RHO_ARCSEC
-            const dYB = (dxB / r2B) * RHO_ARCSEC
-            addPt(obs.target, dXF, dYF)
-            addPt(obs.backsight, -dXB, -dYB)
-            addPt(obs.station, -(dXF - dXB), -(dYF - dYB))
-          } else if (obs.type === 'distance') {
-            const pS = getCoord(obs.station, x)
-            const pT = getCoord(obs.target, x)
-            const dx = pT.x - pS.x
-            const dy = pT.y - pS.y
-            const dist = Math.max(1e-9, Math.hypot(dx, dy))
-            lVec[row] = (obs.value - dist) * 1_000
-            const cx = (dx / dist) * 1_000
-            const cy = (dy / dist) * 1_000
-            addPt(obs.station, -cx, -cy)
-            addPt(obs.target, cx, cy)
+            redundancies = rows.map((obs) => {
+              const qObs = computeSchurObservationCofactor(schur, obs, getSparseQ!)
+              return Math.max(0, Math.min(1, 1 - obs.weight * qObs))
+            })
+          }
+          return {
+            ok: true,
+            step: fullStep,
+            getSparseQ,
+            oriCofactors,
+            redundancies,
+            datumDefect: 0
           }
         }
 
-        // Build whitened normal matrix N = B^T B and rhs = B^T c
+        // Dense path (supports exact fixed, exact KKT minimum-constraint, and exact Moore-Penrose free-net!)
         const N = Array.from({ length: u }, () => new Array<number>(u).fill(0))
         const rhs = new Array<number>(u).fill(0)
-        for (let row = 0; row < reducedObs.length; row += 1) {
-          const invSig = 1 / effSigmas[row]!
-          const w = invSig * invSig
-          const rowA = A[row]!
-          const lr = lVec[row]!
-          // Exploit sparsity of rowA (at most 6 non-zero entries per observation!)
-          const nz: number[] = []
-          for (let j = 0; j < u; j += 1) {
-            if (rowA[j] !== 0) nz.push(j)
+        const denseA = needCovariance
+          ? Array.from({ length: rows.length }, () => new Array<number>(u).fill(0))
+          : undefined
+
+        for (let r = 0; r < rows.length; r += 1) {
+          const obs = rows[r]!
+          const w = obs.weight
+          const lr = obs.misclosure
+          const nz: SparseEntry[] = [...obs.coordEntries]
+          if (obs.orientationIndex !== undefined && obs.orientationCoeff !== undefined) {
+            nz.push({ index: coordUnknownCount + obs.orientationIndex, value: obs.orientationCoeff })
           }
-          for (const i of nz) {
-            const aiw = rowA[i]! * w
-            rhs[i]! += aiw * lr
-            for (const j of nz) {
-              N[i]![j]! += aiw * rowA[j]!
+          if (denseA) {
+            const rowA = denseA[r]!
+            for (const e of nz) rowA[e.index] = (rowA[e.index] ?? 0) + e.value
+          }
+          for (let a = 0; a < nz.length; a += 1) {
+            const ea = nz[a]!
+            const aiw = ea.value * w
+            rhs[ea.index]! += aiw * lr
+            for (let b = a; b < nz.length; b += 1) {
+              const eb = nz[b]!
+              const val = aiw * eb.value
+              N[ea.index]![eb.index]! += val
+              if (ea.index !== eb.index) N[eb.index]![ea.index]! += val
             }
           }
         }
 
-        GNorm = []
         if (effectiveDatumMode === 'free' && unknownPointIds.length >= 2) {
-          // Pure coordinate-space 3-DOF Helmert inner constraints (in metres):
-          // sum(dX)=0, sum(dY)=0, sum(-(y-cy)*dX + (x-cx)*dY)=0.
-          // Do not mix radian station orientation unknowns into the metre coordinate
-          // rotation constraint; fixing coordinate rotation uniquely anchors orientations.
-          let cx = 0
-          let cy = 0
-          for (const id of unknownPointIds) {
-            const c = getCoord(id, x)
-            cx += c.x
-            cy += c.y
+          const GNorm = buildFreeNullspaceBasis(vec)
+          let nullspaceRes = 0
+          if (needCovariance && GNorm.length > 0) {
+            let maxN = 0
+            for (let i = 0; i < u; i += 1) {
+              for (let j = 0; j < u; j += 1) {
+                const av = Math.abs(N[i]![j]!)
+                if (av > maxN) maxN = av
+              }
+            }
+            let maxNg = 0
+            for (const g of GNorm) {
+              for (let i = 0; i < u; i += 1) {
+                let s = 0
+                for (let j = 0; j < u; j += 1) s += N[i]![j]! * g[j]!
+                if (Math.abs(s) > maxNg) maxNg = Math.abs(s)
+              }
+            }
+            nullspaceRes = maxN > 0 ? maxNg / maxN : 0
           }
-          cx /= unknownPointIds.length
-          cy /= unknownPointIds.length
-          const g0 = new Array<number>(u).fill(0)
-          const g1 = new Array<number>(u).fill(0)
-          const g2 = new Array<number>(u).fill(0)
-          for (const id of unknownPointIds) {
-            const idx = ptIdx.get(id)!
-            const c = getCoord(id, x)
-            g0[idx] = 1
-            g1[idx + 1] = 1
-            g2[idx] = -(c.y - cy)
-            g2[idx + 1] = c.x - cx
+
+          // Condition-matched penalty gamma for exact Moore-Penrose pseudoinverse:
+          // (N + gamma * G G^T)^-1 = N^+ + (1/gamma) * G G^T
+          const posDiags: number[] = []
+          for (let i = 0; i < u; i += 1) {
+            if (N[i]![i]! > 0) posDiags.push(N[i]![i]!)
           }
-          for (const g of [g0, g1, g2]) {
-            const norm = Math.hypot(...g)
-            if (norm > 1e-12) {
-              const gn = g.map((v) => v / norm)
-              GNorm.push(gn)
+          posDiags.sort((a, b) => a - b)
+          const gamma = posDiags.length > 0 ? Math.max(1, posDiags[Math.floor(posDiags.length / 2)]!) : 1
+
+          const Naug = N.map((row) => [...row])
+          if (lambda > 0) {
+            for (let i = 0; i < u; i += 1) {
+              Naug[i]![i]! += lambda * Math.max(1e-6, Math.abs(N[i]![i]!))
+            }
+          }
+          for (const gn of GNorm) {
+            for (let i = 0; i < u; i += 1) {
+              for (let j = 0; j < u; j += 1) {
+                Naug[i]![j]! += gamma * gn[i]! * gn[j]!
+              }
+            }
+          }
+
+          const Qaug = invertSymmetricPositiveDefiniteOrSvd(Naug)
+          if (!Qaug) return { ok: false, step: [], datumDefect: GNorm.length }
+
+          const step = new Array<number>(u).fill(0)
+          for (let i = 0; i < u; i += 1) {
+            let s = 0
+            for (let j = 0; j < u; j += 1) s += Qaug[i]![j]! * rhs[j]!
+            step[i] = s
+          }
+          // Project step orthogonally out of ker(N) (exact zero datum drift even when damped)
+          for (const gn of GNorm) {
+            let dot = 0
+            for (let i = 0; i < u; i += 1) dot += gn[i]! * step[i]!
+            for (let i = 0; i < u; i += 1) step[i]! -= dot * gn[i]!
+          }
+
+          let qxxDense: number[][] | undefined
+          let oriCofactors: number[] | undefined
+          let redundancies: number[] | undefined
+          if (needCovariance) {
+            const invGamma = 1 / gamma
+            qxxDense = Qaug.map((row) => [...row])
+            for (const gn of GNorm) {
               for (let i = 0; i < u; i += 1) {
                 for (let j = 0; j < u; j += 1) {
-                  N[i]![j]! += gn[i]! * gn[j]!
+                  qxxDense[i]![j]! -= invGamma * gn[i]! * gn[j]!
                 }
               }
             }
-          }
-        } else if (effectiveDatumMode === 'minimum-constraint' && minimalAzimuthPair) {
-          // Exact 1-DOF azimuth constraint between anchor and peer (zero distance lock!)
-          const pA = getCoord(minimalAzimuthPair.from, x)
-          const pB = getCoord(minimalAzimuthPair.to, x)
-          const dx = pB.x - pA.x
-          const dy = pB.y - pA.y
-          const r2 = Math.max(1e-9, dx * dx + dy * dy)
-          const gAz = new Array<number>(u).fill(0)
-          const idxB = ptIdx.get(minimalAzimuthPair.to)
-          if (idxB !== undefined) {
-            gAz[idxB] = (-dy / r2) * RHO_ARCSEC
-            gAz[idxB + 1] = (dx / r2) * RHO_ARCSEC
-          }
-          const norm = Math.hypot(...gAz)
-          if (norm > 1e-12) {
-            const gn = gAz.map((v) => v / norm)
-            const azMisclosure = wrapSignedRad(minimalAzimuthPair.azimuthRad - Math.atan2(dy, dx)) * RHO_ARCSEC
-            const cVal = azMisclosure / norm
-            GNorm.push(gn)
+            // Symmetrize Qxx
             for (let i = 0; i < u; i += 1) {
-              rhs[i]! += gn[i]! * cVal
-              for (let j = 0; j < u; j += 1) {
-                N[i]![j]! += gn[i]! * gn[j]!
+              for (let j = i + 1; j < u; j += 1) {
+                const sym = 0.5 * (qxxDense[i]![j]! + qxxDense[j]![i]!)
+                qxxDense[i]![j] = sym
+                qxxDense[j]![i] = sym
               }
             }
+            oriCofactors = Array.from({ length: oriUnknownCount }, (_, j) => qxxDense![coordUnknownCount + j]![coordUnknownCount + j]!)
+            redundancies = computeDenseRedundancies(rows, qxxDense, coordUnknownCount)
+          }
+          return {
+            ok: true,
+            step,
+            qxxDense,
+            oriCofactors,
+            redundancies,
+            datumDefect: GNorm.length,
+            nullspaceRes,
+            denseA
           }
         }
 
-        Qinv = invertSymmetricPositiveDefiniteOrSvd(N)
-        if (!Qinv) break
-
-        lastCorrection = new Array<number>(u).fill(0)
-        let maxAbs = 0
-        for (let i = 0; i < u; i += 1) {
-          let sum = 0
-          for (let j = 0; j < u; j += 1) {
-            sum += Qinv[i]![j]! * rhs[j]!
+        if (effectiveDatumMode === 'minimum-constraint') {
+          const kktRows = buildMinimalConstraintKkt(vec)
+          if (lambda > 0) {
+            for (let i = 0; i < u; i += 1) {
+              N[i]![i]! += lambda * Math.max(1e-6, Math.abs(N[i]![i]!))
+            }
           }
-          lastCorrection[i] = sum
-          if (Math.abs(sum) > maxAbs) maxAbs = Math.abs(sum)
+          const C = kktRows.map((kr) => {
+            const row = new Array<number>(u).fill(0)
+            for (const e of kr.entries) row[e.index] = e.value
+            return row
+          })
+          const wVec = kktRows.map((kr) => kr.rhs)
+          const kkt = solveKktBorderedDense(N, rhs, C, wVec)
+          if (!kkt.ok) return { ok: false, step: [], datumDefect: kktRows.length }
+          const oriCofactors = needCovariance
+            ? Array.from({ length: oriUnknownCount }, (_, j) => kkt.covariance[coordUnknownCount + j]![coordUnknownCount + j]!)
+            : undefined
+          const redundancies = needCovariance
+            ? computeDenseRedundancies(rows, kkt.covariance, coordUnknownCount)
+            : undefined
+          return {
+            ok: true,
+            step: kkt.solution,
+            qxxDense: needCovariance ? kkt.covariance : undefined,
+            oriCofactors,
+            redundancies,
+            datumDefect: kktRows.length,
+            denseA
+          }
         }
+
+        // Dense fixed mode
+        if (lambda > 0) {
+          for (let i = 0; i < u; i += 1) {
+            N[i]![i]! += lambda * Math.max(1e-6, Math.abs(N[i]![i]!))
+          }
+        }
+        const Qinv = invertSymmetricPositiveDefiniteOrSvd(N)
+        if (!Qinv) return { ok: false, step: [], datumDefect: 0 }
+        const step = new Array<number>(u).fill(0)
         for (let i = 0; i < u; i += 1) {
-          x[i]! += lastCorrection[i]!
+          let s = 0
+          for (let j = 0; j < u; j += 1) s += Qinv[i]![j]! * rhs[j]!
+          step[i] = s
         }
-        if (maxAbs < 1e-8) {
-          innerConverged = true
+        const oriCofactors = needCovariance
+          ? Array.from({ length: oriUnknownCount }, (_, j) => Qinv[coordUnknownCount + j]![coordUnknownCount + j]!)
+          : undefined
+        const redundancies = needCovariance ? computeDenseRedundancies(rows, Qinv, coordUnknownCount) : undefined
+        return {
+          ok: true,
+          step,
+          qxxDense: needCovariance ? Qinv : undefined,
+          oriCofactors,
+          redundancies,
+          datumDefect: 0,
+          denseA
+        }
+      }
+
+      // Inner Damped Gauss-Newton / Levenberg-Marquardt loop
+      for (let iter = 0; iter < maxIterations && u > 0; iter += 1) {
+        totalGaussNewtonIters += 1
+        const lin = buildSparseLinearization(x, effSigmas)
+        if (!lin.valid) {
+          innerConverged = false
           break
         }
+
+        const attempt = solveLinearStep(lin.rows, x, lmLambda, false)
+        let accepted = false
+        let acceptedStep: number[] = []
+        let maxAbs = Number.POSITIVE_INFINITY
+
+        if (attempt.ok) {
+          maxAbs = attempt.step.reduce((m, val) => Math.max(m, Math.abs(val)), 0)
+          if (maxAbs < convTol && lmLambda === 0) {
+            for (let i = 0; i < u; i += 1) x[i]! += attempt.step[i]!
+            currentObj = evalPlaneObjective(x, effSigmas)
+            innerConverged = Number.isFinite(currentObj)
+            accepted = true
+            break
+          }
+
+          // Try full step first, then deterministic backtracking line search
+          let stepScale = 1.0
+          for (let bt = 0; bt <= 10; bt += 1) {
+            const candidate = x.map((val, i) => val + stepScale * attempt.step[i]!)
+            const trialObj = evalPlaneObjective(candidate, effSigmas)
+            if (Number.isFinite(trialObj) && trialObj <= currentObj + 1e-11 * Math.max(1, currentObj)) {
+              for (let i = 0; i < u; i += 1) x[i] = candidate[i]!
+              currentObj = trialObj
+              accepted = true
+              acceptedStep = attempt.step
+              if (stepScale === 1.0) {
+                if (maxAbs < convTol && lmLambda > 0) {
+                  // Drop damping to force an undamped verification step on next iteration
+                  lmLambda = 0
+                } else {
+                  lmLambda = lmLambda > 1e-9 ? lmLambda * 0.2 : 0
+                }
+              }
+              break
+            }
+            stepScale *= 0.5
+          }
+        }
+
+        // Adaptive Levenberg-Marquardt damping if full/backtracked step did not reduce objective or N failed
+        if (!accepted) {
+          let trialLambda = lmLambda > 0 ? Math.max(1e-6, lmLambda * 10) : 1e-6
+          for (let lmTry = 0; lmTry < 11; lmTry += 1) {
+            const damped = solveLinearStep(lin.rows, x, trialLambda, false)
+            if (damped.ok) {
+              const candidate = x.map((val, i) => val + damped.step[i]!)
+              const trialObj = evalPlaneObjective(candidate, effSigmas)
+              if (Number.isFinite(trialObj) && trialObj < currentObj) {
+                for (let i = 0; i < u; i += 1) x[i] = candidate[i]!
+                currentObj = trialObj
+                lmLambda = trialLambda
+                accepted = true
+                acceptedStep = damped.step
+                maxAbs = damped.step.reduce((m, val) => Math.max(m, Math.abs(val)), 0)
+                break
+              }
+            }
+            trialLambda *= 10
+          }
+        }
+
+        if (!accepted) {
+          innerConverged = false
+          break
+        }
+        void acceptedStep
       }
 
-      if (!Qinv) {
+      // Compute final undamped covariance, residuals, and redundancies at converged x
+      const finalLin = buildSparseLinearization(x, effSigmas)
+      const finalSolve = finalLin.valid ? solveLinearStep(finalLin.rows, x, 0, true) : { ok: false, step: [], datumDefect: 0 }
+      solvedAtFinal = finalSolve.ok
+      if (!solvedAtFinal) {
+        converged = false
         break
       }
-      converged = innerConverged || totalGaussNewtonIters > 0
 
-      // Remove artificial inner-constraint datum variance Q_xx = N_aug^-1 - G^T G
-      const Qxx = Qinv.map((row) => [...row])
-      for (const gn of GNorm) {
-        for (let i = 0; i < u; i += 1) {
-          for (let j = 0; j < u; j += 1) {
-            Qxx[i]![j]! -= gn[i]! * gn[j]!
-          }
-        }
-      }
+      const finalObj = evalPlaneObjective(x, effSigmas)
+      // Strict convergence: requires innerConverged AND finite non-divergent objective (NEVER || totalGaussNewtonIters > 0!)
+      converged =
+        innerConverged &&
+        Number.isFinite(finalObj) &&
+        (!Number.isFinite(initialObj) || finalObj <= initialObj + 1e-6 * Math.max(1, initialObj))
 
-      // Compute residuals v = A * lastCorrection - l and redundancy numbers r_i = 1 - b_i Q_xx b_i^T
+      // Exact residuals at final x: v = A * dx - l (at convergence dx ~ 0, so v_i = A_i dx - l_i)
       const vVec = new Array<number>(reducedObs.length).fill(0)
-      const rVec = new Array<number>(reducedObs.length).fill(0)
       for (let row = 0; row < reducedObs.length; row += 1) {
-        const rowA = A[row]!
+        const obsRow = finalLin.rows[row]!
         let ax = 0
-        const nz: number[] = []
-        for (let j = 0; j < u; j += 1) {
-          if (rowA[j] !== 0) {
-            nz.push(j)
-            ax += rowA[j]! * lastCorrection[j]!
-          }
+        for (const e of obsRow.coordEntries) ax += e.value * (finalSolve.step[e.index] ?? 0)
+        if (obsRow.orientationIndex !== undefined && obsRow.orientationCoeff !== undefined) {
+          ax += obsRow.orientationCoeff * (finalSolve.step[coordUnknownCount + obsRow.orientationIndex] ?? 0)
         }
-        vVec[row] = ax - lVec[row]!
-        const invSig = 1 / effSigmas[row]!
-        let bQb = 0
-        for (const i of nz) {
-          const bi = rowA[i]! * invSig
-          for (const j of nz) {
-            bQb += bi * Qxx[i]![j]! * (rowA[j]! * invSig)
-          }
-        }
-        rVec[row] = Math.max(0, Math.min(1, 1 - bQb))
+        vVec[row] = ax - finalLin.lVec[row]!
       }
 
-      finalA = A
-      finalL = lVec
       finalV = vVec
       finalEffSigmas = effSigmas
-      finalQxx = Qxx
-      finalRedundancies = rVec
+      finalQxx = finalSolve.qxxDense ?? []
+      finalSparseGetQ = finalSolve.getSparseQ ?? null
+      finalOrientationCofactors = finalSolve.oriCofactors ?? new Array<number>(oriUnknownCount).fill(0)
+      finalRedundancies = finalSolve.redundancies ?? new Array<number>(reducedObs.length).fill(0)
+      finalDatumDefect = finalSolve.datumDefect
+      finalNullspaceResidual = finalSolve.nullspaceRes
+      finalDenseA = finalSolve.denseA ?? []
 
-      // Update IGG-III robust weights if enabled
-      if (params.enableRobustIgg3 && rPass < robustPasses - 1) {
-        const datumConstraints = GNorm.length
-        const dofTmp = Math.max(1, reducedObs.length - (u - datumConstraints))
-        let pvvTmp = 0
-        for (let i = 0; i < reducedObs.length; i += 1) {
-          pvvTmp += (vVec[i]! / effSigmas[i]!) ** 2
-        }
-        const sig0Tmp = Math.max(0.5, Math.sqrt(pvvTmp / dofTmp))
-        const k0 = 1.5
-        const k1 = 3.0
-        let changedWeights = false
-        for (let i = 0; i < reducedObs.length; i += 1) {
-          const baseS = baseSigmas[i]! * (isDistanceObs[i] ? distSigmaScale : 1.0)
-          const stdRes = Math.abs(vVec[i]!) / Math.max(1e-6, sig0Tmp * baseS * Math.sqrt(Math.max(0.05, rVec[i]!)))
-          let nextFactor = 1.0
-          if (stdRes > k1) {
-            nextFactor = 1e-4
-          } else if (stdRes > k0) {
-            const ratio = (k1 - stdRes) / (k1 - k0)
-            nextFactor = (k0 / stdRes) * ratio * ratio
-          }
-          if (Math.abs(nextFactor - iggFactors[i]!) > 1e-3) changedWeights = true
-          iggFactors[i] = nextFactor
-        }
-        if (!changedWeights) break
+      // MAD-scaled Huber warm-start -> IGG-III robust weight update
+      const nextStage = robustSchedule[rPass + 1]
+      if (params.enableRobustIgg3 && nextStage && nextStage !== 'none') {
+        const groupScaledSigmas = baseSigmas.map((s, i) =>
+          s * (isDistanceObs[i] ? distSigmaScale : isAzimuthObs[i] && hasSeparateAzimuth ? azSigmaScale : 1.0)
+        )
+        const robustUpd = computeRobustWeightUpdate({
+          residuals: vVec,
+          priorSigmas: groupScaledSigmas,
+          redundancies: finalRedundancies,
+          previousWeights: iggFactors,
+          stage: nextStage,
+          k0: 1.5,
+          k1: 3.0,
+          huberC: 1.345,
+          minWeight: 1e-4,
+          minScale: 0.5
+        })
+        for (let i = 0; i < reducedObs.length; i += 1) iggFactors[i] = robustUpd.weights[i]!
+        // Only stop early during final IGG-III stage (never skip IGG-III after Huber!)
+        if (nextStage === 'igg3' && rPass >= 3 && robustUpd.maxWeightDelta < 1e-3) break
       }
     }
 
-    if (finalQxx.length === 0 && u > 0) break
+    if (finalQxx.length === 0 && !finalSparseGetQ && u > 0) break
 
-    // Helmert 2-Group Variance Component Estimation (direction/angle vs distance)
+    // Exact Multi-Group Helmert Variance Component Estimation (HVCE)
     if (params.enableHvce && hasBothGroups) {
-      let sumPvvDir = 0
-      let sumRDir = 0
-      let sumPvvDist = 0
-      let sumRDist = 0
+      const angIndices: number[] = []
+      const distIndices: number[] = []
+      const azIndices: number[] = []
       for (let i = 0; i < reducedObs.length; i += 1) {
-        const wv2 = (finalV[i]! / finalEffSigmas[i]!) ** 2
-        if (isDistanceObs[i]) {
-          sumPvvDist += wv2
-          sumRDist += finalRedundancies[i]!
-        } else {
-          sumPvvDir += wv2
-          sumRDir += finalRedundancies[i]!
+        if (isDistanceObs[i]) distIndices.push(i)
+        else if (isAzimuthObs[i] && hasSeparateAzimuth) azIndices.push(i)
+        else angIndices.push(i)
+      }
+
+      const hvceGroups = [
+        { id: 'direction', observationIndices: angIndices },
+        { id: 'distance', observationIndices: distIndices },
+        ...(azIndices.length > 0 ? [{ id: 'azimuth', observationIndices: azIndices }] : [])
+      ]
+
+      let varDir = 1
+      let varDist = 1
+      let varAz = 1
+      let hvceMethod: 'exact-helmert' | 'forstner-fallback' = 'exact-helmert'
+      let canUpdate = false
+
+      if (params.hvceMode !== 'legacy-2group' && finalDenseA.length === reducedObs.length && finalQxx.length === u) {
+        const effWeights = finalEffSigmas.map((s) => 1 / (s * s))
+        const step = computeExactHvceStep({
+          groups: hvceGroups,
+          designMatrix: finalDenseA,
+          weights: effWeights,
+          residuals: finalV,
+          qxx: finalQxx
+        })
+        hvceMethod = step.method
+        if (step.groupRedundancies[0]! > 0.1 && step.groupRedundancies[1]! > 0.1) {
+          varDir = step.varianceFactors[0]!
+          varDist = step.varianceFactors[1]!
+          varAz = step.varianceFactors[2] ?? 1
+          canUpdate = true
+        }
+      } else {
+        // Sparse / fallback group redundancy formula using exact Takahashi redundancies r_i
+        let sumPvvDir = 0
+        let sumRDir = 0
+        let sumPvvDist = 0
+        let sumRDist = 0
+        let sumPvvAz = 0
+        let sumRAz = 0
+        for (let i = 0; i < reducedObs.length; i += 1) {
+          const wv2 = (finalV[i]! / finalEffSigmas[i]!) ** 2
+          if (isDistanceObs[i]) {
+            sumPvvDist += wv2
+            sumRDist += finalRedundancies[i]!
+          } else if (isAzimuthObs[i] && hasSeparateAzimuth) {
+            sumPvvAz += wv2
+            sumRAz += finalRedundancies[i]!
+          } else {
+            sumPvvDir += wv2
+            sumRDir += finalRedundancies[i]!
+          }
+        }
+        hvceMethod = 'forstner-fallback'
+        if (sumRDir > 0.1 && sumRDist > 0.1) {
+          varDir = sumPvvDir / sumRDir
+          varDist = sumPvvDist / sumRDist
+          varAz = sumRAz > 0.1 ? sumPvvAz / sumRAz : 1
+          canUpdate = true
         }
       }
-      if (sumRDir > 0.1 && sumRDist > 0.1) {
-        const varDir = sumPvvDir / sumRDir
-        const varDist = sumPvvDist / sumRDist
+
+      if (canUpdate) {
         const ratio = varDir > 1e-9 ? varDist / varDir : 1
+        const azRatio = varDir > 1e-9 ? varAz / varDir : 1
         hvceHistory.push({
           iteration: outer + 1,
           directionUnitVariance: varDir,
@@ -1974,17 +2574,39 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
           distanceToDirectionRatio: ratio,
           appliedDistanceSigmaScale: distSigmaScale
         })
-        if (Math.abs(ratio - 1) < 0.01) break
+        const maxDiff = Math.max(Math.abs(ratio - 1), azIndices.length > 0 ? Math.abs(azRatio - 1) : 0)
+        hvceMultiGroupSummary = {
+          converged: maxDiff < 0.01,
+          iterations: outer + 1,
+          groupVariances: {
+            direction: varDir,
+            distance: varDist * distSigmaScale * distSigmaScale,
+            ...(azIndices.length > 0 ? { azimuth: varAz * azSigmaScale * azSigmaScale } : {})
+          },
+          groupStdDevs: {
+            direction: Math.sqrt(Math.max(0, varDir)),
+            distance: Math.sqrt(Math.max(0, varDist)) * distSigmaScale,
+            ...(azIndices.length > 0 ? { azimuth: Math.sqrt(Math.max(0, varAz)) * azSigmaScale } : {})
+          },
+          method: hvceMethod
+        }
+        if (maxDiff < 0.01) break
         distSigmaScale *= Math.sqrt(Math.max(0.05, Math.min(20, ratio)))
+        if (azIndices.length > 0) {
+          azSigmaScale *= Math.sqrt(Math.max(0.05, Math.min(20, azRatio)))
+        }
       } else {
         break
       }
     }
   }
 
-  const datumConstraintCount =
-    effectiveDatumMode === 'free' ? Math.min(3, unknownPointIds.length >= 2 ? 3 : 0) : minimalAzimuthPair ? 1 : 0
-  const dof = Math.max(0, reducedObs.length - (u - datumConstraintCount))
+  const getCoordCofactor = (i: number, j: number): number => {
+    if (finalSparseGetQ) return finalSparseGetQ(i, j)
+    return finalQxx[i]?.[j] ?? 0
+  }
+
+  const dof = Math.max(0, reducedObs.length - (u - finalDatumDefect))
   let pvv = 0
   for (let i = 0; i < reducedObs.length; i += 1) {
     const sig = finalEffSigmas[i] ?? baseSigmas[i]!
@@ -1993,25 +2615,42 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
   const sigma0 = dof > 0 ? Math.sqrt(pvv / dof) : 1.0
   const varianceFactor = sigma0 * sigma0
 
-  // Assemble adjusted points + error ellipses
+  // Full Baarda B-method + Global Chi2 + Pope Tau reliability suite
+  const priorSigmasForStats = reducedObs.map((_, i) =>
+    (baseSigmas[i] ?? 1) * (isDistanceObs[i] ? distSigmaScale : isAzimuthObs[i] && hasSeparateAzimuth ? azSigmaScale : 1)
+  )
+  const relSuite = computeReliabilitySuite({
+    observationIds: reducedObs.map((o) => o.id),
+    residuals: finalV,
+    priorSigmas: priorSigmasForStats,
+    redundancies: finalRedundancies,
+    dof,
+    priorSigma0: 1.0,
+    alpha0,
+    beta0,
+    globalAlpha
+  })
+
+  // Assemble adjusted points + error ellipses (swapping back to EN if requested)
+  const hasCov = finalQxx.length === u || Boolean(finalSparseGetQ) || u === 0
   const pointsOut: PlanePointAdjusted[] = allIds.map((id) => {
     const isFixed = effectiveKnownMap.has(id)
-    const role: 'known' | 'station' | 'unknown' = params.knownPoints.some((k) => k.id === id)
+    const role: 'known' | 'station' | 'unknown' = effectiveKnownInputs.some((k) => k.id === id)
       ? 'known'
       : stationSet.has(id)
         ? 'station'
         : 'unknown'
     const approx = approxMap.get(id) ?? effectiveKnownMap.get(id) ?? { x: 0, y: 0 }
-    if (isFixed || finalQxx.length === 0) {
+    if (isFixed || !hasCov) {
       const kp = effectiveKnownMap.get(id) ?? approx
       return {
         id,
         role,
         isFixed: true,
-        approxX: approx.x,
-        approxY: approx.y,
-        x: kp.x,
-        y: kp.y,
+        approxX: coordinateOrder === 'EN' ? approx.y : approx.x,
+        approxY: coordinateOrder === 'EN' ? approx.x : approx.y,
+        x: coordinateOrder === 'EN' ? kp.y : kp.x,
+        y: coordinateOrder === 'EN' ? kp.x : kp.y,
         dxMm: 0,
         dyMm: 0,
         mxMm: 0,
@@ -2025,27 +2664,27 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     const idx = ptIdx.get(id)!
     const solvedX = x[idx]!
     const solvedY = x[idx + 1]!
-    // Note: Jacobian A was expressed in arcsec/m and mm/m while sigma was in arcsec and mm,
-    // so parameter units of x are METRES, and Qxx * sigma0^2 for coordinates is directly in m^2!
-    const sxxM2 = Math.max(0, (finalQxx[idx]?.[idx] ?? 0) * varianceFactor)
-    const syyM2 = Math.max(0, (finalQxx[idx + 1]?.[idx + 1] ?? 0) * varianceFactor)
-    const sxyM2 = (finalQxx[idx]?.[idx + 1] ?? 0) * varianceFactor
+    const sxxM2 = Math.max(0, getCoordCofactor(idx, idx) * varianceFactor)
+    const syyM2 = Math.max(0, getCoordCofactor(idx + 1, idx + 1) * varianceFactor)
+    const sxyM2 = getCoordCofactor(idx, idx + 1) * varianceFactor
     const mxMm = Math.sqrt(sxxM2) * 1_000
     const myMm = Math.sqrt(syyM2) * 1_000
     const mpMm = Math.hypot(mxMm, myMm)
     const ell = computeEllipseFrom2x2Mm(sxxM2, sxyM2, syyM2)
+    const dxMm = (solvedX - approx.x) * 1_000
+    const dyMm = (solvedY - approx.y) * 1_000
     return {
       id,
       role,
       isFixed: false,
-      approxX: approx.x,
-      approxY: approx.y,
-      x: solvedX,
-      y: solvedY,
-      dxMm: (solvedX - approx.x) * 1_000,
-      dyMm: (solvedY - approx.y) * 1_000,
-      mxMm,
-      myMm,
+      approxX: coordinateOrder === 'EN' ? approx.y : approx.x,
+      approxY: coordinateOrder === 'EN' ? approx.x : approx.y,
+      x: coordinateOrder === 'EN' ? solvedY : solvedX,
+      y: coordinateOrder === 'EN' ? solvedX : solvedY,
+      dxMm: coordinateOrder === 'EN' ? dyMm : dxMm,
+      dyMm: coordinateOrder === 'EN' ? dxMm : dyMm,
+      mxMm: coordinateOrder === 'EN' ? myMm : mxMm,
+      myMm: coordinateOrder === 'EN' ? mxMm : myMm,
       mpMm,
       ellipseMajorMm: ell.majorMm,
       ellipseMinorMm: ell.minorMm,
@@ -2053,10 +2692,10 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     }
   })
 
-  const stationOrientations: StationOrientationAdjusted[] = directionStations.map((st) => {
+  const stationOrientations: StationOrientationAdjusted[] = directionStations.map((st, localIdx) => {
     const idx = oriIdx.get(st)!
     const omegaRad = wrapPositiveRad(x[idx] ?? 0)
-    const q = Math.max(0, (finalQxx[idx]?.[idx] ?? 0) * varianceFactor)
+    const q = Math.max(0, (finalOrientationCofactors[localIdx] ?? 0) * varianceFactor)
     return {
       stationId: st,
       orientationRad: omegaRad,
@@ -2065,7 +2704,7 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     }
   })
 
-  // Assemble observation residuals + Baarda w + MDB + TB 10601 Free/Constrained Residual Limits
+  // Assemble observation residuals + Baarda w + MDB + BNR + Pope tau + TB 10601 limits
   let maxTieDirArcSec = 0
   let maxTieDistMm = 0
   let maxInternalDirArcSec = 0
@@ -2075,14 +2714,12 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
 
   const observationsOut: PlaneObservationAdjusted[] = reducedObs.map((obs, i) => {
     const v = finalV[i] ?? 0
-    const priorSig = (baseSigmas[i] ?? 1) * (isDistanceObs[i] ? distSigmaScale : 1)
+    const priorSig = priorSigmasForStats[i] ?? 1
     const r = finalRedundancies[i] ?? 0
     const resSig = sigma0 * priorSig * Math.sqrt(Math.max(1e-6, r))
-    // True Baarda a-priori w-statistic |w_i| = |v_i| / (sigma_l_i * sqrt(r_i)) avoids both
-    // blunder masking (when sigma0 >> 1) and sub-arcsec noise false positives (when sigma0 < 1)
-    const aPrioriResSig = priorSig * Math.sqrt(Math.max(1e-6, r))
-    const baardaW = r > 1e-4 && dof > 0 ? Math.abs(v) / Math.max(1e-6, aPrioriResSig) : 0
-    const mdb = r > 1e-4 ? (BAARDA_DELTA0 * priorSig) / Math.sqrt(r) : 0
+    const metric = relSuite.observations[i]!
+    const baardaW = metric.absW
+    const mdb = Number.isFinite(metric.mdb) ? metric.mdb : 0
     const unit: 'arcsec' | 'mm' = obs.type === 'distance' ? 'mm' : 'arcsec'
     const adjustedVal =
       obs.type === 'distance' ? obs.value + v / 1_000 : wrapPositiveRad(obs.value + v / RHO_ARCSEC)
@@ -2133,9 +2770,14 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
       redundancy: r,
       residualSigma: resSig,
       baardaW,
+      signedBaardaW: metric.wStatistic,
       mdb,
+      ...(Number.isFinite(metric.bnr) ? { bnr: metric.bnr } : {}),
+      tauStatistic: metric.tauStatistic,
+      popeOutlier: metric.popeFlagged,
+      estimatedBlunder: metric.estimatedBlunder,
       iggWeightFactor: iggFactors[i] ?? 1,
-      outlier: baardaW > BAARDA_CRITICAL_001,
+      outlier: metric.baardaFlagged,
       ...(residualLimit !== undefined ? { residualLimit } : {}),
       ...(residualCategory !== undefined ? { residualCategory } : {}),
       ...(residualPassed !== undefined ? { residualPassed } : {})
@@ -2143,7 +2785,16 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
   })
 
   // Assemble Adjacent / Connected Edge Relative Precision from full C_Delta = sigma0^2 * (Q_ii + Q_jj - Q_ij - Q_ji)
-  const ptById = new Map(pointsOut.map((p) => [p.id, p]))
+  const ptNeById = new Map<string, { x: number; y: number; isFixed: boolean }>()
+  for (const id of allIds) {
+    const isFixed = effectiveKnownMap.has(id)
+    const idx = ptIdx.get(id)
+    const pos = isFixed || idx === undefined
+      ? (effectiveKnownMap.get(id) ?? approxMap.get(id) ?? { x: 0, y: 0 })
+      : { x: x[idx]!, y: x[idx + 1]! }
+    ptNeById.set(id, { x: pos.x, y: pos.y, isFixed })
+  }
+
   const edgePairsSeen = new Set<string>()
   const relativeEdges: PlaneEdgeRelativePrecision[] = []
 
@@ -2152,8 +2803,8 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     const key = a < b ? `${a}::${b}` : `${b}::${a}`
     if (edgePairsSeen.has(key)) return
     edgePairsSeen.add(key)
-    const pA = ptById.get(a)
-    const pB = ptById.get(b)
+    const pA = ptNeById.get(a)
+    const pB = ptNeById.get(b)
     if (!pA || !pB) return
     if (pA.isFixed && pB.isFixed) return
     const dx = pB.x - pA.x
@@ -2164,8 +2815,8 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     const idxA = ptIdx.get(a)
     const idxB = ptIdx.get(b)
     const qBlock = (iBase: number | undefined, jBase: number | undefined, rOff: number, cOff: number): number => {
-      if (iBase === undefined || jBase === undefined || finalQxx.length === 0) return 0
-      return (finalQxx[iBase + rOff]?.[jBase + cOff] ?? 0) * varianceFactor
+      if (iBase === undefined || jBase === undefined || !hasCov) return 0
+      return getCoordCofactor(iBase + rOff, jBase + cOff) * varianceFactor
     }
     const cxx = qBlock(idxA, idxA, 0, 0) + qBlock(idxB, idxB, 0, 0) - 2 * qBlock(idxA, idxB, 0, 0)
     const cyy = qBlock(idxA, idxA, 1, 1) + qBlock(idxB, idxB, 1, 1) - 2 * qBlock(idxA, idxB, 1, 1)
@@ -2194,8 +2845,8 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
       distanceM: S,
       azimuthDeg: azRad * RAD_TO_DEG,
       azimuthDms: radToDmsDisplay(azRad, 1),
-      mdxMm,
-      mdyMm,
+      mdxMm: coordinateOrder === 'EN' ? mdyMm : mdxMm,
+      mdyMm: coordinateOrder === 'EN' ? mdxMm : mdyMm,
       mdpMm,
       msMm,
       relativePrecisionDenom: denom,
@@ -2209,7 +2860,6 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
   for (const o of reducedObs) {
     addRelativePair(o.station, o.target)
   }
-  // Also connect sequential target pairs (e.g. adjacent CPIII prisms along same rail)
   const nonStationTargets = pointsOut.filter((p) => p.role === 'unknown')
   for (let i = 0; i < nonStationTargets.length - 1; i += 1) {
     const a = nonStationTargets[i]!
@@ -2235,9 +2885,10 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
         )
       : null
 
-  // Optional Free-vs-Fixed datum compatibility comparison (when running fixed adjustment with >=3 known coords)
+  // Optional Free-vs-Fixed datum compatibility comparison (skipped automatically on very large sparse networks unless requested)
   let freeComparison: PlaneAdjustmentSolution['freeComparison']
-  if (!params.skipFreeComparison && effectiveDatumMode === 'fixed' && params.knownPoints.length >= 2) {
+  const shouldSkipFree = params.skipFreeComparison ?? u > 200
+  if (!shouldSkipFree && effectiveDatumMode === 'fixed' && effectiveKnownInputs.length >= 2) {
     const freeSol = solveRigorousPlaneNetwork({
       ...params,
       datumMode: 'free',
@@ -2258,9 +2909,24 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     }
   }
 
+  const elapsedMs = performance.now() - tStart
+
   return {
-    converged: converged && finalQxx.length === u,
+    converged: converged && hasCov,
     datumMode: effectiveDatumMode,
+    coordinateOrder,
+    solverUsed: finalSolverUsed,
+    datumDefect: finalDatumDefect,
+    ...(finalNullspaceResidual !== undefined ? { nullspaceVerifiedMaxResidual: finalNullspaceResidual } : {}),
+    ...(cachedRcm
+      ? {
+          bandwidthStats: {
+            originalBandwidth: cachedRcm.originalBandwidth,
+            reducedBandwidth: cachedRcm.reducedBandwidth,
+            solveTimeMs: elapsedMs
+          }
+        }
+      : {}),
     gradePreset,
     hvceEnabled: Boolean(params.enableHvce),
     robustIgg3Enabled: Boolean(params.enableRobustIgg3),
@@ -2276,6 +2942,7 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
     distanceFixedMmUsed: distFixedMm * distSigmaScale,
     distancePpmUsed: distPpm * distSigmaScale,
     hvceHistory,
+    ...(hvceMultiGroupSummary ? { hvceMultiGroup: hvceMultiGroupSummary } : {}),
     distanceReductions,
     closures,
     points: pointsOut,
@@ -2309,6 +2976,15 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
         }
       : null,
     outlierCount: observationsOut.filter((o) => o.outlier).length,
+    statisticalTests: {
+      bMethod: relSuite.bMethod,
+      globalChi2: relSuite.globalChi2,
+      popeTau: relSuite.popeTau,
+      meanRedundancy: relSuite.meanRedundancy,
+      minRedundancy: relSuite.minRedundancy,
+      flaggedByBaarda: relSuite.flaggedByBaarda,
+      flaggedByPope: relSuite.flaggedByPope
+    },
     ...(hasTb10601ResidualSpec
       ? {
           tb10601ResidualCheck: {
@@ -2325,20 +3001,91 @@ export function solveRigorousPlaneNetwork(params: Readonly<{
   }
 }
 
+function computeDenseRedundancies(
+  rows: ReadonlyArray<SparsePlaneObservationRow>,
+  Qxx: ReadonlyArray<ReadonlyArray<number>>,
+  coordUnknownCount: number
+): number[] {
+  return rows.map((obs) => {
+    const nz: SparseEntry[] = [...obs.coordEntries]
+    if (obs.orientationIndex !== undefined && obs.orientationCoeff !== undefined) {
+      nz.push({ index: coordUnknownCount + obs.orientationIndex, value: obs.orientationCoeff })
+    }
+    let aQa = 0
+    for (let a = 0; a < nz.length; a += 1) {
+      const ea = nz[a]!
+      aQa += ea.value * ea.value * (Qxx[ea.index]?.[ea.index] ?? 0)
+      for (let b = a + 1; b < nz.length; b += 1) {
+        const eb = nz[b]!
+        aQa += 2 * ea.value * eb.value * (Qxx[ea.index]?.[eb.index] ?? 0)
+      }
+    }
+    return Math.max(0, Math.min(1, 1 - obs.weight * aQa))
+  })
+}
+
+/**
+ * Iterative Baarda DIA blunder-isolation wrapper for 2D plane control networks.
+ */
+export function runPlaneNetworkBaardaDia(
+  params: PlaneAdjustmentOptions & Readonly<{ maxRemovals?: number; minRedundancy?: number }>
+): IterativeBaardaDiaResult<PlaneAdjustmentSolution> {
+  return runIterativeBaardaDia<PlaneAdjustmentSolution>({
+    alpha0: params.alpha0 ?? 0.001,
+    beta0: params.beta0 ?? 0.80,
+    globalAlpha: params.globalAlpha ?? 0.05,
+    maxRemovals: params.maxRemovals ?? 10,
+    minRedundancy: params.minRedundancy ?? 0.05,
+    solve: (disabledIds) => {
+      const filteredObs = params.observations.map((o) =>
+        disabledIds.has(o.id) ? { ...o, disabled: true } : o
+      )
+      const sol = solveRigorousPlaneNetwork({
+        ...params,
+        observations: filteredObs,
+        enableRobustIgg3: false,
+        skipFreeComparison: true
+      })
+      if (!sol.converged) return null
+      return {
+        observationIds: sol.observations.map((o) => o.id),
+        residuals: sol.observations.map((o) => o.residual),
+        priorSigmas: sol.observations.map((o) => o.priorSigma),
+        redundancies: sol.observations.map((o) => o.redundancy),
+        dof: sol.degreesOfFreedom,
+        priorSigma0: 1.0,
+        converged: sol.converged,
+        solution: sol
+      }
+    }
+  })
+}
+
 // ======================= Stage 5 & 6: Rigorous 1D Height / Leveling Solver =======================
 
-export function solveRigorousHeightNetwork(params: Readonly<{
+export type HeightAdjustmentOptions = Readonly<{
   benchmarks: ReadonlyArray<HeightKnownBenchmark>
   observations: ReadonlyArray<HeightObservationInput>
   datumMode?: 'fixed' | 'minimum-constraint' | 'free'
   weightingMode?: 'route-length-km' | 'station-count' | 'prior-sigma'
   gradePreset?: HeightGradePresetId
+  /** Optional explicit a-priori unit-weight sigma override (mm/sqrt(km), mm/sqrt(station), or dimensionless). */
+  priorUnitWeightSigma?: number
   enableRobustIgg3?: boolean
+  robustMode?: 'huber-igg3' | 'mad-igg3'
+  alpha0?: number
+  beta0?: number
+  globalAlpha?: number
   skipFreeComparison?: boolean
-}>): HeightAdjustmentSolution {
+}>
+
+export function solveRigorousHeightNetwork(params: HeightAdjustmentOptions): HeightAdjustmentSolution {
   const gradePreset = params.gradePreset ?? 'leveling-grade-2'
   const std = HEIGHT_GRADE_STANDARDS[gradePreset]
   const activeObs = params.observations.filter((o) => !o.disabled)
+  const alpha0 = params.alpha0 ?? 0.001
+  const beta0 = params.beta0 ?? 0.80
+  const globalAlpha = params.globalAlpha ?? 0.05
 
   const weightingMode =
     params.weightingMode ??
@@ -2398,7 +3145,7 @@ export function solveRigorousHeightNetwork(params: Readonly<{
   // Base weights:
   // - route-length-km: P_i = 1 / L_km (unit weight sigma_0 is mm / sqrt(km))
   // - station-count:   P_i = 1 / n_stations (unit weight sigma_0 is mm / sqrt(station))
-  // - prior-sigma:     P_i = 1 / sigma_mm^2 (unit weight sigma_0 is dimensionless)
+  // - prior-sigma:     P_i = 1 / sigma_mm^2 (unit weight sigma_0 is dimensionless = 1.0)
   const baseWeights = activeObs.map((o) => {
     if (weightingMode === 'prior-sigma') {
       const s = Math.max(0.05, o.priorSigmaMm ?? 1.0)
@@ -2410,74 +3157,130 @@ export function solveRigorousHeightNetwork(params: Readonly<{
     return 1 / Math.max(0.005, o.routeLengthKm ?? 0.05)
   })
 
+  // Exact weighting-mode-matched a-priori unit-weight sigma baseline (fixes station-count / prior-sigma w-test bug!):
+  // - prior-sigma:     P_i = 1 / sigma_i^2  => sigma_0 = 1.0 (dimensionless!)
+  // - station-count:   P_i = 1 / n_i        => sigma_0 = closurePerSqrtStationMm / 2 (mm / sqrt(station))
+  // - route-length-km: P_i = 1 / L_km       => sigma_0 = maxAccidentalPerKmMm (mm / sqrt(km))
+  const refMuMm =
+    params.priorUnitWeightSigma !== undefined && params.priorUnitWeightSigma > 0
+      ? params.priorUnitWeightSigma
+      : weightingMode === 'prior-sigma'
+        ? 1.0
+        : weightingMode === 'station-count'
+          ? Math.max(0.05, std.closurePerSqrtStationMm / 2)
+          : Math.max(0.2, std.maxAccidentalPerKmMm)
+
   const iggFactors = new Array<number>(activeObs.length).fill(1.0)
-  const robustPasses = params.enableRobustIgg3 ? 6 : 1
+  const robustSchedule: Array<'none' | 'huber' | 'igg3'> = !params.enableRobustIgg3
+    ? ['none']
+    : params.robustMode === 'mad-igg3'
+      ? ['none', 'igg3', 'igg3', 'igg3', 'igg3', 'igg3', 'igg3']
+      : ['none', 'huber', 'huber', 'igg3', 'igg3', 'igg3', 'igg3', 'igg3', 'igg3']
 
   let dHVec = new Array<number>(u).fill(0)
   let Qhh: number[][] = []
+  let sparseGetQ: ((i: number, j: number) => number) | null = null
   let vMmVec = new Array<number>(activeObs.length).fill(0)
   let rVec = new Array<number>(activeObs.length).fill(0)
+  const useSparseHeight = effectiveDatum !== 'free' && u > 150
 
-  for (let pass = 0; pass < robustPasses; pass += 1) {
+  for (let pass = 0; pass < robustSchedule.length; pass += 1) {
     const effWeights = baseWeights.map((w, i) => w * Math.max(1e-4, iggFactors[i]!))
-    const N = Array.from({ length: u }, () => new Array<number>(u).fill(0))
-    const rhs = new Array<number>(u).fill(0) // in mm * weight!
     const lMm = new Array<number>(activeObs.length).fill(0)
 
-    for (let row = 0; row < activeObs.length; row += 1) {
-      const o = activeObs[row]!
-      const hFrom = fixedBm.get(o.from) ?? approxH.get(o.from) ?? 0
-      const hTo = fixedBm.get(o.to) ?? approxH.get(o.to) ?? 0
-      const misclosureMm = (o.deltaHeightM - (hTo - hFrom)) * 1_000
-      lMm[row] = misclosureMm
-      const w = effWeights[row]!
-      const idxFrom = uIdx.get(o.from)
-      const idxTo = uIdx.get(o.to)
-      if (idxFrom !== undefined) {
-        N[idxFrom]![idxFrom]! += w
-        rhs[idxFrom]! -= w * misclosureMm
+    if (useSparseHeight) {
+      const builder = new SparseSymmetricBuilder(u)
+      const rhs = new Float64Array(u)
+      for (let row = 0; row < activeObs.length; row += 1) {
+        const o = activeObs[row]!
+        const hFrom = fixedBm.get(o.from) ?? approxH.get(o.from) ?? 0
+        const hTo = fixedBm.get(o.to) ?? approxH.get(o.to) ?? 0
+        const misclosureMm = (o.deltaHeightM - (hTo - hFrom)) * 1_000
+        lMm[row] = misclosureMm
+        const w = effWeights[row]!
+        const idxFrom = uIdx.get(o.from)
+        const idxTo = uIdx.get(o.to)
+        const entries: SparseEntry[] = []
+        if (idxFrom !== undefined) {
+          entries.push({ index: idxFrom, value: -1 })
+          rhs[idxFrom]! -= w * misclosureMm
+        }
+        if (idxTo !== undefined) {
+          entries.push({ index: idxTo, value: 1 })
+          rhs[idxTo]! += w * misclosureMm
+        }
+        builder.addRank1(entries, w)
       }
-      if (idxTo !== undefined) {
-        N[idxTo]![idxTo]! += w
-        rhs[idxTo]! += w * misclosureMm
-      }
-      if (idxFrom !== undefined && idxTo !== undefined) {
-        N[idxFrom]![idxTo]! -= w
-        N[idxTo]![idxFrom]! -= w
-      }
-    }
+      const solved = solveSparseSymmetricSystem(builder, rhs, { computeSelectedInverse: true })
+      if (!solved.ok) break
+      dHVec = Array.from(solved.solution)
+      Qhh = []
+      sparseGetQ = (i: number, j: number) => solved.getInverseEntry(i, j) ?? 0
+    } else {
+      const N = Array.from({ length: u }, () => new Array<number>(u).fill(0))
+      const rhs = new Array<number>(u).fill(0) // in mm * weight!
 
-    let gFree: number[] | null = null
-    if (effectiveDatum === 'free' && u > 0) {
-      const invSqrtU = 1 / Math.sqrt(u)
-      gFree = new Array<number>(u).fill(invSqrtU)
-      for (let i = 0; i < u; i += 1) {
-        for (let j = 0; j < u; j += 1) {
-          N[i]![j]! += gFree[i]! * gFree[j]!
+      for (let row = 0; row < activeObs.length; row += 1) {
+        const o = activeObs[row]!
+        const hFrom = fixedBm.get(o.from) ?? approxH.get(o.from) ?? 0
+        const hTo = fixedBm.get(o.to) ?? approxH.get(o.to) ?? 0
+        const misclosureMm = (o.deltaHeightM - (hTo - hFrom)) * 1_000
+        lMm[row] = misclosureMm
+        const w = effWeights[row]!
+        const idxFrom = uIdx.get(o.from)
+        const idxTo = uIdx.get(o.to)
+        if (idxFrom !== undefined) {
+          N[idxFrom]![idxFrom]! += w
+          rhs[idxFrom]! -= w * misclosureMm
+        }
+        if (idxTo !== undefined) {
+          N[idxTo]![idxTo]! += w
+          rhs[idxTo]! += w * misclosureMm
+        }
+        if (idxFrom !== undefined && idxTo !== undefined) {
+          N[idxFrom]![idxTo]! -= w
+          N[idxTo]![idxFrom]! -= w
         }
       }
-    }
 
-    const Qinv = u > 0 ? invertSymmetricPositiveDefiniteOrSvd(N) : []
-    if (!Qinv) break
-
-    dHVec = new Array<number>(u).fill(0)
-    for (let i = 0; i < u; i += 1) {
-      let s = 0
-      for (let j = 0; j < u; j += 1) {
-        s += Qinv[i]![j]! * rhs[j]!
-      }
-      dHVec[i] = s // in mm!
-    }
-
-    Qhh = Qinv.map((r) => [...r])
-    if (gFree) {
-      for (let i = 0; i < u; i += 1) {
-        for (let j = 0; j < u; j += 1) {
-          Qhh[i]![j]! -= gFree[i]! * gFree[j]!
+      let gFree: number[] | null = null
+      let freeGamma = 1
+      if (effectiveDatum === 'free' && u > 0) {
+        const invSqrtU = 1 / Math.sqrt(u)
+        gFree = new Array<number>(u).fill(invSqrtU)
+        let diagSum = 0
+        for (let i = 0; i < u; i += 1) diagSum += Math.abs(N[i]![i]!)
+        freeGamma = Math.max(1, diagSum / u)
+        for (let i = 0; i < u; i += 1) {
+          for (let j = 0; j < u; j += 1) {
+            N[i]![j]! += freeGamma * gFree[i]! * gFree[j]!
+          }
         }
       }
+
+      const Qinv = u > 0 ? invertSymmetricPositiveDefiniteOrSvd(N) : []
+      if (!Qinv) break
+
+      dHVec = new Array<number>(u).fill(0)
+      for (let i = 0; i < u; i += 1) {
+        let s = 0
+        for (let j = 0; j < u; j += 1) s += Qinv[i]![j]! * rhs[j]!
+        dHVec[i] = s
+      }
+
+      Qhh = Qinv.map((r) => [...r])
+      if (gFree) {
+        const invG = 1 / freeGamma
+        for (let i = 0; i < u; i += 1) {
+          for (let j = 0; j < u; j += 1) {
+            Qhh[i]![j]! -= invG * gFree[i]! * gFree[j]!
+          }
+        }
+      }
+      sparseGetQ = null
     }
+
+    const getQ = (i: number, j: number): number => (sparseGetQ ? sparseGetQ(i, j) : Qhh[i]?.[j] ?? 0)
 
     for (let row = 0; row < activeObs.length; row += 1) {
       const o = activeObs[row]!
@@ -2486,38 +3289,34 @@ export function solveRigorousHeightNetwork(params: Readonly<{
       const corrDiffMm = (idxTo !== undefined ? dHVec[idxTo]! : 0) - (idxFrom !== undefined ? dHVec[idxFrom]! : 0)
       vMmVec[row] = corrDiffMm - lMm[row]!
       const qDiff =
-        (idxFrom !== undefined ? Qhh[idxFrom]![idxFrom]! : 0) +
-        (idxTo !== undefined ? Qhh[idxTo]![idxTo]! : 0) -
-        2 * (idxFrom !== undefined && idxTo !== undefined ? Qhh[idxFrom]![idxTo]! : 0)
+        (idxFrom !== undefined ? getQ(idxFrom, idxFrom) : 0) +
+        (idxTo !== undefined ? getQ(idxTo, idxTo) : 0) -
+        2 * (idxFrom !== undefined && idxTo !== undefined ? getQ(idxFrom, idxTo) : 0)
       rVec[row] = Math.max(0, Math.min(1, 1 - effWeights[row]! * qDiff))
     }
 
-    if (params.enableRobustIgg3 && pass < robustPasses - 1) {
-      const dofTmp = Math.max(1, activeObs.length - (u - (effectiveDatum === 'free' ? 1 : 0)))
-      let pvvTmp = 0
-      for (let i = 0; i < activeObs.length; i += 1) {
-        pvvTmp += effWeights[i]! * vMmVec[i]! * vMmVec[i]!
-      }
-      const muTmp = Math.max(0.2, Math.sqrt(pvvTmp / dofTmp))
-      const k0 = 1.5
-      const k1 = 3.0
-      let changed = false
-      for (let i = 0; i < activeObs.length; i += 1) {
-        const sigObs = 1 / Math.sqrt(baseWeights[i]!)
-        const wStat = Math.abs(vMmVec[i]!) / Math.max(1e-6, muTmp * sigObs * Math.sqrt(Math.max(0.05, rVec[i]!)))
-        let nf = 1.0
-        if (wStat > k1) nf = 1e-4
-        else if (wStat > k0) {
-          const ratio = (k1 - wStat) / (k1 - k0)
-          nf = (k0 / wStat) * ratio * ratio
-        }
-        if (Math.abs(nf - iggFactors[i]!) > 1e-3) changed = true
-        iggFactors[i] = nf
-      }
-      if (!changed) break
+    const nextStage = robustSchedule[pass + 1]
+    if (params.enableRobustIgg3 && nextStage && nextStage !== 'none') {
+      const obsPriorSigmasMm = baseWeights.map((w) => refMuMm / Math.sqrt(w))
+      const upd = computeRobustWeightUpdate({
+        residuals: vMmVec,
+        priorSigmas: obsPriorSigmasMm,
+        redundancies: rVec,
+        previousWeights: iggFactors,
+        stage: nextStage,
+        k0: 1.5,
+        k1: 3.0,
+        huberC: 1.345,
+        minWeight: 1e-4,
+        minScale: 0.25
+      })
+      for (let i = 0; i < activeObs.length; i += 1) iggFactors[i] = upd.weights[i]!
+      if (nextStage === 'igg3' && pass >= 3 && upd.maxWeightDelta < 1e-3) break
     }
   }
 
+  const getQFinal = (i: number, j: number): number => (sparseGetQ ? sparseGetQ(i, j) : Qhh[i]?.[j] ?? 0)
+  const hasCov = Qhh.length === u || Boolean(sparseGetQ) || u === 0
   const dof = Math.max(0, activeObs.length - (u - (effectiveDatum === 'free' && u > 0 ? 1 : 0)))
   let pvv = 0
   for (let i = 0; i < activeObs.length; i += 1) {
@@ -2525,6 +3324,20 @@ export function solveRigorousHeightNetwork(params: Readonly<{
   }
   const muMm = dof > 0 ? Math.sqrt(pvv / dof) : 0
   const muVar = muMm * muMm
+
+  // Full Baarda B-method + Global Chi2 + Pope Tau reliability suite (using properly calibrated refMuMm!)
+  const priorObsSigmasMm = baseWeights.map((w) => refMuMm / Math.sqrt(w))
+  const relSuite = computeReliabilitySuite({
+    observationIds: activeObs.map((o) => o.id),
+    residuals: vMmVec,
+    priorSigmas: priorObsSigmasMm,
+    redundancies: rVec,
+    dof,
+    priorSigma0: 1.0,
+    alpha0,
+    beta0,
+    globalAlpha
+  })
 
   const pointsOut: HeightPointAdjusted[] = allIds.map((id) => {
     const fixedVal = fixedBm.get(id)
@@ -2535,7 +3348,7 @@ export function solveRigorousHeightNetwork(params: Readonly<{
     const idx = uIdx.get(id)!
     const dhMm = dHVec[idx] ?? 0
     const height = approx + dhMm / 1_000
-    const mhMm = dof > 0 && Qhh.length > 0 ? Math.sqrt(Math.max(0, (Qhh[idx]?.[idx] ?? 0) * muVar)) : 0
+    const mhMm = dof > 0 && hasCov ? Math.sqrt(Math.max(0, getQFinal(idx, idx) * muVar)) : 0
     return { id, isFixed: false, approxH: approx, height, dhMm, mhMm }
   })
 
@@ -2543,21 +3356,14 @@ export function solveRigorousHeightNetwork(params: Readonly<{
     const vMm = vMmVec[i] ?? 0
     const w = baseWeights[i]!
     const r = rVec[i] ?? 0
-    const priorScaleMm = 1 / Math.sqrt(w)
-    // Baarda's w-test requires a priori sigma0 so a large blunder inflating
-    // posterior mu cannot mask itself by deflating w_i.
-    const refMuMm = Math.max(0.2, std.maxAccidentalPerKmMm)
-    const resSigMm = refMuMm * priorScaleMm * Math.sqrt(Math.max(1e-6, r))
-    const baardaW = r > 1e-4 && dof > 0 ? Math.abs(vMm) / Math.max(1e-6, resSigMm) : 0
-    const mdbMm = r > 1e-4 ? (BAARDA_DELTA0 * refMuMm * priorScaleMm) / Math.sqrt(r) : 0
+    const metric = relSuite.observations[i]!
     const idxFrom = uIdx.get(o.from)
     const idxTo = uIdx.get(o.to)
-    const qDiff =
-      Qhh.length > 0
-        ? (idxFrom !== undefined ? Qhh[idxFrom]![idxFrom]! : 0) +
-          (idxTo !== undefined ? Qhh[idxTo]![idxTo]! : 0) -
-          2 * (idxFrom !== undefined && idxTo !== undefined ? Qhh[idxFrom]![idxTo]! : 0)
-        : 0
+    const qDiff = hasCov
+      ? (idxFrom !== undefined ? getQFinal(idxFrom, idxFrom) : 0) +
+        (idxTo !== undefined ? getQFinal(idxTo, idxTo) : 0) -
+        2 * (idxFrom !== undefined && idxTo !== undefined ? getQFinal(idxFrom, idxTo) : 0)
+      : 0
     return {
       id: o.id,
       from: o.from,
@@ -2569,11 +3375,16 @@ export function solveRigorousHeightNetwork(params: Readonly<{
       stationCount: o.stationCount ?? 1,
       weight: w,
       redundancy: r,
-      baardaW,
-      mdbMm,
+      baardaW: metric.absW,
+      signedBaardaW: metric.wStatistic,
+      mdbMm: Number.isFinite(metric.mdb) ? metric.mdb : 0,
+      ...(Number.isFinite(metric.bnr) ? { bnr: metric.bnr } : {}),
+      tauStatistic: metric.tauStatistic,
+      popeOutlier: metric.popeFlagged,
+      estimatedBlunderMm: metric.estimatedBlunder,
       adjustedDhSigmaMm: Math.sqrt(Math.max(0, qDiff * muVar)),
       iggWeightFactor: iggFactors[i] ?? 1,
-      outlier: baardaW > BAARDA_CRITICAL_001
+      outlier: metric.baardaFlagged
     }
   })
 
@@ -2613,6 +3424,7 @@ export function solveRigorousHeightNetwork(params: Readonly<{
     unitWeightMuMm: muMm,
     unitWeightLabel:
       weightingMode === 'route-length-km' ? 'mm/√km' : weightingMode === 'station-count' ? 'mm/√站' : '无量纲',
+    priorUnitWeightSigmaUsed: refMuMm,
     accidentalPerKmMm,
     closures,
     points: pointsOut,
@@ -2626,6 +3438,52 @@ export function solveRigorousHeightNetwork(params: Readonly<{
         }
       : null,
     outlierCount: observationsOut.filter((o) => o.outlier).length,
+    statisticalTests: {
+      bMethod: relSuite.bMethod,
+      globalChi2: relSuite.globalChi2,
+      popeTau: relSuite.popeTau,
+      meanRedundancy: relSuite.meanRedundancy,
+      minRedundancy: relSuite.minRedundancy,
+      flaggedByBaarda: relSuite.flaggedByBaarda,
+      flaggedByPope: relSuite.flaggedByPope
+    },
     ...(freeComparison ? { freeComparison } : {})
   }
+}
+
+/**
+ * Iterative Baarda DIA blunder-isolation wrapper for 1D height / leveling networks.
+ */
+export function runHeightNetworkBaardaDia(
+  params: HeightAdjustmentOptions & Readonly<{ maxRemovals?: number; minRedundancy?: number }>
+): IterativeBaardaDiaResult<HeightAdjustmentSolution> {
+  return runIterativeBaardaDia<HeightAdjustmentSolution>({
+    alpha0: params.alpha0 ?? 0.001,
+    beta0: params.beta0 ?? 0.80,
+    globalAlpha: params.globalAlpha ?? 0.05,
+    maxRemovals: params.maxRemovals ?? 10,
+    minRedundancy: params.minRedundancy ?? 0.05,
+    solve: (disabledIds) => {
+      const filteredObs = params.observations.map((o) =>
+        disabledIds.has(o.id) ? { ...o, disabled: true } : o
+      )
+      const sol = solveRigorousHeightNetwork({
+        ...params,
+        observations: filteredObs,
+        enableRobustIgg3: false,
+        skipFreeComparison: true
+      })
+      const refMu = sol.priorUnitWeightSigmaUsed ?? 1.0
+      return {
+        observationIds: sol.observations.map((o) => o.id),
+        residuals: sol.observations.map((o) => o.residualMm),
+        priorSigmas: sol.observations.map((o) => refMu / Math.sqrt(Math.max(1e-12, o.weight))),
+        redundancies: sol.observations.map((o) => o.redundancy),
+        dof: sol.degreesOfFreedom,
+        priorSigma0: 1.0,
+        converged: true,
+        solution: sol
+      }
+    }
+  })
 }

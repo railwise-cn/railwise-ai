@@ -1,5 +1,11 @@
 import type { MonitoringAnalysisV1, MonitoringObservationV1, RailwiseProjectV1 } from '../contracts/engineering.js'
 import { monitoringTrendInstant } from './engineering-trend-chart.js'
+import {
+  evaluateUnifiedMonitoringAlarm,
+  fuseMultiIndicatorAlarms,
+  type CompositeAlarmFusionGroup,
+  type UnifiedAlarmEvaluationResult
+} from './monitoring-alarm-lifecycle.js'
 
 const PERIOD_DELTA_HEADER_RE = /(?:本次|单次|本期变化|周期变化|增量|delta|period[\s_-]*change)/i
 
@@ -168,4 +174,117 @@ export function calculateMonitoringAnalysisV2(
       cumulativeBasis
     }
   })
+}
+
+export interface UnifiedMonitoringAlarmBatchResult {
+  evaluations: UnifiedAlarmEvaluationResult[]
+  compositeGroups: CompositeAlarmFusionGroup[]
+}
+
+/**
+ * Evaluates full observation history with the unified v0.7.0 3-color dual-control
+ * alarm rules (yellow/orange/red + 3-consecutive same-direction trend + rate spike +
+ * multi-indicator composite alarm fusion), keeping `calculateMonitoringAnalysisV2`
+ * replay-exact for historical manifests.
+ */
+export function calculateUnifiedMonitoringAlarms(
+  project: RailwiseProjectV1,
+  observations: readonly MonitoringObservationV1[],
+  options?: MonitoringAnalysisOptions & { sectionId?: string }
+): UnifiedMonitoringAlarmBatchResult {
+  const isDeltaValueColumn = Boolean(options?.valueColumnName && PERIOD_DELTA_HEADER_RE.test(options.valueColumnName))
+  const instants = new Map(
+    observations.map((obs) => [obs.id, monitoringTrendInstant(obs.timestamp).instant])
+  )
+  const grouped = new Map<string, MonitoringObservationV1[]>()
+  for (const obs of observations) {
+    const key = JSON.stringify([obs.monitoringItem, obs.point])
+    const list = grouped.get(key) ?? []
+    list.push(obs)
+    grouped.set(key, list)
+  }
+
+  const evaluations: UnifiedAlarmEvaluationResult[] = []
+  for (const items of grouped.values()) {
+    items.sort((a, b) => instants.get(a.id)! - instants.get(b.id)! || a.id.localeCompare(b.id))
+    const first = items[0]!
+    const itemKey = first.monitoringItem
+    const controlCum =
+      project.thresholds[`${itemKey}:control`] ??
+      project.thresholds[itemKey] ??
+      project.thresholds[`${itemKey}:alarm`] ??
+      project.thresholds.control ??
+      project.thresholds.alarm ??
+      project.thresholds.default ??
+      10
+    const controlRate =
+      project.thresholds[`${itemKey}:rate`] ??
+      project.thresholds.rate ??
+      Math.max(1.0, controlCum * 0.2)
+
+    const yellowCum = project.thresholds[`${itemKey}:warning`] ?? project.thresholds.warning
+    const orangeCum = project.thresholds[`${itemKey}:orange`] ?? project.thresholds.orange
+
+    const epochs = items.map((obs, idx) => {
+      const prev = idx > 0 ? items[idx - 1]! : undefined
+      const cum =
+        obs.cumulative !== undefined && Number.isFinite(obs.cumulative)
+          ? obs.cumulative
+          : obs.value - first.value
+      const prevCum = prev
+        ? prev.cumulative !== undefined && Number.isFinite(prev.cumulative)
+          ? prev.cumulative
+          : prev.value - first.value
+        : 0
+      const periodDelta =
+        obs.periodDelta !== undefined && Number.isFinite(obs.periodDelta)
+          ? obs.periodDelta
+          : isDeltaValueColumn
+            ? obs.value
+            : idx === 0
+              ? 0
+              : cum - prevCum
+      const dtDays = prev
+        ? Math.max(1 / 24, (instants.get(obs.id)! - instants.get(prev.id)!) / 86_400_000)
+        : 1
+      const rate =
+        obs.rate !== undefined && Number.isFinite(obs.rate) ? obs.rate : periodDelta / dtDays
+      return {
+        timestampIso: obs.timestamp,
+        day: (instants.get(obs.id)! - instants.get(first.id)!) / 86_400_000,
+        cumulativeMm: cum,
+        periodDeltaMm: periodDelta,
+        rateMmPerDay: rate
+      }
+    })
+
+    const sectionFromField =
+      typeof first.sourceFields?.sectionId === 'string' && first.sourceFields.sectionId.trim()
+        ? first.sourceFields.sectionId.trim()
+        : undefined
+
+    evaluations.push(
+      evaluateUnifiedMonitoringAlarm({
+        projectId: project.id,
+        sectionId: sectionFromField ?? options?.sectionId ?? project.name,
+        pointId: first.point,
+        monitoringItem: first.monitoringItem,
+        unit: first.unit?.trim() || project.unit,
+        thresholds: {
+          controlCumulativeMm: controlCum,
+          controlRateMmPerDay: controlRate,
+          ...(yellowCum !== undefined && yellowCum > 0 && yellowCum < controlCum
+            ? { yellowCumulativeMm: yellowCum }
+            : {}),
+          ...(orangeCum !== undefined && orangeCum > 0 && orangeCum < controlCum
+            ? { orangeCumulativeMm: orangeCum }
+            : {})
+        },
+        epochs
+      })
+    )
+  }
+
+  const compositeGroups = fuseMultiIndicatorAlarms(evaluations)
+  return { evaluations, compositeGroups }
 }

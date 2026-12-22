@@ -1,6 +1,10 @@
+import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import {
+  buildCrossingExpressArtifacts,
   CROSSING_EXPRESS_DRAFT_NOTICE_ZH,
+  parseAutomatedTotalStationCrossingCsv,
+  parseShanghaiHuahuanStaticLevelCsv,
   runCrossingExpressReport,
   type CrossingExpressReportInput
 } from './survey-crossing-express.js'
@@ -277,5 +281,59 @@ describe('survey-crossing-express (Automated Crossing High-Frequency Express Rep
         staticLevelRecords: []
       })
     ).toThrow(/warningCumulativeMm/)
+  })
+
+  it('parses raw automated total-station and Shanghai Huahuan CSVs and exports A3 landscape .xlsx, .docx, .pdf and DingTalk/Lark cards', async () => {
+    const tpsCsv = [
+      '测点,监测项目,上期读数,本期读数,累计变化,时间',
+      'ZDC-01,沉降,-6.8,-7.4,-7.4,2026-06-05T12:00:00Z',
+      'ZSL-01,净空收敛,-2.1,-2.3,-2.3,2026-06-05T12:00:00Z'
+    ].join('\n')
+    const huahuanCsv = [
+      '通道,上期沉降,本期沉降,累计沉降,温度℃,时间',
+      'HH-01,-9.8,-10.5,-10.5,21.2,2026-06-05T12:00:00Z',
+      'HH-02,-4.0,-4.2,-4.2,20.8,2026-06-05T12:00:00Z'
+    ].join('\n')
+
+    const tpsRecords = parseAutomatedTotalStationCrossingCsv(tpsCsv)
+    const staticRecords = parseShanghaiHuahuanStaticLevelCsv(huahuanCsv)
+    expect(tpsRecords).toHaveLength(2)
+    expect(staticRecords).toHaveLength(2)
+    expect(staticRecords[0]!.temperatureC).toBe(21.2)
+
+    const report = runCrossingExpressReport({
+      projectName: '盾构穿越地铁3号线监测',
+      lineSection: '上行线 K9+200~K9+300',
+      crossingStage: 'directly-under',
+      windowInterval: '2h',
+      windowStartIso: '2026-06-05T10:00:00Z',
+      windowEndIso: '2026-06-05T12:00:00Z',
+      thresholds: BASE_THRESHOLDS,
+      totalStationRecords: tpsRecords,
+      staticLevelRecords: staticRecords
+    })
+
+    const artifacts = await buildCrossingExpressArtifacts(report)
+    expect(artifacts.threeColor.overallThreeColor).toBe('red') // HH-01 rate = -0.7/2*24 = -8.4 mm/d >= 3.0
+    expect(artifacts.summarySvg).toContain('<svg')
+    expect(artifacts.dingtalkCard.msgtype).toBe('actionCard')
+    expect(artifacts.larkCard.msg_type).toBe('interactive')
+
+    // Verify A3 landscape XLSX structure
+    const xlsxZip = await JSZip.loadAsync(artifacts.xlsxBytes)
+    const sheet1Xml = await xlsxZip.file('xl/worksheets/sheet1.xml')!.async('text')
+    expect(sheet1Xml).toContain('paperSize="8"')
+    expect(sheet1Xml).toContain('orientation="landscape"')
+
+    // Verify A3 landscape DOCX structure
+    const docxZip = await JSZip.loadAsync(artifacts.docxBytes)
+    const docXml = await docxZip.file('word/document.xml')!.async('text')
+    expect(docXml).toContain('w:w="23811"')
+    expect(docXml).toContain('w:orient="landscape"')
+
+    // Verify A3 landscape PDF header & MediaBox
+    const pdfText = new TextDecoder().decode(artifacts.pdfBytes)
+    expect(pdfText.startsWith('%PDF-1.4')).toBe(true)
+    expect(pdfText).toContain('1190.55 841.89')
   })
 })

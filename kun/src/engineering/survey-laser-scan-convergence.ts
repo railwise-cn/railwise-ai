@@ -858,3 +858,353 @@ export function analyzeLaserScanCrossSection(
     crossSectionSvg
   }
 }
+
+// ======================= 3D Point-Cloud Parsers (.las / .xyz / .pts) & Centerline Slicing =======================
+
+export interface PointCloud3DPoint {
+  x: number
+  y: number
+  z: number
+  intensity?: number
+}
+
+export interface ParsedPointCloudResult {
+  format: 'las' | 'xyz' | 'pts'
+  version?: string
+  pointCount: number
+  points: PointCloud3DPoint[]
+  bounds: {
+    minX: number
+    maxX: number
+    minY: number
+    maxY: number
+    minZ: number
+    maxZ: number
+  }
+}
+
+function computeCloudBounds(points: readonly PointCloud3DPoint[]): ParsedPointCloudResult['bounds'] {
+  if (points.length === 0) {
+    return { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 }
+  }
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const p of points) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.y > maxY) maxY = p.y
+    if (p.z < minZ) minZ = p.z
+    if (p.z > maxZ) maxZ = p.z
+  }
+  return {
+    minX: round(minX, 6),
+    maxX: round(maxX, 6),
+    minY: round(minY, 6),
+    maxY: round(maxY, 6),
+    minZ: round(minZ, 6),
+    maxZ: round(maxZ, 6)
+  }
+}
+
+/**
+ * Parses ASCII `.xyz` or Leica `.pts` 3D laser scan point cloud text.
+ */
+export function parsePointCloudText(
+  content: string,
+  format: 'xyz' | 'pts' = 'xyz'
+): ParsedPointCloudResult {
+  const lines = content.split(/\r?\n/)
+  const points: PointCloud3DPoint[] = []
+  let skippedPtsCountHeader = false
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue
+    const cols = line.split(/[\s,;]+/)
+    // Leica .pts files begin with a single integer declaring total point count
+    if (format === 'pts' && !skippedPtsCountHeader && cols.length === 1 && /^\d+$/.test(cols[0]!)) {
+      skippedPtsCountHeader = true
+      continue
+    }
+    if (cols.length < 3) continue
+    const x = Number(cols[0])
+    const y = Number(cols[1])
+    const z = Number(cols[2])
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
+    const intensity = cols.length >= 4 && Number.isFinite(Number(cols[3])) ? Number(cols[3]) : undefined
+    points.push({
+      x,
+      y,
+      z,
+      ...(intensity !== undefined ? { intensity } : {})
+    })
+  }
+
+  return {
+    format,
+    pointCount: points.length,
+    points,
+    bounds: computeCloudBounds(points)
+  }
+}
+
+/**
+ * Parses binary ASPRS LAS 1.0–1.4 header and point records (Format 0–10) into 3D points.
+ */
+export function parseLasPointCloud(bytes: Uint8Array): ParsedPointCloudResult {
+  if (bytes.byteLength < 227) {
+    throw new Error(`无效 LAS 文件：字节长度 ${bytes.byteLength} 小于标准头部长度 227 字节`)
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const magic = String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!)
+  if (magic !== 'LASF') {
+    throw new Error(`无效 LAS 文件头标识 "${magic}"，预期 "LASF"`)
+  }
+
+  const versionMajor = view.getUint8(24)
+  const versionMinor = view.getUint8(25)
+  const offsetToPointData = view.getUint32(96, true)
+  const pointDataRecordLength = view.getUint16(105, true)
+  const legacyPointCount = view.getUint32(107, true)
+  const scaleX = view.getFloat64(131, true)
+  const scaleY = view.getFloat64(139, true)
+  const scaleZ = view.getFloat64(147, true)
+  const offsetX = view.getFloat64(155, true)
+  const offsetY = view.getFloat64(163, true)
+  const offsetZ = view.getFloat64(171, true)
+
+  // LAS 1.4 stores 64-bit extended point count at offset 247 if legacyPointCount == 0
+  let totalPoints = legacyPointCount
+  if (totalPoints === 0 && versionMajor === 1 && versionMinor >= 4 && bytes.byteLength >= 255) {
+    const low = view.getUint32(247, true)
+    const high = view.getUint32(251, true)
+    totalPoints = high * 4294967296 + low
+  }
+
+  if (pointDataRecordLength < 12) {
+    throw new Error(`无效 LAS 点记录长度 ${pointDataRecordLength}`)
+  }
+
+  const maxAvailable = Math.max(
+    0,
+    Math.floor((bytes.byteLength - offsetToPointData) / pointDataRecordLength)
+  )
+  const count = Math.min(totalPoints, maxAvailable)
+  const points: PointCloud3DPoint[] = []
+
+  for (let i = 0; i < count; i += 1) {
+    const base = offsetToPointData + i * pointDataRecordLength
+    const xi = view.getInt32(base, true)
+    const yi = view.getInt32(base + 4, true)
+    const zi = view.getInt32(base + 8, true)
+    const intensity = pointDataRecordLength >= 14 ? view.getUint16(base + 12, true) : undefined
+    points.push({
+      x: round(xi * scaleX + offsetX, 6),
+      y: round(yi * scaleY + offsetY, 6),
+      z: round(zi * scaleZ + offsetZ, 6),
+      ...(intensity !== undefined ? { intensity } : {})
+    })
+  }
+
+  return {
+    format: 'las',
+    version: `${versionMajor}.${versionMinor}`,
+    pointCount: points.length,
+    points,
+    bounds: computeCloudBounds(points)
+  }
+}
+
+/**
+ * Builds a valid binary ASPRS LAS 1.2 buffer from 3D points (for deterministic testing & round-trip export).
+ */
+export function buildSyntheticLasBuffer(points: readonly PointCloud3DPoint[]): Uint8Array {
+  const headerSize = 227
+  const recordLen = 20 // Format 0
+  const buf = new Uint8Array(headerSize + points.length * recordLen)
+  const view = new DataView(buf.buffer)
+  buf[0] = 0x4c // L
+  buf[1] = 0x41 // A
+  buf[2] = 0x53 // S
+  buf[3] = 0x46 // F
+  view.setUint8(24, 1) // major
+  view.setUint8(25, 2) // minor
+  view.setUint16(94, headerSize, true)
+  view.setUint32(96, headerSize, true)
+  view.setUint8(104, 0) // point format 0
+  view.setUint16(105, recordLen, true)
+  view.setUint32(107, points.length, true)
+
+  const scale = 0.0001
+  const bounds = computeCloudBounds(points)
+  const offX = bounds.minX
+  const offY = bounds.minY
+  const offZ = bounds.minZ
+  view.setFloat64(131, scale, true)
+  view.setFloat64(139, scale, true)
+  view.setFloat64(147, scale, true)
+  view.setFloat64(155, offX, true)
+  view.setFloat64(163, offY, true)
+  view.setFloat64(171, offZ, true)
+  view.setFloat64(179, bounds.maxX, true)
+  view.setFloat64(187, bounds.minX, true)
+  view.setFloat64(195, bounds.maxY, true)
+  view.setFloat64(203, bounds.minY, true)
+  view.setFloat64(211, bounds.maxZ, true)
+  view.setFloat64(219, bounds.minZ, true)
+
+  for (let i = 0; i < points.length; i += 1) {
+    const p = points[i]!
+    const base = headerSize + i * recordLen
+    view.setInt32(base, Math.round((p.x - offX) / scale), true)
+    view.setInt32(base + 4, Math.round((p.y - offY) / scale), true)
+    view.setInt32(base + 8, Math.round((p.z - offZ) / scale), true)
+    view.setUint16(base + 12, Math.max(0, Math.min(65535, Math.round(p.intensity ?? 100))), true)
+  }
+  return buf
+}
+
+export interface Centerline3DVertex {
+  chainageM: number
+  x: number
+  y: number
+  z: number
+}
+
+export interface SlicedCrossSection2D {
+  chainageM: number
+  sectionId: string
+  center: { x: number; y: number; z: number }
+  tangent: { x: number; y: number; z: number }
+  pointCount: number
+  points: LaserScanPointCartesian[]
+}
+
+/**
+ * Slices a 3D laser scan point cloud perpendicular to a 3D tunnel centerline
+ * at user-specified chainages or regular chainage intervals.
+ */
+export function slicePointCloudAlongCenterline(
+  points3d: readonly PointCloud3DPoint[],
+  centerline: readonly Centerline3DVertex[],
+  options?: {
+    /** Explicit target chainages in meters. If omitted, generated via intervalM. */
+    chainagesM?: readonly number[]
+    /** Regular slice interval in meters (default 5.0 m). */
+    intervalM?: number
+    /** Longitudinal thickness of each slice slab in meters (default 0.20 m => ±0.10 m). */
+    sliceThicknessM?: number
+    /** Maximum radial search distance from centerline in meters (default 15.0 m). */
+    maxRadiusM?: number
+  }
+): SlicedCrossSection2D[] {
+  const sortedCl = [...centerline].sort((a, b) => a.chainageM - b.chainageM)
+  if (sortedCl.length < 2) {
+    throw new Error('3D 点云切片需要至少包含 2 个里程顶点的三维线路中线')
+  }
+
+  const startCh = sortedCl[0]!.chainageM
+  const endCh = sortedCl[sortedCl.length - 1]!.chainageM
+  const halfThick = Math.max(0.01, (options?.sliceThicknessM ?? 0.2) * 0.5)
+  const maxR = Math.max(1.0, options?.maxRadiusM ?? 15.0)
+
+  let targets: number[]
+  if (options?.chainagesM && options.chainagesM.length > 0) {
+    targets = [...options.chainagesM].filter((c) => Number.isFinite(c)).sort((a, b) => a - b)
+  } else {
+    const step = Math.max(0.2, options?.intervalM ?? 5.0)
+    targets = []
+    for (let c = startCh; c <= endCh + 1e-6; c += step) {
+      targets.push(round(Math.min(c, endCh), 3))
+    }
+  }
+
+  const interpolatePose = (
+    ch: number
+  ): {
+    center: { x: number; y: number; z: number }
+    T: { x: number; y: number; z: number }
+    right: { x: number; y: number; z: number }
+    up: { x: number; y: number; z: number }
+  } => {
+    let seg = 0
+    while (seg < sortedCl.length - 2 && sortedCl[seg + 1]!.chainageM < ch) {
+      seg += 1
+    }
+    const a = sortedCl[seg]!
+    const b = sortedCl[seg + 1]!
+    const span = Math.max(1e-9, b.chainageM - a.chainageM)
+    const u = Math.max(0, Math.min(1, (ch - a.chainageM) / span))
+    const center = {
+      x: a.x + (b.x - a.x) * u,
+      y: a.y + (b.y - a.y) * u,
+      z: a.z + (b.z - a.z) * u
+    }
+    const tx = b.x - a.x
+    const ty = b.y - a.y
+    const tz = b.z - a.z
+    const tLen = Math.max(1e-9, Math.hypot(tx, ty, tz))
+    const T = { x: tx / tLen, y: ty / tLen, z: tz / tLen }
+
+    // Horizontal right normal = T × WorldUp(0, 0, 1) = (Ty, -Tx, 0) normalized
+    const rx = T.y
+    const ry = -T.x
+    const rLen = Math.hypot(rx, ry)
+    const right = rLen > 1e-9 ? { x: rx / rLen, y: ry / rLen, z: 0 } : { x: 1, y: 0, z: 0 }
+
+    // Local vertical up normal = right × T (pointing toward crown +Z)
+    const upRaw = {
+      x: right.y * T.z - right.z * T.y,
+      y: right.z * T.x - right.x * T.z,
+      z: right.x * T.y - right.y * T.x
+    }
+    const uLen = Math.max(1e-9, Math.hypot(upRaw.x, upRaw.y, upRaw.z))
+    const up = { x: upRaw.x / uLen, y: upRaw.y / uLen, z: upRaw.z / uLen }
+
+    return { center, T, right, up }
+  }
+
+  return targets.map((ch) => {
+    const pose = interpolatePose(ch)
+    const sectionPts: LaserScanPointCartesian[] = []
+    for (const pt of points3d) {
+      const dx = pt.x - pose.center.x
+      const dy = pt.y - pose.center.y
+      const dz = pt.z - pose.center.z
+      const along = dx * pose.T.x + dy * pose.T.y + dz * pose.T.z
+      if (Math.abs(along) > halfThick) continue
+      const localX = dx * pose.right.x + dy * pose.right.y + dz * pose.right.z
+      const localZ = dx * pose.up.x + dy * pose.up.y + dz * pose.up.z
+      if (Math.hypot(localX, localZ) > maxR) continue
+      sectionPts.push({
+        xM: round(localX, 6),
+        zM: round(localZ, 6)
+      })
+    }
+
+    const km = Math.floor(ch / 1000)
+    const rem = ch - km * 1000
+    const sectionId = `K${km}+${rem.toFixed(1).padStart(5, '0')}`
+    return {
+      chainageM: ch,
+      sectionId,
+      center: {
+        x: round(pose.center.x, 4),
+        y: round(pose.center.y, 4),
+        z: round(pose.center.z, 4)
+      },
+      tangent: {
+        x: round(pose.T.x, 6),
+        y: round(pose.T.y, 6),
+        z: round(pose.T.z, 6)
+      },
+      pointCount: sectionPts.length,
+      points: sectionPts
+    }
+  })
+}

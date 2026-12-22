@@ -11,6 +11,8 @@
  *   and structured Markdown crossing express report clearly marked as an AI-assisted draft.
  */
 
+import JSZip from 'jszip'
+
 export type CrossingStage =
   | 'approaching'
   | 'directly-under'
@@ -624,5 +626,579 @@ export function runCrossingExpressReport(
     draftNoticeZh: CROSSING_EXPRESS_DRAFT_NOTICE_ZH,
     imBulletinText,
     expressReportMarkdown
+  }
+}
+
+// ======================= Raw Instrument Ingestion Parsers & A3 Landscape Package Exporters =======================
+
+export type CrossingThreeColorLevel = 'normal' | 'yellow' | 'orange' | 'red'
+
+export interface CrossingThreeColorSummary {
+  /** Unified 3-color mapping (70% yellow / 85% orange / 100% red of alarm/control thresholds). */
+  overallThreeColor: CrossingThreeColorLevel
+  yellowCount: number
+  orangeCount: number
+  redCount: number
+  pointLevels: Array<{
+    pointId: string
+    source: CrossingRecordSource
+    itemType: TotalStationItemType
+    threeColor: CrossingThreeColorLevel
+    cumulativeRatioPct: number
+    rateRatioPct: number
+  }>
+}
+
+/**
+ * Maps crossing express evaluations onto the unified 3-color dual-control scale
+ * (yellow >= 70%, orange >= 85%, red >= 100% of control/alarm thresholds).
+ */
+export function evaluateCrossingThreeColorAlarms(
+  result: CrossingExpressReportResult
+): CrossingThreeColorSummary {
+  const rank: Record<CrossingThreeColorLevel, number> = {
+    normal: 0,
+    yellow: 1,
+    orange: 2,
+    red: 3
+  }
+  const cumCtrl = result.thresholds.alarmCumulativeMm
+  const rateCtrl = result.thresholds.alarmRateMmPerDay
+  const yellowCum = Math.min(result.thresholds.warningCumulativeMm, cumCtrl * 0.7)
+  const orangeCum = cumCtrl * 0.85
+  const yellowRate = Math.min(result.thresholds.warningRateMmPerDay, rateCtrl * 0.7)
+  const orangeRate = rateCtrl * 0.85
+
+  let overall: CrossingThreeColorLevel = 'normal'
+  let yellowCount = 0
+  let orangeCount = 0
+  let redCount = 0
+
+  const pointLevels = result.records.map((rec) => {
+    const absC = Math.abs(rec.cumulativeMm)
+    const absR = Math.abs(rec.equivalentDailyRateMmPerDay)
+    const cLvl: CrossingThreeColorLevel =
+      absC >= cumCtrl ? 'red' : absC >= orangeCum ? 'orange' : absC >= yellowCum ? 'yellow' : 'normal'
+    const rLvl: CrossingThreeColorLevel =
+      absR >= rateCtrl ? 'red' : absR >= orangeRate ? 'orange' : absR >= yellowRate ? 'yellow' : 'normal'
+    const lvl = rank[cLvl] >= rank[rLvl] ? cLvl : rLvl
+    if (rank[lvl] > rank[overall]) overall = lvl
+    if (lvl === 'yellow') yellowCount += 1
+    else if (lvl === 'orange') orangeCount += 1
+    else if (lvl === 'red') redCount += 1
+    return {
+      pointId: rec.pointId,
+      source: rec.source,
+      itemType: rec.itemType,
+      threeColor: lvl,
+      cumulativeRatioPct: round((absC / cumCtrl) * 100, 1),
+      rateRatioPct: round((absR / rateCtrl) * 100, 1)
+    }
+  })
+
+  return {
+    overallThreeColor: overall,
+    yellowCount,
+    orangeCount,
+    redCount,
+    pointLevels
+  }
+}
+
+function normalizeItemTypeToken(token: string): TotalStationItemType {
+  const lower = token.trim().toLowerCase()
+  if (lower.includes('收敛') || lower.includes('conv') || lower.includes('zsl')) return 'convergence'
+  if (lower.includes('水平') || lower.includes('横') || lower.includes('horiz') || lower.includes('zsp')) return 'horizontal'
+  return 'settlement'
+}
+
+/**
+ * Parses automated total-station crossing CSV/TSV text (e.g. GeoMoS / Leica / Trimble export).
+ * Supports headers or headerless rows:
+ * `pointId, itemType, prevMm, currentMm, cumulativeMm, timestampIso`
+ * or `pointId, prevMm, currentMm, cumulativeMm, timestampIso` (itemType inferred from pointId prefix).
+ */
+export function parseAutomatedTotalStationCrossingCsv(
+  text: string,
+  defaultTimestampIso?: string
+): TotalStationCrossingRecord[] {
+  const fallbackTs = defaultTimestampIso ?? new Date().toISOString()
+  const records: TotalStationCrossingRecord[] = []
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || /^(?:测点|点号|点名|point|id)/i.test(line)) continue
+    const cols = line.split(/[,\t;]+/).map((c) => c.trim())
+    if (cols.length < 4) continue
+    const pointId = cols[0]!
+    if (!pointId) continue
+
+    // Format A: pointId, itemType, prevMm, currentMm, cumulativeMm [, timestampIso]
+    if (cols.length >= 5 && Number.isNaN(Number(cols[1])) && Number.isFinite(Number(cols[2]))) {
+      const prevMm = Number(cols[2])
+      const currentMm = Number(cols[3])
+      const cumulativeMm = Number(cols[4])
+      if (!Number.isFinite(prevMm) || !Number.isFinite(currentMm) || !Number.isFinite(cumulativeMm)) continue
+      records.push({
+        pointId,
+        itemType: normalizeItemTypeToken(cols[1]!),
+        prevMm,
+        currentMm,
+        cumulativeMm,
+        timestampIso: cols[5]?.trim() || fallbackTs
+      })
+      continue
+    }
+
+    // Format B: pointId, prevMm, currentMm, cumulativeMm [, timestampIso]
+    const prevMm = Number(cols[1])
+    const currentMm = Number(cols[2])
+    const cumulativeMm = Number(cols[3])
+    if (!Number.isFinite(prevMm) || !Number.isFinite(currentMm) || !Number.isFinite(cumulativeMm)) continue
+    records.push({
+      pointId,
+      itemType: normalizeItemTypeToken(pointId),
+      prevMm,
+      currentMm,
+      cumulativeMm,
+      timestampIso: cols[4]?.trim() || fallbackTs
+    })
+  }
+  return records
+}
+
+/**
+ * Parses Shanghai Huahuan (上海华桓) hydrostatic leveling raw CSV/TSV text.
+ * Supports:
+ * `pointId, prevMm, currentMm, cumulativeMm [, temperatureC, timestampIso]`
+ * or `channel/pointId, baselineMm, prevMm, currentMm, temperatureC, timestampIso`
+ */
+export function parseShanghaiHuahuanStaticLevelCsv(
+  text: string,
+  defaultTimestampIso?: string
+): StaticLevelCrossingRecord[] {
+  const fallbackTs = defaultTimestampIso ?? new Date().toISOString()
+  const records: StaticLevelCrossingRecord[] = []
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || /^(?:通道|测点|点号|传感器|point|channel|id)/i.test(line)) continue
+    const cols = line.split(/[,\t;]+/).map((c) => c.trim())
+    if (cols.length < 4) continue
+    const pointId = cols[0]!
+    if (!pointId) continue
+
+    const prevMm = Number(cols[1])
+    const currentMm = Number(cols[2])
+    const cumulativeMm = Number(cols[3])
+    if (!Number.isFinite(prevMm) || !Number.isFinite(currentMm) || !Number.isFinite(cumulativeMm)) continue
+
+    let temperatureC: number | undefined
+    let timestampIso = fallbackTs
+    if (cols[4] !== undefined && cols[4] !== '') {
+      const maybeTemp = Number(cols[4].replace(/℃|°C/gi, ''))
+      if (Number.isFinite(maybeTemp)) {
+        temperatureC = maybeTemp
+        if (cols[5]?.trim()) timestampIso = cols[5].trim()
+      } else {
+        timestampIso = cols[4].trim()
+      }
+    }
+
+    records.push({
+      pointId,
+      prevMm,
+      currentMm,
+      cumulativeMm,
+      ...(temperatureC !== undefined ? { temperatureC } : {}),
+      timestampIso
+    })
+  }
+  return records
+}
+
+function xmlEscape(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
+}
+
+function xlsxColName(index: number): string {
+  let n = index + 1
+  let out = ''
+  while (n > 0) {
+    const rem = (n - 1) % 26
+    out = String.fromCharCode(65 + rem) + out
+    n = Math.floor((n - 1) / 26)
+  }
+  return out
+}
+
+/**
+ * Generates an A3 Landscape OOXML `.xlsx` workbook (`paperSize="8"` = A3, `orientation="landscape"`)
+ * containing Crossing Summary, Total Station Detail, Shanghai Huahuan Static Level Detail, and Exceedance sheets.
+ */
+export async function buildCrossingExpressA3XlsxBytes(
+  result: CrossingExpressReportResult
+): Promise<Uint8Array> {
+  const zip = new JSZip()
+  const sheets: Array<{ name: string; rows: string[][] }> = [
+    {
+      name: '穿越快报总览',
+      rows: [
+        ['穿越期高频监测联合快报（A3横版）', result.projectName, result.windowIntervalLabelZh, ALERT_LABEL_ZH[result.overallAlertState]],
+        ['线路区段', result.lineSection, '穿越阶段', result.crossingStageLabelZh],
+        ['统计时段', `${result.windowStartIso} ~ ${result.windowEndIso}`, '有效窗口(h)', result.effectiveWindowHours.toFixed(2)],
+        ['累计阈值(mm)', `预警±${result.thresholds.warningCumulativeMm} / 报警±${result.thresholds.alarmCumulativeMm}`, '日速率阈值(mm/d)', `预警±${result.thresholds.warningRateMmPerDay} / 报警±${result.thresholds.alarmRateMmPerDay}`],
+        ['审阅声明', result.draftNoticeZh, '综合状态', ALERT_LABEL_ZH[result.overallAlertState]],
+        [],
+        ['监测源与分项', '点数', '本次最大正值', '本次最大负值', '累计最大正值', '累计最大负值', '最大等效日速率', '超限点数', '状态'],
+        ...result.itemSummaries.map((s) => [
+          s.labelZh,
+          String(s.pointCount),
+          formatExtremeBrief(s.maxPositiveDelta, 'deltaMm', 'mm'),
+          formatExtremeBrief(s.maxNegativeDelta, 'deltaMm', 'mm'),
+          formatExtremeBrief(s.maxPositiveCumulative, 'cumulativeMm', 'mm'),
+          formatExtremeBrief(s.maxNegativeCumulative, 'cumulativeMm', 'mm'),
+          formatExtremeBrief(s.maxAbsRate, 'equivalentDailyRateMmPerDay', 'mm/d'),
+          String(s.exceededCount),
+          ALERT_LABEL_ZH[s.alertState]
+        ])
+      ]
+    },
+    {
+      name: '自动化全站仪明细',
+      rows: [
+        ['测点', '监测项目', '上期读数(mm)', '本期读数(mm)', '本期变化(mm)', '等效日速率(mm/d)', '累计变化(mm)', '累计状态', '速率状态', '综合状态', '观测时间'],
+        ...result.records
+          .filter((r) => r.source === 'total-station')
+          .map((r) => [
+            r.pointId,
+            ITEM_LABEL_ZH[r.itemType],
+            formatSigned(r.prevMm),
+            formatSigned(r.currentMm),
+            formatSigned(r.windowDeltaMm),
+            formatSigned(r.equivalentDailyRateMmPerDay),
+            formatSigned(r.cumulativeMm),
+            ALERT_LABEL_ZH[r.cumulativeAlertState],
+            ALERT_LABEL_ZH[r.rateAlertState],
+            ALERT_LABEL_ZH[r.alertState],
+            r.timestampIso
+          ])
+      ]
+    },
+    {
+      name: '上海华桓静力水准明细',
+      rows: [
+        ['测点', '上期沉降(mm)', '本期沉降(mm)', '本期变化(mm)', '等效日速率(mm/d)', '累计沉降(mm)', '温度(℃)', '累计状态', '速率状态', '综合状态', '观测时间'],
+        ...result.records
+          .filter((r) => r.source === 'static-level')
+          .map((r) => [
+            r.pointId,
+            formatSigned(r.prevMm),
+            formatSigned(r.currentMm),
+            formatSigned(r.windowDeltaMm),
+            formatSigned(r.equivalentDailyRateMmPerDay),
+            formatSigned(r.cumulativeMm),
+            r.temperatureC !== undefined ? r.temperatureC.toFixed(1) : '',
+            ALERT_LABEL_ZH[r.cumulativeAlertState],
+            ALERT_LABEL_ZH[r.rateAlertState],
+            ALERT_LABEL_ZH[r.alertState],
+            r.timestampIso
+          ])
+      ]
+    },
+    {
+      name: '双控超限测点清单',
+      rows: [
+        ['测点', '数据来源', '监测项目', '本期变化(mm)', '等效日速率(mm/d)', '累计变化(mm)', '触发依据', '预警状态'],
+        ...result.exceededPoints.map((p) => [
+          p.pointId,
+          p.source === 'static-level' ? '上海华桓静力水准' : '自动化全站仪',
+          ITEM_LABEL_ZH[p.itemType],
+          formatSigned(p.windowDeltaMm),
+          formatSigned(p.equivalentDailyRateMmPerDay),
+          formatSigned(p.cumulativeMm),
+          p.triggerBasis.join('+'),
+          ALERT_LABEL_ZH[p.alertState]
+        ])
+      ]
+    }
+  ]
+
+  const buildSheetXml = (rows: string[][]): string =>
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows
+      .map(
+        (row, ri) =>
+          `<row r="${ri + 1}">${row
+            .map(
+              (val, ci) =>
+                `<c r="${xlsxColName(ci)}${ri + 1}" t="inlineStr"><is><t>${xmlEscape(val)}</t></is></c>`
+            )
+            .join('')}</row>`
+      )
+      .join('')}</sheetData><pageSetup paperSize="8" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`
+
+  zip.file(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets
+      .map(
+        (_, i) =>
+          `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+      )
+      .join('')}</Types>`
+  )
+  zip.file(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`
+  )
+  zip.file(
+    'xl/_rels/workbook.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets
+      .map(
+        (_, i) =>
+          `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
+      )
+      .join('')}</Relationships>`
+  )
+  zip.file(
+    'xl/workbook.xml',
+    `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets
+      .map(
+        (s, i) =>
+          `<sheet name="${xmlEscape(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
+      )
+      .join('')}</sheets></workbook>`
+  )
+  sheets.forEach((s, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, buildSheetXml(s.rows)))
+  return zip.generateAsync({ type: 'uint8array' })
+}
+
+/**
+ * Generates an A3 Landscape OOXML `.docx` document (`w:w="23811" w:h="16838" w:orient="landscape"`).
+ */
+export async function buildCrossingExpressA3DocxBytes(
+  result: CrossingExpressReportResult
+): Promise<Uint8Array> {
+  const zip = new JSZip()
+  const paragraphs = result.expressReportMarkdown
+    .split('\n')
+    .map((line) => {
+      const isHeading = line.startsWith('#')
+      const clean = line.replace(/^#+\s*/, '')
+      const rPr = isHeading ? '<w:rPr><w:b/><w:sz w:val="26"/></w:rPr>' : '<w:rPr><w:sz w:val="20"/></w:rPr>'
+      return `<w:p><w:r>${rPr}<w:t xml:space="preserve">${xmlEscape(clean)}</w:t></w:r></w:p>`
+    })
+    .join('')
+
+  zip.file(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+  )
+  zip.file(
+    '_rels/.rels',
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+  )
+  // A3 landscape in twips: 420mm = 23811 twips, 297mm = 16838 twips
+  zip.file(
+    'word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs}<w:sectPr><w:pgSz w:w="23811" w:h="16838" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr></w:body></w:document>`
+  )
+  return zip.generateAsync({ type: 'uint8array' })
+}
+
+/**
+ * Generates a lightweight pure-TS valid A3 Landscape PDF 1.4 binary (`1190.55 x 841.89 pt`)
+ * containing deterministic ASCII/structured summary lines (works identically in Node and browser).
+ */
+export function buildCrossingExpressA3PdfBytes(result: CrossingExpressReportResult): Uint8Array {
+  const escPdf = (s: string): string =>
+    s
+      .replace(/[^\x20-\x7E]/g, ' ')
+      .replaceAll('\\', '\\\\')
+      .replaceAll('(', '\\(')
+      .replaceAll(')', '\\)')
+
+  const lines = [
+    `RailWise AI Crossing Express Report [A3 Landscape | ${result.windowInterval} | ${result.overallAlertState.toUpperCase()}]`,
+    `Window: ${result.windowStartIso} ~ ${result.windowEndIso} (${result.effectiveWindowHours.toFixed(2)}h)`,
+    `Stage: ${result.crossingStage} | Points: ${result.totalPointCount} (TPS: ${result.totalStationCount}, Huahuan Static Level: ${result.staticLevelCount})`,
+    `Dual-Control Thresholds: Cum +/-${result.thresholds.warningCumulativeMm}/${result.thresholds.alarmCumulativeMm}mm | Rate +/-${result.thresholds.warningRateMmPerDay}/${result.thresholds.alarmRateMmPerDay}mm/d`,
+    `Alert Lines: Cumulative=${result.cumulativeAlertState.toUpperCase()} | Rate=${result.rateAlertState.toUpperCase()} | Overall=${result.overallAlertState.toUpperCase()} | Exceeded=${result.exceededPoints.length}`,
+    '----------------------------------------------------------------------------------------------------',
+    'PointID       Source         Item         Prev(mm)  Curr(mm)  Delta(mm)  Rate(mm/d)  Cum(mm)  State',
+    ...result.records.slice(0, 32).map(
+      (r) =>
+        `${r.pointId.padEnd(13)} ${r.source.padEnd(14)} ${r.itemType.padEnd(12)} ${formatSigned(r.prevMm).padStart(8)}  ${formatSigned(r.currentMm).padStart(8)}  ${formatSigned(r.windowDeltaMm).padStart(9)}  ${formatSigned(r.equivalentDailyRateMmPerDay).padStart(10)}  ${formatSigned(r.cumulativeMm).padStart(7)}  ${r.alertState.toUpperCase()}`
+    ),
+    '----------------------------------------------------------------------------------------------------',
+    'Notice: AI-assisted draft. Requires licensed monitoring engineer review and sign-off.'
+  ]
+
+  const contentLines = [
+    'BT',
+    '/F1 11 Tf',
+    '42 795 Td',
+    '16 TL',
+    ...lines.map((l, idx) => `${idx === 0 ? '' : 'T* '}(${escPdf(l)}) Tj`),
+    'ET'
+  ].join('\n')
+
+  const encoder = new TextEncoder()
+  const streamBytesLen = encoder.encode(contentLines).byteLength
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1190.55 841.89] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n',
+    `5 0 obj\n<< /Length ${streamBytesLen} >>\nstream\n${contentLines}\nendstream\nendobj\n`
+  ]
+
+  let pdf = '%PDF-1.4\n'
+  const offsets: number[] = [0]
+  for (const obj of objects) {
+    offsets.push(encoder.encode(pdf).byteLength)
+    pdf += obj
+  }
+  const xrefPos = encoder.encode(pdf).byteLength
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  for (let i = 1; i <= objects.length; i += 1) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`
+  return encoder.encode(pdf)
+}
+
+export interface CrossingExpressCardsAndPackage {
+  threeColor: CrossingThreeColorSummary
+  dingtalkCard: Record<string, unknown>
+  larkCard: Record<string, unknown>
+  summarySvg: string
+  xlsxBytes: Uint8Array
+  docxBytes: Uint8Array
+  pdfBytes: Uint8Array
+}
+
+export function buildCrossingExpressCards(result: CrossingExpressReportResult): {
+  threeColor: CrossingThreeColorSummary
+  dingtalkCard: Record<string, unknown>
+  larkCard: Record<string, unknown>
+  summarySvg: string
+} {
+  const threeColor = evaluateCrossingThreeColorAlarms(result)
+  const headerTemplate =
+    result.overallAlertState === 'alarm'
+      ? 'red'
+      : result.overallAlertState === 'warning'
+        ? 'orange'
+        : 'green'
+
+  const dingtalkCard: Record<string, unknown> = {
+    msgtype: 'actionCard',
+    actionCard: {
+      title: `【穿越快报｜${result.windowIntervalLabelZh}｜${ALERT_LABEL_ZH[result.overallAlertState]}】${result.projectName}`,
+      text: result.imBulletinText,
+      btnOrientation: '1',
+      btns: [
+        { title: '查看穿越快报详情', actionURL: 'railwise://engineering/crossing-express' },
+        { title: '进入预警消警中心', actionURL: 'railwise://engineering/alarms' }
+      ]
+    }
+  }
+
+  const larkCard: Record<string, unknown> = {
+    msg_type: 'interactive',
+    card: {
+      header: {
+        template: headerTemplate,
+        title: {
+          tag: 'plain_text',
+          content: `穿越期联合快报 · ${result.windowIntervalLabelZh} · ${ALERT_LABEL_ZH[result.overallAlertState]}`
+        }
+      },
+      elements: [
+        {
+          tag: 'div',
+          text: {
+            tag: 'lark_md',
+            content: `**工程名称**：${result.projectName}\n**影响区段**：${result.lineSection}\n**统计窗口**：${result.windowStartIso} ~ ${result.windowEndIso}（${result.effectiveWindowHours.toFixed(2)}h）\n**双控状态**：累计线 ${ALERT_LABEL_ZH[result.cumulativeAlertState]} ｜ 速率线 ${ALERT_LABEL_ZH[result.rateAlertState]} ｜ 超限 ${result.exceededPoints.length} 点`
+          }
+        },
+        {
+          tag: 'note',
+          elements: [{ tag: 'plain_text', content: result.draftNoticeZh }]
+        }
+      ]
+    }
+  }
+
+  // Build concise horizontal deviation SVG bar chart
+  const W = 680
+  const H = 220
+  const top = [...result.records]
+    .sort((a, b) => Math.abs(b.cumulativeMm) - Math.abs(a.cumulativeMm))
+    .slice(0, 10)
+  const maxAbs = Math.max(
+    result.thresholds.alarmCumulativeMm,
+    ...top.map((r) => Math.abs(r.cumulativeMm)),
+    1
+  )
+  const padL = 52
+  const padR = 20
+  const padT = 36
+  const padB = 40
+  const plotW = W - padL - padR
+  const plotH = H - padT - padB
+  const zeroY = padT + plotH * 0.5
+  const scaleY = (plotH * 0.44) / maxAbs
+  const slot = top.length > 0 ? plotW / top.length : plotW
+  const barW = Math.max(12, Math.min(36, slot * 0.58))
+  const bars = top
+    .map((r, i) => {
+      const cx = padL + slot * (i + 0.5)
+      const h = Math.abs(r.cumulativeMm) * scaleY
+      const y = r.cumulativeMm >= 0 ? zeroY - h : zeroY
+      const fill =
+        r.alertState === 'alarm' ? '#e11d48' : r.alertState === 'warning' ? '#f59e0b' : '#2563eb'
+      return `<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, h).toFixed(1)}" rx="3" fill="${fill}" /><text x="${cx.toFixed(1)}" y="${H - 18}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" fill="#334155">${xmlEscape(r.pointId)}</text>`
+    })
+    .join('')
+
+  const warnYTop = zeroY - result.thresholds.warningCumulativeMm * scaleY
+  const warnYBot = zeroY + result.thresholds.warningCumulativeMm * scaleY
+  const summarySvg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="穿越快报累计变形极值图">`,
+    `<rect x="0" y="0" width="${W}" height="${H}" rx="10" fill="#ffffff" stroke="#cbd5e1" />`,
+    `<text x="16" y="22" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">${xmlEscape(result.windowIntervalLabelZh)} · 累计变化分布（±预警线 ${result.thresholds.warningCumulativeMm}mm）</text>`,
+    `<line x1="${padL}" y1="${warnYTop.toFixed(1)}" x2="${W - padR}" y2="${warnYTop.toFixed(1)}" stroke="#f59e0b" stroke-dasharray="5 3" />`,
+    `<line x1="${padL}" y1="${warnYBot.toFixed(1)}" x2="${W - padR}" y2="${warnYBot.toFixed(1)}" stroke="#f59e0b" stroke-dasharray="5 3" />`,
+    `<line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${W - padR}" y2="${zeroY.toFixed(1)}" stroke="#64748b" />`,
+    bars,
+    `</svg>`
+  ].join('')
+
+  return { threeColor, dingtalkCard, larkCard, summarySvg }
+}
+
+/**
+ * Generates the full joint crossing express deliverable package:
+ * A3 landscape `.xlsx`, A3 landscape `.docx`, A3 landscape `.pdf`,
+ * DingTalk / Lark interactive cards, 3-color evaluation, and inline SVG.
+ */
+export async function buildCrossingExpressArtifacts(
+  result: CrossingExpressReportResult
+): Promise<CrossingExpressCardsAndPackage> {
+  const cards = buildCrossingExpressCards(result)
+  const [xlsxBytes, docxBytes] = await Promise.all([
+    buildCrossingExpressA3XlsxBytes(result),
+    buildCrossingExpressA3DocxBytes(result)
+  ])
+  const pdfBytes = buildCrossingExpressA3PdfBytes(result)
+  return {
+    ...cards,
+    xlsxBytes,
+    docxBytes,
+    pdfBytes
   }
 }

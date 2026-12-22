@@ -73,6 +73,62 @@ export type LevelingFileQcSummary = Readonly<{
   stations: DigitalLevelStationCheck[]
 }>
 
+export type DxfControlPoint = Readonly<{
+  id: string
+  /** Northing X (m) in NE mode (CAD Y), or CAD X in EN mode */
+  x: number
+  /** Easting Y (m) in NE mode (CAD X), or CAD Y in EN mode */
+  y: number
+  height?: number
+  layer: string
+  sourceEntity: 'POINT' | 'INSERT'
+  blockName?: string
+}>
+
+export type DxfCenterlineSegment = Readonly<
+  | {
+      kind: 'line'
+      layer: string
+      startX: number
+      startY: number
+      endX: number
+      endY: number
+      lengthM: number
+    }
+  | {
+      kind: 'arc'
+      layer: string
+      startX: number
+      startY: number
+      endX: number
+      endY: number
+      centerX: number
+      centerY: number
+      radiusM: number
+      lengthM: number
+      turnDirection: 'left' | 'right'
+      bulge?: number
+    }
+>
+
+export type DxfCrossSectionPolyline = Readonly<{
+  id: string
+  layer: string
+  closed: boolean
+  vertices: ReadonlyArray<{ x: number; y: number; bulge: number }>
+  segments: DxfCenterlineSegment[]
+}>
+
+export type ParsedDxfEngineering = Readonly<{
+  fileName: string
+  axisOrder: 'NE' | 'EN'
+  layers: string[]
+  controlPoints: DxfControlPoint[]
+  centerlineSegments: DxfCenterlineSegment[]
+  crossSections: DxfCrossSectionPolyline[]
+  textAnnotations: Array<{ text: string; x: number; y: number; layer: string }>
+}>
+
 export type UniversalSurveyBundle = {
   detectedFormats: string[]
   planeKnownPoints: PlaneKnownPoint[]
@@ -82,6 +138,7 @@ export type UniversalSurveyBundle = {
   heightObservations: HeightObservationInput[]
   tpsStationChecks: CpiiiStationCheckResult[]
   levelingFileChecks: LevelingFileQcSummary[]
+  dxfEngineering?: ParsedDxfEngineering[]
   headerPriors?: {
     directionSigmaArcSec?: number
     distanceFixedMm?: number
@@ -2136,6 +2193,1288 @@ function parseTabularSheetIntoBundle(fileName: string, rows: string[][], bundle:
   }
 }
 
+// ======================= 8. Leica HeXML / DBX XML & Trimble JobXML (.jxl) =======================
+
+type GenericTpsShot = {
+  lineNo: number
+  target: string
+  hz: number
+  vz?: number
+  sd?: number
+  hd?: number
+  th: number
+  prismConstantMm: number
+  face?: 1 | 2
+}
+
+function parseXmlTagAttrs(attrStr: string): Record<string, string> {
+  const attrs: Record<string, string> = {}
+  for (const m of attrStr.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*"([^"]*)"/g)) {
+    attrs[m[1]!] = parseSimpleXmlEntities(m[2]!)
+  }
+  return attrs
+}
+
+function xmlChildText(block: string, tag: string): string | undefined {
+  const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i')
+  const m = block.match(re)
+  return m ? parseSimpleXmlEntities(m[1]!.trim()) : undefined
+}
+
+function reduceGenericTpsStations(params: {
+  fileName: string
+  sourceText: string
+  idPrefix: string
+  instrumentModel: string
+  stationShots: Map<string, { ih: number; shots: GenericTpsShot[] }>
+  planePreset: PlaneGradePresetId
+}): {
+  planeObservations: PlaneObservationInput[]
+  heightObservations: HeightObservationInput[]
+  tpsStationChecks: CpiiiStationCheckResult[]
+} {
+  const { fileName, sourceText, idPrefix, instrumentModel, stationShots, planePreset } = params
+  const tolPreset: CpiiiTolerancePresetId =
+    planePreset === 'cpiii-05sec' ? 'cpiii-05sec' : planePreset === 'cpiii-1sec' ? 'cpiii-1sec' : 'metro-precision'
+  const tolSpec = CPIII_TOLERANCE_PRESETS[tolPreset]
+  const fileSha256 = createHash('sha256').update(sourceText, 'utf8').digest('hex')
+
+  const planeObservations: PlaneObservationInput[] = []
+  const heightObservations: HeightObservationInput[] = []
+  const tpsStationChecks: CpiiiStationCheckResult[] = []
+
+  let obsIdx = 0
+  for (const [stId, { ih, shots }] of stationShots) {
+    const validShots = shots.filter((sh) => sh.target && sh.target !== stId)
+    if (validShots.length === 0) continue
+
+    const zeroTargetId = validShots[0]!.target
+    const isShotFace2 = (s: GenericTpsShot): boolean =>
+      s.face === 2 || (s.face === undefined && s.vz !== undefined && wrapPositiveRad(s.vz) > Math.PI)
+
+    const computeShotHd = (s: GenericTpsShot): number | undefined => {
+      const vz = s.vz !== undefined ? wrapPositiveRad(s.vz) : undefined
+      const zenithF1 = vz !== undefined ? (vz > Math.PI ? 2 * Math.PI - vz : vz) : undefined
+      if (s.hd !== undefined && s.hd > 0) return s.hd
+      if (s.sd !== undefined && s.sd > 0 && zenithF1 !== undefined) return s.sd * Math.abs(Math.sin(zenithF1))
+      if (s.sd !== undefined && s.sd > 0) return s.sd
+      return undefined
+    }
+
+    const byTarget = new Map<string, GenericTpsShot[]>()
+    for (const sh of validShots) {
+      if (!byTarget.has(sh.target)) byTarget.set(sh.target, [])
+      byTarget.get(sh.target)!.push(sh)
+    }
+    const targetOrder = [...byTarget.keys()]
+
+    type Prep = {
+      list: GenericTpsShot[]
+      tgtRounds: number
+      roundRawHz: number[]
+      tgtTwoC: number[]
+      tgtIndex: number[]
+      roundHds: number[]
+    }
+    const targetPrep = new Map<string, Prep>()
+    const allTwoC: number[] = []
+    const allIndex: number[] = []
+    let maxFaceDistDiffMm = 0
+    let observedRounds = 1
+
+    for (const tgt of targetOrder) {
+      const list = byTarget.get(tgt)!
+      const f1List = list.filter((s) => !isShotFace2(s))
+      const f2List = list.filter((s) => isShotFace2(s))
+      const pairCount = Math.min(f1List.length, f2List.length)
+      const tgtRounds = Math.max(1, pairCount, f1List.length, f2List.length)
+      observedRounds = Math.max(observedRounds, tgtRounds)
+
+      const roundRawHz: number[] = []
+      const tgtTwoC: number[] = []
+      const tgtIndex: number[] = []
+      const roundHds: number[] = []
+
+      for (let p = 0; p < pairCount; p += 1) {
+        const f1 = f1List[p]!
+        const f2 = f2List[p]!
+        const f1Hz = wrapPositiveRad(f1.hz)
+        const f2HzEq = wrapPositiveRad(f2.hz - Math.PI)
+        const twoC = wrapSignedRad(f1Hz - f2HzEq) * RHO_ARCSEC
+        tgtTwoC.push(twoC)
+        allTwoC.push(twoC)
+        roundRawHz.push(wrapPositiveRad(f1Hz + 0.5 * wrapSignedRad(f2HzEq - f1Hz)))
+
+        if (f1.vz !== undefined && f2.vz !== undefined) {
+          const idxErr = 0.5 * wrapSignedRad(wrapPositiveRad(f1.vz) + wrapPositiveRad(f2.vz) - 2 * Math.PI) * RHO_ARCSEC
+          tgtIndex.push(idxErr)
+          allIndex.push(idxErr)
+        }
+        const hd1 = computeShotHd(f1)
+        const hd2 = computeShotHd(f2)
+        if (hd1 !== undefined && hd2 !== undefined) {
+          maxFaceDistDiffMm = Math.max(maxFaceDistDiffMm, Math.abs(hd1 - hd2) * 1_000)
+          roundHds.push(0.5 * (hd1 + hd2))
+        }
+      }
+      for (let i = pairCount; i < f1List.length; i += 1) roundRawHz.push(wrapPositiveRad(f1List[i]!.hz))
+      for (let i = pairCount; i < f2List.length; i += 1) roundRawHz.push(wrapPositiveRad(f2List[i]!.hz - Math.PI))
+
+      targetPrep.set(tgt, { list, tgtRounds, roundRawHz, tgtTwoC, tgtIndex, roundHds })
+    }
+
+    const zeroOffsets = targetPrep.get(zeroTargetId)?.roundRawHz ?? [0]
+    const roundOffsetFor = (idx: number): number => zeroOffsets[idx] ?? zeroOffsets[zeroOffsets.length - 1] ?? 0
+
+    let maxDirSpreadArcSec = 0
+    let maxDistSpreadMm = 0
+    const targetReductions: CpiiiTargetReduction[] = []
+
+    for (const tgt of targetOrder) {
+      const prep = targetPrep.get(tgt)!
+      const roundDirs = prep.roundRawHz.map((raw, idx) => wrapPositiveRad(raw - roundOffsetFor(idx)))
+      const refDir = roundDirs[0] ?? 0
+      const meanDirectionRad =
+        tgt === zeroTargetId
+          ? 0
+          : wrapPositiveRad(
+              refDir +
+                (roundDirs.length > 0
+                  ? roundDirs.reduce((a, b) => a + wrapSignedRad(b - refDir), 0) / roundDirs.length
+                  : 0)
+            )
+
+      obsIdx += 1
+      planeObservations.push({
+        id: `${fileName}:${idPrefix}:L:${obsIdx}`,
+        type: 'direction',
+        station: stId,
+        target: tgt,
+        value: meanDirectionRad,
+        sourceFile: fileName
+      })
+
+      const dirOffsets =
+        roundDirs.length > 1 ? roundDirs.map((a) => wrapSignedRad(a - meanDirectionRad) * RHO_ARCSEC) : [0]
+      const directionSpreadArcSec = dirOffsets.length > 1 ? Math.max(...dirOffsets) - Math.min(...dirOffsets) : 0
+      maxDirSpreadArcSec = Math.max(maxDirSpreadArcSec, directionSpreadArcSec)
+
+      const hds: number[] = []
+      const sds: number[] = []
+      const vzs: number[] = []
+      const dhs: number[] = []
+      for (const s of prep.list) {
+        const vz = s.vz !== undefined ? wrapPositiveRad(s.vz) : undefined
+        const zenithF1 = vz !== undefined ? (vz > Math.PI ? 2 * Math.PI - vz : vz) : undefined
+        const hd = computeShotHd(s)
+        if (hd !== undefined) hds.push(hd)
+        if (s.sd !== undefined && s.sd > 0) sds.push(s.sd)
+        if (zenithF1 !== undefined) vzs.push(zenithF1)
+        if (s.sd !== undefined && s.sd > 0 && zenithF1 !== undefined) {
+          dhs.push(
+            reduceTrigonometricHeightDiff({
+              slopeDistanceM: s.sd,
+              zenithAngleRad: zenithF1,
+              instrumentHeightM: ih,
+              targetHeightM: s.th
+            })
+          )
+        }
+      }
+
+      const hdSpreadSrc = prep.roundHds.length > 1 ? prep.roundHds : hds
+      const horizontalDistanceSpreadMm =
+        hdSpreadSrc.length > 1 ? (Math.max(...hdSpreadSrc) - Math.min(...hdSpreadSrc)) * 1_000 : 0
+      maxDistSpreadMm = Math.max(maxDistSpreadMm, horizontalDistanceSpreadMm)
+
+      const meanHd = hds.length > 0 ? hds.reduce((a, b) => a + b, 0) / hds.length : 0
+      const meanSd = sds.length > 0 ? sds.reduce((a, b) => a + b, 0) / sds.length : meanHd
+      const meanVz = vzs.length > 0 ? vzs.reduce((a, b) => a + b, 0) / vzs.length : Math.PI / 2
+      const meanDh = dhs.length > 0 ? dhs.reduce((a, b) => a + b, 0) / dhs.length : 0
+      const meanTwoCArcSec = prep.tgtTwoC.length > 0 ? prep.tgtTwoC.reduce((a, b) => a + b, 0) / prep.tgtTwoC.length : 0
+      const meanIndexErrorArcSec =
+        prep.tgtIndex.length > 0 ? prep.tgtIndex.reduce((a, b) => a + b, 0) / prep.tgtIndex.length : 0
+
+      if (hds.length > 0) {
+        obsIdx += 1
+        planeObservations.push({
+          id: `${fileName}:${idPrefix}:S:${obsIdx}`,
+          type: 'distance',
+          station: stId,
+          target: tgt,
+          value: meanHd,
+          sourceFile: fileName
+        })
+        if (dhs.length > 0) {
+          heightObservations.push({
+            id: `${fileName}:${idPrefix}:H:${obsIdx}`,
+            from: stId,
+            to: tgt,
+            deltaHeightM: meanDh,
+            routeLengthKm: Math.max(0.005, meanHd / 1_000),
+            stationCount: 1,
+            mode: 'trigonometric',
+            sourceFile: fileName
+          })
+        }
+      }
+
+      targetReductions.push({
+        targetId: tgt,
+        isZeroDirection: tgt === zeroTargetId,
+        roundsObserved: prep.tgtRounds,
+        meanDirectionRad,
+        meanDirectionCosaDms: radiansToCosaDms(meanDirectionRad),
+        meanDirectionDisplayDms: radiansToDisplayDms(meanDirectionRad),
+        meanHorizontalDistanceM: meanHd,
+        meanSlopeDistanceM: meanSd,
+        meanZenithRad: meanVz,
+        meanHeightDiffM: meanDh,
+        targetHeightM: prep.list[0]!.th,
+        prismConstantMm: prep.list[0]!.prismConstantMm,
+        meanTwoCArcSec,
+        meanIndexErrorArcSec,
+        directionSpreadArcSec,
+        horizontalDistanceSpreadMm,
+        firstSourceLine: prep.list[0]!.lineNo,
+        passed:
+          directionSpreadArcSec <= tolSpec.maxDirectionSpreadArcSec &&
+          horizontalDistanceSpreadMm <= tolSpec.maxDistanceSpreadMm
+      })
+    }
+
+    const maxTwoCSpreadArcSec =
+      allTwoC.length > 1 ? Math.max(...allTwoC) - Math.min(...allTwoC) : allTwoC.length === 1 ? Math.abs(allTwoC[0]!) : 0
+    const maxIndexSpreadArcSec =
+      allIndex.length > 1
+        ? Math.max(...allIndex) - Math.min(...allIndex)
+        : allIndex.length === 1
+          ? Math.abs(allIndex[0]!)
+          : 0
+
+    const exceededChecks: string[] = []
+    if (maxTwoCSpreadArcSec > tolSpec.maxTwoCSpreadArcSec) {
+      exceededChecks.push(`2C 互差 ${maxTwoCSpreadArcSec.toFixed(1)}″ > ${tolSpec.maxTwoCSpreadArcSec}″`)
+    }
+    if (maxIndexSpreadArcSec > tolSpec.maxIndexSpreadArcSec) {
+      exceededChecks.push(`竖盘指标差互差 ${maxIndexSpreadArcSec.toFixed(1)}″ > ${tolSpec.maxIndexSpreadArcSec}″`)
+    }
+    if (maxDirSpreadArcSec > tolSpec.maxDirectionSpreadArcSec) {
+      exceededChecks.push(`各测回方向值互差 ${maxDirSpreadArcSec.toFixed(1)}″ > ${tolSpec.maxDirectionSpreadArcSec}″`)
+    }
+    if (maxDistSpreadMm > tolSpec.maxDistanceSpreadMm) {
+      exceededChecks.push(`测回边长互差 ${maxDistSpreadMm.toFixed(2)}mm > ${tolSpec.maxDistanceSpreadMm}mm`)
+    }
+    if (maxFaceDistDiffMm > tolSpec.maxFaceDistanceDiffMm) {
+      exceededChecks.push(`盘左盘右边长互差 ${maxFaceDistDiffMm.toFixed(2)}mm > ${tolSpec.maxFaceDistanceDiffMm}mm`)
+    }
+
+    const rounds: CpiiiRoundCheck[] = Array.from({ length: observedRounds }, (_, idx) => ({
+      roundNumber: idx + 1,
+      targetCount: targetOrder.length,
+      faceIZeroClosureArcSec: null,
+      faceIIZeroClosureArcSec: null,
+      twoCSpreadArcSec: maxTwoCSpreadArcSec,
+      indexSpreadArcSec: maxIndexSpreadArcSec,
+      maxFaceDistanceDiffMm: maxFaceDistDiffMm,
+      passed: exceededChecks.length === 0
+    }))
+
+    tpsStationChecks.push({
+      fileName,
+      sha256: fileSha256,
+      stationId: stId,
+      instrumentModel,
+      startedAt: null,
+      endedAt: null,
+      declaredRounds: observedRounds,
+      observedRounds,
+      declaredDirections: targetOrder.length,
+      observedDirections: targetOrder.length,
+      instrumentHeightM: ih,
+      pressureHpa: null,
+      temperatureC: null,
+      zeroTargetId,
+      maxHalfRoundZeroClosureArcSec: 0,
+      maxTwoCSpreadArcSec,
+      maxIndexSpreadArcSec,
+      maxDirectionSpreadArcSec: maxDirSpreadArcSec,
+      maxDistanceSpreadMm: maxDistSpreadMm,
+      maxFaceDistanceDiffMm: maxFaceDistDiffMm,
+      tolerancePreset: tolPreset,
+      passed: exceededChecks.length === 0,
+      exceededChecks,
+      rounds,
+      targets: targetReductions
+    })
+  }
+
+  return { planeObservations, heightObservations, tpsStationChecks }
+}
+
+export function isLeicaHexmlText(text: string): boolean {
+  return (
+    /<HeXML\b/i.test(text) ||
+    (/<LandXML\b/i.test(text) && /<(?:RawObservation|ReducedObservation|InstrumentSetup|HexagonLandXML|TPSObservation)\b/i.test(text)) ||
+    (/<TPSObservation\b/i.test(text) && /<Setup\b/i.test(text))
+  )
+}
+
+/**
+ * Production parser for Leica HeXML (.xml) and Leica DBX-exported LandXML survey files.
+ * Extracts stations, known coordinates, prism constants, Faces I/II Hz/V/SD observations,
+ * and computes full CPIII/TPS multi-round reduction & QC.
+ */
+export function parseUniversalLeicaHexml(
+  fileName: string,
+  text: string,
+  planePreset: PlaneGradePresetId = 'cpiii-1sec'
+): {
+  planeKnownPoints: PlaneKnownPoint[]
+  heightBenchmarks: HeightKnownBenchmark[]
+  planeObservations: PlaneObservationInput[]
+  heightObservations: HeightObservationInput[]
+  tpsStationChecks: CpiiiStationCheckResult[]
+} {
+  const planeKnownPoints: PlaneKnownPoint[] = []
+  const heightBenchmarks: HeightKnownBenchmark[] = []
+  const seenKnown = new Set<string>()
+  const stationShots = new Map<string, { ih: number; shots: GenericTpsShot[] }>()
+
+  const addKnown = (id: string, northX: number, eastY: number, height?: number): void => {
+    if (!id || !Number.isFinite(northX) || !Number.isFinite(eastY) || seenKnown.has(id)) return
+    seenKnown.add(id)
+    planeKnownPoints.push({ id, x: northX, y: eastY, ...(height !== undefined && Number.isFinite(height) ? { height } : {}) })
+    if (height !== undefined && Number.isFinite(height)) {
+      heightBenchmarks.push({ id, height })
+    }
+  }
+
+  // Detect angle unit (decimal degrees default, or gon/grads, or radians)
+  const metricMatch = text.match(/<Metric\b([^>]*)\/?>/i)
+  const unitAttr = (metricMatch ? parseXmlTagAttrs(metricMatch[1] ?? '').angularUnit : undefined) ??
+    xmlChildText(text, 'AngleUnit') ?? 'degrees'
+  const angleMode: 'decimal-deg' | 'gon' | 'rad' = /grad|gon/i.test(unitAttr)
+    ? 'gon'
+    : /rad/i.test(unitAttr)
+      ? 'rad'
+      : 'decimal-deg'
+
+  const parseAngle = (raw: string | undefined): number | undefined => {
+    if (!raw) return undefined
+    const v = parseFlexibleAngleToRadians(raw, angleMode)
+    return v === null ? undefined : v
+  }
+
+  // 1. Extract known points from <CgPoint name="P1">N E [H]</CgPoint> (DBX LandXML)
+  for (const m of text.matchAll(/<CgPoint\b([^>]*)>([\s\S]*?)<\/CgPoint>/gi)) {
+    const attrs = parseXmlTagAttrs(m[1] ?? '')
+    const id = attrs.name ?? attrs.id ?? ''
+    const nums = m[2]!.trim().split(/\s+/).map(Number)
+    if (id && nums.length >= 2 && Number.isFinite(nums[0]) && Number.isFinite(nums[1])) {
+      addKnown(id, nums[0]!, nums[1]!, nums.length >= 3 && Number.isFinite(nums[2]) ? nums[2] : undefined)
+    }
+  }
+
+  // 2. Extract known points from HeXML <Point id="..." uniqueID="..."> <Coordinates><Grid n="..." e="..." h="..."/>
+  for (const m of text.matchAll(/<Point\b([^>]*)>([\s\S]*?)<\/Point>/gi)) {
+    const attrs = parseXmlTagAttrs(m[1] ?? '')
+    const inner = m[2] ?? ''
+    const id = attrs.name ?? attrs.id ?? attrs.uniqueID ?? xmlChildText(inner, 'Name') ?? ''
+    const gridM = inner.match(/<Grid\b([^>]*)\/?>/i)
+    if (id && gridM) {
+      const ga = parseXmlTagAttrs(gridM[1] ?? '')
+      const n = Number(ga.n ?? ga.N ?? ga.north ?? ga.North ?? ga.x ?? ga.X)
+      const e = Number(ga.e ?? ga.E ?? ga.east ?? ga.East ?? ga.y ?? ga.Y)
+      const h = Number(ga.h ?? ga.H ?? ga.z ?? ga.Z ?? ga.elevation ?? ga.Elevation)
+      if (Number.isFinite(n) && Number.isFinite(e)) {
+        addKnown(id, n, e, Number.isFinite(h) ? h : undefined)
+      }
+    } else if (id) {
+      const n = Number(xmlChildText(inner, 'North') ?? xmlChildText(inner, 'Northing') ?? xmlChildText(inner, 'X'))
+      const e = Number(xmlChildText(inner, 'East') ?? xmlChildText(inner, 'Easting') ?? xmlChildText(inner, 'Y'))
+      const h = Number(xmlChildText(inner, 'Height') ?? xmlChildText(inner, 'Elevation') ?? xmlChildText(inner, 'Z'))
+      if (Number.isFinite(n) && Number.isFinite(e)) {
+        addKnown(id, n, e, Number.isFinite(h) ? h : undefined)
+      }
+    }
+  }
+
+  // Map setupID -> { stationName, ih }
+  const setupMap = new Map<string, { stationName: string; ih: number }>()
+  for (const m of text.matchAll(/<InstrumentSetup\b([^>]*)>([\s\S]*?)<\/InstrumentSetup>/gi)) {
+    const attrs = parseXmlTagAttrs(m[1] ?? '')
+    const inner = m[2] ?? ''
+    const setupId = attrs.id ?? attrs.stationName ?? 'ST1'
+    const stName = attrs.stationName ?? attrs.id ?? 'ST1'
+    const ih = Number(attrs.instrumentHeight ?? 0)
+    setupMap.set(setupId, { stationName: stName, ih: Number.isFinite(ih) ? ih : 0 })
+    const ipM = inner.match(/<InstrumentPoint\b([^>]*)>([\s\S]*?)<\/InstrumentPoint>/i)
+    if (ipM) {
+      const nums = ipM[2]!.trim().split(/\s+/).map(Number)
+      if (nums.length >= 2 && Number.isFinite(nums[0]) && Number.isFinite(nums[1])) {
+        addKnown(stName, nums[0]!, nums[1]!, nums.length >= 3 && Number.isFinite(nums[2]) ? nums[2] : undefined)
+      }
+    }
+  }
+
+  // Map targetSetupID -> { th, prismConstantMm }
+  const targetSetupMap = new Map<string, { th: number; prismConstantMm: number }>()
+  for (const m of text.matchAll(/<TargetSetup\b([^>]*)\/?>/gi)) {
+    const a = parseXmlTagAttrs(m[1] ?? '')
+    if (a.id) {
+      const th = Number(a.targetHeight ?? 0)
+      const pc = Number(a.prismConstant ?? 0)
+      // LandXML prismConstant can be in mm or m; if |pc| <= 0.1 and != 0, convert m -> mm
+      const pcMm = Number.isFinite(pc) ? (Math.abs(pc) > 0 && Math.abs(pc) < 0.2 ? pc * 1_000 : pc) : 0
+      targetSetupMap.set(a.id, { th: Number.isFinite(th) ? th : 0, prismConstantMm: pcMm })
+    }
+  }
+
+  const pushShot = (stName: string, ih: number, shot: GenericTpsShot): void => {
+    if (!stationShots.has(stName)) stationShots.set(stName, { ih, shots: [] })
+    stationShots.get(stName)!.shots.push(shot)
+  }
+
+  // 3A. Parse LandXML DBX <RawObservation .../> and <ReducedObservation .../>
+  let seq = 0
+  for (const m of text.matchAll(/<(RawObservation|ReducedObservation)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi)) {
+    seq += 1
+    const attrs = parseXmlTagAttrs(m[2] ?? '')
+    const inner = m[3] ?? ''
+    const setupInfo = (attrs.setupID ? setupMap.get(attrs.setupID) : undefined) ?? {
+      stationName: attrs.setupID ?? attrs.station ?? 'ST1',
+      ih: Number(attrs.instrumentHeight ?? 0) || 0
+    }
+    const tgtSetup = attrs.targetSetupID ? targetSetupMap.get(attrs.targetSetupID) : undefined
+    const target =
+      attrs.targetID ??
+      attrs.targetName ??
+      attrs.name ??
+      inner.match(/<TargetPoint\b[^>]*name="([^"]+)"/i)?.[1] ??
+      ''
+    const hz = parseAngle(attrs.horizAngle ?? attrs.azimuth ?? attrs.hz ?? xmlChildText(inner, 'HorizAngle'))
+    const vz = parseAngle(attrs.zenithAngle ?? attrs.vertAngle ?? attrs.v ?? xmlChildText(inner, 'ZenithAngle'))
+    const sdRaw = Number(attrs.slopeDistance ?? attrs.sd ?? xmlChildText(inner, 'SlopeDistance'))
+    const hdRaw = Number(attrs.horizDistance ?? attrs.hd ?? xmlChildText(inner, 'HorizDistance'))
+    const thRaw = Number(attrs.targetHeight ?? tgtSetup?.th ?? xmlChildText(inner, 'TargetHeight') ?? 0)
+    const pcAttr = Number(attrs.prismConstant ?? tgtSetup?.prismConstantMm ?? 0)
+    const prismConstantMm = Number.isFinite(pcAttr)
+      ? Math.abs(pcAttr) > 0 && Math.abs(pcAttr) < 0.2
+        ? pcAttr * 1_000
+        : pcAttr
+      : 0
+    const faceRaw = (attrs.face ?? attrs.directFace ?? '').toLowerCase()
+    const face: 1 | 2 | undefined =
+      faceRaw === '2' || faceRaw === 'ii' || faceRaw === 'face2' || faceRaw === 'false'
+        ? 2
+        : faceRaw === '1' || faceRaw === 'i' || faceRaw === 'face1' || faceRaw === 'true'
+          ? 1
+          : undefined
+
+    if (target && hz !== undefined) {
+      pushShot(setupInfo.stationName, setupInfo.ih, {
+        lineNo: seq,
+        target,
+        hz,
+        vz,
+        sd: Number.isFinite(sdRaw) && sdRaw > 0 ? sdRaw : undefined,
+        hd: Number.isFinite(hdRaw) && hdRaw > 0 ? hdRaw : undefined,
+        th: Number.isFinite(thRaw) ? thRaw : 0,
+        prismConstantMm,
+        face
+      })
+    }
+  }
+
+  // 3B. Parse Leica HeXML <Setup ...><TPSObservation ...>...</TPSObservation></Setup>
+  for (const sm of text.matchAll(/<Setup\b([^>]*)>([\s\S]*?)<\/Setup>/gi)) {
+    const sAttrs = parseXmlTagAttrs(sm[1] ?? '')
+    const sBody = sm[2] ?? ''
+    const stName = sAttrs.stationID ?? sAttrs.station ?? sAttrs.name ?? xmlChildText(sBody, 'StationID') ?? 'ST1'
+    const ih = Number(sAttrs.instrumentHeight ?? xmlChildText(sBody, 'InstrumentHeight') ?? 0) || 0
+
+    for (const om of sBody.matchAll(/<TPSObservation\b([^>]*?)(?:\/>|>([\s\S]*?)<\/TPSObservation>)/gi)) {
+      seq += 1
+      const oa = parseXmlTagAttrs(om[1] ?? '')
+      const ob = om[2] ?? ''
+      const target = oa.targetID ?? oa.target ?? xmlChildText(ob, 'TargetID') ?? xmlChildText(ob, 'Target') ?? ''
+      const hz = parseAngle(oa.hz ?? oa.Hz ?? xmlChildText(ob, 'Hz') ?? xmlChildText(ob, 'HorizontalAngle'))
+      const vz = parseAngle(oa.v ?? oa.V ?? oa.zenith ?? xmlChildText(ob, 'V') ?? xmlChildText(ob, 'ZenithAngle'))
+      const sdRaw = Number(oa.sd ?? oa.slopeDistance ?? xmlChildText(ob, 'SlopeDistance') ?? xmlChildText(ob, 'SD'))
+      const hdRaw = Number(oa.hd ?? oa.horizontalDistance ?? xmlChildText(ob, 'HorizontalDistance') ?? xmlChildText(ob, 'HD'))
+      const thRaw = Number(oa.targetHeight ?? xmlChildText(ob, 'TargetHeight') ?? 0)
+      const pcRaw = Number(oa.prismConstant ?? xmlChildText(ob, 'PrismConstant') ?? 0)
+      const prismConstantMm = Number.isFinite(pcRaw)
+        ? Math.abs(pcRaw) > 0 && Math.abs(pcRaw) < 0.2
+          ? pcRaw * 1_000
+          : pcRaw
+        : 0
+      const faceStr = (oa.face ?? xmlChildText(ob, 'Face') ?? '').toLowerCase()
+      const face: 1 | 2 | undefined =
+        faceStr === '2' || faceStr === 'ii' || faceStr === 'face2'
+          ? 2
+          : faceStr === '1' || faceStr === 'i' || faceStr === 'face1'
+            ? 1
+            : undefined
+      if (target && hz !== undefined) {
+        pushShot(stName, ih, {
+          lineNo: seq,
+          target,
+          hz,
+          vz,
+          sd: Number.isFinite(sdRaw) && sdRaw > 0 ? sdRaw : undefined,
+          hd: Number.isFinite(hdRaw) && hdRaw > 0 ? hdRaw : undefined,
+          th: Number.isFinite(thRaw) ? thRaw : 0,
+          prismConstantMm,
+          face
+        })
+      }
+    }
+  }
+
+  const reduced = reduceGenericTpsStations({
+    fileName,
+    sourceText: text,
+    idPrefix: 'hexml',
+    instrumentModel: 'Leica HeXML / DBX TPS',
+    stationShots,
+    planePreset
+  })
+
+  return {
+    planeKnownPoints,
+    heightBenchmarks,
+    ...reduced
+  }
+}
+
+export function isTrimbleJobXmlText(text: string): boolean {
+  return (
+    /<JOBFile\b/i.test(text) ||
+    (/<FieldBook\b/i.test(text) && /<(?:StationRecord|PointRecord|ObservationRecord|TargetRecord)\b/i.test(text))
+  )
+}
+
+/**
+ * Production parser for Trimble JobXML (.jxl) survey fieldbooks.
+ * Extracts StationRecord, TargetRecord, PointRecord (Grid coords & Circle observations),
+ * and ObservationRecord with Face1/Face2 averaging, 2C/index checks, and trig heights.
+ */
+export function parseUniversalTrimbleJxl(
+  fileName: string,
+  text: string,
+  planePreset: PlaneGradePresetId = 'cpiii-1sec'
+): {
+  planeKnownPoints: PlaneKnownPoint[]
+  heightBenchmarks: HeightKnownBenchmark[]
+  planeObservations: PlaneObservationInput[]
+  heightObservations: HeightObservationInput[]
+  tpsStationChecks: CpiiiStationCheckResult[]
+} {
+  const planeKnownPoints: PlaneKnownPoint[] = []
+  const heightBenchmarks: HeightKnownBenchmark[] = []
+  const seenKnown = new Set<string>()
+  const stationShots = new Map<string, { ih: number; shots: GenericTpsShot[] }>()
+
+  const angleUnitsStr = xmlChildText(text, 'AngleUnits') ?? 'Degrees'
+  const angleMode: 'decimal-deg' | 'gon' | 'rad' = /gon|grad/i.test(angleUnitsStr)
+    ? 'gon'
+    : /rad/i.test(angleUnitsStr)
+      ? 'rad'
+      : 'decimal-deg'
+
+  const parseAngle = (raw: string | undefined): number | undefined => {
+    if (!raw) return undefined
+    const v = parseFlexibleAngleToRadians(raw, angleMode)
+    return v === null ? undefined : v
+  }
+
+  // First pass: map TargetRecord IDs -> { th, prismConstantMm } and StationRecord IDs -> { name, ih }
+  const targetsById = new Map<string, { th: number; prismConstantMm: number }>()
+  for (const tm of text.matchAll(/<TargetRecord\b([^>]*)>([\s\S]*?)<\/TargetRecord>/gi)) {
+    const attrs = parseXmlTagAttrs(tm[1] ?? '')
+    const body = tm[2] ?? ''
+    const id = attrs.ID ?? attrs.id ?? xmlChildText(body, 'ID') ?? ''
+    const th = Number(xmlChildText(body, 'TargetHeight') ?? 0)
+    const pc = Number(xmlChildText(body, 'PrismConstant') ?? 0)
+    const pcMm = Number.isFinite(pc) ? (Math.abs(pc) > 0 && Math.abs(pc) < 0.2 ? pc * 1_000 : pc) : 0
+    if (id) targetsById.set(id, { th: Number.isFinite(th) ? th : 0, prismConstantMm: pcMm })
+  }
+
+  const stationsById = new Map<string, { name: string; ih: number }>()
+  let activeStation = 'ST1'
+  let activeIh = 0
+  let activeTargetMeta = { th: 0, prismConstantMm: 0 }
+  let seq = 0
+
+  // Scan records in exact document order so StationRecord / TargetRecord state flows naturally into observations
+  const recordRegex = /<(StationRecord|TargetRecord|PointRecord|ObservationRecord)\b([^>]*)>([\s\S]*?)<\/\1>/gi
+  for (const m of text.matchAll(recordRegex)) {
+    const tag = m[1]!
+    const attrs = parseXmlTagAttrs(m[2] ?? '')
+    const body = m[3] ?? ''
+    seq += 1
+
+    if (tag === 'StationRecord') {
+      const stName = xmlChildText(body, 'StationName') ?? xmlChildText(body, 'Name') ?? activeStation
+      const ih = Number(xmlChildText(body, 'TheodoliteHeight') ?? xmlChildText(body, 'InstrumentHeight') ?? 0)
+      activeStation = stName
+      activeIh = Number.isFinite(ih) ? ih : 0
+      const recId = attrs.ID ?? attrs.id
+      if (recId) stationsById.set(recId, { name: activeStation, ih: activeIh })
+      continue
+    }
+
+    if (tag === 'TargetRecord') {
+      const th = Number(xmlChildText(body, 'TargetHeight') ?? 0)
+      const pc = Number(xmlChildText(body, 'PrismConstant') ?? 0)
+      const pcMm = Number.isFinite(pc) ? (Math.abs(pc) > 0 && Math.abs(pc) < 0.2 ? pc * 1_000 : pc) : 0
+      activeTargetMeta = { th: Number.isFinite(th) ? th : 0, prismConstantMm: pcMm }
+      continue
+    }
+
+    // PointRecord may contain Grid coordinates (known point) AND/OR Circle observations
+    const ptName = xmlChildText(body, 'Name') ?? xmlChildText(body, 'TargetName') ?? attrs.name ?? ''
+    const gridBlock = body.match(/<(?:Grid|ComputedGrid)\b[^>]*>([\s\S]*?)<\/(?:Grid|ComputedGrid)>/i)?.[1]
+    if (ptName && gridBlock && !seenKnown.has(ptName)) {
+      const n = Number(xmlChildText(gridBlock, 'North'))
+      const e = Number(xmlChildText(gridBlock, 'East'))
+      const el = Number(xmlChildText(gridBlock, 'Elevation'))
+      if (Number.isFinite(n) && Number.isFinite(e)) {
+        seenKnown.add(ptName)
+        planeKnownPoints.push({ id: ptName, x: n, y: e, ...(Number.isFinite(el) ? { height: el } : {}) })
+        if (Number.isFinite(el)) heightBenchmarks.push({ id: ptName, height: el })
+      }
+    }
+
+    const circleBlock = body.match(/<Circle\b[^>]*>([\s\S]*?)<\/Circle>/i)?.[1] ?? (tag === 'ObservationRecord' ? body : undefined)
+    if (ptName && circleBlock) {
+      const hz = parseAngle(xmlChildText(circleBlock, 'HorizontalCircle') ?? xmlChildText(circleBlock, 'HorizontalAngle'))
+      const vz = parseAngle(xmlChildText(circleBlock, 'VerticalCircle') ?? xmlChildText(circleBlock, 'ZenithAngle'))
+      const sdRaw = Number(xmlChildText(circleBlock, 'EDMDistance') ?? xmlChildText(circleBlock, 'SlopeDistance'))
+      const hdRaw = Number(xmlChildText(circleBlock, 'HorizontalDistance'))
+      if (hz !== undefined) {
+        const stRefId = xmlChildText(body, 'StationID')
+        const stInfo = stRefId && stationsById.has(stRefId) ? stationsById.get(stRefId)! : { name: activeStation, ih: activeIh }
+        const tgtRefId = xmlChildText(body, 'TargetID')
+        const tgtMeta = tgtRefId && targetsById.has(tgtRefId) ? targetsById.get(tgtRefId)! : activeTargetMeta
+        const explicitTh = Number(xmlChildText(body, 'TargetHeight'))
+        const faceStr = (xmlChildText(circleBlock, 'Face') ?? xmlChildText(body, 'Face') ?? '').toLowerCase()
+        const face: 1 | 2 | undefined =
+          faceStr.includes('2') || faceStr === 'ii' ? 2 : faceStr.includes('1') || faceStr === 'i' ? 1 : undefined
+
+        if (!stationShots.has(stInfo.name)) stationShots.set(stInfo.name, { ih: stInfo.ih, shots: [] })
+        stationShots.get(stInfo.name)!.shots.push({
+          lineNo: seq,
+          target: ptName,
+          hz,
+          vz,
+          sd: Number.isFinite(sdRaw) && sdRaw > 0 ? sdRaw : undefined,
+          hd: Number.isFinite(hdRaw) && hdRaw > 0 ? hdRaw : undefined,
+          th: Number.isFinite(explicitTh) ? explicitTh : tgtMeta.th,
+          prismConstantMm: tgtMeta.prismConstantMm,
+          face
+        })
+      }
+    }
+  }
+
+  const reduced = reduceGenericTpsStations({
+    fileName,
+    sourceText: text,
+    idPrefix: 'jxl',
+    instrumentModel: 'Trimble JobXML (.jxl)',
+    stationShots,
+    planePreset
+  })
+
+  return {
+    planeKnownPoints,
+    heightBenchmarks,
+    ...reduced
+  }
+}
+
+// ======================= 9. Sokkia / Topcon / South (南方) Digital Level Field Books =======================
+
+export function isSokkiaTopconSouthLevelText(text: string): boolean {
+  if (/For\s+M5\s*\||\|KD1\s+/i.test(text)) return false
+  if (isLeicaGsiText(text)) return false
+  // Detect explicit vendor headers or B1/F1/F2/B2, BS1/FS1/FS2/BS2, or Chinese 后1/前1/前2/后2 patterns
+  const hasVendorHeader = /(?:SOKKIA\s+SDL|TOPCON\s+DL|SOUTH\s+DL|南方电子水准|索佳水准|拓普康水准)/i.test(text)
+  const hasDoubleShotCodes =
+    /(?:^|[\r\n])\s*(?:B1|BS1|后视1|后1)[,，\s]+\S+[,，\s]+[+-]?\d+\.\d+/im.test(text) &&
+    /(?:^|[\r\n])\s*(?:F1|FS1|前视1|前1)[,，\s]+\S+[,，\s]+[+-]?\d+\.\d+/im.test(text)
+  const hasSingleShotCommaCodes =
+    /(?:^|[\r\n])\s*(?:BS|B|后视)[,，]\s*\S+[,，]\s*[+-]?\d+\.\d+[,，]\s*\d+(?:\.\d+)?/im.test(text) &&
+    /(?:^|[\r\n])\s*(?:FS|F|前视)[,，]\s*\S+[,，]\s*[+-]?\d+\.\d+[,，]\s*\d+(?:\.\d+)?/im.test(text)
+  const hasCombinedStationLine =
+    /(?:^|[\r\n])\s*STN[,，\s]+\S+[,，\s]+\S+[,，\s]+\d+\.\d+[,，\s]+\d+\.\d+[,，\s]+\d+\.\d+[,，\s]+\d+\.\d+/im.test(text)
+  return hasVendorHeader || hasDoubleShotCodes || hasSingleShotCommaCodes || hasCombinedStationLine
+}
+
+/**
+ * Production parser for Sokkia SDL30/SDL50, Topcon DL-500/DL-101C, and South (南方) DL-2007/DL-202
+ * digital level fieldbooks supporting BF, BFFB, and aBFFB station observation sequences with full QC.
+ */
+export function parseUniversalSokkiaTopconSouthLevel(
+  fileName: string,
+  text: string,
+  gradePreset: HeightGradePresetId = 'leveling-grade-2'
+): {
+  benchmarks: HeightKnownBenchmark[]
+  observations: HeightObservationInput[]
+  qc: LevelingFileQcSummary
+} {
+  const std = HEIGHT_GRADE_STANDARDS[gradePreset]
+  const benchmarks: HeightKnownBenchmark[] = []
+  const seenBm = new Set<string>()
+  const stations: DigitalLevelStationCheck[] = []
+  const rawHops: Array<{ from: string; to: string; dhM: number; distKm: number }> = []
+
+  const instrumentType = /TOPCON/i.test(text)
+    ? 'Topcon DL 电子水准仪'
+    : /SOUTH|南方/i.test(text)
+      ? '南方 (South) DL 电子水准仪'
+      : 'Sokkia SDL / Topcon / 南方 电子水准仪'
+
+  let cumImbalance = 0
+
+  type LevelShot = { kind: 'B' | 'F'; pointId: string; readingM: number; distM: number }
+  let buf: LevelShot[] = []
+
+  const pushStationCheck = (bShots: LevelShot[], fShots: LevelShot[], firstKind: 'B' | 'F'): void => {
+    const bsId = bShots[0]!.pointId
+    const fsId = fShots[fShots.length - 1]!.pointId
+    const bsDist = bShots.reduce((s, x) => s + x.distM, 0) / bShots.length
+    const fsDist = fShots.reduce((s, x) => s + x.distM, 0) / fShots.length
+    const imb = bsDist - fsDist
+    cumImbalance += imb
+
+    let meanDh = 0
+    let bsDiffMm: number | undefined
+    let fsDiffMm: number | undefined
+    let dhDiscMm: number | undefined
+    let mode: DigitalLevelStationCheck['mode'] = 'BF'
+
+    if (bShots.length >= 2 && fShots.length >= 2) {
+      mode = firstKind === 'F' ? 'aBFFB' : 'BFFB'
+      const dh1 = bShots[0]!.readingM - fShots[0]!.readingM
+      const dh2 = bShots[1]!.readingM - fShots[1]!.readingM
+      meanDh = 0.5 * (dh1 + dh2)
+      bsDiffMm = Math.abs(bShots[0]!.readingM - bShots[1]!.readingM) * 1_000
+      fsDiffMm = Math.abs(fShots[0]!.readingM - fShots[1]!.readingM) * 1_000
+      dhDiscMm = Math.abs(dh1 - dh2) * 1_000
+    } else {
+      meanDh = bShots[0]!.readingM - fShots[0]!.readingM
+    }
+
+    const exceeded: string[] = []
+    if (Math.max(bsDist, fsDist) > std.maxSightLengthM) {
+      exceeded.push(`视线长 ${Math.max(bsDist, fsDist).toFixed(2)}m > ${std.maxSightLengthM}m`)
+    }
+    if (Math.abs(imb) > std.maxSightImbalanceM) {
+      exceeded.push(`前后视距差 ${Math.abs(imb).toFixed(2)}m > ${std.maxSightImbalanceM}m`)
+    }
+    if (Math.abs(cumImbalance) > std.maxCumulativeImbalanceM) {
+      exceeded.push(`累积视距差 ${Math.abs(cumImbalance).toFixed(2)}m > ${std.maxCumulativeImbalanceM}m`)
+    }
+    if (dhDiscMm !== undefined && dhDiscMm > std.maxStationHeightDiffDiscrepancyMm) {
+      exceeded.push(`两次高差之差 ${dhDiscMm.toFixed(2)}mm > ${std.maxStationHeightDiffDiscrepancyMm}mm`)
+    }
+
+    stations.push({
+      stationIndex: stations.length + 1,
+      backsightId: bsId,
+      foresightId: fsId,
+      mode,
+      backsightDistM: bsDist,
+      foresightDistM: fsDist,
+      sightImbalanceM: imb,
+      cumulativeImbalanceM: cumImbalance,
+      ...(bsDiffMm !== undefined ? { backsightReadingDiffMm: bsDiffMm } : {}),
+      ...(fsDiffMm !== undefined ? { foresightReadingDiffMm: fsDiffMm } : {}),
+      ...(dhDiscMm !== undefined ? { heightDiffDiscrepancyMm: dhDiscMm } : {}),
+      meanDeltaHeightM: meanDh,
+      passed: exceeded.length === 0,
+      exceededChecks: exceeded
+    })
+    rawHops.push({
+      from: bsId,
+      to: fsId,
+      dhM: meanDh,
+      distKm: Math.max(0.001, (bsDist + fsDist) / 1_000)
+    })
+  }
+
+  const flushBuf = (): void => {
+    const bShots = buf.filter((s) => s.kind === 'B')
+    const fShots = buf.filter((s) => s.kind === 'F')
+    if (bShots.length >= 1 && fShots.length >= 1) {
+      pushStationCheck(bShots, fShots, buf[0]!.kind)
+    }
+    buf = []
+  }
+
+  const classifyShotCode = (token: string): 'B' | 'F' | null => {
+    const u = token.trim().toUpperCase()
+    if (/^(?:B|BS|B1|B2|BS1|BS2|RB|后视|后1|后2|后视1|后视2)$/.test(u)) return 'B'
+    if (/^(?:F|FS|F1|F2|FS1|FS2|RF|前视|前1|前2|前视1|前视2)$/.test(u)) return 'F'
+    return null
+  }
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const cleaned = stripInlineComment(rawLine)
+    if (!cleaned || /^(?:SOKKIA|TOPCON|SOUTH|LINE|END|DATE|INST|测站|点号|序号)/i.test(cleaned)) continue
+    const tokens = splitSurveyTokens(cleaned).filter(Boolean)
+    if (tokens.length < 3) continue
+
+    const t0u = tokens[0]!.toUpperCase()
+
+    // Benchmark line: "BM, BM01, 100.0000" or "KNOWN, BM01, 100.0000" or "H, BM01, 100.0000"
+    if (/^(?:BM|KNOWN|H|水准点|起算点)$/.test(t0u) && Number.isFinite(Number(tokens[2]))) {
+      const bmId = tokens[1]!
+      if (!seenBm.has(bmId)) {
+        seenBm.add(bmId)
+        benchmarks.push({ id: bmId, height: Number(tokens[2]) })
+      }
+      continue
+    }
+
+    // Combined South DL station line: "STN, BS_ID, FS_ID, B1, F1, F2, B2, BS_DIST, FS_DIST" (BFFB)
+    // or "STN, BS_ID, FS_ID, B1, F1, BS_DIST, FS_DIST" (BF)
+    if (t0u === 'STN' && tokens.length >= 7) {
+      flushBuf()
+      const bsId = tokens[1]!
+      const fsId = tokens[2]!
+      const nums = tokens.slice(3).map(Number)
+      if (nums.length >= 6 && nums.slice(0, 6).every((v) => Number.isFinite(v))) {
+        // B1, F1, F2, B2, bsDist, fsDist
+        const [b1, f1, f2, b2, dB, dF] = nums
+        pushStationCheck(
+          [
+            { kind: 'B', pointId: bsId, readingM: b1!, distM: Math.abs(dB!) },
+            { kind: 'B', pointId: bsId, readingM: b2!, distM: Math.abs(dB!) }
+          ],
+          [
+            { kind: 'F', pointId: fsId, readingM: f1!, distM: Math.abs(dF!) },
+            { kind: 'F', pointId: fsId, readingM: f2!, distM: Math.abs(dF!) }
+          ],
+          'B'
+        )
+        continue
+      }
+      if (nums.length >= 4 && nums.slice(0, 4).every((v) => Number.isFinite(v))) {
+        const [b1, f1, dB, dF] = nums
+        pushStationCheck(
+          [{ kind: 'B', pointId: bsId, readingM: b1!, distM: Math.abs(dB!) }],
+          [{ kind: 'F', pointId: fsId, readingM: f1!, distM: Math.abs(dF!) }],
+          'B'
+        )
+        continue
+      }
+    }
+
+    // Individual staff reading line: either "<code: B1/F1/...>, <ptId>, <readingM> [, <distM>]"
+    // OR "<ptId>, <code: B/F/...>, <readingM> [, <distM>]"
+    const code0 = classifyShotCode(tokens[0]!)
+    const code1 = classifyShotCode(tokens[1]!)
+    if ((code0 || code1) && Number.isFinite(Number(tokens[2]))) {
+      const kind = (code0 ?? code1)!
+      const pointId = code0 ? tokens[1]! : tokens[0]!
+      const readingM = Number(tokens[2])
+      const distRaw = tokens[3] !== undefined ? Number(tokens[3]) : Number.NaN
+      const distM = Number.isFinite(distRaw) && distRaw > 0 ? distRaw : 25
+
+      // Flush when starting a new BF station (previous 2 shots were B+F and next is B on the previous F point)
+      if (
+        buf.length >= 4 ||
+        (buf.length === 2 &&
+          buf[0]!.kind === 'B' &&
+          buf[1]!.kind === 'F' &&
+          kind === 'B' &&
+          pointId !== buf[0]!.pointId)
+      ) {
+        flushBuf()
+      }
+      buf.push({ kind, pointId, readingM, distM })
+      if (buf.length === 4) flushBuf()
+    }
+  }
+  flushBuf()
+
+  const observations = collapseTurningPointsIntoSections(fileName, rawHops, seenBm)
+  const qc: LevelingFileQcSummary = {
+    fileName,
+    instrumentType,
+    stationCount: stations.length,
+    passedStationCount: stations.filter((s) => s.passed).length,
+    totalRouteLengthKm: rawHops.reduce((s, h) => s + h.distKm, 0),
+    maxSightLengthM: stations.reduce((m, s) => Math.max(m, s.backsightDistM, s.foresightDistM), 0),
+    maxSightImbalanceM: stations.reduce((m, s) => Math.max(m, Math.abs(s.sightImbalanceM)), 0),
+    maxCumulativeImbalanceM: stations.reduce((m, s) => Math.max(m, Math.abs(s.cumulativeImbalanceM)), 0),
+    maxHeightDiffDiscrepancyMm: stations.reduce((m, s) => Math.max(m, s.heightDiffDiscrepancyMm ?? 0), 0),
+    passed: stations.every((s) => s.passed),
+    stations
+  }
+
+  return { benchmarks, observations, qc }
+}
+
+// ======================= 10. DXF Engineering Importer (Control Points / Centerline / Cross-Sections) =======================
+
+export function isDxfText(text: string): boolean {
+  return /(?:^|\r?\n)\s*0\r?\n\s*SECTION\r?\n\s*2\r?\n\s*(?:HEADER|TABLES|ENTITIES|BLOCKS)/i.test(text)
+}
+
+function cadToSurveyXY(cadX: number, cadY: number, axisOrder: 'NE' | 'EN'): { x: number; y: number } {
+  // Standard Chinese surveying CAD convention: CAD X = Easting (Survey Y), CAD Y = Northing (Survey X)
+  return axisOrder === 'NE' ? { x: cadY, y: cadX } : { x: cadX, y: cadY }
+}
+
+function expandBulgeSegment(
+  p1: { cadX: number; cadY: number },
+  p2: { cadX: number; cadY: number },
+  bulge: number,
+  layer: string,
+  axisOrder: 'NE' | 'EN'
+): DxfCenterlineSegment {
+  const s1 = cadToSurveyXY(p1.cadX, p1.cadY, axisOrder)
+  const s2 = cadToSurveyXY(p2.cadX, p2.cadY, axisOrder)
+  const chord = Math.hypot(p2.cadX - p1.cadX, p2.cadY - p1.cadY)
+  if (Math.abs(bulge) < 1e-9 || chord < 1e-9) {
+    return { kind: 'line', layer, startX: s1.x, startY: s1.y, endX: s2.x, endY: s2.y, lengthM: chord }
+  }
+  // DXF bulge = tan(theta / 4), where theta > 0 is counter-clockwise (left turn in plan view!) and theta < 0 is clockwise (right turn!)
+  const theta = 4 * Math.atan(Math.abs(bulge))
+  const radiusM = chord / (2 * Math.sin(theta / 2))
+  const sagittaSign = bulge > 0 ? 1 : -1
+  // Distance from midpoint to center along left-hand normal to chord (in CAD XY where +X=East, +Y=North)
+  const halfChord = 0.5 * chord
+  const apothem = radiusM * Math.cos(theta / 2) * (theta > Math.PI ? -1 : 1)
+  const ux = (p2.cadX - p1.cadX) / chord
+  const uy = (p2.cadY - p1.cadY) / chord
+  // Left normal in CAD (+X right, +Y up): (-uy, ux)
+  const midX = 0.5 * (p1.cadX + p2.cadX)
+  const midY = 0.5 * (p1.cadY + p2.cadY)
+  const cCadX = midX + sagittaSign * apothem * -uy
+  const cCadY = midY + sagittaSign * apothem * ux
+  const centerS = cadToSurveyXY(cCadX, cCadY, axisOrder)
+  void halfChord
+  return {
+    kind: 'arc',
+    layer,
+    startX: s1.x,
+    startY: s1.y,
+    endX: s2.x,
+    endY: s2.y,
+    centerX: centerS.x,
+    centerY: centerS.y,
+    radiusM,
+    lengthM: radiusM * theta,
+    turnDirection: bulge > 0 ? 'left' : 'right',
+    bulge
+  }
+}
+
+/**
+ * Extract engineering control points (POINT/INSERT + nearest TEXT/MTEXT labels),
+ * route centerline geometry (LINE/ARC/LWPOLYLINE/POLYLINE with BULGE),
+ * and design cross-section polylines from ASCII AutoCAD DXF text.
+ */
+export function parseUniversalDxf(
+  fileName: string,
+  text: string,
+  options?: { axisOrder?: 'NE' | 'EN'; labelSnapRadiusM?: number }
+): {
+  engineering: ParsedDxfEngineering
+  planeKnownPoints: PlaneKnownPoint[]
+  heightBenchmarks: HeightKnownBenchmark[]
+} {
+  const axisOrder = options?.axisOrder ?? 'NE'
+  const lines = text.split(/\r?\n/)
+  const pairs: Array<{ code: number; value: string }> = []
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = Number(lines[i]!.trim())
+    const value = lines[i + 1]!.trim()
+    if (Number.isFinite(code)) pairs.push({ code, value })
+  }
+
+  // Locate ENTITIES section
+  let idx = 0
+  let inEntities = false
+  const layersSet = new Set<string>()
+
+  type RawPoint = { cadX: number; cadY: number; z?: number; layer: string; sourceEntity: 'POINT' | 'INSERT'; blockName?: string }
+  type RawText = { text: string; cadX: number; cadY: number; layer: string }
+  const rawPoints: RawPoint[] = []
+  const rawTexts: RawText[] = []
+  const centerlineSegments: DxfCenterlineSegment[] = []
+  const crossSections: DxfCrossSectionPolyline[] = []
+
+  const isSectionLayer = (layer: string): boolean =>
+    /(?:SECTION|CROSS|PROFILE|TUNNEL|CLEARANCE|LINING|断面|限界|衬砌)/i.test(layer)
+
+  while (idx < pairs.length) {
+    const p = pairs[idx]!
+    if (p.code === 0 && p.value.toUpperCase() === 'SECTION') {
+      const next = pairs[idx + 1]
+      if (next && next.code === 2 && next.value.toUpperCase() === 'ENTITIES') {
+        inEntities = true
+        idx += 2
+        continue
+      }
+    }
+    if (p.code === 0 && p.value.toUpperCase() === 'ENDSEC') {
+      inEntities = false
+      idx += 1
+      continue
+    }
+    if (!inEntities || p.code !== 0) {
+      idx += 1
+      continue
+    }
+
+    const entityType = p.value.toUpperCase()
+    idx += 1
+    const props: Array<{ code: number; value: string }> = []
+    while (idx < pairs.length && pairs[idx]!.code !== 0) {
+      props.push(pairs[idx]!)
+      idx += 1
+    }
+
+    const firstVal = (code: number): string | undefined => props.find((x) => x.code === code)?.value
+    const firstNum = (code: number): number | undefined => {
+      const v = firstVal(code)
+      if (v === undefined) return undefined
+      const n = Number(v)
+      return Number.isFinite(n) ? n : undefined
+    }
+    const layer = firstVal(8) ?? '0'
+    layersSet.add(layer)
+
+    if (entityType === 'POINT' || entityType === 'INSERT') {
+      const cx = firstNum(10)
+      const cy = firstNum(20)
+      const cz = firstNum(30)
+      if (cx !== undefined && cy !== undefined) {
+        rawPoints.push({
+          cadX: cx,
+          cadY: cy,
+          ...(cz !== undefined ? { z: cz } : {}),
+          layer,
+          sourceEntity: entityType,
+          ...(entityType === 'INSERT' && firstVal(2) ? { blockName: firstVal(2) } : {})
+        })
+      }
+    } else if (entityType === 'TEXT' || entityType === 'MTEXT') {
+      const cx = firstNum(10)
+      const cy = firstNum(20)
+      const rawStr = firstVal(1) ?? ''
+      const cleanStr = rawStr.replace(/\\P/gi, ' ').replace(/\{[^;]*;|[{}]/g, '').trim()
+      if (cx !== undefined && cy !== undefined && cleanStr) {
+        rawTexts.push({ text: cleanStr, cadX: cx, cadY: cy, layer })
+      }
+    } else if (entityType === 'LINE') {
+      const x1 = firstNum(10)
+      const y1 = firstNum(20)
+      const x2 = firstNum(11)
+      const y2 = firstNum(21)
+      if (x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined) {
+        centerlineSegments.push(
+          expandBulgeSegment({ cadX: x1, cadY: y1 }, { cadX: x2, cadY: y2 }, 0, layer, axisOrder)
+        )
+      }
+    } else if (entityType === 'ARC') {
+      const cx = firstNum(10)
+      const cy = firstNum(20)
+      const r = firstNum(40)
+      const aStartDeg = firstNum(50)
+      const aEndDeg = firstNum(51)
+      if (cx !== undefined && cy !== undefined && r !== undefined && r > 0 && aStartDeg !== undefined && aEndDeg !== undefined) {
+        const a1 = (aStartDeg * Math.PI) / 180
+        const a2 = (aEndDeg * Math.PI) / 180
+        let sweep = ((a2 - a1) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
+        if (sweep < 1e-9) sweep = 2 * Math.PI
+        const p1 = cadToSurveyXY(cx + r * Math.cos(a1), cy + r * Math.sin(a1), axisOrder)
+        const p2 = cadToSurveyXY(cx + r * Math.cos(a2), cy + r * Math.sin(a2), axisOrder)
+        const ctr = cadToSurveyXY(cx, cy, axisOrder)
+        centerlineSegments.push({
+          kind: 'arc',
+          layer,
+          startX: p1.x,
+          startY: p1.y,
+          endX: p2.x,
+          endY: p2.y,
+          centerX: ctr.x,
+          centerY: ctr.y,
+          radiusM: r,
+          lengthM: r * sweep,
+          turnDirection: 'left' // DXF ARC is always defined counter-clockwise from startAngle to endAngle
+        })
+      }
+    } else if (entityType === 'LWPOLYLINE') {
+      const flags = firstNum(70) ?? 0
+      const closed = (flags & 1) === 1
+      const verts: Array<{ cadX: number; cadY: number; bulge: number }> = []
+      let curr: { cadX?: number; cadY?: number; bulge: number } | null = null
+      for (const prop of props) {
+        if (prop.code === 10) {
+          if (curr && curr.cadX !== undefined && curr.cadY !== undefined) {
+            verts.push({ cadX: curr.cadX, cadY: curr.cadY, bulge: curr.bulge })
+          }
+          curr = { cadX: Number(prop.value), bulge: 0 }
+        } else if (prop.code === 20 && curr) {
+          curr.cadY = Number(prop.value)
+        } else if (prop.code === 42 && curr) {
+          const b = Number(prop.value)
+          if (Number.isFinite(b)) curr.bulge = b
+        }
+      }
+      if (curr && curr.cadX !== undefined && curr.cadY !== undefined) {
+        verts.push({ cadX: curr.cadX, cadY: curr.cadY, bulge: curr.bulge })
+      }
+      if (verts.length >= 2) {
+        const segs: DxfCenterlineSegment[] = []
+        const edgeCount = closed ? verts.length : verts.length - 1
+        for (let vi = 0; vi < edgeCount; vi += 1) {
+          const a = verts[vi]!
+          const b = verts[(vi + 1) % verts.length]!
+          segs.push(expandBulgeSegment(a, b, a.bulge, layer, axisOrder))
+        }
+        if (closed || isSectionLayer(layer)) {
+          crossSections.push({
+            id: `${layer}:sec:${crossSections.length + 1}`,
+            layer,
+            closed,
+            vertices: verts.map((v) => ({ ...cadToSurveyXY(v.cadX, v.cadY, axisOrder), bulge: v.bulge })),
+            segments: segs
+          })
+        } else {
+          centerlineSegments.push(...segs)
+        }
+      }
+    } else if (entityType === 'POLYLINE') {
+      const flags = firstNum(70) ?? 0
+      const closed = (flags & 1) === 1
+      const verts: Array<{ cadX: number; cadY: number; bulge: number }> = []
+      while (idx < pairs.length) {
+        if (pairs[idx]!.code === 0 && pairs[idx]!.value.toUpperCase() === 'SEQEND') {
+          idx += 1
+          while (idx < pairs.length && pairs[idx]!.code !== 0) idx += 1
+          break
+        }
+        if (pairs[idx]!.code === 0 && pairs[idx]!.value.toUpperCase() === 'VERTEX') {
+          idx += 1
+          let vx: number | undefined
+          let vy: number | undefined
+          let vb = 0
+          while (idx < pairs.length && pairs[idx]!.code !== 0) {
+            const vp = pairs[idx]!
+            if (vp.code === 10) vx = Number(vp.value)
+            else if (vp.code === 20) vy = Number(vp.value)
+            else if (vp.code === 42) vb = Number(vp.value) || 0
+            idx += 1
+          }
+          if (vx !== undefined && vy !== undefined && Number.isFinite(vx) && Number.isFinite(vy)) {
+            verts.push({ cadX: vx, cadY: vy, bulge: vb })
+          }
+        } else {
+          idx += 1
+        }
+      }
+      if (verts.length >= 2) {
+        const segs: DxfCenterlineSegment[] = []
+        const edgeCount = closed ? verts.length : verts.length - 1
+        for (let vi = 0; vi < edgeCount; vi += 1) {
+          const a = verts[vi]!
+          const b = verts[(vi + 1) % verts.length]!
+          segs.push(expandBulgeSegment(a, b, a.bulge, layer, axisOrder))
+        }
+        if (closed || isSectionLayer(layer)) {
+          crossSections.push({
+            id: `${layer}:sec:${crossSections.length + 1}`,
+            layer,
+            closed,
+            vertices: verts.map((v) => ({ ...cadToSurveyXY(v.cadX, v.cadY, axisOrder), bulge: v.bulge })),
+            segments: segs
+          })
+        } else {
+          centerlineSegments.push(...segs)
+        }
+      }
+    }
+  }
+
+  // Snap nearest TEXT/MTEXT labels to POINT/INSERT control points
+  const allX = rawPoints.map((p) => p.cadX)
+  const allY = rawPoints.map((p) => p.cadY)
+  const span =
+    rawPoints.length >= 2
+      ? Math.hypot(Math.max(...allX) - Math.min(...allX), Math.max(...allY) - Math.min(...allY))
+      : 100
+  const snapRadius = options?.labelSnapRadiusM ?? Math.max(5, span * 0.05)
+
+  const usedTextIdx = new Set<number>()
+  const controlPoints: DxfControlPoint[] = rawPoints.map((pt, pIdx) => {
+    let bestTxtIdx = -1
+    let bestDist = snapRadius
+    for (let ti = 0; ti < rawTexts.length; ti += 1) {
+      if (usedTextIdx.has(ti)) continue
+      const t = rawTexts[ti]!
+      const d = Math.hypot(t.cadX - pt.cadX, t.cadY - pt.cadY)
+      if (d <= bestDist) {
+        bestDist = d
+        bestTxtIdx = ti
+      }
+    }
+    let id = `DXF_PT_${pIdx + 1}`
+    if (bestTxtIdx >= 0) {
+      usedTextIdx.add(bestTxtIdx)
+      // Extract clean leading point token if text is like "CP01 H=45.20" or "CP01 (±1.2mm)"
+      const tok = rawTexts[bestTxtIdx]!.text.split(/\s+/)[0]
+      if (tok) id = tok
+    }
+    const xy = cadToSurveyXY(pt.cadX, pt.cadY, axisOrder)
+    return {
+      id,
+      x: xy.x,
+      y: xy.y,
+      ...(pt.z !== undefined ? { height: pt.z } : {}),
+      layer: pt.layer,
+      sourceEntity: pt.sourceEntity,
+      ...(pt.blockName ? { blockName: pt.blockName } : {})
+    }
+  })
+
+  const planeKnownPoints: PlaneKnownPoint[] = controlPoints.map((cp) => ({
+    id: cp.id,
+    x: cp.x,
+    y: cp.y,
+    ...(cp.height !== undefined ? { height: cp.height } : {})
+  }))
+  const heightBenchmarks: HeightKnownBenchmark[] = controlPoints
+    .filter((cp) => cp.height !== undefined)
+    .map((cp) => ({ id: cp.id, height: cp.height! }))
+
+  const engineering: ParsedDxfEngineering = {
+    fileName,
+    axisOrder,
+    layers: [...layersSet],
+    controlPoints,
+    centerlineSegments,
+    crossSections,
+    textAnnotations: rawTexts.map((t) => ({
+      text: t.text,
+      ...cadToSurveyXY(t.cadX, t.cadY, axisOrder),
+      layer: t.layer
+    }))
+  }
+
+  return { engineering, planeKnownPoints, heightBenchmarks }
+}
+
 // ======================= Master Multi-File / Folder Bundle Ingester =======================
 
 export async function ingestUniversalSurveyFiles(params: Readonly<{
@@ -2239,7 +3578,42 @@ export async function ingestUniversalSurveyFiles(params: Readonly<{
       }
     }
 
-    // 3. Trimble DiNi03 (.dat / .m5)
+    // 3. Trimble JobXML (.jxl)
+    if (ext === 'jxl' || isTrimbleJobXmlText(text)) {
+      const parsed = parseUniversalTrimbleJxl(file.fileName, text, planePreset)
+      mergePlaneKnown(parsed.planeKnownPoints)
+      mergeBenchmarks(parsed.heightBenchmarks)
+      bundle.planeObservations.push(...parsed.planeObservations)
+      bundle.heightObservations.push(...parsed.heightObservations)
+      if (parsed.tpsStationChecks.length) bundle.tpsStationChecks.push(...parsed.tpsStationChecks)
+      addFormat('Trimble JobXML 全站仪手簿 (.jxl)')
+      continue
+    }
+
+    // 4. Leica HeXML / DBX XML (.xml)
+    if ((ext === 'xml' && isLeicaHexmlText(text)) || isLeicaHexmlText(text)) {
+      const parsed = parseUniversalLeicaHexml(file.fileName, text, planePreset)
+      mergePlaneKnown(parsed.planeKnownPoints)
+      mergeBenchmarks(parsed.heightBenchmarks)
+      bundle.planeObservations.push(...parsed.planeObservations)
+      bundle.heightObservations.push(...parsed.heightObservations)
+      if (parsed.tpsStationChecks.length) bundle.tpsStationChecks.push(...parsed.tpsStationChecks)
+      addFormat('Leica HeXML / DBX 全站仪手簿 (.xml)')
+      continue
+    }
+
+    // 5. AutoCAD DXF Engineering Import (.dxf)
+    if (ext === 'dxf' || isDxfText(text)) {
+      const parsed = parseUniversalDxf(file.fileName, text)
+      mergePlaneKnown(parsed.planeKnownPoints)
+      mergeBenchmarks(parsed.heightBenchmarks)
+      if (!bundle.dxfEngineering) bundle.dxfEngineering = []
+      bundle.dxfEngineering.push(parsed.engineering)
+      addFormat('AutoCAD DXF 工程图纸 (.dxf)')
+      continue
+    }
+
+    // 6. Trimble DiNi03 (.dat / .m5)
     if (ext === 'm5' || isTrimbleDiniText(text)) {
       const parsed = parseUniversalTrimbleDini(file.fileName, text, heightPreset)
       mergeBenchmarks(parsed.benchmarks)
@@ -2249,7 +3623,7 @@ export async function ingestUniversalSurveyFiles(params: Readonly<{
       continue
     }
 
-    // 4. Leica GSI-8 / GSI-16 (.gsi)
+    // 7. Leica GSI-8 / GSI-16 (.gsi)
     if (ext === 'gsi' || isLeicaGsiText(text)) {
       const parsed = parseUniversalLeicaGsi(file.fileName, text, planePreset, heightPreset)
       mergePlaneKnown(parsed.planeKnownPoints)
@@ -2262,7 +3636,7 @@ export async function ingestUniversalSurveyFiles(params: Readonly<{
       continue
     }
 
-    // 5. Sokkia .sdr / Carlson .rw5 / .raw
+    // 8. Sokkia .sdr / Carlson .rw5 / .raw
     if (ext === 'sdr' || ext === 'sdr33' || ext === 'sdr20' || ext === 'rw5' || ext === 'raw') {
       const parsed = parseUniversalSdrOrRw5(file.fileName, text)
       mergePlaneKnown(parsed.planeKnownPoints)
@@ -2271,6 +3645,18 @@ export async function ingestUniversalSurveyFiles(params: Readonly<{
       bundle.heightObservations.push(...parsed.heightObservations)
       addFormat(ext.startsWith('sdr') ? 'Sokkia/Topcon 全站仪手簿 (.sdr)' : 'Carlson/TDS 外业手簿 (.rw5/.raw)')
       continue
+    }
+
+    // 9. Sokkia / Topcon / South (南方) Digital Level Field Books
+    if (isSokkiaTopconSouthLevelText(text)) {
+      const parsed = parseUniversalSokkiaTopconSouthLevel(file.fileName, text, heightPreset)
+      if (parsed.observations.length > 0 || parsed.qc.stationCount > 0) {
+        mergeBenchmarks(parsed.benchmarks)
+        bundle.heightObservations.push(...parsed.observations)
+        bundle.levelingFileChecks.push(parsed.qc)
+        addFormat(parsed.qc.instrumentType)
+        continue
+      }
     }
 
     // 6. COSA .in2 Plane Control

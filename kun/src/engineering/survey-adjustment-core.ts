@@ -182,7 +182,10 @@ export function whitenCorrelatedEquations(block: CorrelatedEquationBlock): Weigh
   }))
 }
 
-export function solveWeightedLeastSquares(rows: WeightedEquation[]): LinearAdjustmentOutcome {
+export function solveDampedWeightedLeastSquares(
+  rows: WeightedEquation[],
+  dampingLambda = 0
+): LinearAdjustmentOutcome {
   if (!rows.length) return { ok: false, reason: 'empty', rank: 0, conditionEstimate: Number.POSITIVE_INFINITY }
   const dimension = rows[0]!.coefficients.length
   if (!dimension || rows.some((row) => row.coefficients.length !== dimension || !Number.isFinite(row.misclosure) || !Number.isFinite(row.weight) || row.weight <= 0)) {
@@ -192,6 +195,11 @@ export function solveWeightedLeastSquares(rows: WeightedEquation[]): LinearAdjus
   const transpose = surveyMatrix.transpose(design)
   const weightedDesign = design.map((row, rowIndex) => row.map((value) => value * rows[rowIndex]!.weight))
   const normal = surveyMatrix.multiply(transpose, weightedDesign)
+  if (dampingLambda > 0) {
+    for (let i = 0; i < dimension; i += 1) {
+      normal[i]![i]! += dampingLambda * Math.max(1e-6, Math.abs(normal[i]![i]!))
+    }
+  }
   const rightHandSide = surveyMatrix.multiplyVector(transpose, rows.map((row) => row.misclosure * row.weight))
   const inversion = surveyMatrix.invert(normal)
   if (!inversion.inverse) return { ok: false, reason: 'rank-deficient', rank: inversion.rank, conditionEstimate: inversion.conditionEstimate }
@@ -216,6 +224,10 @@ export function solveWeightedLeastSquares(rows: WeightedEquation[]): LinearAdjus
   } }
 }
 
+export function solveWeightedLeastSquares(rows: WeightedEquation[]): LinearAdjustmentOutcome {
+  return solveDampedWeightedLeastSquares(rows, 0)
+}
+
 export function weightedLeastSquares(rows: WeightedEquation[]): LinearAdjustmentResult | null {
   const outcome = solveWeightedLeastSquares(rows)
   return outcome.ok ? outcome.result : null
@@ -227,6 +239,8 @@ export function iterativeWeightedLeastSquares(
   options: {
     maxIterations?: number
     convergence?: number
+    /** Enable Levenberg-Marquardt damping fallback when backtracking fails or N is ill-conditioned. */
+    enableDamping?: boolean
     /**
      * Optional weighted misclosure objective for backtracking. It must use the
      * same observation model and weights as buildEquations, but need not
@@ -237,37 +251,79 @@ export function iterativeWeightedLeastSquares(
 ): IterativeAdjustmentResult | null {
   const maxIterations = options.maxIterations ?? 10
   const convergence = options.convergence ?? 1e-5
+  const enableDamping = options.enableDamping ?? true
   const parameters = [...initialParameters]
   let last: LinearAdjustmentResult | null = null
   let maxCorrection = Number.POSITIVE_INFINITY
+  let lmLambda = 0
+
+  const evalObjective = (candidate: readonly number[]): number =>
+    options.objective
+      ? options.objective(candidate)
+      : buildEquations(candidate).reduce((sum, row) => sum + row.misclosure * row.misclosure * row.weight, 0)
+
   for (let iteration = 1; iteration <= maxIterations; iteration += 1) {
     const equations = buildEquations(parameters)
-    const solved = weightedLeastSquares(equations)
-    if (!solved) return null
-    last = solved
-    maxCorrection = solved.corrections.reduce((max, value) => Math.max(max, Math.abs(value)), 0)
-    if (maxCorrection <= convergence) return { ...solved, parameters, iterations: iteration, converged: true, maxCorrection }
     const currentObjective = equations.reduce((sum, row) => sum + row.misclosure * row.misclosure * row.weight, 0)
     if (!Number.isFinite(currentObjective)) return null
 
-    // A full Gauss-Newton correction is not always inside the local
-    // linearisation domain. Use deterministic backtracking before accepting
-    // an update, rather than treating a diverging first step as convergence.
-    let stepScale = 1
-    let candidate: number[] | null = null
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      const proposal = parameters.map((value, index) => value + stepScale * (solved.corrections[index] ?? 0))
-      const proposalObjective = options.objective
-        ? options.objective(proposal)
-        : buildEquations(proposal).reduce((sum, row) => sum + row.misclosure * row.misclosure * row.weight, 0)
-      if (Number.isFinite(proposalObjective) && proposalObjective <= currentObjective) {
-        candidate = proposal
-        break
+    const undampedOutcome = solveDampedWeightedLeastSquares(equations, 0)
+    let solved = undampedOutcome.ok ? undampedOutcome.result : null
+
+    if (solved) {
+      last = solved
+      maxCorrection = solved.corrections.reduce((max, value) => Math.max(max, Math.abs(value)), 0)
+      if (maxCorrection <= convergence && lmLambda === 0) {
+        return { ...solved, parameters, iterations: iteration, converged: true, maxCorrection }
       }
-      stepScale *= 0.5
     }
-    if (!candidate) return { ...solved, parameters, iterations: iteration, converged: false, maxCorrection }
+
+    // 1. Try Gauss-Newton step (with deterministic backtracking line search)
+    let candidate: number[] | null = null
+    if (solved) {
+      let stepScale = 1
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const proposal = parameters.map((value, index) => value + stepScale * (solved!.corrections[index] ?? 0))
+        const proposalObjective = evalObjective(proposal)
+        if (Number.isFinite(proposalObjective) && proposalObjective <= currentObjective) {
+          candidate = proposal
+          if (stepScale === 1) lmLambda = lmLambda > 1e-8 ? lmLambda * 0.2 : 0
+          break
+        }
+        stepScale *= 0.5
+      }
+    }
+
+    // 2. Adaptive Levenberg-Marquardt damping fallback if GN backtracking did not decrease objective
+    //    or if the undamped normal matrix was ill-conditioned/rank-deficient at the current iterate.
+    if (!candidate && enableDamping) {
+      let trialLambda = lmLambda > 0 ? lmLambda : 1e-6
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        const dampedOutcome = solveDampedWeightedLeastSquares(equations, trialLambda)
+        if (dampedOutcome.ok) {
+          const proposal = parameters.map((value, index) => value + (dampedOutcome.result.corrections[index] ?? 0))
+          const proposalObjective = evalObjective(proposal)
+          if (Number.isFinite(proposalObjective) && proposalObjective < currentObjective) {
+            candidate = proposal
+            lmLambda = trialLambda
+            solved = dampedOutcome.result
+            last = dampedOutcome.result
+            maxCorrection = dampedOutcome.result.corrections.reduce((max, value) => Math.max(max, Math.abs(value)), 0)
+            break
+          }
+        }
+        trialLambda *= 10
+      }
+    }
+
+    if (!candidate) {
+      return solved ? { ...solved, parameters, iterations: iteration, converged: false, maxCorrection } : null
+    }
     for (let index = 0; index < parameters.length; index += 1) parameters[index] = candidate[index]!
+    if (maxCorrection <= convergence && lmLambda > 0) {
+      // Drop damping so next iteration verifies convergence with exact undamped Gauss-Newton
+      lmLambda = 0
+    }
   }
   const final = last ? weightedLeastSquares(buildEquations(parameters)) : null
   return final ? { ...final, parameters, iterations: maxIterations, converged: false, maxCorrection } : null

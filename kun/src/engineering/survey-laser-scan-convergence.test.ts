@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   analyzeLaserScanCrossSection,
+  buildSyntheticLasBuffer,
   generateSyntheticShieldScanPoints,
+  parseLasPointCloud,
+  parsePointCloudText,
   REGISTRATION_MAX_RESIDUAL_LIMIT_MM,
-  REGISTRATION_RMSE_LIMIT_MM
+  REGISTRATION_RMSE_LIMIT_MM,
+  slicePointCloudAlongCenterline
 } from './survey-laser-scan-convergence.js'
 
 describe('survey-laser-scan-convergence (3D Laser Scan Cross-Section Convergence & Clearance Engine)', () => {
@@ -205,5 +209,49 @@ describe('survey-laser-scan-convergence (3D Laser Scan Cross-Section Convergence
     expect(res.overallStatus).toBe('alarm')
     expect(res.crossSectionSvg).toContain('&lt;左线&gt; &amp; &quot;环#88&quot;')
     expect(res.crossSectionSvg).not.toContain('<左线>')
+  })
+
+  it('parses binary ASPRS .las, ASCII .xyz, and Leica .pts point clouds and slices perpendicular to a 3D centerline', () => {
+    // Generate synthetic 3D tunnel tube along Y axis (chainage 0..20m), R=2.75m
+    const cloud3d = []
+    for (const y of [5.0, 10.0, 15.0]) {
+      for (let i = 0; i < 36; i += 1) {
+        const ang = (i / 36) * Math.PI * 2
+        cloud3d.push({
+          x: 2.75 * Math.cos(ang),
+          y,
+          z: 10.0 + 2.75 * Math.sin(ang),
+          intensity: 200
+        })
+      }
+    }
+
+    // 1. Binary LAS round-trip
+    const lasBuf = buildSyntheticLasBuffer(cloud3d)
+    const parsedLas = parseLasPointCloud(lasBuf)
+    expect(parsedLas.format).toBe('las')
+    expect(parsedLas.version).toBe('1.2')
+    expect(parsedLas.pointCount).toBe(cloud3d.length)
+    expect(parsedLas.points[0]!.x).toBeCloseTo(2.75, 3)
+
+    // 2. Leica PTS & XYZ text parsing
+    const ptsText = [`${cloud3d.length}`, ...cloud3d.map((p) => `${p.x.toFixed(4)} ${p.y.toFixed(4)} ${p.z.toFixed(4)} 200`)].join('\n')
+    const parsedPts = parsePointCloudText(ptsText, 'pts')
+    expect(parsedPts.pointCount).toBe(cloud3d.length)
+
+    // 3. Slice along 3D centerline at K0+005, K0+010, K0+015
+    const slices = slicePointCloudAlongCenterline(
+      parsedLas.points,
+      [
+        { chainageM: 0, x: 0, y: 0, z: 10 },
+        { chainageM: 20, x: 0, y: 20, z: 10 }
+      ],
+      { chainagesM: [5, 10, 15], sliceThicknessM: 0.4 }
+    )
+    expect(slices).toHaveLength(3)
+    expect(slices[1]!.pointCount).toBe(36)
+    // Verify projected 2D cross-section radius matches 2.75m
+    const r0 = Math.hypot(slices[1]!.points[0]!.xM, slices[1]!.points[0]!.zM)
+    expect(r0).toBeCloseTo(2.75, 2)
   })
 })
