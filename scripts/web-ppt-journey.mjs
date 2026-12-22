@@ -922,6 +922,7 @@ export function createWebPptJourney({ workspace, sidecar, parseToolOutput, live 
       const saved = await cdp.evaluate(readRuntime(`/v1/threads/${encodeURIComponent(journey.executionThreadId)}`))
       const initialTurn = saved.turns.find(item => item.id === journey.turnId)
       const completedTurn = saved.turns.find(item => item.id === task.activeTurnId)
+      const sameTurn = Boolean(initialTurn && completedTurn && initialTurn.id === completedTurn.id)
       let source = observed.source
       let browserRecovery
       try {
@@ -929,7 +930,6 @@ export function createWebPptJourney({ workspace, sidecar, parseToolOutput, live 
         assert.ok(completedTurn, 'The original conversation must retain the completed Turn')
         assert.deepEqual(initialTurn.items.find(item => item.kind === 'user_message' && item.skillSelections?.length)?.skillSelections,
           [{ id: 'ppt-master', name: 'PPT Master' }])
-        const sameTurn = initialTurn.id === completedTurn.id
         if (sameTurn) assert.equal(initialTurn.items.filter(item => item.kind === 'tool_result' && ['request_user_input', 'user_input'].includes(item.toolName)).length, 1)
         else assert.equal(initialTurn.status, 'aborted')
         if (fallback) {
