@@ -11,17 +11,20 @@ def directives(text):
     quote=None
     escaped=False
     comment=False
+    prev='\n'
     for char in text:
         if comment:
             if char=='\n':
                 comment=False
                 value.append(' ')
+            prev=char
             continue
         if quote:
             value.append(char)
             if escaped: escaped=False
             elif char=='\\': escaped=True
             elif char==quote: quote=None
+            prev=char
             continue
         if escaped:
             value.append(char)
@@ -32,13 +35,14 @@ def directives(text):
         elif char in (chr(39),chr(34)):
             quote=char
             value.append(char)
-        elif char=='#':
+        elif char=='#' and prev in (' ','\t','\n','\r','{','}',';'):
             comment=True
         elif char in '{};':
             yield ''.join(value).strip(),char
             value=[]
         else:
             value.append(char)
+        prev=char
 
 roots=set()
 stack=[]
@@ -80,9 +84,10 @@ export async function verifyProductPublication(manifest, {
   log = console.log
 } = {}) {
   const version = manifest.version
+  const productName = manifest.name || 'WorkWise'
+  const versionBanners = [`${productName} v${version} 正式版`, `${productName} v${version} 已发布`]
   const required = [
     `softwareVersion":"v${version}`,
-    `${manifest.name || 'WorkWise'} v${version} 已发布`,
     `releases/tag/v${version}`,
     ...manifest.platforms.map((item) => item.url)
   ]
@@ -96,6 +101,9 @@ export async function verifyProductPublication(manifest, {
         if (!response.ok) throw new Error(`Product page returned HTTP ${response.status}.`)
         const html = await response.text()
         const observed = html.match(/"softwareVersion"\s*:\s*"([^"]+)"/)?.[1] || 'missing'
+        if (!versionBanners.some((banner) => html.includes(banner))) {
+          throw new Error(`Observed page version ${observed}; missing expected content: ${versionBanners.join(' or ')}`)
+        }
         for (const value of required) {
           if (!html.includes(value)) throw new Error(`Observed page version ${observed}; missing expected content: ${value}`)
         }
