@@ -3,7 +3,7 @@ import { extname, join } from 'node:path'
 import type { MarketplacePackageV1 } from '../../shared/marketplace'
 import { inspectPackageDirectory, packageInstallLimitsFor } from './package-installation-service'
 
-export const VIDEO_SHOTCRAFT_COMMIT = '1152363da5c824b32dba6d8a2ef7f935b677e445'
+export const VIDEO_SHOTCRAFT_COMMIT = 'ea1eaab4ede71761e7c12ae0ddfb00d364e845b0'
 export const VIDEO_SHOTCRAFT_DISTRIBUTION_VERSION = `${VIDEO_SHOTCRAFT_COMMIT}-railwise.1`
 export const VIDEO_SHOTCRAFT_DISTRIBUTION_RECEIPT = 'railwise-distribution.json'
 export const VIDEO_SHOTCRAFT_DISTRIBUTION_NOTICE = 'RAILWISE-DISTRIBUTION.md'

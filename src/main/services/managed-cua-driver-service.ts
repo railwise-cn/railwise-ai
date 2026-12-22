@@ -31,7 +31,7 @@ import { downloadManagedDependency, managedDependency, type ManagedDependency } 
 
 const executeFile = promisify(execFile)
 
-export const CUA_DRIVER_VERSION = '0.76.1'
+export const CUA_DRIVER_VERSION = '0.83.0'
 const DEFAULT_MAC_HOST_BUNDLE_ID = MAC_PACKAGE_BUNDLE_ID
 const MAX_EXTRACTED_BINARY_BYTES = 180 * 1024 * 1024
 const FALLBACK_DRAG_ICON_DATA_URL =
@@ -939,16 +939,38 @@ export function buildSelfTestPlan(platform: string): {
   }
 }
 
+export function buildSelfTestMcpArgs(input: {
+  platform: string
+  source: 'managed' | 'system'
+  bundleId: string
+  version?: string
+}): string[] {
+  if (input.platform === 'darwin' && input.source === 'managed') {
+    return ['mcp', '--direct', '--embedded', '--host-bundle-id', input.bundleId]
+  }
+  if (input.platform !== 'darwin') {
+    const match = input.version?.match(/^(\d+)\.(\d+)\.(\d+)/)
+    const isV080Plus = match ? (Number(match[1]) > 0 || Number(match[2]) >= 80) : false
+    if (input.source === 'managed' || isV080Plus) {
+      return ['mcp', '--legacy-mcp']
+    }
+  }
+  return ['mcp']
+}
+
 async function defaultRunDriverSelfTest(
-  input: { executablePath: string; source: 'managed' | 'system'; bundleId: string },
+  input: { executablePath: string; source: 'managed' | 'system'; bundleId: string; version?: string },
   platform: string,
   nowIso: () => string
 ): Promise<CuaDriverSelfTestResult> {
   const isMac = platform === 'darwin'
   const plan = buildSelfTestPlan(platform)
-  const args = isMac && input.source === 'managed'
-    ? ['mcp', '--direct', '--embedded', '--host-bundle-id', input.bundleId]
-    : ['mcp']
+  const args = buildSelfTestMcpArgs({
+    platform,
+    source: input.source,
+    bundleId: input.bundleId,
+    version: input.version
+  })
   const env: Record<string, string> = {}
   for (const key of ['PATH', 'Path', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL']) {
     if (process.env[key] !== undefined) env[key] = process.env[key]!
@@ -963,7 +985,7 @@ async function defaultRunDriverSelfTest(
     args,
     env
   })
-  const client = new Client({ name: 'railwise-cua-selftest', version: '0.6.4' }, { capabilities: {} })
+  const client = new Client({ name: 'railwise-cua-selftest', version: '0.7.0' }, { capabilities: {} })
   try {
     await client.connect(transport)
     const permRaw = plan.runCheckPermissions

@@ -316,7 +316,7 @@ describe('materializePypiPackage', () => {
       run,
       runtime: { ensure: async () => ({
         uvPath,
-        uvVersion: '0.12.3',
+        uvVersion: '0.14.0',
         pythonPath: managedPython,
         pythonVersion: '3.12.12',
         cacheDirectory: join(root, 'cache'),
@@ -330,7 +330,7 @@ describe('materializePypiPackage', () => {
       packageName: 'fixture-package',
       packageVersion: '1.0.0',
       entrypoints: ['fixture-mcp'],
-      uvVersion: '0.12.3',
+      uvVersion: '0.14.0',
       pythonVersion: '3.12.12',
       sitePackages: portableSitePackages
     })

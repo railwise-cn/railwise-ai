@@ -2,37 +2,38 @@
   "schema": "railwise.managed-dependencies.v1",
   "publicBase": "https://www.railwise.cn/downloads/railwise-ai/dependencies",
   "upstreamRevisions": {
-    "uv": "507230998c9541d67814b57463ac00e454ff6991",
+    "uv": "5fa93ac02c84eea0a6dd6eb672562b94d79a75a6",
     "pythonBuildStandalone": "6b6905a3fe672117cff7563e2c0a375a92fd1c5a",
-    "lark": "ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
-    "officecli": "c56512c8c7b76fe284f09940e4cd492470099d3e",
-    "browserSkill": "361da1d75798b99b358dfb434b8ce1921fb90d9e",
-    "cuaDriver": "cua-driver-rs-v0.76.1"
+    "lark": "ed1250820a5838b150a94488a8ecde50a0bdf009",
+    "officecli": "b7f745c47e596795ca699e083dc23a43eed23c88",
+    "browserSkill": "e311bc6d8d057e08551ef2efde761b9c17e96968",
+    "cuaDriver": "cua-driver-rs-v0.83.0",
+    "dws": "e87c2d42a2ba4fc2d8071dd5dac60582d42f2115"
   },
   "files": [
     {
       "id": "uv-license-mit",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "license",
       "name": "LICENSE-MIT",
-      "sourceUrl": "https://raw.githubusercontent.com/astral-sh/uv/507230998c9541d67814b57463ac00e454ff6991/LICENSE-MIT",
+      "sourceUrl": "https://raw.githubusercontent.com/astral-sh/uv/5fa93ac02c84eea0a6dd6eb672562b94d79a75a6/LICENSE-MIT",
       "license": "MIT",
-      "size": 1077,
-      "sha256": "860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c",
-      "mirrorPath": "uv/0.12.3/860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c/LICENSE-MIT"
+      "size": 1108,
+      "sha256": "1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3",
+      "mirrorPath": "uv/0.14.0/1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3/LICENSE-MIT"
     },
     {
       "id": "uv-license-apache",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "license",
       "name": "LICENSE-APACHE",
-      "sourceUrl": "https://raw.githubusercontent.com/astral-sh/uv/507230998c9541d67814b57463ac00e454ff6991/LICENSE-APACHE",
+      "sourceUrl": "https://raw.githubusercontent.com/astral-sh/uv/5fa93ac02c84eea0a6dd6eb672562b94d79a75a6/LICENSE-APACHE",
       "license": "Apache-2.0",
       "size": 11357,
       "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-      "mirrorPath": "uv/0.12.3/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4/LICENSE-APACHE"
+      "mirrorPath": "uv/0.14.0/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4/LICENSE-APACHE"
     },
     {
       "id": "python-license",
@@ -85,49 +86,49 @@
     {
       "id": "lark-license",
       "component": "lark-cli",
-      "version": "1.0.100",
+      "version": "1.0.101",
       "role": "license",
       "name": "LICENSE",
-      "sourceUrl": "https://raw.githubusercontent.com/larksuite/cli/ac22a60a23d66c37d43a7ec6d9e99b99a4320356/LICENSE",
+      "sourceUrl": "https://raw.githubusercontent.com/larksuite/cli/ed1250820a5838b150a94488a8ecde50a0bdf009/LICENSE",
       "license": "MIT",
       "size": 1084,
       "sha256": "c969fc7e3af68e6bf40b0d8dd9c3dcc377eb685a2139535b203b39fdcad739ee",
-      "mirrorPath": "lark-cli/1.0.100/c969fc7e3af68e6bf40b0d8dd9c3dcc377eb685a2139535b203b39fdcad739ee/LICENSE"
+      "mirrorPath": "lark-cli/1.0.101/c969fc7e3af68e6bf40b0d8dd9c3dcc377eb685a2139535b203b39fdcad739ee/LICENSE"
     },
     {
       "id": "uv-source",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "source",
-      "name": "uv-0.12.3.tar.gz",
-      "sourceUrl": "https://files.pythonhosted.org/packages/3c/fa/19a665278931fca142cf1c21927b18b36cffb5fd137bf5228f937a977f84/uv-0.12.3.tar.gz",
+      "name": "uv-0.14.0.tar.gz",
+      "sourceUrl": "https://files.pythonhosted.org/packages/f1/93/11f5e8c341874dd0cbaa331c807bba5e677a87e9f800883fab2db50b297f/uv-0.14.0.tar.gz",
       "license": "MIT OR Apache-2.0",
-      "size": 5877698,
-      "sha256": "1eb3fea456aea47489d92e10451c9129b7dd9fd8854c4eb17020ba68489d5d9a",
-      "mirrorPath": "uv/0.12.3/1eb3fea456aea47489d92e10451c9129b7dd9fd8854c4eb17020ba68489d5d9a/uv-0.12.3.tar.gz"
+      "size": 7752412,
+      "sha256": "ba9580d7eb0a202728cbfbc727f3a67a56fcc148d81f3d5b7605e64782d7a16d",
+      "mirrorPath": "uv/0.14.0/ba9580d7eb0a202728cbfbc727f3a67a56fcc148d81f3d5b7605e64782d7a16d/uv-0.14.0.tar.gz"
     },
     {
       "id": "lark-source",
       "component": "lark-cli",
-      "version": "1.0.100",
+      "version": "1.0.101",
       "role": "source",
-      "name": "lark-cli-1.0.100-source.zip",
-      "sourceUrl": "https://api.github.com/repos/larksuite/cli/zipball/ac22a60a23d66c37d43a7ec6d9e99b99a4320356",
+      "name": "lark-cli-1.0.101-source.zip",
+      "sourceUrl": "https://api.github.com/repos/larksuite/cli/zipball/ed1250820a5838b150a94488a8ecde50a0bdf009",
       "license": "MIT",
-      "size": 9581865,
-      "sha256": "0cbf678680bc7e1664522364575c72b0e1f899912fd6b0654ba4038cb3b82386",
-      "mirrorPath": "lark-cli/1.0.100/0cbf678680bc7e1664522364575c72b0e1f899912fd6b0654ba4038cb3b82386/lark-cli-1.0.100-source.zip"
+      "size": 9632789,
+      "sha256": "6a50c525a21aefc3480d54f9e16fc9b402352a51c91e8394a9985743cd60af82",
+      "mirrorPath": "lark-cli/1.0.101/6a50c525a21aefc3480d54f9e16fc9b402352a51c91e8394a9985743cd60af82/lark-cli-1.0.101-source.zip"
     },
     {
       "id": "uv-darwin-arm64",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "runtime",
       "target": "darwin-arm64",
-      "name": "uv-0.12.3-py3-none-macosx_11_0_arm64.whl",
-      "sourceUrl": "https://files.pythonhosted.org/packages/e4/66/ba257c91d69921d773f523c9e4c3ffb04e233694c415517f5ef797403a4f/uv-0.12.3-py3-none-macosx_11_0_arm64.whl",
-      "size": 18426262,
-      "sha256": "7c99f2524fe4b11d74dec85cef9b4d8b725d142dec04cd237f1c06fbdae1ee54",
+      "name": "uv-0.14.0-py3-none-macosx_11_0_arm64.whl",
+      "sourceUrl": "https://files.pythonhosted.org/packages/4f/b6/53273f03693939d28b735d44d37dadd578187efefab8f91e1b3fdfb5dbfe/uv-0.14.0-py3-none-macosx_11_0_arm64.whl",
+      "size": 14868923,
+      "sha256": "facb765f1064d5831935155ff350e181a691aeb57671edac3df03e4fc19c43ee",
       "license": "MIT OR Apache-2.0",
       "licenseIds": [
         "uv-license-mit",
@@ -136,7 +137,7 @@
       "sourceIds": [
         "uv-source"
       ],
-      "mirrorPath": "uv/0.12.3/7c99f2524fe4b11d74dec85cef9b4d8b725d142dec04cd237f1c06fbdae1ee54/uv-0.12.3-py3-none-macosx_11_0_arm64.whl"
+      "mirrorPath": "uv/0.14.0/facb765f1064d5831935155ff350e181a691aeb57671edac3df03e4fc19c43ee/uv-0.14.0-py3-none-macosx_11_0_arm64.whl"
     },
     {
       "id": "python-darwin-arm64",
@@ -162,13 +163,13 @@
     {
       "id": "uv-darwin-x64",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "runtime",
       "target": "darwin-x64",
-      "name": "uv-0.12.3-py3-none-macosx_10_12_x86_64.whl",
-      "sourceUrl": "https://files.pythonhosted.org/packages/ed/52/7d23602e140bdd5bb25ffa8bf3943a86688e8cd558a9894dfbb83728e943/uv-0.12.3-py3-none-macosx_10_12_x86_64.whl",
-      "size": 20081726,
-      "sha256": "0550669163cc67d5a7dc8e1702bc011e4a075a4ae52ad50891be654fc6635e0d",
+      "name": "uv-0.14.0-py3-none-macosx_10_12_x86_64.whl",
+      "sourceUrl": "https://files.pythonhosted.org/packages/cc/44/25800c67dc2bfc113b878c51d46efb9de2db785315106197530caa393fdf/uv-0.14.0-py3-none-macosx_10_12_x86_64.whl",
+      "size": 17877333,
+      "sha256": "278b26679b8213678e50c675d44fe374086ae4451c10503021fba1745af1317f",
       "license": "MIT OR Apache-2.0",
       "licenseIds": [
         "uv-license-mit",
@@ -177,7 +178,7 @@
       "sourceIds": [
         "uv-source"
       ],
-      "mirrorPath": "uv/0.12.3/0550669163cc67d5a7dc8e1702bc011e4a075a4ae52ad50891be654fc6635e0d/uv-0.12.3-py3-none-macosx_10_12_x86_64.whl"
+      "mirrorPath": "uv/0.14.0/278b26679b8213678e50c675d44fe374086ae4451c10503021fba1745af1317f/uv-0.14.0-py3-none-macosx_10_12_x86_64.whl"
     },
     {
       "id": "python-darwin-x64",
@@ -203,13 +204,13 @@
     {
       "id": "uv-win32-arm64",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "runtime",
       "target": "win32-arm64",
-      "name": "uv-0.12.3-py3-none-win_arm64.whl",
-      "sourceUrl": "https://files.pythonhosted.org/packages/ff/63/0b08bf418b4d00e911465ad24a5f09040cc51247c362ffe56f859173e99f/uv-0.12.3-py3-none-win_arm64.whl",
-      "size": 19120228,
-      "sha256": "59121ef7217567adf4af41f7d3b04e42abb0c6a11bc87c930b838f9354f9c651",
+      "name": "uv-0.14.0-py3-none-win_arm64.whl",
+      "sourceUrl": "https://files.pythonhosted.org/packages/e6/65/a1ecdbc0a69e69aaa5774e78c91db1574936e6a0c28de130b3e23f28ca23/uv-0.14.0-py3-none-win_arm64.whl",
+      "size": 16127779,
+      "sha256": "f16a8c333b11056609b5827f2ea7fe863fd73b6110cc8626bcb4ff1e848f34c5",
       "license": "MIT OR Apache-2.0",
       "licenseIds": [
         "uv-license-mit",
@@ -218,7 +219,7 @@
       "sourceIds": [
         "uv-source"
       ],
-      "mirrorPath": "uv/0.12.3/59121ef7217567adf4af41f7d3b04e42abb0c6a11bc87c930b838f9354f9c651/uv-0.12.3-py3-none-win_arm64.whl"
+      "mirrorPath": "uv/0.14.0/f16a8c333b11056609b5827f2ea7fe863fd73b6110cc8626bcb4ff1e848f34c5/uv-0.14.0-py3-none-win_arm64.whl"
     },
     {
       "id": "python-win32-arm64",
@@ -244,13 +245,13 @@
     {
       "id": "uv-win32-x64",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "runtime",
       "target": "win32-x64",
-      "name": "uv-0.12.3-py3-none-win_amd64.whl",
-      "sourceUrl": "https://files.pythonhosted.org/packages/59/ed/3f816f972357578f1a21afdff8af9c93e87416afd0e150fc60be7eb280ab/uv-0.12.3-py3-none-win_amd64.whl",
-      "size": 20215028,
-      "sha256": "aeafd6e02b9a8d8beb447040bfc57ab172bdf244208f7147b4f7bbc327135797",
+      "name": "uv-0.14.0-py3-none-win_amd64.whl",
+      "sourceUrl": "https://files.pythonhosted.org/packages/bf/58/06a44d31faa6c149eb8ff52b5f8788a1a7ab49a99600d648c49c96d0f53d/uv-0.14.0-py3-none-win_amd64.whl",
+      "size": 15904029,
+      "sha256": "bf2aa77b0798ddc74520593c4a89f37deca603761eec08a792587a934f42ecb3",
       "license": "MIT OR Apache-2.0",
       "licenseIds": [
         "uv-license-mit",
@@ -259,7 +260,7 @@
       "sourceIds": [
         "uv-source"
       ],
-      "mirrorPath": "uv/0.12.3/aeafd6e02b9a8d8beb447040bfc57ab172bdf244208f7147b4f7bbc327135797/uv-0.12.3-py3-none-win_amd64.whl"
+      "mirrorPath": "uv/0.14.0/bf2aa77b0798ddc74520593c4a89f37deca603761eec08a792587a934f42ecb3/uv-0.14.0-py3-none-win_amd64.whl"
     },
     {
       "id": "python-win32-x64",
@@ -285,13 +286,13 @@
     {
       "id": "uv-linux-arm64",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "runtime",
       "target": "linux-arm64",
-      "name": "uv-0.12.3-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl",
-      "sourceUrl": "https://files.pythonhosted.org/packages/c4/e4/7e93226f4f33c3cc25dc942056f46be9c48e846338f8644a700123726dc8/uv-0.12.3-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl",
-      "size": 21156889,
-      "sha256": "ac21bea426ddf95fa76d8dc1f67350faed7b4a81951825cf2aaef99fc4144815",
+      "name": "uv-0.14.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl",
+      "sourceUrl": "https://files.pythonhosted.org/packages/c3/9c/539451da25a0501c0512317f41678d73a97601e29693ea0737a4b3967c24/uv-0.14.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl",
+      "size": 18352234,
+      "sha256": "8e0f49f43a6b8dffa1101e53543e751f8ef2b89e2554b820dfd556bc4a4ae3c3",
       "license": "MIT OR Apache-2.0",
       "licenseIds": [
         "uv-license-mit",
@@ -300,7 +301,7 @@
       "sourceIds": [
         "uv-source"
       ],
-      "mirrorPath": "uv/0.12.3/ac21bea426ddf95fa76d8dc1f67350faed7b4a81951825cf2aaef99fc4144815/uv-0.12.3-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl"
+      "mirrorPath": "uv/0.14.0/8e0f49f43a6b8dffa1101e53543e751f8ef2b89e2554b820dfd556bc4a4ae3c3/uv-0.14.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl"
     },
     {
       "id": "python-linux-arm64",
@@ -326,13 +327,13 @@
     {
       "id": "uv-linux-x64",
       "component": "uv",
-      "version": "0.12.3",
+      "version": "0.14.0",
       "role": "runtime",
       "target": "linux-x64",
-      "name": "uv-0.12.3-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-      "sourceUrl": "https://files.pythonhosted.org/packages/8d/c4/97fdd4fca11d06633bb500849f70e4e6b201bcba3833894732e709be2d60/uv-0.12.3-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-      "size": 22346263,
-      "sha256": "1482d1462b1aecd18ee33627363fe1c63d6a194f12d40d37efc446d9e0d800a1",
+      "name": "uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "sourceUrl": "https://files.pythonhosted.org/packages/82/2e/71128f4d8235d7d82560f0c9ab305f26880a2122e4402f464dff7aae14f1/uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "size": 17846710,
+      "sha256": "db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66",
       "license": "MIT OR Apache-2.0",
       "licenseIds": [
         "uv-license-mit",
@@ -341,7 +342,7 @@
       "sourceIds": [
         "uv-source"
       ],
-      "mirrorPath": "uv/0.12.3/1482d1462b1aecd18ee33627363fe1c63d6a194f12d40d37efc446d9e0d800a1/uv-0.12.3-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+      "mirrorPath": "uv/0.14.0/db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66/uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
     },
     {
       "id": "python-linux-x64",
@@ -367,13 +368,13 @@
     {
       "id": "lark-darwin-x64",
       "component": "lark-cli",
-      "version": "1.0.100",
+      "version": "1.0.101",
       "role": "runtime",
       "target": "darwin-x64",
-      "name": "lark-cli-1.0.100-darwin-amd64.tar.gz",
-      "sha256": "7f5d442e5da3ae62b03a5b552880b651637b16b2eed91b588afaca6d72a6643a",
-      "size": 15534395,
-      "sourceUrl": "https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-darwin-amd64.tar.gz",
+      "name": "lark-cli-1.0.101-darwin-amd64.tar.gz",
+      "sha256": "c87827a0fc615465d40a891b21cc1699da882bd567691b1a757fe2cbb4865c2b",
+      "size": 15582195,
+      "sourceUrl": "https://github.com/larksuite/cli/releases/download/v1.0.101/lark-cli-1.0.101-darwin-amd64.tar.gz",
       "license": "MIT",
       "licenseIds": [
         "lark-license"
@@ -381,18 +382,18 @@
       "sourceIds": [
         "lark-source"
       ],
-      "mirrorPath": "lark-cli/1.0.100/7f5d442e5da3ae62b03a5b552880b651637b16b2eed91b588afaca6d72a6643a/lark-cli-1.0.100-darwin-amd64.tar.gz"
+      "mirrorPath": "lark-cli/1.0.101/c87827a0fc615465d40a891b21cc1699da882bd567691b1a757fe2cbb4865c2b/lark-cli-1.0.101-darwin-amd64.tar.gz"
     },
     {
       "id": "lark-darwin-arm64",
       "component": "lark-cli",
-      "version": "1.0.100",
+      "version": "1.0.101",
       "role": "runtime",
       "target": "darwin-arm64",
-      "name": "lark-cli-1.0.100-darwin-arm64.tar.gz",
-      "sha256": "d068a27f608335016a8a7fb1b3cd1fccfb96bda92075a027e2bf1c4c23134e30",
-      "size": 14335437,
-      "sourceUrl": "https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-darwin-arm64.tar.gz",
+      "name": "lark-cli-1.0.101-darwin-arm64.tar.gz",
+      "sha256": "c59d07d9de7e3179c29129c2d5334abc6820b2ae656d99f60b0a653c835e58d8",
+      "size": 14384072,
+      "sourceUrl": "https://github.com/larksuite/cli/releases/download/v1.0.101/lark-cli-1.0.101-darwin-arm64.tar.gz",
       "license": "MIT",
       "licenseIds": [
         "lark-license"
@@ -400,18 +401,18 @@
       "sourceIds": [
         "lark-source"
       ],
-      "mirrorPath": "lark-cli/1.0.100/d068a27f608335016a8a7fb1b3cd1fccfb96bda92075a027e2bf1c4c23134e30/lark-cli-1.0.100-darwin-arm64.tar.gz"
+      "mirrorPath": "lark-cli/1.0.101/c59d07d9de7e3179c29129c2d5334abc6820b2ae656d99f60b0a653c835e58d8/lark-cli-1.0.101-darwin-arm64.tar.gz"
     },
     {
       "id": "lark-win32-x64",
       "component": "lark-cli",
-      "version": "1.0.100",
+      "version": "1.0.101",
       "role": "runtime",
       "target": "win32-x64",
-      "name": "lark-cli-1.0.100-windows-amd64.zip",
-      "sha256": "93118ca1992b4e5f1a40c14301f6fbde703d5e9160a9113099e409b4bd1c1d8d",
-      "size": 15130031,
-      "sourceUrl": "https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-windows-amd64.zip",
+      "name": "lark-cli-1.0.101-windows-amd64.zip",
+      "sha256": "3263e8368bd24c8ec523cd4757b23cff0c8c78de11d9b77cf7eb41c7d22bffde",
+      "size": 15165904,
+      "sourceUrl": "https://github.com/larksuite/cli/releases/download/v1.0.101/lark-cli-1.0.101-windows-amd64.zip",
       "license": "MIT",
       "licenseIds": [
         "lark-license"
@@ -419,18 +420,18 @@
       "sourceIds": [
         "lark-source"
       ],
-      "mirrorPath": "lark-cli/1.0.100/93118ca1992b4e5f1a40c14301f6fbde703d5e9160a9113099e409b4bd1c1d8d/lark-cli-1.0.100-windows-amd64.zip"
+      "mirrorPath": "lark-cli/1.0.101/3263e8368bd24c8ec523cd4757b23cff0c8c78de11d9b77cf7eb41c7d22bffde/lark-cli-1.0.101-windows-amd64.zip"
     },
     {
       "id": "lark-win32-arm64",
       "component": "lark-cli",
-      "version": "1.0.100",
+      "version": "1.0.101",
       "role": "runtime",
       "target": "win32-arm64",
-      "name": "lark-cli-1.0.100-windows-arm64.zip",
-      "sha256": "69bdaad4925567165086109b2ee02352dc81dc6b90e994095b14638e5cb8709e",
-      "size": 13680290,
-      "sourceUrl": "https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-windows-arm64.zip",
+      "name": "lark-cli-1.0.101-windows-arm64.zip",
+      "sha256": "bb8528320d4af5ff1b284ca20f82a7e4c077f99646d0c20f1335fc4e6bdef888",
+      "size": 13722247,
+      "sourceUrl": "https://github.com/larksuite/cli/releases/download/v1.0.101/lark-cli-1.0.101-windows-arm64.zip",
       "license": "MIT",
       "licenseIds": [
         "lark-license"
@@ -438,107 +439,107 @@
       "sourceIds": [
         "lark-source"
       ],
-      "mirrorPath": "lark-cli/1.0.100/69bdaad4925567165086109b2ee02352dc81dc6b90e994095b14638e5cb8709e/lark-cli-1.0.100-windows-arm64.zip"
+      "mirrorPath": "lark-cli/1.0.101/bb8528320d4af5ff1b284ca20f82a7e4c077f99646d0c20f1335fc4e6bdef888/lark-cli-1.0.101-windows-arm64.zip"
     },
     {
       "id": "office-license",
       "component": "officecli",
-      "version": "1.0.160",
+      "version": "1.0.165",
       "role": "license",
       "name": "OfficeCLI-LICENSE",
-      "sourceUrl": "https://raw.githubusercontent.com/iOfficeAI/OfficeCLI/c56512c8c7b76fe284f09940e4cd492470099d3e/LICENSE",
+      "sourceUrl": "https://raw.githubusercontent.com/iOfficeAI/OfficeCLI/b7f745c47e596795ca699e083dc23a43eed23c88/LICENSE",
       "license": "Apache-2.0",
       "size": 11375,
       "sha256": "7e282402a5a6db33995fe638bb3fe79013f9884d8f7d15a42e481c1e86aadda1",
-      "mirrorPath": "officecli/1.0.160/7e282402a5a6db33995fe638bb3fe79013f9884d8f7d15a42e481c1e86aadda1/OfficeCLI-LICENSE"
+      "mirrorPath": "officecli/1.0.165/7e282402a5a6db33995fe638bb3fe79013f9884d8f7d15a42e481c1e86aadda1/OfficeCLI-LICENSE"
     },
     {
       "id": "office-source",
       "component": "officecli",
-      "version": "1.0.160",
+      "version": "1.0.165",
       "role": "source",
-      "name": "OfficeCLI-v1.0.160-source.zip",
-      "sourceUrl": "https://api.github.com/repos/iOfficeAI/OfficeCLI/zipball/c56512c8c7b76fe284f09940e4cd492470099d3e",
+      "name": "OfficeCLI-v1.0.165-source.zip",
+      "sourceUrl": "https://api.github.com/repos/iOfficeAI/OfficeCLI/zipball/b7f745c47e596795ca699e083dc23a43eed23c88",
       "license": "Apache-2.0",
-      "size": 78771838,
-      "sha256": "f689997c01d6418c20d2129eb979cf09dd9ece16ef10250c15bb716bfc9536f5",
-      "mirrorPath": "officecli/1.0.160/f689997c01d6418c20d2129eb979cf09dd9ece16ef10250c15bb716bfc9536f5/OfficeCLI-v1.0.160-source.zip"
+      "size": 78799424,
+      "sha256": "14695d8f3b642df1a1ee4dfa7c2aad272d7a984b456f01cfaf066737de5dfb9c",
+      "mirrorPath": "officecli/1.0.165/14695d8f3b642df1a1ee4dfa7c2aad272d7a984b456f01cfaf066737de5dfb9c/OfficeCLI-v1.0.165-source.zip"
     },
     {
       "id": "office-darwin-arm64",
       "component": "officecli",
-      "version": "1.0.160",
+      "version": "1.0.165",
       "role": "runtime",
       "target": "darwin-arm64",
       "name": "officecli-mac-arm64",
-      "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.160/officecli-mac-arm64",
+      "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.165/officecli-mac-arm64",
       "license": "Apache-2.0",
-      "size": 33924976,
-      "sha256": "fe2b31c6c27534dfbbf155386b6b9105420f9315bbb606335ec61490d171386d",
+      "size": 33979392,
+      "sha256": "060994f5833462a78753145f2b882b30edb5a96c7536ef68a5a3b5deada7d393",
       "licenseIds": [
         "office-license"
       ],
       "sourceIds": [
         "office-source"
       ],
-      "mirrorPath": "officecli/1.0.160/fe2b31c6c27534dfbbf155386b6b9105420f9315bbb606335ec61490d171386d/officecli-mac-arm64"
+      "mirrorPath": "officecli/1.0.165/060994f5833462a78753145f2b882b30edb5a96c7536ef68a5a3b5deada7d393/officecli-mac-arm64"
     },
     {
       "id": "office-darwin-x64",
       "component": "officecli",
-      "version": "1.0.160",
+      "version": "1.0.165",
       "role": "runtime",
       "target": "darwin-x64",
       "name": "officecli-mac-x64",
-      "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.160/officecli-mac-x64",
+      "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.165/officecli-mac-x64",
       "license": "Apache-2.0",
-      "size": 34903936,
-      "sha256": "55b27f6d422f9e0bcd2aa40abb262606110ff957a4a5253db7a8ba0460cd81c7",
+      "size": 34954160,
+      "sha256": "1cd125de6270b437439a96ecf1ebab9fa3717171ef46f5288c6080b98ec60de4",
       "licenseIds": [
         "office-license"
       ],
       "sourceIds": [
         "office-source"
       ],
-      "mirrorPath": "officecli/1.0.160/55b27f6d422f9e0bcd2aa40abb262606110ff957a4a5253db7a8ba0460cd81c7/officecli-mac-x64"
+      "mirrorPath": "officecli/1.0.165/1cd125de6270b437439a96ecf1ebab9fa3717171ef46f5288c6080b98ec60de4/officecli-mac-x64"
     },
     {
       "id": "office-win32-arm64",
       "component": "officecli",
-      "version": "1.0.160",
+      "version": "1.0.165",
       "role": "runtime",
       "target": "win32-arm64",
       "name": "officecli-win-arm64.exe",
-      "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.160/officecli-win-arm64.exe",
+      "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.165/officecli-win-arm64.exe",
       "license": "Apache-2.0",
-      "size": 33988532,
-      "sha256": "65129df43a4eb8199f3ebf6b17b56c5311242f53c5f725f60efb0a94f8952d74",
+      "size": 34038769,
+      "sha256": "2970f204d7b42a2358a061b532fa53aea740c866f2f62d79a75b235a6e8fc9a2",
       "licenseIds": [
         "office-license"
       ],
       "sourceIds": [
         "office-source"
       ],
-      "mirrorPath": "officecli/1.0.160/65129df43a4eb8199f3ebf6b17b56c5311242f53c5f725f60efb0a94f8952d74/officecli-win-arm64.exe"
+      "mirrorPath": "officecli/1.0.165/2970f204d7b42a2358a061b532fa53aea740c866f2f62d79a75b235a6e8fc9a2/officecli-win-arm64.exe"
     },
     {
       "id": "office-win32-x64",
       "component": "officecli",
-      "version": "1.0.160",
+      "version": "1.0.165",
       "role": "runtime",
       "target": "win32-x64",
       "name": "officecli-win-x64.exe",
-      "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.160/officecli-win-x64.exe",
+      "sourceUrl": "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.165/officecli-win-x64.exe",
       "license": "Apache-2.0",
-      "size": 33546152,
-      "sha256": "c590ca9d464f2b03362825b0f2615efcae33ce3fc0edaeeef29f7ddacb4c5424",
+      "size": 33600485,
+      "sha256": "cd983991c456c820fc85121dabcf4694d58a86a627821cbdde3b4c5452688ed5",
       "licenseIds": [
         "office-license"
       ],
       "sourceIds": [
         "office-source"
       ],
-      "mirrorPath": "officecli/1.0.160/c590ca9d464f2b03362825b0f2615efcae33ce3fc0edaeeef29f7ddacb4c5424/officecli-win-x64.exe"
+      "mirrorPath": "officecli/1.0.165/cd983991c456c820fc85121dabcf4694d58a86a627821cbdde3b4c5452688ed5/officecli-win-x64.exe"
     },
     {
       "id": "browser-skill-darwin-arm64",
@@ -579,62 +580,162 @@
     {
       "id": "browser-skill-license",
       "component": "browser-skill",
-      "version": "0.5.0",
+      "version": "0.7.1",
       "role": "license",
       "name": "LICENSE",
-      "sourceUrl": "https://raw.githubusercontent.com/Tencent/BrowserSkill/361da1d75798b99b358dfb434b8ce1921fb90d9e/LICENSE",
+      "sourceUrl": "https://raw.githubusercontent.com/Tencent/BrowserSkill/e311bc6d8d057e08551ef2efde761b9c17e96968/LICENSE",
       "license": "MIT",
       "size": 1064,
       "sha256": "45426ad9507fe1b922121f5af6a4669096e721980b4426609a4384da410f5114",
-      "mirrorPath": "browser-skill/0.5.0/45426ad9507fe1b922121f5af6a4669096e721980b4426609a4384da410f5114/LICENSE"
+      "mirrorPath": "browser-skill/0.7.1/45426ad9507fe1b922121f5af6a4669096e721980b4426609a4384da410f5114/LICENSE"
     },
     {
       "id": "browser-skill-source",
       "component": "browser-skill",
-      "version": "0.5.0",
+      "version": "0.7.1",
       "role": "source",
-      "name": "browser-skill-source-361da1d7.zip",
-      "sourceUrl": "https://codeload.github.com/Tencent/BrowserSkill/zip/361da1d75798b99b358dfb434b8ce1921fb90d9e",
+      "name": "browser-skill-source-e311bc6d.zip",
+      "sourceUrl": "https://codeload.github.com/Tencent/BrowserSkill/zip/e311bc6d8d057e08551ef2efde761b9c17e96968",
       "license": "MIT",
-      "size": 13195314,
-      "sha256": "8e15b21a4ce3729c13216a4447bb97fdc8a59f0656183da9d104f9d2477e27bd",
-      "mirrorPath": "browser-skill/0.5.0/8e15b21a4ce3729c13216a4447bb97fdc8a59f0656183da9d104f9d2477e27bd/browser-skill-source-361da1d7.zip"
+      "size": 14099939,
+      "sha256": "76951212f028c5d1ae183d054487039821a8f5045903b80113423a85cbe0d67e",
+      "mirrorPath": "browser-skill/0.7.1/76951212f028c5d1ae183d054487039821a8f5045903b80113423a85cbe0d67e/browser-skill-source-e311bc6d.zip"
     },
     {
       "id": "cua-driver-darwin-universal",
       "component": "cua-driver",
-      "version": "0.76.1",
+      "version": "0.83.0",
       "role": "binary",
-      "name": "cua-driver-rs-0.76.1-darwin-universal-binary.tar.gz",
-      "sourceUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.76.1/cua-driver-rs-0.76.1-darwin-universal-binary.tar.gz",
+      "name": "cua-driver-rs-0.83.0-darwin-universal-binary.tar.gz",
+      "sourceUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.83.0/cua-driver-rs-0.83.0-darwin-universal-binary.tar.gz",
       "license": "MIT",
-      "size": 45629346,
-      "sha256": "1417a2bd4a42f87506a17176ae18420916cdf8b857154b44bd260472b19f6a09",
-      "mirrorPath": "cua-driver/0.76.1/1417a2bd4a42f87506a17176ae18420916cdf8b857154b44bd260472b19f6a09/cua-driver-rs-0.76.1-darwin-universal-binary.tar.gz"
+      "size": 46537810,
+      "sha256": "c283fa34956c05830c54c78def1abdd1b6404e12ee0c4838762c8c68a061d4a3",
+      "mirrorPath": "cua-driver/0.83.0/c283fa34956c05830c54c78def1abdd1b6404e12ee0c4838762c8c68a061d4a3/cua-driver-rs-0.83.0-darwin-universal-binary.tar.gz"
     },
     {
       "id": "cua-driver-win32-x64",
       "component": "cua-driver",
-      "version": "0.76.1",
+      "version": "0.83.0",
       "role": "binary",
-      "name": "cua-driver-rs-0.76.1-windows-x86_64-binary.zip",
-      "sourceUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.76.1/cua-driver-rs-0.76.1-windows-x86_64-binary.zip",
+      "name": "cua-driver-rs-0.83.0-windows-x86_64-binary.zip",
+      "sourceUrl": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.83.0/cua-driver-rs-0.83.0-windows-x86_64-binary.zip",
       "license": "MIT",
-      "size": 33416454,
-      "sha256": "98a350161dc8a81472e1c8f70cd914ffdfba48eaa202a93412501317058f72e0",
-      "mirrorPath": "cua-driver/0.76.1/98a350161dc8a81472e1c8f70cd914ffdfba48eaa202a93412501317058f72e0/cua-driver-rs-0.76.1-windows-x86_64-binary.zip"
+      "size": 33696281,
+      "sha256": "d532b60ee04f5186f585d4875b86ab079e0f07d291055d3c7530e7176300fa57",
+      "mirrorPath": "cua-driver/0.83.0/d532b60ee04f5186f585d4875b86ab079e0f07d291055d3c7530e7176300fa57/cua-driver-rs-0.83.0-windows-x86_64-binary.zip"
     },
     {
       "id": "cua-driver-license",
       "component": "cua-driver",
-      "version": "0.76.1",
+      "version": "0.83.0",
       "role": "license",
       "name": "LICENSE.md",
-      "sourceUrl": "https://raw.githubusercontent.com/trycua/cua/cua-driver-rs-v0.76.1/LICENSE.md",
+      "sourceUrl": "https://raw.githubusercontent.com/trycua/cua/cua-driver-rs-v0.83.0/LICENSE.md",
       "license": "MIT",
       "size": 1069,
       "sha256": "c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9",
-      "mirrorPath": "cua-driver/0.76.1/c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9/LICENSE.md"
+      "mirrorPath": "cua-driver/0.83.0/c0779290c1d4783169aa3dbfb55feb505e563ef8a004bbf55298ceffcfbda8d9/LICENSE.md"
+    },
+    {
+      "id": "dws-license",
+      "component": "dws",
+      "version": "1.0.73",
+      "role": "license",
+      "name": "LICENSE",
+      "sourceUrl": "https://raw.githubusercontent.com/DingTalk-Real-AI/dingtalk-workspace-cli/e87c2d42a2ba4fc2d8071dd5dac60582d42f2115/LICENSE",
+      "license": "Apache-2.0",
+      "size": 10098,
+      "sha256": "1d951e8ca1019e1ad6fc14b8450df1b7ba788b9f242002873ca79df70ee376fd",
+      "mirrorPath": "dws/1.0.73/1d951e8ca1019e1ad6fc14b8450df1b7ba788b9f242002873ca79df70ee376fd/LICENSE"
+    },
+    {
+      "id": "dws-source",
+      "component": "dws",
+      "version": "1.0.73",
+      "role": "source",
+      "name": "dws-v1.0.73-source.zip",
+      "sourceUrl": "https://api.github.com/repos/DingTalk-Real-AI/dingtalk-workspace-cli/zipball/e87c2d42a2ba4fc2d8071dd5dac60582d42f2115",
+      "license": "Apache-2.0",
+      "size": 60067746,
+      "sha256": "25c9034664dbfd3d89378c5c6d1178ec1515be6d3a768782ce976e807090a303",
+      "mirrorPath": "dws/1.0.73/25c9034664dbfd3d89378c5c6d1178ec1515be6d3a768782ce976e807090a303/dws-v1.0.73-source.zip"
+    },
+    {
+      "id": "dws-darwin-arm64",
+      "component": "dws",
+      "version": "1.0.73",
+      "role": "runtime",
+      "target": "darwin-arm64",
+      "name": "dws-darwin-arm64.tar.gz",
+      "sourceUrl": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-darwin-arm64.tar.gz",
+      "license": "Apache-2.0",
+      "size": 18536092,
+      "sha256": "82f826bef292f54b34f216a60e880234a5d794142e90d9c239b208a912d40a6d",
+      "licenseIds": [
+        "dws-license"
+      ],
+      "sourceIds": [
+        "dws-source"
+      ],
+      "mirrorPath": "dws/1.0.73/82f826bef292f54b34f216a60e880234a5d794142e90d9c239b208a912d40a6d/dws-darwin-arm64.tar.gz"
+    },
+    {
+      "id": "dws-darwin-x64",
+      "component": "dws",
+      "version": "1.0.73",
+      "role": "runtime",
+      "target": "darwin-x64",
+      "name": "dws-darwin-amd64.tar.gz",
+      "sourceUrl": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-darwin-amd64.tar.gz",
+      "license": "Apache-2.0",
+      "size": 20420861,
+      "sha256": "fdc3c7bbe7739f5fc33975fef030daf8b558797e3c05c098331e7840ccd0f884",
+      "licenseIds": [
+        "dws-license"
+      ],
+      "sourceIds": [
+        "dws-source"
+      ],
+      "mirrorPath": "dws/1.0.73/fdc3c7bbe7739f5fc33975fef030daf8b558797e3c05c098331e7840ccd0f884/dws-darwin-amd64.tar.gz"
+    },
+    {
+      "id": "dws-win32-x64",
+      "component": "dws",
+      "version": "1.0.73",
+      "role": "runtime",
+      "target": "win32-x64",
+      "name": "dws-windows-amd64.zip",
+      "sourceUrl": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-windows-amd64.zip",
+      "license": "Apache-2.0",
+      "size": 26196290,
+      "sha256": "a90d6322215adcadd8e3e340300731b6f706683741e1556b2c8ecf9fe330e0b4",
+      "licenseIds": [
+        "dws-license"
+      ],
+      "sourceIds": [
+        "dws-source"
+      ],
+      "mirrorPath": "dws/1.0.73/a90d6322215adcadd8e3e340300731b6f706683741e1556b2c8ecf9fe330e0b4/dws-windows-amd64.zip"
+    },
+    {
+      "id": "dws-win32-arm64",
+      "component": "dws",
+      "version": "1.0.73",
+      "role": "runtime",
+      "target": "win32-arm64",
+      "name": "dws-windows-arm64.zip",
+      "sourceUrl": "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/dws-windows-arm64.zip",
+      "license": "Apache-2.0",
+      "size": 19680592,
+      "sha256": "d6c784ab7d3b924b3674955bcd7db403b33744c6e326cfc6f62d1819cfacf191",
+      "licenseIds": [
+        "dws-license"
+      ],
+      "sourceIds": [
+        "dws-source"
+      ],
+      "mirrorPath": "dws/1.0.73/d6c784ab7d3b924b3674955bcd7db403b33744c6e326cfc6f62d1819cfacf191/dws-windows-arm64.zip"
     }
   ],
   "pythonDownloads": {

@@ -11,8 +11,6 @@ read-back validation for every PPTX route.
 | Page transition registry | scripts/pptx_transitions.py |
 | In-slide object animation | scripts/pptx_animations.py |
 | Generated PPTX adapter | svg_to_pptx/pptx_package/builder.py |
-| Template Fill adapter | template_fill_pptx/transitions.py |
-| Native Enhance adapter | native_enhance_pptx_core.py |
 | Public workflow | references/animations.md |
 
 **Hard rule**: adapters resolve route policy, then call the shared core. They
@@ -25,6 +23,7 @@ must not build, replace, or patch a transition with route-local XML or regex.
 | Layer | Meaning | OOXML |
 |---|---|---|
 | Enter | How the current slide appears from the preceding slide | Native effect, Effect Options, and duration |
+| Sound | Optional cue played with the current slide's transition | `p:sndAc/p:stSnd/p:snd` with an embedded WAV relationship |
 | Advance | How the current slide leaves for the next slide | advClick and advTm |
 
 Enter policy:
@@ -43,10 +42,11 @@ Advance mode:
 | click | Click advance only |
 | after | Timed advance only |
 | both | Click or timed advance, whichever occurs first |
-| narration | Timed advance from audio duration plus padding; click disabled |
+| narration | Timed advance from narration lead-in, audio duration, and page-tail padding; click disabled |
 
-**Hard rule**: enter=none may coexist with a timed advance. The valid result is
-a timing-only p:transition with no visual-effect child.
+**Hard rule**: enter=none may coexist with a sound and/or timed advance. The
+valid result is a non-visual `p:transition` with `p:sndAc`, advance attributes,
+or both, and no visual-effect child.
 
 ---
 
@@ -177,10 +177,18 @@ Example:
       "direction": "left",
       "pages": "double"
     },
-    "duration": 0.6
+    "duration": 0.6,
+    "sound": "sounds/bigsoundbank/<file>.wav"
   }
 }
 ~~~
+
+`transition.sound` is optional and accepts a `.wav` path resolved by the
+generated-project adapter. A bundled-library choice is synced on demand only
+after the visual transition plan is complete, then referenced by its
+project-relative `sounds/<namespace>/<file>.wav` path. The adapter packages the
+file and passes the shared core an embedded relationship id/name; the core
+never reads `templates/sounds/` or resolves library ids.
 
 Inspect the exact contract, including compatibility desugaring:
 
@@ -204,7 +212,7 @@ failure rather than a silent downgrade.
 
 ### 3.2 Deterministic Morph Identity
 
-The generated route may add an explicit `slides.<destination>.morph` block to
+Generate and Edit Native PPTX may add an explicit `slides.<destination>.morph` block to
 bind direct-root SVG groups across adjacent slides. The sidecar stable key is
 lowered to the same top-level `p:cNvPr@name="!!<key>"` on both final
 Slide-local objects. This does not create an Animation Pane row and does not
@@ -223,8 +231,14 @@ roster expectations are then refreshed. Package read-back requires:
   undeclared shared `!!` name on a Morph edge.
 
 Morph without an explicit pair block retains PowerPoint's automatic matching
-behavior. Explicit pairing is generated-route authoring; direct-PPTX routes
-continue to preserve existing object names and transition XML.
+behavior. Round-trip export preserves source names unless an explicit pair
+assigns a new identity. An endpoint on an unchanged page resolves through its
+imported Slide-local shape id and counts as `patched`, including planned copies.
+When only identity changes, export replaces only the `cNvPr@name` attribute
+value; every other slide XML byte and its relationships stay unchanged. Notes
+and requested motion remain separate overlays. An endpoint without a unique
+native identity fails with its page/object and instructions to edit that page
+as well or pair two edited pages.
 
 ---
 
@@ -232,15 +246,12 @@ continue to preserve existing object names and transition XML.
 
 | Route | Default enter | Default advance | Compatibility note |
 |---|---|---|---|
-| Generated PPTX CLI | fade, 0.4s | click | auto-advance maps to both |
+| Generated PPTX CLI | fade, 0.4s; no sound | click | auto-advance maps to both; an optional sidecar sound is project-local |
 | Recorded narration | Preserve resolved enter | narration | none remains visually none |
-| Template Fill | preserve source | preserve source | explicit effects replace; legacy advance_after maps to both |
-| Native Enhance | Confirmed global/per-slide plan effect | Confirmed timing module | With audio off, an enabled global transition or explicit global `none` applies to all pages; with audio on, the scope flag controls non-narrated pages |
+| Edit Native PPTX (`svg_to_pptx.py --roundtrip`) | preserve source | preserve source | Compare enter, advance, and animation against the import baseline separately. `-t` or explicit slide `transition` replaces enter; omission inherits source even with importer `defaults.transition: none`. Effect-only edits retain `advClick` / `advTm`; explicit advance or `--use-narration-timings` replaces advance |
 
-Template Fill changes source transitions only when its CLI or per-slide plan
-selects a replacement, removal, or timed advance. Native Enhance uses its
-confirmed plan. The public `create_pptx_with_native_svg` Python API retains its
-legacy 0.5s default; the generated-deck CLI explicitly passes 0.4s.
+The public `create_pptx_with_native_svg` Python API retains its legacy 0.5s
+default; the generated-deck CLI explicitly passes 0.4s.
 
 ---
 
@@ -269,15 +280,34 @@ Mutation rules:
 | preserve | Leave unchanged | Leave wrapper and branches unchanged |
 | advance-only | Patch direct attributes | Patch Choice and Fallback identically |
 | replace | Replace the direct carrier | Remove the whole wrapper, then write one carrier |
-| none | Remove visual carrier; retain timing-only carrier when needed | Remove the whole wrapper; retain timing-only carrier when needed |
+| none | Remove visual effect; retain a non-visual carrier when sound or timing is needed | Remove the whole wrapper; write a non-visual carrier when sound or timing is needed |
+
+**Sound placement**: for a direct transition, append `p:sndAc` inside
+`p:transition` after the visual-effect child, when present. For
+`mc:AlternateContent`, write the same sound action into both Choice and
+Fallback transition carriers so older Office consumers do not lose the cue.
+The slide relationship targets one packaged WAV part; replacing or removing a
+requested generated sound must not leave a dangling relationship.
 
 **MCE prefix rule**: Requires and Ignorable values contain textual prefix
 names. Serialization must retain bindings for those exact names. Renaming an
 effect prefix without updating these attributes corrupts compatibility.
+During round-trip export, `serialize_source_xml` receives only the prefix
+bindings referenced by `mc:Choice/@Requires` or `mc:Ignorable` on generated
+elements merged into the source slide. Each URI comes from the scope of that
+reference. This preserves `a14` for newly added Office Math. Export fails if
+merged references require different URIs for the same prefix, or if a required
+binding conflicts with the source slide.
 
 **Package timing rule**: when a route writes advTm, set
 ppt/presProps.xml p:presentationPr/p:showPr useTimings=1. Do not write showPr
 into ppt/presentation.xml.
+
+**Kiosk show**: `svg_to_pptx.py --kiosk` writes `p:showPr loop="1"` with a
+`p:kiosk` child (PowerPoint's "Browsed at a kiosk"): the show loops until
+Escape and ignores click and keyboard advance, so only `advTm` timings and
+hyperlinks move between slides. It leaves `useTimings` to the timing rule, so
+a hyperlink-driven touch guide can be a kiosk show without timed advance.
 
 ---
 
@@ -290,6 +320,8 @@ Reject:
 - unknown option fields or values for the selected effect;
 - non-finite values, including NaN and Infinity;
 - duration less than or equal to zero;
+- a missing/non-file transition sound, a non-WAV transition sound, or an
+  unresolved/dangling sound relationship;
 - negative advance or narration padding;
 - booleans passed as numeric API values;
 - multiple logical transition carriers;
@@ -300,8 +332,8 @@ Reject:
 Read-back must report the canonical native effect and complete effective
 options, while keeping the primary Choice child separate from the fallback. It
 must also report raw effect attributes, carrier type, duration, click mode, and
-automatic advance time. Package validation must run after writing, not only
-before mutation.
+automatic advance time, plus the transition sound relationship/name when
+present. Package validation must run after writing, not only before mutation.
 
 Use inline smoke commands and gitignored projects/_smoke_* artifacts. Do not
 add a tests directory or test_*.py files.

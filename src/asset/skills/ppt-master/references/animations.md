@@ -1,92 +1,50 @@
 # Page Transitions & Per-Element Animations
 
-Execution contract for generated-PPTX **page transitions** and **per-element
-object animations**, including deterministic Morph object pairing. This file
-owns defaults, sidecar semantics, anchor selection, validation, and package
-read-back.
+Execution contract for generated-PPTX **page transitions** and **per-element object animations**, including deterministic Morph pairing: defaults, sidecar semantics, anchor selection, validation, and package read-back.
 
 ## Capability Menu — Open Here
 
-Motion here is several separate capabilities, not one dial. Two of them are
-decided **upstream, while pages are still being authored** — read this menu
-before the page plan is frozen, not only when a deck is already exported.
+Page authoring establishes the two slide states for Morph and the groups that can animate independently ([`executor-base.md`](./executor-base.md) §1.3).
 
 | What the deck needs | Reach for | Decided at |
 |---|---|---|
-| Reveal content in step with the narration | Per-element object animation — `-a auto` for generic entrance reveals, or an `animations.json` sidecar for explicit enter/emphasize/move/exit/static lifecycle choreography | Post-processing; §2, §4, [`customize-animations`](../workflows/stages/customize-animations.md) |
-| A continuous action — slide-in, flip, camera push-in, progressive reveal, camera pan | **Morph: author the action as two static pages, then select Morph and add explicit pairs when identity must be deterministic.** There is no keyframe timeline anywhere in this pipeline; the difference between two ordinary editable slides *is* the animation | **Page authoring (Step 6), then motion post-processing** — §2.1, §3.1 |
-| A static full-bleed page that should stop looking frozen | Consider slow `path_*` motion on a visually subordinate image or atmospheric layer; §4.1 gives one starting recipe | Post-processing; §4.1 |
-| Carousel, counting numerals, parallax depth, click-to-reveal flip card | Four recurring recipes assembled from the mechanisms above | §4.2 — the carousel and odometer both need paired pages |
-| Kiosk or unattended playback | `--auto-advance <seconds>`, optionally with `-t none` | Export; §3 |
-| Nothing should move | `-t none`, and leave per-element animation at its default `none` | Export; §1 |
+| A generic deck-wide entrance build | `-a auto` uses entrance presets; the default `after-previous` Start uses fixed `--animation-stagger` timing, not narration cues | Export; §2, §4 |
+| An object changes role within a page | Keep independently changing units and any separate click source addressable while drawing; an `animations.json` sidecar binds enter, emphasize, move, exit, order, and timing | Page authoring, then §2, §4, [`customize-animations`](../workflows/stages/customize-animations.md) |
+| Object reveals synchronized to recorded narration | Narration-cue sync derives `narration_animations.json` from `animations.json`, page-local SRT, and `narration_timing.json`; `-a auto` alone does not | Audio stage; [`generate-audio`](../workflows/stages/generate-audio.md) |
+| A continuous action — slide-in, flip, camera push-in, progressive reveal, camera pan | **Morph: author the action as two static pages**, then select Morph and add explicit pairs when identity must be deterministic; the difference between two editable slides *is* the animation | **Page authoring, then motion post-processing** — §2.1, §3.1 |
+| Ambient motion behind a fixed foreground | Group the moving image or atmosphere layer and frame both ends of the preset `path_*` travel | Page authoring, then §4.1 |
+| Carousel, counting numerals, parallax depth, click-to-reveal | §4.2 illustrates recurring combinations of page states, paths, and shape triggers | Page authoring and motion pass |
+| Unattended looping playback | `--auto-advance <seconds>`, optionally with `-t none`; add `--kiosk` when the show must loop and ignore clicks (signage, a touch guide navigated by its own buttons) | Export; §3 |
+| A transition or object animation needs an audible cue | Optional `transition.sound` or object `sound`, selected only after the visual solution is complete and synced from the global library; a narrated MP4 uses either the verified native-export mix or explicit slideshow capture, never both | Post-motion; §2.2 |
+| Nothing should move | `--no-animations` | Export, §2 |
 
-**Hard rule — Morph geometry is an authoring decision; pairing is a later
-execution decision**: export cannot invent the two visible endpoint states.
-Author both consecutive pages while `svg_output/` is still being built. For
-deterministic identity, expose each endpoint as a compatible direct-root group
-and declare the pair in `animations.json` (§2.1); the source and destination ids
-and geometry may differ. `-t morph` without explicit pairs leaves matching to
-PowerPoint's heuristic and is not proof that the intended objects will tween.
+**Hard rule — Morph geometry precedes pairing**. Where a subject continues across slides, author both states and record compatible direct-root group IDs even for static delivery. For deterministic playback, declare pairs in `animations.json` (§2.1). `-t morph` alone relies on PowerPoint heuristics.
 
-**Reference — not a constraint**: per-element animation stays off by default
-(§1). Auto-firing element builds on every page are an unsolicited "AI deck"
-tell; each capability above earns its place per page, not per deck.
+Choose motion per page from its communication job.
 
 ---
 
-## 1. Defaults
+## 1. CLI Defaults
 
 | Layer | Default | Why |
 |---|---|---|
-| Page transition | CLI: `fade`, 0.4s | Calm baseline that suits most decks; the public Python builder retains its legacy 0.5s default |
-| Per-element animation | **`none` (off)** | A page appears as a whole. Auto-firing element builds are an unsolicited "AI deck" tell, so object animation is opt-in. Turn on the content-aware canonical entrance policy with `-a auto`, or select one PowerPoint-native `entrance_*`, `emphasis_*`, `path_*`, or `exit_*` key explicitly |
+| Page transition | CLI `fade`, 0.4s | Calm baseline |
+| Per-element animation | **`none` (off)** | A page appears as a whole; opt in with `-a auto` or one explicit `entrance_*` / `emphasis_*` / `path_*` / `exit_*` key |
+| Sound effects | **`none` (off)** | No global sound is copied and no `<project>/sounds/` exists until a resolved cue selects one |
 
-To regenerate a deck with different settings, rerun `svg_to_pptx.py` against the same `svg_output/` — no need to rerun the LLM. `-s final` is reserved for diagnostic comparison and is not a supported release source. To turn per-element animation on for the whole deck, pass `-a auto`.
+To regenerate with different settings, rerun the final checker when its report is absent or stale, then rerun `svg_to_pptx.py` on the same `svg_output/`; the authoring LLM reruns only for SVG repair. `-s final` is diagnostic only.
 
 ---
 
 ## 2. Custom Object-Level Animation
 
-Per-element animation is off by default. To enable generic entrance reveals
-deck-wide, pass `-a auto` at export (no config needed). When a deck instead
-needs a specific object lifecycle—for example enter, move, emphasize, then
-exit—use the optional `animations.json` sidecar. The SVG remains the visual
-source; the custom stage may rewrite its grouping hierarchy, ids, and bounds to
-create better semantic anchors without changing visible output, while the
-sidecar controls PPTX animation behavior.
+`-a auto` enables generic deck-wide entrances without a config. For a specific lifecycle (enter, move, emphasize, exit), `animations.json` controls playback and the SVG supplies every visible state.
 
-Run the [`customize-animations`](../workflows/stages/customize-animations.md)
-post-processing stage when the project already carries `animations.json`, when
-the user explicitly asks to tune animation order/effects/timing/object-level
-reveals, or when the effective Custom Animations outcome in
-`design_spec.md §I` is enabled. A §IX `Motion suggestion` remains Strategist
-advice and informs an active pass, but never triggers the stage alone.
+**When the custom stage runs**: see [`customize-animations`](../workflows/stages/customize-animations.md) (When to Run); a §IX `Motion suggestion` informs an active pass but never triggers it.
 
-**Hard rule — semantic anchors before object-targeted sidecar entries**: when
-object animation is in scope, derive motion units and their lifecycle duties
-from page meaning and narration, then regroup coarse/fragmented Slide-local
-content without changing its appearance. Only post-regroup top-level ids are
-valid object targets.
+Use final top-level IDs (§5). Export reads `<project>/animations.json` automatically.
 
-```bash
-# Inspect the real anchors after the semantic regrouping pass
-python3 skills/ppt-master/scripts/animation_config.py list-groups <project>
-
-# Build a neutral editable scaffold from the post-regroup anchors when useful
-python3 skills/ppt-master/scripts/animation_config.py scaffold <project>
-
-# Validate references before export
-python3 skills/ppt-master/scripts/animation_config.py validate <project>
-
-# Export reads <project>/animations.json automatically when present
-python3 skills/ppt-master/scripts/svg_to_pptx.py <project>
-```
-
-The scaffold keeps `defaults.animation.effect: none` and may list untouched
-groups as empty `{}` placeholders; creating it does not opt the deck into
-object motion. Populate only adopted motion units.
-
-Sparse sidecar excerpt (unlisted slides inherit resolved defaults):
+Sparse sidecar (unlisted slides inherit resolved defaults):
 
 ```json
 {
@@ -108,457 +66,165 @@ Sparse sidecar excerpt (unlisted slides inherit resolved defaults):
 }
 ```
 
-Rules:
+**Contract**: `slides` keys are SVG stems and `groups` keys are top-level `<g id>` anchors.
 
-- `slides` keys match SVG stems (`03_market.svg` → `03_market`).
-- `groups` keys match top-level `<g id="...">` anchors.
-- A populated group block chooses exactly one representation: the
-  backward-compatible single-effect object, or
-  `{ "effects": [row, ...] }`. `effects` is non-empty and mutually exclusive
-  with every legacy single-effect field; each row explicitly names `effect`.
-  An untouched scaffold `{}` remains a neutral placeholder.
-- `effect: none` in the legacy form removes that group from the object-animation
-  sequence and is useful for overriding inherited generic animation.
-- `effects[]` permits the same PowerPoint shape to carry several Animation Pane
-  rows. `order` sorts ordinary rows across the slide; ties retain SVG group
-  order and then array order. `trigger_shape` rows keep that relative ordering
-  in separate interactive sequences rather than interleaving with the main
-  sequence. Ordering never changes slide layering.
-- `delay` is seconds added to that row's resolved Start.
-- `trigger` may be set per legacy row or `effects[]` row; otherwise it inherits
-  the resolved slide Start mode.
-- `trigger_shape` is a row-specific reference to another unique, triggerable
-  top-level group. It maps to PowerPoint **Trigger → On Click of**, makes only
-  that row interactive, and uses `delay` as `TriggerDelayTime`. It implies
-  `on-click`; an explicit row `trigger` may accompany it only when also
-  `on-click`.
-- `duration` overrides the per-row schedule duration. `entrance_appear`
-  remains a 1ms visibility flip, and instantaneous native emphasis presets
-  retain their PowerPoint-authored duration; the configured value still spaces
-  the next `after-previous` row.
-- `effect_options` requires an explicit canonical `effect` in the same legacy
-  block or `effects[]` row and accepts only parameters PowerPoint exposes for
-  that effect:
+| Element | Rule |
+|---|---|
+| Populated group | Either the legacy single-effect object or `{ "effects": [row, …] }`, never both |
+| `{}` | A neutral placeholder |
+| Legacy `effect: none` | Removes the group from the sequence |
+| Inheritance | Unlisted slides and omitted fields inherit `defaults` and then the CLI |
+| `--animation none` | Disables all per-element animation |
+| `--no-animations` | Suppresses transitions and object motion. Generate still reads `animations.json` for `auto_advance`. Malformed JSON blocks export |
 
-  | Option | Applies to |
-  |---|---|
-  | `direction` | Directional Fly/Crawl/Wipe/Peek/Strips/Split/Stretch/Zoom and related entrance/exit effects |
-  | `amount` | Wheel spokes (`1`, `2`, `3`, `4`, `8`), emphasis Spin degrees, or Transparency ratio |
-  | `color` | Color-capable emphasis effects; `#RRGGBB` or `theme:<scheme-color>` |
-  | `font_name` | Change Font; required for `emphasis_change_font`; one installed PowerPoint face, not a CSS list |
-  | `size` | Grow/Shrink |
-  | `relative` | Motion paths (`true` = shape-relative, `false` = fixed slide path) |
-- Any animation block or effect row may set `repeat_count` or `repeat_duration`
-  (mutually exclusive), `auto_reverse`, `rewind`, `accelerate`, `decelerate`,
-  `bounce_end`, `restart`, `after_effect`, and `sound`. Ratios are `0..1`;
-  `bounce_end` requires an interpolated behavior and cannot combine with
-  `decelerate`; `restart` is `always`, `when-not-active`, or `never`;
-  `after_effect` is `none`, `dim` (with `color`), `hide`, or
-  `hide-on-next-click`; `sound` is a project-relative or absolute `.m4a`,
-  `.mp3`, or `.wav` path.
-- `Speed` and smooth start/end are not duplicate sidecar fields: they are
-  derived from `duration` and `accelerate`/`decelerate`.
-- This is the complete parameter surface for the generated top-level-group
-  target model, including multiple ordered effects on one group. PowerPoint
-  paragraph/text-range build fields are intentionally absent because grouped
-  SVG content is not emitted as paragraph builds; media play/pause/stop
-  commands remain in the audio/video workflows.
-- Run `python3 skills/ppt-master/scripts/pptx_animations.py --describe
-  <canonical_effect>` for that effect's exact option values and full parameter
-  contract.
-- `--animation none` overrides the sidecar and disables all per-element animation.
-- An explicit sidecar group may override the legacy chrome-name heuristic, but it cannot override `data-pptx-layer` or an explicit static role/placeholder marker.
-- Unknown effects, modes, or triggers and invalid numeric/order fields fail validation; no fallback effect is substituted.
+**Timing contract**: A `with-previous` row measures `delay` from its beat's start, before the leader's own delay. Repeat the leader's delay to start together; use `leader delay + Δ` to trail by Δ. `after-previous` waits for every earlier row in the click group to finish.
 
-**Inheritance**: the sidecar and its `defaults` block are optional. Unlisted
-slides and omitted slide fields inherit `defaults.transition` /
-`defaults.animation`, then CLI/exporter resolution. Explicit CLI flags override
-the corresponding sidecar default/slide fields; explicit group overrides remain
-unless `-a none` hard-disables all object motion. Groups inherit the resolved
-slide duration, Start mode, timing modifiers, after-effect, and sound into each
-legacy or `effects[]` row. `effect_options` remains coupled to an explicit
-effect; `trigger_shape` is never inherited; omitted `order`/`delay` use
-exporter defaults.
+The complete field grammar, inheritance, and validation are [`pptx-animations.md`](../scripts/docs/pptx-animations.md) §8; `pptx_animations.py --describe <effect>` prints each effect's exact options.
 
 ### 2.1 Deterministic Morph Object Pairing
 
-When one semantic object continues across two adjacent slides, the destination
-slide may declare explicit forced-Morph pairs. This is separate from `groups`:
-Morph owns cross-slide identity, while `groups` owns Animation Pane rows.
-The generated names follow Microsoft's
-[forced object-matching convention](https://support.microsoft.com/en-us/powerpoint/morph-transition-tips-and-tricks).
+When one semantic object continues across adjacent slides, the destination slide declares forced-Morph pairs — separate from `groups` (Morph owns cross-slide identity; `groups` owns Animation Pane rows) — following Microsoft's [forced object-matching convention](https://support.microsoft.com/en-us/powerpoint/morph-transition-tips-and-tricks):
 
 ```json
 {
   "version": 1,
   "slides": {
     "02_detail": {
-      "transition": {
-        "effect": "morph",
-        "effect_options": { "morph_by": "object" },
-        "duration": 0.8
-      },
-      "morph": {
-        "from": "01_overview",
-        "pairs": {
-          "hero-image": {
-            "from": "hero-overview",
-            "to": "hero-detail"
-          }
-        }
-      }
+      "transition": { "effect": "morph", "effect_options": { "morph_by": "object" }, "duration": 0.8 },
+      "morph": { "from": "01_overview", "pairs": { "hero-image": { "from": "hero-overview", "to": "hero-detail" } } }
     }
   }
 }
 ```
 
-- `morph` belongs to the destination slide. `morph.from` must be the
-  immediately preceding SVG stem in export order.
-- `animation_config.py scaffold` never guesses cross-slide identity. Add pairs
-  from the semantic motion plan after inspecting the final direct-root ids.
-- Each `pairs` key is a stable identity; its `from` and `to` values are unique
-  direct-root `<g id>` values on the source and destination slides. Supply the
-  key without `!!`; export writes the PowerPoint Selection Pane name
-  `!!<key>` on both objects.
-- A destination with explicit pairs must explicitly set `effect: morph`.
-  `morph_by` may be omitted for its `object` default or set to `object`;
-  `word`/`character` are rejected. A CLI transition override that changes the
-  resolved effect fails export.
-- A middle slide may continue the same object into another Morph transition,
-  but the same group must retain the same key. One key cannot name two objects
-  on one slide, and one object cannot carry two keys. Every `!!` key shared by
-  two adjacent Morph pages must be declared in that destination's `pairs`;
-  undeclared forced matches are rejected.
-- Explicit pairing can coexist with in-slide object animation and remains
-  active when `-a none` disables Animation Pane rows. `--no-animations`
-  disables the sidecar and all page/object motion.
-- The exporter resolves both group ids to final Slide-local PowerPoint shapes,
-  writes names only after Master/Layout processing, then reopens the package
-  and verifies adjacency, Morph by object, one name per slide, and matching
-  OOXML object types. Missing, structural, moved, ambiguous, or mismatched
-  targets fail instead of falling back to automatic Morph matching.
+| Pairing rule | Detail |
+|---|---|
+| Owner | `morph` belongs to the destination; `morph.from` is the immediately preceding stem in export order |
+| Source of pairs | `scaffold` never guesses identity — add pairs from the motion plan after inspecting final direct-root ids |
+| Pair key | Use unique direct-root `<g>` IDs without `!!`. Export names both objects `!!<key>` in the Selection Pane |
+| Eligible endpoints | Pair Slide-local groups. Exclude root primitives, native charts and tables (`graphicFrame`) and structured `data-pptx-placeholder` slots |
+| Destination effect | A destination with pairs sets `effect: morph` explicitly (`morph_by` omitted or `object`; `word`/`character` rejected; a CLI override that changes the effect fails) |
+| Chains | A middle slide may continue an object into another Morph under the same key |
+| Uniqueness | One key never names two objects on a slide; one object never carries two keys; every `!!` key shared by adjacent Morph pages must be declared |
+| Coexistence | Pairing coexists with in-slide animation and survives `-a none`. `--no-animations` suppresses Morph |
+
+### 2.2 On-Demand Sound Selection
+
+**Hard rule — select after motion, materialize after selection**: sound is not a Strategist resource and never appears in `design_spec.md`, `spec_lock.md`, or pre-SVG preparation. After the roster and motion solution are final, and only when a specific cue is selected: read the complete [`sound-vocabulary.md`](../templates/sounds/sound-vocabulary.md), choose one exact id for the auditory job, sync only that id, and reference the project-local `sounds/<namespace>/<file>.wav`. User audio already in the project is referenced by its project-relative path (`.m4a` / `.mp3` / `.wav` for objects, `.wav` for transitions). With no concrete cue job omit `sound` and create no `sounds/`.
+
+```bash
+python3 skills/ppt-master/scripts/sound_sync.py list --query <term>                       # optional exact filtering after the vocabulary is in context
+python3 skills/ppt-master/scripts/sound_sync.py <project_path> <namespace>/<sound_id> [...]  # materialize only the chosen ids
+```
+
+`sound_sync.py` is the only library materialization path; the exporter never reads `templates/sounds/`, and sidecars store paths, not ids.
+
+**Default — silence**: never add sound to demonstrate capability or for coverage; a sound supports a named transition, reveal, confirmation, warning, or gesture after that visual behavior is selected.
+
+**Hard rule — PPTX and MP4 are separate deliveries**: sound fields and read-back prove the PPTX carries the cue, not that PowerPoint's encoder put it in the MP4. A narrated MP4 with cues follows `generate-audio` — mix from the final narrated trace plus final PPTX, or capture the live Slide Show with system audio, never both — and keeps gain/limiter settings out of `animations.json`.
 
 ---
 
 ## 3. Page Transitions
 
-**Reference — not a constraint**: choose a transition from the relationship
-between adjacent pages, not from gallery coverage. Run this playbook before
-selecting a canonical key:
-
-| Pass | Decision |
-|---|---|
-| Relate | Decide whether the destination continues the same object or space, advances in a meaningful direction, opens a new section, or intentionally breaks continuity. |
-| Diagnose | Name the transition's job: neutral continuity, immediate cut, directional progress, object/state continuity, spatial movement, or a deliberate thematic beat. |
-| Select | Use the smallest family that performs that job; keep `fade` when no stronger relationship exists. |
-| Coordinate | Align direction, duration, and recurrence with reading order, narration, and the deck's established motion language. |
-| Stop | Keep `fade` or `none` when another effect adds no meaning; never vary transitions for catalog coverage. |
+**Reference — page relationships**: choose from the relationship between adjacent pages and the tone of the change — relate (same object or space, directional advance, new section, deliberate break), diagnose the job, and coordinate direction, duration, and recurrence with reading order and narration.
 
 | Page relationship | Candidate family |
 |---|---|
 | Ordinary continuation within one section | `fade` |
 | Immediate change with no continuity to preserve | `none` or `cut` |
-| Directional steps, timeline, or layer progression | `push` / `wipe`; use `cover` / `uncover` when an overlay relationship is visible |
-| The same semantic object or scene changes across adjacent pages | `morph`; use §2.1 pairs when identity must be deterministic |
-| Section opening, key reveal, or marked state boundary | Selective `split` / `reveal` / `shape` / `flash` / `random_bars` |
-| A repeated collection advances through one spatial frame | `pan` / `conveyor` / `ferris_wheel`; use the §4.2 Morph carousel when individual cards need deterministic identity |
+| Directional steps, timeline, or layer progression | `push` / `wipe`; `cover` / `uncover` for a visible overlay relationship |
+| The same object or scene changes across adjacent pages | `morph`; §2.1 pairs for deterministic identity |
+| Section opening, key reveal, or marked state boundary | `split` / `reveal` / `shape` / `flash` / `random_bars` |
+| A repeated collection advances through one spatial frame | `pan` / `conveyor` / `ferris_wheel`; the §4.2 Morph carousel for deterministic cards |
 | The viewpoint travels around or through a continuous space | `rotate` / `window` / `orbit` / `fly_through` |
-| The narrative or theme supports a stage, paper, or physical-page metaphor | Selective `fall_over` / `drape` / `curtains` / `wind` / `prestige` / `peel_off` / `page_curl` / `airplane` / `origami` / `doors` |
-| A disruptive beat represents breakage, collapse, or dispersal | Selective `fracture` / `crush` / `dissolve` / `vortex` / `shred` |
-| A marked reveal benefits from a geometric, timed, or textured pattern | Selective `checkerboard` / `blinds` / `clock` / `ripple` / `honeycomb` / `glitter` / `comb` |
-| A card, panel, gallery, or viewpoint visibly turns or changes face | Selective `switch` / `flip` / `gallery` / `cube` / `box` / `zoom` |
-| Unpredictability is itself the requested behavior | `random`; never use it merely to create variety |
+| A stage, paper, or physical-page metaphor | `fall_over` / `drape` / `curtains` / `wind` / `prestige` / `peel_off` / `page_curl` / `airplane` / `origami` / `doors` |
+| Breakage, collapse, or dispersal | `fracture` / `crush` / `dissolve` / `vortex` / `shred` |
+| A geometric, timed, or textured reveal | `checkerboard` / `blinds` / `clock` / `ripple` / `honeycomb` / `glitter` / `comb` |
+| A card, panel, gallery, or viewpoint visibly turns | `switch` / `flip` / `gallery` / `cube` / `box` / `zoom` |
+| Unpredictability itself is requested | `random`; never for variety |
 
-```bash
-# Pick a different effect
-python3 skills/ppt-master/scripts/svg_to_pptx.py <project> -t push --transition-duration 0.6
-
-# Remove the visual transition
-python3 skills/ppt-master/scripts/svg_to_pptx.py <project> -t none
-
-# Auto-advance every 5 seconds (kiosk-style playback)
-python3 skills/ppt-master/scripts/svg_to_pptx.py <project> --auto-advance 5
-
-# Auto-advance with no visual transition
-python3 skills/ppt-master/scripts/svg_to_pptx.py <project> -t none --auto-advance 5
-```
-
-The native registry covers PowerPoint's complete Subtle, Exciting, and Dynamic
-Content gallery: 48 canonical keys. New selection, sidecars, plans, conversion
-traces, and writers use only those keys. Run `pptx_animations.py --list` for
-the categorized identifiers.
-
-Eight old low-level names remain accepted only as compatibility inputs. They
-desugar to a native key plus native `effect_options`: for example, `diamond`
-becomes `shape` with `shape: diamond`, and `wedge` becomes `clock` with
-`style: wedge`. They are never selected for new output.
-
-Effects expose their real PowerPoint Effect Options through
-`transition.effect_options`. Common examples include Push/Wipe direction,
-Morph by object/word/character, Reveal through black, Shape geometry, Page
-Curl direction/pages, Glitter pattern/direction, and Fly Through bounce. Run
-`pptx_animations.py --describe-transition <effect>` for the exact
-effect-specific contract; unknown or inapplicable options fail validation.
-`none` removes the visual effect. Effects that require newer Office namespaces
-carry a real PowerPoint effect in `mc:Choice` and a `fade` fallback for older
-consumers; validation requires the requested primary effect and never accepts
-the fallback as a silent substitute.
-
-Flags:
-
-- `-t/--transition` — native effect name, compatibility input, or `none` for no visual transition. Default: `fade`. `none` does not remove an explicitly configured automatic advance.
-- `--transition-duration` — seconds, default `0.4`.
-- `--auto-advance` — seconds; click remains enabled, so the slide advances on click or when the timer expires. Omit for presenter-controlled advance.
-
-**Hard rule — no silent downgrade**: an unknown transition effect, unsupported Effect Option, or invalid/non-finite duration fails export. It is never replaced by `fade`. Recorded narration keeps the resolved visual transition; `-t none --recorded-narration ...` writes narration-driven advance timing without restoring a visual effect.
+**Registry**: PowerPoint's 48 canonical transition keys (`pptx_animations.py --list`; `--describe-transition <effect>` prints `effect_options`). `transition.sound` (a `.wav` synced under §2.2) may accompany `effect: none`. CLI flags (`svg_to_pptx.py --help`): `-t/--transition` (default `fade`; `none` keeps explicit auto-advance), `--transition-duration` (default `0.4`), `--auto-advance <sec>` (> page animation total; click still advances), `--kiosk` (loop until Escape, ignore click/keys; only timings and hyperlinks advance). Invalid effects, options, or durations fail export with no silent downgrade ([`pptx-transitions.md`](../scripts/docs/pptx-transitions.md)).
 
 ### 3.1 Morph — author an action as the difference between two pages
 
-Morph tweens objects it can match across consecutive slides. That makes it a general mechanism, not just a transition: **any continuous action can be authored as two static pages plus a Morph transition**, with no keyframe timeline anywhere. Duplicate the page, change one property on one object, and PowerPoint interpolates the rest. Use §2.1 explicit pairs when the match must be deterministic.
+Morph tweens matched objects across consecutive slides, so any continuous action is two static pages plus Morph: duplicate the page, change one property, PowerPoint interpolates. Chain three or more pages for extend–hold–retract.
 
-| Change between the two pages | Reads as |
+| Property change | Reads as |
 |---|---|
-| Object sits off-canvas, then on-canvas | Slide-in, drawer pull, card extending |
-| Object rotates | Flip, turn, hinge |
-| Image container scales up | Camera push-in |
-| Scrim opacity drops, or a cut contour grows | Progressive reveal |
-| Same wide image at two `x` offsets | Camera pan (see image-layout-patterns `#C2-01`) |
+| Off-canvas → on-canvas | Slide-in, drawer, card extending |
+| Rotation | Flip, turn, hinge |
+| A scaled image container | Camera push-in |
+| A dropping scrim or growing cut | Progressive reveal |
+| The same wide image at two `x` offsets | Camera pan (`#C2-01`) |
 
-Chain three or more pages to build a sequence — extend, hold, retract — where each page is still an ordinary editable slide.
+**Reference — continuity carriers**: prefer Morphing **meaning-carrying focal subjects** that earn attention — a progress or stage axis advancing to its current stop, a hero figure or equation handing into the next page's headline, a photograph pushing in or panning to a detail crop, or a diagram isolating one subsystem. Bare 2 px accent rules or header bars work only as secondary glue, never as the deck's primary Morph. One pair key can continue through a whole section (§2.1 Chains).
 
-**Hard rule — matching needs compatible object identity, not identical SVG
-geometry**: for generated decks, prefer §2.1 deterministic pairs. The source
-and destination direct-root group ids may differ, and position, size, crop, or
-other visible state is expected to change; both endpoints must still resolve to
-one compatible top-level PowerPoint object kind. Automatic Morph without pairs
-is heuristic and may cross-fade instead of tweening.
+**Hard rule — match object kind and topology**. Pair shape↔shape, picture↔picture or similarly structured group↔group (§2.1). IDs and geometry may differ. A shape paired with a picture or multi-child group cross-fades. Exclude `data-pptx-replace-with="chart"` or `"table"` containers.
 
-**Give text somewhere to come from.** Morph tweens objects present on both pages; text that only exists on the second page can only fade in. The standard fix is to place the *next* page's copy on the current page just outside the canvas (below), and the *previous* page's copy just outside the opposite edge (above). Each block then slides through the frame instead of blinking, and the deck reads as one continuous surface being scrolled. Objects parked outside the canvas are not rendered but must still exist on both pages and be explicitly paired when deterministic identity matters.
+**Off-canvas staging** — To slide text through the frame, stage incoming copy below the canvas and outgoing copy above. Use `s.group(..., morph_staging=True)` only for wholly off-canvas endpoints (raw SVG requires a direct-root `<g id>` with valid `data-pptx-bounds` and `data-pptx-morph-staging="true"`). When Morph is enabled, explicitly pair via the destination’s `morph` block. Reserve `data-pptx-shape-name` for imports.
 
-**When Morph refuses to match**: PowerPoint pairs compatible object kinds; a
-shape and a picture will cross-fade instead of tweening. For generated pages,
-declare the identity through the destination slide's `morph` block (§2.1).
-The exporter writes the shared `!!<key>` name after structure processing and
-reads the package back. Do not author `data-pptx-shape-name` for this purpose;
-that attribute remains importer metadata for mirror/preserve packages
-([`svg-effects.md`](./svg-effects.md) §6.6).
-
-**Not supported — Slide Zoom / Summary Zoom.** Click-to-jump navigation built on PowerPoint's Zoom objects (the "click a portrait, zoom into that section" pattern) has no exporter path. Build click-driven navigation with `trigger_shape` on ordinary object animations instead, or with plain hyperlinks.
-
-**No 3D**: perspective rotation, extrusion, and shear are outside the SVG contract — `skewX` / `skewY` and shear matrices fail closed ([`svg-effects.md`](./svg-effects.md) §6.8). Build the same impression with 2D means — offset, scale, overlap, and per-facet lightness — rather than attempting a 3D tilt.
+**Not supported**: Slide Zoom / Summary Zoom (build click navigation with `trigger_shape` or hyperlinks) and 3D — perspective, extrusion, and shear fail closed ([`svg-effects.md`](./svg-effects.md) §6.8); build the impression with offset, scale, overlap, and per-facet lightness.
 
 ---
 
 ## 4. Per-Element Animations
 
-Off by default — enable deck-wide with `-a auto` (or another effect). Once enabled, three Start modes are available — these mirror PowerPoint's animation-pane "Start" dropdown:
+**CLI** — Enable deck-wide builds with `-a auto` or a canonical key such as `--animation entrance_fade`. Defaults are `--animation-duration` 0.4s and `--animation-stagger` 0.2s (`after-previous` only). Select a sidecar with `--animation-config <file>`. See `svg_to_pptx.py --help`.
 
-- **`on-click`** — entering a slide → first click reveals the first semantic group; each subsequent click reveals the next group in z-order. Suits live presentations where the speaker paces reveals. Forbidden with `--recorded-narration` because video-ready exports need click-free playback.
-- **`with-previous`** — all groups start together on slide entry, playing their object animation in parallel. Stagger ignored.
-- **`after-previous`** (default) — first group fires on slide entry, subsequent groups cascade after the previous one finishes, with `--animation-stagger` extra spacing. Suits kiosk playback, recorded walkthroughs, or anyone who wants visual flow without clicking.
+**Reference — object lifecycle**: decide what is visible before and after the audience's attention shifts, then match the preset family to that change.
 
-Enable with `-a auto`, select a canonical effect with
-`--animation entrance_fade`, and choose Start behavior with
-`--animation-trigger on-click|with-previous|after-previous`.
+| Page action | Native choices and useful controls |
+|---|---|
+| Hold a visible unit steady | No row under the normal `none` default (or legacy `effect: none` to suppress inheritance) |
+| Introduce an absent unit | `entrance_*`, e.g. `entrance_fade`, `entrance_wipe` / `entrance_fly` (`direction`), `entrance_split`, `entrance_expand`, `entrance_stretch`, `entrance_dissolve`, `entrance_zoom`, `entrance_rise_up`, `entrance_peek` |
+| Revisit or spotlight a visible unit | `emphasis_*`, e.g. `emphasis_grow_shrink` (`size`, `auto_reverse`), `emphasis_teeter`, `emphasis_flash_bulb`, `emphasis_bold_flash`, `emphasis_shimmer`, `emphasis_spin` (`amount`), `emphasis_change_fill_color` (`color`), `emphasis_change_font_color` (`color`) |
+| Trace a trajectory within the page | `path_*`, e.g. `path_right` / `path_left` / `path_up` / `path_down` / `path_arc_right` (`relative`); preset travel is fixed — use two authored pages + Morph when exact registration is needed |
+| Retire or replace a visible unit | `exit_*`, e.g. `exit_fade`, `exit_dissolve`, `exit_fly`, `exit_zoom`, `exit_wipe`, or `after_effect: {"type": "dim", "color": "#RRGGBB"}` / `"hide"` |
+| Change one unit across multiple beats | `effects[]` gives the same group ordered successive duties, e.g. enter → move → emphasize → exit (§2) |
+| Let the audience choose what to reveal | `trigger_shape` binds an animation row (`trigger: "on-click"`) to clicking a separate visible control group (§4.2) |
 
-PowerPoint's separate **Trigger → On Click of** behavior uses row-specific
-`trigger_shape`. It links that row to another top-level group while unlinked
-rows keep the slide Start mode; it is not a fourth deck-wide Start mode.
+**Registry**: **203 native object presets** — `entrance_*`, `emphasis_*`, `path_*`, `exit_*` (`pptx_animations.py --list` prints the categorized keys; `--describe <effect>` prints exact options). Modes (`auto`, `mixed`, `random`) supply generic entrances only and never select emphasis, path, or exit. Full flags, grammar, and narration interactions: [`pptx-animations.md`](../scripts/docs/pptx-animations.md) §3, §8.
 
-**Mandatory — lifecycle before effect selection**: start from `static`, then
-classify semantic `initial → action → end` before choosing an effect. Generic
-staged reveals normally use `enter`; narrower communication jobs select their
-matching lifecycle instead.
+| Start (`--animation-trigger`) | Behavior |
+|---|---|
+| `on-click` | Presenter advances the main sequence (use when click-paced reveals are requested); forbidden with `--recorded-narration` |
+| `with-previous` | One coordinated beat (for simultaneous cues or readable sibling waves via `delay`); stagger ignored |
+| `after-previous` | Default click-free cascade between sequential beats with `--animation-stagger` |
 
-| Duty | State contract | Use when | Effect family |
-|---|---|---|---|
-| `static` | present → hold as reference → present | Motion adds no clarity or intended feeling | No row; legacy `effect: none` only suppresses inheritance |
-| `enter` | absent → introduce → present | Information should be withheld, ordered, or revealed with narration | `entrance_*`; modes only for generic reveal |
-| `emphasize` | present → redirect attention → present/altered | An already visible object must regain attention or show a local change; never substitute for its first reveal | Explicit `emphasis_*` |
-| `move` | state/position A → progress → state/position B | The trajectory carries spatial or causal meaning, or §4.1 adopts subordinate ambient motion; use Morph for cross-page continuity | Explicit `path_*`, or endpoint pages + Morph |
-| `exit` | present → retire → absent | The same slide must remove, replace, or make room for content; an ordinary page change needs no object exit | Explicit `exit_*` |
-
-Entrance is the common opt-in family for staged information, not a deck or
-category quota. A unit may use several ordered `effects[]` rows only when it
-has several real lifecycle duties.
-
-The registry exposes two layers:
-
-- **203 PowerPoint-native object presets**: 53 `entrance_*` presets, 33
-  `emphasis_*` effects, 64 `path_*` motion paths, and 53 `exit_*` effects.
-  Examples include `entrance_bounce`, `emphasis_spin`, `path_circle`, and
-  `exit_faded_zoom`. Each native key carries the complete PowerPoint-authored
-  behavior tree, not a generic filter approximation.
-- **29 legacy compatibility inputs**, listed by `--list`; new output never
-  selects them.
-
-Run the registry command for the exact categorized key list:
-
-```bash
-python3 skills/ppt-master/scripts/pptx_animations.py --list
-```
-
-Compatibility names normalize before selection and writing: for example,
-`fade` resolves to `entrance_fade`; every old Fly direction name resolves to
-`entrance_fly`; every old Wipe direction name resolves to `entrance_wipe`; and
-`cut` resolves to `entrance_appear` because current PowerPoint has no separate
-Cut object effect. Directional aliases preserve their old direction through
-`effect_options`; legacy `wheel` maps to `entrance_wheel` with four spokes.
-These names are accepted only as compatibility inputs.
-Automatic selection, new sidecars, conversion traces, and writers use
-canonical keys.
-
-The native keys mirror the object-capable `MsoAnimEffect` surface. The four
-media commands—play, pause, stop, and play from bookmark—are not object effects
-for SVG groups and remain owned by the audio/video workflows.
-
-- `auto` handles generic `enter` duties only and maps semantic ids to canonical entrances: charts/tables/timelines use
-  `entrance_wipe`; cards/steps use `entrance_fly`; titles/takeaways use
-  `entrance_fade`; image-like ids cycle a richer pool; unmatched ids cycle
-  fade/wipe/fly/zoom.
-- `mixed` (legacy mode name) handles generic `enter` duties only and is
-  deterministic. The first animated group on each
-  slide uses `entrance_fade`; later groups cycle through a 16-effect canonical
-  PowerPoint entrance pool across the deck. The mode name remains compatible;
-  it no longer selects hand-authored compatibility rows.
-- `random` handles generic `enter` duties only and samples from the same
-  canonical PowerPoint entrance pool.
-  Resolution is seeded from the effective deck input, so the same input
-  produces the same choices; `--conversion-trace` records every resolved effect
-  when diagnostics are enabled.
-
-`entrance_appear` is excluded from every variation pool because it has no
-visible motion. `auto`, `mixed`, and `random` never satisfy an adopted
-`emphasize`, `move`, or `exit` duty; those require explicit canonical effects.
-
-Flags: `-a/--animation` selects effect/mode; `--animation-trigger` selects Start;
-`--animation-duration` and `--animation-stagger` control base timing;
-`--animation-config` selects a sidecar; `--no-animations` disables page/object
-motion but preserves narration audio and recorded advance timing.
-
-> Note: `--recorded-narration` rejects `on-click` and `trigger_shape`. When either animation sidecar exists, narrated export selects `narration_animations.json`; canonical `animations.json` without that derived file remains a synchronization error. Without sidecars, pass `--inherit-motion-from <base_postflight_report>` for the base deck motion. Pass `--animation-config animations.json` for canonical animation, or `--no-animations` to remove page and object motion.
+A shared Start rhythm supports continuity across a slide (mix freely for simultaneous or presenter-controlled beats). Row-specific `trigger_shape` uses PowerPoint's separate Trigger → On Click of.
 
 ### 4.1 Slow ambient motion — the page that breathes
 
-**Reference — not a constraint**: ambient motion can keep a static page from
-feeling frozen when it remains visually subordinate to the message. A common
-starting recipe is `path_left` or `path_right` on a background image, started
-`with-previous` and paced much more slowly than a content reveal. The same
-principle may suit another atmospheric or non-information-bearing layer. Choose
-duration, distance, and moving-object count from the composition and delivery
-context.
-
-Keep a full-bleed moving image covering the canvas at both endpoints; exposing
-the slide beneath it is a visible failure.
-
-It pairs naturally with a fixed foreground: with image-layout-patterns `#M1-07`, the scrim and its cut contour stay locked while the world moves behind the cuts, which reads as looking through windows rather than as a sliding photo. The same logic applies to `#M1-10` and `#P1-09`.
-
-Motion remains subordinate: avoid competing ambient paths or movement that
-reduces the readability of body copy or data. Multiple coordinated layers are
-valid when they express one intentional depth or atmosphere relationship.
+**Reference — ambient motion** — Use grouped `g.photo()` for moving backgrounds and `s.bg_photo()` for static ones. A slow `with-previous` `path_left` / `path_right` moves imagery beneath fixed text, scrims and cuts (`#M1-07`, `#M1-10`, `#P1-09`). Match overscan to preset travel (e.g. `0.25` canvas width) for full bleed at both ends. Use Morph for exact registration.
 
 ### 4.2 Recurring recipes
 
-Four combinations that recur constantly in authored decks. Each is built from
-mechanisms already defined above — none needs a new capability.
-
-**Carousel** (Morph, §2.1 and §3.1) — hold a fixed row of card frames and rotate the *content* through them: on each page every image advances one position, so the card at centre changes while the frames stay put. Explicitly pair each moving content unit across adjacent pages; the fixed frames stay static and need no pair. Scales to any number of images with one page each.
-
-**Odometer / counting numerals** (morph or motion path) — build a vertical strip of digits 0–9 and show one through a fixed window formed by background-filled rectangles above and below ([`image-layout-patterns.md`](./image-layout-patterns.md) `#M1-08`). Shift the strip so the target digit lands in the window, then either morph between two pages or run a `path_up` motion on the strip. A small stagger, such as `0.1s`, can make digit columns settle in sequence; synchronized motion is also valid when it fits the intended rhythm.
-
-**Parallax depth** (morph) — move a background layer a *short* distance and a foreground layer a longer one between two pages. The differing travel is read as depth. Keep both layers' z-order identical on both pages; a layer that changes stacking between pages breaks the tween and the transition jumps.
-
-**Flip-card / click-to-reveal** (`trigger_shape`, §4) — pair a face group and a back group at the same position, give the face an exit and the back an entrance, and set the back's `trigger_shape` to the face's id. Clicking the face plays both. This is the supported route for click-driven interaction; PowerPoint's Zoom objects are not (§3.1).
+- **Carousel** (Morph, §2.1/§3.1): hold a fixed row of card frames and rotate content through them one position per page, pairing each moving content unit; frames stay static and unpaired.
+- **Odometer** (Morph or path): shift a vertical 0–9 strip behind a stationary window (`#M1-08`). Pair aligned states with Morph for exact digit registration; `path_up` works only when the preset travel matches the digit spacing.
+- **Parallax depth** (Morph): move the background a short distance and the foreground a longer one; keep z-order identical on both pages or the tween jumps.
+- **Click to reveal** (`trigger_shape`): place a visible question or control group and a separately grouped answer in non-overlapping areas on the same slide; bind the answer's `entrance_*` (and optional `after_effect` or companion target row) with `trigger: "on-click"` and `trigger_shape` set to the control's id (distinct from the animated target and free of hyperlinks).
 
 ---
 
 ## 5. Anchor Logic — Top-Level `<g id="...">`
 
-Per-element animations are anchored on **top-level `<g id="...">` content
-groups** in the SVG (e.g. `<g id="cover-title">`, `<g id="card-1">`). IDs must
-be unique within the page. A backward-compatible single-effect group produces
-one Animation Pane row; `effects[]` may produce several ordered rows targeting
-the same PowerPoint shape. Each row inherits the slide Start mode unless it
-declares its own `trigger`. Nested implementation groups may remain anonymous
-because the sidecar does not target them.
+Animations anchor on unique top-level `<g id>` content groups (`cover-title`, `card-1`). A single-effect group yields one Animation Pane row, `effects[]` several, each inheriting the slide Start unless it declares `trigger`; nested groups stay anonymous and untargeted.
 
-**Hard rule — existing groups are not custom-animation intent**: the
-pre-existing SVG hierarchy is implementation evidence, not an authoritative
-motion plan. During the custom-animation stage, derive one group per logical
-motion unit from claims, comparisons, sequence, causality, and narration beats;
-split coarse wrappers and merge fragmented atoms when needed, then use
-`list-groups` only after that rewrite. This is also the granularity PowerPoint
-uses for group-select / group-move. Do not split or merge units to hit a target
-count.
+For first-pass units follow [`shared-standards-core.md`](./shared-standards-core.md) §4.3. For candidate planning and local repairs follow [`customize-animations`](../workflows/stages/customize-animations.md) §2.
 
-**Chrome stays static.** `data-pptx-layer` and explicit static
-role/placeholder markers are absolute. For marker-free legacy SVGs, chrome-like
-ids (background, header/footer, decor, watermark, page number, nav, logo, rule)
-are skipped; an explicit sidecar entry may override only this name heuristic.
-Keep wrappers and use `effect: none` for static content.
+**Static layers** — Structural `data-pptx-layer` groups and promoted full-canvas background rectangles cannot animate. Hidden groups (`display="none"`, `visibility="hidden"` or zero opacity) do not export. Hyperlinked groups cannot serve as `trigger_shape` sources.
 
-**Fallback for flat SVGs** (no top-level `<g>` wrappers, only raw `<rect>` / `<text>` / `<path>` at the root):
+**Chrome** — Static role/placeholder markers and chrome IDs exclude groups from automatic motion and scaffolding. Name eligible groups explicitly in the sidecar for effects such as background pans (§4.1). Check `list-groups` for classifications including background, header/footer, decor, watermark, page number, nav, logo, `rule` and `hairline-rule` (`commit-rule` remains content).
 
-- ≤ 8 visible top-level primitives → each becomes one anchor (capped to avoid 70+ atom cascades on dense pages).
-- > 8 → animation is skipped on that slide. The slide still renders, just without object animation.
-
-Executors should wrap logical sections in `<g id>` regardless of whether you plan to animate. [`shared-standards-core.md`](./shared-standards-core.md) requires it.
+**Fallback** — Without a top-level group, automatic animation can target up to 8 eligible root primitives. More than 8 disables fallback.
 
 ---
 
-## 6. Validation and Read-Back
+## 6. Video Adaptation & Limitations
 
-Animation configuration is strict. Export fails on an unknown effect, mode, or
-trigger; invalid timing/order values; a missing slide/group/`trigger_shape`
-reference; a self-trigger; or any attempt to animate or trigger from a
-structural layer. These errors never downgrade or silently omit a target.
+Video renderers consume the resolved conversion trace through `video_motion_plan.py` ([`video-motion-plan.md`](../scripts/docs/video-motion-plan.md)), never a raw sidecar; the plan locks identity, order, effect, direction, and timing. Validation, read-back, and reverse import rules live in [`pptx-animations.md`](../scripts/docs/pptx-animations.md) §6 and [`pptx-transitions.md`](../scripts/docs/pptx-transitions.md) §6.
 
-Generated export reads each slide's timing tree back and checks row count/order,
-including repeated rows on one shape, trigger, trigger shape, shape target,
-preset class, resolved effect tuple, native behavior signature, duration, and
-timeline offset. Package validation then checks root
-timing placement, unique and valid `p:cTn` ids, and every `p:spTgt` reference.
-Deterministic Morph additionally checks the final adjacent slide parts for the
-requested `!!` names, one-to-one uniqueness, compatible object types, and a
-real Morph-by-object transition on the destination.
-The writer does not emit `p:bldP` for groups or pictures. Direct-PPTX preserve
-mode tolerates unchanged legacy group/picture `p:bldP` rows from earlier PPT
-Master exports; new generated packages remain strict.
-
-Narration injection preserves animation and updates both p14 Choice/Fallback
-when bounce timing is present; unsupported nested timing fails safely.
-Direct-PPTX routes fingerprint source
-object-animation timing before and after their allowed edits, then run
-structural package validation; they do not author or normalize animation
-effects.
-
----
-
-## 7. Video Adaptation Contract
-
-Video renderers consume the resolved conversion trace through
-`video_motion_plan.py`, never a raw sidecar or delay-only inference. The plan
-locks identity, order, effect, direction, and timing; video may refine only its
-declared renderer parameters. Unsupported families fail visibly. See
-[`video-motion-plan.md`](../scripts/docs/video-motion-plan.md).
-
----
-
-## 8. Limitations
-
-- Generated animation belongs to the native PPTX built from `svg_output/`.
-  `svg_final/` is a static preview, and inserting it as one SVG picture does
-  not create object anchors.
-- PowerPoint OOXML is the compatibility target; other presentation apps may
-  reinterpret individual native behavior trees.
-- Direct-PPTX routes preserve unknown transition `AlternateContent`; timing
-  edits keep Choice and Fallback advance attributes synchronized.
-
----
-
-## 9. Implementation References
-
-See [`svg-pipeline.md`](../scripts/docs/svg-pipeline.md),
-[`pptx-transitions.md`](../scripts/docs/pptx-transitions.md),
-[`pptx-animations.md`](../scripts/docs/pptx-animations.md), and
-[`video-motion-plan.md`](../scripts/docs/video-motion-plan.md).
+- Generated animation belongs to the native PPTX built from `svg_output/`; `svg_final/` is static and inserting it creates no anchors.
+- PowerPoint OOXML is the compatibility target; other apps may reinterpret behavior trees.
+- PowerPoint's MP4 encoder may drop transition and object sounds, so sound-enabled MP4 uses the post-export mix or the capture contract.

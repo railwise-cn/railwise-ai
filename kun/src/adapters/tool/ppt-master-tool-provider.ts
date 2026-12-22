@@ -27,9 +27,12 @@ const MAX_EXPORT_OUTPUT_BYTES = 2 * 1024 * 1024
 const EXPORT_TIMEOUT_MS = 5 * 60 * 1000
 const CANVAS_FORMATS = ['ppt169', 'ppt43'] as const
 const SOURCE_DIRECTORIES = ['output', 'final'] as const
+const QUICK_VERIFY_MODES = ['auto', 'quick', 'guided'] as const
+const MAX_REFERENCE_DECKS = 20
 
 type CanvasFormat = typeof CANVAS_FORMATS[number]
 type SourceDirectory = typeof SOURCE_DIRECTORIES[number]
+type QuickVerifyMode = typeof QUICK_VERIFY_MODES[number]
 
 export type PptMasterExportRunnerInput = {
   workspaceRoot: string
@@ -39,10 +42,19 @@ export type PptMasterExportRunnerInput = {
   outputPath: string
   source: SourceDirectory
   format: CanvasFormat
+  draft?: boolean
+  publishDraft?: boolean
+  alsoPdf?: boolean
   signal: AbortSignal
 }
 
-export type PptMasterExportRunner = (input: PptMasterExportRunnerInput) => Promise<void>
+export type PptMasterExportRunnerResult = {
+  outputPath?: string
+  reportPath?: string
+  pdfPath?: string
+} | void
+
+export type PptMasterExportRunner = (input: PptMasterExportRunnerInput) => Promise<PptMasterExportRunnerResult>
 
 export type PptMasterQualityCheckRunner = (input: {
   workspaceRoot: string
@@ -53,11 +65,34 @@ export type PptMasterQualityCheckRunner = (input: {
   signal: AbortSignal
 }) => Promise<{ exitCode: number; reportPath?: string; report?: unknown }>
 
+export type PptMasterQuickVerifyRunner = (input: {
+  workspaceRoot: string
+  projectPath: string
+  mode: QuickVerifyMode
+  skipPreview: boolean
+  skipExpand: boolean
+  projectManagerScriptPath?: string
+  pythonCommand?: string
+  signal: AbortSignal
+}) => Promise<{ exitCode: number; receipt?: unknown; stdout?: string }>
+
+export type PptMasterInspectReferenceRunner = (input: {
+  workspaceRoot: string
+  projectPath: string
+  referencePaths: string[]
+  skipPreview: boolean
+  projectManagerScriptPath?: string
+  pythonCommand?: string
+  signal: AbortSignal
+}) => Promise<{ exitCode: number; receipt?: unknown; stdout?: string }>
+
 export type PptMasterToolProviderOptions = {
   skillRoot?: string
   pythonCommand?: string
   runner?: PptMasterExportRunner
   qualityCheckRunner?: PptMasterQualityCheckRunner
+  quickVerifyRunner?: PptMasterQuickVerifyRunner
+  inspectReferenceRunner?: PptMasterInspectReferenceRunner
   beforeMutation?: (input: {
     absolutePath: string
     relativePath: string
@@ -102,6 +137,18 @@ export function buildPptMasterToolProviders(
         qualityScriptPath: skillRoot ? join(skillRoot, 'scripts', 'svg_quality_checker.py') : '',
         pythonCommand: options.pythonCommand ?? defaultPythonCommand(),
         runner: options.qualityCheckRunner ?? runPptMasterQualityCheck,
+        beforeMutation: options.beforeMutation
+      }),
+      createPptMasterQuickVerifyTool({
+        projectManagerScriptPath: skillRoot ? join(skillRoot, 'scripts', 'project_manager.py') : '',
+        pythonCommand: options.pythonCommand ?? defaultPythonCommand(),
+        runner: options.quickVerifyRunner ?? runPptMasterQuickVerify,
+        beforeMutation: options.beforeMutation
+      }),
+      createPptMasterInspectReferenceTool({
+        projectManagerScriptPath: skillRoot ? join(skillRoot, 'scripts', 'project_manager.py') : '',
+        pythonCommand: options.pythonCommand ?? defaultPythonCommand(),
+        runner: options.inspectReferenceRunner ?? runPptMasterInspectReference,
         beforeMutation: options.beforeMutation
       })
     ]
@@ -339,7 +386,7 @@ function createPptMasterExportTool(input: {
 }) {
   return LocalToolHost.defineTool({
     name: 'ppt_master_export',
-    description: 'Export a PPT Master project containing svg_output/ or svg_final/ into a real PowerPoint .pptx file. Run ppt_master_quality_check with stage="final" first and fix blocking issues. HTML is not a valid substitute.',
+    description: 'Export a PPT Master project containing svg_output/ or svg_final/ into a real PowerPoint .pptx file. Supports normal export, staged draft export (`draft: true`), and promoting a verified staged draft (`publish_draft: true`). Run ppt_master_quick_verify or ppt_master_quality_check first and fix blocking issues. HTML is not a valid substitute.',
     toolKind: 'file_change',
     inputSchema: {
       type: 'object',
@@ -350,7 +397,7 @@ function createPptMasterExportTool(input: {
         },
         output_path: {
           type: 'string',
-          description: 'Optional workspace-relative .pptx output path.'
+          description: 'Optional workspace-relative .pptx output path (not used with draft or publish_draft).'
         },
         source: {
           type: 'string',
@@ -361,6 +408,18 @@ function createPptMasterExportTool(input: {
           type: 'string',
           enum: [...CANVAS_FORMATS],
           description: 'PowerPoint canvas aspect ratio.'
+        },
+        draft: {
+          type: 'boolean',
+          description: 'Stage validation/preview/draft.pptx and its report via --draft without publishing.'
+        },
+        publish_draft: {
+          type: 'boolean',
+          description: 'Publish the verified validation/preview/draft.pptx into exports/ via --publish-draft.'
+        },
+        also_pdf: {
+          type: 'boolean',
+          description: 'When publish_draft=true, also publish validation/preview/draft.pdf alongside the PPTX.'
         }
       },
       required: ['project_path'],
@@ -380,14 +439,93 @@ function createPptMasterExportTool(input: {
         const projectInfo = await stat(project.absolutePath)
         if (!projectInfo.isDirectory()) throw new Error('invalid_project: project_path must be a directory')
 
+        const draft = args.draft === true
+        const publishDraft = args.publish_draft === true
+        const alsoPdf = args.also_pdf === true
+        if (draft && publishDraft) {
+          throw new Error('invalid_input: draft and publish_draft are mutually exclusive')
+        }
+        if (alsoPdf && !publishDraft) {
+          throw new Error('invalid_input: also_pdf requires publish_draft')
+        }
+        const explicitOutputPath = optionalString(args.output_path)
+        if ((draft || publishDraft) && explicitOutputPath) {
+          throw new Error('invalid_input: output_path cannot be combined with draft or publish_draft')
+        }
+
         const source = enumValue(args.source, SOURCE_DIRECTORIES, 'output')
         const format = enumValue(args.format, CANVAS_FORMATS, 'ppt169')
+
+        if (publishDraft) {
+          const exportsDir = await resolveWorkspacePath(join(project.absolutePath, 'exports'), context, 'write')
+          assertCanWritePath(exportsDir.absolutePath, context)
+          await input.beforeMutation?.({
+            absolutePath: exportsDir.absolutePath,
+            relativePath: exportsDir.relativePath,
+            workspaceRoot: context.workspace,
+            threadId: context.threadId,
+            turnId: context.turnId
+          })
+          const runnerResult = await input.runner({
+            workspaceRoot: context.workspace,
+            pythonCommand: input.pythonCommand,
+            scriptPath: canonicalScriptPath,
+            projectPath: project.absolutePath,
+            outputPath: '',
+            source,
+            format,
+            draft: false,
+            publishDraft: true,
+            alsoPdf,
+            signal: context.abortSignal
+          })
+          const publishedCandidate = runnerResult?.outputPath
+            ? (isAbsolute(runnerResult.outputPath)
+              ? runnerResult.outputPath
+              : resolve(context.workspace, runnerResult.outputPath))
+            : await findLatestPptxInDirectory(exportsDir.absolutePath)
+          if (!publishedCandidate) {
+            throw new Error('ppt_master_export_failed: publish_draft did not produce a .pptx file under exports/')
+          }
+          const verifiedOutput = await resolveWorkspacePath(publishedCandidate, context, 'write')
+          const outputInfo = await stat(verifiedOutput.absolutePath)
+          if (!outputInfo.isFile() || outputInfo.size === 0) {
+            throw new Error('ppt_master_export_failed: published draft is not a valid .pptx file')
+          }
+          if (outputInfo.size > MAX_PPTX_BYTES) {
+            throw new Error(`resource_limit: exported PPTX exceeds ${MAX_PPTX_BYTES} bytes`)
+          }
+          const sha256 = await hashFile(verifiedOutput.absolutePath)
+          return {
+            output: {
+              ok: true,
+              format: 'pptx',
+              publishedDraft: true,
+              path: verifiedOutput.relativePath,
+              ...(runnerResult?.reportPath ? { reportPath: runnerResult.reportPath } : {}),
+              ...(runnerResult?.pdfPath ? { pdfPath: runnerResult.pdfPath } : {}),
+              sha256,
+              generatedFiles: [{
+                name: basename(verifiedOutput.absolutePath),
+                path: verifiedOutput.relativePath,
+                relativePath: verifiedOutput.relativePath,
+                absolutePath: verifiedOutput.absolutePath,
+                sha256,
+                mimeType: PPTX_MIME_TYPE,
+                byteSize: outputInfo.size
+              }]
+            }
+          }
+        }
+
         const sourceFolder = source === 'final' ? 'svg_final' : 'svg_output'
         const svgDirectory = await resolveWorkspacePath(join(project.absolutePath, sourceFolder), context)
         await validateSvgDirectory(svgDirectory.absolutePath, context)
 
         const defaultOutputName = `${safeOutputStem(basename(project.absolutePath))}.pptx`
-        const rawOutputPath = optionalString(args.output_path) || join(project.relativePath, defaultOutputName)
+        const rawOutputPath = draft
+          ? join(project.relativePath, 'validation', 'preview', 'draft.pptx')
+          : explicitOutputPath || join(project.relativePath, defaultOutputName)
         if (extname(rawOutputPath).toLowerCase() !== '.pptx') {
           throw new Error('invalid_output: output_path must end in .pptx')
         }
@@ -411,6 +549,7 @@ function createPptMasterExportTool(input: {
           outputPath: output.absolutePath,
           source,
           format,
+          ...(draft ? { draft: true } : {}),
           signal: context.abortSignal
         })
         const outputInfo = await stat(output.absolutePath)
@@ -426,6 +565,7 @@ function createPptMasterExportTool(input: {
           output: {
             ok: true,
             format: 'pptx',
+            ...(draft ? { draft: true } : {}),
             path: verifiedOutput.relativePath,
             sha256,
             generatedFiles: [{
@@ -505,6 +645,200 @@ function createPptMasterQualityCheckTool(input: {
           warningCount: summary.warningCount,
           issues: summary.issues
         }
+      }
+    })
+  })
+}
+
+function createPptMasterQuickVerifyTool(input: {
+  projectManagerScriptPath: string
+  pythonCommand: string
+  runner: PptMasterQuickVerifyRunner
+  beforeMutation?: PptMasterToolProviderOptions['beforeMutation']
+}) {
+  return LocalToolHost.defineTool({
+    name: 'ppt_master_quick_verify',
+    description: 'Run PPT Master v8.0.0 `project_manager.py quick-verify` to expand inline declarations, check SVG quality, stage validation/preview/draft.pptx, and run delivery checks without publishing.',
+    toolKind: 'file_change',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_path: {
+          type: 'string',
+          description: 'Workspace-relative PPT Master project directory.'
+        },
+        mode: {
+          type: 'string',
+          enum: [...QUICK_VERIFY_MODES],
+          description: 'Verification mode (`auto` selects Guided Mode when spec_lock.md exists, else Quick Mode).'
+        },
+        skip_preview: {
+          type: 'boolean',
+          description: 'Skip optional LibreOffice PDF/ODP rendering.'
+        },
+        skip_expand: {
+          type: 'boolean',
+          description: 'Skip scanning and expanding inline SVG declarations.'
+        }
+      },
+      required: ['project_path'],
+      additionalProperties: false
+    },
+    policy: 'auto',
+    shouldAdvertise: (context) => context.activeSkillIds?.includes('ppt-master') === true,
+    execute: async (args, context) => withToolBoundary(async () => {
+      try {
+        const project = await resolveWorkspacePath(requiredString(args.project_path, 'project_path'), context, 'write')
+        const projectInfo = await stat(project.absolutePath)
+        if (!projectInfo.isDirectory()) {
+          throw new Error('invalid_project: project_path must be a directory')
+        }
+        const mode = enumValue(args.mode, QUICK_VERIFY_MODES, 'auto')
+        const skipPreview = args.skip_preview === true
+        const skipExpand = args.skip_expand === true
+        const draftTarget = await resolveWorkspacePath(
+          join(project.absolutePath, 'validation', 'preview', 'draft.pptx'),
+          context,
+          'write'
+        )
+        assertCanWritePath(draftTarget.absolutePath, context)
+        await input.beforeMutation?.({
+          absolutePath: draftTarget.absolutePath,
+          relativePath: draftTarget.relativePath,
+          workspaceRoot: context.workspace,
+          threadId: context.threadId,
+          turnId: context.turnId
+        })
+        const result = await input.runner({
+          workspaceRoot: context.workspace,
+          projectPath: project.absolutePath,
+          mode,
+          skipPreview,
+          skipExpand,
+          projectManagerScriptPath: input.projectManagerScriptPath,
+          pythonCommand: input.pythonCommand,
+          signal: context.abortSignal
+        })
+        const receipt = result.receipt && typeof result.receipt === 'object'
+          ? result.receipt as Record<string, unknown>
+          : undefined
+        const status = typeof receipt?.status === 'string' ? receipt.status : (result.exitCode === 0 ? 'passed' : 'failed')
+        const ok = result.exitCode === 0 && status === 'passed'
+        return {
+          output: {
+            ok,
+            mode: typeof receipt?.mode === 'string' ? receipt.mode : mode,
+            exitCode: result.exitCode,
+            status,
+            ...(typeof receipt?.failed_step === 'string' ? { failedStep: receipt.failed_step } : {}),
+            ...(typeof receipt?.error === 'string' ? { error: receipt.error } : {}),
+            ...(existsSync(draftTarget.absolutePath) ? { draftPath: draftTarget.relativePath } : {}),
+            ...(receipt ? { receipt } : {})
+          }
+        }
+      } catch (error) {
+        throw codedPptError(error, 'ppt_master_quick_verify_failed')
+      }
+    })
+  })
+}
+
+function createPptMasterInspectReferenceTool(input: {
+  projectManagerScriptPath: string
+  pythonCommand: string
+  runner: PptMasterInspectReferenceRunner
+  beforeMutation?: PptMasterToolProviderOptions['beforeMutation']
+}) {
+  return LocalToolHost.defineTool({
+    name: 'ppt_master_inspect_reference',
+    description: 'Run PPT Master v8.0.0 `project_manager.py inspect-reference` to summarize visual cues (colors, fonts, layouts, reusable images) from one or more reference .pptx files under analysis/reference_decks/.',
+    toolKind: 'file_change',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_path: {
+          type: 'string',
+          description: 'Workspace-relative PPT Master project directory.'
+        },
+        reference_paths: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          maxItems: MAX_REFERENCE_DECKS,
+          description: 'Workspace-relative paths to reference .pptx files.'
+        },
+        skip_preview: {
+          type: 'boolean',
+          description: 'Skip optional LibreOffice preview contact sheet rendering.'
+        }
+      },
+      required: ['project_path', 'reference_paths'],
+      additionalProperties: false
+    },
+    policy: 'auto',
+    shouldAdvertise: (context) => context.activeSkillIds?.includes('ppt-master') === true,
+    execute: async (args, context) => withToolBoundary(async () => {
+      try {
+        const project = await resolveWorkspacePath(requiredString(args.project_path, 'project_path'), context, 'write')
+        const projectInfo = await stat(project.absolutePath)
+        if (!projectInfo.isDirectory()) {
+          throw new Error('invalid_project: project_path must be a directory')
+        }
+        if (!Array.isArray(args.reference_paths) || args.reference_paths.length === 0 || args.reference_paths.length > MAX_REFERENCE_DECKS) {
+          throw new Error(`invalid_input: reference_paths must contain between 1 and ${MAX_REFERENCE_DECKS} .pptx paths`)
+        }
+        const resolvedRefs: string[] = []
+        for (const item of args.reference_paths) {
+          const rawRef = requiredString(item, 'reference_paths')
+          if (extname(rawRef).toLowerCase() !== '.pptx') {
+            throw new Error(`invalid_input: reference path must end in .pptx: ${rawRef}`)
+          }
+          const resolved = await resolveWorkspacePath(rawRef, context)
+          const refInfo = await lstat(resolved.absolutePath)
+          if (!refInfo.isFile() || refInfo.isSymbolicLink() || refInfo.size > MAX_PPTX_BYTES) {
+            throw new Error(`unsafe_path: reference deck must be a regular .pptx file under ${MAX_PPTX_BYTES} bytes`)
+          }
+          resolvedRefs.push(resolved.absolutePath)
+        }
+        const skipPreview = args.skip_preview === true
+        const indexTarget = await resolveWorkspacePath(
+          join(project.absolutePath, 'analysis', 'reference_decks', 'index.json'),
+          context,
+          'write'
+        )
+        assertCanWritePath(indexTarget.absolutePath, context)
+        await input.beforeMutation?.({
+          absolutePath: indexTarget.absolutePath,
+          relativePath: indexTarget.relativePath,
+          workspaceRoot: context.workspace,
+          threadId: context.threadId,
+          turnId: context.turnId
+        })
+        const result = await input.runner({
+          workspaceRoot: context.workspace,
+          projectPath: project.absolutePath,
+          referencePaths: resolvedRefs,
+          skipPreview,
+          projectManagerScriptPath: input.projectManagerScriptPath,
+          pythonCommand: input.pythonCommand,
+          signal: context.abortSignal
+        })
+        const receipt = result.receipt && typeof result.receipt === 'object'
+          ? result.receipt as Record<string, unknown>
+          : undefined
+        const ok = result.exitCode === 0 && Boolean(receipt && !receipt.error)
+        return {
+          output: {
+            ok,
+            exitCode: result.exitCode,
+            indexPath: typeof receipt?.index_path === 'string' ? receipt.index_path : indexTarget.relativePath,
+            ...(Array.isArray(receipt?.references) ? { references: receipt.references } : {}),
+            ...(typeof receipt?.error === 'string' ? { error: receipt.error } : {}),
+            ...(receipt ? { receipt } : {})
+          }
+        }
+      } catch (error) {
+        throw codedPptError(error, 'ppt_master_inspect_reference_failed')
       }
     })
   })
@@ -594,21 +928,39 @@ async function validateSvgReferences(
   }
 }
 
-async function runPptMasterExport(input: PptMasterExportRunnerInput): Promise<void> {
+async function runPptMasterExport(input: PptMasterExportRunnerInput): Promise<PptMasterExportRunnerResult> {
   if (runtimePptMasterSidecarAvailable()) {
     try {
-      await runRuntimePptMasterSidecar({
+      if (input.publishDraft) {
+        const response = await runRuntimePptMasterSidecar({
+          operation: 'ppt-master-publish-draft',
+          workspaceRoot: input.workspaceRoot,
+          projectPath: input.projectPath,
+          ...(input.alsoPdf ? { alsoPdf: true } : {})
+        }, {
+          timeoutMs: EXPORT_TIMEOUT_MS,
+          signal: input.signal
+        })
+        return {
+          ...(response.outputPath ? { outputPath: response.outputPath } : {}),
+          ...(response.reportPath ? { reportPath: response.reportPath } : {}),
+          ...(response.pdfPath ? { pdfPath: response.pdfPath } : {})
+        }
+      }
+      const response = await runRuntimePptMasterSidecar({
         operation: 'ppt-master-export-pptx',
         workspaceRoot: input.workspaceRoot,
         projectPath: input.projectPath,
-        outputPath: input.outputPath,
+        ...(input.draft ? { draft: true } : { outputPath: input.outputPath }),
         source: input.source,
         format: input.format
       }, {
         timeoutMs: EXPORT_TIMEOUT_MS,
         signal: input.signal
       })
-      return
+      return {
+        ...(response.outputPath ? { outputPath: response.outputPath } : {})
+      }
     } catch (sidecarError) {
       if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
       // Packaged clients always receive WORKWISE_PPT_MASTER_SIDECAR; development builds
@@ -617,12 +969,156 @@ async function runPptMasterExport(input: PptMasterExportRunnerInput): Promise<vo
     }
   }
   try {
-    await runPythonPptMasterExport(input)
+    return await runPythonPptMasterExport(input)
   } catch (pythonError) {
     if (input.signal.aborted) throw new Error('operation_cancelled: PPT export was cancelled')
     throw new Error(
       `ppt_master_export_failed: native editable PPTX export requires the bundled PPT Master sidecar or Python svg_to_pptx.py runtime (${errorMessage(pythonError)}).`
     )
+  }
+}
+
+async function runPptMasterQuickVerify(input: {
+  workspaceRoot: string
+  projectPath: string
+  mode: QuickVerifyMode
+  skipPreview: boolean
+  skipExpand: boolean
+  projectManagerScriptPath?: string
+  pythonCommand?: string
+  signal: AbortSignal
+}): Promise<{ exitCode: number; receipt?: unknown; stdout?: string }> {
+  if (runtimePptMasterSidecarAvailable()) {
+    try {
+      const response = await runRuntimePptMasterSidecar({
+        operation: 'ppt-master-quick-verify',
+        workspaceRoot: input.workspaceRoot,
+        projectPath: input.projectPath,
+        mode: input.mode,
+        skipPreview: input.skipPreview,
+        skipExpand: input.skipExpand
+      }, { timeoutMs: EXPORT_TIMEOUT_MS, signal: input.signal })
+      return {
+        exitCode: Number.isInteger(response.exitCode) ? response.exitCode! : 1,
+        ...(response.receipt !== undefined ? { receipt: response.receipt } : {}),
+        ...(response.stdout !== undefined ? { stdout: response.stdout } : {})
+      }
+    } catch (sidecarError) {
+      if (input.signal.aborted) throw new Error('operation_cancelled: PPT quick-verify was cancelled')
+      if (process.env.WORKWISE_PPT_MASTER_SIDECAR?.trim()) throw sidecarError
+    }
+  }
+  const scriptPath = input.projectManagerScriptPath?.trim() || ''
+  if (!scriptPath || !existsSync(scriptPath)) {
+    throw new Error('ppt_master_unavailable: bundled PPT Master runtime and project_manager.py are unavailable.')
+  }
+  const canonicalScript = await realpath(scriptPath)
+  const pythonCommand = input.pythonCommand?.trim() || defaultPythonCommand()
+  const cliArgs = [canonicalScript, 'quick-verify', input.projectPath, '--mode', input.mode, '--json']
+  if (input.skipPreview) cliArgs.push('--skip-preview')
+  if (input.skipExpand) cliArgs.push('--skip-expand')
+  return runPythonJsonCommand(pythonCommand, cliArgs, input.projectPath, input.signal, 'ppt_master_quick_verify_failed')
+}
+
+async function runPptMasterInspectReference(input: {
+  workspaceRoot: string
+  projectPath: string
+  referencePaths: string[]
+  skipPreview: boolean
+  projectManagerScriptPath?: string
+  pythonCommand?: string
+  signal: AbortSignal
+}): Promise<{ exitCode: number; receipt?: unknown; stdout?: string }> {
+  if (runtimePptMasterSidecarAvailable()) {
+    try {
+      const response = await runRuntimePptMasterSidecar({
+        operation: 'ppt-master-inspect-reference',
+        workspaceRoot: input.workspaceRoot,
+        projectPath: input.projectPath,
+        referencePaths: input.referencePaths,
+        skipPreview: input.skipPreview
+      }, { timeoutMs: EXPORT_TIMEOUT_MS, signal: input.signal })
+      return {
+        exitCode: Number.isInteger(response.exitCode) ? response.exitCode! : 1,
+        ...(response.receipt !== undefined ? { receipt: response.receipt } : {}),
+        ...(response.stdout !== undefined ? { stdout: response.stdout } : {})
+      }
+    } catch (sidecarError) {
+      if (input.signal.aborted) throw new Error('operation_cancelled: PPT inspect-reference was cancelled')
+      if (process.env.WORKWISE_PPT_MASTER_SIDECAR?.trim()) throw sidecarError
+    }
+  }
+  const scriptPath = input.projectManagerScriptPath?.trim() || ''
+  if (!scriptPath || !existsSync(scriptPath)) {
+    throw new Error('ppt_master_unavailable: bundled PPT Master runtime and project_manager.py are unavailable.')
+  }
+  const canonicalScript = await realpath(scriptPath)
+  const pythonCommand = input.pythonCommand?.trim() || defaultPythonCommand()
+  const cliArgs = [canonicalScript, 'inspect-reference', input.projectPath, ...input.referencePaths, '--json']
+  if (input.skipPreview) cliArgs.push('--skip-preview')
+  return runPythonJsonCommand(pythonCommand, cliArgs, input.projectPath, input.signal, 'ppt_master_inspect_reference_failed')
+}
+
+async function runPythonJsonCommand(
+  pythonCommand: string,
+  args: string[],
+  cwd: string,
+  signal: AbortSignal,
+  errorCode: string
+): Promise<{ exitCode: number; receipt?: unknown; stdout?: string }> {
+  const { exitCode, stdout } = await new Promise<{ exitCode: number; stdout: string }>((resolvePromise, reject) => {
+    const child = execFile(
+      pythonCommand,
+      args,
+      {
+        cwd,
+        encoding: 'utf8',
+        maxBuffer: MAX_EXPORT_OUTPUT_BYTES,
+        timeout: EXPORT_TIMEOUT_MS
+      },
+      (error, out) => {
+        signal.removeEventListener('abort', abort)
+        if (!error) {
+          resolvePromise({ exitCode: 0, stdout: out })
+          return
+        }
+        const code = (error as NodeJS.ErrnoException & { code?: number | string }).code
+        if (typeof code === 'number') {
+          resolvePromise({ exitCode: code, stdout: out })
+          return
+        }
+        reject(new Error(`${errorCode}: ${error.message}`))
+      }
+    )
+    const abort = (): void => {
+      child.kill()
+    }
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+  })
+  const trimmed = stdout.trim()
+  let receipt: unknown
+  if (trimmed) {
+    try {
+      receipt = JSON.parse(trimmed)
+    } catch {
+      const lines = trimmed.split('\n').reverse()
+      for (const line of lines) {
+        const candidate = line.trim()
+        if (!candidate.startsWith('{')) continue
+        try {
+          receipt = JSON.parse(candidate)
+          break
+        } catch {
+          // try earlier line
+        }
+      }
+    }
+  }
+  return {
+    exitCode,
+    ...(receipt !== undefined ? { receipt } : {}),
+    stdout: trimmed
   }
 }
 
@@ -673,7 +1169,7 @@ async function runPythonPptMasterQualityCheck(input: {
   const exitCode = await new Promise<number>((resolvePromise, reject) => {
     const child = execFile(
       pythonCommand,
-      [canonicalScript, input.projectPath, '--stage', input.stage, '--json'],
+      [canonicalScript, input.projectPath, '--canonical-authoring', '--stage', input.stage, '--json'],
       {
         cwd: input.projectPath,
         encoding: 'utf8',
@@ -715,25 +1211,42 @@ async function runPythonPptMasterQualityCheck(input: {
   }
 }
 
-async function runPythonPptMasterExport(input: PptMasterExportRunnerInput): Promise<void> {
-  const args = [
-    input.scriptPath,
-    input.projectPath,
-    '--output', input.outputPath,
-    '--source', input.source,
-    '--format', input.format,
-    '--quiet'
-  ]
-  await new Promise<void>((resolvePromise, reject) => {
+async function runPythonPptMasterExport(input: PptMasterExportRunnerInput): Promise<PptMasterExportRunnerResult> {
+  const args = input.publishDraft
+    ? [
+        input.scriptPath,
+        input.projectPath,
+        '--publish-draft',
+        ...(input.alsoPdf ? ['--also-pdf'] : []),
+        '--quiet'
+      ]
+    : input.draft
+      ? [
+          input.scriptPath,
+          input.projectPath,
+          '--source', input.source,
+          '--format', input.format,
+          '--draft',
+          '--quiet'
+        ]
+      : [
+          input.scriptPath,
+          input.projectPath,
+          '--output', input.outputPath,
+          '--source', input.source,
+          '--format', input.format,
+          '--quiet'
+        ]
+  const stdout = await new Promise<string>((resolvePromise, reject) => {
     const child = execFile(input.pythonCommand, args, {
       cwd: input.projectPath,
       encoding: 'utf8',
       maxBuffer: MAX_EXPORT_OUTPUT_BYTES,
       timeout: EXPORT_TIMEOUT_MS
-    }, (error, _stdout, stderr) => {
+    }, (error, out, stderr) => {
       input.signal.removeEventListener('abort', abort)
       if (!error) {
-        resolvePromise()
+        resolvePromise(out)
         return
       }
       const detail = stderr.trim() || error.message
@@ -745,6 +1258,33 @@ async function runPythonPptMasterExport(input: PptMasterExportRunnerInput): Prom
     if (input.signal.aborted) abort()
     else input.signal.addEventListener('abort', abort, { once: true })
   })
+  if (input.publishDraft) {
+    const parsed: { outputPath?: string; reportPath?: string; pdfPath?: string } = {}
+    for (const line of stdout.split('\n')) {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('[PPTX]')) parsed.outputPath = trimmed.slice('[PPTX]'.length).trim()
+      else if (trimmed.startsWith('[REPORT]')) parsed.reportPath = trimmed.slice('[REPORT]'.length).trim()
+      else if (trimmed.startsWith('[PDF]')) parsed.pdfPath = trimmed.slice('[PDF]'.length).trim()
+    }
+    return parsed
+  }
+}
+
+async function findLatestPptxInDirectory(directory: string): Promise<string | undefined> {
+  if (!existsSync(directory)) return undefined
+  const entries = await readdir(directory, { withFileTypes: true })
+  let latest: { path: string; mtimeMs: number } | undefined
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.pptx') || entry.name.startsWith('~$')) {
+      continue
+    }
+    const candidate = join(directory, entry.name)
+    const info = await stat(candidate)
+    if (!latest || info.mtimeMs > latest.mtimeMs) {
+      latest = { path: candidate, mtimeMs: info.mtimeMs }
+    }
+  }
+  return latest?.path
 }
 
 function requiredString(value: unknown, name: string): string {

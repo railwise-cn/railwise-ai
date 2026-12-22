@@ -9,6 +9,7 @@ import {
   ManagedCuaDriverService,
   CUA_DRIVER_VERSION,
   buildSelfTestCheckPermissionsArgs,
+  buildSelfTestMcpArgs,
   buildSelfTestPlan,
   resolveMacDragTargetMeta
 } from './managed-cua-driver-service'
@@ -372,5 +373,13 @@ describe('ManagedCuaDriverService', () => {
       probeScreenSize: false,
       probeDesktopCapture: false
     })
+    expect(buildSelfTestMcpArgs({ platform: 'win32', source: 'managed', bundleId: 'com.test' }))
+      .toEqual(['mcp', '--legacy-mcp'])
+    expect(buildSelfTestMcpArgs({ platform: 'linux', source: 'system', bundleId: 'com.test', version: '0.83.0' }))
+      .toEqual(['mcp', '--legacy-mcp'])
+    expect(buildSelfTestMcpArgs({ platform: 'win32', source: 'system', bundleId: 'com.test', version: '0.76.1' }))
+      .toEqual(['mcp'])
+    expect(buildSelfTestMcpArgs({ platform: 'darwin', source: 'managed', bundleId: 'com.test' }))
+      .toEqual(['mcp', '--direct', '--embedded', '--host-bundle-id', 'com.test'])
   })
 })

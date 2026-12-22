@@ -63,7 +63,7 @@
   "documentEngineState_error": "Error",
   "documentMineruInstall": "Install accurate parser",
   "documentMineruInstalling": "Installing…",
-  "documentMineruInstallConfirm": "Install local MinerU 3.4.4?",
+  "documentMineruInstallConfirm": "Install local MinerU 4.4.6?",
   "documentMineruInstallDetail": "{{productName}} checks for Python 3.10–3.13, at least 16 GB RAM, and 20 GB free disk space. The component and models are large and installation may take time. Files stay local by default.",
   "documentLocalPrivacy": "Parsing is local by default and never uploads to MinerU's public cloud automatically.",
   "documentMineruLicense": "MinerU license",

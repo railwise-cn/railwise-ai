@@ -6,8 +6,8 @@ does not retain the repository-level notice file.
 
 ## Microsoft MarkItDown
 
-WorkWise packages Microsoft MarkItDown v0.1.9 at commit
-`21d9c1d01ecc12538dab19811fd247ef2f96ef60` under the MIT License. Only the
+WorkWise packages Microsoft MarkItDown v0.1.10 at commit
+`06dd724d5ea980f03a25de87a02f5d25c68addd3` under the MIT License. Only the
 PDF, DOCX, PPTX, and XLSX format extras are enabled; `markitdown-ocr` is not
 included.
 

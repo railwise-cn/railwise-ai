@@ -3,7 +3,7 @@ const { createHash } = require('node:crypto')
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
 
-const VERSIONS = { mermaid: '11.16.1', dompurify: '3.4.17', katex: '0.19.1' }
+const VERSIONS = { mermaid: '13.0.0', dompurify: '3.5.2', katex: '0.19.1' }
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function validateMermaidInputs(inputs) {
@@ -12,9 +12,14 @@ function validateMermaidInputs(inputs) {
   if (paths.some(name => /mermaid\/(?:dist\/)?(?:mermaid(?:\.min)?\.js|mermaid\.esm|chunks\/mermaid\.esm)/.test(name))) {
     throw new Error('A prebundled Mermaid dependency entered the offline renderer.')
   }
+  const hasBuiltInAllowlist = paths.includes('node_modules/@mermaid-js/core/dist/svg/allowlist.js')
+  const dompurifyMatches = paths.filter(path => path.includes('/node_modules/dompurify/') || path.startsWith('node_modules/dompurify/'))
+  if (!hasBuiltInAllowlist && !dompurifyMatches.length) {
+    throw new Error('The offline renderer must resolve the reviewed root dompurify or Mermaid core SVG allowlist sanitizer.')
+  }
   for (const name of ['dompurify', 'katex']) {
     const matching = paths.filter(path => path.includes(`/node_modules/${name}/`) || path.startsWith(`node_modules/${name}/`))
-    if (!matching.length || matching.some(path => !path.startsWith(`node_modules/${name}/`) || path.slice('node_modules/'.length).includes('/node_modules/'))) {
+    if (matching.some(path => !path.startsWith(`node_modules/${name}/`) || path.slice('node_modules/'.length).includes('/node_modules/'))) {
       throw new Error(`The offline renderer must resolve the reviewed root ${name}.`)
     }
   }

@@ -6,10 +6,10 @@ import { homedir, totalmem } from 'node:os'
 import { atomicWriteFile, runSerialized } from './durable-file'
 import { safeSpawn } from './safe-spawn'
 
-export const MINERU_VERSION = '3.4.4'
+export const MINERU_VERSION = '4.4.6'
 export const MINERU_WHEEL = {
-  url: 'https://files.pythonhosted.org/packages/ec/d1/fd23b40d7bbdeaa04a6070ffeb21caff91c2c5a2c5fde22c7ce804f08dd8/mineru-3.4.4-py3-none-any.whl',
-  sha256: 'd4d678539782a7683d998e2914a52d96b5720676ce65658b29666b1f4d9dfd13'
+  url: 'https://files.pythonhosted.org/packages/7b/17/cef9a94210042df1e496e88dccb3f8b32164ae4af8fb8d669ff1dc8d2024/mineru-4.4.6-py3-none-any.whl',
+  sha256: 'd2a19786738fc8c5adb14e600ad84c38cd13c0443daa8a94b4f97a7adfc8f855'
 } as const
 
 const MIN_MEMORY_BYTES = 16 * 1024 ** 3

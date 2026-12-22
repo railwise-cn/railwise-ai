@@ -1,26 +1,18 @@
-# Design Spec Structure
+# Design Spec Structure (`design_spec.md`)
 
-Project-level `design_spec.md` is a human-readable English-heading Markdown artifact. This file owns its normal authoring structure. [`schemas/design_spec.schema.json`](./schemas/design_spec.schema.json) provides structural lint for readable sections and page projection; it is not an execution lock and does not require textual equality with `spec_lock.md`.
+Single source of truth for Guided Mode projects (`<!-- ppt-master-schema: design-spec/v1 -->`). [`schemas/design_spec.schema.json`](./schemas/design_spec.schema.json) owns enforced grammar.
 
-Strategist reads the complete final confirmation once, writes this artifact from that retained state plus source analysis, and audits every confirmed field here. Afterward, `spec_lock.md` is authored from the completed Design Spec plus current project/page/template context; normal lock authoring never reopens `result.json`.
+**Core principle — write only what is restricted**: confirmation separates **restricted** decisions (explicitly fixed by the user or a hard template/delivery contract) from **unrestricted** dimensions (`unrestricted`). Write **only** the minimal project/canvas/asset baseline plus explicitly restricted sections — **omit every unrestricted section** (`§III`–`§VII`, `§IX`, `§X`) instead of inventing fake locks. Never hand-write `spec_lock.md`: run `python3 ${SKILL_DIR}/scripts/project_manager.py compile-lock <project_path>` after writing (or refining) `design_spec.md` to derive `spec_lock.md` deterministically.
 
-## 1. Author the complete artifact
+## 1. Two Outline Modes & Partial Restrictions
 
-After final confirmation, compose the entire document in active context from the retained final state, source analysis, and project context. Then create `<project_path>/design_spec.md` once, from the first line through §X.
+- **`Outline Mode: unrestricted` (default for ordinary runs)**: omit `§IX Content Outline` (or keep it empty) and let Executor organize slides directly from `sources/` + `Required Coverage`. `Page Count` may be an exact integer (`16`), a range (`14-18`), or `unrestricted`.
+- **`Outline Mode: planned` (required for `refine_spec: true`, Beautify 1:1, `structured`/`mirror` templates, pre-SVG video narration, or explicit per-slide mandates)**: write `§IX Content Outline` covering `Slide 01..NN` contiguously (`Page Count` exact integer `N`) at the confirmed `design_spec_depth` (`brief` = compact 4–5 bullets/slide with all facts intact; `complete` = full usable wording).
+- **Partial visual restrictions**: if the user chose **Unrestricted** (`unrestricted`) and customized only one dimension (for example, only `Color Scheme`), write only that subsection (`### Color Scheme`) and omit the other unrestricted visual sections (`Mode`, `Visual style`, `§IV Typography`, `§V Layout`, `§VI Icons`). `compile-lock` locks only what is written; `svg_to_pptx.py` auto-derives PowerPoint theme colors and fonts from finished SVGs for any unrestricted visual dimension.
 
-**Mandatory — new-project write**: The first non-empty line is exactly `<!-- ppt-master-schema: design-spec/v1 -->`, followed by `# <Project Name> - Design Spec`. Write every required section with final values and the complete page roster; include conditional §VII only when a real catalog reference is selected. Do not create a placeholder-bearing project file, copy example rows, or patch a scaffold field by field.
+**Mandatory**: first non-empty line is `<!-- ppt-master-schema: design-spec/v1 -->`, then `# <Project Name> - Design Spec`. Never leave `[fill...]` placeholders or patch scaffolds.
 
-`project_manager.py scaffold-spec` remains an optional manual convenience and overwrite-safe troubleshooting tool. It is not part of normal Generate authoring. Resume and refine paths edit an existing completed Design Spec rather than replacing it with a scaffold.
-
----
-
-## 2. Exact document contract
-
-Angle-bracketed text below is authoring notation, not project content. Resolve every universal value before writing the file; omit only rows explicitly marked conditional. Keep every required `##` heading; omit §VII when no real catalog reference is selected, while §VIII remains present even with no data rows. Do not copy examples, notation tokens, or a second schema description into the project artifact.
-
-### 2.1 Header and project contract
-
-Start with this exact heading order:
+## 2. Minimal Unrestricted Example (~30 lines)
 
 ```markdown
 <!-- ppt-master-schema: design-spec/v1 -->
@@ -31,203 +23,114 @@ Start with this exact heading order:
 | Item | Value |
 | --- | --- |
 | Project Name | <resolved project name> |
-| Canvas Format | <canonical format and dimensions> |
-| Page Count | <exact final count matching §IX> |
-| Primary Language | <confirmed canonical BCP-47 content tag> |
-| Target Audience | <confirmed audience> |
-| Communication Intent | <confirmed intent, including priority or sequence> |
-| Desired Audience Outcome | <confirmed observable outcome> |
-| Core Message / Ask / Action | <confirmed core message or ask> |
-| Delivery Context | <confirmed delivery context> |
-| Artifact Afterlife | <confirmed afterlife> |
-| Reading Mode | <text, balanced, presentation, or the active non-PPT equivalent> |
-| Content Strategy | <confirmed material-divergence prose or balanced default> |
-| Design Style | <resolved design direction> |
-| Formula Policy | <mixed, render-all, or text-only> |
-| AI Image Acquisition Path | <confirmed path or not applicable> |
-| Generation Mode | <continuous or split> |
-| Spec Refinement | <enabled or disabled> |
-| Speaker Notes | <enabled or disabled> — <explicit user instruction, Stage 3 proactive policy, compatibility default, or enabled Narration Audio dependency> |
-| Custom Animations | <enabled or disabled> — <explicit instruction and object/all-motion scope, Stage 3 proactive policy, or compatibility default> |
-| Narration Audio | <enabled or disabled> — <explicit user instruction, Stage 3 proactive policy, or compatibility default> |
-| Created Date | <YYYY-MM-DD> |
+| Canvas Format | PPT 16:9 (1280×720) |
+| Outline Mode | unrestricted |
+| Page Count | unrestricted |
+| Primary Language | zh-CN |
+| Target Audience | <confirmed or blank> |
+| Communication Intent | <confirmed or blank> |
+| Desired Audience Outcome | <confirmed or blank> |
+| Core Message / Ask / Action | <confirmed or blank> |
+| Reading Mode | unrestricted |
+| Image Usage | unrestricted |
+| AI Image Acquisition Path | auto |
+| Spec Refinement | disabled |
+| Speaker Notes | enabled — default |
+| Custom Animations | enabled — default |
+| Narration Audio | disabled — default |
+| Required Coverage | <1–3 concise phrases of must-cover cases, facts, and qualifiers unbound to slides> |
 
 ## II. Canvas Specification
 
 | Property | Value |
 | --- | --- |
-| Format | <canonical format name> |
-| Dimensions | <width × height> |
-| viewBox | `<exact viewBox>` |
-| Margins | <safe margins> |
-| Content Area | <usable bounds> |
+| Format | PPT 16:9 |
+| viewBox | `0 0 1280 720` |
+
+## VIII. Image Resource List
+
+| Filename | Content | Crop Policy | Acquire Via | Status |
+| --- | --- | --- | --- | --- |
+| photo_01.png | Waterfront museum facade | adaptive | user | Existing |
 ```
 
-When a template workspace is active, append exactly one line after the §I table: `- **Template Application**: <confirmed or Strategist-resolved natural-language plan>`. Omit it for free design. Never replace this prose with internal reuse/adherence ids.
+- When the user provided a reference document in Stage 1 (`reference_doc`), record its concrete constraints inside the relevant §I/§III–§VI/## Forbidden fields (never invent unstated locks); when `image_usage` stayed `unrestricted`, omit artificial source bans and list only supplied `user` files (plus any planned upfront `ai`/`web`/`slice` acquisitions) in `§VIII` so Executor may combine local photos, web images, AI images, and local maps freely.
 
-### 2.2 Visual, typography, layout, and icons
+## 3. Conditional Restricted Sections (Write ONLY When Restricted)
 
-Use these exact subsections and field shapes:
+### §III. Visual Theme (omit entirely if unrestricted; write only locked subsections)
 
 ```markdown
 ## III. Visual Theme
 
 ### Theme Style
-
-- **Mode**: <confirmed preset or custom>
-- **Visual style**: <confirmed preset or custom>
-- **Theme**: <resolved identity direction>
-- **Tone**: <resolved tone>
+- **Mode**: <preset or custom>
+- **Visual style**: <preset or custom>
 
 ### Color Scheme
-
 | Role | HEX | Purpose |
 | --- | --- | --- |
-| Background | <HEX> | <semantic use> |
-| Secondary background | <HEX> | <semantic use> |
-| Primary | <HEX> | <semantic use> |
-| Accent | <HEX> | <semantic use> |
-| Secondary accent | <HEX> | <semantic use> |
-| Body text | <HEX> | <semantic use> |
+| Background | #F8F6F1 | Primary canvas |
+| Secondary background | #EFECE5 | Secondary surface |
+| Primary | #1E2A38 | Main structural color |
+| Accent | #B85C38 | Primary highlight |
+| Secondary accent | #4A6670 | Secondary highlight |
+| Body text | #1D2430 | Primary copy |
+| Secondary text | #5B6470 | Captions and annotations |
+| Divider | #D7D2C8 | Hairlines and rules |
+```
 
+- Custom directions add `Mode References`/`Mode Behavior` or `Visual Style References`/`Visual Style Behavior` (never write geometry or carrier bans).
+- Whenever §VIII has `Acquire Via: ai` and rendering is restricted, add `### AI Image Strategy` (`Image Rendering`, plus `Image Rendering Behavior`/`References` for `custom`).
+
+### §IV. Typography System (omit if unrestricted)
+
+```markdown
 ## IV. Typography System
 
-### Font Plan
-
-| Role | Character (Reference) | Primary | English if non-English | Fallback tail |
-| --- | --- | --- | --- | --- |
-| Title | <category/modifier> | <family> | <family> | <fallback> |
-| Body | <category/modifier> | <family> | <family> | <fallback> |
-
-- **Typography upgrade (Reference)**: <post-export role substitution after target installation; omit if none>
-- **Title stack**: <complete ordered stack>
-- **Body stack**: <complete ordered stack>
-
-### Font Size Hierarchy
+- **Title stack**: Microsoft YaHei, Georgia
+- **Body stack**: Microsoft YaHei, Arial
 
 | Purpose | Anchor Size (px) |
 | --- | ---: |
-| Body | <confirmed value> |
-| Title | <confirmed value> |
-| Subtitle | <confirmed value> |
-| Annotation | <confirmed value> |
-
-## V. Layout Principles
-
-### Page Structure
-
-- **Header area**: <rule>
-- **Content area**: <rule>
-- **Footer area**: <rule>
-
-### Spacing Specification
-
-| Element | Current Project |
-| --- | --- |
-| Safe margin | <value> |
-| Content block gap | <value> |
-| Icon-text gap | <value> |
-
-## VI. Icon Usage Specification
-
-- **Primary bundled library**: <one of chunk-filled / tabler-filled / tabler-outline / phosphor-duotone, or none>
-- **Brand-logo library**: <simple-icons when selected for real brand marks; omit otherwise>
-
-| Purpose | Icon Path | Page |
-| --- | --- | --- |
+| Body | 18 |
+| Title | 36 |
+| Subtitle | 22 |
+| Annotation | 13 |
 ```
 
-Preserve Title/Body characters and resolved stacks; omit blank Typography upgrade and never place it in a stack. For each justified recurring family override, add the role to Font Plan plus `- **<Role> stack**: <complete ordered stack>`. Possible roles are `Annotation`, `Footer`, `Footnote`, `Data`, `Emphasis`, `Quote`, and `Code`; add only recurring, intentional differences. Add non-locked `Role rationale` only for an extra family. Do not collapse distinct Title/Body stacks or discard a declared optional role. Each Font Size Hierarchy value is a role anchor: Executor may vary one occurrence `±2px`; a short non-structural Hero/Display size may stay unlisted only while the same value is planned at most twice, and its third occurrence needs a named row. Add every recurring palette role and typography-size anchor established by the plan; do not enumerate one-off paint or font-family garnish. For confirmed custom directions, add the applicable `Mode References`, `Mode Behavior`, `Visual Style References`, and `Visual Style Behavior` lines under Theme Style. Include `Stroke Width` under §VI only for a stroke library. `simple-icons` may accompany the one primary bundled library and is recorded only when real brand marks were selected. The icon table records planned usage, but user-provided, template-carried, imported, custom, and other prepared SVGs under the project `icons/` directory remain usable without being forced into that stylistic selection. Leave the §VI table empty when no icons are used.
+### §V. Layout Principles & §VI. Icon Usage Specification (omit if unrestricted)
 
-When §VIII contains any `Acquire Via: ai` row, add this subsection under §III and preserve the complete confirmed AI direction:
+- **§V**: optional macro hierarchy/spacing posture (no non-binding coordinates or corner radii).
+- **§VI**: `- **Primary bundled library**: <lib|none>` (+ `- **Stroke Width**: 1.5|2|3` for `tabler-outline`) and 2-column free pool `| Icon Path | Meaning |` (never assign icons to slide numbers). When §VI is unrestricted, Executor picks one bundled library and syncs a cohesive pool via `icon_sync.py` in Step 6.
 
-```markdown
-### AI Image Strategy
+### §VII. Visualization Reference List & §VIII. Image Resource List
 
-- **Image Rendering**: <confirmed preset or custom>
-- **Visual**: <confirmed visual treatment>
-- **Mood**: <confirmed mood and analogy>
-```
+- **§VII** (omit if empty): `| Page | Family | Template | Usage |` (≤1 `chart|table` ref/page; Executor may also author native charts/tables on the fly).
+- **§VIII** (free reusable asset pool; omit if `image_usage: none`): 5-column table `| Filename | Content | Crop Policy | Acquire Via | Status |` — **never lock `user` photos to slides** and **never copy `Dimensions`/`Ratio` from `image_analysis.csv`**. Add `Reference` (self-contained aspect/focal/composition when `Outline Mode: unrestricted`), `Type` (`Source`/`Illustration Sheet`), `page_role`, `text_policy` only when `ai`/`web`/`script`/`slice`/derived rows need them.
 
-For a selected custom rendering, also add `Image Rendering Behavior`; add `Image Rendering References` only when the confirmed custom direction actually uses catalog material. Never add a separate image palette.
+### §IX. Content Outline (`Outline Mode: planned` ONLY — omit when `unrestricted`)
 
-### 2.3 Visualization and image resources
-
-Use the §VII table only when at least one real catalog reference is selected. Always keep the §VIII table, including when it has no data rows:
-
-```markdown
-## VII. Visualization Reference List
-
-| Page | Template | Usage |
-| --- | --- | --- |
-
-## VIII. Image Resource List
-
-| Filename | Dimensions | Ratio | Purpose | Type | Layout pattern | Crop Policy | Acquire Via | Status | Reference | text_policy | page_role |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-```
-
-§VII is an optional page-local reference list. Each row records the page, catalog key, and a short semantic Usage—not geometry. The key derives `templates/charts/<key>.svg`; §IX remains authoritative over final type and realization. Omit an empty §VII and never add path, summary, runners-up, `no-template-match`, or `n/a`. Put unmatched fallbacks in §IX. Legacy wider rows remain readable; new specs use these three columns.
-
-For every independent data chart or pure text-grid table, add `- **Native-ready**: yes|no` to its §IX Slide block. Choose `yes` only when the confirmed requirement or artifact afterlife benefits from an editable native data object; otherwise use `no`. Conceptual visualizations and incidental sparklines, KPI trends, or insets omit this field and remain ordinary SVG.
-
-In §VIII, author every planned or explicitly required resource from the confirmed source boundary. Write one concise, non-empty `Layout pattern` suggestion in ordinary language; optionally cite hierarchical ids from the layout library when they help recall a technique. Set `Crop Policy` to `adaptive` or `no-crop`; set `Acquire Via` to `ai`, `web`, `user`, `formula`, `placeholder`, or `slice`. Preserve unresolved required assets as `Pending` or `Needs-Manual` instead of dropping or reclassifying them.
-
-§VIII `Layout pattern` is a per-resource preference. When a page uses several images, repeats one image in multiple views, or combines an image with native overlays, describe the page-level relationship and participating resources in §IX `Layout` / `Images`; do not duplicate an unchanged resource row merely to encode animation sequencing.
-
-Put native paint/overlay intent in §IX `Layout` plus `Images` for imagery—not a new field; state semantic job/layering, while Executor chooses type, stops, opacity, and geometry.
-
-### 2.4 Complete page roster and notes
-
-Write one ordered Slide block per page. Slide count and order must equal §I `Page Count`; `Content` is a complete page brief, not a skeleton.
+One ordered `#### Slide NN - <Title>` block per slide covering `01..Page Count` contiguously (no duplicates):
 
 ```markdown
 ## IX. Content Outline
 
-### Part 1: <section name>
+### Part 1: <Section Title>
 
-#### Slide 01 - <page name>
+#### Slide 01 - <Page Title>
 
-- **Audience move**: <audience state before → after>
-- **Layout**: <composition; include the chosen prototype when template-active>
-- **Title**: <preferred page title>
-- **Core message**: <one governing assertion>
-- **Content**: <complete intended on-slide content and hierarchy>
-
-## X. Speaker Notes Requirements
-
-- **Generation**: <enabled or disabled>
-- **Filename**: match each SVG filename under `notes/`
-- **Content**: <notes content and source-handling policy>
-- **Total duration**: <resolved duration>
-- **Notes style**: <formal, conversational, interactive, or resolved equivalent>
-- **Presentation purpose**: <inform, persuade, inspire, instruct, report, or resolved combination>
+- **Audience move**: <non-empty shift>
+- **Relationships**: <non-empty source-stated units/relationship, or none>
+- **Rhythm**: <anchor | dense | breathing>
+- **Title**: <page title>
+- **Core message**: <single takeaway>
+- **Content**: <facts, claims, qualifiers; Fact IDs / Data class: scenario when applicable>
 ```
 
-When Speaker Notes is disabled, keep §X with only
-`- **Generation**: disabled`; do not write filename, duration, style, or purpose
-placeholders. An explicit notes-off/audio-on conflict blocks before authoring.
+Optional per-slide fields (only when needed): `Cover impact` (P01), `Prototype` (exact installed template SVG basename for structured `layout`/`mirror` reuse so `compile-lock` projects per-slide prototype mappings deterministically), `Images (binding)` (strictly enforced on that exact slide), `Native-ready` (`<key>=yes|no`), `Hyperlinks`, `Composition` (Reference unless `(binding)`), `Motion suggestion`, `Mathematical content`, `Notes outline`. When using structured templates, also record conditional `Template Reuse Scope` (`style` / `layout` / `mirror`) and `Template Adherence` (`strict` / `adaptive`, plus any adaptive layout mappings per [`spec_lock_reference.md`](./spec_lock_reference.md) §3) so `compile-lock` compiles `spec_lock.md` without manual edits.
 
-Append either or both optional lines only when the capability earns a place;
-never write an empty or `none` placeholder:
+### §X. Speaker Notes & `## Forbidden` (optional)
 
-```markdown
-- **Native shape suggestion**: <semantic object/result plus candidate preset/Connector family or Boolean operation/operand roles>
-- **Motion suggestion**: <communication job plus desired page-entry or reveal relationship/order>
-```
-
-Add `Visualization` / `Images` when a Slide consumes §VII/§VIII or uses a page-local visualization; mark it data-driven when source values determine geometry. §IX stays authoritative without a catalog match and may choose a custom visualization or table. Add `Native shape suggestion` only when a preset, stock Connector, or compound silhouette/cutout/intersection/fragment may help; name the semantic result plus candidate family or Boolean operands, never implementation geometry or keys. Executor chooses the primitive, preset, Boolean construction, or necessary freeform. Add `Motion suggestion` whenever transition/reveal advice strengthens communication, regardless of the Custom Animations outcome; state purpose and semantic order/relationship, not registry keys, options, timing, ids, or coverage. The suggestion never activates animation execution by itself, creates content, or binds implementation. Describe required visible image states in `Layout` / `Images` only for an explicit motion requirement or an enabled Custom Animations outcome. Add `Native-ready: yes|no` only for independent data charts or pure text-grid tables, `Fact IDs` for sourced claims, and `Data class: scenario` for invented demo values. Except on preservation paths, `Cover impact` carries a binding hook and adaptable composition; apply the same split to `Closing impact` only when the deck genuinely resolves. Roster/order/content stay authoritative. §VIII image layout is non-empty free prose with optional library ids; chart rows are references. Executor owns geometry, hierarchy, treatment, and sparse local garnish.
-
-For free-design pages, describe `Layout` through relationships, hierarchy, regions, and column spans; do not prescribe element-level `x`, `y`, `width`, or `height` or duplicate the global geometry in §II/§V. Exact coordinates belong to Executor SVG authoring. Preserve literal geometry only when the user explicitly requires it or a mirror/template preservation contract owns it.
-
----
-
-## 3. Machine validation
-
-```bash
-python3 skills/ppt-master/scripts/project_manager.py validate <project_path>
-```
-
-Validation reads the Markdown directly. It reports missing or out-of-order I–X sections, unresolved `[fill...]` placeholders, missing per-slide `Audience move`, and a missing §III `AI Image Strategy` when an §VIII table selects `ai` acquisition.
-
-The schema validates structure only. Strategist role modules own field meaning, recommendation logic, page planning, image policy, and template policy. `spec_lock.md` owns stable execution anchors and routing selected in context; it is not an exhaustive value projection. On divergence, repair the Design Spec from the retained final state when Gate 1 fails, then re-author affected lock anchors from the audited Design Spec and current context. Never reopen `result.json` merely to author or validate the lock, and never use the lock to overwrite a valid Design Spec decision.
+- **§X**: omit unless recording pre-SVG verbatim narration rules (`preserve verbatim`); otherwise `§I` `Speaker Notes` carries the switch.
+- **`## Forbidden`**: list any explicit verbatim user prohibitions ending with `(user)` (e.g., `- No drop shadows (user)`); `compile-lock` merges them with the SVG technical baseline into `spec_lock.md`.

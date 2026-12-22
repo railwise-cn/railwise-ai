@@ -1213,7 +1213,7 @@ export async function createNativePptxDesignDocument(
       pages: [firstPage],
       pptx: {
         editorBackend: 'pptx-vanilla-viewer',
-        editorVersion: '3.80.0',
+        editorVersion: '4.18.2',
         source: {
           path: boundRelativePath,
           sha256: stored.sha256,
@@ -1317,7 +1317,7 @@ export async function duplicateDesignDocument(
         bytes: currentRev.bytes
       })
       pptxOverride = {
-        ...(original.pptx ?? { editorBackend: 'pptx-vanilla-viewer', editorVersion: '3.80.0' }),
+        ...(original.pptx ?? { editorBackend: 'pptx-vanilla-viewer', editorVersion: '4.18.2' }),
         source: {
           sha256: stored.sha256,
           bytes: stored.byteSize,

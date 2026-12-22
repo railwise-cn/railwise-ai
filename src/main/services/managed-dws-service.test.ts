@@ -24,13 +24,14 @@ afterEach(async () => { services.forEach(service => service.cancel()); services.
 function fakeChild() {
   return Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null, kill: vi.fn(() => true) })
 }
-function fixture(mirror = true) {
+function fixture(mirror = true, railwiseMirror = false) {
   const child = fakeChild()
   const start = vi.fn(() => child as unknown as ChildProcessWithoutNullStreams)
-  const run = vi.fn(async (_path: string, args: string[], _env: NodeJS.ProcessEnv) => ({ ok: true, output: args[0] === 'version' ? 'dws version 1.0.67' : loggedOut }))
+  const run = vi.fn(async (_path: string, args: string[], _env: NodeJS.ProcessEnv) => ({ ok: true, output: args[0] === 'version' ? 'dws version 1.0.73' : loggedOut }))
   const fetch = vi.fn(async (input: string | URL | Request) => {
     const url = String(input)
-    if (url.startsWith('https://gitee.com/api/')) return new Response(JSON.stringify({ tag_name: 'v1.0.67', assets: { links: mirror ? [{ name: asset, browser_download_url: 'https://gitee.com/DingTalk-Real-AI/dingtalk-workspace-cli/attach_files/fixture' }] : [] } }))
+    if (url.startsWith('https://gitee.com/api/')) return new Response(JSON.stringify({ tag_name: 'v1.0.73', assets: { links: mirror ? [{ name: asset, browser_download_url: 'https://gitee.com/DingTalk-Real-AI/dingtalk-workspace-cli/attach_files/fixture' }] : [] } }))
+    if (url.startsWith('https://www.railwise.cn/') && !railwiseMirror) return new Response('unavailable', { status: 503 })
     return new Response(new Uint8Array(archive))
   })
   const service = new ManagedDwsService({ root: () => join(root, 'managed-dws'), run, start, fetch, target: () => ({ platform: 'win32', arch: 'x64' }), hashes: { [asset]: createHash('sha256').update(archive).digest('hex') } })
@@ -47,7 +48,7 @@ async function login(f: ReturnType<typeof fixture>, url = 'https://login.dingtal
 describe('managed official DingTalk CLI', () => {
   it('installs the pinned asset through the official domestic mirror, verifies it and preserves other tools', async () => {
     const f = fixture()
-    expect(await f.service.install()).toMatchObject({ ok: true, status: { state: 'needs_login', version: '1.0.67' } })
+    expect(await f.service.install()).toMatchObject({ ok: true, status: { state: 'needs_login', version: '1.0.73' } })
     expect(f.fetch.mock.calls.map(call => String(call[0]))).toEqual([expect.stringContaining('gitee.com/api/v5/repos/'), 'https://gitee.com/DingTalk-Real-AI/dingtalk-workspace-cli/attach_files/fixture'])
     expect(await readFile(join(root, 'managed-dws', 'dws.exe'), 'utf8')).toBe('official-synthetic-executable')
     expect(await f.service.diagnose()).toMatchObject({ ok: true, status: { state: 'needs_login', scopes: [] } })
@@ -60,7 +61,7 @@ describe('managed official DingTalk CLI', () => {
   it('falls back to the same official GitHub version without accepting a different hash', async () => {
     const f = fixture(false)
     expect(await f.service.install()).toMatchObject({ ok: true })
-    expect(f.fetch.mock.calls.at(-1)?.[0]).toBe(`https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.67/${asset}`)
+    expect(f.fetch.mock.calls.at(-1)?.[0]).toBe(`https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/download/v1.0.73/${asset}`)
     const bad = fixture()
     bad.fetch.mockImplementation(async url => String(url).includes('/api/') ? new Response('{}') : new Response('wrong archive'))
     expect(await bad.service.install()).toMatchObject({ ok: true }) // Existing verified installation is reused.

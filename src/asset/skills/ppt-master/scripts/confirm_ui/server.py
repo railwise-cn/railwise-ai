@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-PPT Master - Strategist confirmation stage UI Server (Step 4)
+PPT Master - Template and Strategist confirmation UI Server (Steps 3-4)
 
-Lightweight Flask backend for the interactive, visual Strategist confirmation
-stage page. Strategist writes each stage to
-``<project>/confirm_ui/recommendations.stageN.json``; this server selects the
-current stage from ``result.json`` and renders it as a clickable page (color
-swatches, live font previews, candidate picks). On submit it writes the user's
-choices to ``<project>/confirm_ui/result.json`` for the AI to read back.
+Lightweight Flask backend for template selection and interactive Strategist
+confirmation in Guided Mode. Stage 1 combines template selection with the
+communication contract; its submit writes ``template_selection.json`` and the
+stage1-confirmed ``result.json`` in one request. After the agent applies the
+choice, the server verifies ``template_install.json``. Stage 2 records explicit
+constraints and production settings.
 
 This is the default confirmation surface. The chat fallback is used only when
 the user explicitly requests chat-only confirmation or the browser launch
@@ -31,6 +31,7 @@ Dependencies:
 
 import argparse
 import atexit
+import hashlib
 import json
 import logging
 import os
@@ -41,9 +42,8 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-import uuid
-import webbrowser
 from pathlib import Path
 from typing import Optional
 
@@ -60,15 +60,25 @@ from language_tags import (  # noqa: E402
     language_base,
     normalize_language_tag,
 )
+from project_management.image_policy import image_sources as _image_sources, validate_ai_path  # noqa: E402
+from project_management.spec_blocks import (  # noqa: E402
+    TEMPLATE_SPEC_NAME_RE as _TEMPLATE_SPEC_NAME_RE,
+    page_count_bounds,
+    template_spec_paths,
+)
+from register_template import is_safe_template_id  # noqa: E402
 from server_common import (  # noqa: E402
     claim_lock as _claim_lock,
     clear_lock as _clear_lock,
     find_free_port as _find_free_port,
     lock_pid as _lock_pid,
+    open_preview_browser,
+    plain_request_log,
     popen_detached as _popen_detached,
     process_alive as _process_alive,
     read_lock as _read_lock,
     release_lock as _release_lock,
+    validate_port as _validate_port,
 )
 
 configure_utf8_stdio()
@@ -82,14 +92,15 @@ LOCK_FILE_NAME = '.confirm_ui.lock'
 
 # Round-trip/session files, all under <project_path>/confirm_ui/.
 CONFIRM_DIR_NAME = 'confirm_ui'
-LEGACY_RECOMMENDATIONS_NAME = 'recommendations.json'
 RECOMMENDATION_STAGE_NAMES = {
     1: 'recommendations.stage1.json',
     2: 'recommendations.stage2.json',
-    3: 'recommendations.stage3.json',
 }
 RESULT_NAME = 'result.json'
 SESSION_NAME = 'session.json'
+TEMPLATE_OPTIONS_LABEL = 'recommendations.stage1.json template_options'
+TEMPLATE_SELECTION_NAME = 'template_selection.json'
+TEMPLATE_SCHEMA_VERSION = 1
 
 _PALETTE_ROLES = (
     'background',
@@ -100,12 +111,30 @@ _PALETTE_ROLES = (
     'body_text',
 )
 _TYPOGRAPHY_SIZE_ROLES = ('title', 'subtitle', 'annotation')
+_DESIGN_SPEC_DEPTH_VALUES = {'brief', 'complete'}
+_STAGE2_PRODUCTION_KEYS = ('page_count', 'outline_mode', 'design_spec_depth', 'generation_mode', 'refine_spec')
+_VISUAL_FIELDS = ('mode', 'visual_style', 'color', 'typography', 'icons', 'image_strategy')
+_COMMON_FIELDS = ('page_count', 'image_usage', 'delivery_purpose')
+_VISUAL_LOCK_KEYS = _VISUAL_FIELDS + ('mode_behavior', 'visual_style_behavior')
+_DIRECTION_METADATA = ('design_direction_mode', 'restricted_fields', 'unrestricted_fields')
 _HEX_COLOR_RE = re.compile(r'#?(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})\Z')
 
 # Static option universe served at /api/catalogs (canvas synced live from config).
+_SKILL_DIR = Path(__file__).resolve().parents[2]
+_TEMPLATES_DIR = _SKILL_DIR / 'templates'
 _CATALOGS_PATH = Path(__file__).resolve().parent / 'static' / 'catalogs.json'
-_ICON_LIBRARY_DIR = Path(__file__).resolve().parents[2] / 'templates' / 'icons'
-_AI_IMAGE_COMPARISON_DIR = Path(__file__).resolve().parents[2] / 'references' / 'ai-image-comparison'
+_ICON_LIBRARY_DIR = _TEMPLATES_DIR / 'icons'
+_IMAGE_RENDERINGS_DIR = _SKILL_DIR / 'references' / 'image-renderings'
+_TEMPLATE_LIBRARY_CONFIG = {
+    'brand': ('brands', 'brands_index.json'),
+    'style': ('styles', 'styles_index.json'),
+    'layout': ('layouts', 'layouts_index.json'),
+    'deck': ('decks', 'decks_index.json'),
+}
+_TEMPLATE_KIND_LINE_RE = re.compile(
+    r'''kind\s*:\s*(?:'([^']*)'|"([^"]*)"|([A-Za-z][A-Za-z0-9_-]*))'''
+    r'''\s*(?:#.*)?\Z'''
+)
 _ICON_PREVIEW_SAMPLES = {
     'chunk-filled': ('home', 'chart-line', 'users', 'target'),
     'tabler-filled': ('home', 'chart-dots', 'user', 'bulb'),
@@ -113,10 +142,9 @@ _ICON_PREVIEW_SAMPLES = {
     'phosphor-duotone': ('house', 'chart-line', 'users', 'target'),
 }
 
-# Shares port 5050 with the live preview server (svg_editor/server.py). The two
-# never run at once: confirm is Step 4 and shuts down on confirm (or idle),
-# freeing the port before live preview starts at Step 6. One port = one forward
-# rule for the whole pipeline. They still keep separate processes and locks.
+# Keep the long-standing Confirm UI entry port. Live preview uses a separate
+# base range so stale preview tabs cannot address a later Confirm UI process.
+# Concurrent Confirm UI sessions advance while explicit ``--port`` remains exact.
 DEFAULT_PORT = 5050
 PUBLIC_HOST = '127.0.0.1'
 STARTUP_TIMEOUT = 10
@@ -146,6 +174,14 @@ def _read_json_object(path: Path, retries: int = 2, delay: float = 0.08) -> dict
     raise last_error
 
 
+def _read_result_object(path: Path, retries: int = 2, delay: float = 0.08) -> dict:
+    """Read result.json with the outline and depth defaults of earlier sessions."""
+    data = _read_json_object(path, retries=retries, delay=delay)
+    data.setdefault('outline_mode', 'planned')
+    data.setdefault('design_spec_depth', 'complete')
+    return data
+
+
 def _write_json_atomic(path: Path, data: dict) -> None:
     """Write a JSON object with replace semantics so waiters never see a partial file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -163,6 +199,689 @@ def _write_json_atomic(path: Path, data: dict) -> None:
             pass
 
 
+def _json_sha256(data: object) -> str:
+    """Return a stable SHA-256 over one JSON-compatible value."""
+    canonical = json.dumps(
+        data,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(',', ':'),
+    )
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def _template_design_specs(workspace_root: Path) -> list[Path]:
+    """Return every Design Spec one template workspace root exposes.
+
+    A single-kind workspace keeps the exact ``templates/design_spec.md``. A
+    multi-kind workspace keeps one ``templates/design_spec.<kind>.<id>.md`` per
+    kind — the same shape the apply stage installs into a consuming project.
+    Order is stable so candidate keys and the options digest do not depend on
+    directory listing order.
+    """
+    templates_dir = workspace_root / 'templates'
+    current = templates_dir / 'design_spec.md'
+    multi = [path for path in template_spec_paths(templates_dir) if path != current]
+    if current.is_file() and multi:
+        raise ValueError(
+            'template workspace mixes design_spec.md with kind-qualified specs '
+            f'({", ".join(path.name for path in multi)}): {workspace_root}; '
+            'rename the bare spec to design_spec.<kind>.<id>.md'
+        )
+    if current.is_file():
+        return [current]
+    if multi:
+        return multi
+    raise ValueError(
+        'template workspace is missing templates/design_spec.md, '
+        'or templates/design_spec.<kind>.<id>.md: '
+        f'{workspace_root}'
+    )
+
+
+def _template_kind_from_spec(spec_path: Path) -> str:
+    """Read one supported top-level ``kind`` from Design Spec frontmatter.
+
+    Frontmatter stays the single truth. When the filename also carries a kind,
+    both its kind and id must agree; a mismatch is a corrupt workspace rather
+    than a precedence question.
+    """
+    name_match = _TEMPLATE_SPEC_NAME_RE.fullmatch(spec_path.name)
+    if name_match is not None:
+        try:
+            from register_template import (
+                SpecParseError,
+                validate_qualified_spec_identity,
+            )
+            declared_kind, _filename_id, _frontmatter, _body = (
+                validate_qualified_spec_identity(spec_path)
+            )
+        except ImportError as exc:
+            raise ValueError(
+                f'Qualified Design Spec validator could not be imported: {exc}'
+            ) from exc
+        except (OSError, SpecParseError) as exc:
+            raise ValueError(str(exc)) from exc
+        return declared_kind
+
+    try:
+        lines = spec_path.read_text(encoding='utf-8-sig').splitlines()
+    except OSError as exc:
+        raise ValueError(f'cannot read template Design Spec {spec_path}: {exc}') from exc
+    if not lines or lines[0] != '---':
+        raise ValueError(f'{spec_path} must start with YAML frontmatter')
+    try:
+        frontmatter_end = lines.index('---', 1)
+    except ValueError as exc:
+        raise ValueError(f'{spec_path} has unterminated YAML frontmatter') from exc
+
+    declared_kind = None
+    for line_number, line in enumerate(lines[1:frontmatter_end], start=2):
+        if re.match(r'^\s*kind\s*:', line) is None:
+            continue
+        if line != line.lstrip():
+            raise ValueError(
+                f'{spec_path}:{line_number} kind must be a top-level frontmatter field'
+            )
+        match = _TEMPLATE_KIND_LINE_RE.fullmatch(line)
+        if match is None:
+            raise ValueError(
+                f'{spec_path}:{line_number} has an invalid kind declaration'
+            )
+        if declared_kind is not None:
+            raise ValueError(f'{spec_path} frontmatter declares kind more than once')
+        declared_kind = next(value for value in match.groups() if value is not None)
+
+    if declared_kind is None:
+        raise ValueError(f'{spec_path} frontmatter must declare kind')
+    if declared_kind not in _TEMPLATE_LIBRARY_CONFIG:
+        supported = ', '.join(_TEMPLATE_LIBRARY_CONFIG)
+        raise ValueError(
+            f'{spec_path} frontmatter kind must be one of {supported}; '
+            f'got {declared_kind!r}'
+        )
+    return declared_kind
+
+
+def _read_template_options_input(
+    confirm_dir: Path, recommendation: dict | None = None,
+) -> tuple[dict, list[Path]]:
+    """Read and validate the agent-authored Step-3 template input."""
+    if recommendation is None:
+        recommendation = _read_json_object(confirm_dir / RECOMMENDATION_STAGE_NAMES[1])
+    data = recommendation.get('template_options')
+    if not isinstance(data, dict):
+        raise ValueError(f'{TEMPLATE_OPTIONS_LABEL} must be an object')
+    if type(data.get('schema_version')) is not int or data['schema_version'] != TEMPLATE_SCHEMA_VERSION:
+        raise ValueError(
+            f'{TEMPLATE_OPTIONS_LABEL} schema_version must be {TEMPLATE_SCHEMA_VERSION}'
+        )
+    if data.get('phase') != 'template':
+        raise ValueError(f'{TEMPLATE_OPTIONS_LABEL} phase must be template')
+    if data.get('default_mode') not in {'free_design', 'templates'}:
+        raise ValueError(
+            f'{TEMPLATE_OPTIONS_LABEL} default_mode must be free_design or templates'
+        )
+    if 'lang' in data and (
+        not isinstance(data['lang'], str) or not data['lang'].strip()
+    ):
+        raise ValueError(f'{TEMPLATE_OPTIONS_LABEL} lang must be a non-empty string')
+    if 'explicit_workspace_roots' not in data:
+        raise ValueError(
+            f'{TEMPLATE_OPTIONS_LABEL} must include explicit_workspace_roots'
+        )
+    raw_roots = data['explicit_workspace_roots']
+    if not isinstance(raw_roots, list):
+        raise ValueError(
+            f'{TEMPLATE_OPTIONS_LABEL} explicit_workspace_roots must be an array'
+        )
+    if raw_roots and data['default_mode'] != 'templates':
+        raise ValueError(
+            f'{TEMPLATE_OPTIONS_LABEL} default_mode must be templates when '
+            'explicit_workspace_roots is non-empty'
+        )
+
+    roots = []
+    seen = set()
+    for index, raw_root in enumerate(raw_roots):
+        if not isinstance(raw_root, str) or not raw_root.strip():
+            raise ValueError(
+                f'{TEMPLATE_OPTIONS_LABEL} explicit_workspace_roots[{index}] '
+                'must be a non-empty string'
+            )
+        candidate = Path(raw_root)
+        if not candidate.is_absolute():
+            raise ValueError(
+                f'{TEMPLATE_OPTIONS_LABEL} explicit_workspace_roots[{index}] '
+                'must be an absolute path'
+            )
+        try:
+            root = candidate.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(
+                f'cannot resolve explicit workspace root {raw_root}: {exc}'
+            ) from exc
+        canonical = str(root)
+        if canonical in seen:
+            raise ValueError(
+                f'{TEMPLATE_OPTIONS_LABEL} contains duplicate workspace root: {canonical}'
+            )
+        if not root.is_dir():
+            raise ValueError(f'explicit workspace root is not a directory: {canonical}')
+        _template_design_specs(root)
+        seen.add(canonical)
+        roots.append(root)
+    return data, roots
+
+
+def _build_template_library() -> tuple[dict, dict[str, dict], dict[str, dict], dict]:
+    """Build indexed library groups without scanning template directories."""
+    from register_template import get_library_paths
+
+    library = {}
+    candidates = {}
+    registered_roots = {}
+    index_contracts = {}
+    for kind in _TEMPLATE_LIBRARY_CONFIG:
+        indexes = {}
+        for scope in ('builtin', 'local'):
+            kind_dir, index_path = get_library_paths(kind, scope, templates_dir=_TEMPLATES_DIR)
+            index_data = (
+                {} if scope == 'local' and not index_path.exists()
+                else _read_json_object(index_path)
+            )
+            indexes[scope] = (kind_dir.resolve(), index_path, index_data)
+            if scope == 'builtin':
+                index_contracts[kind] = index_data
+            elif index_data:
+                index_contracts[f'local:{kind}'] = index_data
+        collisions = indexes['builtin'][2].keys() & indexes['local'][2].keys()
+        group = []
+        for scope, (kind_dir, index_path, index_data) in indexes.items():
+            for template_id, metadata in index_data.items():
+                if not is_safe_template_id(template_id):
+                    raise ValueError(
+                        f'{index_path} contains unsafe template id: {template_id!r}'
+                    )
+                if not isinstance(metadata, dict):
+                    raise ValueError(
+                        f'{index_path} entry {template_id!r} must be an object'
+                    )
+                workspace_root = (kind_dir / template_id).resolve()
+                if workspace_root.parent != kind_dir:
+                    raise ValueError(
+                        f'{index_path} entry {template_id!r} does not resolve to a '
+                        f'direct child of {kind_dir}'
+                    )
+                if not workspace_root.is_dir():
+                    raise ValueError(
+                        f'{index_path} entry {template_id!r} workspace does not exist: '
+                        f'{workspace_root}'
+                    )
+                spec_path = workspace_root / 'templates' / 'design_spec.md'
+                if not spec_path.is_file():
+                    raise ValueError(
+                        f'{index_path} entry {template_id!r} is missing {spec_path}'
+                    )
+                declared_kind = _template_kind_from_spec(spec_path)
+                if declared_kind != kind:
+                    raise ValueError(
+                        f'{index_path} entry {template_id!r} declares kind '
+                        f'{declared_kind!r}, expected {kind!r}'
+                    )
+                summary = metadata.get('summary', '')
+                if not isinstance(summary, str):
+                    raise ValueError(
+                        f'{index_path} entry {template_id!r} summary must be a string'
+                    )
+                prefix = 'library' if scope == 'builtin' else 'library:local'
+                key = f'{prefix}:{kind}:{template_id}'
+                if key in candidates:
+                    raise ValueError(f'duplicate template candidate key: {key}')
+                label = template_id
+                if template_id in collisions:
+                    label = f'{template_id} ({"built-in" if scope == "builtin" else "local"})'
+                candidate = {
+                    'key': key,
+                    'source': 'library',
+                    'kind': kind,
+                    'id': template_id,
+                    'label': label,
+                    'summary': summary,
+                    'workspace_root': str(workspace_root),
+                }
+                canonical_root = candidate['workspace_root']
+                if canonical_root in registered_roots:
+                    raise ValueError(
+                        f'duplicate registered workspace root: {canonical_root}'
+                    )
+                group.append(candidate)
+                candidates[key] = candidate
+                registered_roots[canonical_root] = candidate
+        library[kind] = group
+    return library, candidates, registered_roots, index_contracts
+
+
+def _build_template_options(
+    confirm_dir: Path, root_snapshots: list[dict] | None = None,
+    *, recommendation: dict | None = None,
+) -> tuple[dict, dict[str, dict]]:
+    """Return the browser contract and its server-owned candidate whitelist."""
+    if recommendation is None:
+        recommendation = _read_json_object(confirm_dir / RECOMMENDATION_STAGE_NAMES[1])
+    source, explicit_roots = _read_template_options_input(confirm_dir, recommendation)
+    library, candidates, registered_roots, index_contracts = _build_template_library()
+    explicit = []
+    suggested_keys = []
+    snapshots = {item['workspace_root']: item for item in root_snapshots or []}
+    for root in explicit_roots:
+        canonical_root = str(root)
+        registered = registered_roots.get(canonical_root)
+        if registered is not None:
+            suggested_keys.append(registered['key'])
+            continue
+        digest = hashlib.sha256(canonical_root.encode('utf-8')).hexdigest()
+        snapshot = snapshots.get(canonical_root)
+        root_specs = [
+            (root / spec['path'], spec['kind']) for spec in snapshot['specs']
+        ] if snapshot is not None else [
+            (spec, _template_kind_from_spec(spec))
+            for spec in _template_design_specs(root)
+        ]
+        root_kinds = [kind for _spec, kind in root_specs]
+        duplicate_kinds = sorted({
+            kind for kind in root_kinds if root_kinds.count(kind) > 1
+        })
+        if duplicate_kinds:
+            raise ValueError(
+                'workspace root exposes the same kind more than once '
+                f'({", ".join(duplicate_kinds)}): {canonical_root}'
+            )
+        for spec, kind in root_specs:
+            key = f'explicit:{digest}:{kind}'
+            if key in candidates:
+                raise ValueError(f'duplicate template candidate key: {key}')
+            candidate = {
+                'key': key,
+                'source': 'explicit',
+                'kind': kind,
+                'label': root.name or canonical_root,
+                'workspace_root': canonical_root,
+            }
+            explicit.append(candidate)
+            candidates[key] = candidate
+            suggested_keys.append(key)
+
+    # One supplied exact root is an unambiguous convenience default, including
+    # a multi-kind root whose kinds compose rather than compete. Several roots
+    # remain unselected candidates until the user chooses a combination.
+    preselected_keys = suggested_keys if len(explicit_roots) == 1 else []
+
+    response = {
+        'schema_version': TEMPLATE_SCHEMA_VERSION,
+        'phase': 'template',
+        'default_mode': source['default_mode'],
+        'library': library,
+        'explicit': explicit,
+        'preselected_keys': preselected_keys,
+    }
+    if 'lang' in source:
+        response['lang'] = source['lang'].strip()
+    response['options_sha256'] = _json_sha256({
+        'schema_version': TEMPLATE_SCHEMA_VERSION,
+        'phase': 'template',
+        'default_mode': response['default_mode'],
+        'lang': response.get('lang'),
+        'explicit_workspace_roots': [str(root) for root in explicit_roots],
+        'stage1_sha256': _json_sha256(recommendation),
+        'library_indexes': index_contracts,
+        'library': library,
+        'explicit': explicit,
+        'preselected_keys': preselected_keys,
+    })
+    return response, candidates
+
+
+def _template_selection_from_candidate(candidate: dict) -> dict:
+    """Project one trusted browser candidate into the persisted selection."""
+    selection = {
+        'source': candidate['source'],
+        'kind': candidate['kind'],
+    }
+    if candidate['source'] == 'library':
+        selection['id'] = candidate['id']
+    selection['workspace_root'] = candidate['workspace_root']
+    return selection
+
+
+def _template_selection_sha256(
+    mode: str,
+    selections: list[dict],
+    options_sha256: str,
+    root_snapshots: list[dict],
+) -> str:
+    """Bind one resolved choice to the candidate/options contract it used."""
+    return _json_sha256({
+        'mode': mode,
+        'selections': selections,
+        'options_sha256': options_sha256,
+        'root_snapshots': root_snapshots,
+    })
+
+
+def _validate_template_selection(data: dict) -> None:
+    """Validate the server-owned template-selection receipt shape."""
+    expected_fields = {
+        'schema_version',
+        'phase',
+        'status',
+        'mode',
+        'selections',
+        'options_sha256',
+        'selection_sha256',
+        'confirmed_at',
+        'root_snapshots',
+    }
+    if set(data) != expected_fields:
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} has invalid fields')
+    if type(data.get('schema_version')) is not int or data['schema_version'] != TEMPLATE_SCHEMA_VERSION:
+        raise ValueError(
+            f'{TEMPLATE_SELECTION_NAME} schema_version must be {TEMPLATE_SCHEMA_VERSION}'
+        )
+    if data.get('phase') != 'template':
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} phase must be template')
+    if data.get('status') != 'confirmed':
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} status must be confirmed')
+    mode = data.get('mode')
+    if mode not in {'free_design', 'templates'}:
+        raise ValueError(
+            f'{TEMPLATE_SELECTION_NAME} mode must be free_design or templates'
+        )
+    selections = data.get('selections')
+    if not isinstance(selections, list):
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} selections must be an array')
+    if mode == 'free_design' and selections:
+        raise ValueError('free_design cannot carry template selections')
+    if mode == 'templates' and not selections:
+        raise ValueError('templates mode requires at least one selection')
+
+    options_sha256 = data.get('options_sha256')
+    selection_sha256 = data.get('selection_sha256')
+    if not isinstance(options_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', options_sha256):
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} options_sha256 is invalid')
+    if not isinstance(selection_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', selection_sha256):
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} selection_sha256 is invalid')
+
+    seen_root_kinds = set()
+    seen_kinds: set[str] = set()
+    for index, selection in enumerate(selections):
+        if not isinstance(selection, dict):
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} selections[{index}] must be an object'
+            )
+        source = selection.get('source')
+        if source not in {'library', 'explicit'}:
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} selections[{index}] has invalid source'
+            )
+        kind = selection.get('kind')
+        if kind not in _TEMPLATE_LIBRARY_CONFIG:
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} selections[{index}] has invalid kind'
+            )
+        expected_keys = {'source', 'kind', 'workspace_root'}
+        if source == 'library':
+            expected_keys.add('id')
+            if not is_safe_template_id(selection.get('id')):
+                raise ValueError(
+                    f'{TEMPLATE_SELECTION_NAME} selections[{index}] has invalid id'
+                )
+        if kind in seen_kinds:
+            raise ValueError(
+                'template selection allows at most one workspace for kind '
+                f'{kind!r}'
+            )
+        seen_kinds.add(kind)
+        if set(selection) != expected_keys:
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} selections[{index}] has invalid fields'
+            )
+        workspace_root = selection.get('workspace_root')
+        if not isinstance(workspace_root, str) or not workspace_root:
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} selections[{index}] '
+                'workspace_root must be a non-empty string'
+            )
+        root = Path(workspace_root)
+        if not root.is_absolute() or str(root.resolve()) != workspace_root:
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} selections[{index}] '
+                'workspace_root must be a canonical absolute path'
+            )
+        if (workspace_root, kind) in seen_root_kinds:
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} contains duplicate workspace root '
+                f'for kind {kind!r}: {workspace_root}'
+            )
+        seen_root_kinds.add((workspace_root, kind))
+    snapshots = data.get('root_snapshots')
+    if not isinstance(snapshots, list):
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} requires root_snapshots; confirm Stage 1 again')
+    snapshot_selections = []
+    try:
+        for root in snapshots:
+            if sorted(spec['kind'] for spec in root['specs']) != root['kinds']:
+                raise ValueError('snapshot kinds do not match specs')
+            if not isinstance(root['files'], dict) or any(spec['path'] not in root['files'] for spec in root['specs']):
+                raise ValueError('snapshot is missing spec fingerprints')
+            for spec in root['specs']:
+                item = {'source': root['source'], 'kind': spec['kind'], 'workspace_root': root['workspace_root']}
+                if root['source'] == 'library':
+                    item['id'] = spec['id']
+                snapshot_selections.append(item)
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} has invalid root_snapshots') from exc
+    if sorted(map(_json_sha256, snapshot_selections)) != sorted(map(_json_sha256, selections)):
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} root_snapshots do not match selections')
+    if not isinstance(data.get('confirmed_at'), str) or not data['confirmed_at']:
+        raise ValueError(
+            f'{TEMPLATE_SELECTION_NAME} confirmed_at must be a non-empty string'
+        )
+    expected_selection_sha256 = _template_selection_sha256(
+        mode,
+        selections,
+        options_sha256,
+        snapshots,
+    )
+    if selection_sha256 != expected_selection_sha256:
+        raise ValueError(f'{TEMPLATE_SELECTION_NAME} selection_sha256 does not match')
+
+
+def _validate_explicit_root_closure(
+    selections: list[dict],
+    candidates: dict[str, dict],
+) -> None:
+    """Require every selected explicit root to contribute all exposed kinds."""
+    exposed: dict[str, set[str]] = {}
+    for candidate in candidates.values():
+        if candidate['source'] == 'explicit':
+            exposed.setdefault(candidate['workspace_root'], set()).add(
+                candidate['kind']
+            )
+    chosen: dict[str, set[str]] = {}
+    for selection in selections:
+        if selection['source'] == 'explicit':
+            chosen.setdefault(selection['workspace_root'], set()).add(
+                selection['kind']
+            )
+    for root, kinds in chosen.items():
+        missing = sorted(exposed.get(root, set()) - kinds)
+        if missing:
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} selects workspace root {root} '
+                f'without every kind it exposes; missing: {", ".join(missing)}'
+            )
+
+
+def _read_template_selection(selection_file: Path) -> dict:
+    """Check the frozen choice, source bytes, and still-current options/indexes."""
+    from apply_template import validate_template_snapshot_sources
+
+    data = _read_json_object(selection_file)
+    _validate_template_selection(data)
+    validate_template_snapshot_sources(
+        selection_file.parent.parent, data['root_snapshots'], data['selection_sha256'],
+    )
+    options, candidates = _build_template_options(selection_file.parent, data['root_snapshots'])
+    if data['options_sha256'] != options['options_sha256']:
+        raise ValueError(
+            f'{TEMPLATE_SELECTION_NAME} options_sha256 no longer matches current options'
+        )
+    available_selections = {
+        _json_sha256(_template_selection_from_candidate(candidate))
+        for candidate in candidates.values()
+    }
+    for selection in data['selections']:
+        if _json_sha256(selection) not in available_selections:
+            raise ValueError(
+                f'{TEMPLATE_SELECTION_NAME} references an unavailable candidate'
+            )
+
+    _validate_explicit_root_closure(data['selections'], candidates)
+    return data
+
+
+def _read_template_installation(project_path: Path) -> dict:
+    """Verify the current selection and the installer's actual output."""
+    from apply_template import read_template_install
+
+    selection = _read_template_selection(
+        project_path / CONFIRM_DIR_NAME / TEMPLATE_SELECTION_NAME,
+    )
+    if selection['mode'] == 'templates':
+        read_template_install(project_path, selection['root_snapshots'], selection['selection_sha256'])
+    return selection
+
+
+def _stage1_ready_error(confirm_dir: Path) -> Optional[str]:
+    """Return why the combined template/Stage-1 page cannot be exposed."""
+    try:
+        data = _read_json_object(confirm_dir / RECOMMENDATION_STAGE_NAMES[1])
+        if _recommendation_stage(data) != 1:
+            return 'recommendations.stage1.json must declare stage1'
+        _build_template_options(confirm_dir)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        return f'invalid Stage 1 recommendations: {exc}'
+    return None
+
+
+def _stage2_ready_error(
+    project_path: Path,
+    confirm_dir: Path,
+    recommendations_file: Optional[Path] = None,
+) -> Optional[str]:
+    """Bind Stage 2 to the confirmed choice and verified installation."""
+    try:
+        selection = _read_template_installation(project_path)
+        result_file = confirm_dir / RESULT_NAME
+        if _fresh_template_restart(confirm_dir) or _result_stage(result_file) != 'stage1':
+            return f'{RESULT_NAME} does not contain the current stage1-confirmed result'
+        result = _read_result_object(result_file)
+        if result.get('selection_sha256') != selection['selection_sha256']:
+            return f'{RESULT_NAME} selection_sha256 does not match the current selection'
+        if recommendations_file is not None:
+            recommendations = _read_json_object(recommendations_file)
+            if recommendations.get('selection_sha256') != selection['selection_sha256']:
+                return f'{recommendations_file.name} selection_sha256 must match template_selection.json'
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        return f'template selection or installation is not ready: {exc}'
+    return None
+
+
+def _resolve_template_confirmation(
+    payload: dict,
+    candidates: dict[str, dict],
+    options_sha256: str,
+    project_path: Path,
+) -> dict:
+    """Resolve browser keys against the current server-owned candidate set."""
+    required_fields = {'mode', 'selection_keys'}
+    if set(payload) != required_fields:
+        raise ValueError('template confirmation accepts only mode and selection_keys')
+    mode = payload.get('mode')
+    if mode not in {'free_design', 'templates'}:
+        raise ValueError('mode must be free_design or templates')
+    selection_keys = payload.get('selection_keys')
+    if not isinstance(selection_keys, list):
+        raise ValueError('selection_keys must be an array')
+    if any(not isinstance(key, str) or not key for key in selection_keys):
+        raise ValueError('selection_keys must contain non-empty strings')
+    if len(selection_keys) != len(set(selection_keys)):
+        raise ValueError('selection_keys must not contain duplicates')
+    if mode == 'free_design' and selection_keys:
+        raise ValueError('free_design cannot carry selection_keys')
+    if mode == 'templates' and not selection_keys:
+        raise ValueError('templates mode requires at least one selection key')
+
+    unknown_keys = [key for key in selection_keys if key not in candidates]
+    if unknown_keys:
+        raise ValueError(
+            'selection_keys contains unavailable candidate keys: '
+            + ', '.join(unknown_keys)
+        )
+    selections = sorted([
+        _template_selection_from_candidate(candidates[key])
+        for key in selection_keys
+    ], key=lambda item: (
+        item['source'],
+        item.get('kind', ''),
+        item.get('id', ''),
+        item['workspace_root'],
+    ))
+    from apply_template import snapshot_template_roots
+
+    _validate_explicit_root_closure(selections, candidates)
+    root_snapshots = snapshot_template_roots(
+        project_path, sorted({item['workspace_root'] for item in selections}),
+    )
+    selection_sha256 = _template_selection_sha256(
+        mode,
+        selections,
+        options_sha256,
+        root_snapshots,
+    )
+    receipt = {
+        'schema_version': TEMPLATE_SCHEMA_VERSION,
+        'phase': 'template',
+        'status': 'confirmed',
+        'mode': mode,
+        'selections': selections,
+        'options_sha256': options_sha256,
+        'selection_sha256': selection_sha256,
+        'confirmed_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+        'root_snapshots': root_snapshots,
+    }
+    _validate_template_selection(receipt)
+    return receipt
+
+
+def _confirmation_launch_error(confirm_dir: Path) -> Optional[str]:
+    """Allow a new recommendation revision or resume its existing selection."""
+    error = _stage1_ready_error(confirm_dir)
+    if error:
+        return error
+    result_file = confirm_dir / RESULT_NAME
+    if _fresh_template_restart(confirm_dir) or not result_file.exists():
+        return None
+    if _result_stage(result_file) == 'final':
+        return 'the previous run is complete; revise recommendations.stage1.json (revision for a new round)'
+    try:
+        _read_template_selection(confirm_dir / TEMPLATE_SELECTION_NAME)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        return f'invalid template selection: {exc}'
+    return None
+
+
 def _server_url(port: int, path: str = '') -> str:
     """Return the loopback URL shown to users and used by readiness probes."""
     suffix = path if path.startswith('/') or not path else f'/{path}'
@@ -172,9 +891,15 @@ def _server_url(port: int, path: str = '') -> str:
 def _wait_for_server_ready(
     port: int,
     proc: subprocess.Popen,
+    project_path: Path,
     timeout: int = STARTUP_TIMEOUT,
-) -> bool:
-    """Wait until the detached child is accepting HTTP requests."""
+) -> int:
+    """Wait until this project's detached confirm server is accepting requests.
+
+    Returns the server pid recorded in the project lock, or 0 on timeout.
+    ``proc.pid`` is not used for identity: on Windows a venv ``python.exe``
+    may be a launcher whose child is the real interpreter.
+    """
     deadline = time.time() + timeout
     last_error = ''
     health_url = _server_url(port, '/api/health')
@@ -182,12 +907,24 @@ def _wait_for_server_ready(
         returncode = proc.poll()
         if returncode is not None:
             logger.error('confirm UI exited during startup (code=%s)', returncode)
-            return False
+            return 0
         try:
             with urllib.request.urlopen(health_url, timeout=1) as resp:
-                if 200 <= resp.status < 500:
-                    return True
-        except (OSError, urllib.error.URLError) as exc:
+                data = json.load(resp)
+                lock = _read_lock(project_path / LOCK_FILE_NAME)
+                server_pid = _lock_pid(lock)
+                if (
+                    resp.status == 200
+                    and isinstance(data, dict)
+                    and data.get('service') == 'confirm_ui'
+                    and data.get('project') == str(project_path)
+                    and lock is not None
+                    and lock.get('port') == port
+                    and data.get('pid') == server_pid
+                ):
+                    return server_pid
+                last_error = 'health response belongs to another service or project'
+        except (OSError, ValueError, urllib.error.URLError) as exc:
             last_error = str(exc)
         time.sleep(0.2)
     logger.error(
@@ -196,13 +933,14 @@ def _wait_for_server_ready(
         timeout,
         f' (last error: {last_error})' if last_error else '',
     )
-    return False
+    return 0
 
 
 def _launch_background_server(
     project_path: Path,
     *,
     preferred_port: int,
+    exact_port: bool,
     idle_timeout: int,
     open_browser: bool,
 ) -> tuple[subprocess.Popen, int, Path]:
@@ -210,7 +948,7 @@ def _launch_background_server(
     confirm_dir = project_path / CONFIRM_DIR_NAME
     confirm_dir.mkdir(parents=True, exist_ok=True)
     log_path = confirm_dir / 'server.log'
-    port = _find_free_port(preferred_port)
+    port = preferred_port if exact_port else _find_free_port(preferred_port)
     cmd = [
         sys.executable,
         str(Path(__file__).resolve()),
@@ -230,13 +968,16 @@ def _launch_background_server(
             logger=logger,
         )
     logger.info('log: %s', log_path)
-    if not _wait_for_server_ready(port, proc):
+    server_pid = _wait_for_server_ready(port, proc, project_path)
+    if not server_pid:
+        if proc.poll() is None:
+            proc.terminate()
         raise RuntimeError(f'confirm UI failed to become reachable: {_server_url(port)}')
     _sync_session_state(confirm_dir, server_port=port, event='server-ready')
     url = _server_url(port)
-    logger.info('started confirm UI in background: %s (pid=%s)', url, proc.pid)
+    logger.info('started confirm UI in background: %s (pid=%s)', url, server_pid)
     if open_browser:
-        webbrowser.open(url)
+        open_preview_browser(url, logger=logger)
     return proc, port, log_path
 
 
@@ -255,16 +996,16 @@ def _preferred_recovery_port(lock_file: Path, fallback: int) -> int:
     existing = _read_lock(lock_file)
     try:
         port = int((existing or {}).get('port', 0) or 0)
+        return _validate_port(port) if port else fallback
     except (TypeError, ValueError):
-        port = 0
-    return port or fallback
+        return fallback
 
 
 def _open_browser_async(url: str, delay: float = 0.4) -> None:
     """Open the browser after Flask has had a moment to bind its socket."""
     def _open() -> None:
         time.sleep(delay)
-        webbrowser.open(url)
+        open_preview_browser(url, logger=logger)
 
     threading.Thread(target=_open, daemon=True).start()
 
@@ -272,7 +1013,6 @@ def _open_browser_async(url: str, delay: float = 0.4) -> None:
 def _wait_for_result(
     result_file: Path,
     proc: subprocess.Popen,
-    started_at: float,
     timeout: int,
     expected_stage: str,
 ) -> int:
@@ -280,30 +1020,9 @@ def _wait_for_result(
     logger.info('waiting for browser confirmation...')
     deadline = None if timeout <= 0 else time.time() + timeout
     while True:
-        if result_file.exists():
-            try:
-                if result_file.stat().st_mtime >= started_at:
-                    actual_stage = _result_stage(result_file)
-                    if actual_stage != expected_stage:
-                        logger.error(
-                            'confirmation stage mismatch: expected %s, found %s',
-                            expected_stage,
-                            actual_stage or 'invalid/absent',
-                        )
-                        return 2
-                    logger.info('confirmation received: %s', result_file)
-                    try:
-                        proc.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        pass
-                    return 0
-            except OSError:
-                pass
-
-        skip_error = _stage_skip_error(result_file.parent)
-        if skip_error:
-            logger.error('%s', skip_error)
-            return 2
+        status = _wait_result_status(result_file, expected_stage)
+        if status is not None:
+            return status
 
         returncode = proc.poll()
         if returncode is not None:
@@ -321,43 +1040,43 @@ def _wait_for_result(
 
 
 def _result_stage(result_file: Path) -> Optional[str]:
-    """Return the canonical ``stage`` field of result.json, or None."""
+    """Return the current result stage (Stage 1 or final), or None."""
     if not result_file.is_file():
         return None
     try:
-        data = _read_json_object(result_file)
+        data = _read_result_object(result_file)
     except (OSError, json.JSONDecodeError, ValueError):
         return None
-    return _stage_key(data.get('stage'))
+    stage = _stage_key(data.get('stage'))
+    status = data.get('status')
+    if stage == 'stage1' and status == 'stage1-confirmed':
+        return stage
+    if stage == 'final' and status == 'confirmed':
+        return stage
+    return None
 
 
 def _stage_key(value: object) -> Optional[str]:
-    """Normalize current stage names while accepting legacy tier values."""
+    """Normalize the two current recommendation/result stage names."""
     if value is None:
         return None
     raw = str(value).strip().lower()
-    if raw in {'1', 'stage1', 'tier1'}:
+    if raw == 'stage1':
         return 'stage1'
-    if raw in {'2', 'stage2', 'tier2'}:
+    if raw == 'stage2':
         return 'stage2'
-    if raw in {'3', 'stage3', 'tier3'}:
-        return 'stage3'
     if raw == 'final':
         return 'final'
     return None
 
 
 def _recommendation_stage(data: dict) -> int:
-    """Return a recommendation payload's stage, with legacy tier fallback."""
+    """Return a recommendation payload's declared stage."""
     stage = _stage_key(data.get('stage'))
-    if not stage and 'tier' in data:
-        stage = _stage_key(data.get('tier'))
     if stage == 'stage1':
         return 1
     if stage == 'stage2':
         return 2
-    if stage == 'stage3':
-        return 3
     return 0
 
 
@@ -367,28 +1086,22 @@ def _stage_name(number: Optional[int]) -> Optional[str]:
         return 'stage1'
     if number == 2:
         return 'stage2'
-    if number == 3:
-        return 'stage3'
     return None
 
 
 def _result_stage_number(stage: Optional[str]) -> int:
-    """Return result progression: stage1=1, stage2=2, final=4."""
+    """Return result progression: stage1=1, final=2."""
     if stage == 'stage1':
         return 1
-    if stage == 'stage2':
-        return 2
     if stage == 'final':
-        return 4
+        return 2
     return 0
 
 
 def _expected_recommendation_stage(result_stage: Optional[str]) -> int:
     """Return the recommendation stage that follows the current result."""
-    if result_stage == 'stage1':
+    if result_stage in {'stage1', 'final'}:
         return 2
-    if result_stage in {'stage2', 'final'}:
-        return 3
     return 1
 
 
@@ -397,31 +1110,29 @@ def _stage_recommendations_path(confirm_dir: Path, stage_number: int) -> Path:
     return confirm_dir / RECOMMENDATION_STAGE_NAMES[stage_number]
 
 
-def _active_recommendations_path(confirm_dir: Path) -> Path:
-    """Resolve the recommendation file for the current confirmation stage.
+def _stage1_sha256(confirm_dir: Path) -> str:
+    """Hash the complete authored recommendation, independent of timestamps."""
+    return _json_sha256(_read_json_object(confirm_dir / RECOMMENDATION_STAGE_NAMES[1]))
 
-    Once any stage-specific file exists, the legacy single-file input is ignored.
-    If the expected stage is missing but a later stage exists, return that later
-    file so the existing stage-skip guard can report the ordering error.
-    """
+
+def _fresh_template_restart(confirm_dir: Path) -> bool:
+    """A changed Stage-1 recommendation invalidates every prior receipt."""
+    if not (confirm_dir / RESULT_NAME).is_file():
+        return True
+    try:
+        result = _read_result_object(confirm_dir / RESULT_NAME)
+        return result.get('stage1_sha256') != _stage1_sha256(confirm_dir)
+    except (OSError, json.JSONDecodeError, ValueError):
+        return True
+
+
+def _active_recommendations_path(confirm_dir: Path) -> Path:
+    """Resolve the recommendation file for the current two-stage session."""
+    if _fresh_template_restart(confirm_dir):
+        return _stage_recommendations_path(confirm_dir, 1)
     result_stage = _result_stage(confirm_dir / RESULT_NAME)
     expected_stage = _expected_recommendation_stage(result_stage)
-    expected_file = _stage_recommendations_path(confirm_dir, expected_stage)
-    staged_files = {
-        stage_number: _stage_recommendations_path(confirm_dir, stage_number)
-        for stage_number in RECOMMENDATION_STAGE_NAMES
-    }
-    if any(path.exists() for path in staged_files.values()):
-        if expected_file.exists():
-            return expected_file
-        for stage_number in range(expected_stage + 1, 4):
-            candidate = staged_files[stage_number]
-            if candidate.exists():
-                return candidate
-        return expected_file
-
-    legacy_file = confirm_dir / LEGACY_RECOMMENDATIONS_NAME
-    return legacy_file if legacy_file.exists() else expected_file
+    return _stage_recommendations_path(confirm_dir, expected_stage)
 
 
 def _read_active_recommendations(
@@ -441,58 +1152,24 @@ def _read_active_recommendations(
                 f'{filename} must declare stage={_stage_name(stage_number)}, '
                 f'found {_stage_name(actual_stage) or "absent"}'
             )
+        if stage_number == 2:
+            selection = _read_template_selection(confirm_dir / TEMPLATE_SELECTION_NAME)
+            if data.get('selection_sha256') != selection['selection_sha256']:
+                raise ValueError(f'{filename} selection_sha256 must match template_selection.json')
+            _stage2_defaults(data)
+            production_error = _stage2_production_recommendations_error(data)
+            if production_error:
+                raise ValueError(production_error)
+        else:
+            _text_recommendation(data, 'reference_doc')
         break
     return rec_file, data
 
 
-def _stage_skip(rec_stage_number: int, result_stage: Optional[str]) -> bool:
-    """Detect a staged recommendation running ahead of the confirmed progression.
-
-    Stages confirm strictly in order (stage1 → stage2 → stage3): a
-    recommendation may only run one stage past the last confirmed result, so
-    e.g. a ``stage3`` file while only stage 1 is confirmed is a skip — the
-    page must not render it (an active template never exempts stage 2).
-    Legacy single-pass recommendations (no ``stage``) are not staged and are
-    exempt, as is any state after the final confirmation.
-    """
-    if rec_stage_number <= 1 or result_stage == 'final':
-        return False
-    return rec_stage_number > _result_stage_number(result_stage) + 1
-
-
-def _stage_skip_error(confirm_dir: Path) -> Optional[str]:
-    """Return a directive error when the active recommendation skips a stage."""
-    try:
-        rec_file, rec_data = _read_active_recommendations(confirm_dir)
-    except (OSError, json.JSONDecodeError, ValueError):
-        return None
-    rec_stage_number = _recommendation_stage(rec_data)
-    result_stage = _result_stage(confirm_dir / RESULT_NAME)
-    if not _stage_skip(rec_stage_number, result_stage):
-        return None
-    expected = _stage_name(_result_stage_number(result_stage) + 1)
-    reattach = (
-        '--wait-only --wait-stage stage1'
-        if expected == 'stage1'
-        else '--wait-only --wait-stage stage2'
-    )
-    expected_file = RECOMMENDATION_STAGE_NAMES[
-        _expected_recommendation_stage(result_stage)
-    ]
-    return (
-        f'stage skip detected: {rec_file.name} is {_stage_name(rec_stage_number)} but the last '
-        f'confirmed result is {result_stage or "absent"} — the page will not render a skipped stage. '
-        f'Stages confirm in order and an active template does not exempt stage2 (generate-pptx Step 4). '
-        f'Write the missing {expected_file} recommendations, then re-run with {reattach}.'
-    )
-
-
-def _template_confirmation_required(project_path: Path, recommendations: dict) -> bool:
-    """Return whether this project must use the staged template confirmation."""
-    return (
-        'template_application' in recommendations
-        or (project_path / 'templates' / 'design_spec.md').is_file()
-    )
+def _template_confirmation_required(project_path: Path) -> bool:
+    """Return whether the confirmed project state has an active template."""
+    confirm_dir = project_path / CONFIRM_DIR_NAME
+    return _read_template_installation(project_path)['mode'] == 'templates'
 
 
 def _template_stage2_error(
@@ -501,7 +1178,8 @@ def _template_stage2_error(
     template_required: bool,
 ) -> Optional[str]:
     """Require the natural-language template plan in template Stage 2."""
-    if template_required and 'template_application' not in recommendations:
+    plan = recommendations.get('template_application')
+    if template_required and not (isinstance(plan, dict) and isinstance(plan.get('value'), str)):
         return (
             'template Stage 2 recommendations must include '
             'template_application.value'
@@ -513,25 +1191,238 @@ def _localized_text_present(candidate: dict, field: str) -> bool:
     """Return whether a candidate carries non-empty localized prose."""
     return any(
         isinstance(candidate.get(key), str) and bool(candidate[key].strip())
-        for key in (field, f'{field}_zh', f'{field}_en', f'{field}_ja')
+        for key in (field, f'{field}_zh', f'{field}_zh_tw', f'{field}_en', f'{field}_ja')
     )
 
 
-def _recommended_image_usage(recommendations: dict):
-    """Return the Stage 2 image-source recommendation in either schema."""
+def _text_recommendation(data: dict, key: str) -> str:
+    field = data.get(key, {'value': ''})
+    if not isinstance(field, dict) or not isinstance(field.get('value'), str):
+        raise ValueError(f'{key}.value must be a string')
+    return field['value'].strip()
+
+
+def _recommended(data: dict, key: str, default: object) -> object:
+    field = data.get(key, default)
+    if _recommendation_locked(field) and 'value' not in field:
+        raise ValueError(f'locked {key}.value is required')
+    recommend = data.get('recommend')
+    if not _recommendation_locked(field) and isinstance(recommend, dict) and key in recommend:
+        return recommend[key]
+    return field.get('value', default) if isinstance(field, dict) else field
+
+
+def _normalize_constraints(values: dict, recommendations: Optional[dict] = None) -> None:
+    """Canonicalize the same common choices on recommendation and submission."""
+    if recommendations is not None:
+        for key in (*_COMMON_FIELDS, 'custom_requirements'):
+            if key not in values:
+                default = 'unrestricted' if key in _COMMON_FIELDS else ''
+                values[key] = _recommended(recommendations, key, default)
+        for key in ('image_usage', 'delivery_purpose'):
+            if values[key] == '':
+                values[key] = 'unrestricted'
+        if values.get('image_ai_path') in ('', 'unrestricted'):
+            values['image_ai_path'] = 'auto'
+    values['image_usage'] = _image_sources(values.get('image_usage', ['unrestricted']))
+    if values.setdefault('delivery_purpose', 'unrestricted') not in (
+        'unrestricted', 'presentation', 'balanced', 'text',
+    ):
+        raise ValueError('delivery_purpose must be unrestricted, presentation, balanced or text')
+    for key in ('page_count', 'custom_requirements'):
+        value = values.get(key, '')
+        if not isinstance(value, str):
+            raise ValueError(f'{key} must be a string')
+        values[key] = value.strip()
+    if values['custom_requirements'] == 'unrestricted':
+        values['custom_requirements'] = ''
+    values['page_count'] = values['page_count'] or 'unrestricted'
+    try:
+        page_count_bounds(values['page_count'])
+    except ValueError as exc:
+        raise ValueError(f'page_count: {exc}') from exc
+    if recommendations is not None and 'image_ai_path' not in values:
+        path = _recommended(recommendations, 'image_ai_path', None)
+        if path not in (None, 'none') and (
+            values['image_usage'] == ['unrestricted'] or 'ai' in values['image_usage']
+        ):
+            values['image_ai_path'] = path
+    if 'image_ai_path' in values:
+        validate_ai_path(values['image_ai_path'], values['image_usage'])
+    if values['image_usage'] == ['unrestricted']:
+        values.setdefault('image_ai_path', 'auto')
+    elif 'ai' not in values['image_usage']:
+        values.pop('image_ai_path', None)
+
+
+def _has_legacy_candidates(data: dict) -> bool:
+    return any(_candidate_list(data.get(key)) for key in ('design_directions', 'color', 'typography'))
+
+
+def _stage2_defaults(data: dict) -> None:
+    """Resolve omitted controls in memory, keeping the authored files and digests intact."""
+    recommend = data.setdefault('recommend', {})
+    if not isinstance(recommend, dict):
+        raise ValueError('recommend must be an object')
+    legacy_mode = recommend.get('generation_mode')
+    if legacy_mode is None and 'generation_mode' in data:
+        legacy_mode = _recommended(data, 'generation_mode', None)
+        if legacy_mode is not None:
+            recommend['generation_mode'] = legacy_mode
+    refine = data.setdefault('refine_spec', {'value': recommend.get('refine_spec', False)})
+    forced = legacy_mode == 'split' or (isinstance(refine, dict) and refine.get('value') is True)
+    # Old grids without either outline control used complete slide briefs.
+    legacy = _has_legacy_candidates(data) and 'outline_mode' not in data
+    depth = data.setdefault('design_spec_depth', {'value': 'complete' if forced or legacy else 'brief'})
+    planned = forced or (isinstance(depth, dict) and depth.get('value') == 'complete')
+    outline = data.get('outline_mode', 'planned' if planned else 'unrestricted')
+    if isinstance(outline, str):
+        data['outline_mode'] = {'value': outline}
+    if isinstance(data.get('template_application'), str):
+        data['template_application'] = {'value': data['template_application']}
+    if isinstance(data.get('page_count'), str):
+        data['page_count'] = {'value': data['page_count']}
+    if isinstance(data.get('image_notes'), str):
+        data['image_notes'] = {'value': data['image_notes']}
+    _text_recommendation(data, 'image_notes')
+
+    values = {key: _recommended(data, key, 'unrestricted') for key in _COMMON_FIELDS}
+    values['custom_requirements'] = _text_recommendation(data, 'custom_requirements')
+    if 'image_ai_path' in recommend or 'image_ai_path' in data:
+        values['image_ai_path'] = _recommended(data, 'image_ai_path', None)
+    _normalize_constraints(values)
+    if 'ai' in values['image_usage']:
+        values.setdefault('image_ai_path', 'auto')
+    for key in ('image_usage', 'delivery_purpose', 'image_ai_path'):
+        if key in values:
+            recommend[key] = values[key]
+    for key in ('page_count', 'custom_requirements'):
+        field = data.setdefault(key, {})
+        if not isinstance(field, dict):
+            raise ValueError(f'{key}.value must be a string')
+        field['value'] = values[key]
+
+
+def _recommendation_locked(field: object) -> bool:
+    """Return whether the profile explicitly locks this field."""
+    return isinstance(field, dict) and field.get('locked') is True
+
+
+def _outline_error(mode: object, depth: str, requires_complete: bool) -> Optional[str]:
+    """Check the two independent choices without silently weakening a lock."""
+    if mode not in ('unrestricted', 'planned'):
+        return 'outline_mode must be "unrestricted" or "planned"'
+    if mode == 'unrestricted':
+        if requires_complete:
+            return 'outline_mode must be "planned" when Spec Refinement is enabled (or legacy split mode is set)'
+        if depth != 'brief':
+            return 'outline_mode "unrestricted" requires design_spec_depth "brief"'
+    return None
+
+
+def _stage2_production_recommendations_error(
+    recommendations: dict,
+) -> Optional[str]:
+    """Require every production control in current Stage 2 recommendations."""
     recommend = recommendations.get('recommend')
-    usage = recommend.get('image_usage') if isinstance(recommend, dict) else None
-    if usage is None:
-        usage = recommendations.get('image_usage')
-        if isinstance(usage, dict):
-            usage = usage.get('value')
-    return usage
+    if not isinstance(recommend, dict):
+        recommend = {}
+    generation_mode = recommend.get('generation_mode')
+    if generation_mode is not None and generation_mode not in ('continuous', 'split'):
+        return 'recommend.generation_mode must be "continuous" or "split"'
+    generation_lock = recommendations.get('generation_mode')
+    if _recommendation_locked(generation_lock) and generation_lock.get('value') != generation_mode:
+        return 'recommend.generation_mode must match the locked generation_mode.value'
+    refine_spec = recommendations.get('refine_spec')
+    if (
+        not isinstance(refine_spec, dict)
+        or not isinstance(refine_spec.get('value'), bool)
+    ):
+        return 'Stage 2 recommendations must include refine_spec.value as a boolean'
+    page_count = recommendations.get('page_count')
+    if _recommendation_locked(page_count) and (
+        not isinstance(page_count.get('value'), str) or not page_count['value'].strip()
+    ):
+        return 'Stage 2 recommendations must include non-empty page_count.value text when locked'
+    design_spec_depth = recommendations.get('design_spec_depth')
+    design_spec_depth_value = (
+        design_spec_depth.get('value')
+        if isinstance(design_spec_depth, dict)
+        else None
+    )
+    if (
+        not isinstance(design_spec_depth_value, str)
+        or design_spec_depth_value not in _DESIGN_SPEC_DEPTH_VALUES
+    ):
+        return (
+            'Stage 2 recommendations must include design_spec_depth.value as '
+            '"brief" or "complete"'
+        )
+    requires_complete = generation_mode == 'split' or refine_spec['value']
+    if design_spec_depth_value == 'brief' and requires_complete:
+        return (
+            'Stage 2 recommendations must set design_spec_depth.value to '
+            '"complete" and outline_mode.value to "planned" when refine_spec.value is true '
+            '(or legacy recommend.generation_mode is "split")'
+        )
+    outline = recommendations.get('outline_mode', 'planned')
+    if isinstance(outline, dict):
+        if not isinstance(outline.get('locked', False), bool):
+            return 'outline_mode.locked must be a boolean'
+        outline = outline.get('value')
+    error = _outline_error(outline, design_spec_depth_value, requires_complete)
+    if error:
+        return error
+    try:
+        sources = _image_sources(_recommended(recommendations, 'image_usage', ['unrestricted']))
+        path = _recommended(recommendations, 'image_ai_path', None)
+        if 'ai' in sources or path is not None:
+            validate_ai_path(path, sources)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
-def _uses_ai_images(recommendations: dict) -> bool:
-    """Return whether Stage 2 proposes AI-generated images."""
-    usage = _recommended_image_usage(recommendations)
-    return 'ai' in usage if isinstance(usage, list) else usage == 'ai'
+def _stage2_production_result_error(
+    result: dict,
+    recommendations: Optional[dict] = None,
+) -> Optional[str]:
+    """Require every user-confirmed production control in the final payload."""
+    for key in _STAGE2_PRODUCTION_KEYS:
+        field = (recommendations or {}).get(key)
+        if _recommendation_locked(field) and result.get(key) != field.get('value'):
+            return f'final Stage 2 payload must preserve the locked {key} value'
+    generation_mode = result.get('generation_mode')
+    if generation_mode is not None and generation_mode not in ('continuous', 'split'):
+        return 'final generation_mode must be "continuous" or "split"'
+    if not isinstance(result.get('refine_spec'), bool):
+        return 'final Stage 2 payload must include refine_spec as a boolean'
+    design_spec_depth = result.get('design_spec_depth')
+    if (
+        not isinstance(design_spec_depth, str)
+        or design_spec_depth not in _DESIGN_SPEC_DEPTH_VALUES
+    ):
+        return (
+            'final Stage 2 payload must include design_spec_depth as "brief" '
+            'or "complete"'
+        )
+    requires_complete = generation_mode == 'split' or result['refine_spec']
+    if design_spec_depth == 'brief' and requires_complete:
+        return (
+            'final Stage 2 payload must set design_spec_depth to "complete" '
+            'and outline_mode to "planned" when refine_spec is true '
+            '(or legacy generation_mode is "split")'
+        )
+    error = _outline_error(result.get('outline_mode', 'planned'), design_spec_depth, requires_complete)
+    if error:
+        return error
+    try:
+        sources = _image_sources(result.get('image_usage', ['unrestricted']))
+        if 'ai' in sources or 'image_ai_path' in result:
+            validate_ai_path(result.get('image_ai_path'), sources)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def _palette_error(color: object, label: str) -> Optional[str]:
@@ -571,40 +1462,20 @@ def _is_english_language(language: object) -> bool:
 
 def _recommendation_language(recommendations: dict) -> object:
     """Return the deck's main language without conflating it with UI ``lang``."""
-    value = (
-        recommendations.get('primary_language')
-        or recommendations.get('content_language')
-        or recommendations.get('language')
+    value = recommendations.get(
+        'primary_language', recommendations.get('content_language') or recommendations.get('language', ''),
     )
     if isinstance(value, dict):
         return value.get('value') or value.get('id') or value.get('code') or ''
     return value
 
 
-def _primary_language_error(recommendations: dict) -> Optional[str]:
-    """Require and canonicalize the staged content-language source of truth."""
-    return _canonicalize_primary_language(recommendations, required=True)
-
-
-def _canonicalize_primary_language(
-    recommendations: dict,
-    *,
-    required: bool,
-) -> Optional[str]:
-    """Write a canonical primary language into one recommendation/result object."""
-    value = _recommendation_language(recommendations)
-    if not isinstance(value, str) or not value.strip():
-        if required:
-            return (
-                'Stage 1 recommendations must declare a valid primary_language '
-                'BCP-47 tag; lang controls only the Confirm UI language'
-            )
-        return None
-    try:
-        recommendations['primary_language'] = normalize_language_tag(value)
-    except LanguageTagError as exc:
-        return f'invalid primary_language: {exc}'
-    return None
+def _primary_language(data: dict) -> str:
+    """Allow cleared language choices, validating every non-empty tag."""
+    value = _recommendation_language(data)
+    if not isinstance(value, str):
+        raise LanguageTagError('primary_language must be a string')
+    return normalize_language_tag(value) if value.strip() else ''
 
 
 def _typography_font_value(
@@ -686,13 +1557,12 @@ def _typography_signature(
     return tuple(values)
 
 
-def _typography_candidates_distinct_error(
+def _typography_candidates_fixed_error(
     candidates: list,
-    labels: list[str],
     *,
     main_language: object,
 ) -> Optional[str]:
-    """Require every candidate to offer a different relevant font combination."""
+    """Reject contradictions in an explicitly fixed typography contract."""
     fixed = [
         isinstance(candidate, dict) and candidate.get('fixed') is True
         for candidate in candidates
@@ -710,24 +1580,6 @@ def _typography_candidates_distinct_error(
         if any(signature != signatures[0] for signature in signatures[1:]):
             return 'fixed typography candidates must repeat the same font combination'
         return None
-    seen = {}
-    for index, candidate in enumerate(candidates):
-        signature = _typography_signature(
-            candidate,
-            main_language=main_language,
-        )
-        if signature in seen:
-            previous = seen[signature]
-            combination = (
-                'heading/body primary'
-                if _is_english_language(main_language)
-                else 'heading/body primary+english'
-            )
-            return (
-                f'{labels[index]} repeats {labels[previous]}; '
-                f'{combination} combinations must differ'
-            )
-        seen[signature] = index
     return None
 
 
@@ -741,28 +1593,161 @@ def _candidate_list(spec: object) -> list:
     return candidates if isinstance(candidates, list) else []
 
 
+def _common_partition(values: dict) -> tuple[list[str], list[str]]:
+    """Derive acquisition, page and reading constraints independently of design directions."""
+    restricted, unrestricted = [], []
+    for key in _COMMON_FIELDS:
+        free = values.get(key, '') in ('', 'unrestricted', ['unrestricted'])
+        (unrestricted if free else restricted).append(key)
+    if values.get('custom_requirements'):
+        restricted.append('custom_requirements')
+    return restricted, unrestricted
+
+
+def _partition_error(data: dict, *, final: bool) -> Optional[str]:
+    restricted = data.get('restricted_fields')
+    unrestricted = data.get('unrestricted_fields')
+    if not isinstance(restricted, list) or not isinstance(unrestricted, list):
+        return 'restricted_fields and unrestricted_fields must both be lists'
+    fields = restricted + unrestricted
+    if not all(isinstance(key, str) for key in fields) or len(set(fields)) != len(fields):
+        return 'restricted_fields and unrestricted_fields must contain distinct field names'
+    # Older clients sent only the six visual names. Upgrade them before persistence.
+    names = set(fields)
+    if names != set(_VISUAL_FIELDS):
+        if final:
+            fixed, free = _common_partition(data)
+            if not (set(fixed) <= set(restricted) and set(free) <= set(unrestricted)):
+                return 'restricted_fields and unrestricted_fields must agree with the confirmed values'
+        expected = set(_VISUAL_FIELDS + _COMMON_FIELDS)
+        if 'custom_requirements' in names and data.get('custom_requirements'):
+            expected.add('custom_requirements')
+        if names != expected:
+            return 'restricted_fields and unrestricted_fields must partition all constraints exactly once'
+    for key in _VISUAL_FIELDS:
+        if key in unrestricted:
+            if data['design_direction_mode'] == 'direction':
+                return 'direction mode requires all visual fields in restricted_fields'
+            if final and data.get(key) not in (None, '', 'unrestricted'):
+                return f'unrestricted_fields cannot include a supplied {key} value'
+    return None
+
+
+def _direction_contract_error(data: dict, *, recommendations: Optional[dict] = None) -> Optional[str]:
+    """Validate a recommendation or a final selection against the same six dimensions."""
+    final = recommendations is not None
+    directions = data.get('design_directions', {})
+    if not isinstance(directions, dict):
+        return 'design_directions must be an object'
+    if final and 'design_directions' in data and set(directions) != {'selected'}:
+        return 'final design_directions must contain only selected'
+    if not isinstance(directions.get('locked', False), bool):
+        return 'design_directions.locked must be a boolean'
+    source = recommendations if final else data
+    initial = source.get('design_directions', {})
+    has_candidates = bool(_candidate_list(initial))
+    default = 0 if has_candidates else 'unrestricted'
+    selected = directions.get('selected', default)
+    if selected != 'unrestricted' and (type(selected) is not int or not 0 <= selected <= 2):
+        return 'design_directions.selected must be "unrestricted" or an integer from 0 to 2'
+    if not has_candidates and selected != 'unrestricted':
+        return 'design_directions.selected requires candidates for a concrete direction'
+    if final and _recommendation_locked(initial) and (
+        (has_candidates and 'selected' not in directions) or selected != initial.get('selected', default)
+    ):
+        return 'final payload must preserve the locked design_directions.selected'
+    explicit = any(key in data for key in _DIRECTION_METADATA)
+    if not final and not has_candidates and data.get('design_direction_mode') == 'unrestricted':
+        explicit = 'restricted_fields' in data or 'unrestricted_fields' in data
+    if final and not explicit:
+        if ('design_directions' in data or initial.get('selected') == 'unrestricted'
+                or 'design_direction_mode' in source):
+            return 'final payload must include design_direction_mode and both field lists'
+        # Older clients submitted only the edited component values.
+        return None
+
+    if explicit:
+        mode = data.get('design_direction_mode')
+        if mode not in ('direction', 'unrestricted'):
+            return 'design_direction_mode must be "direction" or "unrestricted"'
+        if mode == 'direction' and not has_candidates:
+            return 'design_direction_mode "direction" requires candidates'
+        if 'design_directions' in data and (mode == 'unrestricted') != (selected == 'unrestricted'):
+            return 'design_direction_mode contradicts design_directions.selected'
+        error = _partition_error(data, final=final)
+        if error:
+            return error
+
+    for key in _VISUAL_LOCK_KEYS:
+        field = source.get(key)
+        if not _recommendation_locked(field):
+            continue
+        if 'value' not in field or field['value'] in (None, '', 'unrestricted'):
+            return f'locked {key} requires a concrete value'
+        if explicit and key.removesuffix('_behavior') not in data['restricted_fields']:
+            return f'restricted_fields must include the locked {key} choice'
+        if final and data.get(key) != field['value']:
+            return f'final payload must preserve the locked {key} value'
+    return None
+
+
 def _stage2_design_directions_error(
     recommendations: dict,
     *,
     main_language: object = '',
 ) -> Optional[str]:
-    """Require three complete coordinated Stage 2 design systems."""
+    """Validate profile locks and any supplied legacy systems."""
+    error = _direction_contract_error(recommendations)
+    if error:
+        return error
     main_language = main_language or _recommendation_language(recommendations)
+    locked = {
+        key: recommendations[key]['value'] for key in _VISUAL_LOCK_KEYS
+        if _recommendation_locked(recommendations.get(key))
+    }
+    for key in ('mode', 'visual_style'):
+        if f'{key}_behavior' in locked and locked.get(key) != 'custom':
+            return f'locked {key}_behavior requires a locked {key}=custom'
+    error = _visual_values_error(locked, list(locked), main_language)
+    if error:
+        return error
     directions = recommendations.get('design_directions')
-    if isinstance(directions, dict):
-        candidates = _candidate_list(directions)
-        if len(candidates) < 3:
-            return 'Stage 2 design_directions must include at least 3 candidates'
+    if isinstance(directions, dict) and not isinstance(directions.get('candidates', []), list):
+        return 'design_directions.candidates must be an array'
+    candidates = _candidate_list(directions)
+    if candidates:
+        if len(candidates) != 3:
+            return 'Stage 2 design_directions must include exactly 3 candidates'
         typography_candidates = []
+        direction_ids = set()
         for index, candidate in enumerate(candidates, start=1):
             label = f'design_directions.candidates[{index - 1}]'
             if not isinstance(candidate, dict):
                 return f'{label} must be an object'
+            direction_id = str(candidate.get('id') or '').strip()
+            if not direction_id:
+                return f'{label}.id must be non-empty'
+            if direction_id in direction_ids:
+                return f'{label}.id must be unique'
+            direction_ids.add(direction_id)
             if not _localized_text_present(candidate, 'name'):
                 return f'{label} requires a non-empty localized name'
-            for field in ('visual_style', 'icons'):
+            for field in ('mode', 'visual_style', 'icons'):
                 if not isinstance(candidate.get(field), str) or not candidate[field].strip():
                     return f'{label}.{field} must be non-empty'
+                if candidate[field].strip() == 'unrestricted':
+                    return f'{label}.{field} must be concrete'
+            if candidate['mode'] != 'custom':
+                return f'{label}.mode must be custom'
+            if not _localized_text_present(candidate, 'mode_behavior'):
+                return f'{label}.mode=custom requires non-empty localized mode_behavior'
+            if candidate['visual_style'] != 'custom':
+                return f'{label}.visual_style must be custom'
+            if not _localized_text_present(candidate, 'visual_style_behavior'):
+                return (
+                    f'{label}.visual_style=custom requires non-empty localized '
+                    'visual_style_behavior'
+                )
             error = _palette_error(candidate.get('color'), f'{label}.color')
             if error:
                 return error
@@ -775,35 +1760,37 @@ def _stage2_design_directions_error(
             if error:
                 return error
             typography_candidates.append(candidate['typography'])
-            if _uses_ai_images(recommendations):
-                image_strategy = candidate.get('image_strategy')
-                if not isinstance(image_strategy, dict) or not str(
-                    image_strategy.get('rendering') or ''
-                ).strip():
-                    return f'{label}.image_strategy.rendering must be non-empty'
-        return _typography_candidates_distinct_error(
+            image_strategy = candidate.get('image_strategy')
+            if not isinstance(image_strategy, dict):
+                return f'{label}.image_strategy must be an object'
+            rendering = str(image_strategy.get('rendering') or '').strip()
+            if not rendering:
+                return f'{label}.image_strategy.rendering must be non-empty'
+            if rendering != 'custom':
+                return f'{label}.image_strategy.rendering must be custom'
+            for prose_field in ('name', 'visual', 'mood'):
+                if not _localized_text_present(image_strategy, prose_field):
+                    return (
+                        f'{label}.image_strategy requires non-empty localized '
+                        f'{prose_field}'
+                    )
+            if not _localized_text_present(image_strategy, 'behavior'):
+                return (
+                    f'{label}.image_strategy.rendering=custom requires non-empty '
+                    'localized behavior'
+                )
+        return _typography_candidates_fixed_error(
             typography_candidates,
-            [
-                f'design_directions.candidates[{index}].typography'
-                for index in range(len(typography_candidates))
-            ],
             main_language=main_language,
         )
 
-    # Legacy staged files remain readable, but they must still provide three
-    # complete color combinations and at least one complete typography choice.
+    # Standalone legacy grids are optional and independent.
     colors = _candidate_list(recommendations.get('color'))
-    if len(colors) < 3:
-        return 'Stage 2 recommendations must include 3 complete color candidates'
     for index, color in enumerate(colors):
         error = _palette_error(color, f'color.candidates[{index}]')
         if error:
             return error
     typography = _candidate_list(recommendations.get('typography'))
-    if not typography:
-        return 'Stage 2 recommendations must include typography candidates'
-    if main_language and len(typography) < 3:
-        return 'Stage 2 recommendations must include 3 typography candidates'
     for index, candidate in enumerate(typography):
         error = _typography_error(
             candidate,
@@ -814,25 +1801,25 @@ def _stage2_design_directions_error(
         if error:
             return error
     if main_language:
-        return _typography_candidates_distinct_error(
+        return _typography_candidates_fixed_error(
             typography,
-            [
-                f'typography.candidates[{index}]'
-                for index in range(len(typography))
-            ],
             main_language=main_language,
         )
     return None
 
 
 def _stage2_custom_candidates_error(recommendations: dict) -> Optional[str]:
-    """Require visible AI-authored custom alternatives in new Stage 2 files."""
+    """Validate optional legacy standalone custom alternatives."""
     candidates = recommendations.get('custom_candidates')
+    if candidates is None:
+        return None
     if not isinstance(candidates, dict):
-        return 'Stage 2 recommendations must include custom_candidates'
+        return 'custom_candidates must be an object when present'
 
     for field in ('mode', 'visual_style'):
         candidate = candidates.get(field)
+        if candidate is None:
+            continue
         if not isinstance(candidate, dict):
             return f'custom_candidates.{field} must be an object'
         for prose_field in ('name', 'behavior'):
@@ -842,12 +1829,11 @@ def _stage2_custom_candidates_error(recommendations: dict) -> Optional[str]:
                     f'{prose_field}'
                 )
 
-    if not _uses_ai_images(recommendations):
-        return None
-
     image_candidate = candidates.get('image_strategy')
+    if image_candidate is None:
+        return None
     if not isinstance(image_candidate, dict):
-        return 'custom_candidates.image_strategy must be an object when image_usage includes ai'
+        return 'custom_candidates.image_strategy must be an object'
     if image_candidate.get('rendering') != 'custom':
         return 'custom_candidates.image_strategy.rendering must be custom'
     for prose_field in ('name', 'visual', 'mood', 'behavior'):
@@ -860,53 +1846,24 @@ def _stage2_custom_candidates_error(recommendations: dict) -> Optional[str]:
 
 
 def _submission_stage_error(
-    project_path: Path,
     confirm_dir: Path,
     submitted_stage: Optional[str],
+    *,
+    recommendations_file: Path,
+    recommendations: dict,
+    template_required: bool,
 ) -> Optional[str]:
     """Reject a confirmation that does not match the staged recommendation."""
-    try:
-        rec_file, recommendations = _read_active_recommendations(confirm_dir)
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        return f'cannot confirm without valid current recommendations: {exc}'
-
     rec_stage_number = _recommendation_stage(recommendations)
-    template_required = _template_confirmation_required(
-        project_path,
-        recommendations,
-    )
     if rec_stage_number == 0:
-        if template_required:
-            return (
-                'an installed template requires the Stage 1 → Stage 2 → Stage 3 '
-                'flow; legacy single-pass confirmation is not allowed'
-            )
-        if submitted_stage not in {None, 'stage3', 'final'}:
-            return 'legacy single-pass recommendations accept only a final submission'
-        return None
-
-    if rec_stage_number == 1:
-        language_error = _primary_language_error(recommendations)
-        if language_error:
-            return language_error
+        return 'recommendations must declare stage1 or stage2'
 
     if rec_stage_number == 2:
         try:
-            previous_result = _read_json_object(confirm_dir / RESULT_NAME)
+            previous_result = _read_result_object(confirm_dir / RESULT_NAME)
         except (OSError, json.JSONDecodeError, ValueError):
             previous_result = {}
-        language_source = (
-            previous_result
-            if _recommendation_language(previous_result)
-            else recommendations
-        )
-        language_error = _canonicalize_primary_language(
-            language_source,
-            required=True,
-        )
-        if language_error:
-            return language_error
-        main_language = _recommendation_language(language_source)
+        main_language = _recommendation_language(previous_result)
         recommendation_error = _template_stage2_error(
             recommendations,
             template_required=template_required,
@@ -925,25 +1882,27 @@ def _submission_stage_error(
 
     allowed_submissions = {
         1: {'stage1'},
-        2: {'stage2'},
-        3: {'stage3', 'final'},
+        2: {'final'},
     }
     if submitted_stage not in allowed_submissions[rec_stage_number]:
-        expected = 'final' if rec_stage_number == 3 else _stage_name(rec_stage_number)
+        expected = 'final' if rec_stage_number == 2 else 'stage1'
         return (
-            f'confirmation stage mismatch: {rec_file.name} is '
+            f'confirmation stage mismatch: {recommendations_file.name} is '
             f'{_stage_name(rec_stage_number)}, so the submitted stage must be '
             f'{expected}'
         )
 
-    previous_stage = _result_stage(confirm_dir / RESULT_NAME)
+    previous_stage = (
+        None
+        if _fresh_template_restart(confirm_dir)
+        else _result_stage(confirm_dir / RESULT_NAME)
+    )
     allowed_predecessors = {
-        1: {None, 'stage1', 'stage2', 'final'},
-        2: {'stage1', 'stage2'},
-        3: {'stage2', 'final'},
+        1: {None},
+        2: {'stage1'},
     }
     if previous_stage not in allowed_predecessors[rec_stage_number]:
-        expected_previous = 'stage1' if rec_stage_number == 2 else 'stage2'
+        expected_previous = 'stage1' if rec_stage_number == 2 else 'no prior result'
         return (
             f'confirmation predecessor mismatch: {_stage_name(rec_stage_number)} '
             f'requires a confirmed {expected_previous} result, found '
@@ -954,18 +1913,14 @@ def _submission_stage_error(
 
 def _custom_selection_error(result: dict) -> Optional[str]:
     """Require behavior prose whenever a creative custom choice is selected."""
-    if result.get('mode') == 'custom' and not str(
-        result.get('mode_behavior') or ''
-    ).strip():
-        return 'mode=custom requires non-empty mode_behavior'
-    if result.get('visual_style') == 'custom' and not str(
-        result.get('visual_style_behavior') or ''
-    ).strip():
-        return 'visual_style=custom requires non-empty visual_style_behavior'
+    for key in ('mode', 'visual_style'):
+        behavior = result.get(f'{key}_behavior')
+        if result.get(key) == 'custom' and not (isinstance(behavior, str) and behavior.strip()):
+            return f'{key}=custom requires non-empty {key}_behavior'
     image_strategy = result.get('image_strategy')
     if isinstance(image_strategy, dict) and image_strategy.get('rendering') == 'custom':
         behavior = image_strategy.get('behavior') or image_strategy.get('custom')
-        if not str(behavior or '').strip():
+        if not isinstance(behavior, str) or not behavior.strip():
             return 'image_strategy.rendering=custom requires non-empty behavior'
     return None
 
@@ -973,43 +1928,114 @@ def _custom_selection_error(result: dict) -> Optional[str]:
 def _stage2_solution_error(
     result: dict,
     *,
+    recommendations: dict,
     main_language: object = '',
 ) -> Optional[str]:
-    """Reject a Stage 2/final payload with an incomplete design system."""
-    color = result.get('color')
-    color_error = _palette_error(color, 'color')
-    color_custom = (
-        isinstance(color, dict)
-        and color.get('name') == 'custom'
-        and str(color.get('custom') or '').strip()
-    )
-    if color_error and not color_custom:
-        return color_error
+    """Check only the confirmed constraints, preserving legacy full submissions."""
+    production_error = _stage2_production_result_error(result, recommendations)
+    if production_error:
+        return production_error
 
-    typography = result.get('typography')
-    typography_error = _typography_error(
-        typography,
-        'typography',
-        require_sizes=True,
-        main_language=main_language,
-    )
-    if typography_error:
-        return typography_error
+    error = _direction_contract_error(result, recommendations=recommendations)
+    if error:
+        return error
+    required = result.get('restricted_fields')
+    if required is None:
+        required = ['color', 'typography']
+        if 'ai' in _image_sources(result.get('image_usage', ['unrestricted'])):
+            required.append('image_strategy')
+    return _visual_values_error(result, required, main_language)
 
-    if _uses_ai_images(result):
+
+def _normalize_final(result: dict, recommendations: dict) -> None:
+    """Fill omitted controls without turning examples into restrictions."""
+    legacy_mode = recommendations.get('recommend', {}).get('generation_mode')
+    if legacy_mode is not None:
+        result.setdefault('generation_mode', legacy_mode)
+    for key in ('refine_spec', 'outline_mode', 'design_spec_depth'):
+        result.setdefault(key, recommendations[key]['value'])
+    if 'image_notes' in result and not isinstance(result['image_notes'], str):
+        raise ValueError('image_notes must be a string')
+    if 'template_application' in recommendations:
+        result.setdefault('template_application', recommendations['template_application']['value'])
+        if not isinstance(result['template_application'], str):
+            raise ValueError('template_application must be a string')
+    _normalize_constraints(result, recommendations)
+    if any(key in result for key in _DIRECTION_METADATA) or _has_legacy_candidates(recommendations):
+        return
+    if 'image_notes' in recommendations and result['image_usage'] != ['none']:
+        result.setdefault('image_notes', _text_recommendation(recommendations, 'image_notes'))
+    result['design_direction_mode'] = 'unrestricted'
+    for key in _VISUAL_LOCK_KEYS:
+        value = _recommended(recommendations, key, None)
+        if value not in (None, '', 'unrestricted'):
+            result.setdefault(key, value)
+    result['restricted_fields'] = [
+        key for key in _VISUAL_FIELDS
+        if result.get(key) not in (None, '', 'unrestricted')
+        and _recommended(recommendations, key, None) not in (None, '', 'unrestricted')
+    ]
+    result['unrestricted_fields'] = [key for key in _VISUAL_FIELDS if key not in result['restricted_fields']]
+
+
+def _persist_constraints(result: dict) -> None:
+    """Store a canonical partition even for clients that sent only visual fields."""
+    if 'restricted_fields' not in result:
+        result['design_direction_mode'] = 'unrestricted'
+        result['restricted_fields'] = [key for key in _VISUAL_FIELDS if key in result]
+    fixed, free = _common_partition(result)
+    chosen = result['restricted_fields']
+    open_visuals = [key for key in _VISUAL_FIELDS if key not in chosen]
+    for key in open_visuals:
+        result.pop(key, None)
+    result['unrestricted_fields'] = open_visuals + free
+    result['restricted_fields'] = [key for key in _VISUAL_FIELDS if key in chosen] + fixed
+
+
+def _visual_values_error(result: dict, required: list[str], main_language: object) -> Optional[str]:
+    """Apply the same value checks to profile locks and selected restrictions."""
+    for key in ('mode', 'visual_style', 'icons'):
+        if key in required:
+            value = result.get(key)
+            if not isinstance(value, str) or not value.strip() or value.strip() == 'unrestricted':
+                return f'restricted_fields requires a concrete {key} value'
+
+    if 'color' in required:
+        color = result.get('color')
+        color_error = _palette_error(color, 'color')
+        color_custom = (
+            isinstance(color, dict)
+            and color.get('name') == 'custom'
+            and isinstance(color.get('custom'), str)
+            and color['custom'].strip()
+        )
+        if color_error and not color_custom:
+            return color_error
+
+    if 'typography' in required:
+        typography_error = _typography_error(
+            result.get('typography'),
+            'typography',
+            require_sizes=True,
+            main_language=main_language,
+        )
+        if typography_error:
+            return typography_error
+
+    if 'image_strategy' in required:
         image_strategy = result.get('image_strategy')
-        if not isinstance(image_strategy, dict) or not str(
-            image_strategy.get('rendering') or ''
-        ).strip():
-            return 'image_usage includes ai, so image_strategy.rendering must be non-empty'
-        rendering = image_strategy['rendering'].strip()
+        rendering = image_strategy.get('rendering') if isinstance(image_strategy, dict) else None
+        if not isinstance(rendering, str) or not rendering.strip():
+            return 'image_strategy.rendering must be non-empty'
+        rendering = rendering.strip()
         if rendering != 'custom' and rendering not in _ai_rendering_ids():
             return f'image_strategy.rendering is not a known preset: {rendering}'
-    return None
+    return _custom_selection_error(result)
 
 
 def _normalize_custom_selections(result: dict) -> None:
     """Keep custom prose only for the creative choices actually selected."""
+    result.pop('image_strategy_custom', None)
     if result.get('mode') != 'custom':
         result.pop('mode_behavior', None)
     if result.get('visual_style') != 'custom':
@@ -1034,15 +2060,14 @@ def _expected_result_stage(confirm_dir: Path) -> str:
         return 'final'
     return {
         1: 'stage1',
-        2: 'stage2',
-        3: 'final',
+        2: 'final',
     }.get(_recommendation_stage(recommendations), 'final')
 
 
-def _file_version(path: Path) -> Optional[float]:
+def _file_version(path: Path) -> Optional[str]:
     """Return a cheap file version for polling state, or None when absent."""
     try:
-        return path.stat().st_mtime
+        return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return None
 
@@ -1080,36 +2105,29 @@ def _build_session_state(
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             rec_error = str(exc)
 
-    result_stage = _result_stage(result_file)
+    fresh_restart = _fresh_template_restart(confirm_dir)
+    result_stage = None if fresh_restart else _result_stage(result_file)
     result_stage_number = _result_stage_number(result_stage)
-    stage_skip = _stage_skip(rec_stage_number, result_stage)
 
-    # A skipped stage is never presented: the page keeps its "deriving…" state
-    # (waiting_agent) until the AI creates the missing stage file.
     if result_stage == 'final':
         expected_stage_number = None
         status = 'done'
         current_stage = 'final'
-    elif result_stage == 'stage2':
-        expected_stage_number = 3
-        status = 'ready_user' if rec_stage_number >= 3 else 'waiting_agent'
-        current_stage = _stage_name(rec_stage_number) if rec_stage_number >= 3 else 'stage2'
     elif result_stage == 'stage1':
         expected_stage_number = 2
-        ready = rec_stage_number >= 2 and not stage_skip
+        ready = rec_stage_number == 2
         status = 'ready_user' if ready else 'waiting_agent'
-        current_stage = _stage_name(rec_stage_number) if ready else 'stage1'
+        current_stage = 'stage2' if ready else 'stage1'
     else:
-        expected_stage_number = 1 if stage_skip else (rec_stage_number or 1)
-        ready = bool(rec_stage_number) and not stage_skip
+        expected_stage_number = 1
+        ready = rec_stage_number == 1
         status = 'ready_user' if ready else 'waiting_agent'
-        current_stage = rec_stage if ready else 'stage1'
+        current_stage = 'stage1'
 
-    return {
-        'session_id': previous.get('session_id') or uuid.uuid4().hex,
+    session = {
+        'phase': 'strategist',
         'status': status,
         'current_stage': current_stage,
-        'stage_skip': stage_skip,
         'expected_stage': _stage_name(expected_stage_number),
         'expected_stage_number': expected_stage_number,
         'recommendation_stage': rec_stage,
@@ -1123,6 +2141,56 @@ def _build_session_state(
         'server_port': server_port or previous.get('server_port'),
         'event': event or previous.get('event') or 'derived',
     }
+
+    session.update({
+        'template_selection_version': _file_version(confirm_dir / TEMPLATE_SELECTION_NAME),
+        'template_install_version': _file_version(confirm_dir.parent / 'template_install.json'),
+    })
+
+    if result_stage == 'final':
+        session.update({
+            'template_status': 'ready',
+            'template_error': None,
+        })
+        return session
+
+    if result_stage is None:
+        ready_error = _stage1_ready_error(confirm_dir)
+        if ready_error:
+            session.update({
+                'status': 'error',
+                'template_status': 'error',
+                'template_error': ready_error,
+            })
+            if not session.get('recommendation_error'):
+                session['recommendation_error'] = ready_error
+            return session
+        session.update({
+            'template_status': 'ready_user',
+            'template_error': None,
+        })
+        return session
+
+    ready_error = _stage2_ready_error(
+        confirm_dir.parent,
+        confirm_dir,
+        rec_file if rec_stage_number == 2 else None,
+    )
+    if ready_error:
+        session.update({
+            'status': 'waiting_agent',
+            'current_stage': 'stage1',
+            'expected_stage': 'stage2',
+            'expected_stage_number': 2,
+            'template_status': 'waiting_agent',
+            'template_error': ready_error,
+        })
+        return session
+    session.update({
+        'template_status': 'ready',
+        'template_error': None,
+    })
+    return session
 
 
 def _write_session_state(confirm_dir: Path, session: dict) -> None:
@@ -1156,9 +2224,9 @@ def _sync_session_state(
 
 
 # Earlier-stage choices are not rendered on later pages, so their values live
-# only in browser STATE and would be lost on refresh. Fold them from result.json
-# into the served recommendations so a refresh / reopen resumes from the user's
-# actual communication contract and complete deck-solution choices.
+# only in browser STATE and would be lost on an in-run refresh. Fold them from
+# result.json into Stage-2 recommendations so the same live run resumes from the
+# user's actual communication contract and complete deck-solution choices.
 _CONTRACT_RECOMMEND_KEYS = (
     'canvas',
 )
@@ -1170,22 +2238,12 @@ _CONTRACT_VALUE_KEYS = (
     'delivery_context',
     'artifact_afterlife',
     'content_divergence',
+    'reference_doc',
 )
-_DECK_DIRECTION_RECOMMEND_KEYS = (
-    'delivery_purpose',
-    'mode',
-    'visual_style',
-    'icons',
-    'image_usage',
-)
-_PRODUCTION_RECOMMEND_KEYS = (
-    'formula_policy',
-    'image_ai_path',
-    'generation_mode',
-)
+_STAGE1_CONTRACT_KEYS = _CONTRACT_RECOMMEND_KEYS + _CONTRACT_VALUE_KEYS
 _PROACTIVE_EXECUTION_DEFAULTS = {
     'proactive_speaker_notes': True,
-    'proactive_custom_animations': False,
+    'proactive_custom_animations': True,
     'proactive_narration_audio': False,
 }
 _LOCKED_RECOMMENDATIONS_KEY = '_locked_recommendations'
@@ -1229,124 +2287,50 @@ def _normalize_proactive_execution_result(
 def _merge_confirmed_choices(data: dict, result_file: Path) -> None:
     """Fold already-confirmed choices into later-stage recommendations."""
     try:
-        res = _read_json_object(result_file)
+        res = _read_result_object(result_file)
     except (OSError, json.JSONDecodeError, ValueError):
+        return
+    if _result_stage(result_file) != 'stage1':
         return
     recommend = data.setdefault('recommend', {})
     if not isinstance(recommend, dict):
         recommend = data['recommend'] = {}
-    main_language = _recommendation_language(res)
-    if main_language:
-        try:
-            data['primary_language'] = normalize_language_tag(main_language)
-        except LanguageTagError:
-            # Keep the invalid legacy value visible to the API boundary below,
-            # which returns a user-facing contract error instead of hiding it.
-            data['primary_language'] = main_language
+    data['primary_language'] = _recommendation_language(res)
     for key in _CONTRACT_RECOMMEND_KEYS:
-        if res.get(key) not in (None, ''):
+        if key in res:
             recommend[key] = res[key]
     for key in _CONTRACT_VALUE_KEYS:
-        if key in res:
-            data[key] = {'value': res.get(key) or ''}
-    if _recommendation_stage(data) < 3:
-        return
-    for key in _DECK_DIRECTION_RECOMMEND_KEYS:
-        if res.get(key) not in (None, ''):
-            recommend[key] = res[key]
-    if 'page_count' in res:
-        data['page_count'] = {'value': res.get('page_count') or ''}
-    if 'image_notes' in res:
-        data['image_notes'] = {'value': res.get('image_notes') or ''}
-    if 'template_application' in res:
-        data['template_application'] = {
-            'value': res.get('template_application') or '',
-        }
-    if isinstance(res.get('color'), dict):
-        data['color'] = {'selected': 0, 'candidates': [res['color']]}
-    if isinstance(res.get('typography'), dict):
-        data['typography'] = {'selected': 0, 'candidates': [res['typography']]}
-    if isinstance(res.get('image_strategy'), dict):
-        data['image_strategy'] = {
-            'selected': 0,
-            'candidates': [res['image_strategy']],
-        }
-    custom_candidates = data.get('custom_candidates')
-    if not isinstance(custom_candidates, dict):
-        custom_candidates = {}
-        data['custom_candidates'] = custom_candidates
-    for field, behavior_field in (
-        ('mode', 'mode_behavior'),
-        ('visual_style', 'visual_style_behavior'),
-    ):
-        behavior = res.get(behavior_field)
-        if res.get(field) != 'custom' or not str(behavior or '').strip():
-            continue
-        candidate = custom_candidates.get(field)
-        if not isinstance(candidate, dict):
-            candidate = {}
-        candidate['behavior'] = behavior
-        custom_candidates[field] = candidate
-    image_strategy = res.get('image_strategy')
-    if isinstance(image_strategy, dict) and image_strategy.get('rendering') == 'custom':
-        custom_candidates['image_strategy'] = image_strategy
-    # Stage 3 must retain its own production recommendations until final
-    # confirmation. A final-result reopen reflects those confirmed mechanics.
-    # Legacy single-pass results have no stage but do carry status=confirmed.
-    result_stage = _stage_key(res.get('stage'))
-    is_final = result_stage == 'final' or (
-        result_stage is None and res.get('status') == 'confirmed'
-    )
-    if not is_final:
-        return
-    for key in _PRODUCTION_RECOMMEND_KEYS:
-        if res.get(key) not in (None, ''):
-            recommend[key] = res[key]
-    if 'refine_spec' in res:
-        data['refine_spec'] = {'value': bool(res.get('refine_spec'))}
-    for key, default in _PROACTIVE_EXECUTION_DEFAULTS.items():
-        data[key] = {'value': res.get(key, default)}
+        data[key] = {'value': res.get(key) or ''}
 
 
 def _apply_locked_recommendations(
     result: dict,
-    recommendations_file: Path,
-    previous_result_file: Path,
+    recommendations: dict,
+    previous_result: dict,
 ) -> dict:
-    """Restore profile-locked fields and return locks for staged carry-over."""
+    """Restore locks from the same recommendations used to validate the submission."""
     # This marker is server-owned; never accept a client-supplied carry-over map.
     result.pop(_LOCKED_RECOMMENDATIONS_KEY, None)
+    stage1 = _recommendation_stage(recommendations) == 1
     locked_values = {}
-    try:
-        previous = _read_json_object(previous_result_file)
-    except (OSError, json.JSONDecodeError, ValueError):
-        previous = {}
-    previous_locks = previous.get(_LOCKED_RECOMMENDATIONS_KEY)
-    if isinstance(previous_locks, dict):
-        locked_values.update(previous_locks)
-    for key in _PROACTIVE_EXECUTION_DEFAULTS:
-        locked_values.pop(key, None)
+    previous_locks = previous_result.get(_LOCKED_RECOMMENDATIONS_KEY)
+    if not stage1 and isinstance(previous_locks, dict):
+        # Older Stage 1 receipts can contain locks owned by Stage 2.
+        locked_values = {
+            key: previous_locks[key] for key in _STAGE1_CONTRACT_KEYS if key in previous_locks
+        }
 
-    try:
-        recommendations = _read_json_object(recommendations_file)
-        recommendations_loaded = True
-    except (OSError, json.JSONDecodeError, ValueError):
-        recommendations = {}
-        recommendations_loaded = False
-
-    # Stage 1 starts a new contract and therefore replaces any stale locks left
-    # by an earlier run. Later stages inherit those locks across server restarts.
-    if (
-        recommendations_loaded
-        and _recommendation_stage(recommendations) in {0, 1}
-    ):
-        locked_values = {}
     for key, field in recommendations.items():
-        if key in _PROACTIVE_EXECUTION_DEFAULTS:
+        if stage1 and key not in _STAGE1_CONTRACT_KEYS:
             continue
-        if not isinstance(field, dict) or field.get('locked') is not True:
+        if not stage1 and key in _STAGE1_CONTRACT_KEYS:
             continue
-        if 'value' in field:
+        # Keep submitted values intact so validation can reject edits to locks.
+        if key in _STAGE2_PRODUCTION_KEYS or key == 'primary_language':
+            continue
+        if key in _VISUAL_LOCK_KEYS and 'design_direction_mode' in result:
+            continue
+        if _recommendation_locked(field) and 'value' in field:
             locked_values[key] = field['value']
     for key, value in locked_values.items():
         result[key] = value
@@ -1373,10 +2357,23 @@ def _wait_only_for_result(
         if result_status is not None:
             return result_status
 
-        skip_error = _stage_skip_error(result_file.parent)
-        if skip_error:
-            logger.error('%s', skip_error)
-            return 2
+        confirm_dir = result_file.parent
+        if target_stage == 'stage1':
+            readiness_error = _stage1_ready_error(confirm_dir)
+        else:
+            recommendations_file = _active_recommendations_path(confirm_dir)
+            readiness_error = _stage2_ready_error(
+                confirm_dir.parent,
+                confirm_dir,
+                recommendations_file,
+            )
+        if readiness_error:
+            logger.error(
+                'confirmation stage=%s is not ready: %s',
+                target_stage,
+                readiness_error,
+            )
+            return 1
 
         lock = _read_lock(lock_file)
         pid = _lock_pid(lock)
@@ -1399,9 +2396,27 @@ def _wait_result_status(
     target_stage: str,
 ) -> Optional[int]:
     """Return a terminal wait status when the persisted result resolves the target."""
+    if _fresh_template_restart(result_file.parent):
+        return None
     current_stage = _result_stage(result_file)
     if current_stage == target_stage:
+        if target_stage == 'stage1':
+            try:
+                _read_template_selection(
+                    result_file.parent / TEMPLATE_SELECTION_NAME,
+                )
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                logger.error(
+                    'Stage 1 result has no valid template selection: %s',
+                    exc,
+                )
+                return 2
         logger.info('confirmation stage=%s received: %s', target_stage, result_file)
+        if target_stage == 'stage1':
+            logger.info(
+                '[NEXT] Stage 1 is intermediate: install the selected roots (if any), '
+                'author fresh Stage 2, then wait for final confirmation.'
+            )
         return 0
     if _result_stage_number(current_stage) > _result_stage_number(target_stage):
         logger.error(
@@ -1416,11 +2431,9 @@ def _wait_result_status(
 def _shutdown_existing(lock_file: Path) -> int:
     """Stop a confirm server left running for this project (idempotent).
 
-    Step 4 always calls this on exit so the page never lingers on the shared
-    port 5050 — whether the user clicked **Confirm** (the page already shut the
-    server down) or replied in chat instead (the server is still up). Tries a
-    graceful ``/api/shutdown`` first, falls back to killing the recorded pid,
-    then clears the lock. A no-op when nothing is running.
+    Step 4 always calls this on exit so the page never lingers on its selected
+    port. Tries a graceful ``/api/shutdown`` first, falls back to killing the
+    recorded pid, then clears the lock. A no-op when nothing is running.
     """
     existing = _read_lock(lock_file)
     if not existing:
@@ -1462,8 +2475,8 @@ def _build_catalogs() -> dict:
     """Return the static catalog set with the canvas list synced live from
     ``config.CANVAS_FORMATS`` — the single source of truth for canvas formats —
     so the confirm page can never drift from the pipeline's real formats. The
-    set of formats and their dimensions come from config; trilingual labels and
-    use text are kept from catalogs.json (with a plain fallback for any new id).
+    set of formats and their dimensions come from config; four-language labels
+    and use text are kept from catalogs.json (with a plain fallback for new ids).
     """
     data = json.loads(_CATALOGS_PATH.read_text(encoding='utf-8'))
     try:
@@ -1515,39 +2528,14 @@ def _build_icon_previews() -> dict:
     return previews
 
 
-def _ai_comparison_items(kind: str) -> list[dict[str, str]]:
-    manifest = _AI_IMAGE_COMPARISON_DIR / kind / '_manifest.json'
-    if not manifest.exists():
-        return []
-    data = json.loads(manifest.read_text(encoding='utf-8'))
-    items = []
-    for item in data.get('items', []):
-        filename = item.get('filename')
-        if not isinstance(filename, str) or not filename.endswith('.png'):
-            continue
-        if not re.fullmatch(r'[A-Za-z0-9_.-]+\.png', filename):
-            continue
-        if not (_AI_IMAGE_COMPARISON_DIR / kind / filename).exists():
-            continue
-        item_id = Path(filename).stem
-        items.append({
-            'id': item_id,
-            'label': item.get('type') or item_id,
-            'filename': filename,
-            'purpose': item.get('purpose') or '',
-            'alt_text': item.get('alt_text') or '',
-        })
-    return items
-
-
 def _ai_rendering_ids() -> set[str]:
-    """Return the rendering presets exposed by the confirmation UI."""
-    return {item['id'] for item in _ai_comparison_items('rendering')}
-
-
-def _build_ai_image_comparison() -> dict:
+    """Return the built-in image-rendering preset IDs from references/image-renderings."""
+    if not _IMAGE_RENDERINGS_DIR.is_dir():
+        return set()
     return {
-        'rendering': _ai_comparison_items('rendering'),
+        path.stem
+        for path in _IMAGE_RENDERINGS_DIR.glob('*.md')
+        if path.is_file() and path.stem != '_index'
     }
 
 
@@ -1572,6 +2560,20 @@ def create_app(
 
     @app.before_request
     def _update_activity():
+        allowed_hosts = {PUBLIC_HOST, 'localhost', '::1', '[::1]'}
+        host = request.headers.get('Host', '').lower()
+        if host.startswith('[') or host.count(':') == 1:
+            host = re.sub(r':\d+$', '', host)
+        if host not in allowed_hosts:
+            return jsonify({'error': 'Forbidden Host header'}), 403
+        origin = request.headers.get('Origin')
+        if origin is not None:
+            try:
+                origin_host = urllib.parse.urlsplit(origin).hostname
+            except ValueError:
+                origin_host = None
+            if origin_host not in allowed_hosts:
+                return jsonify({'error': 'Forbidden Origin header'}), 403
         app.config['LAST_REQUEST_TIME'] = time.time()
 
     def _exit_with_lock_release(code: int = 0) -> None:
@@ -1627,6 +2629,8 @@ def create_app(
                 rec_ok = False
         resp = jsonify({
             'status': 'ok',
+            'service': 'confirm_ui',
+            'pid': os.getpid(),
             'project': str(project_path),
             'recommendations': rec_ok,
             'stage': stage,
@@ -1640,7 +2644,7 @@ def create_app(
 
     @app.route('/api/session')
     def get_session():
-        """Expose the derived three-stage wizard state for browser polling."""
+        """Expose the derived template/Strategist wizard state for polling."""
         session = _sync_session_state(
             confirm_dir,
             server_port=app.config.get('SERVER_PORT'),
@@ -1668,28 +2672,20 @@ def create_app(
         resp.headers['Cache-Control'] = 'no-store'
         return resp
 
-    @app.route('/api/ai-image-comparison')
-    def get_ai_image_comparison_manifest():
-        """Serve generated-image rendering references for the current UI."""
-        try:
-            resp = jsonify(_build_ai_image_comparison())
-            resp.headers['Cache-Control'] = 'no-store'
-            return resp
-        except (OSError, json.JSONDecodeError) as exc:
-            return jsonify({'error': f'invalid ai-image-comparison manifest: {exc}'}), 500
-
-    @app.route('/ai-image-comparison/<kind>/<filename>')
-    def get_ai_image_comparison(kind: str, filename: str):
-        """Serve rendering images for generated-image strategy candidates."""
-        if kind != 'rendering':
-            return jsonify({'error': 'invalid comparison kind'}), 404
-        if not re.fullmatch(r'[A-Za-z0-9_.-]+\.png', filename or ''):
-            return jsonify({'error': 'invalid comparison filename'}), 404
-        return send_from_directory(_AI_IMAGE_COMPARISON_DIR / kind, filename)
-
     @app.route('/api/recommendations')
     def get_recommendations():
         """Serve the Strategist-authored recommendations for this project."""
+        result_file = confirm_dir / RESULT_NAME
+        if (
+            _result_stage(result_file) == 'final'
+            and not _fresh_template_restart(confirm_dir)
+        ):
+            return jsonify({
+                'error': (
+                    'the current run is complete; revise recommendations.stage1.json '
+                    '(revision for a new round) before starting another'
+                ),
+            }), 409
         rec_file = _active_recommendations_path(confirm_dir)
         if not rec_file.exists():
             return jsonify({'error': f'{rec_file.name} not found'}), 404
@@ -1699,41 +2695,57 @@ def create_app(
             return jsonify({
                 'error': f'invalid current recommendation file: {exc}',
             }), 400
-        # Report whether a result already exists (re-open after confirm).
-        result_file = confirm_dir / RESULT_NAME
-        if _stage_skip(
-            _recommendation_stage(data),
-            _result_stage(result_file),
-        ):
-            return jsonify({
-                'error': _stage_skip_error(confirm_dir),
-            }), 409
-        data['_already_confirmed'] = result_file.exists()
-        # Later stages render only downstream sections, so fold earlier confirmed
-        # choices from result.json back in. A refresh / reopen then re-inits from
-        # the user's choices instead of catalog defaults.
         rec_stage_number = _recommendation_stage(data)
+        if rec_stage_number == 1:
+            stage1_error = _stage1_ready_error(confirm_dir)
+            if stage1_error:
+                return jsonify({
+                    'error': f'Stage 1 is not ready: {stage1_error}',
+                }), 409
+            try:
+                template_options, _ = _build_template_options(confirm_dir, recommendation=data)
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                return jsonify({
+                    'error': f'invalid template options: {exc}',
+                }), 409
+            data['template_options'] = template_options
+            data.setdefault('reference_doc', {'value': ''})
+            template_required = False
+        else:
+            stage2_error = _stage2_ready_error(
+                project_path,
+                confirm_dir,
+                rec_file,
+            )
+            if stage2_error:
+                return jsonify({
+                    'error': f'Stage 2 is waiting for the confirmed installation: {stage2_error}',
+                }), 409
+            try:
+                template_required = _template_confirmation_required(project_path)
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                return jsonify({
+                    'error': f'cannot determine active template mode: {exc}',
+                }), 409
+        # Later stages render only downstream sections, so fold earlier confirmed
+        # choices from result.json back in. An in-run refresh then re-inits from
+        # the user's choices instead of catalog defaults.
         if rec_stage_number >= 2 and result_file.exists():
             _merge_confirmed_choices(data, result_file)
-        if rec_stage_number > 0:
-            language_error = _canonicalize_primary_language(
-                data,
-                required=True,
-            )
-            if language_error:
-                return jsonify({'error': language_error}), 409
+        try:
+            tag = _primary_language(data)
+        except LanguageTagError as exc:
+            return jsonify({'error': f'invalid primary_language: {exc}'}), 409
+        if _recommendation_locked(data.get('primary_language')):
+            data['primary_language']['value'] = tag
         else:
-            # Legacy single-pass files remain permissive. Canonicalize only
-            # aliases/tags the shared helper already understands; an old prose
-            # value must never prevent the compatibility UI from opening.
-            _canonicalize_primary_language(data, required=False)
+            data['primary_language'] = tag
+        if not template_required:
+            data.pop('template_application', None)
         if rec_stage_number == 2:
             recommendation_error = _template_stage2_error(
                 data,
-                template_required=_template_confirmation_required(
-                    project_path,
-                    data,
-                ),
+                template_required=template_required,
             )
             if recommendation_error:
                 return jsonify({'error': recommendation_error}), 409
@@ -1743,14 +2755,16 @@ def create_app(
             recommendation_error = _stage2_design_directions_error(data)
             if recommendation_error:
                 return jsonify({'error': recommendation_error}), 409
-        if rec_stage_number in {0, 3}:
+            if not _candidate_list(data.get('design_directions')):
+                data['design_direction_mode'] = 'unrestricted'
             proactive_values, proactive_error = (
                 _resolve_proactive_execution_values(data)
             )
             if proactive_error:
                 return jsonify({'error': proactive_error}), 409
             for key, value in proactive_values.items():
-                data[key] = {'value': value}
+                if not _recommendation_locked(data.get(key)):
+                    data[key] = {'value': value}
         # Template application is authored by Strategist from the installed
         # workspace and current content. Never expose legacy mode fields as
         # user-facing confirmation controls.
@@ -1774,63 +2788,123 @@ def create_app(
             return jsonify({'error': 'invalid payload'}), 400
         confirm_dir.mkdir(parents=True, exist_ok=True)
         result = dict(payload)
+        template_selection_payload = result.pop('template_selection', None)
         result_file = confirm_dir / RESULT_NAME
         raw_stage = result.get('stage')
         stage = _stage_key(raw_stage)
         if raw_stage is not None and stage is None:
             return jsonify({'error': 'invalid confirmation stage'}), 400
-        stage_error = _submission_stage_error(
-            project_path,
-            confirm_dir,
-            stage,
-        )
-        if stage_error:
-            return jsonify({'error': stage_error}), 409
-        custom_error = _custom_selection_error(result)
-        if custom_error:
-            return jsonify({'error': custom_error}), 400
         try:
             rec_file, current_recommendations = _read_active_recommendations(
                 confirm_dir,
             )
-        except (OSError, json.JSONDecodeError, ValueError):
-            rec_file = _active_recommendations_path(confirm_dir)
-            current_recommendations = {}
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            return jsonify({
+                'error': (
+                    'cannot confirm without valid current recommendations: '
+                    f'{exc}'
+                ),
+            }), 409
         rec_stage_number = _recommendation_stage(current_recommendations)
+        stage1_sha256 = (
+            _json_sha256(current_recommendations) if rec_stage_number == 1
+            else _stage1_sha256(confirm_dir)
+        )
+        selection_receipt = None
+        selection_file = confirm_dir / TEMPLATE_SELECTION_NAME
+        write_selection = False
+        if rec_stage_number == 1:
+            stage1_error = _stage1_ready_error(confirm_dir)
+            if stage1_error:
+                return jsonify({
+                    'error': f'Stage 1 is not ready: {stage1_error}',
+                }), 409
+            if not isinstance(template_selection_payload, dict):
+                return jsonify({
+                    'error': (
+                        'Stage 1 payload must include template_selection with '
+                        'mode and selection_keys'
+                    ),
+                }), 400
+            try:
+                template_options, template_candidates = _build_template_options(
+                    confirm_dir,
+                    recommendation=current_recommendations,
+                )
+                if result.pop('options_sha256', None) != template_options['options_sha256']:
+                    return jsonify({'error': 'Stage 1 options changed; reload the page'}), 409
+                selection_receipt = _resolve_template_confirmation(
+                    template_selection_payload,
+                    template_candidates,
+                    template_options['options_sha256'],
+                    project_path,
+                )
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                return jsonify({
+                    'error': f'invalid Stage 1 template selection: {exc}',
+                }), 400
+            template_required = selection_receipt['mode'] == 'templates'
+            write_selection = True
+
+        else:
+            if template_selection_payload is not None:
+                return jsonify({
+                    'error': 'template_selection is accepted only in Stage 1',
+                }), 400
+            if ('selection_sha256' in result
+                    and result['selection_sha256'] != current_recommendations['selection_sha256']):
+                return jsonify({'error': 'Stage 1 selection_sha256 changed; reload the page'}), 409
+            stage2_error = _stage2_ready_error(
+                project_path,
+                confirm_dir,
+                rec_file,
+            )
+            if stage2_error:
+                return jsonify({
+                    'error': f'Stage 2 is waiting for the confirmed installation: {stage2_error}',
+                }), 409
+            try:
+                template_required = _template_confirmation_required(project_path)
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                return jsonify({
+                    'error': f'cannot determine active template mode: {exc}',
+                }), 409
+            if not template_required:
+                current_recommendations.pop('template_application', None)
+        stage_error = _submission_stage_error(
+            confirm_dir,
+            stage,
+            recommendations_file=rec_file,
+            recommendations=current_recommendations,
+            template_required=template_required,
+        )
+        if stage_error:
+            return jsonify({'error': stage_error}), 409
         previous_result = {}
         if rec_stage_number >= 2:
             try:
-                previous_result = _read_json_object(result_file)
-            except (OSError, json.JSONDecodeError, ValueError):
-                pass
-        main_language = None
-        if rec_stage_number > 0:
-            language_source = (
-                previous_result
-                if _recommendation_language(previous_result)
-                else current_recommendations
-            )
-            if not _recommendation_language(language_source):
-                language_source = result
-            language_error = _canonicalize_primary_language(
-                language_source,
-                required=True,
-            )
-            if language_error:
-                return jsonify({'error': language_error}), 409
-            main_language = _recommendation_language(language_source)
-            if main_language:
-                result['primary_language'] = main_language
+                previous_result = _read_result_object(result_file)
+            except (OSError, ValueError) as exc:
+                return jsonify({'error': f'cannot read the Stage 1 result: {exc}'}), 409
+        try:
+            if rec_stage_number == 1:
+                tag = _primary_language(current_recommendations)
+                if 'primary_language' in result and not _recommendation_locked(
+                    current_recommendations.get('primary_language')
+                ):
+                    tag = _primary_language(result)
+                result.setdefault('reference_doc', _text_recommendation(current_recommendations, 'reference_doc'))
             else:
-                result.pop('primary_language', None)
-        if stage == 'stage2' or rec_stage_number == 3:
-            solution_error = _stage2_solution_error(
-                result,
-                main_language=main_language,
-            )
-            if solution_error:
-                return jsonify({'error': solution_error}), 400
-        if stage not in {'stage1', 'stage2'}:
+                tag = _primary_language(previous_result)
+                for key in _STAGE1_CONTRACT_KEYS:
+                    if key in previous_result:
+                        result[key] = previous_result[key]
+                result['reference_doc'] = previous_result.get('reference_doc', '')
+            result['primary_language'] = tag
+        except LanguageTagError as exc:
+            return jsonify({'error': f'invalid primary_language: {exc}'}), 400
+        if rec_stage_number == 2:
+            result.pop('recommend', None)
             proactive_defaults, proactive_recommendation_error = (
                 _resolve_proactive_execution_values(current_recommendations)
             )
@@ -1847,31 +2921,57 @@ def create_app(
         _normalize_custom_selections(result)
         locked_values = _apply_locked_recommendations(
             result,
-            rec_file,
-            result_file,
+            current_recommendations,
+            previous_result,
         )
-        if stage not in {'stage1', 'stage2'}:
-            proactive_result_error = _normalize_proactive_execution_result(
+        if not isinstance(result['reference_doc'], str):
+            return jsonify({'error': 'reference_doc must be a string'}), 400
+        result['reference_doc'] = result['reference_doc'].strip()
+        if rec_stage_number == 2:
+            try:
+                _normalize_final(result, current_recommendations)
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
+            solution_error = _stage2_solution_error(
                 result,
-                proactive_defaults,
+                recommendations=current_recommendations,
+                main_language=tag,
             )
-            if proactive_result_error:
-                return jsonify({'error': proactive_result_error}), 400
+            if solution_error:
+                return jsonify({'error': solution_error}), 400
+            _persist_constraints(result)
+        else:
+            custom_error = _custom_selection_error(result)
+            if custom_error:
+                return jsonify({'error': custom_error}), 400
+        # Formula realization is Executor-owned. Accept the retired field from
+        # older recommendations/clients, but never persist it in a new receipt.
+        result.pop('formula_policy', None)
+        locked_values.pop('formula_policy', None)
+        if rec_stage_number == 1 or not template_required:
+            result.pop('template_application', None)
+            locked_values.pop('template_application', None)
         result.pop('template_reuse_scope', None)
         result.pop('template_adherence', None)
-        # Staged flow: Stage 1 / Stage 2 submits record intermediate choices but do
-        # NOT close the page. Only a final submit is a full confirmation. A
-        # payload with no stage is a legacy free-design single-pass confirmation.
-        if stage in {'stage1', 'stage2'}:
-            result['stage'] = stage
-            result['status'] = f'{stage}-confirmed'
+        if stage == 'stage1':
+            result['stage'] = 'stage1'
+            result['status'] = 'stage1-confirmed'
             if locked_values:
                 result[_LOCKED_RECOMMENDATIONS_KEY] = locked_values
         else:
             result.pop(_LOCKED_RECOMMENDATIONS_KEY, None)
             result['stage'] = 'final'
             result['status'] = 'confirmed'
+        if _stage1_sha256(confirm_dir) != stage1_sha256:
+            return jsonify({'error': 'Stage 1 recommendations changed; reload the page'}), 409
+        result['stage1_sha256'] = stage1_sha256
+        result['selection_sha256'] = (
+            selection_receipt['selection_sha256'] if selection_receipt is not None
+            else previous_result['selection_sha256']
+        )
         result['confirmed_at'] = time.strftime('%Y-%m-%dT%H:%M:%S')
+        if write_selection and selection_receipt is not None:
+            _write_json_atomic(selection_file, selection_receipt)
         _write_json_atomic(result_file, result)
         _sync_session_state(
             confirm_dir,
@@ -1886,13 +2986,13 @@ def create_app(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description='PPT Master Strategist confirmation stage UI',
+        description='PPT Master template and Strategist confirmation UI',
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument('project_dir', help='Path to project directory')
     parser.add_argument(
-        '--port', type=int, default=DEFAULT_PORT,
-        help=f'Port to listen on (default: {DEFAULT_PORT})',
+        '--port', type=int, default=None,
+        help=f'Exact port to listen on (default: first free port from {DEFAULT_PORT})',
     )
     parser.add_argument('--no-browser', action='store_true', help='Do not auto-open browser')
     parser.add_argument(
@@ -1901,20 +3001,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         '--wait', action='store_true',
-        help='With --daemon, wait until a fresh result.json is written',
+        help='With --daemon, wait until the active result.json stage is written',
     )
     parser.add_argument(
         '--wait-only', action='store_true',
         help='Attach to the confirm server for this project and wait for an '
-             'already-open page to write result.json. If the target result is '
+             'already-open page to write the requested receipt. If it is '
              'already persisted, return without recovery; otherwise recover a '
              'dead server on the recorded/default port so browser polling can resume.',
     )
     parser.add_argument(
-        '--wait-stage', default='final', metavar='{stage1,stage2,final}',
-        help='With --wait-only, wait for this result.json stage (default: final). '
-             'Use stage1 after the initial daemon launch and chat handoff; use '
-             'stage2 for the direction handoff.',
+        '--wait-stage', default='final', metavar='{stage1,final}',
+        help='Wait for this result.json stage (default: final). Use stage1 '
+             'after opening the combined template/communication page.',
     )
     parser.add_argument(
         '--wait-timeout', type=int, default=WAIT_TIMEOUT_DEFAULT,
@@ -1929,7 +3028,7 @@ def build_parser() -> argparse.ArgumentParser:
         '--shutdown', action='store_true',
         help='Stop a confirm server left running for this project, then exit '
              '(idempotent). Run at the end of Step 4 so the page never lingers '
-             'on the shared port before live preview starts.',
+             'on its selected port before live preview starts.',
     )
     return parser
 
@@ -1943,14 +3042,22 @@ def main(argv: Optional[list[str]] = None) -> int:
         format='[%(asctime)s] [%(levelname)s] confirm_ui: %(message)s',
         datefmt='%H:%M:%S',
     )
+    plain_request_log()
+
+    if args.port is not None:
+        try:
+            args.port = _validate_port(args.port)
+        except ValueError as exc:
+            logger.error('%s', exc)
+            return 2
 
     project_path = Path(args.project_dir).resolve()
     if not project_path.is_dir():
         logger.error('%s is not a directory', project_path)
         return 1
-    wait_stage = _stage_key(args.wait_stage)
-    if wait_stage not in {'stage1', 'stage2', 'final'}:
-        logger.error('--wait-stage must be stage1, stage2, or final')
+    wait_stage = _stage_key(str(args.wait_stage).strip().lower())
+    if wait_stage not in {'stage1', 'final'}:
+        logger.error('--wait-stage must be stage1 or final')
         return 2
 
     # Step 4 cleanup: stop any lingering confirm server and exit. Independent of
@@ -1958,36 +3065,55 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.shutdown:
         return _shutdown_existing(project_path / LOCK_FILE_NAME)
 
-    # Staged wait: attach to the server launched by --daemon and block
-    # until the page writes the requested intermediate or final result.json.
+    # Staged wait: attach to the server launched by --daemon and block until
+    # the page writes the requested Strategist receipt.
     if args.wait_only:
         lock_file = project_path / LOCK_FILE_NAME
-        result_file = project_path / CONFIRM_DIR_NAME / RESULT_NAME
+        confirm_dir = project_path / CONFIRM_DIR_NAME
+        result_file = confirm_dir / RESULT_NAME
+        wait_status = _wait_result_status(result_file, wait_stage)
+        if wait_status is not None:
+            return wait_status
+        if wait_stage == 'stage1':
+            readiness_error = _stage1_ready_error(confirm_dir)
+        else:
+            recommendations_file = _active_recommendations_path(confirm_dir)
+            readiness_error = _stage2_ready_error(
+                project_path,
+                confirm_dir,
+                recommendations_file,
+            )
+        if readiness_error:
+            logger.error(
+                'confirmation stage=%s is not ready: %s',
+                wait_stage,
+                readiness_error,
+            )
+            return 1
         if not _live_lock(lock_file):
-            confirm_dir = project_path / CONFIRM_DIR_NAME
-            result_status = _wait_result_status(result_file, wait_stage)
-            if result_status is not None:
-                return result_status
-            rec_file = _active_recommendations_path(confirm_dir)
-            if not rec_file.exists():
-                logger.error(
-                    '%s not found — cannot recover confirm UI before wait-only',
-                    rec_file,
-                )
+            launch_error = _confirmation_launch_error(confirm_dir)
+            if launch_error:
+                logger.error('%s', launch_error)
                 return 1
-            recovery_port = _preferred_recovery_port(lock_file, args.port)
+            exact_port = args.port is not None
+            recovery_port = (
+                args.port
+                if exact_port
+                else _preferred_recovery_port(lock_file, DEFAULT_PORT)
+            )
             try:
                 _, actual_port, _ = _launch_background_server(
                     project_path,
                     preferred_port=recovery_port,
+                    exact_port=exact_port,
                     idle_timeout=args.timeout,
                     open_browser=False,
                 )
-            except RuntimeError as exc:
+            except (OSError, RuntimeError) as exc:
                 logger.error('%s', exc)
                 return 1
             if actual_port != recovery_port and not args.no_browser:
-                webbrowser.open(_server_url(actual_port))
+                open_preview_browser(_server_url(actual_port), logger=logger)
             logger.info(
                 'recovered confirm UI for wait-only at %s; the browser polling should resume',
                 _server_url(actual_port),
@@ -2000,12 +3126,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
 
     confirm_dir = project_path / CONFIRM_DIR_NAME
-    rec_file = _active_recommendations_path(confirm_dir)
-    if not rec_file.exists():
-        logger.error(
-            '%s not found — Strategist must write the current recommendation stage before launch',
-            rec_file,
-        )
+    launch_error = _confirmation_launch_error(confirm_dir)
+    if launch_error:
+        logger.error('%s', launch_error)
         return 1
 
     if args.daemon:
@@ -2024,31 +3147,36 @@ def main(argv: Optional[list[str]] = None) -> int:
         confirm_dir = project_path / CONFIRM_DIR_NAME
         result_file = confirm_dir / RESULT_NAME
         expected_stage = _expected_result_stage(confirm_dir)
-        started_at = time.time()
         try:
             proc, port, _ = _launch_background_server(
                 project_path,
-                preferred_port=args.port,
+                preferred_port=args.port if args.port is not None else DEFAULT_PORT,
+                exact_port=args.port is not None,
                 idle_timeout=args.timeout,
                 open_browser=not args.no_browser,
             )
-        except RuntimeError as exc:
+        except (OSError, RuntimeError) as exc:
             logger.error('%s', exc)
             return 1
         if args.wait:
             return _wait_for_result(
                 result_file,
                 proc,
-                started_at,
                 args.wait_timeout,
                 expected_stage,
             )
         return 0
 
+    try:
+        port = args.port if args.port is not None else _find_free_port(DEFAULT_PORT)
+    except (OSError, RuntimeError) as exc:
+        logger.error('Cannot open a local Confirm UI port: %s', exc)
+        return 1
+
     # Per-project mutual exclusion: refuse duplicate launches. Stale locks
     # (dead pid) are overwritten by _claim_lock.
     lock_file = project_path / LOCK_FILE_NAME
-    existing = _claim_lock(lock_file, args.port)
+    existing = _claim_lock(lock_file, port)
     if existing:
         existing_pid = existing.get('pid', '?')
         existing_port = existing.get('port', '?')
@@ -2072,17 +3200,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         str(project_path),
         idle_timeout=args.timeout,
         lock_file=lock_file,
-        server_port=args.port,
+        server_port=port,
     )
 
-    url = _server_url(args.port)
+    url = _server_url(port)
     if not args.no_browser:
         _open_browser_async(url)
 
     logger.info('running at %s', url)
     logger.info('project: %s', project_path)
     logger.info('idle timeout: %ds (0 = disabled)', args.timeout)
-    app.run(host=PUBLIC_HOST, port=args.port, debug=False)
+    app.run(host=PUBLIC_HOST, port=port, debug=False)
     return 0
 
 

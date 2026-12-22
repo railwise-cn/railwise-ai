@@ -458,7 +458,7 @@ describe('skill-service', () => {
       id: 'shuorenhua',
       owner: 'MrGeDiao',
       repo: 'shuorenhua',
-      sha: '709acdd71ea841186b6bcd75f8f40849474ea4ba',
+      sha: '7e4f6e6a0f9e5d2158091c0cc4cb2e3203edcf84',
       references: [
         'references/editing-guide.md',
         'references/examples.md',
@@ -494,7 +494,7 @@ describe('skill-service', () => {
     if (skill.id === 'shuorenhua') {
       expect(rules).toContain('有歧义的原文在修订稿正文中保持原样')
       expect(await readFile(join(installedRoot, 'references', 'revision.md'), 'utf8'))
-        .toContain('港台书面语、方言习惯用法不算语病')
+        .toContain('保留新闻体省略、当地用词和引述句式')
     }
 
     const result = await listGuiSkills(createSettings(workspaceRoot), workspaceRoot)
@@ -620,8 +620,11 @@ describe('skill-service', () => {
     for (const path of [
       'references/confirm-surface.md', 'references/native-formula.md', 'references/native-hyperlinks.md',
       'references/plan-core.md', 'references/preset-shape-vocabulary.md', 'references/video-design.md',
-      'workflows/create-template/create-style.md', 'workflows/stages/web-image-review.md'
+      'workflows/create-template/create-style.md', 'workflows/stages/web-image-review.md',
+      'workflows/profiles/quick-generate.md', 'scripts/project_management/quick_verify.py',
+      'scripts/project_management/reference_decks.py', 'templates/sounds/sound-vocabulary.md'
     ]) expect(existsSync(join(installedRoot, path)), path).toBe(true)
+    expect(existsSync(join(installedRoot, 'templates', 'sounds', 'bigsoundbank', '0573.wav'))).toBe(false)
     expect(existsSync(join(installedRoot, 'scripts', 'svg_editor', 'static', 'index.html'))).toBe(true)
     // 保持 v4.3 官方目录结构；图标大包不分发，只保留说明。
     expect(existsSync(join(installedRoot, 'templates', 'charts', 'charts_index.json'))).toBe(true)
@@ -666,7 +669,7 @@ describe('skill-service', () => {
       await readFile(join(installedRoot, '.workwise-skill-source.json'), 'utf8')
     ) as Record<string, unknown>
     expect(existsSync(join(installedRoot, '.workgpt-skill-source.json'))).toBe(false)
-    // v6.8.0 curated slim bundle: autoUpdate disabled, overlay preserved
+    // v8.0.0 curated slim bundle: autoUpdate disabled, overlay preserved
     expect(source).toMatchObject({
       type: 'github',
       owner: 'hugohe3',
@@ -689,8 +692,8 @@ describe('skill-service', () => {
         owner: 'hugohe3',
         repo: 'ppt-master',
         path: 'skills/ppt-master',
-        ref: 'v6.8.0',
-        installedSha: '5e8856be0da8e6bc85c4aa28acc614478f7b7137',
+        ref: 'v8.0.0',
+        installedSha: 'd643acb3e500deafd46ad53f05a6b540fc96c725',
         autoUpdate: false,
         overlaySkillId: 'ppt-master'
       })

@@ -300,7 +300,7 @@ const cadEntries = [
   { id: 'autocad-dwg-redraw', name: 'AutoCAD DWG 重绘', dependencies: ['Python', 'AutoCAD', 'pywin32'] },
   { id: 'autocad-image-redraw', name: '图片转 CAD 重绘', dependencies: ['Python', 'AutoCAD', 'opencv-python-headless==4.14.0.94', 'ezdxf'] }
 ]
-const cadCommit = 'ed182ec5966caaaf1d82d6ad4015435a27a8a909'
+const cadCommit = 'ec93379044f76605e00405070ce6a92751124f96'
 const asar = createRequire(import.meta.url)('@electron/asar')
 const monitoringAgentPack = { id: 'metro-monitoring-agent-pack', version: '1.2.34', component: 'di-bao-monitoring', directory: 'assets/skill/di-bao-monitoring' }
 
@@ -420,8 +420,8 @@ export function validateDefaultSkillSources(skills) {
     assert.ok(skill, `Missing installed default Skill: ${id}`)
     const source = skill.source
     const auditedPptOverlay = id === 'ppt-master' && source?.type === 'github' &&
-      source.owner === 'hugohe3' && source.repo === 'ppt-master' && source.path === 'skills/ppt-master' && source.ref === 'v6.8.0' &&
-      source.installedSha === '5e8856be0da8e6bc85c4aa28acc614478f7b7137' &&
+      source.owner === 'hugohe3' && source.repo === 'ppt-master' && source.path === 'skills/ppt-master' && source.ref === 'v8.0.0' &&
+      source.installedSha === 'd643acb3e500deafd46ad53f05a6b540fc96c725' &&
       source.overlaySkillId === 'ppt-master' && source.autoUpdate === false
     assert.ok(id === 'ppt-master' ? auditedPptOverlay : source?.type === 'bundled' && source.id === id || verifiedAgentPackSource(skill), `Unverified default Skill source: ${id}`)
     return skill
@@ -432,7 +432,7 @@ export function readonlyConnectorSetupExpression(connector) {
   const selector = `[role="dialog"][aria-label="${connector.name}"]`
   const ready = connector.id === 'amap-maps'
     ? `Boolean(drawer.querySelector('input[type="password"]'))&&drawer.innerText.includes('获取高德 Web 服务 Key')`
-    : `drawer.innerText.includes('0.17.0')&&drawer.innerText.includes('MIT AND AGPL-3.0-or-later')&&drawer.innerText.includes('本机只读工具')&&Array.from(drawer.querySelectorAll('button')).some(button=>button.textContent.trim()==='审阅并安装'&&!button.disabled)`
+    : `drawer.innerText.includes('0.18.0')&&drawer.innerText.includes('MIT AND AGPL-3.0-or-later')&&drawer.innerText.includes('本机只读工具')&&Array.from(drawer.querySelectorAll('button')).some(button=>button.textContent.trim()==='审阅并安装'&&!button.disabled)`
   return `(() => { const drawer=document.querySelector(${JSON.stringify(selector)}); return Boolean(drawer && (${ready})); })()`
 }
 
@@ -646,7 +646,7 @@ export function validateWindowsUiReport(report, identity, { requireTaskExecution
   for (const item of report.resources.cad) {
     assert.equal(item.catalogSourceType, 'built-in')
     assert.equal(item.commit, cadCommit)
-    assert.equal(item.archiveSha256, '1981737a34085f1e9d1e9f9cb5a1d989b6bb75506f2d9b064bc20cda35239b0e')
+    assert.equal(item.archiveSha256, 'a9a36f0d366e92ddebea9b6dd84795eeafe70aeae2fb228866b09c91d13c324e')
     assert.equal(item.sourceUrl, `https://github.com/pengxiaoan/autocad-dwg-redraw-skill/tree/${cadCommit}/skills/${item.id}`)
     assert.equal(item.installEnabled, true)
     assert.equal(item.dependenciesVisible, true)
@@ -904,7 +904,7 @@ export function validateWindowsBrowserEvidence(evidence) {
   assert.equal(evidence.cliVersion, '0.7.1')
   assert.equal(evidence.protocolVersion, '2.1')
   assert.equal(evidence.skillInstallation.packageId, 'browser-skill')
-  assert.equal(evidence.skillInstallation.sourceCommit, '361da1d75798b99b358dfb434b8ce1921fb90d9e')
+  assert.equal(evidence.skillInstallation.sourceCommit, 'e311bc6d8d057e08551ef2efde761b9c17e96968')
   assert.equal(evidence.skillInstallation.runtimeHotLoaded, true)
   assert.equal(evidence.skillInstallation.runtimeUnchanged, true)
   assert.equal(evidence.skillInstallation.sameConversation, true)
@@ -2454,7 +2454,7 @@ async function installMarketplaceBrowserSkill({ cdp, root, workspace, runtimeReq
   const entry = catalog.packages.find(item => item.package.id === 'browser-skill')
   assert.ok(entry, 'The fixed BrowserSkill must be available in the installed local marketplace')
   const source = entry.package.sources.find(item => item.kind === 'github' && item.owner === 'Tencent' && item.repository === 'BrowserSkill')
-  assert.equal(source?.resolvedRef, '361da1d75798b99b358dfb434b8ce1921fb90d9e')
+  assert.equal(source?.resolvedRef, 'e311bc6d8d057e08551ef2efde761b9c17e96968')
   assert.equal(source.subpath, 'crates/bsk-cli/skill')
   const prepared = await cdp.evaluate(`window.workwise.prepareCatalogPlugin(${JSON.stringify({ sourceId: entry.sourceId, packageId: 'browser-skill' })})`, 180_000)
   assert.equal(prepared.package.id, 'browser-skill')

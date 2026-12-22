@@ -2,7 +2,7 @@
   "id": "humanizer",
   "name": "humanizer",
   "description": "Remove signs of AI-generated writing from text so it sounds more natural and human-written, based on Wikipedia Signs of AI writing.",
-  "version": "2.8.0",
+  "version": "5.0.2",
   "entry": "SKILL.md",
   "triggers": {
     "commands": [
@@ -22,8 +22,6 @@
     "grep",
     "find"
   ],
-  "assets": [
-    "references/style-and-detection-catalog.md"
-  ],
+  "assets": [],
   "priority": 15
 }

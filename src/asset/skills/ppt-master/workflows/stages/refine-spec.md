@@ -1,62 +1,54 @@
 ---
-description: Optional main-pipeline stage for reviewing and revising the complete Design Spec before lock authoring and generation.
+description: Optional main-pipeline stage for reviewing and revising the complete Design Spec before lock compilation and generation.
 ---
 
 # Refine Spec Stage
 
-> **Opt-in Generate-PPTX stage**. Default writes `design_spec.md` + `spec_lock.md` and proceeds. With explicit refinement, produce and audit the complete Design Spec, then **stop before the lock** for unrestricted user review/revision.
+> **Opt-in Guided Mode stage.** Produce and audit `design_spec.md`, then **stop for user review before `compile-lock`**.
 
-This stage is **conditional**, same shape as the split-mode choice: it never fires on its own and the default path is unchanged. The Strategist confirmation stage settles design directions up front as abstract recommendations; this pass lets the user revise the **concrete spec** the Strategist produced from them. It is most valuable for a zero-background user, who can judge a finished spec far better than the up-front recommendations — and the spec's content outline (`§IX`) is usually what they most want to adjust.
+The confirmation stage settles confirmed restrictions and unrestricted boundaries; this pass lets the user review and revise the concrete `design_spec.md` (especially the planned §IX content outline) before compilation and generation.
 
 ## When to Run
 
-The user **explicitly asks** to refine / review / revise the spec before generation. Recognize any of:
-
-| Pattern | Example |
-|---|---|
-| "refine the spec / review the spec first" | "produce the spec first, let me review before slides" |
-| "let me revise the spec, then continue" | "send me the spec to confirm, I'll edit it" |
-| Any request to inspect/iterate the design spec before generation | "draft the full plan, I want to adjust it, then generate" |
-
-**Default is OFF.** Strategist surfaces this option as one short opt-in line inside the Strategist confirmation stage (see [`generate-pptx`](../generate-pptx.md) Step 4). No request → the spec is written in one go and the pipeline auto-proceeds as usual; this stage never starts.
-
-**Prerequisite**: the Strategist confirmation stage is settled (mode + visual style + the rest). This pass revises the spec produced from that stage; it does not re-open the confirmation stage itself.
+Only when the user explicitly asks to refine / review / revise the spec before generation ("produce the spec first, let me review", "send me the spec to confirm, I'll edit it", "draft the full plan, I want to adjust it, then generate"). **Default is OFF**: Strategist surfaces it as an opt-in option inside the confirmation stage ([`generate-pptx`](../generate-pptx.md) Step 4); without a request the spec is written and compiled in one go. **Prerequisite**: the confirmation stage is settled; this pass never reopens it.
 
 ---
 
-## Step 1: Produce the complete Design Spec
+## Step 1: Produce the Design Spec
 
-Run [`generate-pptx`](../generate-pptx.md) Step 4 through the complete `design_spec.md` (§I–X) and initial Gate 1 audit. Read relevant `sources/` so §IX carries facts, not skeleton points.
+Run [`generate-pptx`](../generate-pptx.md) Step 4 through authoring `design_spec.md` (minimal §I/§II/§VIII baseline + explicitly restricted sections + planned §IX) and the initial Gate 1 audit, reading relevant `sources/` so §IX carries facts, not skeleton points.
 
-**Hard rule — no lock before approval**: Do not create, update, use, or validate `spec_lock.md` during review. On a resumed project, any prior lock is stale derived state until Gate 2 resynchronizes it after approval.
+**Hard rule — no lock before approval**: do not create, update, use, or validate `spec_lock.md` during review; on a resumed project a prior lock is stale derived state until Gate 2 resynchronizes it after approval.
 
 ---
 
 ## Step 2: ⛔ HARD STOP — present, discuss, and revise
 
-Present the Design Spec and **wait for explicit revision or approval before anything else**. Review the one project `design_spec.md` in chat; do not create a second draft, parallel summary, or fixed-field questionnaire.
+Present the one project `design_spec.md` and wait for explicit revision or approval — no second draft, parallel summary, fixed-field questionnaire, scores, or field-by-field confirmation. The user may revise any part, any number of rounds; discuss in prose and let the user drive.
 
-The user may revise **any part of the spec** and request any number of changes per round. Discuss in **prose**; do not emit scores or force field-by-field confirmation. Let the user drive.
+**Review surface follows the confirmation surface** ([`confirm-surface.md`](../../references/confirm-surface.md) §1): on the page branch launch the review page; on the chat or delegated branch, after a switch to chat, or when the launch fails, present the file in chat. The page is a derived view of that one file — one page per `##` section and per §IX slide — never a second draft.
 
-**Reference — review lenses, not a checklist or score**: raise these in plain language to surface what is worth discussing. They name a *direction*, never a number — never convert any into HEX values, px sizes, ratios, page quotas, or grades.
+```bash
+python3 ${SKILL_DIR}/scripts/spec_review/server.py <project_path> --daemon
+```
 
-- *Outline*: logical clarity (do the points build on each other), information density (right amount per page — nothing padded or crammed), focus (each page lands one idea), register (spoken vs formal, matched to the audience), emotional resonance (a hook to open, a payoff to close), chapter balance (page budget not lopsided).
-- *Color*: does the scheme fit the content's mood and audience, and is there enough hierarchy and contrast to read comfortably — not which exact HEX.
-- *Typography*: do title and body form a clear contrast or a clean concord, is the size hierarchy legible, does the type character match the visual style — not which px.
-- *Layout*: does structure follow each page's information weight, or does it fall back to one uniform symmetric grid (the "AI-generated" look).
-- *Icon / image*: one consistent icon character throughout; images that serve the content (hero / atmosphere used on purpose) rather than decorate.
-- *Page rhythm*: do `anchor` / `dense` / `breathing` track the narrative, or is everything flatly dense.
+Report the actual URL from the launch output (remote host: `--no-browser` plus port forwarding, [`spec_review.md`](../../scripts/docs/spec_review.md)) and tell the user in one short message: **Direct edit** rewrites one block of the same file on **Apply changes**; **Annotate** leaves a per-page or global comment for anything needing judgement and for every page added, dropped, or moved; return to chat to have comments applied or to approve. Then stop — never wait on the page; approval is given only in chat.
 
-These overlap with what the confirmed `mode`, visual style, and §6.1 already shape — treat them as discussion angles to surface what is worth talking about, not permission for the Strategist to redo a decision without the user's explicit revision.
+**Apply a review round** when the user returns from the page:
 
-**Revise one Design Spec only**: Apply each user-requested round incrementally to `design_spec.md`; affected decisions supersede earlier values, while unaffected confirmed decisions and cross-section coherence remain intact. Do not regenerate the document for a local change or touch lock anchors. Iterate until explicit approval.
+1. `spec_review/server.py <project_path> --hold on` — blocks direct file edits from the page while revising (comments remain accepted). Skip the hold when the page is no longer running (idle timeout, new session): the sidecars still carry the to-do list.
+2. `python3 ${SKILL_DIR}/scripts/check_spec_annotations.py <project_path>` — the to-do list: pending comments plus blocks the user edited directly since the last round. Read those blocks from disk; the copy in context is stale.
+3. A direct edit is a user revision: keep its wording and reconcile what it supersedes elsewhere. Apply each comment to the file on disk, then clear it with `--applied <id>`; a comment changed since listing stays pending — list again.
+4. Run `check_spec_annotations.py <project_path> --ack-edits`, then `spec_review/server.py <project_path> --hold off` (when the server is running), then report what changed and what stays open.
 
-**Re-run the route/template preflight after reuse revisions.** For changed reuse/prototype decisions, repeat [`strategist-template.md`](../../references/strategist-template.md) preflight before approval. `style` later locks flat; `mirror` / `layout` require a complete structured contract. Update only human-facing Design Spec decisions during review; Gate 2 derives structure mappings. Legacy prototypes remain unselectable.
+**Reference — review lenses, not a checklist**: raise these in plain language as directions, never numbers (no HEX, px, ratios, page quotas, or grades): outline — logical build, information density, one idea per page, register matched to the audience, hook and payoff, chapter balance; color — fit to mood and audience, enough hierarchy and contrast; typography — clear contrast or clean concord between title and body, legible size hierarchy, character matched to the visual style; layout — structure following each page's information weight rather than one uniform symmetric grid; icon/image — one consistent icon character, images that serve the content; page rhythm — `anchor` / `dense` / `breathing` tracking the narrative. These are discussion angles, never permission to redo a confirmed decision without the user's explicit revision.
+
+**Revise one Design Spec only**: apply each round incrementally; affected decisions supersede earlier values while unaffected confirmed decisions and cross-section coherence stay intact. Do not regenerate the document for a local change, rewrite it from the copy in context, or touch lock anchors. After a changed reuse/prototype decision, repeat the [`strategist-template.md`](../../references/strategist-template.md) preflight before approval (`style` later locks flat; `mirror` / `layout` require a complete structured contract; Gate 2 derives structure mappings; legacy prototypes stay unselectable). Iterate until explicit approval.
 
 ---
 
-## Step 3: Approve and author the lock
+## Step 3: Approve and compile the lock
 
-After explicit approval, return to [`generate-pptx`](../generate-pptx.md) Step 4 Gate 2. Author or resynchronize `spec_lock.md` once from the approved Design Spec plus current context, validate, then continue to Step 5 or Step 6. Do not reopen `result.json`.
+After explicit approval, apply any pending review round, run `spec_review/server.py <project_path> --shutdown` instead of `--hold off`, and re-run `check_spec_annotations.py <project_path>` once after shutdown succeeds (comments remain accepted during `--hold on` and `--ack-edits` only advances already-listed direct edits); if any new comment or edit appeared before shutdown, apply it and re-confirm in chat before locking. Then return to [`generate-pptx`](../generate-pptx.md) Step 4 Gate 2: run `python3 ${SKILL_DIR}/scripts/project_manager.py compile-lock <project_path>` and `project_manager.py validate <project_path>` (never hand-write `spec_lock.md`), then continue to Step 5 or Step 6. Do not reopen `result.json`.
 
-> Note: this stage does NOT duplicate Strategist content. It inserts a review-and-revise checkpoint between Design Spec Gate 1 and lock Gate 2. [`strategist.md`](../../references/strategist.md) and [`generate-pptx`](../generate-pptx.md) remain authoritative for artifact content and route sequencing.
+> This stage inserts a review-and-revise checkpoint between Gate 1 and Gate 2; [`strategist.md`](../../references/strategist.md) and [`generate-pptx`](../generate-pptx.md) remain authoritative for content and sequencing.

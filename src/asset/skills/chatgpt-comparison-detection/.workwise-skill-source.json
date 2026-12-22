@@ -5,5 +5,7 @@
   "path": "",
   "ref": "main",
   "autoUpdate": false,
-  "overlaySkillId": "chatgpt-comparison-detection"
+  "overlaySkillId": "chatgpt-comparison-detection",
+  "installedSha": "1f8c15c28f87e09a5abfd86ee6e15005dc7d2119",
+  "upstreamSource": "https://github.com/Hello-SimpleAI/chatgpt-comparison-detection/tree/1f8c15c28f87e09a5abfd86ee6e15005dc7d2119"
 }

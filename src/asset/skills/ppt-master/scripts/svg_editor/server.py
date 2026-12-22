@@ -19,24 +19,27 @@ Dependencies:
 
 import argparse
 import atexit
+import functools
+import hashlib
 import html
 import json
 import logging
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-import webbrowser
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Iterable, Optional
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, make_response, request, send_from_directory
 
 logger = logging.getLogger('svg_editor')
 
@@ -44,6 +47,9 @@ logger = logging.getLogger('svg_editor')
 LIVE_PREVIEW_DIR_NAME = 'live_preview'
 LOCK_FILE_NAME = 'lock.json'
 LEGACY_LOCK_FILE_NAME = '.live_preview.lock'
+# Unapplied staged work, rewritten after every staging change (issue #319).
+DRAFT_FILE_NAME = 'draft.json'
+DRAFT_VERSION = 1
 
 # Local — sys.path injection for sibling module (code-style.md §3)
 _SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -60,25 +66,41 @@ if str(_ROOT_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_ROOT_SCRIPTS_DIR))
 
 from console_encoding import configure_utf8_stdio  # noqa: E402
-from resource_paths import icon_search_dirs_for_project  # noqa: E402
+from pptx_to_svg.preset_shorthand import (  # noqa: E402
+    is_preset_shorthand,
+    prepare_preview_presets,
+)
+from resource_paths import icon_dir_for_project  # noqa: E402
 from slide_roster import discover_slide_svgs  # noqa: E402
 from server_common import (  # noqa: E402
     claim_lock as _claim_lock,
     clear_lock as _clear_lock,
     find_free_port as _find_free_port,
     lock_pid as _lock_pid,
+    open_preview_browser,
+    plain_request_log,
     popen_detached as _popen_detached,
     process_alive as _process_alive,
     read_lock as _read_lock,
     release_lock as _release_lock,
+    validate_port as _validate_port,
 )
+from svg_write_guard import SvgWriteConflict, guarded_svg_replace, reject_svg_symlinks  # noqa: E402
+from svg_xml import reject_fragment_stubs, svg_element_spans  # noqa: E402
 
 configure_utf8_stdio()
 
 from annotations import (  # noqa: E402
+    SVG_NS,
+    TEMP_ID_VERSION,
+    XLINK_NS,
     assign_temp_ids,
+    generated_preset_layers,
+    is_atomic_preset,
     is_editable_attr,
+    legacy_temp_ids_ambiguous,
     parse_annotations,
+    plain_text,
     promote_tspan_to_text,
     set_annotation,
     set_attributes,
@@ -86,6 +108,8 @@ from annotations import (  # noqa: E402
     strip_unused_temp_ids,
 )
 from embed_icons import (  # noqa: E402
+    collect_svg_ids,
+    icon_placeholders,
     parse_use_element,
     resolve_icon_path,
     extract_paths_from_icon,
@@ -97,19 +121,19 @@ from svg_to_pptx.geometry_properties import (  # noqa: E402
     materialize_inline_geometry_properties,
 )
 
-_USE_ICON_PATTERN = re.compile(r'<use\s+[^>]*data-icon="[^"]*"[^>]*/>')
 _XLINK_HREF = '{http://www.w3.org/1999/xlink}href'
 
-# Per-path mtime caches: key = absolute path str, value = (mtime, payload).
-# Entry is evicted/replaced when the file's mtime changes, so stale data
-# cannot leak. Locks guard concurrent access under Flask's threaded server.
+# Unlike the list cache, rendered content must also match the exact source
+# digest even when a rewrite preserved mtime.
 _SLIDE_CACHE_LOCK = threading.Lock()
-_SLIDE_CACHE: dict = {}  # path -> (mtime, (content, warnings))
+_SLIDE_CACHE: dict = {}  # path -> ((mtime, digest), (content, warnings, annotations, id_to_tag))
 
 _LIST_CACHE_LOCK = threading.Lock()
-_LIST_CACHE: dict = {}  # path -> (mtime, annotation_count_on_disk)
+_LIST_CACHE: dict = {}  # path -> (mtime, (annotation_count_on_disk, ok, error))
 
-DEFAULT_PORT = 5050
+# Keep live preview on a separate range from Confirm UI so a stale preview tab
+# cannot send ``/api/shutdown`` to a later Confirm UI process.
+DEFAULT_PORT = 6060
 PUBLIC_HOST = '127.0.0.1'
 STARTUP_TIMEOUT = 15
 
@@ -125,17 +149,17 @@ def _xml_attr(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _cache_get(cache: dict, lock: threading.Lock, path: str, mtime: float):
+def _cache_get(cache: dict, lock: threading.Lock, path: str, version):
     with lock:
         entry = cache.get(path)
-        if entry is None or entry[0] != mtime:
+        if entry is None or entry[0] != version:
             return None
         return entry[1]
 
 
-def _cache_put(cache: dict, lock: threading.Lock, path: str, mtime: float, value) -> None:
+def _cache_put(cache: dict, lock: threading.Lock, path: str, version, value) -> None:
     with lock:
-        cache[path] = (mtime, value)
+        cache[path] = (version, value)
 
 
 def _normalize_preview_hrefs(root: ET.Element) -> None:
@@ -162,32 +186,38 @@ def _normalize_preview_hrefs(root: ET.Element) -> None:
 def _inline_icons(
     content: str,
     icons_dir: Path,
-    fallback_dir: Optional[Path] = None,
+    target_dir: Path,
 ) -> tuple[str, list[dict]]:
     """Replace <use data-icon="..."/> with rendered <g> for browser preview.
 
-    Resolve icons from the project directory first, then the shared library.
+    Resolve icons only from the prepared project directory.
     Returns (rewritten_content, warnings). Each warning is
     ``{"icon": <name>, "reason": <str>}`` so the frontend can surface
     "icon X not found" to the user instead of silently dropping it.
     """
     warnings: list[dict] = []
-    matches = list(_USE_ICON_PATTERN.finditer(content))
-    if not matches:
+    if 'data-icon' not in content:
         return content, warnings
-    new_content = content
-    for match in reversed(matches):
-        use_str = match.group(0)
+    source = content.encode('utf-8')
+    root = ET.fromstring(source)
+    spans = svg_element_spans(source, root, icon_placeholders(root), 'Icon placeholders')
+    used_ids = collect_svg_ids(root)
+    for elem, span in reversed(spans.items()):
         icon_name: str = ''
         try:
-            attrs = parse_use_element(use_str)
+            attrs = parse_use_element(elem)
             icon_name = str(attrs.get('icon') or '')
             if not icon_name:
                 warnings.append({'icon': '', 'reason': 'missing data-icon attribute'})
                 continue
-            icon_path, _ = resolve_icon_path(icon_name, icons_dir, fallback_dir)
-            color = str(attrs.get('fill', '#000000'))
-            elements, style, base_size = extract_paths_from_icon(icon_path, color)
+            icon_path, _ = resolve_icon_path(icon_name, icons_dir)
+            elements, style, base_size = extract_paths_from_icon(
+                icon_path,
+                target_dir=target_dir,
+                use_element=elem,
+            )
+            if elements:
+                replacement = generate_icon_group(attrs, elements, style, base_size, used_ids=used_ids)
         except Exception as exc:
             warnings.append({'icon': icon_name, 'reason': f'{type(exc).__name__}: {exc}'})
             logger.warning('icon inline failed: name=%r reason=%s', icon_name, exc)
@@ -195,11 +225,8 @@ def _inline_icons(
         if not elements:
             warnings.append({'icon': icon_name, 'reason': 'no renderable paths in icon'})
             continue
-        replacement = generate_icon_group(attrs, elements, style, base_size)
-        id_match = re.search(r'\bid="([^"]+)"', use_str)
-        if id_match:
+        if attrs.get('id'):
             preview_attrs = [
-                f'id="{_xml_attr(id_match.group(1))}"',
                 f'data-icon="{_xml_attr(icon_name)}"',
             ]
             for key in ('x', 'y', 'width', 'height'):
@@ -210,8 +237,10 @@ def _inline_icons(
             replacement = replacement.replace(
                 '<g ', f'<g {" ".join(preview_attrs)} ', 1,
             )
-        new_content = new_content[:match.start()] + replacement + new_content[match.end():]
-    return new_content, warnings
+        if span.namespace is not None:
+            replacement = replacement.replace('<g ', f'<g xmlns="{span.namespace}" ', 1)
+        source = source[:span.start] + replacement.encode('utf-8') + source[span.end:]
+    return source.decode('utf-8'), warnings
 
 
 def _strip_edited_inline_geometry(
@@ -265,6 +294,7 @@ def _strip_edited_inline_geometry(
 _UNSAFE_COLOR_RE = re.compile(r'[;:@\\]|url\s*\(', re.IGNORECASE)
 # Generic SVG attribute names: namespaces, hyphenated attrs, and data-* attrs.
 _SAFE_ATTR_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_.:-]*$')
+_INVALID_XML_CHAR_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 _MAX_ATTR_VALUE_LEN = 256
 _MAX_EDIT_TEXT_LEN = 5000
 _ADDABLE_BATCH_ATTRS = frozenset({
@@ -276,6 +306,11 @@ _ADDABLE_BATCH_ATTRS = frozenset({
 
 def _is_safe_color(value: str) -> bool:
     return len(value) < _MAX_ATTR_VALUE_LEN and not _UNSAFE_COLOR_RE.search(value)
+
+
+def _is_xml_string(value: object) -> bool:
+    """Accept XML 1.0 characters, including tab, LF and CR."""
+    return isinstance(value, str) and not _INVALID_XML_CHAR_RE.search(value)
 
 
 def _validate_edit_attrs(attrs: dict, existing_attrs: set[str]) -> Optional[str]:
@@ -291,8 +326,8 @@ def _validate_edit_attrs(attrs: dict, existing_attrs: set[str]) -> Optional[str]
             if key not in existing_attrs:
                 return f'attribute does not exist on element: {key}'
             continue
-        if not isinstance(value, str):
-            return f'value must be a string: {key}'
+        if not _is_xml_string(value):
+            return f'value must be a valid XML 1.0 string: {key}'
         if len(value) > _MAX_ATTR_VALUE_LEN:
             return f'value too long: {key}'
         if key in ('fill', 'stroke', 'color', 'stop-color', 'flood-color', 'lighting-color'):
@@ -332,6 +367,54 @@ def _append_annotation_log(project_path: Path, record: dict) -> None:
     _append_live_preview_log(project_path, ANNOTATION_LOG_NAME, record)
 
 
+def _parse_svg(source: bytes, name: str = "Live Preview") -> ET.Element:
+    """Require materialized geometry before assigning or replaying editor IDs."""
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+    root = ET.fromstring(source, parser=parser)
+    reject_fragment_stubs(root, source=name)
+    return root
+
+
+def _abort_json(status: int, message: str) -> None:
+    abort(make_response(jsonify({'error': message}), status))
+
+
+def _verified_root(path: Path, expected_digest: str) -> ET.Element:
+    """Validate the exact bytes used for draft replay or publication."""
+    source = path.read_bytes()
+    if hashlib.sha256(source).hexdigest() != expected_digest:
+        raise SvgWriteConflict('SVG changed on disk after staging. Reload the slide and redo the changes.')
+    return _parse_svg(source, path.name)
+
+
+def _register_svg_namespaces() -> None:
+    """Bind the SVG namespace to the default prefix right before serializing.
+
+    The ElementTree prefix map is process-global and ``pptx_ooxml.ooxml``
+    (imported via ``svg_to_pptx``) claims the default prefix for its own
+    namespace at import, so without this the slide comes out as ``<ns0:svg>``.
+    Call it under ``state_lock``: registration briefly removes the mapping, so
+    a concurrent serialization could otherwise still emit ``ns0:``.
+    """
+    ET.register_namespace('', SVG_NS)
+    ET.register_namespace('xlink', XLINK_NS)
+
+
+def _atomic_replace(path: Path, write) -> None:
+    """Write through ``write(tmp_path)`` and swap the result into ``path``.
+
+    A crash mid-write leaves the original file intact instead of a truncated
+    SVG or draft.
+    """
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _find_by_id(root: ET.Element, element_id: str) -> Optional[ET.Element]:
     for elem in root.iter():
         if elem.get('id') == element_id:
@@ -339,31 +422,57 @@ def _find_by_id(root: ET.Element, element_id: str) -> Optional[ET.Element]:
     return None
 
 
-def _apply_edit_record(root: ET.Element, record: dict) -> tuple[bool, Optional[str]]:
+def _apply_edit_record(
+    root: ET.Element, record: dict, *, replay: bool = False,
+) -> tuple[bool, Optional[str]]:
     element_id = record.get('element_id')
     if not isinstance(element_id, str):
         return False, 'invalid-record'
+    target = _find_by_id(root, element_id)
+    if target is None:
+        return False, 'not-found'
+    if is_preset_shorthand(target, root=root):
+        return False, 'Use annotations for a preset shorthand. Run preset_shape_svg.py expand before export.'
+    if is_atomic_preset(target) or target in generated_preset_layers(root):
+        return False, 'An atomic preset and its generated layers are read-only. Annotate the preset group.'
+    attrs = record.get('attrs')
+    if attrs:
+        if not isinstance(attrs, dict):
+            return False, 'invalid-attributes'
+        # On save, validate against the same effective attributes shown in
+        # preview without materializing untouched styles into the saved SVG.
+        effective = ET.Element(target.tag, target.attrib)
+        try:
+            materialize_inline_geometry_properties(effective)
+        except GeometryStyleError as exc:
+            return False, str(exc)
+        if replay:
+            # Coalescing an addition and removal yields a no-op on the source.
+            attrs = {k: v for k, v in attrs.items() if v is not None or k in effective.attrib}
+        error = _validate_edit_attrs(attrs, set(effective.attrib))
+        if error:
+            return False, error
     promote = record.get('promote_tspan')
     if promote:
-        if not isinstance(promote, dict):
+        if not isinstance(promote, dict) or not all(_is_xml_string(promote.get(key)) for key in ('x', 'y')):
             return False, 'invalid-promote'
         ok, reason = promote_tspan_to_text(
             root,
             element_id,
-            str(promote.get('x') or ''),
-            str(promote.get('y') or ''),
+            promote['x'],
+            promote['y'],
         )
         if not ok:
             return ok, reason
     if 'text' in record:
-        ok, reason = set_text(root, element_id, str(record.get('text') or ''))
+        if not _is_xml_string(record['text']):
+            return False, 'Text must be a valid XML 1.0 string.'
+        ok, reason = set_text(root, element_id, record['text'])
         if not ok:
             return ok, reason
-    attrs = record.get('attrs')
     if attrs:
-        target = _find_by_id(root, element_id)
-        if target is None:
-            return False, 'not-found'
+        if promote:
+            target = _find_by_id(root, element_id)
         _strip_edited_inline_geometry(target, attrs.keys())
         ok, reason = set_attributes(root, element_id, attrs)
         if not ok:
@@ -373,7 +482,7 @@ def _apply_edit_record(root: ET.Element, record: dict) -> tuple[bool, Optional[s
 
 def _apply_edit_records(root: ET.Element, records: list[dict]) -> tuple[bool, Optional[str]]:
     for record in records:
-        ok, reason = _apply_edit_record(root, record)
+        ok, reason = _apply_edit_record(root, record, replay=True)
         if not ok:
             return ok, reason
     return True, None
@@ -428,8 +537,7 @@ def create_app(
     project_path = Path(project_dir).resolve()
     svg_dir = project_path / 'svg_output'
     images_dir = project_path / 'images'
-    assets_dir = project_path / 'assets'
-    icons_dir, icons_fallback_dir = icon_search_dirs_for_project(project_path)
+    icons_dir = icon_dir_for_project(project_path)
 
     app = Flask(__name__, static_folder='static', static_url_path='/static')
     app.config['PROJECT_PATH'] = project_path
@@ -444,12 +552,196 @@ def create_app(
     # but are written to svg_output/ only by /api/save-all.
     app.config['PENDING_EDITS'] = {}
 
-    # Idle timeout: auto-shutdown if no one connects within idle_timeout seconds
-    app.config['LAST_REQUEST_TIME'] = time.time()
+    # Per-file staging baseline: {filename: {'digest': sha256 of the SVG the
+    # staged work was built on, 'annotations': its on-disk annotation map}}.
+    # The digest keeps a restored draft from replaying onto a changed SVG,
+    # where renumbered _edit_N ids would point at different elements.
+    app.config['DRAFT_BASES'] = {}
+
+    # Serializes every read-modify-write of the staged state and its draft.
+    state_lock = threading.RLock()
+
+    def _with_state_lock(view):
+        @functools.wraps(view)
+        def wrapper(*args, **kwargs):
+            with state_lock:
+                return view(*args, **kwargs)
+        return wrapper
+
+    def _note_base(name: str, digest: str, disk_annotations: Optional[dict] = None) -> None:
+        base = app.config['DRAFT_BASES'].setdefault(name, {'digest': digest, 'annotations': None})
+        if disk_annotations is not None and base['annotations'] is None:
+            base['annotations'] = dict(disk_annotations)
+
+    def _advance_undo_version(name: str) -> Optional[str]:
+        # A coalesced edit can replace the stack head without changing depth
+        # or disk digest. A restored draft must also invalidate old tabs.
+        version = secrets.token_hex(16) if app.config['PENDING_EDITS'].get(name) else None
+        app.config['DRAFT_BASES'][name]['staging_version'] = version
+        return version
+
+    def _draft_pages() -> dict:
+        """Pages whose staged state differs from what is on disk."""
+        annotations = app.config['ANNOTATIONS']
+        pending_edits = app.config['PENDING_EDITS']
+        pages = {}
+        for name in sorted(set(annotations) | set(pending_edits)):
+            base = app.config['DRAFT_BASES'].get(name) or {}
+            entry: dict = {}
+            if name in annotations and annotations[name] != base.get('annotations'):
+                entry['annotations'] = annotations[name]
+            if pending_edits.get(name):
+                entry['edits'] = pending_edits[name]
+            if entry:
+                entry['digest'] = base.get('digest')
+                entry['temp_id_version'] = TEMP_ID_VERSION
+                pages[name] = entry
+        return pages
+
+    def _persist_draft() -> bool:
+        """Mirror the staged state to live_preview/draft.json; False on failure."""
+        draft_file = _draft_file(project_path)
+        pages = _draft_pages()
+        # Undoing the last change releases the baseline for the next render.
+        for name in app.config['DRAFT_BASES'].keys() - pages.keys():
+            app.config['DRAFT_BASES'].pop(name)
+            app.config['PENDING_EDITS'].pop(name, None)
+            app.config['ANNOTATIONS'].pop(name, None)
+        try:
+            if not pages:
+                draft_file.unlink(missing_ok=True)
+                return True
+            payload = json.dumps(
+                {'version': DRAFT_VERSION, 'pages': pages},
+                ensure_ascii=False, indent=2,
+            ).encode('utf-8')
+            draft_file.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_replace(draft_file, lambda tmp: tmp.write_bytes(payload))
+        except OSError as exc:
+            logger.warning('draft save failed: %s', exc)
+            return False
+        return True
+
+    def _restore_page(name: str, entry) -> Optional[dict]:
+        """Load one draft page into memory; None when it no longer applies."""
+        if not isinstance(entry, dict) or not isinstance(entry.get('digest'), str):
+            return None
+        anns = entry.get('annotations')
+        edits = entry.get('edits') or []
+        if anns is not None and not (
+            isinstance(anns, dict)
+            and all(_is_xml_string(k) and _is_xml_string(v) for k, v in anns.items())
+        ):
+            return None
+        if not isinstance(edits, list) or not all(isinstance(e, dict) for e in edits):
+            return None
+        svg_file = _safe_svg_path(name)
+        if svg_file is None or not svg_file.exists():
+            return None
+        try:
+            root = _verified_root(svg_file, entry['digest'])
+            materialize_inline_geometry_properties(root)
+        except (OSError, ET.ParseError, ValueError):
+            return None
+        # A digest identifies the source bytes, not the temporary id algorithm.
+        version = entry.get('temp_id_version', 1)
+        if version != TEMP_ID_VERSION:
+            targets = list(anns or {}) + [str(e.get('element_id')) for e in edits]
+            if legacy_temp_ids_ambiguous(root, targets, version):
+                return None
+        assign_temp_ids(root)
+        if anns and any(layer.get('id') in anns for layer in generated_preset_layers(root)):
+            return None
+        disk_annotations = {
+            item['element_id']: item['annotation']
+            for item in parse_annotations(root)
+        }
+        ok, _reason = _apply_edit_records(root, edits)
+        if not ok:
+            return None
+        app.config['DRAFT_BASES'][name] = {
+            'digest': entry['digest'],
+            'annotations': disk_annotations,
+        }
+        if anns is not None:
+            app.config['ANNOTATIONS'][name] = dict(anns)
+        if edits:
+            app.config['PENDING_EDITS'][name] = edits
+            _advance_undo_version(name)
+        return {'annotations': anns is not None, 'edits': len(edits)}
+
+    def _restore_draft() -> dict:
+        """Reload a draft left by a previous server; set aside what no longer fits."""
+        status = {'restored': {}, 'conflicts': [], 'conflict_file': None, 'unreadable': False}
+        draft_file = _draft_file(project_path)
+        if not draft_file.exists():
+            return status
+        aside = draft_file.with_name(f'draft_conflict_{time.strftime("%Y%m%d-%H%M%S")}.json')
+        try:
+            data = json.loads(draft_file.read_text(encoding='utf-8'))
+            pages = data.get('pages') if isinstance(data, dict) else None
+            if data.get('version') != DRAFT_VERSION or not isinstance(pages, dict):
+                raise ValueError('unrecognized draft format')
+        except (OSError, ValueError, AttributeError) as exc:
+            logger.warning('draft unreadable, set aside as %s: %s', aside.name, exc)
+            try:
+                os.replace(draft_file, aside)
+                status['conflict_file'] = aside.name
+            except OSError as move_exc:
+                logger.warning('draft set-aside failed: %s', move_exc)
+            status['unreadable'] = True
+            return status
+
+        conflicts = {}
+        for name, entry in pages.items():
+            restored = _restore_page(name, entry) if isinstance(name, str) else None
+            if restored is None:
+                conflicts[name] = entry
+            else:
+                status['restored'][name] = restored
+        if conflicts:
+            status['conflicts'] = sorted(str(name) for name in conflicts)
+            try:
+                payload = json.dumps(
+                    {'version': DRAFT_VERSION, 'pages': conflicts},
+                    ensure_ascii=False, indent=2,
+                ).encode('utf-8', errors='backslashreplace')
+                _atomic_replace(aside, lambda tmp: tmp.write_bytes(payload))
+                status['conflict_file'] = aside.name
+            except OSError as exc:
+                # Leave draft.json untouched so the conflicting pages survive.
+                logger.warning('draft conflict set-aside failed: %s', exc)
+                return status
+        if status['restored'] or conflicts:
+            logger.info(
+                'draft: restored %d page(s), set aside %d',
+                len(status['restored']), len(conflicts),
+            )
+        _persist_draft()
+        return status
+
+    # Idle timeout: auto-shutdown if no one connects within idle_timeout seconds.
+    # Monotonic time keeps a wall-clock jump (resume from sleep, NTP step) from
+    # counting as idleness on platforms whose monotonic clock pauses in suspend.
+    app.config['LAST_REQUEST_TIME'] = time.monotonic()
 
     @app.before_request
     def _update_activity():
-        app.config['LAST_REQUEST_TIME'] = time.time()
+        allowed_hosts = {PUBLIC_HOST, 'localhost', '::1', '[::1]'}
+        host = request.headers.get('Host', '').lower()
+        if host.startswith('[') or host.count(':') == 1:
+            host = re.sub(r':\d+$', '', host)
+        if host not in allowed_hosts:
+            return jsonify({'error': 'Forbidden Host header'}), 403
+        origin = request.headers.get('Origin')
+        if origin is not None:
+            try:
+                origin_host = urllib.parse.urlsplit(origin).hostname
+            except ValueError:
+                origin_host = None
+            if origin_host not in allowed_hosts:
+                return jsonify({'error': 'Forbidden Origin header'}), 403
+        app.config['LAST_REQUEST_TIME'] = time.monotonic()
 
     def _exit_with_lock_release(code: int = 0) -> None:
         lf = app.config.get('LOCK_FILE')
@@ -464,11 +756,12 @@ def create_app(
             return
         while True:
             time.sleep(10)
-            elapsed = time.time() - app.config['LAST_REQUEST_TIME']
+            elapsed = time.monotonic() - app.config['LAST_REQUEST_TIME']
             if elapsed > idle_timeout:
                 logger.info('idle for %ds, shutting down', idle_timeout)
-                # Flask dev server has no clean shutdown; data is safe
-                # because idle timeout only fires when no requests are in flight.
+                # Flask dev server has no clean shutdown. Every acknowledged
+                # staging change is already mirrored to draft.json, so the next
+                # start restores it.
                 _exit_with_lock_release(0)
 
     watchdog = threading.Thread(target=_idle_watchdog, daemon=True)
@@ -482,7 +775,8 @@ def create_app(
         def _stop():
             time.sleep(0.5)  # Let HTTP response flush before killing the process
             logger.info('shutting down (%s)', reason)
-            # os._exit: save-all already wrote to disk; 0.5s delay ensures response is sent.
+            # os._exit: unapplied work stays in draft.json for the next start;
+            # the 0.5s delay ensures the response is sent.
             _exit_with_lock_release(0)
         threading.Thread(target=_stop, daemon=True).start()
         return jsonify({'status': 'ok'})
@@ -493,8 +787,16 @@ def create_app(
 
     @app.route('/api/config')
     def get_config():
+        with state_lock:
+            pending = {
+                name: {'annotations': 'annotations' in entry, 'edits': len(entry.get('edits') or [])}
+                for name, entry in _draft_pages().items()
+            }
+            # The startup restore report is shown once, not on every reload.
+            startup = app.config.pop('DRAFT_STARTUP', None)
         return jsonify({
             'live': app.config['LIVE_MODE'],
+            'draft': {'pending': pending, 'startup': startup},
         })
 
     @app.route('/api/health')
@@ -506,6 +808,8 @@ def create_app(
             slide_count = 0
         resp = jsonify({
             'status': 'ok',
+            'service': 'live_preview',
+            'pid': os.getpid(),
             'project': str(project_path),
             'live': app.config['LIVE_MODE'],
             'svg_output': str(svg_dir),
@@ -532,42 +836,6 @@ def create_app(
             return jsonify({'error': 'not found'}), 404
         return send_from_directory(str(images_dir), filename)
 
-    @app.route('/assets/<path:filename>')
-    def serve_asset(filename: str):
-        """Serve media extracted by pptx_to_svg.py as `../assets/*`."""
-        if not assets_dir.exists():
-            return jsonify({'error': 'assets directory not found'}), 404
-        target = (assets_dir / filename).resolve()
-        try:
-            target.relative_to(assets_dir.resolve())
-        except ValueError:
-            return jsonify({'error': 'invalid path'}), 400
-        if not target.exists() or not target.is_file():
-            return jsonify({'error': 'not found'}), 404
-        return send_from_directory(str(assets_dir), filename)
-
-    @app.route('/<path:filename>')
-    def serve_bare_asset(filename: str):
-        """Resolve a template SVG's bare image href (e.g. `href="cover_bg.png"`).
-
-        Mirror templates copy hrefs verbatim, so a bare filename reaches the
-        browser as `/<filename>` (no `../images/` prefix). Resolve it against the
-        project's images/ then assets/. Every real route (`/api/*`, `/images/*`,
-        `/assets/*`, `/static/*`, `/`) is more specific and matches first; this
-        only catches the leftover bare references and 404s otherwise.
-        """
-        for base in (images_dir, assets_dir):
-            if not base.exists():
-                continue
-            target = (base / filename).resolve()
-            try:
-                target.relative_to(base.resolve())
-            except ValueError:
-                continue
-            if target.exists() and target.is_file():
-                return send_from_directory(str(base), filename)
-        return jsonify({'error': 'not found'}), 404
-
     @app.route('/api/slides')
     def get_slides():
         svg_dir = app.config['SVG_DIR']
@@ -586,17 +854,22 @@ def create_app(
 
             ok = True
             error_msg: Optional[str] = None
-            disk_count = _cache_get(_LIST_CACHE, _LIST_CACHE_LOCK, path_str, mtime)
-            if disk_count is None:
+            cached = _cache_get(_LIST_CACHE, _LIST_CACHE_LOCK, path_str, mtime)
+            if cached is None:
                 try:
                     tree = ET.parse(path_str)
+                    reject_fragment_stubs(tree.getroot(), source=svg_file.name)
                     disk_count = len(parse_annotations(tree.getroot()))
+                except ValueError as exc:
+                    ok, error_msg, disk_count = False, str(exc), 0
                 except ET.ParseError as exc:
                     ok = False
                     error_msg = f'XML parse error: {exc}'
                     disk_count = 0
                     logger.warning('slide parse failed: %s: %s', svg_file.name, exc)
-                _cache_put(_LIST_CACHE, _LIST_CACHE_LOCK, path_str, mtime, disk_count)
+                _cache_put(_LIST_CACHE, _LIST_CACHE_LOCK, path_str, mtime, (disk_count, ok, error_msg))
+            else:
+                disk_count, ok, error_msg = cached
 
             if svg_file.name in annotations:
                 annotation_count = len(annotations[svg_file.name])
@@ -622,67 +895,83 @@ def create_app(
         """
         if '/' in name or '\\' in name or '..' in name:
             return None
-        svg_file = (svg_dir / name).resolve()
+        svg_file = svg_dir / name
         try:
-            svg_file.relative_to(svg_dir.resolve())
-        except ValueError:
+            reject_svg_symlinks(svg_file)
+            svg_file.resolve().relative_to(svg_dir.resolve())
+        except (OSError, ValueError):
             return None
         return svg_file
 
-    def _get_annotation_snapshot(name: str):
-        """Return the page's complete staged annotation state, loading it once."""
-        annotations = app.config['ANNOTATIONS']
-        if name in annotations:
-            return annotations[name], None
-
+    def _request_source(name: str, data: Optional[dict] = None):
+        """Bind a render or mutation to a single read, before replaying any ids."""
         svg_file = _safe_svg_path(name)
         if svg_file is None:
-            return None, (jsonify({'error': 'Invalid slide name'}), 400)
-        if not svg_file.exists():
-            return None, (jsonify({'error': 'Slide not found'}), 404)
-
+            _abort_json(400, 'Invalid slide name or symlink')
         try:
-            root = ET.parse(str(svg_file)).getroot()
-        except ET.ParseError as exc:
-            logger.warning('slide parse failed: %s: %s', name, exc)
-            return None, (jsonify({'error': f'Failed to parse SVG: {exc}'}), 500)
+            with svg_file.open('rb') as stream:
+                source = stream.read()
+                mtime = os.fstat(stream.fileno()).st_mtime
+        except FileNotFoundError:
+            _abort_json(404, 'Slide not found')
+        except OSError as exc:
+            _abort_json(500, f'Failed to read SVG: {exc}')
 
+        digest = hashlib.sha256(source).hexdigest()
+        if data is not None and (not isinstance(data, dict) or data.get('source_digest') != digest):
+            _abort_json(409, 'Missing or stale preview digest. Reload the slide before editing.')
+        if name in app.config['ANNOTATIONS'] or app.config['PENDING_EDITS'].get(name):
+            base = app.config['DRAFT_BASES'].get(name) or {}
+            if base.get('digest') != digest:
+                _abort_json(409, 'SVG changed on disk. Restart Live Preview to set aside the conflicting draft.')
+        return svg_file, source, digest, mtime
+
+    def _get_annotation_snapshot(name: str, element_id: str, data: dict):
+        """Return the staged annotation state after verifying its source version."""
+        _, source, digest, _ = _request_source(name, data)
+        try:
+            root = _parse_svg(source, name)
+        except ValueError as exc:
+            _abort_json(400, str(exc))
+        except ET.ParseError as exc:
+            _abort_json(500, f'Failed to parse SVG: {exc}')
         assign_temp_ids(root)
-        annotations[name] = {
-            item['element_id']: item['annotation']
-            for item in parse_annotations(root)
-        }
-        return annotations[name], None
+        if any(layer.get('id') == element_id for layer in generated_preset_layers(root)):
+            _abort_json(400, 'Annotate the atomic preset group instead of a generated layer.')
+        annotations = app.config['ANNOTATIONS']
+        if name not in annotations:
+            annotations[name] = {
+                item['element_id']: item['annotation']
+                for item in parse_annotations(root)
+            }
+            _note_base(name, digest, annotations[name])
+        return annotations[name]
 
     @app.route('/api/slide/<name>')
     def get_slide(name: str):
-        svg_file = _safe_svg_path(name)
-        if svg_file is None:
-            return jsonify({'error': 'Invalid slide name'}), 400
-        if not svg_file.exists():
-            return jsonify({'error': 'Slide not found'}), 404
-
+        with state_lock:
+            svg_file, source, digest, mtime = _request_source(name)
+            pending_edits = [dict(r) for r in app.config['PENDING_EDITS'].get(name) or []]
+            staging_version = app.config['DRAFT_BASES'].get(name, {}).get('staging_version')
+            staged_annotations = app.config['ANNOTATIONS'].get(name)
+            if staged_annotations is not None:
+                staged_annotations = dict(staged_annotations)
         path_str = str(svg_file)
-        try:
-            mtime = svg_file.stat().st_mtime
-        except OSError as exc:
-            logger.warning('stat failed: %s: %s', path_str, exc)
-            return jsonify({'error': f'Failed to stat SVG: {exc}'}), 500
-
-        pending_edits = app.config['PENDING_EDITS'].get(name) or []
         cached = None if pending_edits else _cache_get(
-            _SLIDE_CACHE, _SLIDE_CACHE_LOCK, path_str, mtime,
+            _SLIDE_CACHE, _SLIDE_CACHE_LOCK, path_str, (mtime, digest),
         )
         if cached is not None:
-            content, warnings, disk_annotations, id_to_tag = cached
+            content, preset_warnings, disk_annotations, id_to_tag = cached
         else:
             try:
-                tree = ET.parse(path_str)
-                root = tree.getroot()
+                root = _parse_svg(source, name)
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
             except ET.ParseError as exc:
                 logger.warning('slide parse failed: %s: %s', name, exc)
                 return jsonify({'error': f'Failed to parse SVG: {exc}'}), 500
 
+            presets, preset_warnings = prepare_preview_presets(root)
             try:
                 materialize_inline_geometry_properties(root)
             except GeometryStyleError as exc:
@@ -693,7 +982,16 @@ def create_app(
             if pending_edits:
                 ok, reason = _apply_edit_records(root, pending_edits)
                 if not ok:
-                    return jsonify({'error': f'Failed to apply pending edits: {reason}'}), 500
+                    return jsonify({'error': f'Failed to apply pending edits: {reason}'}), 409
+            # Keep the exact source address used for annotations on anonymous
+            # rectangles. Generated layers never participate in id allocation.
+            for elem, replacement in presets.items():
+                if 'id' in elem.attrib:
+                    replacement.set('id', elem.attrib['id'])
+                elem.tag = replacement.tag
+                elem.attrib = replacement.attrib
+                elem.text = replacement.text
+                elem[:] = replacement
             disk_annotations = parse_annotations(root)
             id_to_tag: dict[str, str] = {}
             for elem in root.iter():
@@ -704,20 +1002,21 @@ def create_app(
                         tag = tag.split('}', 1)[1]
                     id_to_tag[eid] = tag
             _normalize_preview_hrefs(root)
-            content = ET.tostring(root, encoding='unicode', xml_declaration=False)
-            content, warnings = _inline_icons(
-                content,
-                icons_dir,
-                icons_fallback_dir,
-            )
+            with state_lock:
+                _register_svg_namespaces()
+                content = ET.tostring(root, encoding='unicode', xml_declaration=False)
             if not pending_edits:
                 _cache_put(
-                    _SLIDE_CACHE, _SLIDE_CACHE_LOCK, path_str, mtime,
-                    (content, warnings, disk_annotations, id_to_tag),
+                    _SLIDE_CACHE, _SLIDE_CACHE_LOCK, path_str, (mtime, digest),
+                    (content, preset_warnings, disk_annotations, id_to_tag),
                 )
 
-        if name in app.config['ANNOTATIONS']:
-            merged = dict(app.config['ANNOTATIONS'][name])
+        # Icon files can change independently of the cached slide source.
+        content, warnings = _inline_icons(content, icons_dir, svg_file.parent)
+        warnings.extend(preset_warnings)
+
+        if staged_annotations is not None:
+            merged = staged_annotations
         else:
             merged = {
                 ann['element_id']: ann['annotation']
@@ -738,11 +1037,14 @@ def create_app(
             'content': content,
             'annotations': annotations_list,
             'warnings': warnings,
+            'source_digest': digest,
+            'staging_version': staging_version,
             'mtime': mtime,
             'undo_depth': len(pending_edits),
         })
 
     @app.route('/api/slide/<name>/annotate', methods=['POST'])
+    @_with_state_lock
     def post_annotate(name: str):
         data = request.get_json()
         if not data or 'element_id' not in data or 'annotation' not in data:
@@ -751,8 +1053,8 @@ def create_app(
         element_id = data['element_id']
         annotation = data['annotation']
 
-        if not isinstance(element_id, str) or not isinstance(annotation, str):
-            return jsonify({'error': 'element_id and annotation must be strings'}), 400
+        if not _is_xml_string(element_id) or not _is_xml_string(annotation):
+            return jsonify({'error': 'element_id and annotation must be valid XML 1.0 strings'}), 400
 
         if len(element_id) > 200:
             return jsonify({'error': 'element_id too long (max 200 chars)'}), 400
@@ -760,47 +1062,41 @@ def create_app(
         if len(annotation) > 10000:
             return jsonify({'error': 'Annotation too long (max 10000 chars)'}), 400
 
-        annotations, error = _get_annotation_snapshot(name)
-        if error is not None:
-            return error
-
+        annotations = _get_annotation_snapshot(name, element_id, data)
         annotations[element_id] = annotation
 
         return jsonify({
             'status': 'ok',
             'annotations_count': len(annotations),
+            'draft_saved': _persist_draft(),
         })
 
     @app.route('/api/slide/<name>/annotate/<element_id>', methods=['DELETE'])
+    @_with_state_lock
     def delete_annotate(name: str, element_id: str):
-        annotations, error = _get_annotation_snapshot(name)
-        if error is not None:
-            return error
+        annotations = _get_annotation_snapshot(name, element_id, request.get_json(silent=True) or {})
         if element_id in annotations:
             del annotations[element_id]
 
         return jsonify({
             'status': 'ok',
             'annotations_count': len(annotations),
+            'draft_saved': _persist_draft(),
         })
 
     @app.route('/api/slide/<name>/edit', methods=['POST'])
+    @_with_state_lock
     def post_edit(name: str):
         """Stage a direct (AI-free) edit to one element.
 
-        Body: ``{element_id, text?: str, attrs?: {fill, font-size, ...}}``.
+        Body: ``{element_id, source_digest, text?: str, attrs?: {fill, font-size, ...}}``.
         The edit is visible in preview, but disk writes happen only in
         /api/save-all alongside annotation persistence.
         """
-        svg_file = _safe_svg_path(name)
-        if svg_file is None:
-            return jsonify({'error': 'Invalid slide name'}), 400
-        if not svg_file.exists():
-            return jsonify({'error': 'Slide not found'}), 404
-
         data = request.get_json(silent=True) or {}
+        _, source, digest, _ = _request_source(name, data)
         element_id = data.get('element_id')
-        if not isinstance(element_id, str) or not element_id or len(element_id) > 200:
+        if not _is_xml_string(element_id) or not element_id or len(element_id) > 200:
             return jsonify({'error': 'Missing or invalid element_id'}), 400
 
         new_text = data.get('text')
@@ -824,8 +1120,9 @@ def create_app(
                     return jsonify({'error': f'invalid promote_tspan.{key}'}), 400
 
         try:
-            tree = ET.parse(str(svg_file))
-            root = tree.getroot()
+            root = _parse_svg(source, name)
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
         except ET.ParseError as exc:
             return jsonify({'error': f'Failed to parse SVG: {exc}'}), 500
 
@@ -838,39 +1135,22 @@ def create_app(
         pending = app.config['PENDING_EDITS'].get(name) or []
         ok, reason = _apply_edit_records(root, pending)
         if not ok:
-            return jsonify({'error': f'Failed to replay pending edits: {reason}'}), 500
+            return jsonify({'error': f'Failed to replay pending edits: {reason}'}), 409
 
         # Locate the target up front to capture old values before mutating —
         # these feed the staged record and eventual edit log.
         target = _find_by_id(root, element_id)
         if target is None:
             return jsonify({'error': 'Element not found'}), 404
-        if attrs is not None:
-            attr_err = _validate_edit_attrs(attrs, set(target.attrib.keys()))
-            if attr_err:
-                return jsonify({'error': attr_err}), 400
-
         changes = []
         staged: dict = {'element_id': element_id}
         if new_text is not None:
-            old_text = target.text or ''
-            ok, reason = set_text(root, element_id, new_text)
-            if not ok:
-                return jsonify({'error': f'Text edit failed: {reason}'}), (
-                    404 if reason == 'not-found' else 400
-                )
+            old_text = plain_text(target)
             changes.append({'kind': 'text', 'key': None, 'old': old_text, 'new': new_text})
             staged['text'] = new_text
         if attrs:
-            old_attrs = {k: target.get(k) for k in attrs}
-            _strip_edited_inline_geometry(target, attrs.keys())
-            ok, reason = set_attributes(root, element_id, attrs)
-            if not ok:
-                return jsonify({'error': f'Attribute edit failed: {reason}'}), (
-                    404 if reason == 'not-found' else 400
-                )
             for k, v in attrs.items():
-                changes.append({'kind': 'attr', 'key': k, 'old': old_attrs[k], 'new': v})
+                changes.append({'kind': 'attr', 'key': k, 'old': target.get(k), 'new': v})
             staged['attrs'] = attrs
         if promote:
             tag = target.tag.split('}', 1)[1] if '}' in target.tag else target.tag
@@ -881,11 +1161,6 @@ def create_app(
                 'dy': target.get('dy'),
                 'transform': target.get('transform'),
             }
-            ok, reason = promote_tspan_to_text(root, element_id, promote['x'], promote['y'])
-            if not ok:
-                return jsonify({'error': f'Tspan promotion failed: {reason}'}), (
-                    404 if reason == 'not-found' else 400
-                )
             changes.append({
                 'kind': 'structure',
                 'key': 'promote-tspan',
@@ -895,35 +1170,54 @@ def create_app(
             staged['promote_tspan'] = promote
 
         staged['changes'] = changes
+        ok, reason = _apply_edit_record(root, staged)
+        if not ok:
+            return jsonify({'error': f'Edit failed: {reason}'}), 400
+        _note_base(name, digest)
         pending = app.config['PENDING_EDITS'].setdefault(name, [])
         # Coalesce a run of edits to the same element+fields into one undo step
         # so repeated nudges/color tries don't pile up replay work or log noise.
-        if pending and _edit_signature(pending[-1]) == _edit_signature(staged):
+        # Minimal legacy records can be replayed but lack the original values
+        # needed for coalescing. Keep the first new edit separately undoable.
+        if pending and pending[-1].get('changes') and _edit_signature(pending[-1]) == _edit_signature(staged):
             _coalesce_into(pending[-1], staged)
         else:
             pending.append(staged)
-        return jsonify({'status': 'ok', 'undo_depth': len(pending)})
+        return jsonify({
+            'status': 'ok',
+            'undo_depth': len(pending),
+            'staging_version': _advance_undo_version(name),
+            'draft_saved': _persist_draft(),
+        })
 
     @app.route('/api/slide/<name>/undo', methods=['POST'])
+    @_with_state_lock
     def post_undo(name: str):
         """Drop the most recent staged direct edit on this slide (LIFO)."""
-        svg_file = _safe_svg_path(name)
-        if svg_file is None:
-            return jsonify({'error': 'Invalid slide name'}), 400
-        if not svg_file.exists():
-            return jsonify({'error': 'Slide not found'}), 404
-
+        data = request.get_json(silent=True) or {}
+        _request_source(name, data)
+        version = app.config['DRAFT_BASES'].get(name, {}).get('staging_version')
         stack = app.config['PENDING_EDITS'].get(name) or []
+        if data.get('staging_version') != version or (stack and not version):
+            return jsonify({'error': 'Staged edits changed. Reload the slide before undoing.'}), 409
         if not stack:
             return jsonify({'status': 'empty', 'undo_depth': 0})
         stack.pop()
-        return jsonify({'status': 'ok', 'undo_depth': len(stack)})
+        return jsonify({
+            'status': 'ok',
+            'undo_depth': len(stack),
+            'staging_version': _advance_undo_version(name),
+            'draft_saved': _persist_draft(),
+        })
 
     @app.route('/api/save-all', methods=['POST'])
+    @_with_state_lock
     def save_all():
         annotations = app.config['ANNOTATIONS']
         pending_edits = app.config['PENDING_EDITS']
         modified = []
+        failures = []
+        conflict = False
 
         filenames = sorted(set(annotations.keys()) | set(pending_edits.keys()))
         for filename in filenames:
@@ -934,20 +1228,44 @@ def create_app(
             # need to write so the on-disk data-edit-* attributes are cleared.
 
             svg_file = _safe_svg_path(filename)
-            if svg_file is None or not svg_file.exists():
+            if svg_file is None:
+                failures.append(f'{filename}: Invalid slide path')
                 continue
-
+            if not svg_file.exists():
+                failures.append(f'{filename}: Slide not found')
+                continue
+            # Staged edits and annotations address positional _edit_N ids; if
+            # the SVG changed since staging they would land on other elements.
+            staged_digest = (app.config['DRAFT_BASES'].get(filename) or {}).get('digest')
             try:
-                tree = ET.parse(str(svg_file))
-                root = tree.getroot()
-            except ET.ParseError:
+                root = _verified_root(svg_file, staged_digest)
+            except SvgWriteConflict as exc:
+                conflict = True
+                failures.append(f'{filename}: {exc}')
+                continue
+            except ValueError as exc:
+                failures.append(str(exc))
+                continue
+            except ET.ParseError as exc:
+                failures.append(f'{filename}: Failed to parse SVG: {exc}')
+                continue
+            except OSError as exc:
+                failures.append(f'{filename}: Failed to read SVG: {exc}')
                 continue
 
             assign_temp_ids(root)
 
             ok, reason = _apply_edit_records(root, edits)
             if not ok:
-                return jsonify({'error': f'Failed to apply edits in {filename}: {reason}'}), 400
+                conflict = True
+                failures.append(f'{filename}: Failed to apply edits: {reason}')
+                continue
+            if has_staged_annotations and any(
+                layer.get('id') in anns for layer in generated_preset_layers(root)
+            ):
+                conflict = True
+                failures.append(f'{filename}: Annotate the preset group, not a generated layer.')
+                continue
 
             old_annotations = {
                 item['element_id']: item['annotation']
@@ -961,8 +1279,18 @@ def create_app(
                 elem.attrib.pop('data-edit-target', None)
                 elem.attrib.pop('data-edit-annotation', None)
 
-            for element_id, annotation_text in anns.items():
-                set_annotation(root, element_id, annotation_text)
+            missing = [
+                element_id
+                for element_id, annotation_text in anns.items()
+                if not set_annotation(root, element_id, annotation_text)
+            ]
+            if missing:
+                # Keep the page staged (and in the draft) instead of dropping
+                # annotations whose target element no longer exists.
+                failures.append(
+                    f'{filename}: Annotation target not found: {", ".join(missing)}'
+                )
+                continue
 
             # Strip transient _edit_N ids from elements that are NOT user-annotated.
             # Only annotated elements need to keep their id so the AI can locate them
@@ -970,7 +1298,24 @@ def create_app(
             annotated_ids = set(anns.keys())
             strip_unused_temp_ids(root, annotated_ids)
 
-            tree.write(str(svg_file), encoding='UTF-8', xml_declaration=True)
+            _register_svg_namespaces()
+            try:
+                payload = ET.tostring(root, encoding='UTF-8', xml_declaration=True)
+                _parse_svg(payload, filename)
+                guarded_svg_replace(svg_file, staged_digest, payload)
+            except ET.ParseError as exc:
+                failures.append(f'{filename}: Invalid serialized SVG, file not written: {exc}')
+                continue
+            except SvgWriteConflict as exc:
+                conflict = True
+                failures.append(f'{filename}: {exc}')
+                continue
+            except ValueError as exc:
+                failures.append(str(exc))
+                continue
+            except OSError as exc:
+                failures.append(f'{filename}: Failed to write SVG: {exc}')
+                continue
             ts = time.time()
             for element_id, annotation_text in anns.items():
                 old_text = old_annotations.get(element_id)
@@ -995,11 +1340,22 @@ def create_app(
                         'old': chg.get('old'), 'new': chg.get('new'),
                     })
             modified.append(filename)
+            annotations.pop(filename, None)
+            pending_edits.pop(filename, None)
+            app.config['DRAFT_BASES'].pop(filename, None)
 
-        app.config['ANNOTATIONS'] = {}
-        app.config['PENDING_EDITS'] = {}
+        draft_saved = _persist_draft()
+        if failures:
+            return jsonify({
+                'error': 'Failed to save: ' + '; '.join(failures),
+                'files_modified': modified,
+                'draft_saved': draft_saved,
+            }), 409 if conflict else 500
 
-        return jsonify({'status': 'ok', 'files_modified': modified})
+        return jsonify({'status': 'ok', 'files_modified': modified, 'draft_saved': draft_saved})
+
+    # Route helpers above (_safe_svg_path) must exist before the restore runs.
+    app.config['DRAFT_STARTUP'] = _restore_draft()
 
     return app
 
@@ -1010,6 +1366,10 @@ def _runtime_dir(project_path: Path) -> Path:
 
 def _lock_file(project_path: Path) -> Path:
     return _runtime_dir(project_path) / LOCK_FILE_NAME
+
+
+def _draft_file(project_path: Path) -> Path:
+    return _runtime_dir(project_path) / DRAFT_FILE_NAME
 
 
 def _legacy_live_lock(project_path: Path) -> Optional[dict]:
@@ -1043,6 +1403,9 @@ def _shutdown_existing(project_path: Path) -> int:
         logger.info('live preview already stopped; cleared stale lock')
         return 0
 
+    if not _verify_running_server(project_path, port, pid):
+        return 1
+
     if port:
         try:
             req = urllib.request.Request(
@@ -1069,24 +1432,64 @@ def _shutdown_existing(project_path: Path) -> int:
     return 0
 
 
+def _require_server_identity(project_path: Path, port: int, pid: int) -> None:
+    """Require the live endpoint to agree with the project and lock pid."""
+    _validate_port(port)
+    with urllib.request.urlopen(_server_url(port, '/api/health'), timeout=1) as response:
+        data = json.load(response)
+        if (
+            response.status != 200
+            or not isinstance(data, dict)
+            or data.get('service') != 'live_preview'
+            or data.get('project') != str(project_path)
+            or data.get('pid') != pid
+            or pid <= 0
+        ):
+            raise ValueError('health response does not match the project, service, or lock pid')
+
+
+def _verify_running_server(project_path: Path, port: int, pid: int) -> bool:
+    """Refuse reuse or shutdown when ownership cannot be established."""
+    try:
+        _require_server_identity(project_path, port, pid)
+    except (OSError, ValueError) as exc:
+        logger.error(
+            'cannot verify live preview ownership for %s: %s. No service was reused or stopped; '
+            'check this project\'s live_preview/lock.json (or legacy .live_preview.lock), '
+            'remove it only after confirming it is stale or copied, then retry',
+            project_path, exc,
+        )
+        return False
+    return True
+
+
 def _wait_for_ready(
     port: int,
     proc: subprocess.Popen,
+    project_path: Path,
     timeout: int = STARTUP_TIMEOUT,
-) -> bool:
-    """Wait until the server responds or the child exits."""
+) -> int:
+    """Wait until this project's detached live-preview server responds.
+
+    Returns the server pid recorded in the project lock, or 0 on timeout.
+    ``proc.pid`` is not used for identity: on Windows a venv ``python.exe``
+    may be a launcher whose child is the real interpreter.
+    """
     deadline = time.time() + timeout
     health_url = _server_url(port, '/api/health')
     last_error = ''
     while time.time() < deadline:
         if proc.poll() is not None:
             logger.error('live preview exited during startup (code=%s)', proc.returncode)
-            return False
+            return 0
         try:
-            with urllib.request.urlopen(health_url, timeout=1) as response:
-                if response.status == 200:
-                    return True
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            lock = _read_lock(_lock_file(project_path))
+            server_pid = _lock_pid(lock)
+            _require_server_identity(project_path, port, server_pid)
+            if lock is not None and lock.get('port') == port:
+                return server_pid
+            last_error = 'health response belongs to another service or project'
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             last_error = str(exc)
         time.sleep(0.25)
     logger.error(
@@ -1095,24 +1498,20 @@ def _wait_for_ready(
         timeout,
         f' (last error: {last_error})' if last_error else '',
     )
-    return False
+    return 0
 
 
 def _open_browser(url: str) -> bool:
-    """Best-effort browser launch after the local server is reachable."""
-    try:
-        if os.name == 'nt':
-            os.startfile(url)  # type: ignore[attr-defined]
-            return True
-        return bool(webbrowser.open(url))
-    except OSError as exc:
-        logger.warning('browser auto-open failed: %s', exc)
-    except webbrowser.Error as exc:
-        logger.warning('browser auto-open failed: %s', exc)
-    return False
+    return open_preview_browser(url, logger=logger)
 
 
-def _reuse_running_server(existing: dict, *, open_browser: bool) -> int:
+def _reuse_running_server(
+    existing: dict,
+    *,
+    project_path: Path,
+    open_browser: bool,
+    requested_port: Optional[int] = None,
+) -> int:
     """Idempotent relaunch: point at the already-running preview instead of failing.
 
     A relaunch while the server is alive is the normal second-preview flow
@@ -1124,11 +1523,14 @@ def _reuse_running_server(existing: dict, *, open_browser: bool) -> int:
         port = int(existing.get('port', 0) or 0)
     except (TypeError, ValueError):
         port = 0
-    if not port:
+    if not _verify_running_server(project_path, port, _lock_pid(existing)):
+        return 1
+    if requested_port is not None and port != requested_port:
         logger.error(
-            'live preview is already running for this project (pid=%s) but its '
-            'lock records no usable port; run --shutdown, then start again',
-            pid,
+            'live preview is already running for this project on port %s; '
+            'explicit --port %s cannot reuse it. Run --shutdown, then start again',
+            port,
+            requested_port,
         )
         return 1
     url = _server_url(port)
@@ -1159,8 +1561,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--port',
         type=int,
-        default=DEFAULT_PORT,
-        help=f'Port to listen on (default: {DEFAULT_PORT})',
+        default=None,
+        help=f'Exact port to listen on (default: first free port from {DEFAULT_PORT})',
     )
     parser.add_argument('--no-browser', action='store_true', help='Do not auto-open browser')
     parser.add_argument(
@@ -1196,6 +1598,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         format='[%(asctime)s] [%(levelname)s] svg_editor: %(message)s',
         datefmt='%H:%M:%S',
     )
+    plain_request_log()
+
+    if args.port is not None:
+        try:
+            args.port = _validate_port(args.port)
+        except ValueError as exc:
+            logger.error('%s', exc)
+            return 2
 
     project_path = Path(args.project_dir).resolve()
     if args.shutdown:
@@ -1214,7 +1624,12 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     legacy_existing = _legacy_live_lock(project_path)
     if legacy_existing:
-        return _reuse_running_server(legacy_existing, open_browser=not args.no_browser)
+        return _reuse_running_server(
+            legacy_existing,
+            project_path=project_path,
+            open_browser=not args.no_browser,
+            requested_port=args.port,
+        )
 
     runtime_dir = _runtime_dir(project_path)
     lock_file = _lock_file(project_path)
@@ -1222,7 +1637,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.daemon:
         existing = _read_lock(lock_file)
         if existing and _process_alive(_lock_pid(existing)):
-            return _reuse_running_server(existing, open_browser=not args.no_browser)
+            return _reuse_running_server(
+                existing,
+                project_path=project_path,
+                open_browser=not args.no_browser,
+                requested_port=args.port,
+            )
 
         try:
             runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -1230,7 +1650,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             logger.error('cannot create live preview runtime directory: %s (%s)', runtime_dir, exc)
             return 1
         log_path = runtime_dir / 'server.log'
-        port = _find_free_port(args.port)
+        try:
+            port = args.port if args.port is not None else _find_free_port(DEFAULT_PORT)
+        except RuntimeError as exc:
+            logger.error('%s', exc)
+            return 1
         idle_timeout = args.timeout
         if idle_timeout is None:
             idle_timeout = 7200 if args.live else 900
@@ -1247,7 +1671,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.live:
             cmd.append('--live')
         try:
-            with log_path.open('a', encoding='utf-8') as log:
+            log = log_path.open('a', encoding='utf-8')
+        except OSError as exc:
+            logger.error('cannot write live preview log: %s (%s)', log_path, exc)
+            return 1
+        with log:
+            try:
                 proc = _popen_detached(
                     cmd,
                     stdout=log,
@@ -1255,14 +1684,17 @@ def main(argv: Optional[list[str]] = None) -> int:
                     stdin=subprocess.DEVNULL,
                     logger=logger,
                 )
-        except OSError as exc:
-            logger.error('cannot write live preview log: %s (%s)', log_path, exc)
-            return 1
+            except OSError as exc:
+                logger.error('failed to start live preview process: %s', exc)
+                return 1
         url = _server_url(port)
-        if not _wait_for_ready(port, proc):
+        server_pid = _wait_for_ready(port, proc, project_path)
+        if not server_pid:
+            if proc.poll() is None:
+                proc.terminate()
             logger.error('live preview failed to become reachable: %s (log: %s)', url, log_path)
             return 1
-        logger.info('started live preview in background: %s (pid=%s)', url, proc.pid)
+        logger.info('started live preview in background: %s (pid=%s)', url, server_pid)
         logger.info('log: %s', log_path)
         if not args.no_browser and not _open_browser(url):
             logger.info('browser did not auto-open; open %s manually', url)
@@ -1271,7 +1703,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     # Pick a free port: another project's preview/confirm server may already
     # hold the default, so bind the next free one instead of crashing — each
     # project then serves its own data on its own port (no cross-project mix-up).
-    port = _find_free_port(args.port)
+    try:
+        port = args.port if args.port is not None else _find_free_port(DEFAULT_PORT)
+    except RuntimeError as exc:
+        logger.error('%s', exc)
+        return 1
 
     # Per-project mutual exclusion. The major driver of orphaned servers is
     # --live mode (which used to disable idle timeout entirely) combined with
@@ -1285,7 +1721,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     existing = _claim_lock(lock_file, port)
     if existing:
-        return _reuse_running_server(existing, open_browser=not args.no_browser)
+        return _reuse_running_server(
+            existing,
+            project_path=project_path,
+            open_browser=not args.no_browser,
+            requested_port=args.port,
+        )
     # atexit covers normal interpreter shutdown (Ctrl+C / SystemExit);
     # /api/shutdown and idle timeout call _release_lock directly before
     # os._exit since atexit handlers do not run on os._exit.

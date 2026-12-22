@@ -63,7 +63,7 @@
   "documentEngineState_error": "错误",
   "documentMineruInstall": "安装高精度组件",
   "documentMineruInstalling": "正在安装…",
-  "documentMineruInstallConfirm": "安装本机 MinerU 3.4.4？",
+  "documentMineruInstallConfirm": "安装本机 MinerU 4.4.6？",
   "documentMineruInstallDetail": "安装前将检查 Python 3.10–3.13、至少 16 GB 内存和 20 GB 可用磁盘。组件与模型较大，安装过程可能持续较久；文件默认只在本机处理。",
   "documentLocalPrivacy": "默认完全本地解析，不会自动上传 MinerU 官方云端。",
   "documentMineruLicense": "MinerU 许可证",

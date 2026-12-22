@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 import re
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from tts_backends.backend_common import publish_staged_pair, temporary_path
 
 
 DEFAULT_SUBTITLE_MAX_CHARS = 20
@@ -15,6 +16,10 @@ _TICKS_PER_MILLISECOND = 10_000
 _SENTENCE_END = frozenset("。！？!?")
 _CLAUSE_END = frozenset("，,；;：:")
 _CLOSING_PUNCTUATION = frozenset('”’」』）》)"\'')
+# Characters that spell one number when adjacent: digits, CJK numerals and
+# their connectors. A cue boundary between two of them splits a value such as
+# 一百一十点五 or 2,750 across two subtitles.
+_NUMERAL_CHARS = frozenset("0123456789零〇一二三四五六七八九十百千万亿两点.,%")
 
 
 @dataclass(frozen=True)
@@ -75,6 +80,8 @@ async def generate(
     *,
     voice: str,
     rate: str,
+    pitch: str = "+0Hz",
+    volume: str = "+0%",
     subtitle_path: Path | None = None,
     subtitle_max_chars: int = DEFAULT_SUBTITLE_MAX_CHARS,
 ) -> None:
@@ -86,6 +93,8 @@ async def generate(
             subtitle_path,
             voice=voice,
             rate=rate,
+            pitch=pitch,
+            volume=volume,
             max_chars=subtitle_max_chars,
         )
         return
@@ -98,60 +107,10 @@ async def generate(
             "python3 -m pip install edge-tts"
         ) from exc
 
-    communicate = edge_tts.Communicate(text, voice=voice, rate=normalize_rate(rate))
-    await communicate.save(str(output_path))
-
-
-def _temporary_path(target: Path, suffix: str) -> tuple[int, Path]:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, raw_path = tempfile.mkstemp(
-        prefix=f".{target.name}.",
-        suffix=suffix,
-        dir=target.parent,
+    communicate = edge_tts.Communicate(
+        text, voice=voice, rate=normalize_rate(rate), pitch=pitch, volume=volume,
     )
-    return descriptor, Path(raw_path)
-
-
-def _publish_pair(
-    staged_audio: Path,
-    output_path: Path,
-    staged_subtitle: Path,
-    subtitle_path: Path,
-) -> None:
-    targets = (output_path, subtitle_path)
-    if output_path.resolve() == subtitle_path.resolve():
-        raise ValueError("audio and subtitle outputs must use different paths")
-
-    backups: dict[Path, Path] = {}
-    published: set[Path] = set()
-    try:
-        for target in targets:
-            if not target.exists():
-                continue
-            descriptor, backup = _temporary_path(target, ".bak")
-            os.close(descriptor)
-            backup.unlink()
-            os.replace(target, backup)
-            backups[target] = backup
-
-        for staged, target in (
-            (staged_audio, output_path),
-            (staged_subtitle, subtitle_path),
-        ):
-            os.replace(staged, target)
-            published.add(target)
-    except Exception:
-        for target in published:
-            target.unlink(missing_ok=True)
-        for target, backup in backups.items():
-            if backup.exists():
-                os.replace(backup, target)
-        raise
-    finally:
-        staged_audio.unlink(missing_ok=True)
-        staged_subtitle.unlink(missing_ok=True)
-        for backup in backups.values():
-            backup.unlink(missing_ok=True)
+    await communicate.save(str(output_path))
 
 
 def _text_key(text: str) -> str:
@@ -170,13 +129,17 @@ def _source_key_positions(text: str) -> tuple[str, list[int]]:
     return "".join(key), positions
 
 
-def _map_word_boundaries(text: str, boundaries: list[dict]) -> list[_MappedWord]:
+def _map_word_boundaries(
+    text: str,
+    boundaries: list[dict],
+    provider_label: str,
+) -> list[_MappedWord]:
     source_key, source_positions = _source_key_positions(text)
     boundary_keys = [_text_key(boundary["text"]) for boundary in boundaries]
     boundary_key = "".join(boundary_keys)
     if not source_key or source_key != boundary_key:
         raise RuntimeError(
-            "Edge TTS word boundaries could not be aligned with the narration text; "
+            f"{provider_label} word boundaries could not be aligned with the narration text; "
             "subtitle timing was not generated"
         )
 
@@ -243,6 +206,13 @@ def _sentence_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _inside_number(text: str, index: int) -> bool:
+    """Return whether a cut at ``index`` would split one written-out number."""
+    if index <= 0 or index >= len(text):
+        return False
+    return text[index - 1] in _NUMERAL_CHARS and text[index] in _NUMERAL_CHARS
+
+
 def _hard_split_span(
     text: str,
     span: tuple[int, int],
@@ -261,6 +231,15 @@ def _hard_split_span(
             if start < word.source_end < end
             and _display_length(text, start, word.source_end) <= max_chars
         ]
+        # Provider word boundaries in Chinese are often per character; prefer
+        # the cuts that keep a number whole and fall back only when no other
+        # cut fits the width.
+        whole_number_candidates = [
+            candidate for candidate in candidates
+            if not _inside_number(text, candidate[0])
+        ]
+        if whole_number_candidates:
+            candidates = whole_number_candidates
         if candidates:
             split_at, _ = min(
                 candidates,
@@ -335,6 +314,7 @@ def _clamp_small_overlaps(
     cues: list[_SubtitleCue],
     *,
     tolerance_ms: int = DEFAULT_BOUNDARY_OVERLAP_TOLERANCE_MS,
+    provider_label: str,
 ) -> list[_SubtitleCue]:
     tolerance = tolerance_ms * _TICKS_PER_MILLISECOND
     normalized: list[_SubtitleCue] = []
@@ -344,7 +324,7 @@ def _clamp_small_overlaps(
             if overlap > tolerance:
                 overlap_ms = overlap / _TICKS_PER_MILLISECOND
                 raise RuntimeError(
-                    f"Edge TTS returned {overlap_ms:g} ms of overlapping "
+                    f"{provider_label} returned {overlap_ms:g} ms of overlapping "
                     "word-boundary timing; audio and subtitles were not published"
                 )
             cue = _SubtitleCue(
@@ -354,7 +334,7 @@ def _clamp_small_overlaps(
             )
         if cue.end <= cue.start:
             raise RuntimeError(
-                "Edge TTS returned an invalid subtitle timing interval; "
+                f"{provider_label} returned an invalid subtitle timing interval; "
                 "audio and subtitles were not published"
             )
         normalized.append(cue)
@@ -365,10 +345,11 @@ def _subtitle_cues(
     text: str,
     boundaries: list[dict],
     max_chars: int,
+    provider_label: str,
 ) -> list[_SubtitleCue]:
     if max_chars < 1:
         raise ValueError("subtitle_max_chars must be at least 1")
-    words = _map_word_boundaries(text, boundaries)
+    words = _map_word_boundaries(text, boundaries, provider_label)
     spans = [
         span
         for sentence in _sentence_spans(text)
@@ -391,29 +372,29 @@ def _subtitle_cues(
 
     if assigned_word_indexes != list(range(len(words))):
         raise RuntimeError(
-            "Edge TTS word boundaries crossed subtitle split points; "
+            f"{provider_label} word boundaries crossed subtitle split points; "
             "subtitle timing was not generated"
         )
     if not pending:
-        raise RuntimeError("Edge TTS produced no timed subtitle cues")
+        raise RuntimeError(f"{provider_label} produced no timed subtitle cues")
 
     cues: list[_SubtitleCue] = []
     for index, (start, word_end, cue_text) in enumerate(pending):
         next_start = pending[index + 1][0] if index + 1 < len(pending) else None
         end = next_start if next_start is not None and next_start > word_end else word_end
         cues.append(_SubtitleCue(start=start, end=end, text=cue_text))
-    cues = _clamp_small_overlaps(cues)
+    cues = _clamp_small_overlaps(cues, provider_label=provider_label)
 
     source_text = re.sub(r"\s+", "", text)
     subtitle_text = re.sub(r"\s+", "", "".join(cue.text for cue in cues))
     if subtitle_text != source_text:
         raise RuntimeError(
-            "Generated subtitle text does not match the narration text; "
+            f"{provider_label} subtitle text does not match the narration text; "
             "audio and subtitles were not published"
         )
     if any(_display_length(cue.text, 0, len(cue.text)) > max_chars for cue in cues):
         raise RuntimeError(
-            "A single Edge TTS word boundary exceeds the subtitle character limit; "
+            f"A single {provider_label} word boundary exceeds the subtitle character limit; "
             "audio and subtitles were not published"
         )
     return cues
@@ -439,6 +420,24 @@ def _format_srt(cues: list[_SubtitleCue]) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
+def format_word_timed_srt(
+    text: str,
+    boundaries: list[dict],
+    max_chars: int = DEFAULT_SUBTITLE_MAX_CHARS,
+    *,
+    provider_label: str = "Edge TTS",
+) -> str:
+    """Regroup provider word timings into compact, text-faithful SRT cues."""
+    return _format_srt(
+        _subtitle_cues(
+            text,
+            boundaries,
+            max_chars,
+            provider_label,
+        )
+    )
+
+
 async def _generate_with_subtitles(
     text: str,
     output_path: Path,
@@ -446,6 +445,8 @@ async def _generate_with_subtitles(
     *,
     voice: str,
     rate: str,
+    pitch: str = "+0Hz",
+    volume: str = "+0%",
     max_chars: int,
 ) -> None:
     """Generate one MP3 and compact SRT from the same Edge word-timing stream."""
@@ -461,6 +462,8 @@ async def _generate_with_subtitles(
         text,
         voice=voice,
         rate=normalize_rate(rate),
+        pitch=pitch,
+        volume=volume,
         boundary="WordBoundary",
     )
     audio_descriptor = -1
@@ -470,8 +473,8 @@ async def _generate_with_subtitles(
     boundaries: list[dict] = []
     received_audio = False
     try:
-        audio_descriptor, staged_audio = _temporary_path(output_path, ".tmp")
-        subtitle_descriptor, staged_subtitle = _temporary_path(subtitle_path, ".tmp")
+        audio_descriptor, staged_audio = temporary_path(output_path, ".tmp")
+        subtitle_descriptor, staged_subtitle = temporary_path(subtitle_path, ".tmp")
 
         audio_stream = os.fdopen(audio_descriptor, "wb")
         audio_descriptor = -1
@@ -489,7 +492,7 @@ async def _generate_with_subtitles(
             raise RuntimeError("Edge TTS returned no audio data")
         if not boundaries:
             raise RuntimeError("Edge TTS returned no word-boundary timing")
-        subtitle_text = _format_srt(_subtitle_cues(text, boundaries, max_chars))
+        subtitle_text = format_word_timed_srt(text, boundaries, max_chars)
 
         subtitle_stream = os.fdopen(
             subtitle_descriptor,
@@ -504,7 +507,7 @@ async def _generate_with_subtitles(
             os.fsync(subtitle_stream.fileno())
         assert staged_audio is not None
         assert staged_subtitle is not None
-        _publish_pair(
+        publish_staged_pair(
             staged_audio,
             output_path,
             staged_subtitle,

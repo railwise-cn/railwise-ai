@@ -31,7 +31,7 @@ function loadDependencySpec(id) {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'))
   const entry = manifest.files.find((item) => item.id === id)
   if (!entry) throw new Error(`Missing dependency entry "${id}" in managed-dependencies.json`)
-  return { entry, version: manifest.versions?.cuaDriver || 'cua-driver-rs-v0.76.1' }
+  return { entry, version: manifest.upstreamRevisions?.cuaDriver || 'cua-driver-rs-v0.83.0' }
 }
 
 async function fetchVerifiedBytes(entry, localOverridePath) {
@@ -157,7 +157,7 @@ async function main() {
     const finalHash = sha256(readFileSync(finalBin))
     writeFileSync(manifestPath, `${JSON.stringify({
       schema: 'railwise.cua-driver-sidecar',
-      version: '0.76.1',
+      version: binEntry.version || '0.83.0',
       license: 'MIT',
       platform,
       arch,

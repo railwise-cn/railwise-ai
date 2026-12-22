@@ -24,18 +24,18 @@ export const ZOTERO_READ_TOOLS = [
 ] as const
 
 export const ZOTERO_PACKAGE = {
-  id: 'zotero-mcp', packageName: 'zotero-mcp-server', version: '0.17.0',
-  sha256: '80f1c67060176eeeb1473a790a3e973c828f9df2fb6cb9199e05e6d1d292c41f',
+  id: 'zotero-mcp', packageName: 'zotero-mcp-server', version: '0.18.0',
+  sha256: '143a7366df1389281b958badda4208199d89111a2f5c9ab49010db29421893cd',
   license: 'MIT AND AGPL-3.0-or-later',
-  wheelUrl: 'https://files.pythonhosted.org/packages/77/8c/84503b4469a2045587ccd2eb9b5b6579a679ac63c48abb18c23fa8b94c3e/zotero_mcp_server-0.17.0-py3-none-any.whl'
+  wheelUrl: 'https://files.pythonhosted.org/packages/b7/fb/76e850b0db96f94cb8a7f965701c24b868d3dd1cf7609f8f280aa80e4831/zotero_mcp_server-0.18.0-py3-none-any.whl'
 } as const
 
 export const AUTOCAD_UPSTREAM = {
   ids: ['autocad-dwg-redraw', 'autocad-image-redraw'],
   owner: 'pengxiaoan',
   repository: 'autocad-dwg-redraw-skill',
-  commit: 'ed182ec5966caaaf1d82d6ad4015435a27a8a909',
-  sha256: '1981737a34085f1e9d1e9f9cb5a1d989b6bb75506f2d9b064bc20cda35239b0e'
+  commit: 'ec93379044f76605e00405070ce6a92751124f96',
+  sha256: 'a9a36f0d366e92ddebea9b6dd84795eeafe70aeae2fb228866b09c91d13c324e'
 } as const
 
 /** User-requested upstream imports of these exact reviewed Skill directories. */

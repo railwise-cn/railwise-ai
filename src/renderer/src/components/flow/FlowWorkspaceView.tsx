@@ -2,8 +2,8 @@ import { normalizeScheduleSpec } from '@shared/app-settings-schedule'
 import '@xyflow/react/dist/style.css'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
-  Background, Controls, Handle, MiniMap, Position, ReactFlow, addEdge, applyEdgeChanges,
-  type Connection, type Edge, type EdgeChange, type Node, type NodeChange, type NodeProps, type ReactFlowInstance
+  Background, Controls, Handle, MiniMap, Position, ReactFlow, addEdge,
+  type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps, type ReactFlowInstance
 } from '@xyflow/react'
 import { AlertTriangle, Archive, CheckCircle2, ChevronRight, Download, History, Loader2, MoreHorizontal, Play, Plus, Save, Send, Square, TestTube2, Trash2, Workflow } from 'lucide-react'
 import { confirmDialog } from '../../lib/confirm-dialog'
@@ -240,7 +240,7 @@ export function FlowWorkspaceView({ leftSidebarCollapsed, onToggleLeftSidebar, f
     setTestNodeResult((current) => (current && idsToRemove.has(current.nodeId) ? null : current))
   }, [])
 
-  const onNodesChange = (changes: NodeChange<Node<FlowNodeData>>[]) => {
+  const onNodesChange = (changes: NodeChangeset<Node<FlowNodeData>>) => {
     const flowId = draft?.id
     if (!flowId) return
     const removedIds = new Set<string>()
@@ -263,13 +263,13 @@ export function FlowWorkspaceView({ leftSidebarCollapsed, onToggleLeftSidebar, f
       return moved ? { ...current, nodes: next } : current
     })
   }
-  const onEdgesChange = (changes: EdgeChange<Edge>[]) => {
+  const onEdgesChange = (changes: EdgeChangeset<Edge>) => {
     const flowId = draft?.id
     if (!flowId) return
     setDraft(current => {
       if (!current || current.id !== flowId) return current
       const previous: Edge[] = current.edges.map(edge => ({ id: edge.id, source: edge.sourceNodeId, sourceHandle: edge.sourcePortId, target: edge.targetNodeId, targetHandle: edge.targetPortId }))
-      const next = applyEdgeChanges(changes, previous).map(edge => {
+      const next = changes.applyTo(previous).map(edge => {
         const existing = current.edges.find(item => item.id === edge.id)
         const sourcePortId = edge.sourceHandle ?? 'output', targetPortId = edge.targetHandle ?? 'input'
         if (existing && existing.sourceNodeId === edge.source && existing.sourcePortId === sourcePortId && existing.targetNodeId === edge.target && existing.targetPortId === targetPortId) return existing

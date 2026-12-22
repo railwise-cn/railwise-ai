@@ -4,87 +4,50 @@ description: Main-pipeline control stage for resuming execution in a fresh chat 
 
 # Resume Execute Stage
 
-> Generate-PPTX control stage for a fresh execution session. Run when [`generate-pptx`](../generate-pptx.md) Step 1–5 completed in a previous chat and the user wants to continue with SVG generation + export. Loads project state from disk and runs Step 6 + Step 7 inside the already selected Generate route.
+> Generate-PPTX control stage for a fresh execution session: [`generate-pptx`](../generate-pptx.md) Steps 1–5 completed in a previous chat and the user wants SVG generation + export. Loads project state from disk and runs Steps 6–7 inside the already selected Generate route.
 
-This stage is **context-independent**: it owns the execution session starting from a fresh chat — no upstream conversation context required. Persisted project artifacts replace the planning session's confirmation dialogue and image-acquisition history.
+Context-independent: persisted project artifacts replace the planning session's confirmation dialogue and image-acquisition history. `validation/workflow.log` is a cold audit log, not planning state — never open or replay it while resuming; inspect it only when the user asks to review the prior run.
 
 ## When to Run
 
-The user opens a new chat and gives a phrase that names a project path and signals continuation. Recognize any of:
-
-| Pattern | Example |
-|---|---|
-| "继续生成 projects/<project_name>" | "继续生成 projects/ppt169_joe_hisaishi" |
-| "resume execution projects/<project_name>" | "resume execution projects/ppt169_joe_hisaishi" |
-| Project path + any "继续 / 恢复 / 继续做 / 接着做" semantic | "把 projects/ppt169_joe_hisaishi 继续做完" |
-
-**Prerequisite**: the planning session must have completed in the named project. Verified by file presence in Step 1; do NOT auto-trigger planning on missing state.
+The user opens a new chat naming a project path with continuation intent — "继续生成 projects/<name>", "resume execution projects/<name>", or a project path plus any other request, in any language, to continue or resume. **Prerequisite**: planning completed in that project, verified by file presence in Step 1; never auto-trigger planning on missing state.
 
 ---
 
 ## Step 1: Sanity check
 
-Verify the project's planning-session artifacts before doing anything else:
-
-| File / Directory | Required when | Reason |
-|---|---|---|
-| `<project_path>/spec_lock.md` | Always | Strategist's execution anchors and routing contract; read it completely once in this fresh execution context |
-| `<project_path>/design_spec.md` | Always | Complete approved design narrative and Section IX page outline; read it completely once in this fresh execution context |
-| `<project_path>/images/` plus files whose row status requires existence | `spec_lock images` references any image | `Existing` / `Generated` / `Sourced` / `Rendered` files must exist; an absent `Needs-Manual` file remains allowed until the Step 7 readiness gate |
-| `<project_path>/templates/` | `spec_lock page_layouts` references any | Layout / mirror prototypes required by execution |
-| `skills/ppt-master/templates/charts/` | `spec_lock page_charts` references any | Shared chart SVGs selected by key |
-
-If any required artifact is missing, report it and stop this stage. Do not enter Step 6 or invent a replacement artifact. Recover by artifact owner:
-
-- Missing `design_spec.md` / `spec_lock.md` → use [`failure-recovery.md`](../governance/failure-recovery.md) §3.
-- Missing `images/`, or a file whose status requires existence → recover by provenance: an `Acquire Via: user` / `Status: Existing` file is a required manual artifact, so use `failure-recovery.md` §2 and wait for the user to restore that exact file; a template-bundled bitmap returns to [`generate-pptx`](../generate-pptx.md) Step 3 to restore the selected workspace; an AI, web, formula, or slice output uses its matching row in `failure-recovery.md` §1 to reacquire, rerender, or derive it. An absent `Needs-Manual` file is not a Step 1 failure.
-- Missing `templates/` inputs → restore the selected workspace through [`generate-pptx`](../generate-pptx.md) Step 3 and [`apply-template-workspace`](apply-template-workspace.md). If the workspace is unavailable or invalid, run Create Template again rather than reconstructing a template inside this stage.
+`<project_path>/design_spec.md` (approved restrictions, plus §IX when `Outline Mode: planned`) and `<project_path>/spec_lock.md` (compiled execution lock) must both exist; their complete reads happen after the Executor role core loads. When `<project_path>/spec_review/` exists, run `python3 ${SKILL_DIR}/scripts/check_spec_annotations.py <project_path>`; a pending comment or an unacknowledged direct edit means the Design Spec moved after the lock was compiled — return to [`refine-spec`](refine-spec.md) Step 2 before any execution. If either file is missing, stop and recover through [`failure-recovery.md`](../governance/failure-recovery.md) §3 — never enter Step 6, treat an orphan lock as authority, or invent a replacement.
 
 ---
 
 ## Step 2: Load the Generate authority, proceed from Step 6
 
+Read `${SKILL_DIR}/workflows/generate-pptx.md` and jump to `### Step 6: Lean Unified Authoring (Executor Phase)`, which loads `executor-base.md` and applies its context policy: read the complete Design Spec, then the complete lock, once; resolve the effective Speaker Notes / Custom Animations / Narration Audio outcomes from `design_spec.md §I` (missing outcomes default `enabled` / `enabled` / `disabled`; never from the lock).
+
+Before the first SVG, verify every conditional dependency discoverable from that pair:
+
+| File / Directory | Required when | Recovery when missing |
+|---|---|---|
+| `notes/total.md` | §X records a pre-SVG narration script (supplied final/literal script or Guided Mode self-authored recorded/self-running narration per [`video-design.md`](../../references/video-design.md) §3) | Return to Step 4's pre-SVG narration branch; never rewrite a literal script from memory |
+| `images/` plus files whose row status requires existence (`Existing` / `Generated` / `Sourced` / `Rendered`, including any companion `analysis/<name>_coords.json` named in §VIII `Reference` for `script` maps; an absent `Needs-Manual` file is allowed until the Step 7 gate) | `spec_lock images` references any image | By provenance: `Acquire Via: user` / `Existing` is a required manual artifact (`failure-recovery.md` §2, wait for the exact file); a template-bundled bitmap returns to Step 4 template installation (`apply-template-workspace.md`) to restore the workspace; AI, web, slice, or script output uses its `failure-recovery.md` §1 row. Formula markers never create a required image file |
+| `templates/` | `spec_lock page_layouts` references any prototype | Restore the workspace through Step 4 template installation and [`apply-template-workspace`](apply-template-workspace.md); if unavailable or invalid, run Create Template again rather than reconstructing a template here |
+| Chart/Table reference | `page_visualizations` or legacy `page_charts` references a live key | Failed, missing, or ambiguous resolution is a missing planning dependency and stops this stage |
+
+Validate canonical `family/key` values directly and use `--legacy-bare` only for legacy `page_charts`. Follow [`executor-visualization.md`](../../references/executor-visualization.md) §1 for each result. Only `visualization-svg` requires an existing SVG. A retired Structure bare key requires sufficient meaning in §IX or a return to Step 4.
+
+```bash
+python3 "${SKILL_DIR}/scripts/visualization_recall.py" validate <family/key> [<family/key> ...]
+python3 "${SKILL_DIR}/scripts/visualization_recall.py" validate --legacy-bare <legacy-key> [...]
 ```
-Read skills/ppt-master/workflows/generate-pptx.md
-```
 
-Then jump to `### Step 6: Executor Phase` and run the documented pipeline:
+Then execute [`generate-pptx.md`](../generate-pptx.md) Steps 6–7 verbatim. Resume-specific deltas: when mid-deck, read the latest completed SVG and verified image metadata after checking dependencies; when structured, read the installed template Design Spec and each selected prototype once; read any pre-SVG `notes/total.md` once before P01 (`video-design.md` §3). Use `page-context` only for explicit diagnostics or an unresolved path-SHA question ([`artifact-ownership.md`](../../references/artifact-ownership.md) §1), never as a routine pre-page load.
 
-- Read the complete project Design Spec, then the complete `spec_lock.md`, once to establish the fresh execution context
-- Resolve the effective Speaker Notes, Custom Animations, and Narration Audio
-  outcomes from `design_spec.md §I`. Missing legacy outcomes use
-  `enabled` / `disabled` / `disabled`; these production decisions never come
-  from `spec_lock.md`
-- If resuming mid-deck, read the latest completed SVG and current image metadata when images are used
-- Read the complete Step 6 always-on core exactly as listed in [`generate-pptx.md`](../generate-pptx.md); for custom directions, reload every optional `*_references` file from `spec_lock.md` before applying the behavior, then only the branches selected by the condition table
-- Design Parameter Confirmation
-- When structured, read the template Design Spec and each selected prototype once; retain unchanged references in the fresh context. A later bounded repair follows [`executor-base.md`](../../references/executor-base.md) §2.1 only while that context remains valid and uncompacted
-- Generate pages sequentially from the retained planning artifacts. Use `page-context` only for the on-demand diagnostic/telemetry triggers in Executor §2.1, never as a routine pre-page load
-- Quality Check Gate
-- Speaker notes generation only when the effective Speaker Notes outcome is enabled
-- Conditional custom-animation handling under the effective outcome,
-  provenance, explicit instruction, and existing-sidecar rules
-- Step 7: Post-processing & Export (conditional `total_md_split` → `finalize_svg`
-  → `svg_to_pptx`; disabled speaker notes use `--no-notes`)
-- After the base export, run `generate-audio` when the effective Narration Audio
-  outcome is enabled; narration implies speaker notes are enabled
+A newer explicit instruction after final Stage 2 updates only its effective outcome and provenance in `design_spec.md §I`, then resumes at the owning step — no Confirm UI, no lock entry; apply Generate's notes/audio dependency gate before writing and its sidecar suppression rules at export.
 
-Reload the Generate authority and required execution references; do not reconstruct or replay the earlier planning conversation.
-
-If the user gives a newer explicit instruction after Stage 3, update only the
-affected effective outcome and provenance in `design_spec.md §I`, then resume at
-its owning step. Do not reopen Confirm UI or add the decision to
-`spec_lock.md`. Before writing, apply Generate's single notes/audio dependency
-gate; at export, apply its sidecar suppression rules.
-
-**Source verification**: the execution session is fresh. Read only the relevant `sources/` passages needed to resolve explicit `Fact IDs` / source references or verify facts, quotes, names, and data required by the current §IX block. Follow [`executor-base.md`](../../references/executor-base.md) §2.1's content-vs-expression contract; source verification never authorizes a second outline. If §IX lacks executable content or evidence, stop and return to Generate Step 4 for Design Spec repair.
-
-> Note: this stage does NOT duplicate Step 6 / Step 7 content. `generate-pptx.md` is the authoritative procedure; resume-execute only adds the resumption entry, sanity check, and source-verification guidance.
+**Source verification**: read only the `sources/` passages needed to resolve explicit `Fact IDs` / source references or verify facts, quotes, names, and data required by the current §IX block (or `Required Coverage` in `Outline Mode: unrestricted`), under [`executor-base.md`](../../references/executor-base.md) §2 for binding decisions; verification never authorizes a second outline when `planned`. If a `planned` §IX lacks executable content, stop and return to Step 4 for Design Spec repair.
 
 ---
 
 ## Step 3: Hand-back
 
-When Step 7 completes and `exports/<project_name>_<timestamp>.pptx` is produced, the stage ends. Report the export path to the user.
-
-If the deck contains data charts, the [`verify-charts`](verify-charts.md) stage runs between Step 6 and Step 7 as documented in [`generate-pptx`](../generate-pptx.md); resume mode handles it the same way as continuous mode.
+When Step 7 produces `exports/<project_name>_<timestamp>.pptx`, the stage ends; report the export path. Conditional late stages ([`verify-charts`](verify-charts.md), opt-in [`visual-review`](visual-review.md), [`generate-audio`](generate-audio.md)) and Beautify's final `beautify_inventory.py --verify` gate ([`beautify-pptx.md`](../profiles/beautify-pptx.md) §7) run exactly as in continuous mode.

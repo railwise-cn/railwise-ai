@@ -216,7 +216,7 @@ export class PluginManagementService {
         reviewSha256: marketplacePackageReviewSha256(item),
         warnings: isApprovedAutocadUpstreamSkill(item)
           ? ['安装仅导入技能资料，完整保留脚本和参考文件。运行 Python/CAD 脚本需要相应依赖和任务权限。']
-          : isApprovedUpstreamPackage(item) ? ['Zotero MCP 0.17.0 采用 MIT AND AGPL-3.0-or-later。由用户独立从上游安装，保留完整许可证。仅启用本机只读工具，未启用附带的 Zotero 写入插件或 semantic 扩展。'] : [],
+          : isApprovedUpstreamPackage(item) ? ['Zotero MCP 0.18.0 采用 MIT AND AGPL-3.0-or-later。由用户独立从上游安装，保留完整许可证。仅启用本机只读工具，未启用附带的 Zotero 写入插件或 semantic 扩展。'] : [],
         compatibility: {
           workwiseCompatible:
             item.compatibility.platforms.includes(process.platform as 'darwin' | 'win32' | 'linux') &&

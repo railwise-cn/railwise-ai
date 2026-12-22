@@ -4,8 +4,9 @@ PPT Master - Mirror Template Materializer
 
 Materialize a deterministic structured SVG template workspace from one Type A
 PPTX import workspace. The editable authoring IR is the only authoring input;
-lossless SVG files are consulted solely to restore unchanged supported source
-objects. Final templates and imported vectors contain no IR-only source refs.
+lossless SVG files are consulted solely to validate source identity and recover
+small non-visible semantics. Final templates keep the compact authoring tree and
+contain no IR-only source refs.
 
 Usage:
     python3 scripts/mirror_template_materialize.py \
@@ -29,13 +30,21 @@ import sys
 import tempfile
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.request import url2pathname
 from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, ZipFile
 
 from compact_svg_coordinates import compact_svg_tree, format_coordinate
+from compact_svg_styles import compact_svg_style_tree
 from console_encoding import configure_utf8_stdio
+from extract_svg_assets import (
+    ASSET_ROLE_ATTRIBUTE,
+    DECORATION_ASSET_ROLE,
+    VECTOR_INVENTORY_SCHEMA,
+)
 from native_payloads import (
     PAYLOAD_STORE_RELATIVE_PATH,
     NativePayloadError,
@@ -47,35 +56,61 @@ from native_payloads import (
     hydrate_native_payload_refs,
     serialize_native_payload_store,
 )
-from pptx_shapes import svg_preset_preview_fingerprint
+from pptx_shapes import (
+    CONNECTOR_PRESET_TYPES,
+    NATIVE_FALLBACK_SHA256_ATTR,
+    svg_native_fallback_fingerprint,
+    svg_preset_preview_fingerprint,
+)
 from svg_authoring_view import (
     AUTHORING_MANIFEST_NAME,
     AUTHORING_SCHEMA,
+    SEMANTIC_OBJECT_ATTRIBUTE,
     SOURCE_REF_ATTRIBUTE,
     semantic_subtree_sha256,
 )
 from svg_finalize.flatten_tspan import flatten_text_with_tspans
+from svg_to_pptx.drawingml.context import ConvertContext
+from svg_to_pptx.drawingml.utils import (
+    is_stroked_zero_axis_shape,
+    parse_transform_matrix,
+    svg_hidden_reason,
+    transform_point,
+)
 from svg_to_pptx.pptx_package.template_structure import (
+    SOURCE_THEMES_FILENAME,
+    SOURCE_THEMES_SCHEMA,
     TemplateStructureError,
+    load_template_source_themes,
     parse_template_slides,
 )
+from svg_to_pptx.native_objects import stamp_native_fallback_baseline
 from template_text_slots import (
     analyze_template_text_slots,
     text_slot_integrity_sha256,
 )
+from pptx_workspace import (
+    AUDIO_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    VIDEO_EXTENSIONS,
+    conversion_report_path,
+    native_structure_path,
+)
+from register_template import KIND_CONFIG, get_library_paths
 
 configure_utf8_stdio()
 
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
 XML_NS = "http://www.w3.org/XML/1998/namespace"
+DML_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 NATIVE_STRUCTURE_SCHEMA = "ppt-master.native-structure.v1"
-VECTOR_INVENTORY_SCHEMA = "vector_asset_inventory.v1"
 TEMPLATE_EXECUTION_MANIFEST_NAME = "template_execution_manifest.json"
 TEMPLATE_EXECUTION_MANIFEST_SCHEMA = "ppt-master.template-execution-manifest.v1"
 TEMPLATE_TEXT_SLOTS_DIR = "template_execution"
 TEMPLATE_TEXT_SLOTS_SCHEMA = "ppt-master.template-text-slots.v2-min"
 IMPORTED_ICON_NAMESPACE = "imported"
+_FRESH_NATIVE_FALLBACK_ATTR = "data-pptx-mirror-fresh-fallback"
 TRANSPARENT_PIXEL_DATA_URI = (
     "data:image/png;base64,"
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUA"
@@ -86,17 +121,6 @@ ET.register_namespace("", SVG_NS)
 ET.register_namespace("xlink", XLINK_NS)
 
 _NON_VISUAL_TAGS = frozenset({"defs", "desc", "metadata", "style", "title"})
-_BITMAP_EXTENSIONS = frozenset({
-    ".avif",
-    ".bmp",
-    ".gif",
-    ".jpeg",
-    ".jpg",
-    ".png",
-    ".tif",
-    ".tiff",
-    ".webp",
-})
 _INHERITED_PRESENTATION_ATTRIBUTES = frozenset({
     "color",
     "fill",
@@ -120,6 +144,24 @@ _INHERITED_PRESENTATION_ATTRIBUTES = frozenset({
     "text-decoration",
     "word-spacing",
 })
+_ROOT_TYPOGRAPHY_ATTRIBUTES = (
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "letter-spacing",
+    "text-anchor",
+    "text-decoration",
+    "word-spacing",
+)
+_TEXT_PRESENTATION_ATTRIBUTES = frozenset(_ROOT_TYPOGRAPHY_ATTRIBUTES)
+_TEXT_PRESENTATION_CONTAINERS = frozenset({
+    "a",
+    "g",
+    "svg",
+    "text",
+    "tspan",
+})
 _AGGREGATE_GROUP_ATTRIBUTES = frozenset({
     "clip-path",
     "filter",
@@ -139,6 +181,7 @@ _AXIS_REFLECTION_RE = re.compile(
     rf"translate\(\s*({_TRANSFORM_NUMBER})[\s,]+"
     rf"({_TRANSFORM_NUMBER})\s*\)\s*$"
 )
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 class MirrorMaterializationError(RuntimeError):
@@ -158,6 +201,7 @@ class AuthoringDocument:
     source_path: Path
     source_sha256: str
     source_refs: dict[str, SourceRefRecord]
+    initial_authoring_sha256: str = ""
 
 
 @dataclass(frozen=True)
@@ -181,9 +225,12 @@ class SlotPlan:
 
 @dataclass
 class RestorationStats:
+    # Retained for report compatibility. Mirror materialization no longer
+    # rehydrates visible source subtrees, so this counter remains zero.
     rehydrated_refs: int = 0
     fallback_refs: int = 0
     structural_refs: int = 0
+    semantic_refs: int = 0
     detached_connector_endpoints: int = 0
     upright_text_compensations: int = 0
 
@@ -191,6 +238,7 @@ class RestorationStats:
         self.rehydrated_refs += other.rehydrated_refs
         self.fallback_refs += other.fallback_refs
         self.structural_refs += other.structural_refs
+        self.semantic_refs += other.semantic_refs
         self.detached_connector_endpoints += other.detached_connector_endpoints
         self.upright_text_compensations += other.upright_text_compensations
 
@@ -199,6 +247,7 @@ class RestorationStats:
             "rehydrated_refs": self.rehydrated_refs,
             "fallback_refs": self.fallback_refs,
             "structural_refs": self.structural_refs,
+            "semantic_refs": self.semantic_refs,
             "detached_connector_endpoints": self.detached_connector_endpoints,
             "upright_text_compensations": self.upright_text_compensations,
         }
@@ -225,6 +274,8 @@ def _compact_json_bytes(payload: dict[str, object]) -> bytes:
 def _template_execution_manifest_files(
     materialized_roots: list[tuple[Path, ET.Element]],
     source_import: dict[str, object] | None,
+    source_package_sha256: str | None = None,
+    source_geometry_unchanged: bool = False,
 ) -> list[MaterializedFile]:
     """Serialize one compact roster plus per-prototype text-slot sidecars."""
     templates: list[dict[str, object]] = []
@@ -259,6 +310,7 @@ def _template_execution_manifest_files(
         ))
         templates.append({
             "prototype": prototype,
+            "source_svg_sha256": _sha256_bytes(_serialize_svg(root)),
             "page_type": relative_path.stem.split("_", 1)[-1],
             "viewBox": root.get("viewBox"),
             "master": root.get("data-pptx-master"),
@@ -291,6 +343,9 @@ def _template_execution_manifest_files(
             "warning_count": 0,
             "by_code": {},
         },
+        "source_themes": SOURCE_THEMES_FILENAME,
+        "source_package_sha256": source_package_sha256,
+        "source_geometry_unchanged": source_geometry_unchanged,
         "templates": templates,
     }
     files.append(MaterializedFile(
@@ -302,7 +357,7 @@ def _template_execution_manifest_files(
 
 def _source_import_summary(import_workspace: Path) -> dict[str, object] | None:
     """Summarize source-owned tolerant-import diagnostics by stable code."""
-    report_path = import_workspace / "conversion-report.json"
+    report_path = conversion_report_path(import_workspace)
     try:
         report = json.loads(report_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -334,6 +389,74 @@ def _source_import_summary(import_workspace: Path) -> dict[str, object] | None:
         "by_code": dict(sorted(by_code.items())),
         "samples": dict(sorted(samples.items())),
     }
+
+
+def _source_theme_bundle(
+    import_workspace: Path,
+    native: dict[str, Any],
+    masters: dict[str, dict[str, Any]],
+    retained_master_keys: set[str],
+) -> bytes:
+    """Package exact source Theme parts for every reachable mirror Master."""
+    source = native.get("source")
+    if not isinstance(source, dict):
+        raise MirrorMaterializationError("Native source facts are missing")
+    template_name = _require_string(
+        source.get("templateFile"),
+        context="native source template",
+    )
+    template_path = _resolve_inside(
+        import_workspace,
+        template_name,
+        context="native source template",
+    )
+    records: dict[str, dict[str, str]] = {}
+    try:
+        with ZipFile(template_path) as archive:
+            for master_key in sorted(retained_master_keys):
+                theme_part = _require_string(
+                    masters[master_key].get("themePart"),
+                    context=f"Master {master_key!r} themePart",
+                )
+                normalized = PurePosixPath(theme_part)
+                if (
+                    theme_part != normalized.as_posix()
+                    or normalized.is_absolute()
+                    or ".." in normalized.parts
+                ):
+                    raise MirrorMaterializationError(
+                        f"Master {master_key!r} has unsafe Theme part {theme_part!r}"
+                    )
+                try:
+                    theme_xml = archive.read(theme_part)
+                except KeyError as exc:
+                    raise MirrorMaterializationError(
+                        f"Master {master_key!r} Theme part is missing: {theme_part}"
+                    ) from exc
+                try:
+                    theme_root = ET.fromstring(theme_xml)
+                except ET.ParseError as exc:
+                    raise MirrorMaterializationError(
+                        f"Master {master_key!r} Theme part is malformed"
+                    ) from exc
+                if theme_root.tag != f"{{{DML_NS}}}theme":
+                    raise MirrorMaterializationError(
+                        f"Master {master_key!r} Theme part is not a:theme"
+                    )
+                records[master_key] = {
+                    "source_part": theme_part,
+                    "encoding": "base64",
+                    "sha256": hashlib.sha256(theme_xml).hexdigest(),
+                    "payload": base64.b64encode(theme_xml).decode("ascii"),
+                }
+    except BadZipFile as exc:
+        raise MirrorMaterializationError(
+            f"Source template is not a valid PPTX package: {template_path}"
+        ) from exc
+    return _json_bytes({
+        "schema": SOURCE_THEMES_SCHEMA,
+        "masters": records,
+    })
 
 
 def _local_name(name: object) -> str:
@@ -501,6 +624,7 @@ def _source_identity(element: ET.Element) -> str | None:
 
 def _load_authoring_documents(
     workspace: Path,
+    required_names: set[str],
 ) -> tuple[Path, dict[str, AuthoringDocument]]:
     authoring_root = workspace / "authoring-svg"
     manifest_path = authoring_root / AUTHORING_MANIFEST_NAME
@@ -511,7 +635,9 @@ def _load_authoring_documents(
         )
     if manifest.get("projection_kind") != "layered":
         raise MirrorMaterializationError(
-            "Mirror materialization requires projection_kind='layered'"
+            "mirror publishes only pptx_template_import.py workspaces; "
+            "an SVG workspace is consumed as an exact root by apply_template.py "
+            "(projection_kind must be layered)"
         )
     if manifest.get("authoring_root") != ".":
         raise MirrorMaterializationError("authoring_manifest.json authoring_root must be '.'")
@@ -537,6 +663,7 @@ def _load_authoring_documents(
         context="authoring_manifest.json documents",
     )
     documents: dict[str, AuthoringDocument] = {}
+    manifest_names: set[str] = set()
     for index, raw in enumerate(documents_raw):
         if not isinstance(raw, dict):
             raise MirrorMaterializationError(f"documents[{index}] must be an object")
@@ -544,14 +671,17 @@ def _load_authoring_documents(
             raw.get("authoring"),
             context=f"documents[{index}].authoring",
         )
+        if authoring_name in manifest_names:
+            raise MirrorMaterializationError(
+                f"Duplicate authoring manifest document: {authoring_name}"
+            )
+        manifest_names.add(authoring_name)
+        if authoring_name not in required_names:
+            continue
         source_name = _require_string(
             raw.get("source"),
             context=f"documents[{index}].source",
         )
-        if authoring_name in documents:
-            raise MirrorMaterializationError(
-                f"Duplicate authoring manifest document: {authoring_name}"
-            )
         authoring_path = _resolve_inside(
             authoring_root,
             authoring_name,
@@ -615,31 +745,22 @@ def _load_authoring_documents(
 
         documents[authoring_name] = AuthoringDocument(
             name=authoring_name,
+            initial_authoring_sha256=str(raw.get("initial_authoring_sha256") or ""),
             authoring_path=authoring_path,
             source_path=source_path,
             source_sha256=expected_source_sha,
             source_refs=refs,
         )
 
-    actual_authoring_files = {
-        path.relative_to(authoring_root).as_posix()
-        for path in authoring_root.rglob("*.svg")
-        if path.is_file()
-    }
-    if actual_authoring_files != set(documents):
+    if required_names != set(documents):
         raise MirrorMaterializationError(
-            "Authoring manifest/file roster differs; missing="
-            f"{sorted(set(documents) - actual_authoring_files)}, extra="
-            f"{sorted(actual_authoring_files - set(documents))}"
+            "Reachable authoring manifest roster differs; missing="
+            f"{sorted(required_names - set(documents))}, extra="
+            f"{sorted(set(documents) - required_names)}"
         )
-    if manifest.get("file_count") != len(documents):
+    if manifest.get("file_count") != len(documents_raw):
         raise MirrorMaterializationError(
             "authoring_manifest.json file_count does not match documents"
-        )
-    expected_ref_count = sum(len(document.source_refs) for document in documents.values())
-    if manifest.get("source_ref_count") != expected_ref_count:
-        raise MirrorMaterializationError(
-            "authoring_manifest.json source_ref_count does not match documents"
         )
     return authoring_root, documents
 
@@ -660,26 +781,36 @@ def _load_vector_assets(
         raise MirrorMaterializationError(
             "Mirror vector inventory must use icon_namespace='imported'"
         )
+    if inventory.get("asset_role") != DECORATION_ASSET_ROLE:
+        raise MirrorMaterializationError(
+            "Mirror vector inventory must use asset_role='decoration'"
+        )
     icons_root = workspace / "icons"
     records: dict[str, VectorAssetRecord] = {}
-    for index, raw in enumerate(
-        _require_list(inventory.get("assets"), context="vector inventory assets")
-    ):
+    assets = _require_list(
+        inventory.get("assets"),
+        context="vector inventory assets",
+    )
+    if inventory.get("asset_count") != len(assets):
+        raise MirrorMaterializationError("Vector inventory asset_count is stale")
+    for index, raw in enumerate(assets):
         if not isinstance(raw, dict):
             raise MirrorMaterializationError(f"vector assets[{index}] must be an object")
         icon = _require_string(raw.get("icon"), context=f"assets[{index}].icon")
         asset = _require_string(raw.get("asset"), context=f"assets[{index}].asset")
         origin = _require_string(raw.get("svg"), context=f"assets[{index}].svg")
+        if raw.get("role") != DECORATION_ASSET_ROLE:
+            raise MirrorMaterializationError(
+                f"Vector asset {icon!r} is not declared as decoration"
+            )
+        if origin not in documents:
+            continue
         if not icon.startswith(f"{IMPORTED_ICON_NAMESPACE}/"):
             raise MirrorMaterializationError(
                 f"Vector asset {icon!r} is outside imported/ namespace"
             )
         if icon in records:
             raise MirrorMaterializationError(f"Duplicate vector asset id: {icon}")
-        if origin not in documents:
-            raise MirrorMaterializationError(
-                f"Vector asset {icon!r} names unknown origin document {origin!r}"
-            )
         asset_path = _resolve_inside(
             icons_root,
             asset,
@@ -687,6 +818,11 @@ def _load_vector_assets(
         )
         if not asset_path.is_file() or asset_path.suffix.lower() != ".svg":
             raise MirrorMaterializationError(f"Vector asset is missing: {asset_path}")
+        asset_root = _parse_svg(asset_path)
+        if asset_root.get(ASSET_ROLE_ATTRIBUTE) != DECORATION_ASSET_ROLE:
+            raise MirrorMaterializationError(
+                f"Vector asset {icon!r} lacks its decoration role"
+            )
         expected_sha256 = _require_string(
             raw.get("asset_sha256"),
             context=f"vector asset {icon!r} asset_sha256",
@@ -712,8 +848,6 @@ def _load_vector_assets(
             expected_sha256=expected_sha256,
             source_refs=tuple(refs_raw),
         )
-    if inventory.get("asset_count") != len(records):
-        raise MirrorMaterializationError("Vector inventory asset_count is stale")
     return records
 
 
@@ -727,12 +861,17 @@ def _source_ref_counts(root: ET.Element) -> dict[str, int]:
 
 
 def _imported_icon_refs(root: ET.Element) -> set[str]:
-    return {
-        value
-        for element in root.iter()
-        if (value := (element.get("data-icon") or "").strip())
-        if value.startswith(f"{IMPORTED_ICON_NAMESPACE}/")
-    }
+    refs: set[str] = set()
+    for element in root.iter():
+        value = (element.get("data-icon") or "").strip()
+        if not value.startswith(f"{IMPORTED_ICON_NAMESPACE}/"):
+            continue
+        if element.get(ASSET_ROLE_ATTRIBUTE) != DECORATION_ASSET_ROLE:
+            raise MirrorMaterializationError(
+                f"Imported vector {value!r} is not marked as decoration"
+            )
+        refs.add(value)
+    return refs
 
 
 def _validate_source_ref_closure(
@@ -792,7 +931,13 @@ def _validate_source_ref_closure(
 
 
 def _load_native_graph(workspace: Path) -> dict[str, Any]:
-    native_path = workspace / "native_structure.json"
+    native_path = native_structure_path(workspace)
+    if not native_path.is_file() or not (workspace / "sources" / "source.pptx").is_file():
+        raise MirrorMaterializationError(
+            "mirror publishes only pptx_template_import.py workspaces; "
+            "an SVG workspace is consumed as an exact root by apply_template.py "
+            "(requires analysis/native_structure.json and sources/source.pptx)"
+        )
     native = _load_json(native_path, context="native structure")
     if native.get("schema") != NATIVE_STRUCTURE_SCHEMA:
         raise MirrorMaterializationError(
@@ -839,8 +984,9 @@ def _load_inheritance(workspace: Path) -> dict[str, Any]:
 def _validate_graph_roster(
     native: dict[str, Any],
     inheritance: dict[str, Any],
-    documents: dict[str, AuthoringDocument],
-) -> None:
+    retained_master_keys: set[str],
+    retained_layout_keys: set[str],
+) -> set[str]:
     masters = _require_list(native.get("masters"), context="native masters")
     layouts = _require_list(native.get("layouts"), context="native layouts")
     slides = _require_list(native.get("slides"), context="native slides")
@@ -848,15 +994,50 @@ def _validate_graph_roster(
         inheritance.get("masters"),
         context="inheritance masters",
     )
-    master_file_by_part = {
-        _require_string(item.get("partPath"), context="inheritance Master partPath"):
-        _require_string(item.get("file"), context="inheritance Master file")
-        for item in inheritance_masters_raw
-        if isinstance(item, dict)
+    retained_masters = [
+        item
+        for item in masters
+        if isinstance(item, dict) and item.get("key") in retained_master_keys
+    ]
+    retained_layouts = [
+        item
+        for item in layouts
+        if isinstance(item, dict) and item.get("key") in retained_layout_keys
+    ]
+    if len(retained_masters) != len(retained_master_keys):
+        raise MirrorMaterializationError(
+            "Reachable Master roster differs from native graph"
+        )
+    if len(retained_layouts) != len(retained_layout_keys):
+        raise MirrorMaterializationError(
+            "Reachable Layout roster differs from native graph"
+        )
+    required_master_parts = {
+        _require_string(
+            master.get("packagePart"),
+            context=f"native Master {master.get('key')!r} packagePart",
+        )
+        for master in retained_masters
     }
+    master_file_by_part: dict[str, str] = {}
+    for item in inheritance_masters_raw:
+        if not isinstance(item, dict):
+            continue
+        part_path = item.get("partPath")
+        if part_path not in required_master_parts:
+            continue
+        master_file_by_part[_require_string(
+            part_path,
+            context="inheritance Master partPath",
+        )] = _require_string(
+            item.get("file"),
+            context="inheritance Master file",
+        )
     for index, master in enumerate(masters):
         if not isinstance(master, dict):
             raise MirrorMaterializationError(f"native masters[{index}] must be an object")
+        if master.get("key") not in retained_master_keys:
+            continue
         package_part = _require_string(
             master.get("packagePart"),
             context=f"native masters[{index}].packagePart",
@@ -869,8 +1050,14 @@ def _validate_graph_roster(
         master["svgFile"] = svg_file
     expected_files: set[str] = set()
     for collection, field in (
-        (masters, "svgFile"),
-        (layouts, "svgFile"),
+        (
+            retained_masters,
+            "svgFile",
+        ),
+        (
+            retained_layouts,
+            "svgFile",
+        ),
         (slides, "layeredSvgFile"),
     ):
         for index, item in enumerate(collection):
@@ -879,38 +1066,55 @@ def _validate_graph_roster(
             expected_files.add(
                 _require_string(item.get(field), context=f"native {field}[{index}]")
             )
-    if expected_files != set(documents):
+    expected_role_count = len(retained_masters) + len(retained_layouts) + len(slides)
+    if len(expected_files) != expected_role_count:
         raise MirrorMaterializationError(
-            "Native graph and authoring document roster differ; missing="
-            f"{sorted(expected_files - set(documents))}, extra="
-            f"{sorted(set(documents) - expected_files)}"
+            "Reachable Master/Layout/Slide authoring files must be role-distinct"
         )
 
-    inherited_masters = {
-        _require_string(item.get("file"), context="inheritance master file")
-        for item in inheritance_masters_raw
-        if isinstance(item, dict)
+    retained_layout_files = {
+        _require_string(
+            item.get("svgFile"),
+            context=f"native Layout {item.get('key')!r} svgFile",
+        )
+        for item in retained_layouts
     }
-    inherited_layouts = {
-        _require_string(item.get("file"), context="inheritance layout file"): item
-        for item in _require_list(inheritance.get("layouts"), context="inheritance layouts")
-        if isinstance(item, dict)
-    }
+    inherited_layouts: dict[str, dict[str, Any]] = {}
+    for item in _require_list(
+        inheritance.get("layouts"),
+        context="inheritance layouts",
+    ):
+        if not isinstance(item, dict) or item.get("file") not in retained_layout_files:
+            continue
+        inherited_layouts[_require_string(
+            item.get("file"),
+            context="inheritance layout file",
+        )] = item
     inherited_slides = {
         int(item.get("index")): item
         for item in _require_list(inheritance.get("slides"), context="inheritance slides")
         if isinstance(item, dict) and isinstance(item.get("index"), int)
     }
-    if inherited_masters != {item["svgFile"] for item in masters}:
-        raise MirrorMaterializationError("Inheritance Master roster differs from native graph")
-    if set(inherited_layouts) != {item["svgFile"] for item in layouts}:
-        raise MirrorMaterializationError("Inheritance Layout roster differs from native graph")
+    if retained_layout_files != set(inherited_layouts):
+        raise MirrorMaterializationError(
+            "Reachable inheritance Layout roster differs from native graph"
+        )
     if set(inherited_slides) != {int(item["index"]) for item in slides}:
         raise MirrorMaterializationError("Inheritance Slide roster differs from native graph")
 
-    master_file_by_key = {item["key"]: item["svgFile"] for item in masters}
-    layout_file_by_key = {item["key"]: item["svgFile"] for item in layouts}
-    for layout in layouts:
+    master_file_by_key = {
+        item["key"]: item["svgFile"]
+        for item in retained_masters
+    }
+    layout_file_by_key = {
+        item["key"]: item["svgFile"]
+        for item in retained_layouts
+    }
+    layout_master_by_key = {
+        item["key"]: item["masterKey"]
+        for item in retained_layouts
+    }
+    for layout in retained_layouts:
         inherited = inherited_layouts[layout["svgFile"]]
         if inherited.get("master") != master_file_by_key.get(layout.get("masterKey")):
             raise MirrorMaterializationError(
@@ -930,6 +1134,10 @@ def _validate_graph_roster(
             )
     for slide in slides:
         inherited = inherited_slides[int(slide["index"])]
+        if slide.get("masterKey") != layout_master_by_key.get(slide.get("layoutKey")):
+            raise MirrorMaterializationError(
+                f"Slide {slide.get('index')} Master does not match its Layout parent"
+            )
         if inherited.get("layout") != layout_file_by_key.get(slide.get("layoutKey")):
             raise MirrorMaterializationError(
                 f"Slide {slide.get('index')} Layout parent differs across native facts"
@@ -950,65 +1158,82 @@ def _validate_graph_roster(
             raise MirrorMaterializationError(
                 f"Slide {slide.get('index')} showInheritedShapes differs across facts"
             )
+    return expected_files
+
+
+def _is_windows_drive_path(value: str) -> bool:
+    return (
+        len(value) >= 3
+        and value[0].isascii()
+        and value[0].isalpha()
+        and value[1] == ":"
+        and value[2] in ("/", "\\")
+        and not value.startswith("://", 1)
+    )
 
 
 def _absolutize_local_hrefs(root: ET.Element, base_dir: Path) -> None:
     for element in root.iter():
+        if _local_name(element.tag) == "a":
+            continue
         for attribute in ("href", f"{{{XLINK_NS}}}href"):
             value = element.get(attribute)
-            if not value or value.startswith("#"):
+            if not value or value.startswith("#") or _is_windows_drive_path(value):
                 continue
             parsed = urlsplit(value)
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
-            absolute = (base_dir / unquote(parsed.path)).resolve().as_posix()
+            uri_parts = urlsplit((base_dir / unquote(parsed.path)).resolve().as_uri())
             element.set(
                 attribute,
-                urlunsplit(("", "", absolute, parsed.query, parsed.fragment)),
+                urlunsplit((
+                    uri_parts.scheme,
+                    uri_parts.netloc,
+                    uri_parts.path,
+                    parsed.query,
+                    parsed.fragment,
+                )),
             )
 
 
-def _rehydrate_tree(
+def _validate_authoring_tree(
     root: ET.Element,
     document: AuthoringDocument,
     *,
     excluded_refs: set[str],
 ) -> RestorationStats:
-    source_root = _parse_svg(document.source_path)
+    """Inspect source-ref hashes while preserving the compact authoring tree."""
     stats = RestorationStats()
 
-    def restore(element: ET.Element) -> ET.Element:
+    def validate(element: ET.Element) -> None:
         source_ref = element.get(SOURCE_REF_ATTRIBUTE)
         record = document.source_refs.get(source_ref or "")
+        contains_semantic_object = any(
+            item.get(SEMANTIC_OBJECT_ATTRIBUTE) is not None
+            for item in element.iter()
+        )
         if source_ref and record is None:
             raise MirrorMaterializationError(
                 f"{document.name} contains unknown source ref {source_ref!r}"
             )
-        if source_ref and source_ref in excluded_refs:
-            stats.structural_refs += 1
-        elif source_ref and record is not None:
+        if source_ref and record is not None:
             actual_hash = semantic_subtree_sha256(
                 element,
                 ignored_attributes=frozenset({SOURCE_REF_ATTRIBUTE}),
             )
-            if actual_hash == record.initial_authoring_subtree_sha256:
-                restored = copy.deepcopy(_source_element(source_root, record.source_path))
-                _absolutize_local_hrefs(restored, document.source_path.parent)
-                stats.rehydrated_refs += 1
-                return restored
-            stats.fallback_refs += 1
+            hash_changed = actual_hash != record.initial_authoring_subtree_sha256
 
-        children = list(element)
-        for index, child in enumerate(children):
-            replacement = restore(child)
-            if replacement is child:
-                continue
-            replacement.tail = child.tail
-            element.remove(child)
-            element.insert(index, replacement)
-        return element
+            if source_ref in excluded_refs:
+                stats.structural_refs += 1
+            elif contains_semantic_object:
+                stats.semantic_refs += 1
+            elif hash_changed:
+                stats.fallback_refs += 1
 
-    restore(root)
+        for child in element:
+            validate(child)
+
+    validate(root)
     return stats
 
 
@@ -1155,10 +1380,36 @@ def _prepared_document(
     excluded_refs: set[str],
 ) -> tuple[ET.Element, RestorationStats]:
     root = _parse_svg(document.authoring_path)
+    fresh_native_fallbacks = _fresh_native_fallbacks(root)
+    stats = _validate_authoring_tree(root, document, excluded_refs=excluded_refs)
+    _annotate_unchanged_explicit_text_breaks(
+        root,
+        document,
+        set(document.source_refs),
+    )
     _absolutize_local_hrefs(root, document.authoring_path.parent)
-    stats = _rehydrate_tree(root, document, excluded_refs=excluded_refs)
-    _annotate_unchanged_explicit_text_breaks(root, document, excluded_refs)
+    for marker in fresh_native_fallbacks & set(root.iter()):
+        marker.set(_FRESH_NATIVE_FALLBACK_ATTR, "true")
     return root, stats
+
+
+def _fresh_native_fallbacks(root: ET.Element) -> set[ET.Element]:
+    """Snapshot valid input guards before mirror-only normalization."""
+    fresh: set[ET.Element] = set()
+    for element in root.iter():
+        expected = element.get(NATIVE_FALLBACK_SHA256_ATTR)
+        if (
+            expected is None
+            or expected != expected.strip()
+            or _SHA256_RE.fullmatch(expected) is None
+        ):
+            continue
+        if svg_native_fallback_fingerprint(
+            element,
+            document_root=root,
+        ) == expected.lower():
+            fresh.add(element)
+    return fresh
 
 
 def _safe_prefix(value: str) -> str:
@@ -1233,7 +1484,7 @@ def _paint_value(element: ET.Element, name: str) -> str | None:
     return _parse_style(element.get("style")).get(name)
 
 
-def _visible_leaf(element: ET.Element) -> bool:
+def _visible_leaf(element: ET.Element, *, check_dimensions: bool = True) -> bool:
     if _hidden(element):
         return False
     tag = _local_name(element.tag)
@@ -1241,8 +1492,8 @@ def _visible_leaf(element: ET.Element) -> bool:
         return False
     if tag in {"g", "svg", "a"}:
         return any(_visible_leaf(child) for child in element)
-    if tag in {"rect", "image", "foreignObject"}:
-        for dimension in ("width", "height"):
+    if tag in {"rect", "image", "foreignObject"} and (check_dimensions or tag != "rect"):
+        for dimension in ("width", "height") if check_dimensions else ():
             raw = element.get(dimension)
             if raw is not None:
                 try:
@@ -1254,7 +1505,7 @@ def _visible_leaf(element: ET.Element) -> bool:
     if tag in {"line", "polyline"}:
         stroke = _paint_value(element, "stroke")
         return stroke not in {None, "none", "transparent"}
-    if tag in {"path", "polygon", "circle", "ellipse"}:
+    if tag in {"rect", "path", "polygon", "circle", "ellipse"}:
         fill = _paint_value(element, "fill")
         stroke = _paint_value(element, "stroke")
         return not (
@@ -1267,15 +1518,29 @@ def _visible_leaf(element: ET.Element) -> bool:
 
 
 def _merge_group_inheritance(parent: ET.Element, child: ET.Element) -> None:
+    child_tag = _local_name(child.tag)
     for name in _INHERITED_PRESENTATION_ATTRIBUTES:
+        if (
+            name in _TEXT_PRESENTATION_ATTRIBUTES
+            and child_tag not in _TEXT_PRESENTATION_CONTAINERS
+        ):
+            continue
         if parent.get(name) is not None and child.get(name) is None:
             child.set(name, parent.get(name, ""))
     parent_style = _parse_style(parent.get("style"))
     child_style = _parse_style(child.get("style"))
     if parent_style:
-        merged = dict(parent_style)
+        merged = {
+            name: value
+            for name, value in parent_style.items()
+            if (
+                name not in _TEXT_PRESENTATION_ATTRIBUTES
+                or child_tag in _TEXT_PRESENTATION_CONTAINERS
+            )
+        }
         merged.update(child_style)
-        child.set("style", _style_text(merged))
+        if merged:
+            child.set("style", _style_text(merged))
     parent_transform = (parent.get("transform") or "").strip()
     child_transform = (child.get("transform") or "").strip()
     if parent_transform:
@@ -1326,7 +1591,10 @@ def _flatten_fixed_group(group: ET.Element, *, context: str) -> list[ET.Element]
             atoms.append(item)
     if len(atoms) == 1:
         atom = atoms[0]
-        for name in ("data-pptx-frame", "data-pptx-object", "data-pptx-prst"):
+        for name in (
+            "data-pptx-frame", "data-pptx-object", "data-pptx-prst",
+            "data-pptx-geometry-kind",
+        ):
             if group.get(name) is not None and atom.get(name) is None:
                 atom.set(name, group.get(name, ""))
     return atoms
@@ -1352,6 +1620,7 @@ def _fixed_atoms(
     scope: str,
     key: str,
     placeholder_source_refs: set[str] | None = None,
+    warnings: list[str] | None = None,
 ) -> list[ET.Element]:
     atoms: list[ET.Element] = []
     serial = 0
@@ -1364,15 +1633,24 @@ def _fixed_atoms(
             or child.get(SOURCE_REF_ATTRIBUTE) in placeholder_source_refs
         ):
             continue
+        if _invisible_degenerate_source(child):
+            if warnings is not None:
+                warnings.append(
+                    f"{scope.title()} {key} element {child.get('id') or '<' + tag + '>'!r}: "
+                    "omitted invisible content without a positive source frame"
+                )
+            continue
         if not _visible_leaf(child):
             continue
+        item = copy.deepcopy(child)
+        _merge_group_inheritance(root, item)
         if tag == "g":
             expanded = _flatten_fixed_group(
-                child,
+                item,
                 context=f"{scope} {key} element {child.get('id') or '<g>'}",
             )
         else:
-            expanded = [copy.deepcopy(child)]
+            expanded = [item]
         expanded = _flatten_fixed_text_atoms(expanded)
         source_ref = child.get(SOURCE_REF_ATTRIBUTE)
         source_token = source_ref.split(":", 1)[-1] if source_ref else str(serial + 1)
@@ -1402,6 +1680,128 @@ def _frame(element: ET.Element | None) -> tuple[float, float, float, float] | No
     if not all(math.isfinite(item) for item in values) or values[2] <= 0 or values[3] <= 0:
         return None
     return values
+
+
+def _invisible_degenerate_source(element: ET.Element) -> bool:
+    """Omit only unbounded source content whose paint is known to be invisible."""
+    if _frame(element) is not None:
+        return False
+    preview = copy.deepcopy(element)
+    # Resolve local style precedence before propagating inherited paint on this
+    # disposable view. Source attributes and geometry remain unchanged.
+    for node in preview.iter():
+        node.attrib.update(_parse_style(node.get("style")))
+        node.attrib.pop("style", None)
+    if _hidden(preview) and _paint_value(preview, "visibility") not in {"hidden", "collapse"}:
+        return True
+    for parent in preview.iter():
+        for child in parent:
+            _merge_group_inheritance(parent, child)
+    parents = {id(child): parent for parent in preview.iter() for child in parent}
+    for leaf in preview.iter():
+        if _local_name(leaf.tag) in _NON_VISUAL_TAGS | {"g", "svg", "a"}:
+            continue
+        if svg_hidden_reason(leaf, parents):
+            continue
+        ancestor = parents.get(id(leaf))
+        while ancestor is not None and _local_name(ancestor.tag) not in _NON_VISUAL_TAGS:
+            ancestor = parents.get(id(ancestor))
+        if ancestor is not None:
+            continue
+        # Dimensions do not prove a source image or stroked shape is empty.
+        # Keep uncertain content for the existing geometry validation.
+        if _visible_leaf(leaf, check_dimensions=False):
+            return False
+    return True
+
+
+def _source_bounds(
+    element: ET.Element,
+    stroke_width: float = 1.0,
+) -> tuple[float, float, float, float] | None:
+    """Bound a known source frame or native group's children without editing it."""
+    raw = (element.get("data-pptx-frame") or "").replace(",", " ").split()
+    if len(raw) != 4:
+        return None
+    try:
+        x, y, width, height = (float(value) for value in raw)
+    except ValueError:
+        return None
+    if (
+        not all(math.isfinite(value) for value in (x, y, width, height))
+        or width < 0 or height < 0
+        or (width == 0 and height == 0)
+    ):
+        return None
+
+    # Only the validation zone is padded; native frames and geometry stay exact.
+    for child in element.iter():
+        raw_stroke = _paint_value(child, "stroke-width")
+        if raw_stroke is not None:
+            try:
+                value = float(raw_stroke)
+            except ValueError:
+                continue
+            if math.isfinite(value):
+                stroke_width = max(stroke_width, value)
+    if width == 0:
+        x -= stroke_width / 2
+        width = stroke_width
+    if height == 0:
+        y -= stroke_width / 2
+        height = stroke_width
+    if element.get("data-pptx-object") == "group":
+        child_bounds = [
+            _source_bounds(child, stroke_width)
+            for child in element if _visible_leaf(child)
+        ]
+        if not child_bounds or any(bounds is None for bounds in child_bounds):
+            return None
+        x = min(bounds[0] for bounds in child_bounds)
+        y = min(bounds[1] for bounds in child_bounds)
+        width = max(bounds[0] + bounds[2] for bounds in child_bounds) - x
+        height = max(bounds[1] + bounds[3] for bounds in child_bounds) - y
+    matrix = parse_transform_matrix(element.get("transform", ""))
+    corners = [
+        transform_point(matrix, px, py)
+        for px in (x, x + width)
+        for py in (y, y + height)
+    ]
+    left = min(point[0] for point in corners)
+    top = min(point[1] for point in corners)
+    return (
+        left, top,
+        max(point[0] for point in corners) - left,
+        max(point[1] for point in corners) - top,
+    )
+
+
+def _root_group_bounds(
+    element: ET.Element,
+    canvas_width: float,
+    canvas_height: float,
+    ctx: ConvertContext | None = None,
+) -> tuple[float, float, float, float] | None:
+    bounds = _frame(element)
+    if bounds is not None:
+        return bounds
+    if (
+        element.get("data-pptx-object") not in {"connector", "group"}
+        and element.get("data-pptx-prst") not in CONNECTOR_PRESET_TYPES
+        and not is_stroked_zero_axis_shape(element, ctx)
+    ):
+        return None
+    bounds = _source_bounds(element)
+    if bounds is None:
+        return None
+    # The page clips edge strokes; bounds describe their on-canvas module zone.
+    x, y, width, height = bounds
+    left, top = max(0.0, x), max(0.0, y)
+    right = min(canvas_width, x + width)
+    bottom = min(canvas_height, y + height)
+    if right <= left or bottom <= top:
+        return None
+    return left, top, right - left, bottom - top
 
 
 def _element_by_ref(root: ET.Element, source_ref: str) -> ET.Element | None:
@@ -1561,7 +1961,10 @@ def _slot_plans(
             raw.get("shapeId"),
             context=f"layout {layout.get('key')} placeholder shapeId",
         )
-        bounds = _frame(_element_by_ref(layout_root, f"layout:{shape_id}"))
+        bounds = (
+            _frame(_element_by_ref(layout_root, f"layout:{shape_id}"))
+            or _native_geometry(raw)
+        )
         if bounds is None:
             for slide in source_slides:
                 matching = next(
@@ -1596,7 +1999,6 @@ def _slot_plans(
                 bounds = _frame(
                     _placeholder_guide_by_semantic(master_root, _semantic_role(raw))
                 )
-        bounds = bounds or _native_geometry(raw)
         if bounds is None:
             raise MirrorMaterializationError(
                 f"Layout {layout.get('key')!r} placeholder {shape_id!r} has no "
@@ -1666,7 +2068,7 @@ def _copy_text_carrier(source: ET.Element | None) -> ET.Element | None:
     if source_frame is not None:
         carrier.set(
             "data-pptx-frame",
-            " ".join(format_coordinate(value) for value in source_frame),
+            _format_source_frame(source_frame),
         )
     carrier.set("data-pptx-carrier", "true")
     return carrier
@@ -1921,6 +2323,9 @@ def _blank_text_carrier(
     carrier = _copy_text_carrier(layout_guide)
     if carrier is None:
         carrier = _copy_text_carrier(master_guide)
+        if carrier is not None:
+            # The Master supplies typography here; the resolved slot owns its frame.
+            carrier.attrib.pop("data-pptx-frame", None)
     if carrier is None:
         x, y, _width, height = plan.bounds
         carrier = ET.Element(
@@ -1936,24 +2341,24 @@ def _blank_text_carrier(
     carrier.text = None
     for child in list(carrier):
         carrier.remove(child)
-    if carrier.get("data-pptx-frame") is None:
+    if _frame(carrier) is None:
         carrier.set(
             "data-pptx-frame",
-            " ".join(format_coordinate(value) for value in plan.bounds),
+            _format_source_frame(plan.bounds),
         )
     carrier.set("data-pptx-carrier", "true")
     return carrier
 
 
 def _blank_image_carrier(plan: SlotPlan) -> ET.Element:
-    x, y, width, height = plan.bounds
+    x, y, width, height = _format_source_frame(plan.bounds).split()
     return ET.Element(
         f"{{{SVG_NS}}}image",
         {
-            "x": format_coordinate(x),
-            "y": format_coordinate(y),
-            "width": format_coordinate(width),
-            "height": format_coordinate(height),
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
             "href": TRANSPARENT_PIXEL_DATA_URI,
             "preserveAspectRatio": "none",
             "data-pptx-carrier": "true",
@@ -1963,6 +2368,15 @@ def _blank_image_carrier(plan: SlotPlan) -> ET.Element:
 
 def _format_number(value: float) -> str:
     return f"{value:.8f}".rstrip("0").rstrip(".") or "0"
+
+
+def _format_source_frame(values: tuple[float, float, float, float]) -> str:
+    """Keep a positive source extent when page-coordinate rounding would erase it."""
+    compacted = [format_coordinate(value) for value in values]
+    for axis in (2, 3):
+        if values[axis] > 0 and compacted[axis] == "0":
+            compacted[axis] = _format_number(values[axis])
+    return " ".join(compacted)
 
 
 def _optional_float(value: str | None) -> float | None:
@@ -1987,9 +2401,7 @@ def _slot_wrapper(
         {
             "id": plan.slot_id,
             "data-pptx-placeholder": plan.semantic_role,
-            "data-pptx-bounds": " ".join(
-                format_coordinate(item) for item in plan.bounds
-            ),
+            "data-pptx-bounds": _format_source_frame(plan.bounds),
         },
     )
     if plan.idx is not None:
@@ -2161,6 +2573,7 @@ def _compose_template(
     slide: dict[str, Any] | None,
     slide_root: ET.Element | None,
     slot_plans: list[SlotPlan],
+    warnings: list[str] | None = None,
 ) -> ET.Element:
     width = float(native["slideSize"]["width_px"])
     height = float(native["slideSize"]["height_px"])
@@ -2194,6 +2607,16 @@ def _compose_template(
         },
     )
 
+    # Each layer/slide atom receives its own source inheritance below. A Slide
+    # root's compacted font must not become inheritance for Master atoms.
+    typography_roots = [master_root]
+    for name in _ROOT_TYPOGRAPHY_ATTRIBUTES:
+        for candidate in typography_roots:
+            value = candidate.get(name)
+            if value is not None:
+                root.set(name, value)
+                break
+
     roots = [master_root, layout_root]
     if slide_root is not None:
         roots.append(slide_root)
@@ -2202,8 +2625,14 @@ def _compose_template(
         root.append(defs)
     for style in styles:
         root.append(style)
+    geometry_context = ConvertContext(defs={
+        element.get("id"): element for element in root.iter() if element.get("id")
+    })
 
-    master_atoms = _fixed_atoms(master_root, scope="master", key=str(master["key"]))
+    omission_warnings: list[str] = []
+    master_atoms = _fixed_atoms(
+        master_root, scope="master", key=str(master["key"]), warnings=omission_warnings,
+    )
     layout_placeholder_refs = {
         f"layout:{item['shapeId']}"
         for item in layout.get("placeholders", [])
@@ -2214,6 +2643,7 @@ def _compose_template(
         scope="layout",
         key=str(layout["key"]),
         placeholder_source_refs=layout_placeholder_refs,
+        warnings=omission_warnings,
     )
     master_backgrounds = [
         atom for atom in master_atoms if _is_full_canvas_rect(atom, width, height)
@@ -2234,9 +2664,19 @@ def _compose_template(
                 continue
             source_ref = child.get(SOURCE_REF_ATTRIBUTE)
             if source_ref in placeholder_refs:
-                source_placeholder_elements[source_ref] = child
+                item = copy.deepcopy(child)
+                _merge_group_inheritance(slide_root, item)
+                source_placeholder_elements[source_ref] = item
                 continue
             item = copy.deepcopy(child)
+            _merge_group_inheritance(slide_root, item)
+            if _invisible_degenerate_source(item):
+                element_id = item.get("id") or f"slide-{slide['index']}-node-{index + 1}"
+                omission_warnings.append(
+                    f"element {element_id!r}: "
+                    "omitted invisible content without a positive source frame"
+                )
+                continue
             if _is_full_canvas_rect(item, width, height):
                 item.set("id", item.get("id") or f"slide-{slide['index']}-background")
                 item.set("data-pptx-layer", "slide")
@@ -2244,6 +2684,28 @@ def _compose_template(
                 slide_backgrounds.append(item)
             else:
                 item.set("id", item.get("id") or f"slide-{slide['index']}-node-{index + 1}")
+                # A source line can have a zero-width/height frame. Publish its
+                # single geometry atom; a content group requires positive bounds.
+                if _local_name(item.tag) == "g" and item.get("data-pptx-prst") == "line":
+                    atoms = _flatten_fixed_group(item, context=f"Slide {slide['index']} line")
+                    if len(atoms) == 1:
+                        atoms[0].set("id", item.get("id"))
+                        item = atoms[0]
+                if _local_name(item.tag) == "g" and (
+                    _frame(item) is not None
+                    or _visible_leaf(item)
+                    or is_stroked_zero_axis_shape(item, geometry_context)
+                ):
+                    bounds = _root_group_bounds(item, width, height, geometry_context)
+                    if bounds is None:
+                        raise MirrorMaterializationError(
+                            f"Slide {slide['index']} root group "
+                            f"{item.get('id')!r} has no positive source frame"
+                        )
+                    item.set(
+                        "data-pptx-bounds",
+                        _format_source_frame(bounds),
+                    )
                 slide_content.append(item)
         if len(slide_backgrounds) > 1:
             raise MirrorMaterializationError(
@@ -2309,6 +2771,9 @@ def _compose_template(
         _strip_source_refs(element)
         root.append(element)
     _strip_source_refs(root)
+    if warnings is not None:
+        context = f"Slide {slide['index']}" if slide else f"Layout {layout['key']}"
+        warnings.extend(f"{context}: {warning}" for warning in omission_warnings)
     return root
 
 
@@ -2343,6 +2808,14 @@ def _refresh_preset_preview_hashes(root: ET.Element) -> None:
             for descendant in element.iter():
                 if descendant.get("data-pptx-preview-sha256") is not None:
                     descendant.set("data-pptx-preview-sha256", fingerprint)
+
+
+def _refresh_fresh_native_fallback_hashes(root: ET.Element) -> None:
+    """Rebind valid guards changed only by deterministic mirror normalization."""
+    for element in root.iter():
+        if element.attrib.pop(_FRESH_NATIVE_FALLBACK_ATTR, None) is None:
+            continue
+        stamp_native_fallback_baseline(element, document_root=root)
 
 
 def _sanitize_connector_references(root: ET.Element) -> int:
@@ -2380,9 +2853,26 @@ def _sanitize_connector_references(root: ET.Element) -> int:
 def _local_asset_path(value: str, base_dir: Path) -> Path | None:
     if not value or value.startswith("#"):
         return None
+    if _is_windows_drive_path(value):
+        if os.name != "nt":
+            raise MirrorMaterializationError(
+                f"Windows drive path cannot be resolved on this platform: {value}"
+            )
+        raw_path = value.split("#", 1)[0].split("?", 1)[0]
+        decoded = unquote(raw_path)
+        if decoded != raw_path and Path(raw_path).is_file():
+            return Path(raw_path).resolve()
+        return Path(decoded).resolve()
     parsed = urlsplit(value)
     if parsed.scheme == "file":
-        return Path(unquote(parsed.path)).resolve()
+        netloc = parsed.netloc
+        if netloc and netloc.lower() != "localhost":
+            if os.name == "nt":
+                return Path(url2pathname(f"//{netloc}{parsed.path}")).resolve()
+            raise MirrorMaterializationError(
+                f"Unsupported non-local file URI: {value}"
+            )
+        return Path(url2pathname(parsed.path)).resolve()
     if parsed.scheme or parsed.netloc or not parsed.path:
         return None
     path = Path(unquote(parsed.path))
@@ -2415,6 +2905,8 @@ def _rewrite_packaged_assets(
     asset_sources: dict[Path, Path],
 ) -> None:
     for element in root.iter():
+        if _local_name(element.tag) == "a":
+            continue
         for attribute in ("href", f"{{{XLINK_NS}}}href"):
             value = element.get(attribute)
             if value is None:
@@ -2440,10 +2932,16 @@ def _rewrite_packaged_assets(
                     else f"{source.stem}{detected_extension}"
                 )
                 relative_target = Path("images") / packaged_name
-            elif source.suffix.lower() in _BITMAP_EXTENSIONS:
+            elif source.suffix.lower() in IMAGE_EXTENSIONS:
                 relative_target = Path("images") / source.name
+            elif source.suffix.lower() in VIDEO_EXTENSIONS:
+                relative_target = Path("video") / source.name
+            elif source.suffix.lower() in AUDIO_EXTENSIONS:
+                relative_target = Path("audio") / source.name
             else:
-                relative_target = Path("templates") / "assets" / source.name
+                relative_target = (
+                    Path("native-payloads") / "imported" / source.name
+                )
             previous = asset_sources.get(relative_target)
             if previous is not None and _sha256_file(previous) != _sha256_file(source):
                 raise MirrorMaterializationError(
@@ -2452,11 +2950,20 @@ def _rewrite_packaged_assets(
             asset_sources[relative_target] = source
             target = template_workspace / relative_target
             relative_href = os.path.relpath(target, final_svg_path.parent).replace(os.sep, "/")
-            parsed = urlsplit(value)
-            element.set(
-                attribute,
-                urlunsplit(("", "", relative_href, parsed.query, parsed.fragment)),
+            encoded_href = (
+                relative_href
+                .replace("%", "%25")
+                .replace("#", "%23")
+                .replace("?", "%3F")
             )
+            if _local_name(element.tag) == "image":
+                element.set(attribute, encoded_href)
+            else:
+                parsed = urlsplit(value)
+                element.set(
+                    attribute,
+                    urlunsplit(("", "", encoded_href, parsed.query, parsed.fragment)),
+                )
 
 
 def _materialize_icon(
@@ -2470,8 +2977,8 @@ def _materialize_icon(
             f"expected {record.expected_sha256}, found {actual_sha256}"
         )
     root = _parse_svg(record.asset_path)
+    stats = _validate_authoring_tree(root, document, excluded_refs=set())
     _absolutize_local_hrefs(root, record.asset_path.parent)
-    stats = _rehydrate_tree(root, document, excluded_refs=set())
     _strip_source_refs(root)
     return root, stats
 
@@ -2515,11 +3022,36 @@ def _preflight_output(
             raise MirrorMaterializationError(
                 f"Template output is not a directory: {templates_root}"
             )
-        existing = sorted(path for path in templates_root.iterdir())
-        if existing:
+        # Brand/Style specs own no roster. During a Layout transition, one Deck
+        # spec may also remain after its lower-priority roster was withheld by
+        # the parent workflow. Any other payload would contend with this run.
+        existing = sorted(templates_root.iterdir())
+        coexisting_specs = [
+            path
+            for path in existing
+            if path.is_file()
+            and _MIRROR_COEXISTING_SPEC_NAME_RE.fullmatch(path.name)
+        ]
+        blocking = [path for path in existing if path not in coexisting_specs]
+        if blocking:
             raise MirrorMaterializationError(
-                f"Template output must be empty before mirror materialization: "
-                f"{templates_root}; first entry: {existing[0].name}"
+                "Template output must hold no roster before mirror "
+                f"materialization: {templates_root}; blocking entry: "
+                f"{blocking[0].name}"
+            )
+        coexisting_kinds = [
+            _MIRROR_COEXISTING_SPEC_NAME_RE.fullmatch(path.name).group("kind")
+            for path in coexisting_specs
+        ]
+        duplicate_kinds = sorted({
+            kind
+            for kind in coexisting_kinds
+            if coexisting_kinds.count(kind) > 1
+        })
+        if duplicate_kinds:
+            raise MirrorMaterializationError(
+                f"Template output declares the same kind more than once: "
+                + ", ".join(duplicate_kinds)
             )
     collisions = [
         template_workspace / relative
@@ -2530,6 +3062,11 @@ def _preflight_output(
         raise MirrorMaterializationError(
             f"Output file already exists: {collisions[0]}"
         )
+
+
+_MIRROR_COEXISTING_SPEC_NAME_RE = re.compile(
+    r"design_spec\.(?P<kind>brand|style|deck)\.[^/\\]+\.md"
+)
 
 
 def _nearest_existing_directory(path: Path) -> Path:
@@ -2606,31 +3143,155 @@ def _publish_files(
         raise MirrorMaterializationError(f"Mirror publish failed: {exc}") from exc
 
 
+def _source_geometry_is_unchanged(documents: dict[str, AuthoringDocument]) -> bool:
+    """Require every reachable compact document to match its importer hash."""
+    return bool(documents) and all(
+        document.initial_authoring_sha256 == _sha256_file(document.authoring_path)
+        for document in documents.values()
+    )
+
+
+def _spec_skeleton(native: dict, pages: list[tuple[Path, ET.Element]], kind: str) -> str:
+    """Describe source facts only; design judgment remains explicitly unfinished."""
+    from project_utils import CANVAS_FORMATS
+
+    width = native["slideSize"]["width_px"]
+    height = native["slideSize"]["height_px"]
+    viewbox = f"0 0 {format_coordinate(width)} {format_coordinate(height)}"
+    canvas = next((key for key, value in CANVAS_FORMATS.items()
+                   if value["width"] == width and value["height"] == height), "custom")
+    lines = [
+        "---", f"kind: {kind}", f"{kind}_id: TODO", "replication_mode: mirror",
+        "native_structure_mode: structured", f"canvas_format: {canvas}",
+        f"canvas_width: {format_coordinate(width)}", f"canvas_height: {format_coordinate(height)}",
+        f'canvas_viewbox: "{viewbox}"', f'source_viewbox: "{viewbox}"',
+        f"page_count: {len(pages)}", "---", "", "# Mirror Template Design Spec", "",
+        "## I. Template Overview", "", "<!-- TODO -->", "",
+        "## II. Color Scheme", "", "<!-- TODO -->", "",
+        "## III. Typography", "", "<!-- TODO -->", "",
+        "## IV. Signature Design Elements", "", "<!-- TODO -->", "",
+        "## V. Page Roster", "",
+        "| File | Master | Layout key | PowerPoint picker name | Slots |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for path, root in pages:
+        slots = ", ".join(
+            f"{e.get('id')}: {e.get('data-pptx-placeholder')}"
+            for e in root.iter() if e.get("data-pptx-placeholder")
+        ) or "none"
+        cells = [f"`{path.name}`", root.get("data-pptx-master", ""),
+                 root.get("data-pptx-layout", ""), root.get("data-pptx-layout-name", ""), slots]
+        lines.append("| " + " | ".join(c.replace("|", "\\|").replace("\n", " ") for c in cells) + " |")
+    lines += ["", "Slots `none` means the source package declared no PowerPoint placeholder; "
+              "editable text targets are listed in `template_execution/<prototype>.text-slots.json`.",
+              "", "### Source Preservation Map", "",
+              f"Source package SHA-256: `{native['source']['sha256']}`", "",
+              "| Source slide | Template | Master | Layout |", "| --- | --- | --- | --- |"]
+    for slide, (path, root) in zip(sorted(native["slides"], key=lambda item: int(item["index"])), pages):
+        lines.append(f"| {slide['index']} | `{path.name}` | {root.get('data-pptx-master')} | {root.get('data-pptx-layout')} |")
+    lines += ["", "Only source-slide-reachable Masters and Layouts are retained.", "",
+              "## VI. Assets", "", "<!-- TODO -->", ""]
+    return "\n".join(lines)
+
+
 def materialize_mirror_template(
     import_workspace: Path,
     template_workspace: Path,
+    *,
+    kind: str = "deck",
 ) -> dict[str, Any]:
-    """Validate one Type A import graph and publish its mirror SVG contract."""
-    authoring_root, documents = _load_authoring_documents(import_workspace)
-    vector_assets = _load_vector_assets(import_workspace, documents)
-    referenced_icons = _validate_source_ref_closure(documents, vector_assets)
+    """Publish source Slide prototypes with their reachable mirror structure."""
+    if kind not in {"layout", "deck"}:
+        raise MirrorMaterializationError("Mirror publication kind must be layout or deck")
     native = _load_native_graph(import_workspace)
     inheritance = _load_inheritance(import_workspace)
-    _validate_graph_roster(native, inheritance, documents)
-
-    masters = {item["key"]: item for item in native["masters"]}
-    layouts = {item["key"]: item for item in native["layouts"]}
-    slides = sorted(native["slides"], key=lambda item: int(item["index"]))
+    masters: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate(
+        _require_list(native.get("masters"), context="native masters")
+    ):
+        if not isinstance(item, dict):
+            raise MirrorMaterializationError(
+                f"native masters[{index}] must be an object"
+            )
+        key = _require_string(item.get("key"), context=f"native masters[{index}].key")
+        if key in masters:
+            raise MirrorMaterializationError(f"Duplicate native Master key: {key}")
+        masters[key] = item
+    layouts: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate(
+        _require_list(native.get("layouts"), context="native layouts")
+    ):
+        if not isinstance(item, dict):
+            raise MirrorMaterializationError(
+                f"native layouts[{index}] must be an object"
+            )
+        key = _require_string(item.get("key"), context=f"native layouts[{index}].key")
+        if key in layouts:
+            raise MirrorMaterializationError(f"Duplicate native Layout key: {key}")
+        layouts[key] = item
+    slides: list[dict[str, Any]] = []
+    for index, item in enumerate(
+        _require_list(native.get("slides"), context="native slides")
+    ):
+        if not isinstance(item, dict) or not isinstance(item.get("index"), int):
+            raise MirrorMaterializationError(
+                f"native slides[{index}] requires an integer index"
+            )
+        slides.append(item)
+    slides.sort(key=lambda item: int(item["index"]))
+    if not slides:
+        raise MirrorMaterializationError(
+            "Mirror materialization requires at least one source Slide"
+        )
     if [int(item["index"]) for item in slides] != list(range(1, len(slides) + 1)):
         raise MirrorMaterializationError(
             "Mirror source slide indexes must be contiguous and start at 1"
         )
 
+    retained_layout_keys = {
+        str(slide["layoutKey"])
+        for slide in slides
+    }
+    missing_layout_keys = retained_layout_keys - set(layouts)
+    if missing_layout_keys:
+        raise MirrorMaterializationError(
+            "Source Slides reference missing Layout key(s): "
+            + ", ".join(sorted(missing_layout_keys))
+        )
+    retained_master_keys = {
+        str(layouts[layout_key]["masterKey"])
+        for layout_key in retained_layout_keys
+    }
+    missing_master_keys = retained_master_keys - set(masters)
+    if missing_master_keys:
+        raise MirrorMaterializationError(
+            "Reachable Layouts reference missing Master key(s): "
+            + ", ".join(sorted(missing_master_keys))
+        )
+    selected_document_names = _validate_graph_roster(
+        native,
+        inheritance,
+        retained_master_keys,
+        retained_layout_keys,
+    )
+    authoring_root, documents = _load_authoring_documents(
+        import_workspace,
+        selected_document_names,
+    )
+    vector_assets = _load_vector_assets(import_workspace, documents)
+    referenced_icons = _validate_source_ref_closure(documents, vector_assets)
+    source_theme_bundle = _source_theme_bundle(
+        import_workspace,
+        native,
+        masters,
+        retained_master_keys,
+    )
     prepared_masters: dict[str, ET.Element] = {}
     prepared_layouts: dict[str, ET.Element] = {}
     prepared_slides: dict[int, ET.Element] = {}
     total_stats = RestorationStats()
-    for key, master in masters.items():
+    for key in sorted(retained_master_keys):
+        master = masters[key]
         document = documents[master["svgFile"]]
         root, stats = _prepared_document(
             document,
@@ -2639,7 +3300,8 @@ def materialize_mirror_template(
         _namespace_ids(root, f"m-{_safe_prefix(str(key))}-")
         prepared_masters[key] = root
         total_stats.merge(stats)
-    for key, layout in layouts.items():
+    for key in sorted(retained_layout_keys):
+        layout = layouts[key]
         document = documents[layout["svgFile"]]
         root, stats = _prepared_document(
             document,
@@ -2661,12 +3323,15 @@ def materialize_mirror_template(
         prepared_slides[index] = root
         total_stats.merge(stats)
 
-    slides_by_layout: dict[str, list[dict[str, Any]]] = {key: [] for key in layouts}
+    slides_by_layout: dict[str, list[dict[str, Any]]] = {
+        key: [] for key in retained_layout_keys
+    }
     for slide in slides:
         slides_by_layout[str(slide["layoutKey"])].append(slide)
 
     plans_by_layout: dict[str, list[SlotPlan]] = {}
-    for key, layout in layouts.items():
+    for key in sorted(retained_layout_keys):
+        layout = layouts[key]
         master_key = str(layout["masterKey"])
         plans_by_layout[key] = _slot_plans(
             layout,
@@ -2678,6 +3343,7 @@ def materialize_mirror_template(
         )
 
     materialized_roots: list[tuple[Path, ET.Element]] = []
+    warnings: list[str] = []
     for slide in slides:
         index = int(slide["index"])
         layout = layouts[str(slide["layoutKey"])]
@@ -2692,24 +3358,7 @@ def materialize_mirror_template(
             slide=slide,
             slide_root=prepared_slides[index],
             slot_plans=plans_by_layout[str(layout["key"])],
-        )
-        materialized_roots.append((filename, root))
-
-    unused_layouts = [
-        layout for key, layout in layouts.items() if not slides_by_layout[key]
-    ]
-    for layout in sorted(unused_layouts, key=lambda item: str(item["key"])):
-        master = masters[str(layout["masterKey"])]
-        filename = Path("templates") / f"layout_{layout['key']}.svg"
-        root = _compose_template(
-            native=native,
-            master=master,
-            layout=layout,
-            master_root=prepared_masters[str(master["key"])],
-            layout_root=prepared_layouts[str(layout["key"])],
-            slide=None,
-            slide_root=None,
-            slot_plans=plans_by_layout[str(layout["key"])],
+            warnings=warnings,
         )
         materialized_roots.append((filename, root))
 
@@ -2732,7 +3381,24 @@ def materialize_mirror_template(
             _compensate_reflected_group_text(root)
         )
         compact_svg_tree(root, compact_native_frames=False)
+        compact_svg_style_tree(root)
+        # Compaction may hoist a Slide-specific font to the shared SVG root.
+        # Localize it again so Master/Layout resources have stable inheritance.
+        parents = {child: parent for parent in root.iter() for child in parent}
+        for text in root.iter(f"{{{SVG_NS}}}text"):
+            for name in _ROOT_TYPOGRAPHY_ATTRIBUTES:
+                ancestor = text
+                while ancestor is not None:
+                    value = _paint_value(ancestor, name)
+                    if value is not None:
+                        if ancestor is root:
+                            text.set(name, value)
+                        break
+                    ancestor = parents.get(ancestor)
+        for name in _ROOT_TYPOGRAPHY_ATTRIBUTES:
+            root.attrib.pop(name, None)
         _refresh_preset_preview_hashes(root)
+        _refresh_fresh_native_fallback_hashes(root)
         try:
             native_payload_stats.merge(
                 externalize_native_payloads(root, native_payloads)
@@ -2763,7 +3429,9 @@ def materialize_mirror_template(
             icon_root
         )
         compact_svg_tree(icon_root, compact_native_frames=False)
+        compact_svg_style_tree(icon_root)
         _refresh_preset_preview_hashes(icon_root)
+        _refresh_fresh_native_fallback_hashes(icon_root)
         try:
             native_payload_stats.merge(
                 externalize_native_payloads(icon_root, native_payloads)
@@ -2799,8 +3467,25 @@ def materialize_mirror_template(
         _template_execution_manifest_files(
             materialized_roots,
             _source_import_summary(import_workspace),
+            native["source"]["sha256"],
+            _source_geometry_is_unchanged(documents),
         )
     )
+    library_root = Path(__file__).resolve().parent.parent / "templates"
+    resolved_workspace = template_workspace.resolve()
+    library_scope = any(
+        get_library_paths(library_kind, scope, templates_dir=library_root)[0].resolve()
+        in resolved_workspace.parents
+        for library_kind in KIND_CONFIG
+        for scope in ("builtin", "local")
+    )
+    spec_name = "design_spec.md" if library_scope else f"design_spec.{kind}.TODO.md"
+    files.append(MaterializedFile(
+        Path("templates") / spec_name,
+        _spec_skeleton(native, materialized_roots, kind).encode("utf-8"),
+    ))
+    source_themes_path = Path("templates") / SOURCE_THEMES_FILENAME
+    files.append(MaterializedFile(source_themes_path, source_theme_bundle))
 
     for relative_target, source in sorted(asset_sources.items()):
         files.append(MaterializedFile(relative_target, source.read_bytes()))
@@ -2818,6 +3503,18 @@ def materialize_mirror_template(
         files.append(
             MaterializedFile(PAYLOAD_STORE_RELATIVE_PATH, payload_store)
         )
+    # Geometry provenance covers the SVG's native records and reusable assets
+    # as well. Finishing the Design Spec must not invalidate source geometry.
+    preservation_files = {
+        Path(os.path.relpath(item.relative_path, "templates")).as_posix(): _sha256_bytes(item.payload)
+        for item in files
+        if item.relative_path != execution_manifest_path and item.relative_path.suffix != ".md"
+    }
+    for item in files:
+        if item.relative_path == execution_manifest_path:
+            manifest = json.loads(item.payload)
+            manifest["source_files_sha256"] = preservation_files
+            item.payload = _json_bytes(manifest)
     relative_files = [item.relative_path for item in files]
     if len(relative_files) != len(set(relative_files)):
         raise MirrorMaterializationError("Materializer produced duplicate output paths")
@@ -2840,6 +3537,16 @@ def materialize_mirror_template(
         )
         try:
             parse_template_slides(template_paths)
+            staged_source_themes = load_template_source_themes(
+                staged_root / "templates"
+            )
+            if (
+                staged_source_themes is None
+                or set(staged_source_themes) != retained_master_keys
+            ):
+                raise TemplateStructureError(
+                    "Mirror source Theme roster does not match retained Masters"
+                )
         except TemplateStructureError as exc:
             raise MirrorMaterializationError(
                 f"Materialized structured SVG contract is invalid: {exc}"
@@ -2862,16 +3569,28 @@ def materialize_mirror_template(
         )
 
     return {
-        "schema": "ppt-master.mirror-materialization-report.v1",
+        "schema": "ppt-master.mirror-materialization-report.v2",
+        "warnings": warnings,
         "import_workspace": str(import_workspace),
         "template_workspace": str(template_workspace),
         "source_slide_indexes": [int(item["index"]) for item in slides],
         "source_slide_count": len(slides),
-        "master_count": len(masters),
-        "layout_count": len(layouts),
-        "unused_layout_count": len(unused_layouts),
+        "source_structure": {
+            "master_count": len(masters),
+            "layout_count": len(layouts),
+        },
+        "retained_structure": {
+            "master_keys": sorted(retained_master_keys),
+            "layout_keys": sorted(retained_layout_keys),
+        },
+        "omitted_structure": {
+            "master_keys": sorted(set(masters) - retained_master_keys),
+            "layout_keys": sorted(set(layouts) - retained_layout_keys),
+        },
         "template_svg_count": len(materialized_roots),
         "template_execution_manifest": execution_manifest_path.as_posix(),
+        "spec_skeleton": f"templates/{spec_name}",
+        "source_themes": source_themes_path.as_posix(),
         "template_text_slot_manifest_count": len(materialized_roots),
         "imported_vector_count": len(referenced_icons),
         "packaged_asset_count": len(asset_sources),
@@ -2899,8 +3618,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Materialize a deterministic mirror template from one PPTX import "
-            "workspace's layered authoring IR."
+            "workspace's layered authoring IR, including a factual Design Spec "
+            "skeleton. SVG workspaces use apply_template.py with their exact root."
         )
+    )
+    parser.add_argument(
+        "--kind", choices=("deck", "layout"), default="deck",
+        help="Kind of the factual Design Spec skeleton (default: deck); finish its TODOs before registration",
     )
     parser.add_argument(
         "import_workspace",
@@ -2910,7 +3634,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "template_workspace",
         type=Path,
-        help="Empty template workspace destination (templates/ must be absent or empty)",
+        help=(
+            "Template workspace destination (templates/ must own no roster; "
+            "qualified Brand/Style specs or one Deck spec staged for Layout "
+            "supersession may remain)"
+        ),
     )
     return parser
 
@@ -2923,7 +3651,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: import workspace does not exist: {import_workspace}", file=sys.stderr)
         return 1
     try:
-        report = materialize_mirror_template(import_workspace, template_workspace)
+        report = materialize_mirror_template(import_workspace, template_workspace, kind=args.kind)
     except (MirrorMaterializationError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

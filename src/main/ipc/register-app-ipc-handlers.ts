@@ -3072,7 +3072,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
         pptx: {
           ...(imported.document.pptx ?? {}),
           editorBackend: 'pptx-vanilla-viewer' as const,
-          editorVersion: '3.80.0',
+          editorVersion: '4.18.2',
           source: {
             ...(workspaceRelativePath ? { path: workspaceRelativePath } : {}),
             bytes: source.byteSize,

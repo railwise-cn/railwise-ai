@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import runpy
 import sys
 import time
 from contextlib import redirect_stderr, redirect_stdout
@@ -19,7 +20,7 @@ from typing import Any
 from markitdown import MarkItDown
 
 
-ENGINE_VERSION = "markitdown-v0.1.9-workwise-1"
+ENGINE_VERSION = "markitdown-v0.1.10-workwise-1"
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".xlsx"}
 MAX_INPUT_BYTES = 200 * 1024 * 1024
 PPT_MASTER_MAX_REQUEST_PATH = 4096
@@ -140,6 +141,47 @@ def call_ppt_master(operation: str, request: dict[str, Any]) -> dict[str, Any]:
     started = time.monotonic()
     exit_code = 0
     quality_check_payload: dict[str, Any] | None = None
+    extra_payload: dict[str, Any] = {}
+
+    def parse_json_stdout(raw_text: str) -> dict[str, Any] | None:
+        text = raw_text.strip()
+        if not text:
+            return None
+        try:
+            parsed = json.loads(text)
+            return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            for line in reversed(text.splitlines()):
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    parsed = json.loads(line)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except Exception:
+                    continue
+            return None
+
+    def extract_published_paths(raw_text: str) -> dict[str, str]:
+        published: dict[str, str] = {}
+        mapping = {
+            "[PPTX]": "outputPath",
+            "[REPORT]": "reportPath",
+            "[PDF]": "pdfPath",
+        }
+        for line in raw_text.splitlines():
+            stripped = line.strip()
+            for prefix, field_name in mapping.items():
+                if not stripped.startswith(prefix):
+                    continue
+                raw_target = stripped[len(prefix):].strip()
+                if not raw_target:
+                    continue
+                resolved_target = Path(raw_target).expanduser().resolve(strict=False)
+                if contained(root, resolved_target) and resolved_target.is_file():
+                    published[field_name] = str(resolved_target.relative_to(root))
+        return published
 
     try:
         try:
@@ -243,47 +285,227 @@ def call_ppt_master(operation: str, request: dict[str, Any]) -> dict[str, Any]:
                             "inputPath must be a PPTX no larger than 200 MiB"
                         )
                     output.mkdir(parents=True, exist_ok=True)
-                    module = load_script_module(
-                        "workwise_pptx_native_to_svg",
-                        scripts_root / "pptx_native_to_svg.py",
+                    from pptx_to_svg import convert_pptx_to_svg
+                    from pptx_to_svg.converter import ConvertOptions
+
+                    result = convert_pptx_to_svg(
+                        source,
+                        output,
+                        ConvertOptions(embed_images=True, inheritance_mode="flat"),
                     )
-                    module.convert_pptx_to_svg(str(source), str(output))
+                    media_dir = output / "images"
+                    media_count = (
+                        sum(1 for item in media_dir.rglob("*") if item.is_file())
+                        if media_dir.is_dir()
+                        else 0
+                    )
+                    report = {
+                        "slides": len(result.slides),
+                        "mediaFiles": media_count,
+                        "diagnostics": [
+                            {
+                                "slide": item.slide_index,
+                                "code": item.code,
+                                "message": item.message,
+                            }
+                            for item in (result.diagnostics or [])
+                        ],
+                        "renderer": "pptx-to-svg",
+                        "originalRendering": False,
+                    }
+                    (output / "native-import-report.json").write_text(
+                        json.dumps(report, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                    print(f"Converted {len(result.slides)} slides, {media_count} media files.")
                 elif operation == "ppt-master-export-pptx":
                     project = bounded_ppt_path(
                         root, request.get("projectPath"), "projectPath", True
                     )
-                    output = bounded_ppt_path(
-                        root, request.get("outputPath"), "outputPath", False
-                    )
-                    source = request.get("source", "output")
-                    canvas_format = request.get("format", "ppt169")
+                    draft = bool(request.get("draft", False))
+                    publish_draft = bool(request.get("publishDraft", False))
+                    also_pdf = bool(request.get("alsoPdf", False))
                     if not project.is_dir():
                         raise ValueError("projectPath must be a directory")
-                    if output.suffix.lower() != ".pptx":
-                        raise ValueError("outputPath must end in .pptx")
-                    if source not in {"output", "final"} or canvas_format not in {
-                        "ppt169",
-                        "ppt43",
-                    }:
-                        raise ValueError("PPT export options are invalid")
-                    output.parent.mkdir(parents=True, exist_ok=True)
+                    if draft and publish_draft:
+                        raise ValueError("draft and publishDraft are mutually exclusive")
+                    if also_pdf and not publish_draft:
+                        raise ValueError("alsoPdf requires publishDraft")
+                    source = request.get("source", "output")
+                    if source == "output" and not publish_draft:
+                        quality_report_file = (
+                            project / "validation" / "svg_quality_report.json"
+                        )
+                        if not quality_report_file.is_file():
+                            qc_module = load_script_module(
+                                "workwise_svg_quality_checker_preflight",
+                                scripts_root / "svg_quality_checker.py",
+                            )
+                            prev_argv = sys.argv
+                            try:
+                                sys.argv = [
+                                    str(scripts_root / "svg_quality_checker.py"),
+                                    str(project),
+                                    "--canonical-authoring",
+                                    "--stage",
+                                    "final",
+                                    "--json",
+                                ]
+                                qc_module.main()
+                            except SystemExit:
+                                pass
+                            finally:
+                                sys.argv = prev_argv
                     from svg_to_pptx import main as svg_to_pptx_main
 
-                    exit_code = int(
-                        svg_to_pptx_main(
-                            [
-                                str(project),
-                                "--output",
-                                str(output),
-                                "--source",
-                                source,
-                                "--format",
-                                canvas_format,
-                                "--quiet",
-                            ]
+                    if publish_draft:
+                        cli_args = [str(project), "--publish-draft"]
+                        if also_pdf:
+                            cli_args.append("--also-pdf")
+                        cli_args.append("--quiet")
+                        exit_code = int(svg_to_pptx_main(cli_args) or 0)
+                        if exit_code == 0:
+                            extra_payload.update(extract_published_paths(stdout.getvalue()))
+                    elif draft:
+                        source = request.get("source", "output")
+                        canvas_format = request.get("format", "ppt169")
+                        if source not in {"output", "final"} or canvas_format not in {
+                            "ppt169",
+                            "ppt43",
+                        }:
+                            raise ValueError("PPT export options are invalid")
+                        exit_code = int(
+                            svg_to_pptx_main(
+                                [
+                                    str(project),
+                                    "--source",
+                                    source,
+                                    "--format",
+                                    canvas_format,
+                                    "--draft",
+                                    "--quiet",
+                                ]
+                            )
+                            or 0
                         )
-                        or 0
+                        draft_path = project / "validation" / "preview" / "draft.pptx"
+                        if exit_code == 0 and contained(root, draft_path) and draft_path.is_file():
+                            extra_payload["outputPath"] = str(draft_path.relative_to(root))
+                    else:
+                        output = bounded_ppt_path(
+                            root, request.get("outputPath"), "outputPath", False
+                        )
+                        source = request.get("source", "output")
+                        canvas_format = request.get("format", "ppt169")
+                        if output.suffix.lower() != ".pptx":
+                            raise ValueError("outputPath must end in .pptx")
+                        if source not in {"output", "final"} or canvas_format not in {
+                            "ppt169",
+                            "ppt43",
+                        }:
+                            raise ValueError("PPT export options are invalid")
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        exit_code = int(
+                            svg_to_pptx_main(
+                                [
+                                    str(project),
+                                    "--output",
+                                    str(output),
+                                    "--source",
+                                    source,
+                                    "--format",
+                                    canvas_format,
+                                    "--quiet",
+                                ]
+                            )
+                            or 0
+                        )
+                elif operation == "ppt-master-publish-draft":
+                    project = bounded_ppt_path(
+                        root, request.get("projectPath"), "projectPath", True
                     )
+                    if not project.is_dir():
+                        raise ValueError("projectPath must be a directory")
+                    also_pdf = bool(request.get("alsoPdf", False))
+                    from svg_to_pptx import main as svg_to_pptx_main
+
+                    cli_args = [str(project), "--publish-draft"]
+                    if also_pdf:
+                        cli_args.append("--also-pdf")
+                    cli_args.append("--quiet")
+                    exit_code = int(svg_to_pptx_main(cli_args) or 0)
+                    if exit_code == 0:
+                        extra_payload.update(extract_published_paths(stdout.getvalue()))
+                elif operation == "ppt-master-quick-verify":
+                    project = bounded_ppt_path(
+                        root, request.get("projectPath"), "projectPath", True
+                    )
+                    if not project.is_dir():
+                        raise ValueError("projectPath must be a directory")
+                    mode = request.get("mode", "auto")
+                    if mode not in {"auto", "quick", "guided"}:
+                        raise ValueError("quick-verify mode must be auto, quick, or guided")
+                    skip_preview = bool(request.get("skipPreview", False))
+                    skip_expand = bool(request.get("skipExpand", False))
+                    module = load_script_module(
+                        "workwise_project_manager", scripts_root / "project_manager.py"
+                    )
+                    cli_args = ["quick-verify", str(project), "--mode", mode, "--json"]
+                    if skip_preview:
+                        cli_args.append("--skip-preview")
+                    if skip_expand:
+                        cli_args.append("--skip-expand")
+                    exit_code = int(module.main(cli_args) or 0)
+                    receipt = parse_json_stdout(stdout.getvalue())
+                    extra_payload["exitCode"] = exit_code
+                    if receipt is not None:
+                        extra_payload["receipt"] = receipt
+                elif operation == "ppt-master-inspect-reference":
+                    project = bounded_ppt_path(
+                        root, request.get("projectPath"), "projectPath", True
+                    )
+                    if not project.is_dir():
+                        raise ValueError("projectPath must be a directory")
+                    raw_refs = request.get("referencePaths")
+                    if raw_refs is None:
+                        single_ref = request.get("referencePath") or request.get("inputPath")
+                        raw_refs = [single_ref] if single_ref is not None else None
+                    if (
+                        not isinstance(raw_refs, list)
+                        or not raw_refs
+                        or len(raw_refs) > 20
+                    ):
+                        raise ValueError("referencePaths must contain between 1 and 20 .pptx paths")
+                    ref_paths: list[Path] = []
+                    for raw_ref in raw_refs:
+                        ref_path = bounded_ppt_path(root, raw_ref, "referencePaths", True)
+                        if (
+                            not ref_path.is_file()
+                            or ref_path.is_symlink()
+                            or ref_path.suffix.lower() != ".pptx"
+                            or ref_path.stat().st_size > MAX_INPUT_BYTES
+                        ):
+                            raise ValueError(
+                                "referencePaths entries must be regular .pptx files no larger than 200 MiB"
+                            )
+                        ref_paths.append(ref_path)
+                    skip_preview = bool(request.get("skipPreview", False))
+                    module = load_script_module(
+                        "workwise_project_manager", scripts_root / "project_manager.py"
+                    )
+                    cli_args = [
+                        "inspect-reference",
+                        str(project),
+                        *(str(p) for p in ref_paths),
+                        "--json",
+                    ]
+                    if skip_preview:
+                        cli_args.append("--skip-preview")
+                    exit_code = int(module.main(cli_args) or 0)
+                    receipt = parse_json_stdout(stdout.getvalue())
+                    extra_payload["exitCode"] = exit_code
+                    if receipt is not None:
+                        extra_payload["receipt"] = receipt
                 elif operation == "ppt-master-quality-check":
                     project = bounded_ppt_path(
                         root, request.get("projectPath"), "projectPath", True
@@ -300,6 +522,7 @@ def call_ppt_master(operation: str, request: dict[str, Any]) -> dict[str, Any]:
                         sys.argv = [
                             str(scripts_root / "svg_quality_checker.py"),
                             str(project),
+                            "--canonical-authoring",
                             "--stage",
                             stage,
                             "--json",
@@ -340,7 +563,11 @@ def call_ppt_master(operation: str, request: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             pass
 
-    if exit_code != 0 and operation != "ppt-master-quality-check":
+    if (
+        exit_code != 0
+        and operation != "ppt-master-quality-check"
+        and not (operation == "ppt-master-quick-verify" and "receipt" in extra_payload)
+    ):
         raise ValueError(
             (stderr.getvalue().strip() or stdout.getvalue().strip() or "PPT Master failed")[
                 :1000
@@ -357,18 +584,24 @@ def call_ppt_master(operation: str, request: dict[str, Any]) -> dict[str, Any]:
         ][:50],
         "durationMs": int((time.monotonic() - started) * 1000),
     }
-    if operation == "ppt-master-import-pptx":
+    if operation in {"ppt-master-import-pptx", "ppt-master-import-pptx-native"}:
         payload["outputDirectory"] = str(
             bounded_ppt_path(
                 root, request.get("outputDirectory"), "outputDirectory", True
             ).relative_to(root)
         )
-    elif operation == "ppt-master-export-pptx":
+    elif (
+        operation == "ppt-master-export-pptx"
+        and not request.get("draft")
+        and not request.get("publishDraft")
+    ):
         payload["outputPath"] = str(
             bounded_ppt_path(root, request.get("outputPath"), "outputPath", True).relative_to(
                 root
             )
         )
+    if extra_payload:
+        payload.update(extra_payload)
     if quality_check_payload is not None:
         payload.update(quality_check_payload)
     return payload
@@ -452,12 +685,31 @@ def run(request: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _run_frozen_bundled_script(script_arg: str, script_args: list[str]) -> int:
+    """Allow frozen PPT Master orchestrators (quick-verify / inspect-reference)
+    to run sibling bundled scripts via sys.executable without executing arbitrary paths."""
+    scripts_root = (ppt_master_root() / "scripts").resolve(strict=True)
+    target = Path(script_arg).expanduser().resolve(strict=True)
+    if not contained(scripts_root, target) or not target.is_file() or target.suffix != ".py":
+        raise ValueError("bundled script path is outside PPT Master scripts root")
+    sys.path.insert(0, str(scripts_root))
+    sys.argv = [str(target), *script_args]
+    try:
+        runpy.run_path(str(target), run_name="__main__")
+        return 0
+    except SystemExit as exc:
+        code = exc.code
+        return code if isinstance(code, int) else (0 if code is None else 1)
+
+
 def main() -> int:
     # The bridge accepts exactly one bounded JSON request on stdin. Environment
     # proxy variables are removed as an additional network-denial safeguard.
     for name in list(os.environ):
         if name.lower().endswith("_proxy") or name.lower() == "no_proxy":
             os.environ.pop(name, None)
+    if getattr(sys, "frozen", False) and len(sys.argv) >= 2:
+        return _run_frozen_bundled_script(sys.argv[1], sys.argv[2:])
     raw = sys.stdin.buffer.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
         raise ValueError("request exceeds 1 MiB")

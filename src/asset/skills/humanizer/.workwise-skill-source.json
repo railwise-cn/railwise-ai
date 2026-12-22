@@ -4,5 +4,10 @@
   "repo": "humanizer",
   "path": "",
   "ref": "main",
-  "autoUpdate": false
+  "installedSha": "772ddef05eaca885ea74a24eb3ff56c96a200a3b",
+  "autoUpdate": false,
+  "upstreamVersion": "v5.0.2",
+  "upstreamRelease": "https://github.com/blader/humanizer/releases/tag/v5.0.2",
+  "upstreamSource": "https://github.com/blader/humanizer/tree/772ddef05eaca885ea74a24eb3ff56c96a200a3b",
+  "upgradedAt": "2026-12-22"
 }

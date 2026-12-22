@@ -3,9 +3,9 @@
 Volcengine Seedream image generation backend.
 
 Configuration keys:
-  VOLCENGINE_API_KEY / ARK_API_KEY   (required)
-  VOLCENGINE_BASE_URL                (optional)
-  VOLCENGINE_MODEL                   (optional)
+  ARK_API_KEY / VOLCENGINE_API_KEY / LAS_API_KEY   (required; the key must match the endpoint)
+  VOLCENGINE_BASE_URL                (optional; Ark by default, LAS when only LAS_API_KEY is set)
+  VOLCENGINE_MODEL                   (optional; Seedream 5.0 pro / flash, or 4.5)
 """
 
 import sys
@@ -24,8 +24,10 @@ if __name__ == "__main__":
     print("Use via: python3 skills/ppt-master/scripts/image_gen.py \"prompt\" --backend volcengine")
     raise SystemExit(0 if any(arg in {"-h", "--help", "help"} for arg in sys.argv[1:]) else 1)
 
+import math
 import os
 import time
+from urllib.parse import urlparse
 
 import requests
 
@@ -33,67 +35,67 @@ from image_backends.backend_common import (
     MAX_RETRIES,
     download_image,
     http_error,
+    is_permanent_error,
     is_rate_limit_error,
+    TIER_PIXELS,
+    fit_size,
+    match_aspect_ratio,
     normalize_image_size,
+    note_aspect_ratio,
     require_api_key,
     resolve_output_path,
     retry_delay,
 )
 
 
-DEFAULT_ENDPOINT = "https://operator.las.cn-beijing.volces.com/api/v1/images/generations"
-DEFAULT_MODEL = "doubao-seedream-4-5-251128"
+ARK_ENDPOINT = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
+LAS_ENDPOINT = "https://operator.las.cn-beijing.volces.com/api/v1/images/generations"
+DEFAULT_ENDPOINT = ARK_ENDPOINT
+DEFAULT_MODEL = "doubao-seedream-5-0-pro-260628"
+# LAS does not list Seedream 5.0 pro / flash; its users keep the 4.5 default.
+LAS_DEFAULT_MODEL = "doubao-seedream-4-5-251128"
+DEFAULT_IMAGE_SIZE = "2K"
+# Official total-pixel limits; a listed size outside them is refitted, never rejected.
+SEEDREAM_5_PRO_LIMITS = {"min_pixels": 921_600, "max_pixels": 4_624_220, "max_ratio": 16}
+MODEL_SIZE_LIMITS = {
+    DEFAULT_MODEL: SEEDREAM_5_PRO_LIMITS,
+    "doubao-seedream-5-0-flash-260915": SEEDREAM_5_PRO_LIMITS,
+    LAS_DEFAULT_MODEL: {"min_pixels": 3_686_400, "max_pixels": 16_777_216, "max_ratio": 16},
+}
+SUPPORTED_MODELS = set(MODEL_SIZE_LIMITS)
 
 ASPECT_RATIO_SIZE_MAP = {
-    "512px": {
-        "1:1": "1024x1024",
-        "2:3": "1024x1536",
-        "3:2": "1536x1024",
-        "3:4": "1024x1365",
-        "4:3": "1365x1024",
-        "4:5": "1024x1280",
-        "5:4": "1280x1024",
-        "9:16": "1024x1820",
-        "16:9": "1820x1024",
-        "21:9": "2048x878",
-    },
-    "1K": {
-        "1:1": "1536x1536",
-        "2:3": "1344x2016",
-        "3:2": "2016x1344",
-        "3:4": "1440x1920",
-        "4:3": "1920x1440",
-        "4:5": "1536x1920",
-        "5:4": "1920x1536",
-        "9:16": "1152x2048",
-        "16:9": "2048x1152",
-        "21:9": "2048x878",
-    },
     "2K": {
         "1:1": "2048x2048",
-        "2:3": "1536x2048",
-        "3:2": "2048x1536",
-        "3:4": "1536x2048",
-        "4:3": "2048x1536",
-        "4:5": "1638x2048",
-        "5:4": "2048x1638",
-        "9:16": "1152x2048",
-        "16:9": "2048x1152",
-        "21:9": "2048x878",
+        "2:3": "1664x2496",
+        "3:2": "2496x1664",
+        "3:4": "1728x2304",
+        "4:3": "2304x1728",
+        "9:16": "1600x2848",
+        "16:9": "2848x1600",
+        "21:9": "3136x1344",
     },
     "4K": {
-        "1:1": "2048x2048",
-        "2:3": "1536x2048",
-        "3:2": "2048x1536",
-        "3:4": "1536x2048",
-        "4:3": "2048x1536",
-        "4:5": "1638x2048",
-        "5:4": "2048x1638",
-        "9:16": "1152x2048",
-        "16:9": "2048x1152",
-        "21:9": "2048x878",
+        "1:1": "4096x4096",
+        "2:3": "3328x4992",
+        "3:2": "4992x3328",
+        "3:4": "3520x4704",
+        "4:3": "4704x3520",
+        "9:16": "3040x5504",
+        "16:9": "5504x3040",
+        "21:9": "6240x2656",
     },
 }
+
+
+def _validate_model(model: str) -> str:
+    """Limit the backend to the Seedream contracts implemented below."""
+    resolved = model.strip()
+    if resolved not in SUPPORTED_MODELS:
+        raise ValueError(
+            f"Unsupported Volcengine model '{model}'. Supported: {sorted(SUPPORTED_MODELS)}"
+        )
+    return resolved
 
 
 def _resolve_url(base_url: str) -> str:
@@ -101,28 +103,71 @@ def _resolve_url(base_url: str) -> str:
     base = base_url.rstrip("/")
     if base.endswith("/images/generations"):
         return base
+    if base.endswith(("/api/v1", "/api/v3")):
+        return base + "/images/generations"
     return base + "/api/v1/images/generations"
 
 
-def _resolve_size(aspect_ratio: str, image_size: str) -> str:
-    """Resolve the target resolution for a ratio and logical size preset."""
+def _is_las(url: str) -> bool:
+    """Return whether a base URL or endpoint points at the LAS gateway."""
+    return ".las." in (urlparse(url).hostname or "")
+
+
+def _resolve_base_url() -> str:
+    """Pick the endpoint: explicit URL, LAS for a LAS-only key, otherwise Ark."""
+    explicit = os.environ.get("VOLCENGINE_BASE_URL")
+    if explicit:
+        return explicit
+    las_only = os.environ.get("LAS_API_KEY") and not (
+        os.environ.get("ARK_API_KEY") or os.environ.get("VOLCENGINE_API_KEY")
+    )
+    return LAS_ENDPOINT if las_only else ARK_ENDPOINT
+
+
+def _size_pixels(size: str) -> int:
+    """Return the total pixels of a `WxH` size string."""
+    return math.prod(map(int, size.split("x")))
+
+
+def _tier_pixels(image_size: str) -> int:
+    """Return the 1:1 pixel budget of a logical size preset."""
     normalized = normalize_image_size(image_size)
-    size = (ASPECT_RATIO_SIZE_MAP.get(normalized) or {}).get(aspect_ratio)
-    if not size:
-        supported = sorted(ASPECT_RATIO_SIZE_MAP["1K"])
+    sizes = ASPECT_RATIO_SIZE_MAP.get(normalized)
+    if sizes:
+        return _size_pixels(sizes["1:1"])
+    if normalized not in TIER_PIXELS:
         raise ValueError(
-            f"Unsupported aspect ratio '{aspect_ratio}' for Volcengine backend. "
-            f"Supported: {supported}"
+            f"Unsupported image size '{image_size}' for Volcengine backend. "
+            f"Supported logical sizes: {', '.join(TIER_PIXELS)}."
         )
-    return size
+    return TIER_PIXELS[normalized]
+
+
+def _resolve_size(aspect_ratio: str, image_size: str, model: str = DEFAULT_MODEL) -> str:
+    """Resolve the target resolution for a ratio, logical size preset, and model."""
+    budget = _tier_pixels(image_size)
+    limits = MODEL_SIZE_LIMITS[model]
+    tables = [ASPECT_RATIO_SIZE_MAP.get(normalize_image_size(image_size)) or {}]
+    if budget > limits["max_pixels"]:
+        # A tier above the model's ceiling reuses the largest listed tier that fits.
+        tables += sorted(ASPECT_RATIO_SIZE_MAP.values(), key=lambda t: -_size_pixels(t["1:1"]))
+    for sizes in tables:
+        listed = match_aspect_ratio(aspect_ratio, sizes)
+        if listed and limits["min_pixels"] <= _size_pixels(sizes[listed]) <= limits["max_pixels"]:
+            return sizes[listed]
+    # Any other ratio, tier, or out-of-limit listed size is fitted to the model's rules.
+    width, height = fit_size(aspect_ratio, pixels=budget, step=32, **limits)
+    return f"{width}x{height}"
 
 
 def _generate_image(api_key: str, prompt: str,
-                    aspect_ratio: str = "1:1", image_size: str = "1K",
+                    aspect_ratio: str = "1:1", image_size: str = DEFAULT_IMAGE_SIZE,
                     output_dir: str = None, filename: str = None,
                     model: str = DEFAULT_MODEL, base_url: str = DEFAULT_ENDPOINT) -> str:
     """Generate one image with the Volcengine backend."""
-    size = _resolve_size(aspect_ratio, image_size)
+    model = _validate_model(model)
+    size = _resolve_size(aspect_ratio, image_size, model)
+    note_aspect_ratio(aspect_ratio, size.replace("x", ":"))
     url = _resolve_url(base_url)
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -140,6 +185,10 @@ def _generate_image(api_key: str, prompt: str,
     print(f"  Model:        {model}")
     print(f"  Prompt:       {prompt[:120]}{'...' if len(prompt) > 120 else ''}")
     print(f"  Aspect Ratio: {aspect_ratio}")
+    limits = MODEL_SIZE_LIMITS[model]
+    budget = _tier_pixels(image_size)
+    if not limits["min_pixels"] <= budget <= limits["max_pixels"]:
+        print(f"  [INFO] {model} does not support {image_size}; using the nearest legal size.")
     print(f"  Resolution:   {size}")
     print()
     print("  [..] Generating...", end="", flush=True)
@@ -162,17 +211,30 @@ def _generate_image(api_key: str, prompt: str,
 
 
 def generate(prompt: str,
-             aspect_ratio: str = "1:1", image_size: str = "1K",
+             aspect_ratio: str = "1:1", image_size: str = DEFAULT_IMAGE_SIZE,
              output_dir: str = None, filename: str = None,
              model: str = None, max_retries: int = MAX_RETRIES) -> str:
     """Generate an image with retries using the Volcengine backend."""
-    api_key = require_api_key(
-        "VOLCENGINE_API_KEY",
-        "ARK_API_KEY",
-        message="No API key found. Set VOLCENGINE_API_KEY or ARK_API_KEY in the current environment or a .env file.",
+    base_url = _resolve_base_url()
+    las = _is_las(base_url)
+    resolved_model = (
+        model or os.environ.get("VOLCENGINE_MODEL") or (LAS_DEFAULT_MODEL if las else DEFAULT_MODEL)
     )
-    base_url = os.environ.get("VOLCENGINE_BASE_URL") or DEFAULT_ENDPOINT
-    resolved_model = model or os.environ.get("VOLCENGINE_MODEL") or DEFAULT_MODEL
+    resolved_model = _validate_model(resolved_model)
+    normalized_size = normalize_image_size(image_size)
+    _resolve_size(aspect_ratio, normalized_size, resolved_model)
+    # Ark and LAS keys are not interchangeable; prefer the key for the chosen endpoint.
+    key_order = (
+        ("LAS_API_KEY", "VOLCENGINE_API_KEY", "ARK_API_KEY") if las
+        else ("ARK_API_KEY", "VOLCENGINE_API_KEY", "LAS_API_KEY")
+    )
+    api_key = require_api_key(
+        *key_order,
+        message=(
+            "No API key found. Set ARK_API_KEY (Ark) or LAS_API_KEY (LAS) "
+            "in the current environment or a .env file."
+        ),
+    )
 
     last_error = None
     for attempt in range(max_retries + 1):
@@ -181,7 +243,7 @@ def generate(prompt: str,
                 api_key=api_key,
                 prompt=prompt,
                 aspect_ratio=aspect_ratio,
-                image_size=image_size,
+                image_size=normalized_size,
                 output_dir=output_dir,
                 filename=filename,
                 model=resolved_model,
@@ -189,12 +251,14 @@ def generate(prompt: str,
             )
         except Exception as exc:
             last_error = exc
+            if is_permanent_error(exc):
+                raise
             if attempt >= max_retries:
                 break
             limited = is_rate_limit_error(exc)
-            delay = retry_delay(attempt, rate_limited=limited)
+            delay = retry_delay(attempt, rate_limited=limited, exc=last_error)
             label = "Rate limit hit" if limited else f"Error: {exc}"
             print(f"\n  [WARN] {label}. Retrying in {delay}s...")
             time.sleep(delay)
 
-    raise RuntimeError(f"Failed after {max_retries + 1} attempts. Last error: {last_error}")
+    raise RuntimeError(f"Failed after {max_retries + 1} attempts. Last error: {last_error}") from last_error

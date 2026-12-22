@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-PPT Master - SVG Coordinate Compactor
+PPT Master - Legacy SVG Coordinate Migration
 
-Compact model-facing page-space SVG coordinates to at most two decimal places
-without rounding normalized crop ratios or transform linear coefficients.
+Diagnose or migrate older model-facing page-space SVG coordinates without
+rounding normalized crop ratios or transform linear coefficients. New
+authoring code calls the tree-level implementation before its first write.
 
 Usage:
     python3 scripts/compact_svg_coordinates.py <svg-file-or-directory> [--inplace]
 
 Examples:
-    python3 scripts/compact_svg_coordinates.py projects/example/templates --inplace
+    python3 scripts/compact_svg_coordinates.py imported/legacy-templates --inplace
     python3 scripts/compact_svg_coordinates.py imported/authoring-svg
 
 Dependencies:
@@ -100,11 +101,16 @@ def format_coordinate(value: str | float) -> str:
     return "0" if compact in {"", "-0"} else compact
 
 
-def _compact_coordinate_quad(value: str) -> str:
+def _compact_coordinate_quad(value: str, *, preserve_nonzero_extent: bool = False) -> str:
     tokens = _number_tokens(value)
     if tokens is None or len(tokens) != 4:
         return value
-    return " ".join(format_coordinate(token) for token in tokens)
+    compacted = [format_coordinate(token) for token in tokens]
+    if preserve_nonzero_extent:
+        for axis in (2, 3):
+            if float(tokens[axis]) > 0 and compacted[axis] == "0":
+                compacted[axis] = tokens[axis]
+    return " ".join(compacted)
 
 
 def _compact_transform(value: str) -> str:
@@ -146,7 +152,9 @@ def _compact_attribute_value(
     if name == "data-pptx-frame":
         return _compact_coordinate_quad(value) if compact_native_frames else value
     if name == "data-pptx-bounds":
-        return _compact_coordinate_quad(value)
+        return _compact_coordinate_quad(
+            value, preserve_nonzero_extent=not compact_native_frames,
+        )
     if name == "transform":
         return _compact_transform(value)
     return value
@@ -246,8 +254,8 @@ def _write_atomic(path: Path, payload: str) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Compact safe page-space SVG coordinates to at most two decimal "
-            "places. Runs as a dry-run unless --inplace is supplied."
+            "Diagnose or migrate older page-space SVG coordinates to at most "
+            "two decimal places. Runs as a dry-run unless --inplace is supplied."
         ),
     )
     parser.add_argument("input", type=Path, help="SVG file or directory")

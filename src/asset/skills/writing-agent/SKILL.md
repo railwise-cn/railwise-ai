@@ -36,10 +36,10 @@ metadata:
 
 - `workflows/collab_v2.json`：协作模式的阶段契约。
 - `agents/`：每个阶段的角色说明。
-- `skills/工作流导演/SKILL.md`：上游主入口规则。
-- `skills/风格建模/SKILL.md`：提取或建立文风时使用。
-- `skills/公众号文章获取/SKILL.md`：需要提取公众号文章样本时使用。
-- `styles/`：上游内置风格样本。
+- `skills/workflow-producer/SKILL.md`：上游主入口规则。
+- `skills/style-modeler/SKILL.md`：提取或建立文风时使用。
+- `skills/web-article-extractor/SKILL.md`：需要提取公众号/网页文章样本时使用。
+- `styles/`：上游内置风格样本与风格注册表。
 
 ## 执行原则
 

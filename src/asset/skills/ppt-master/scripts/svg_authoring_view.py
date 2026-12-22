@@ -63,7 +63,9 @@ from native_payloads import (
 )
 from pptx_shapes import (
     NATIVE_FALLBACK_SHA256_ATTR,
+    resolve_preset_preview_hash,
     svg_native_fallback_fingerprint,
+    svg_preset_preview_fingerprint,
 )
 from pptx_gradients import (
     NATIVE_GRADIENT_ATTR,
@@ -233,6 +235,137 @@ def semantic_shape_text_component(
     if shape.get('data-pptx-frame') is None:
         raise ValueError('Semantic shape text requires data-pptx-frame on its owner')
     return texts[0]
+
+
+_SEMANTIC_SHAPE_GEOMETRY_TAGS = frozenset({
+    "circle",
+    "ellipse",
+    "line",
+    "path",
+    "polygon",
+    "polyline",
+    "rect",
+})
+_SEMANTIC_SHAPE_NON_VISUAL_TAGS = frozenset({
+    "metadata",
+    "title",
+    "desc",
+    "defs",
+})
+
+
+def _is_semantic_shape_text_flip_wrapper(elem: ET.Element) -> bool:
+    if (
+        _local_name(elem.tag) != "g"
+        or elem.get("data-pptx-text-flip-compensation") != "true"
+    ):
+        return False
+    return all(
+        _local_name(child.tag) in {"g", "text", "tspan", "a"}
+        for child in elem.iter()
+        if child is not elem
+    )
+
+
+def semantic_geometry_carrier(shape: ET.Element, geometry: ET.Element) -> ET.Element:
+    """Resolve native geometry attributes once for both preview checks and export."""
+    carrier = copy.deepcopy(geometry)
+    for name, value in shape.attrib.items():
+        if name in _SEMANTIC_CARRIER_OWNER_ATTRIBUTES or name.startswith("data-pptx-av-"):
+            carrier.attrib.setdefault(name, value)
+    return carrier
+
+
+def preset_preview_matches_carrier(shape: ET.Element) -> bool:
+    """Verify a single generated preview against the preset that will be exported."""
+    previews = [child for child in shape if child.get("data-pptx-part") == "geometry-preview"]
+    carriers = [child for child in shape if child.get("data-pptx-part") == "geometry"]
+    if len(previews) != 1 or len(carriers) != 1 or _local_name(previews[0].tag) != "g":
+        return False
+    geometry_carrier = carriers[0]
+    if not (
+        _local_name(geometry_carrier.tag) == "path"
+        and geometry_carrier.get("visibility") == "hidden"
+        and len(geometry_carrier) == 0
+    ):
+        return False
+    children = list(previews[0])
+    if not children or any(
+        _local_name(child.tag) != "path"
+        or child.get("data-pptx-part") != "geometry-detail"
+        or len(child) != 0
+        for child in children
+    ):
+        return False
+    carrier = geometry_carrier
+    if shape.get(SEMANTIC_OBJECT_ATTRIBUTE) == SEMANTIC_SHAPE_KIND:
+        carrier = semantic_geometry_carrier(shape, carrier)
+    if (
+        carrier.get("data-pptx-custgeom") is not None
+        or carrier.get("data-pptx-geometry-kind") == "custom"
+        or any(
+            carrier.get(name) != value
+            for name, value in shape.attrib.items()
+            if name in _SEMANTIC_CARRIER_OWNER_ATTRIBUTES or name.startswith("data-pptx-av-")
+        )
+    ):
+        return False
+
+    # A fingerprint authenticates the visible layers only. Regenerate those layers
+    # from the exact preset, adjustments, frame, and paint used by DrawingML.
+    from pptx_to_svg.emu_units import EMU_PER_PX, Xfrm, fmt_num
+    from pptx_to_svg.preset_registry_to_svg import render_preset_geometry
+    from pptx_to_svg.preset_svg_markup import serialize_preset_layers
+    from svg_to_pptx.drawingml.elements import _parse_preset_geometry_metadata
+
+    try:
+        expected_hash = resolve_preset_preview_hash(shape)
+        if not expected_hash or svg_preset_preview_fingerprint(shape) != expected_hash:
+            return False
+        preset, guides, frame = _parse_preset_geometry_metadata(carrier)
+        if not preset or frame is None:
+            return False
+        paint = {
+            name: value
+            for name, value in carrier.attrib.items()
+            if name not in {"id", "d", "visibility", "pointer-events"}
+            and not name.startswith("data-")
+        }
+        # The importer evaluates source EMUs before writing the frame to eight
+        # decimal places. Recover that exact input for paths on a rounding tie.
+        frames = [frame]
+        source = tuple(round(v * EMU_PER_PX) / EMU_PER_PX for v in frame)
+        if source != frame and tuple(float(fmt_num(v, 8)) for v in source) == frame:
+            frames.append(source)
+        for candidate in frames:
+            layers = render_preset_geometry(preset, Xfrm(*candidate), dict(guides)).paths
+            if carrier.get("d") == " ".join(layer.d for layer in layers):
+                return serialize_preset_layers(layers, {}, paint).preview_hash == expected_hash
+        return False
+    except (ValueError, KeyError, OverflowError):
+        return False
+
+
+def semantic_shape_foreign_children(shape: ET.Element) -> list[ET.Element]:
+    """Return direct semantic-shape children that single-shape export would drop."""
+    seen_geometry = False
+    foreign: list[ET.Element] = []
+    for child in shape:
+        tag = _local_name(child.tag)
+        if tag in _SEMANTIC_SHAPE_NON_VISUAL_TAGS:
+            continue
+        part = child.get("data-pptx-part")
+        if part == "geometry" and tag in _SEMANTIC_SHAPE_GEOMETRY_TAGS and not seen_geometry:
+            seen_geometry = True
+            continue
+        if part == "geometry-preview" and preset_preview_matches_carrier(shape):
+            continue
+        if part is None and tag == "text":
+            continue
+        if part is None and _is_semantic_shape_text_flip_wrapper(child):
+            continue
+        foreign.append(child)
+    return foreign
 
 
 @dataclass
@@ -778,6 +911,7 @@ def _semantic_paragraph_from_text(
         "opacity",
         "stroke-linecap",
         "stroke-linejoin",
+        "stroke-miterlimit",
         "stroke-width",
         "style",
     }
@@ -1885,6 +2019,80 @@ def write_authoring_summary(authoring_dir: Path) -> Path:
         temporary_path.unlink(missing_ok=True)
         raise
     return summary_path
+
+
+def refresh_initial_authoring_manifest(authoring_dir: Path) -> int:
+    """Anchor initial authoring hashes after in-transaction import post-processing.
+
+    Call only at the end of a fresh import transaction (immediately after
+    ``project_svg_batch()`` + ``extract_directory(..., inplace=True)``) so
+    in-transaction defs optimization or decoration extraction does not leave
+    ``initial_authoring_sha256`` or in-document
+    ``initial_authoring_subtree_sha256`` stale. Never call on an existing
+    workspace after user edits.
+    """
+    authoring_dir = Path(authoring_dir).resolve()
+    manifest_path = authoring_dir / AUTHORING_MANIFEST_NAME
+    if not manifest_path.is_file():
+        return 0
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    documents = manifest.get("documents")
+    if not isinstance(documents, list):
+        return 0
+
+    updated_documents = 0
+    for entry in documents:
+        if not isinstance(entry, dict):
+            continue
+        rel_path = entry.get("authoring")
+        if not isinstance(rel_path, str) or not rel_path:
+            continue
+        svg_path = authoring_dir / rel_path
+        if not svg_path.is_file():
+            continue
+        digest = hashlib.sha256(svg_path.read_bytes()).hexdigest()
+        if entry.get("initial_authoring_sha256") == digest:
+            continue
+        entry["initial_authoring_sha256"] = digest
+        source_refs = entry.get("source_refs")
+        if isinstance(source_refs, dict) and source_refs:
+            root = _parse_authoring_svg(svg_path)
+            for element in root.iter():
+                source_ref = element.get(SOURCE_REF_ATTRIBUTE)
+                if source_ref is None:
+                    continue
+                ref_record = source_refs.get(source_ref)
+                if not isinstance(ref_record, dict):
+                    continue
+                ref_record["initial_authoring_subtree_sha256"] = (
+                    semantic_subtree_sha256(
+                        element,
+                        ignored_attributes=frozenset({SOURCE_REF_ATTRIBUTE}),
+                    )
+                )
+        updated_documents += 1
+
+    if not updated_documents:
+        return 0
+
+    payload = (
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    ).encode("utf-8")
+    with tempfile.NamedTemporaryFile(
+        prefix=f".{AUTHORING_MANIFEST_NAME}.",
+        suffix=".tmp",
+        dir=authoring_dir,
+        delete=False,
+    ) as handle:
+        temporary_path = Path(handle.name)
+        handle.write(payload)
+    try:
+        temporary_path.chmod(0o644)
+        temporary_path.replace(manifest_path)
+    except OSError:
+        temporary_path.unlink(missing_ok=True)
+        raise
+    return updated_documents
 
 
 def _parse_adopt_source(value: str) -> tuple[str, str]:

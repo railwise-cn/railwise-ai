@@ -64,10 +64,10 @@ export class ManagedLarkRuntime {
       }
     }
 
-    if (operations.some(operation => operation === 'upload' || operation === 'send') && this.config.executableVersion !== '1.0.100') {
+    if (operations.some(operation => operation === 'upload' || operation === 'send') && !['1.0.100', '1.0.101'].includes(this.config.executableVersion ?? '')) {
       const resolution = { kind: 'install' as const, route: 'marketplace', label: '更新飞书连接器' }
       return { ...result, status: 'blocked' as const, errorCode: 'connector_version_unsupported',
-        message: '此操作需要已验证的飞书连接器1.0.100，请先更新连接器。已有账号配置将继续保留。', action: resolution, resolution }
+        message: '此操作需要已验证的飞书连接器 1.0.101（或 1.0.100），请先更新连接器。已有账号配置将继续保留。', action: resolution, resolution }
     }
     const provider = buildLarkCliToolProvider(this.config)
     const toolNames = requiredExternalToolNames(text)

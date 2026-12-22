@@ -255,12 +255,12 @@ async function runWinSelfTestProbe(driverPath) {
   const isMac = process.platform === 'darwin'
   const args = isMac
     ? ['mcp', '--direct', '--embedded', '--host-bundle-id', 'com.wangjiawei508.workgpt']
-    : ['mcp']
+    : ['mcp', '--legacy-mcp']
   const transport = new StdioClientTransport({
     command: driverPath,
     args
   })
-  const client = new Client({ name: 'railwise-e2e-selftest', version: '0.6.3' }, { capabilities: {} })
+  const client = new Client({ name: 'railwise-e2e-selftest', version: '0.7.0' }, { capabilities: {} })
   try {
     const tConn = Date.now()
     await client.connect(transport)

@@ -6,7 +6,7 @@
 
 ## 1. Shape & decoration
 
-- Shape language: everything aligns to a visible pixel grid — blocky shapes, stepped edges, sharp transitions, no smooth curves; optional 1-pixel darker outlines for definition.
+- Shape language: style-defining visible forms align to a pixel grid — blocky shapes, stepped edges, sharp transitions, no smooth curves; optional 1-pixel darker outlines for definition. Exact native presets remain eligible when their semantic contour survives this blocky treatment; otherwise use a faithful stepped construction.
 - Composition geometry: a stepped pixel staircase as the divider; an oversized sprite anchoring the page; a HUD frame with corner brackets zoning content; a tile ground-band along the bottom edge; a pixel progress bar as the sequence device.
 - Decoration: classic game framing — HUD bars, tile floors, sprite icons, chunky pixel borders. References NES / SNES / arcade composition.
 - Whitespace: grid-disciplined; let blocks sit on clean tiled ground rather than crowd.
@@ -15,18 +15,18 @@
 
 - Pixel / bitmap display character for headlines; keep body in a clean legible face — full-pixel body type strains at reading length.
 
-> Families are chosen at confirmation `g`; this style asks for a pixel / bitmap display *character* for titles, legible body alongside.
+> Families are chosen at confirmation `g`; this style asks for a pixel / bitmap display *character* for titles, legible body alongside. This governs editable native text; decorative-lettering eligibility remains a separate carrier decision.
 
 ## 3. Using the deck's colors
 
 - Colors used as palette slots: primary the dominant object, secondary the terrain / background, accent the highlights and markers; a darker shade of the primary serves as outline pixels.
-- Flat blocks only — shading comes from palette layering (lighter top, darker bottom), never gradients.
+- Flat pixel blocks lead — shading typically reads through stepped palette layering (lighter top, darker bottom) rather than smooth gradients.
 
 > HEX values come from confirmation `e`; this style only governs the palette-slot, flat-pixel discipline — it names no colors.
 
 ## 4. Texture / elevation
 
-- No texture beyond the pixel grid itself; strictly flat blocks. Depth reads from lighter-top / darker-bottom pixel shading, not drop shadows.
+- Predominantly flat pixel-grid planes — depth reads primarily from stepped lighter-top / darker-bottom pixel shading or crisp pixel-offset shadows rather than soft blurred elevation.
 
 ## 5. Paired image-rendering
 
@@ -34,4 +34,4 @@
 
 ## 6. Illustration propensity
 
-**core** — pixel sprites and blocky icons *are* the style; with no user steer, default to recommending a coherent spot-illustration family. Default *lean* only — heaviness and placement stay Strategist judgment, an explicit user request wins either way, and `image_usage: none` writes no illustration rows.
+**core** — when illustration is selected, pixel sprites and blocky forms may lead the style. Role, scale, reuse, and placement stay Strategist judgment; an explicit user request wins either way, and `image_usage: none` writes no illustration rows.

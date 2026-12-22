@@ -4,7 +4,8 @@ import {
   classifyPptMasterStage,
   describePptMasterConfirmation,
   findPptMasterPendingConfirmation,
-  normalizePptMasterRecommendations
+  normalizePptMasterRecommendations,
+  PPT_CONFIRM_DISPLAY_FIELDS
 } from './ppt-confirm-contract'
 
 const SAMPLE_RECOMMENDATIONS = {
@@ -212,5 +213,47 @@ describe('ppt confirm contract', () => {
     expect(found?.stage).toBe('stage2')
     expect(found?.recommendations.mode).toMatchObject({ id: 'pyramid' })
     expect(found?.recommendations.page_count).toBe('12-15')
+  })
+
+  it('retires generation_mode from display fields while keeping backward-compat deserialization and v8.0.0 constraint-first fields', () => {
+    expect(PPT_CONFIRM_DISPLAY_FIELDS.some((field) => field.key === 'generation_mode')).toBe(false)
+    const keys = PPT_CONFIRM_DISPLAY_FIELDS.map((field) => field.key)
+    expect(keys).toEqual(expect.arrayContaining([
+      'primary_language',
+      'reference_doc',
+      'delivery_purpose',
+      'custom_requirements',
+      'outline_mode',
+      'design_spec_depth',
+      'template_application'
+    ]))
+
+    const normalized = normalizePptMasterRecommendations({
+      stage: 'stage2',
+      recommend: {
+        delivery_purpose: 'unrestricted',
+        image_usage: ['unrestricted'],
+        generation_mode: 'continuous'
+      },
+      page_count: { value: 'unrestricted' },
+      custom_requirements: { value: 'Keep tables compact' },
+      outline_mode: { value: 'planned', locked: true },
+      design_spec_depth: { value: 'brief' },
+      refine_spec: { value: false }
+    })
+    expect(normalized.delivery_purpose).toBe('unrestricted')
+    expect(normalized.custom_requirements).toBe('Keep tables compact')
+    expect(normalized.outline_mode).toBe('planned')
+    expect(normalized.design_spec_depth).toBe('brief')
+    expect(normalized.refine_spec).toBe(false)
+    // Legacy generation_mode still deserializes silently for old specs
+    expect(normalized.generation_mode).toBe('continuous')
+
+    const result = buildPptMasterResult(normalized, {}, '/work/deck', 'final')
+    expect(result.generation_mode).toBe('continuous')
+    const summary = describePptMasterConfirmation(result)
+    expect(summary).toContain('大纲模式：planned')
+    expect(summary).toContain('设计规格深度：brief')
+    expect(summary).not.toContain('生成模式')
   })
 })

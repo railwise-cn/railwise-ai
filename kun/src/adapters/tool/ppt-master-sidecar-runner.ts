@@ -10,12 +10,22 @@ export type RuntimePptMasterSidecarRequest = {
     | 'ppt-master-render-preset'
     | 'ppt-master-export-pptx'
     | 'ppt-master-quality-check'
+    | 'ppt-master-quick-verify'
+    | 'ppt-master-inspect-reference'
+    | 'ppt-master-publish-draft'
   workspaceRoot: string
   projectPath?: string
   outputPath?: string
   source?: 'output' | 'final'
   format?: 'ppt169' | 'ppt43'
   stage?: 'first-page' | 'final'
+  mode?: 'auto' | 'quick' | 'guided'
+  referencePaths?: string[]
+  skipPreview?: boolean
+  skipExpand?: boolean
+  draft?: boolean
+  publishDraft?: boolean
+  alsoPdf?: boolean
   presetName?: string
   frame?: [number, number, number, number]
   fill?: string
@@ -24,8 +34,11 @@ export type RuntimePptMasterSidecarRequest = {
 type RuntimePptMasterSidecarResponse = {
   ok: boolean
   exitCode?: number
+  outputPath?: string
   reportPath?: string
   report?: unknown
+  pdfPath?: string
+  receipt?: unknown
   stdout?: string
   message?: string
 }

@@ -43,13 +43,13 @@ describe('bundled specialist Skill source policy', () => {
       },
       {
         id: 'shuorenhua',
-        sha: '709acdd71ea841186b6bcd75f8f40849474ea4ba',
-        version: 'v2.7.1',
+        sha: '7e4f6e6a0f9e5d2158091c0cc4cb2e3203edcf84',
+        version: 'v3.0.0',
         files: {
-          'references/editing-guide.md': 'cdf10ae3c26d77ec0a69258af0d29179af1db3b09d4b0a3a20dee9a8e4fbb7bf',
-          'references/examples.md': '5acdcb3625996727774475b943194fe669a7af18191b0ec956fcbb323975c6c1',
-          'references/revision.md': '7becb59459517490cf61fb088d33827abeec685201ee7c34c7c3ccf3aabd6616',
-          'LICENSE': 'd26eebf6104e9770ca097771022767da18fc07ca73a542469d2748b2e3186878'
+          'references/editing-guide.md': 'd73bfd05b423320d9963540a048cfbb7c38bab0ea56cd1318e69c4733c1a802d',
+          'references/examples.md': '7dd4906fc42f1a139f752781403588b40c42bb38e391c4fa814204a2095ab297',
+          'references/revision.md': '3cf9e2ffaa772617cecb9485f77ae0529578e43b7b2ebc52f5444151e309a573',
+          'LICENSE': '1fa3b6d4d757a922f163ee3ece0d9e7a52f36edf1490c8cc23d90cc2dc0a5a36'
         }
       }
     ]
@@ -82,7 +82,7 @@ describe('bundled specialist Skill source policy', () => {
         expect(readFileSync(resolve(skillRoot, 'SKILL.md'), 'utf8'))
           .toContain('有歧义的原文在修订稿正文中保持原样')
         expect(readFileSync(resolve(skillRoot, 'references/revision.md'), 'utf8'))
-          .toContain('港台书面语、方言习惯用法不算语病')
+          .toContain('保留新闻体省略、当地用词和引述句式')
       }
     }
   })

@@ -109,6 +109,8 @@ describe('PptMasterConfirmPanel', () => {
     expect(container.textContent).toContain('PPT Master Proposal Confirmation')
     expect(container.textContent).toContain('金字塔')
     expect(container.textContent).toContain('瑞士极简')
+    // Legacy generation_mode is retired from display while silently preserved on confirm
+    expect(container.textContent).not.toContain('生成模式')
 
     const swissButton = [...container.querySelectorAll('button')]
       .find((button) => button.textContent?.includes('瑞士极简'))

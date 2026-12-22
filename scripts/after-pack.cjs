@@ -251,7 +251,9 @@ async function afterPack(context) {
   ensureBundledMarkItDownExecutable(context)
   validateBundledMarkItDownSidecar(context)
   ensureBundledCuaDriverExecutable(context)
-  copyBundledMarkdownConverters(context)
+  if (process.env.WORKWISE_BUNDLE_LEGACY_CONVERTERS === '1') {
+    copyBundledMarkdownConverters(context)
+  }
   const univerLicenses = validateBundledUniverLicenseResources(context)
   console.log(`[after-pack] Univer license resources verified: ${univerLicenses.files} files.`)
   const integrity = verifyAsarArchive(

@@ -242,7 +242,7 @@ describe('managed-tool-service', () => {
   })
   it('pins the official release and each supported platform digest', async () => {
     const { LARK_RELEASE } = await vi.importActual<typeof import('./managed-lark-release')>('./managed-lark-release')
-    expect(LARK_RELEASE.version).toBe('1.0.100')
+    expect(LARK_RELEASE.version).toBe('1.0.101')
     expect(LARK_RELEASE.sourceCommit).toMatch(/^[a-f0-9]{40}$/)
     expect(LARK_RELEASE.sourceSha256).toMatch(/^[a-f0-9]{64}$/)
     expect(Object.keys(LARK_RELEASE.assets)).toHaveLength(4)

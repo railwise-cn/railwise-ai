@@ -8,20 +8,20 @@ import { promisify, stripVTControlCharacters } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { StringDecoder } from 'node:string_decoder'
 import JSZip from 'jszip'
+import dependencies from '../../shared/managed-dependencies.json'
 import type { ManagedDwsResult, ManagedDwsStatus } from '../../shared/managed-dws'
 import { assertDwsCredentialAccess, resolveDwsEnvironment } from '../../../kun/src/services/dws-cli-environment.js'
 import { parseDwsIdentityBinding } from '../../../kun/src/services/dws-cli-identity.js'
 import { systemFetch } from './system-network'
 import { atomicWriteFile } from './durable-file'
 
-export const MANAGED_DWS_VERSION = '1.0.67'
+const DWS_RUNTIMES = dependencies.files.filter(item => item.component === 'dws' && item.role === 'runtime')
+export const MANAGED_DWS_VERSION = DWS_RUNTIMES[0]?.version ?? '1.0.73'
 const REPO = 'DingTalk-Real-AI/dingtalk-workspace-cli'
-const ASSETS: Record<string, string> = {
-  'dws-darwin-arm64.tar.gz': 'ffbb8962de879a5693ea380654813f45f9252f39d5527a24e135567aa2c36dea',
-  'dws-darwin-amd64.tar.gz': '1021d30296534c380bd27967b1641d5a5e42573e263c56d8a984dd13eb9991c2',
-  'dws-windows-amd64.zip': '3cb839866497405581c8ba5ef069e635495e9ee8afa8ff736c11f66db726184e',
-  'dws-windows-arm64.zip': '349cec555a59dff53ceb142ccf2f9e29727bf879ceb045fb9f51962226b5dcb2'
-}
+const ASSETS: Record<string, string> = Object.fromEntries(DWS_RUNTIMES.map(item => [item.name, item.sha256]))
+const RAILWISE_DWS_MIRROR_URLS: Record<string, string> = Object.fromEntries(
+  DWS_RUNTIMES.map(item => [item.name, `${dependencies.publicBase.replace(/\/+$/, '')}/${item.mirrorPath.replace(/^\/+/, '')}`])
+)
 const LIMIT = 128 * 1024 * 1024
 const execFileAsync = promisify(execFile)
 type Run = (path: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ ok: boolean; output: string }>
@@ -160,8 +160,9 @@ export class ManagedDwsService {
       const target = this.target(); const asset = assetName(target.platform, target.arch)
       const digest = this.hashes[asset]
       if (!digest) throw new Error('No verified official DingTalk asset is available for this platform.')
+      const railwiseMirror = RAILWISE_DWS_MIRROR_URLS[asset]
       const mirror = await this.mirrorAsset(asset)
-      const sources = [...(mirror ? [mirror] : []), `https://github.com/${REPO}/releases/download/v${MANAGED_DWS_VERSION}/${asset}`]
+      const sources = [...(mirror ? [mirror] : []), ...(railwiseMirror ? [railwiseMirror] : []), `https://github.com/${REPO}/releases/download/v${MANAGED_DWS_VERSION}/${asset}`]
       let bytes: Buffer | undefined
       for (const url of sources) {
         try { const downloaded = await this.boundedDownload(url); if (sha256(downloaded) !== digest) throw new Error('Official DingTalk archive checksum does not match the pinned release.'); bytes = downloaded; break }

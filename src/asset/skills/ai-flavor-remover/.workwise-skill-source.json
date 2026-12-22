@@ -8,5 +8,7 @@
   "includePaths": [
     "README.md"
   ],
-  "overlaySkillId": "ai-flavor-remover"
+  "overlaySkillId": "ai-flavor-remover",
+  "installedSha": "919386756cf568edf0ac9bd40ae96a9eeea6e21e",
+  "upstreamSource": "https://github.com/hylarucoder/ai-flavor-remover/tree/919386756cf568edf0ac9bd40ae96a9eeea6e21e"
 }

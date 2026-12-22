@@ -249,7 +249,7 @@ export function PptMasterConfirmPanel({ workspaceRoot }: { workspaceRoot: string
       if (found) {
         if (dismissedDirsRef.current.has(found.confirmDir)) return
         setPending((current) => {
-          if (current && current.confirmDir === found.confirmDir) return current
+          if (current && current.confirmDir === found.confirmDir && current.stageFile === found.stageFile) return current
           setEdits({})
           setDone(false)
           setError(null)

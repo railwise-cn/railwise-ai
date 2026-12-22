@@ -12,20 +12,40 @@ diagnostic or forced route is needed.
 
 ## Shared Output Contract
 
-All `source_to_md` converters keep their existing Markdown output behavior and
-now also write a lightweight sidecar profile when conversion succeeds:
+All `source_to_md` backends preserve their Markdown output and attempt a
+sidecar profile after conversion. Direct calls treat the sidecar as
+best-effort: an I/O failure warns without changing the Markdown result. The
+unified `source_to_md.py` dispatcher writes a missing profile before success.
 
 | Output | Convention |
 |---|---|
 | Markdown | `<stem>.md` beside the local source unless `-o` selects another path |
 | Asset directory | `<stem>_files/` when the backend extracts images or media |
 | Image manifest | `<stem>_files/image_manifest.json` when image metadata is available |
-| Conversion profile | `<stem>.conversion_profile.json` beside the Markdown output |
+| Conversion profile | `<stem>.conversion_profile.json` beside the Markdown output when written |
 
-The conversion profile is metadata only. It records the converter, source path,
+For multi-file or directory inputs, the unified entry and direct PDF, document,
+Excel, and PowerPoint backends allocate distinct Markdown paths within the run.
+Without `-o`, each output stays in its source's directory; with `-o`, outputs
+share that directory. Collisions with inputs or other planned outputs gain
+`_2`, `_3`, etc., reported as `[INFO] Renamed output ...` on stderr. Assets and
+profiles follow the chosen Markdown stem. Separate runs retain the existing
+overwrite behavior for unrelated outputs.
+
+The unified entry also shares planned and completed output names with each web
+conversion in the batch. Repeated page titles gain `_2`, `_3`, etc. before any
+Markdown or companion media is written, matching a direct web-backend batch.
+
+Before conversion, the unified entry and local batch helpers reject a selected
+Markdown target that is the same file as any input, including symbolic and hard
+links. Choose a different `-o` path or remove the output alias first. Existing
+batch renaming still avoids symbolic aliases during path allocation; an own-file
+Markdown/text passthrough remains allowed because it does not rewrite the input.
+
+When present, the conversion profile is metadata only: converter, source path,
 Markdown structure counts, asset directory, image manifest path, and image
-count. Downstream PPT workflows still use the Markdown and image manifest as the
-content/asset contract; the profile is for inspection and debugging.
+count. Downstream PPT workflows still use Markdown and the image manifest as
+the content/asset contract; the profile is for inspection and debugging.
 
 ## `source_to_md.py`
 
@@ -52,25 +72,71 @@ python3 scripts/source_to_md.py https://example.com/article -o article.md
 Useful options:
 - `-t pdf|doc|excel|pptx|web|markdown|text` forces a route when extension
   detection is not enough.
+- Local text conversion and project import share strict UTF-8 / GB18030
+  decoding, with UTF-8 and UTF-16 BOM detection. Undecodable bytes or binary
+  control characters fail instead of producing replacement text; save the
+  source as UTF-8 text and retry.
+- Office literal text is escaped before Markdown structures are composed:
+  XLSX strings and DOCX/PPTX table text retain literal markup, HTML tags, and
+  entities without creating links or image dependencies. DOCX body text shares
+  the same selective backslash escaping: `<` before an ASCII letter, `/`, `!`,
+  or `?`, and `&` starting a named or numeric entity are protected; other `&`,
+  `<`, and `>` remain readable as written. No HTML entities are introduced.
+  Native hyperlinks, footnotes, and equations retain their generated Markdown syntax.
 - `--json` prints a compact machine-readable result after success when the
   output path is known. With multiple inputs, each successful conversion prints
   its own JSON line after that source finishes.
-- `--images all|filtered|none`, `--no-images`, and `--filter-images` map to the
-  existing PDF image mode. They are intentionally PDF-only until other backends
-  expose the same behavior natively.
+- At the unified `source_to_md.py` entry, `--images all|filtered|none`,
+  `--no-images`, and `--filter-images` map to the PDF image mode.
+  `--no-images` (or `--images none`) also applies to web pages (images stay
+  remote links, no `<stem>_files/`) and is a no-op on Markdown/text.
+- A URL that serves a PDF / Office document (by Content-Type, body magic, or
+  suffix) is saved beside the Markdown and converted by that document's
+  backend; a `.md` / `.txt` URL whose body is not HTML is saved verbatim
+  under a `Source:` header, named by the URL stem.
 - Unknown backend-specific flags are passed through to each selected converter.
 - `-o/--output` selects one Markdown file for one input, or an output directory
   for multiple inputs / directory inputs.
+  A path that names an existing directory, or ends in `/`, is always treated as
+  a directory, even for a single input: the file keeps its default `<stem>.md`
+  name inside it; an extension-less `-o` for one input gains `.md`.
+  Local batch outputs are planned together; input/output collisions gain `_2`,
+  `_3`, etc. suffixes and are reported on stderr. A single-input file `-o`
+  refuses an existing file except its own Markdown/text passthrough.
 
 For multi-source project intake, use `project_manager.py import-sources` with
-all source paths / URLs. For local files, the default is to keep generated
-Markdown/profile outputs beside the original source. `source_to_md.py` and the
-backend converters support single files, explicit multi-file inputs, and
-non-recursive directory inputs.
+all source paths / URLs. Same-stem convertible sources receive distinct
+archive names such as `budget_2.xlsm`, so their Markdown, profiles, assets, and
+PPTX intake artifacts stay separate. Pre-existing Markdown and explicitly
+supplied same-stem Markdown still suppress automatic conversion; PPTX intake
+remains separate for each archived deck. See
+[`project.md`](project.md). For standalone local conversion, the default is to
+keep generated Markdown and profiles beside the original source.
+`source_to_md.py` and the backend converters support single files, explicit
+multi-file inputs, and non-recursive directory inputs.
 
 ## `source_to_md/pdf_to_md.py`
 
 Recommended first choice for native PDFs.
+
+Embedded image soft masks are combined into PNG alpha, resizing grayscale
+masks to the base image dimensions when necessary. If Pillow is unavailable
+or the image/mask cannot be decoded, `[WARN]` explains how to retry and the
+opaque base image is retained; the rest of the document still converts.
+
+Detected table cells use the page text's character order and spaces, preserving
+decimal punctuation and real line breaks without depending on PyMuPDF's table
+text regrouping. Ruled, partially ruled, and caption/continuation text tables
+share this extraction; merged-cell gaps stay empty rather than repeating values.
+On 90°/270° pages, table detection and character assignment use a temporary
+native page in display coordinates; final table bounds map back to the original
+text coordinates. The source page geometry stays intact. The 0°/180° path is unchanged.
+
+Header/footer filtering classifies text in the page's rotated display coordinates.
+Only text wholly inside the top or bottom 15% band is eligible; repeated noise
+stays specific to its band, and boundary-crossing text remains intact.
+The original display frame is retained for this filtering even if the table
+detector changes the page's crop origin.
 
 ```bash
 python3 scripts/source_to_md/pdf_to_md.py book.pdf
@@ -101,18 +167,54 @@ Dependency:
 pip install PyMuPDF
 ```
 
+PyMuPDF is licensed under AGPL-3.0, with a commercial license available from Artifex. It is the only AGPL dependency in this repository and is imported only by this converter, so it can be left uninstalled when no PDF sources are involved. Anyone redistributing PPT Master together with its installed dependencies should review the AGPL terms first.
+
 ## `source_to_md/doc_to_md.py`
 
 Hybrid converter: pure-Python for the common formats, pandoc fallback for the rest.
 
 Native path (no external binary required):
-- `.docx` — via `mammoth`; text-only tables are preserved as pipe Markdown, and OMML / Office Math equations (Word-native or MathType "Convert to Office Math") are rewritten to inline LaTeX. Classic MathType OLE objects carry no OMML and are kept only as their preview image.
+- `.docx` — via `mammoth`; text-only tables (with footnotes) and chart data become pipe Markdown, and OMML / Office Math equations (Word-native or MathType "Convert to Office Math") are rewritten to inline LaTeX, including footnote and endnote math. Classic MathType OLE objects carry no OMML and are kept only as their preview image. Simple fields (`w:fldSimple`, e.g. caption numbers) keep their displayed result, and directly hidden runs (`w:vanish`) are omitted with a warning, matching what Word displays.
 - `.html` / `.htm` — via `markdownify` + `beautifulsoup4`
-- `.epub` — via `ebooklib` + `markdownify`
-- `.ipynb` — via `nbconvert`
+- `.epub` — via `ebooklib` + `markdownify`; keep spine order, then append
+  supplemental document items (not the EPUB 3 navigation document) with a
+  warning. Resolve images relative to each
+  chapter before basename fallbacks, so equal filenames in different chapter
+  directories keep their own images. Non-rendered script/style/template content
+  is omitted with a warning; interactive `hidden` / `display:none` text is kept.
+- `.ipynb` — via `nbconvert`; code-cell output images and Markdown attachments
+  use `<output-stem>_files/` with relative Markdown references
+
+Local HTML images resolve against the first `<base href>` (or the source file
+URL). HTML and EPUB image lookup uses the decoded URI path; relocated references
+retain query strings and fragments. HTML/EPUB link targets encode parentheses
+for CommonMark, and DOCX cleanup preserves parenthesis escapes in links and
+literal numbered paragraphs such as `5)` and `9)`. Notebook attachment names
+with shared prefixes are replaced in a single pass, longest name first.
 
 Pandoc fallback (only if you need these):
 - `.doc`, `.odt`, `.rtf`, `.tex`/`.latex`, `.rst`, `.org`, `.typ`
+- Relative includes and resources resolve from the source file's directory,
+  independent of the Markdown output directory. Successful Pandoc diagnostics
+  remain visible on stderr and in the conversion profile; the unified `--json`
+  result also includes `warnings` when the profile records any.
+- Pandoc extracts embedded and referenced images into `<output-stem>_files/`
+  beside the Markdown output and writes relative image references. Nested media
+  paths remain distinct in the image manifest; missing resources retain Pandoc's
+  diagnostic so they can be restored beside the source and converted again.
+- `.odt` uses a temporary copy to expose table header rows, flatten text-box
+  paragraphs while retaining inline links, and resolve conditional text from
+  its stored `text:is-hidden` state. Diagnostics report these normalizations
+  and excluded author-hidden fields; text-box geometry remains in the source.
+- `.rtf` normalizes flat field instruction/result containers in a temporary
+  copy so Pandoc retains their displayed text and links. Author-hidden text is
+  omitted with a warning. Both preparations leave source files unchanged.
+- `.doc` still requires a Pandoc build with a `doc` reader; a build without
+  that reader reports an explicit conversion failure, not an empty success.
+- `.typ` evaluates under pandoc, so a real project file that imports its template,
+  a package, or a custom function fails there; it then (or without pandoc) keeps the
+  source text with `=` headings mapped to Markdown and raw blocks, markup, math, and
+  code calls verbatim, recorded as a conversion-profile warning.
 
 ```bash
 python3 scripts/source_to_md/doc_to_md.py lecture.docx
@@ -136,8 +238,11 @@ pip install mammoth markdownify ebooklib nbconvert beautifulsoup4
 # Windows: https://pandoc.org/installing.html
 ```
 
-All paths produce the same output convention: `<input>.md` plus a sibling `<input>_files/` directory containing extracted images with relative references.
-On success, a sibling `<input>.conversion_profile.json` is also written.
+By default, each input produces `<input-stem>.md`, subject to batch collision
+renaming. Extracted assets use a sibling `<output-stem>_files/`
+directory with relative references. Without assets, that directory need not remain.
+The direct backend then attempts `<output-stem>.conversion_profile.json` under the
+shared best-effort sidecar contract.
 
 ## `source_to_md/excel_to_md.py`
 
@@ -157,15 +262,17 @@ python3 scripts/source_to_md/excel_to_md.py report.xlsx budget.xlsm
 python3 scripts/source_to_md/excel_to_md.py ./workbooks
 python3 scripts/source_to_md/excel_to_md.py ./workbooks -o ./markdown  # explicit separate output directory
 python3 scripts/source_to_md/excel_to_md.py report.xlsm --max-rows 200 --max-cols 40
+python3 scripts/source_to_md/excel_to_md.py report.xlsx --include-hidden  # also export hidden sheets
 ```
 
 Behavior:
 - preserves workbook and sheet structure in Markdown
-- exports visible sheets only
+- exports visible sheets by default; skipped hidden sheets are named in a warning, and `--include-hidden` exports them with a `(hidden)` heading
 - trims empty outer rows and columns
-- propagates merged-cell labels for readable Markdown tables
+- propagates merged-cell values for readable Markdown tables; merged numeric regions are noted below the table (`> Merged cells: A2:A3 (shared value)`) so a shared amount is not counted twice
+- shows percent formats as percentages and keeps leading zeros of zero-padded identifiers; other number formats keep the stored value at Excel's 15-digit precision
 - exports formula cells as cached values; it does not recalculate formulas
-- writes `<input>.conversion_profile.json` after successful conversion
+- uses the shared best-effort conversion-profile contract after success
 
 Dependency:
 
@@ -195,13 +302,21 @@ python3 scripts/source_to_md/ppt_to_md.py template.ppsx -o notes/template.md
 
 Behavior:
 - extracts slide text in reading order
+- excludes author-hidden shapes and groups (`cNvPr/@hidden`) with warnings; their text, pictures, tables, charts, and SmartArt descendants do not enter Markdown or the Beautify intake inventory
+- rewrites Office Math equations (`a14:m` OMML) as `$...$` inline or `$$...$$` display LaTeX, using the same converter as `.docx`
+- uses a chart's own visible title in its `> [Chart]` header, and a picture's alt text (`descr`) as its Markdown alt text
+- reads the `mc:Fallback` of other shape-tree `mc:AlternateContent` it cannot interpret (3D models, ink, zoom), so their preview pictures and text are kept; ChartEx stays reported as unsupported
 - converts PowerPoint tables to Markdown tables; cell-internal line breaks become `<br>` so they cannot break the pipe-table row structure
 - transcribes category charts as category × series tables and scatter/bubble charts as typed X/Y[/size] point tables
+- retains parent-to-leaf paths for multilevel categories; date-axis categories
+  retain their serial values with the date system and cached/axis format noted
+  explicitly. Embedded DOCX charts use this same transcription.
 - preserves every readable chart dimension or series and emits `[Chart data warning: <reason>]` for missing caches/count mismatches; `[Chart data unavailable: <reason>]` is reserved for charts with no readable points (and unsupported ChartEx), so XY data is never flattened into a misleading category table
 - transcribes SmartArt semantic nodes as hierarchical Markdown; unreadable diagram data emits an explicit placeholder and conversion warning
 - exports embedded pictures to a sibling `_files/` directory
+- preserves supported run, table-cell, picture, and text-shape links as Markdown links, including `#slide-N` jumps
 - appends speaker notes when present
-- writes `<input>.conversion_profile.json` after successful conversion
+- uses the shared best-effort conversion-profile contract after success
 
 Dependency:
 
@@ -223,15 +338,14 @@ python3 scripts/pptx_intake.py deck.pptx -o projects/demo/analysis
 
 Outputs (per source deck, prefixed by file stem):
 - `<stem>.identity.json` — canvas size/aspect, theme palette/fonts, observed colors/fonts
-- `<stem>.slide_library.json` — text slots, geometry, native tables, native chart display caches, and SmartArt nodes/connections
+- `<stem>.slide_library.json` — text slots, geometry, native tables, native chart titles/display caches, and SmartArt nodes/connections. Chart titles include rich text and linked-string caches; Beautify carries them into its frozen inventory and verifies their presence in the exported deck.
 - `source_profile.json` — the single multi-deck index: a compact Strategist-facing digest per deck (over identity, tables, charts, SmartArt, and page types) under `decks[]`, with prefixed artifact pointers
 
-`project_manager.py import-sources` runs this automatically for PPTX/PPTM/PPSX/PPSM/POTX/POTM inputs and stores the bundle directly under `analysis/`. Multi-deck per project: importing several PPTX files gives each its own `<stem>.*` artifacts and a `decks[]` entry in the shared `source_profile.json` index (re-importing the same stem replaces its entry). The beautify profile and Fill Native PPTX route stay single-deck and read one chosen deck's `<stem>.*` artifacts.
+`project_manager.py import-sources` runs this automatically for PPTX/PPTM/PPSX/PPSM/POTX/POTM inputs and stores the bundle directly under `analysis/`. Multi-deck per project: each deck uses its archived stem, including any collision suffix, for `<stem>.*` artifacts and its `decks[]` entry in the shared `source_profile.json` index. Re-running intake for an existing archived stem replaces its entry. The beautify profile stays single-deck and reads one chosen deck's `<stem>.*` artifacts.
 
 Usage boundary:
-- Standard generation uses these fields as facts and recommendation candidates; it does not inherit source slide coordinates or page order by default.
-- Beautify promotes selected identity/content fields into locked constraints after confirmation and redraws SmartArt meaning with ordinary editable shapes.
-- Template-fill uses the slide library as the native PPTX fill contract; SmartArt is inventory-only and remains unchanged.
+- Ordinary generation uses these fields as facts and recommendation candidates. Source coordinates and page order remain optional by default.
+- Beautify preserves wording, order and page count, then redraws SmartArt relationships with editable shapes. Quick Mode resolves identity directly. Guided Mode confirms it during planning.
 
 ## `pptx_to_svg.py`
 
@@ -250,6 +364,10 @@ python3 scripts/pptx_to_svg.py deck.pptx --strict
 | `layered` | Only the layered `svg/` view and inheritance metadata |
 | `flat` | One self-contained slide SVG per page under `svg/` |
 
+Every mode also writes a canonical `animations.json`. Its default transition
+is `none`, so slides without a source transition stay transition-free when the
+workspace is exported again.
+
 For Office pictures that carry both a raster compatibility preview on
 `a:blip` and an editable SVG relationship in `asvg:svgBlip`, import resolves
 the SVG relationship first. The raster relationship is used only when the SVG
@@ -257,6 +375,12 @@ relationship or media part cannot be read. The template manifest uses the same
 relationship preference for asset identity; its existing missing-media gate
 remains strict rather than silently treating the raster preview as the
 template's canonical asset.
+
+Supported `a:hlinkClick` on shape/picture `p:cNvPr` and text `a:rPr` becomes
+the shared SVG `<a href>` form for absolute external URIs and source-roster
+`#slide-N` jumps. A source shape that also has linked inner runs uses the
+importer-only `data-pptx-shape-hyperlink` transport to avoid nested SVG anchors.
+Unsupported click actions produce a diagnostic; strict import stops.
 
 ### Import compatibility and recovery boundary
 
@@ -270,8 +394,10 @@ exists. Pass `--strict` for parser development or contract verification when
 the first unsupported/malformed source construct should stop conversion.
 
 Every successful run writes `<output>/conversion-report.json`. Its stable
-top-level fields are `schemaVersion`, `source`, `mode`, `summary`, and
-`diagnostics`. Each diagnostic records a reason `code`, source `message`, chosen
+top-level fields are `schemaVersion`, `source`, `mode`, `summary`, `artifacts`,
+and `diagnostics`; `artifacts.animationConfig` and
+`artifacts.animationMedia` identify the converter-owned sidecar and transition
+sounds. Each diagnostic records a reason `code`, source `message`, chosen
 `fallback`, package `part_path`, and—when available—`slide_index`, `shape_id`,
 `shape_name`, and `shape_kind`. The command also prints a bounded warning
 summary instead of a raw Python traceback.
@@ -281,11 +407,116 @@ the native replacement claim or strict mode. Default tolerant deck import
 retains the usable fallback/object and records the degradation; it does not
 discard unrelated shapes, pages, or the entire deck.
 
+Source `p:transition` and `p:timing` nodes are never silently implied by the
+static SVG view. Supported page transitions and finite object-animation
+sequences are reconstructed in `animations.json`; source timing outside either
+closed contract emits `transition-not-reconstructed` or
+`animation-not-reconstructed` with the exact source slide. Direct PPTX
+Fill/Enhance workflows remain the source-preserving route for all other timing;
+`--strict` stops on the first unreconstructed node.
+
+### Page-transition reverse import
+
+The importer accepts exactly the current generated-transition registry and
+validates the source carrier with the same read-back contract used after
+SVG-to-PPTX export. It reconstructs the canonical effect and all effective
+options, exact `p14:dur`, optional `advTm`, and an internal WAV transition
+sound. Sound bytes are extracted under the selected media directory with a
+content-addressed filename and referenced from the sidecar.
+
+This is a PPT Master-owned semantic loop, not a general transition normalizer.
+Unknown effects, legacy `p:transition@spd`, visual effects without exact
+`p14:dur`, `advClick="0"`, malformed carriers, and unsupported or broken sound
+relationships produce `transition-not-reconstructed` in tolerant mode;
+`--strict` stops. The converter never substitutes `fade` for those cases.
+
+### Finite object-animation reverse import
+
+The importer accepts only rows that pass the current generated-animation
+behavior-tree validator and map both their target and optional click trigger to
+one unique top-level slide SVG group. It reconstructs the canonical registry
+effect, non-default effective options, Animation Pane order, Start trigger,
+exact native duration, and relative delay. Repeated targets use `effects[]`;
+shape-triggered rows restore `trigger_shape`.
+
+This exact-duration subset covers 199 of the 203 registered effects. The four
+native rows without a readable behavior duration—`emphasis_change_font`,
+`emphasis_change_font_style`, `emphasis_transparency`, and
+`emphasis_bold_reveal`—remain diagnosed because their authored scheduling span
+cannot be separated honestly from the following delay. Repeat/reverse/rewind,
+acceleration/bounce/restart, after-effects, animation sounds, paragraph or
+Chart/SmartArt builds, media commands, unknown behavior trees, and targets that
+do not map to a top-level SVG group likewise produce
+`animation-not-reconstructed`; `--strict` stops. The importer never invents a
+replacement timing tree.
+
+### Native formula reverse import
+
+The importer reconstructs formulas from the native compiler's closed OMML
+vocabulary after the import-only color normalization below. One formula-only
+`a14:m > m:oMathPara` text shape becomes a bounded
+`<g data-pptx-replace-with="formula">` with canonical
+LaTeX JSON and a visible linear SVG preview when its carrier is an ungrouped,
+unstyled, unrotated rectangular formula shape. Carrier styling, effects,
+hyperlinks, or placeholder ownership force diagnosed fallback rather than
+silent loss.
+Supported `a14:m > m:oMath` zones inside an ordinary paragraph become leaf
+`<tspan data-pptx-inline-formula="...">preview</tspan>` markers while retaining
+their surrounding text runs. The generated markers pass the same native-object
+and inline-formula validators used by SVG-to-PPTX export.
+
+**Color normalization** applies only to `a:solidFill` directly inside
+`m:r/a:rPr` or `m:ctrlPr/a:rPr`. Each fill must contain exactly one correctly
+namespaced `a:srgbClr` or `a:schemeClr`. The shared color resolver uses the
+caller's effective palette and color map, never a fixed `theme1.xml`, and
+strictly validates color attributes and the supported `alpha`, `alphaMod`,
+and `alphaOff` modifiers even during tolerant import. The importer validates
+resource limits before normalization and changes a copy of the OMML only.
+Resolved RGB replaces the color node before the unchanged compiler validator
+runs. The resolved marker color is the formula's base: block JSON `color` or
+inline run `fill`. Serialization omits run and control colors already supplied
+by that base or an enclosing local color scope. Only changes to the effective
+color become LaTeX `\textcolor` scopes; nested scopes can explicitly restore
+the base color when needed. Theme tokens become current RGB values and lose
+their original theme-token linkage. Re-export applies the exporter's existing anchor mapping
+to marker defaults; local LaTeX color scopes remain explicit RGB overrides.
+
+**Transparency** must remain representable by the destination marker and its
+existing exporter. Inline formulas retain one uniform effective alpha across
+their runs and controls through the marker's `fill` / `fill-opacity` style;
+surrounding runs retain their own opacity. This includes the uniform alpha
+emitted by PPT Master's inline exporter with local color overrides. Alpha
+must fit DrawingML's 1/100000 precision. Mixed alpha, including an opaque run
+or control among translucent ones, is not reconstructed. Block markers keep
+RGB in JSON `color`; their existing exporter emits opaque RGB only, so a
+translucent block formula also takes the diagnosed opaque-`txBody` path.
+Alpha is never discarded to make a formula pass validation.
+
+Canonical read-back uses explicit braces for script bases and argument bodies,
+`\left` / `\right` for delimiter nodes, Unicode glyphs for symbols, `\mathrm`
+for upright math runs, and `\mathop` for function nodes. Insignificant source
+whitespace is not recovered. Recompilation may split or join adjacent runs
+with identical effective styling without changing their text or appearance.
+
+This is normalized semantic read-back, not recovery of the author's original
+LaTeX spelling and not a general Office Math converter. Multiple color
+children, incorrect namespaces, unresolved theme colors, unsupported modifiers,
+and unknown OMML remain outside the reversible subset. Every normalized root must
+pass the compiler's namespace, element, attribute, structure, size, and depth
+gates, and the reconstructed LaTeX must compile again under the same profile.
+If any formula in one text body falls outside that boundary, tolerant import
+keeps all formulas in that body as readable linear text and retains the
+relationship-free source `txBody` as opaque metadata instead of partially
+claiming native reconstruction. It records `formula-not-reconstructed`;
+`--strict` stops on the same condition.
+
 ### Native table and chart import claims
 
 Supported text-grid tables and conservative classic-chart caches carry a
-`data-pptx-replace-with` claim beside their SVG fallback, with the replacement
-payload in a child `<metadata type="application/json">`. The parent claim
+`data-pptx-replace-with` claim plus
+`data-pptx-native-authority="json"` beside their SVG preview, with the
+authoritative replacement payload in a child
+`<metadata type="application/json">`. The parent claim
 selects the table or chart schema. Table import requires
 exact physical row/grid topology and accepts canonical rectangular merges,
 safe solid/no-fill per-side borders, plain multi-paragraph cells, and a closed
@@ -314,7 +545,12 @@ deterministic readable fallback marked
 replacement claim or falls back to a diagnostic object in tolerant mode;
 common solid/no-fill/line/marker forms and scheme colors are normalized for the
 SVG fallback and core payload colors, while native opt-in may still normalize
-unmodeled alpha, line, marker, or no-fill details. Common General, decimal,
+unmodeled alpha, line, marker, or no-fill details. Line-chart null values keep
+their gaps: an isolated value has no connecting segment, while its configured
+marker and data label remain visible and its numeric value stays in the payload.
+Pie and doughnut charts treat `<c:firstSliceAng val="360"/>` as a full turn equivalent
+to zero. Other nonzero starts and out-of-range angles remain unsupported.
+Common General, decimal,
 grouped, percent, and simple currency-prefix data-label formats render
 deterministically; an unknown Excel format program keeps the active payload but
 does not claim a normalized fallback. Active types outside the current renderer
@@ -329,21 +565,16 @@ warning when the SVG fallback itself is complete. Imported table/chart groups
 under this contract carry `data-pptx-import-source="pptx"`, whether active or
 fallback-only; generated authoring omits this provenance attribute.
 
-Active imported markers also carry `data-pptx-fallback-sha256`, computed over
-their canonical fallback plus reachable document-level SVG fragment definitions.
-A later visible edit, reachable definition change, local reference-target
-change, or marker transform makes the replacement metadata stale. The mandatory
-quality checker reports the mismatch; default export keeps the edited fallback,
-while `--native-charts-and-tables` fails before replacement so it cannot discard that edit.
-`visibility:hidden` content, marker-local unused definitions, and explicitly
-referenced document-level target roots (even when hidden) are included
-conservatively; marker-local `display:none` subtrees are excluded, and external
-file bytes are not read.
-Generated authoring and reusable templates omit import provenance and do not
-preseed a static fallback hash; that state is normal and does not warn. A legacy
-imported marker that still carries PPTX import provenance but lacks the hash
-remains native-compatible and warns in the checker/native route that stale
-detection is unavailable.
+JSON-first imported markers do not use preview freshness to veto native export;
+their preview may be normalized or approximate. Free-designed Chart/Table
+markers omit the authority attribute and are SVG-first. After their visible
+fallback and JSON are synchronized, `stamp_native_fallbacks.py --write` records
+`data-pptx-fallback-sha256` over the canonical fallback plus reachable
+document-level SVG definitions. A later visible/reference/transform edit makes
+that baseline stale. Default export keeps the edited fallback; canonical check
+and `--native-charts-and-tables` fail before replacement. A missing/invalid
+SVG-first baseline also fails native replacement. The hash detects later edits;
+it does not prove that independently authored JSON matches the SVG.
 
 Legacy `data-pptx-native*`, `data-pptx-visual-status`, and
 `data-pptx-route-status` spellings remain read-compatible. New importer output
@@ -528,7 +759,11 @@ Error: PPTX-to-SVG conversion failed: Invalid DrawingML sRGB color structure
 
 ## `source_to_md/web_to_md.py`
 
-Convert web pages to Markdown and download images locally.
+Convert web pages to Markdown and download images locally by default. Use
+`--no-images` to retain remote image links without downloading their files.
+Pages, images, and redirect targets must be public HTTP(S) hosts with valid
+TLS; `--insecure` skips certificate checks, `--allow-private-hosts` admits
+intranet and loopback addresses.
 
 ```bash
 python3 scripts/source_to_md/web_to_md.py https://example.com/article
@@ -536,7 +771,16 @@ python3 scripts/source_to_md/web_to_md.py https://url1.com https://url2.com
 python3 scripts/source_to_md/web_to_md.py -f urls.txt
 python3 scripts/source_to_md/web_to_md.py https://example.com -o output.md
 python3 scripts/source_to_md/web_to_md.py https://example.com --emit-result /tmp/result.json
+python3 scripts/source_to_md/web_to_md.py https://example.com -o evidence.md --no-images
 ```
+
+For a single HTML page, `--inspect-images` prints one JSON object with the page URL,
+title, count and unique image candidates (1-based index, URL, alt, caption).
+It downloads no images and writes nothing. Repeat with `--select-images 1,3` to
+save just those images and the usual `<stem>_files/image_manifest.json` alongside
+the Markdown. Other links stay remote. `--max-images N` caps candidates per page
+in selection or document order (default unlimited). `--image-timeout 10` sets
+the per-image HTTP timeout in seconds without changing the page timeout.
 
 When `curl_cffi` is installed (included in `requirements.txt`), this script
 automatically impersonates a modern Chrome TLS fingerprint, which lets it
@@ -544,20 +788,48 @@ fetch WeChat Official Accounts (`mp.weixin.qq.com`) and other sites that
 block Python's default TLS fingerprint. No extra flags needed. If
 `curl_cffi` is not available, it falls back to plain `requests`.
 
-On success, the converter writes `<output>.conversion_profile.json` beside the
-Markdown output.
+On success, the converter uses the shared best-effort sidecar contract for
+`<stem>.conversion_profile.json` beside the Markdown output.
 `--emit-result` is for wrapper scripts that need the actual saved Markdown path
 when the converter derives a title-based filename.
 
+## Image Orientation Review
 
-## `rotate_images.py`
+Run this review when the user requests orientation correction, converted text
+asks the reader to rotate the device, or a downloaded asset is visibly
+sideways. EXIF and dimensions may trigger review, but they cannot determine the
+semantic direction of pixels that are already stored sideways.
 
-Fix image EXIF orientation in downloaded or imported assets.
+Generate a labeled static contact sheet. This command previews the first frame
+after EXIF normalization and does not modify source images:
 
 ```bash
-python3 scripts/rotate_images.py auto projects/xxx_files
-python3 scripts/rotate_images.py gen projects/xxx_files
-python3 scripts/rotate_images.py fix fixes.json
+python3 ${SKILL_DIR}/scripts/rotate_images.py sheet <images_directory>
 ```
 
-Use this when extracted photos appear sideways after conversion or import.
+The default output is
+`<images_directory>/../analysis/<directory>_orientation_contact_sheet.jpg`.
+Inspect it with the current multimodal agent, identify only visually confirmed
+rotations, and write a temporary JSON list. `rotation` is clockwise degrees and
+must be `90`, `180`, or `270`:
+
+```json
+[
+  {"path": "/absolute/path/to/sideways.jpg", "rotation": 270}
+]
+```
+
+Apply the confirmed fixes and regenerate image facts:
+
+```bash
+python3 ${SKILL_DIR}/scripts/rotate_images.py fix /tmp/orientation_fixes.json
+python3 ${SKILL_DIR}/scripts/analyze_images.py <images_directory>
+```
+
+GIF files are excluded: `sheet` does not list them, and `fix` rejects a batch
+that references one so all GIF files remain unchanged.
+
+Do not infer a rotation from prose, EXIF, or aspect ratio alone, and do not
+launch the HTML `gen` command in source intake. `auto` remains an in-place EXIF
+normalizer. `gen` is a compatibility UI that runs the same normalization before
+writing HTML; neither belongs to source intake.

@@ -4,18 +4,20 @@ Run this manual smoke from the repository root after changing nested image
 crop finalization, native picture export, deterministic Morph pairing, authored
 PowerPoint presets, or their planning contracts. It builds one temporary
 two-slide project under the gitignored `projects/_smoke_*` namespace and follows
-the repository's inline-smoke convention (§11); do not turn it into a test file
-or public example deck.
+the inline-smoke convention from
+[`code-style.md`](../../../../docs/rules/code-style.md) §11; do not turn it into
+a test file or public example deck.
 
 The fixture deliberately closes the full planning and execution chain:
 
-- `design_spec.md` carries `Motion suggestion`, `Native shape suggestion`, one
-  current §VIII image row, and `Crop Policy`;
-- `spec_lock.md` projects that row with optional layout pattern `#M1-11`;
+- `design_spec.md` carries `Motion suggestion`, one current §VIII image row,
+  and `Crop Policy`, with no native-shape planning field;
+- `spec_lock.md` projects that row (`source`, `crop`); the `#M1-11` image pattern stays in §VIII;
 - both pages reuse one raster through ordinary, ellipse-preset, and custom-path
   independent nested crops;
 - `animations.json` pairs the main crop across adjacent Morph pages;
-- one helper-authored `rightArrow` verifies native preset discovery and export.
+- one complete registry read plus a helper-authored `rightArrow` verifies
+  Executor-local native preset discovery and export.
 
 ```bash
 python3 - <<'PY'
@@ -66,6 +68,10 @@ draw.rectangle((420, 0, 860, 720), fill="#F97316")
 draw.rectangle((860, 0, 1280, 720), fill="#0F172A")
 draw.ellipse((460, 150, 820, 510), fill="#F8FAFC")
 scene.save(images / "scene.png")
+
+preset_inventory = run_tool("preset_shape_svg.py", "list").splitlines()
+assert len(preset_inventory) == 187
+assert "rightArrow" in preset_inventory
 
 preset = run_tool(
     "preset_shape_svg.py",
@@ -127,7 +133,7 @@ preset = (
 
 ## VIII. Image Resource List
 
-| Filename | Dimensions | Ratio | Purpose | Type | Layout pattern | Crop Policy | Acquire Via | Status | Reference | text_policy | page_role |
+| Filename | Dimensions | Ratio | Purpose | Type | Image pattern | Crop Policy | Acquire Via | Status | Reference | text_policy | page_role |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | scene.png | 1280x720 | 16:9 | Morph crop continuity | Photo | #M1-11 same-source independent crops with a shaped detail | adaptive | user | Existing | Synthetic three-band scene for crop and Morph verification | none | local |
 
@@ -138,12 +144,11 @@ preset = (
 #### Slide 01 - Overview
 
 - **Audience move**: See separate source views as one editable image system.
-- **Layout**: Ordinary crop, shaped crop, and one native directional preset.
+- **Layout**: Ordinary crop and shaped detail establish the first visual state.
 - **Title**: Overview crop state
 - **Core message**: One source can support independent native picture objects.
 - **Content**: Show the wide crop and shaped detail together.
 - **Images**: Use `scene.png` for both visible crop objects.
-- **Native shape suggestion**: Use the PowerPoint `rightArrow` preset to indicate continuation.
 - **Motion suggestion**: Continue the primary crop into Slide 02 as one deterministic Morph object.
 
 #### Slide 02 - Detail
@@ -193,7 +198,7 @@ preset = (
 - library: none
 - inventory: none
 ## images
-- scene: images/scene.png | source=user | pattern=#M1-11 same-source independent crops with a shaped detail | crop=adaptive
+- scene: images/scene.png | source=user | crop=adaptive
 ## page_rhythm
 - P01: dense
 - P02: dense
@@ -294,7 +299,15 @@ slide_2 = """<svg xmlns="http://www.w3.org/2000/svg"
 )
 
 run_tool("project_manager.py", "validate", project)
-run_tool("svg_quality_checker.py", project, "--format", "ppt169")
+run_tool(
+    "svg_quality_checker.py",
+    project,
+    "--format",
+    "ppt169",
+    "--stage",
+    "final",
+    "--json",
+)
 run_tool("animation_config.py", "validate", project)
 
 

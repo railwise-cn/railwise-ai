@@ -33,7 +33,7 @@ const SHA256 = /^[0-9a-f]{64}$/i
 const PACKAGE_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,198}[A-Za-z0-9])?$/
 const VERSION = /^[A-Za-z0-9](?:[A-Za-z0-9._+!-]{0,126}[A-Za-z0-9])?$/
 
-// Zotero 0.17.0 requires this source-only dependency. The allowance is bound
+// Zotero 0.18.0 requires this source-only dependency. The allowance is bound
 // to its reviewed wheel, one exact upstream sdist and one exact build backend.
 export const ZOTERO_BIBTEX_BUILD = {
   packageName: 'bibtexparser', version: '1.4.4',
