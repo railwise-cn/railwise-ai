@@ -108,7 +108,11 @@ describe('Markdown export links', () => {
     const relationships = parser.parseFromString(await zip.file('word/_rels/document.xml.rels')!.async('string'), 'application/xml')
     const targets = new Map(Array.from(relationships.getElementsByTagName('Relationship')).map((entry) => [entry.getAttribute('Id'), entry.getAttribute('Target')]))
     const links = Array.from(body.getElementsByTagName('w:hyperlink'))
-    const externalTargets = links.filter((entry) => entry.hasAttribute('r:id')).map((entry) => targets.get(entry.getAttribute('r:id')))
+    const externalTargets = links.filter((entry) => entry.hasAttribute('r:id')).map((entry) => {
+      const base = targets.get(entry.getAttribute('r:id')) ?? ''
+      const anchor = entry.getAttribute('w:anchor')
+      return anchor && !base.includes('#') ? `${base}#${anchor}` : base
+    })
     expect(externalTargets).toEqual(expect.arrayContaining([`${pathToFileURL(join(root, '03-section.md')).href}?view=full#results`, 'https://example.com/guide#results']))
     expect(externalTargets).toHaveLength(2)
     const starts = Array.from(body.getElementsByTagName('w:bookmarkStart'))
@@ -119,7 +123,7 @@ describe('Markdown export links', () => {
     expect(new Set(ids).size).toBe(4)
     expect(Array.from(body.getElementsByTagName('w:bookmarkEnd')).map((entry) => entry.getAttribute('w:id'))).toEqual(ids)
     for (const name of names) expect(name).toMatch(/^[A-Za-z][A-Za-z0-9_]{0,39}$/)
-    const internalTargets = links.filter((entry) => entry.hasAttribute('w:anchor')).map((entry) => entry.getAttribute('w:anchor'))
+    const internalTargets = links.filter((entry) => !entry.hasAttribute('r:id') && entry.hasAttribute('w:anchor')).map((entry) => entry.getAttribute('w:anchor'))
     expect(internalTargets).toEqual([names[0], names[1], names[3]])
     for (const target of internalTargets) expect(names).toContain(target)
     expect(body.documentElement?.textContent).toContain('无效')
@@ -149,11 +153,14 @@ describe('Markdown export links', () => {
     const parser = new DOMParser()
     const body = parser.parseFromString(await zip.file('word/document.xml')!.async('string'), 'application/xml')
     const relationships = parser.parseFromString(await zip.file('word/_rels/document.xml.rels')!.async('string'), 'application/xml')
-    const targets = Array.from(relationships.getElementsByTagName('Relationship')).map((entry) => entry.getAttribute('Target'))
-    expect(targets).toContain(`${pathToFileURL(join(root, '03-section.md')).href}#results`)
+    const targetsById = new Map(Array.from(relationships.getElementsByTagName('Relationship')).map((entry) => [entry.getAttribute('Id'), entry.getAttribute('Target')]))
     const bookmarks = Array.from(body.getElementsByTagName('w:bookmarkStart'))
     const links = Array.from(body.getElementsByTagName('w:hyperlink'))
     expect(links).toHaveLength(2)
+    const firstBase = targetsById.get(links[0].getAttribute('r:id')) ?? ''
+    const firstAnchor = links[0].getAttribute('w:anchor')
+    const firstHref = firstAnchor && !firstBase.includes('#') ? `${firstBase}#${firstAnchor}` : firstBase
+    expect(firstHref).toBe(`${pathToFileURL(join(root, '03-section.md')).href}#results`)
     expect(links[1].getAttribute('w:anchor')).toBe(bookmarks[0].getAttribute('w:name'))
     expect(new Set(bookmarks.map((entry) => entry.getAttribute('w:id'))).size).toBe(2)
   })
