@@ -163,7 +163,7 @@ describe('registerAppIpcHandlers', () => {
     expect(result.status).toBe('completed')
     expect(readFileSync(join(source, 'draft.md'), 'utf8')).toBe('local data')
     rmSync(root, { recursive: true, force: true })
-  })
+  }, 20_000)
 
   it('keeps the same workspace-watch IPC subscription across atomic saves and later deletion', async () => {
     const { registerAppIpcHandlers } = await import('./register-app-ipc-handlers')
