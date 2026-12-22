@@ -14,6 +14,24 @@ for package in ("pptx", "xlsxwriter", "PIL", "lxml", "pathops", "uharfbuzz", "ya
     binaries += package_binaries
     hiddenimports += package_hiddenimports
 
+# PPT Master v8.0.0 scripts are loaded dynamically from datas/ppt-master/scripts,
+# so stdlib modules not imported directly by sidecar.py must be listed explicitly.
+hiddenimports += [
+    "colorsys",
+    "csv",
+    "difflib",
+    "filecmp",
+    "fractions",
+    "graphlib",
+    "html",
+    "mimetypes",
+    "statistics",
+    "textwrap",
+    "unicodedata",
+    "wave",
+    "yaml",
+]
+
 repo_root = Path.cwd().parents[1]
 ppt_master_root = repo_root / "src" / "asset" / "skills" / "ppt-master"
 if not (ppt_master_root / "scripts" / "svg_to_pptx.py").is_file():

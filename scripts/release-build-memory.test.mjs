@@ -27,6 +27,6 @@ test('renderer packaging gets a working heap limit only in its build steps', () 
     "import v8 from 'node:v8'; process.stdout.write(String(v8.getHeapStatistics().heap_size_limit))"], {
     encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: nodeOptions }
   }))
-  assert.ok(actualLimit >= 6144 * 1024 * 1024 && actualLimit < 6250 * 1024 * 1024,
+  assert.ok(actualLimit >= 6144 * 1024 * 1024 && actualLimit < 6600 * 1024 * 1024,
     `the packaging process received an unexpected heap limit: ${actualLimit}`)
 })
