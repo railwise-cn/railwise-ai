@@ -331,7 +331,7 @@ export async function startWindowsVideoEvaluation(workspace, environment, parseF
       const button = await cdp.wait(`(() => {
         const conversation=document.querySelector('.ds-workbench-shell main');
         const options=[...(conversation?.querySelectorAll('button')??[])].filter(item=>
-          ['允许此操作','允许本次'].includes(item.textContent.trim())&&!item.disabled&&item.getClientRects().length);
+          ['允许','允许此操作','允许本次'].includes(item.textContent.trim())&&!item.disabled&&item.getClientRects().length);
         if(options.length!==1)return null;
         const button=options[0];
         button.scrollIntoView({block:'center'});
