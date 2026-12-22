@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "source": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflow": ".github/workflows/release.yml",
+    "packageMode": "frozen-public-identity",
+    "runId": 50973949199,
+    "runAttempt": 1,
+    "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "driverHead": "6313a758128f9f9c9d132563a152304ef8736b4a",
+    "buildConclusion": "success",
+    "artifactName": "release-mac",
+    "artifactId": 17514294464,
+    "artifactDigest": "sha256:2c4eaa0c3e830e6c6a63af6f4f7c0e535d9ff0ccd7743b641187de9d2592ba70",
+    "artifactExpired": false,
+    "changedFiles": [
+      "scripts/record-core-journeys.mjs",
+      "scripts/run-mac-startup-appearance-smoke.mjs",
+      "scripts/run-windows-frozen-gui-upgrade.mjs",
+      "scripts/verify-packaged-startup-appearance.mjs",
+      "scripts/verify-release-approval.mjs",
+      "scripts/verify-windows-video-evaluation.mjs",
+      "scripts/web-ppt-journey.mjs"
+    ]
+  },
+  "packageMode": "frozen-public-identity",
+  "arch": "arm64",
+  "version": "0.7.0",
+  "installer": {
+    "name": "RailWise-AI-0.7.0-mac-arm64.dmg",
+    "sha256": "7cfe336f4a81140d6a449eedf67a2348f1174e31398e5d194571829c6a350fe4",
+    "size": 436768853
+  },
+  "installed": {
+    "bundleId": "com.wangjiawei508.workgpt",
+    "installedArch": "arm64",
+    "signature": "verified",
+    "notarization": "staple-verified",
+    "asarSha256": "38ba0b663b5a6dff85adf79905b1b6c5e2d19fbc2b12b6f54a2489f7a47d13f1"
+  },
+  "observations": [
+    {
+      "title": "RailWise AI",
+      "subtitle": "基于本地优先架构的智能协同工作台",
+      "subtitleLang": "zh-CN",
+      "theme": "light",
+      "locale": "en",
+      "viewport": {
+        "width": 360,
+        "height": 248,
+        "scale": 1
+      },
+      "versionVisible": false,
+      "progress": 18,
+      "status": "Preparing workspace",
+      "geometry": {
+        "logo": {
+          "left": 124.203125,
+          "top": 22.078125,
+          "right": 235.796875,
+          "bottom": 84.078125,
+          "width": 111.59375,
+          "height": 62
+        },
+        "title": {
+          "left": 124.265625,
+          "top": 93.984375,
+          "right": 235.71875,
+          "bottom": 119.890625,
+          "width": 111.453125,
+          "height": 25.90625
+        },
+        "subtitle": {
+          "left": 73.90625,
+          "top": 124.890625,
+          "right": 286.078125,
+          "bottom": 143.078125,
+          "width": 212.171875,
+          "height": 18.1875
+        },
+        "bar": {
+          "left": 50,
+          "top": 201.53125,
+          "right": 310,
+          "bottom": 203.53125,
+          "width": 260,
+          "height": 2
+        },
+        "status": {
+          "left": 50,
+          "top": 210.53125,
+          "right": 310,
+          "bottom": 225.921875,
+          "width": 260,
+          "height": 15.390625
+        },
+        "textLines": [
+          {
+            "left": 73.90625,
+            "top": 125.890625,
+            "right": 286.078125,
+            "bottom": 141.890625,
+            "width": 212.171875,
+            "height": 16
+          }
+        ]
+      },
+      "workbenchTypography": {
+        "fontFamily": "\"RailWise UI\", system-ui, sans-serif",
+        "fontSize": "13px",
+        "lineHeight": "19.5px",
+        "devicePixelRatio": 1,
+        "window": {
+          "width": 1024,
+          "height": 684
+        },
+        "fonts": [
+          {
+            "familyName": "Noto Sans SC Thin",
+            "postScriptName": "NotoSansSC-Thin_Regular",
+            "isCustomFont": true,
+            "glyphCount": 10
+          }
+        ]
+      },
+      "workbenchOpened": true,
+      "processExit": {
+        "code": 0,
+        "signal": null
+      },
+      "captureAttempts": 1
+    },
+    {
+      "title": "RailWise AI",
+      "subtitle": "基于本地优先架构的智能协同工作台",
+      "subtitleLang": "zh-CN",
+      "theme": "dark",
+      "locale": "zh-CN",
+      "viewport": {
+        "width": 360,
+        "height": 248,
+        "scale": 1
+      },
+      "versionVisible": false,
+      "progress": 18,
+      "status": "正在准备工作区",
+      "geometry": {
+        "logo": {
+          "left": 124.203125,
+          "top": 22.078125,
+          "right": 235.796875,
+          "bottom": 84.078125,
+          "width": 111.59375,
+          "height": 62
+        },
+        "title": {
+          "left": 122.484375,
+          "top": 93.984375,
+          "right": 237.5,
+          "bottom": 119.890625,
+          "width": 115.015625,
+          "height": 25.90625
+        },
+        "subtitle": {
+          "left": 76,
+          "top": 124.890625,
+          "right": 284,
+          "bottom": 143.078125,
+          "width": 208,
+          "height": 18.1875
+        },
+        "bar": {
+          "left": 50,
+          "top": 201.53125,
+          "right": 310,
+          "bottom": 203.53125,
+          "width": 260,
+          "height": 2
+        },
+        "status": {
+          "left": 50,
+          "top": 210.53125,
+          "right": 310,
+          "bottom": 225.921875,
+          "width": 260,
+          "height": 15.390625
+        },
+        "textLines": [
+          {
+            "left": 76,
+            "top": 123.890625,
+            "right": 284,
+            "bottom": 142.890625,
+            "width": 208,
+            "height": 19
+          }
+        ]
+      },
+      "workbenchTypography": {
+        "fontFamily": "\"RailWise UI\", system-ui, sans-serif",
+        "fontSize": "13px",
+        "lineHeight": "19.5px",
+        "devicePixelRatio": 1,
+        "window": {
+          "width": 1024,
+          "height": 684
+        },
+        "fonts": [
+          {
+            "familyName": "Noto Sans SC Thin",
+            "postScriptName": "NotoSansSC-Thin_Regular",
+            "isCustomFont": true,
+            "glyphCount": 4
+          }
+        ]
+      },
+      "workbenchOpened": true,
+      "processExit": {
+        "code": null,
+        "signal": "SIGTERM"
+      },
+      "captureAttempts": 1,
+      "screenshot": {
+        "name": "mac-startup-zh-dark.png",
+        "sha256": "82908f4d58c18474ce41ca14502498160bc0c000eb799ecba3848095130420e1",
+        "size": 18045
+      }
+    }
+  ],
+  "offlineSpreadsheet": {
+    "status": "passed",
+    "file": "mac-offline-spreadsheet.json"
+  }
+}

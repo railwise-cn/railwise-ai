@@ -1,0 +1,165 @@
+{
+  "status": "passed",
+  "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+  "version": "0.7.0",
+  "reviewedBuild": {
+    "schemaVersion": 1,
+    "mode": "exact-build",
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/release.yml",
+    "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "headRef": "refs/heads/main",
+    "workflowRef": "railwise-cn/railwise-ai/.github/workflows/release.yml@refs/heads/main",
+    "workflowSha": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "runId": 50973949199,
+    "runAttempt": 1,
+    "publicIdentity": {
+      "bundleId": "com.wangjiawei508.workgpt",
+      "packageName": "workwise",
+      "productName": "RailWise AI"
+    },
+    "artifacts": [
+      {
+        "name": "release-mac",
+        "id": 17514294464,
+        "digest": "sha256:2c4eaa0c3e830e6c6a63af6f4f7c0e535d9ff0ccd7743b641187de9d2592ba70"
+      },
+      {
+        "name": "release-win",
+        "id": 17513316093,
+        "digest": "sha256:48bf885ba83511769f8591f84679ce327e14da347fcf98f6c8791584520916f6"
+      }
+    ],
+    "files": [
+      {
+        "name": "RailWise-AI-0.7.0-mac-arm64.dmg",
+        "platform": "darwin-arm64",
+        "artifact": "release-mac",
+        "size": 436768853,
+        "sha256": "7cfe336f4a81140d6a449eedf67a2348f1174e31398e5d194571829c6a350fe4"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-mac-arm64.zip",
+        "platform": "darwin-arm64",
+        "artifact": "release-mac",
+        "size": 444169633,
+        "sha256": "016cf77fe2d725971b5e42ad19bdbd2c9a2d3bbc50148bbc3dcdd82748889fdb"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-mac-x64.dmg",
+        "platform": "darwin-x64",
+        "artifact": "release-mac",
+        "size": 444969708,
+        "sha256": "fbf2f2641cb2d083a23ebb37551c54b8b53d9ca376610b1262c1739c8fc42ccb"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-mac-x64.zip",
+        "platform": "darwin-x64",
+        "artifact": "release-mac",
+        "size": 452689368,
+        "sha256": "2d6c54e72e25742c9fb3010f9741f6c17d2e4356780246916b01f29d0f7952a0"
+      },
+      {
+        "name": "latest-mac.yml",
+        "platform": "darwin",
+        "artifact": "release-mac",
+        "size": 839,
+        "sha256": "45f0e4d485282dbb1ec00148c76a75c885b74a70503273caead72e12439ff5bf"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-win-x64.exe",
+        "platform": "win32-x64",
+        "artifact": "release-win",
+        "size": 348052557,
+        "sha256": "f27c7345833c489d7430fd600cb56406b2a8ed7511c466ceb20f64f5602e78a7"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-win-x64.exe.blockmap",
+        "platform": "win32-x64",
+        "artifact": "release-win",
+        "size": 356330,
+        "sha256": "ff9f836cf1155525d8ce631275e8b738e4ce1c27ae5c64850304ca4b621e37ce"
+      },
+      {
+        "name": "latest.yml",
+        "platform": "win32-x64",
+        "artifact": "release-win",
+        "size": 355,
+        "sha256": "02b0303618d59d91a6a583ae695439657849c781be2184bb4302b2d1d181d7ac"
+      }
+    ]
+  },
+  "identity": {
+    "bundleId": "com.wangjiawei508.workgpt",
+    "artifactSha256": "7cfe336f4a81140d6a449eedf67a2348f1174e31398e5d194571829c6a350fe4",
+    "asarSha256": "38ba0b663b5a6dff85adf79905b1b6c5e2d19fbc2b12b6f54a2489f7a47d13f1"
+  },
+  "signature": {
+    "status": "passed",
+    "scope": "macOS Developer ID and recorded Windows Authenticode status",
+    "windowsInstallerAuthenticode": "NotSigned",
+    "windowsExecutableAuthenticode": "NotSigned"
+  },
+  "notarization": {
+    "status": "passed",
+    "scope": "Both macOS architectures verified with Developer ID, stapler and Gatekeeper"
+  },
+  "mac": [
+    {
+      "arch": "arm64",
+      "receipt": "mac-startup-appearance-arm64.json",
+      "installer": {
+        "name": "RailWise-AI-0.7.0-mac-arm64.dmg",
+        "sha256": "7cfe336f4a81140d6a449eedf67a2348f1174e31398e5d194571829c6a350fe4",
+        "size": 436768853
+      },
+      "installed": {
+        "bundleId": "com.wangjiawei508.workgpt",
+        "installedArch": "arm64",
+        "signature": "verified",
+        "notarization": "staple-verified",
+        "asarSha256": "38ba0b663b5a6dff85adf79905b1b6c5e2d19fbc2b12b6f54a2489f7a47d13f1"
+      }
+    },
+    {
+      "arch": "x64",
+      "receipt": "mac-startup-appearance-x64.json",
+      "installer": {
+        "name": "RailWise-AI-0.7.0-mac-x64.dmg",
+        "sha256": "fbf2f2641cb2d083a23ebb37551c54b8b53d9ca376610b1262c1739c8fc42ccb",
+        "size": 444969708
+      },
+      "installed": {
+        "bundleId": "com.wangjiawei508.workgpt",
+        "installedArch": "x86_64",
+        "signature": "verified",
+        "notarization": "staple-verified",
+        "asarSha256": "23ca32ce61fa56d7b292480e5d4556876d089f0692be05c5acabdfd939361b96"
+      }
+    }
+  ],
+  "windows": {
+    "artifact": {
+      "name": "exact-package-windows-install-50973949199",
+      "id": 17512323717,
+      "digest": "sha256:e564cc5c24dab394e98c83df0466ce2daae9108450d431d2c99ffa3e079d33ad"
+    },
+    "receipt": "windows-install-smoke.json",
+    "installer": {
+      "path": "D:\\a\\_temp\\exact-windows-packages\\RailWise-AI-0.7.0-win-x64.exe",
+      "name": "RailWise-AI-0.7.0-win-x64.exe",
+      "sha256": "f27c7345833c489d7430fd600cb56406b2a8ed7511c466ceb20f64f5602e78a7",
+      "size": 348052557,
+      "versionInfo": {
+        "fileVersion": "0.7.0",
+        "productName": "RailWise AI",
+        "productVersion": "0.7.0"
+      },
+      "authenticode": {
+        "statusMessage": "The file D:\\a\\_temp\\exact-windows-packages\\RailWise-AI-0.7.0-win-x64.exe is not digitally signed. You cannot run this script on the current system. For more information about running scripts and setting execution policy, see about_Execution_Policies at https://go.microsoft.com/fwlink/?LinkID=135170",
+        "status": "NotSigned",
+        "signerThumbprint": null
+      }
+    }
+  }
+}

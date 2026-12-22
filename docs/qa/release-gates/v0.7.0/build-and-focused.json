@@ -1,0 +1,162 @@
+{
+  "status": "passed",
+  "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+  "version": "0.7.0",
+  "requiredCI": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/quality.yml",
+    "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "runId": 50973522341,
+    "runAttempt": 1
+  },
+  "jobs": [
+    {
+      "name": "OpenSpec, brand, lint, type, test, build",
+      "id": 157364404142,
+      "passedSteps": [
+        "Set up job",
+        "Run actions/checkout@v7",
+        "Run actions/setup-node@v7",
+        "Run npm ci",
+        "Run npm run openspec:validate",
+        "Run npm run verify:brand-boundary",
+        "Run npm run verify:document-licenses",
+        "Run npm run lint",
+        "Run npm run typecheck",
+        "Prepare checksummed Electron runtime",
+        "Run npm test",
+        "Verify Stable release workflow gates",
+        "Website audit regression checks (offline fixtures)",
+        "Website canonical route inspection checks (offline fixtures)",
+        "Run npm --prefix kun run typecheck",
+        "Run npm --prefix kun test",
+        "Run npm run build",
+        "Post Run actions/setup-node@v7",
+        "Post Run actions/checkout@v7",
+        "Complete job"
+      ]
+    },
+    {
+      "name": "Electron production smoke",
+      "id": 157364404617,
+      "passedSteps": [
+        "Set up job",
+        "Run actions/checkout@v7",
+        "Run actions/setup-node@v7",
+        "Run npm ci",
+        "Prepare checksummed Electron runtime",
+        "Run npm run build",
+        "Launch packaged production preview",
+        "Post Run actions/setup-node@v7",
+        "Post Run actions/checkout@v7",
+        "Complete job"
+      ]
+    },
+    {
+      "name": "Windows path, spawn, persistence",
+      "id": 157364404823,
+      "passedSteps": [
+        "Set up job",
+        "Run actions/checkout@v7",
+        "Run actions/setup-node@v7",
+        "Run npm ci",
+        "Run npm run typecheck",
+        "Verify native Windows ASAR paths and offline runtime packaging",
+        "Run core Windows security tests",
+        "Verify Windows Runtime shutdown through owned IPC",
+        "Run plugin Windows security tests",
+        "Run npm --prefix kun test -- --run tests/atomic-write.test.ts tests/builtin-tools.test.ts src/services/process-identity-async.test.ts tests/process-identity-async.windows.test.ts src/services/win32-pointer-driver.test.ts src/services/task-run-repository.test.ts src/services/task-controller.test.ts src/services/runtime-span-service.test.ts src/loop/task-run-recovery.test.ts",
+        "Post Run actions/setup-node@v7",
+        "Post Run actions/checkout@v7",
+        "Complete job"
+      ]
+    }
+  ],
+  "productionPackages": {
+    "schemaVersion": 1,
+    "mode": "exact-build",
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/release.yml",
+    "sourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "headRef": "refs/heads/main",
+    "workflowRef": "railwise-cn/railwise-ai/.github/workflows/release.yml@refs/heads/main",
+    "workflowSha": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+    "runId": 50973949199,
+    "runAttempt": 1,
+    "publicIdentity": {
+      "bundleId": "com.wangjiawei508.workgpt",
+      "packageName": "workwise",
+      "productName": "RailWise AI"
+    },
+    "artifacts": [
+      {
+        "name": "release-mac",
+        "id": 17514294464,
+        "digest": "sha256:2c4eaa0c3e830e6c6a63af6f4f7c0e535d9ff0ccd7743b641187de9d2592ba70"
+      },
+      {
+        "name": "release-win",
+        "id": 17513316093,
+        "digest": "sha256:48bf885ba83511769f8591f84679ce327e14da347fcf98f6c8791584520916f6"
+      }
+    ],
+    "files": [
+      {
+        "name": "RailWise-AI-0.7.0-mac-arm64.dmg",
+        "platform": "darwin-arm64",
+        "artifact": "release-mac",
+        "size": 436768853,
+        "sha256": "7cfe336f4a81140d6a449eedf67a2348f1174e31398e5d194571829c6a350fe4"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-mac-arm64.zip",
+        "platform": "darwin-arm64",
+        "artifact": "release-mac",
+        "size": 444169633,
+        "sha256": "016cf77fe2d725971b5e42ad19bdbd2c9a2d3bbc50148bbc3dcdd82748889fdb"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-mac-x64.dmg",
+        "platform": "darwin-x64",
+        "artifact": "release-mac",
+        "size": 444969708,
+        "sha256": "fbf2f2641cb2d083a23ebb37551c54b8b53d9ca376610b1262c1739c8fc42ccb"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-mac-x64.zip",
+        "platform": "darwin-x64",
+        "artifact": "release-mac",
+        "size": 452689368,
+        "sha256": "2d6c54e72e25742c9fb3010f9741f6c17d2e4356780246916b01f29d0f7952a0"
+      },
+      {
+        "name": "latest-mac.yml",
+        "platform": "darwin",
+        "artifact": "release-mac",
+        "size": 839,
+        "sha256": "45f0e4d485282dbb1ec00148c76a75c885b74a70503273caead72e12439ff5bf"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-win-x64.exe",
+        "platform": "win32-x64",
+        "artifact": "release-win",
+        "size": 348052557,
+        "sha256": "f27c7345833c489d7430fd600cb56406b2a8ed7511c466ceb20f64f5602e78a7"
+      },
+      {
+        "name": "RailWise-AI-0.7.0-win-x64.exe.blockmap",
+        "platform": "win32-x64",
+        "artifact": "release-win",
+        "size": 356330,
+        "sha256": "ff9f836cf1155525d8ce631275e8b738e4ce1c27ae5c64850304ca4b621e37ce"
+      },
+      {
+        "name": "latest.yml",
+        "platform": "win32-x64",
+        "artifact": "release-win",
+        "size": 355,
+        "sha256": "02b0303618d59d91a6a583ae695439657849c781be2184bb4302b2d1d181d7ac"
+      }
+    ]
+  }
+}
