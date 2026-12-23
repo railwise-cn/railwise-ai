@@ -7,7 +7,7 @@ import { ReleaseHighlights } from './ReleaseHighlights'
 
 afterEach(() => vi.unstubAllGlobals())
 
-it.each(['0.5.9', '0.5.10', '0.5.11', '0.5.12', '0.6.0', '0.6.1'])('presents the %s highlights once and supports dismissal', async (version) => {
+it.each(['0.5.9', '0.5.10', '0.5.11', '0.5.12', '0.6.0', '0.6.1', '0.7.0', '0.7.1'])('presents the %s highlights once, opens in-app modal, and supports dismissal', async (version) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   await i18n.changeLanguage('zh')
   const getAppVersion = vi.fn(async () => '0.5.8')
@@ -30,8 +30,17 @@ it.each(['0.5.9', '0.5.10', '0.5.11', '0.5.12', '0.6.0', '0.6.1'])('presents the
     expect(container.textContent).toContain(`本版更新 · ${version}`)
     expect(storage.has(`railwise.release-highlights.${version}`)).toBe(false)
 
-    await act(async () => container.querySelector('button')?.click())
+    // Clicking "查看更新说明" opens the in-app structured dialog instead of immediately bouncing to external browser
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="release-highlights-open-modal"]')?.click())
+    const modal = container.querySelector('[data-testid="release-highlights-modal"]')
+    expect(modal).not.toBeNull()
+    expect(modal?.textContent).toContain(`RailWise AI v${version}`)
+    expect(openExternal).not.toHaveBeenCalled()
+
+    // Clicking the secondary online link inside modal opens external changelog
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="release-highlights-external-link"]')?.click())
     expect(openExternal).toHaveBeenCalledWith('https://www.railwise.cn/products/railwise-ai/#download')
+
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="关闭本版更新"]')?.click())
     expect(container.textContent).toBe('')
     expect(storage.get(`railwise.release-highlights.${version}`)).toBe('1')

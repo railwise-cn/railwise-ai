@@ -10,6 +10,7 @@ import {
   looksLikeExternalCapabilityBlockedReply,
   looksLikeHallucinatedToolRecordReply,
   looksLikeProgressOnlyReply,
+  looksLikeUserConfirmationGateReply,
   looksLikeWebAccessFailureReply,
   promptRequiresExternalEffect,
   promptRequiresFileDeliverable,
@@ -373,5 +374,50 @@ describe('turn completion guard', () => {
     expect(promptRequiresFileDeliverable(prompt)).toBe(true)
     expect(looksLikeProgressOnlyReply('资料核读完成。现在编制报告初稿并写入工程工作区。')).toBe(true)
     expect(looksLikeProgressOnlyReply('报告初稿已完成并保存至 y7/04_严密平差报告/技术报告初稿.md。')).toBe(false)
+  })
+
+  it('does not force standalone file deliverables for ordinary Write Assistant prose requests', () => {
+    const writeProsePrompt = [
+      '[写作上下文]',
+      '当前文件: 监测报告.md',
+      '',
+      '[用户请求]',
+      '帮我整理这份监测报告第二章的核心逻辑，并起草一段背景说明。'
+    ].join('\n')
+    expect(promptRequiresFileDeliverable(writeProsePrompt)).toBe(false)
+
+    const writeExportPrompt = [
+      '[写作上下文]',
+      '当前文件: 监测报告.md',
+      '',
+      '[用户请求]',
+      '把当前文档导出为 Word 文件，或者帮我生成一份 15 页 PPT 演示文稿。'
+    ].join('\n')
+    expect(promptRequiresFileDeliverable(writeExportPrompt)).toBe(true)
+  })
+
+  it('does not misclassify substantive replies with polite closing offers or PPT confirmation gates as progress-only', () => {
+    const replyWithPoliteOffer = [
+      '## 第二章修改建议',
+      '',
+      '1. 补充监测周期与控制限值说明。',
+      '2. 明确沉降累计值与变化速率的对应关系。',
+      '',
+      '接下来如果你需要调整措辞，我可以继续帮你修改和补充。'
+    ].join('\n')
+    expect(looksLikeProgressOnlyReply(replyWithPoliteOffer)).toBe(false)
+
+    const pptConfirmationGate = [
+      '### PPT 大纲与视觉方案（共 12 页）',
+      '- 第 1 页：封面（地铁结构监测汇报）',
+      '- 第 2 页：工程概况与风险点',
+      '- 第 3-10 页：监测成果与趋势分析',
+      '',
+      '请确认以上大纲和页数配置，确认后我再开始生成最终 PPTX 文件。'
+    ].join('\n')
+    expect(looksLikeProgressOnlyReply(pptConfirmationGate)).toBe(false)
+    expect(looksLikeUserConfirmationGateReply(pptConfirmationGate)).toBe(true)
+
+    expect(looksLikeProgressOnlyReply('演示文稿已生成并保存至 outputs/report.pptx。接下来如需微调样式可以随时告诉我。')).toBe(false)
   })
 })

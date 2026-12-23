@@ -85,4 +85,13 @@ describe('static Markdown delivery notes', () => {
     expect([...host.querySelectorAll('a')].some(link => /^javascript:/i.test(link.href))).toBe(false)
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it('streams incremental text cleanly without per-character animated spans or glyph duplication', async () => {
+    const frames = ['a', 'a b', 'a b B', 'a b BBBCCC 正在整理写作内容。']
+    for (const frame of frames) {
+      await render({ text: frame, streaming: true })
+      expect(host.querySelectorAll('[data-sd-animate]')).toHaveLength(0)
+      expect(host.textContent?.trim()).toBe(frame)
+    }
+  })
 })

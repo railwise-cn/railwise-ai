@@ -857,12 +857,32 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }
     if (installed && skillNames !== undefined) {
       if (skills.status !== 'fulfilled') return 'unavailable'
-      const snapshot = installed.workspaceRoot
-        ? readMarketplaceSkillSnapshot(await runtimeRequest(
-          `/v1/skills?${new URLSearchParams({ scope: 'available', workspace: installed.workspaceRoot })}`, 'GET'
-        ).catch(() => undefined))
-        : readMarketplaceSkillSnapshot(skills.value, 'state')
-      return marketplaceSkillReadiness(snapshot, installed.artifact.location, skillNames)
+      const readReadiness = async (initialValue?: typeof skills.value) => {
+        const snapshot = installed.workspaceRoot
+          ? readMarketplaceSkillSnapshot(await runtimeRequest(
+            `/v1/skills?${new URLSearchParams({ scope: 'available', workspace: installed.workspaceRoot })}`, 'GET'
+          ).catch(() => undefined))
+          : readMarketplaceSkillSnapshot(initialValue, 'state')
+        return {
+          snapshot,
+          readiness: marketplaceSkillReadiness(snapshot, installed.artifact.location, skillNames)
+        }
+      }
+      let current = await readReadiness(skills.value)
+      const shadowedByDifferentRoot = Boolean(
+        current.snapshot?.skills?.some(
+          (entry) => skillNames.includes(entry.id) || skillNames.includes(entry.name)
+        )
+      )
+      if (current.readiness === 'pending' && !shadowedByDifferentRoot) {
+        for (const delayMs of [150, 350]) {
+          await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs))
+          const refreshed = await notifySkillsChanged().catch(() => undefined)
+          current = await readReadiness(refreshed)
+          if (current.readiness !== 'pending') break
+        }
+      }
+      return current.readiness
     }
   }
 

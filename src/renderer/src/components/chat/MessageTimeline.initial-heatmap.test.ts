@@ -30,10 +30,11 @@ describe('MessageTimeline initial heatmap empty hero routing', () => {
     await i18n.changeLanguage('en')
   })
 
-  it('shows the RailWise AI Runtime heatmap for eligible initial chat states', () => {
+  it('shows the Chat Launchpad with collapsible usage stats for eligible initial chat states', () => {
     const html = renderHero()
 
-    expect(html).toContain('RailWise AI Runtime usage')
+    expect(html).toContain('What would you like to accomplish today?')
+    expect(html).toContain('View usage &amp; activity')
     expect(html).not.toContain('Start a new conversation')
   })
 
@@ -44,7 +45,7 @@ describe('MessageTimeline initial heatmap empty hero routing', () => {
     expect(offlineHtml).toContain('ds-work-logo')
     expect(renderHero({ hasWorkspace: false })).toContain('Choose working directory')
     const clawHtml = renderHero({ route: 'claw' })
-    expect(clawHtml).toContain('Start a conversation with this assistant')
+    expect(clawHtml).toContain('Connect your phone to continue conversations anywhere')
     expect(clawHtml).toContain('ds-claw-empty-work-logo')
     expect(clawHtml).toContain('ds-work-logo')
     expect(clawHtml).not.toContain('RailWise AI Runtime usage')

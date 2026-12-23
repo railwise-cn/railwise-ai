@@ -4,11 +4,11 @@ import { isGitHubMcpServer } from '@shared/github-connector'
 import { currentMcpConnectionCheck } from '@shared/mcp-connection-check'
 import { ENGINEERING_FEATURED_PACKAGE_IDS, OPTIONAL_ENGINEERING_SKILLS, isCatalogInstallable } from '@shared/engineering-marketplace'
 import { declaredMarketplaceSkills, isMarketplaceSkillWorkspace, marketplaceLoadedSkills, marketplaceSkillReadiness, readMarketplaceSkillSnapshot, type MarketplaceSkillReadiness } from '@shared/marketplace-skill-readiness'
-import { ProductIcon } from './ProductIcon'
 import type { ReactElement, ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -60,12 +60,13 @@ import { marketplaceNeedsConfiguration, marketplacePackageDelivery, marketplaceP
 import { ConnectorCatalog } from './connectors/ConnectorCatalog'
 import { SidebarTitlebarToggleButton } from './sidebar/SidebarPrimitives'
 import { AccessibleSelect } from './ui/AccessibleSelect'
+import { CapabilityGlyph } from './ui/CapabilityGlyph'
 
 export * from './plugin-marketplace-compat'
 
 type StatusFilter = 'recommended' | 'all' | 'installed' | 'updates' | 'configuration'
 type MarketplaceView = 'connectors' | 'skills' | 'plugins'
-type AudienceFilter = 'official' | 'personal' | 'team'
+type AudienceFilter = 'official' | 'personal'
 type SkillBrowseFilter = 'overview' | 'workwise' | 'personal' | 'project' | 'integrations' | 'attention'
 type SkillGroupCounts = Record<Exclude<SkillBrowseFilter, 'overview'>, number>
 type Text = (key: string, fallback: string, values?: Record<string, unknown>) => string
@@ -75,7 +76,7 @@ type SourceDraft = {
   type: 'github' | 'git' | 'https' | 'local' | 'project'
   name: string
   location: string
-  scope: 'user' | 'workspace' | 'team'
+  scope: 'user' | 'workspace'
   defaultBranch: string
   requiresToken: boolean
   token: string
@@ -160,12 +161,41 @@ function isManagedInstalled(item: MarketplacePackageV1): boolean {
   return item.installation.mode === 'system-managed' && item.installation.installedByDefault
 }
 
+function hasSkillComponent(item: MarketplacePackageV1): boolean {
+  return item.components.some((component) => component.type === 'skill')
+}
+
+const NATIVE_CONNECTOR_PACKAGE_IDS = new Set(['browser-skill', 'dingtalk', 'cua-driver', 'lark-cli', 'lark-openapi-mcp'])
+
+function findLocalSkillForPackage(
+  item: MarketplacePackageV1,
+  localSkills: readonly SkillListItem[]
+): SkillListItem | undefined {
+  if (!localSkills.length) return undefined
+  const names = declaredMarketplaceSkills(item.components, item)
+  const expected = new Set<string>([item.id.trim().toLowerCase()])
+  for (const name of names ?? []) {
+    if (name.trim()) expected.add(name.trim().toLowerCase())
+  }
+  return localSkills.find((skill) => {
+    const id = skill.id.trim().toLowerCase()
+    const name = (skill.name || '').trim().toLowerCase()
+    return expected.has(id) || (Boolean(name) && expected.has(name))
+  })
+}
+
 function isInstalled(
   item: MarketplacePackageV1,
   installed: Map<string, InstalledPackageV1>,
-  servers: McpServerConfigV2[]
+  servers: McpServerConfigV2[],
+  localSkills: readonly SkillListItem[] = []
 ): boolean {
-  return installed.has(item.id) || isManagedInstalled(item) || Boolean(installedServerForPackage(item, servers))
+  return (
+    installed.has(item.id) ||
+    isManagedInstalled(item) ||
+    Boolean(installedServerForPackage(item, servers)) ||
+    Boolean(findLocalSkillForPackage(item, localSkills))
+  )
 }
 
 function hasUpdate(
@@ -175,7 +205,11 @@ function hasUpdate(
   diagnostic?: PluginUpdateDiagnosticV1
 ): boolean {
   if (!record || item.availability.status !== 'available' || !isCatalogInstallable(item)) return false
-  return diagnostic?.state === 'metadata-refresh' || diagnostic?.state === 'update-available'
+  return (
+    diagnostic?.state === 'metadata-refresh' ||
+    diagnostic?.state === 'update-available' ||
+    diagnostic?.state === 'runtime-drift'
+  )
 }
 
 function diagnosticLabel(diagnostic: PluginUpdateDiagnosticV1, text: Text): string {
@@ -240,7 +274,7 @@ function catalogSourceFromDraft(draft: SourceDraft): CatalogSourceV1 {
     name: draft.name.trim(),
     scope: draft.type === 'project' ? 'workspace' as const : draft.scope,
     location: draft.location.trim(),
-    trust: draft.scope === 'team' ? 'community' as const : 'unverified' as const,
+    trust: 'unverified' as const,
     searchable: true,
     auth: draft.requiresToken
       ? { type: 'token' as const, secretKey: `catalog.${id}.token` }
@@ -321,12 +355,7 @@ const FEATURED_PACKAGE_IDS = [
   'playwright-mcp',
   'context7-mcp',
   'markitdown',
-  // User-requested GitHub Skills shown directly in the featured catalog.
-  'browser-skill',
-  'blender-skills',
-  'video-shotcraft',
-  'diagram-design',
-  'arch-diagram-skill'
+  'officecli'
 ] as const
 
 function isFeaturedPackage(item: MarketplacePackageV1): boolean {
@@ -365,8 +394,7 @@ function marketplaceCategoryLabel(category: string, text: Text): string {
 
 function sourceAudience(source: CatalogSourceV1 | undefined, sourceId?: string): AudienceFilter {
   if (source?.id === 'workwise-official' || sourceId === 'workwise-official' || source?.trust === 'system' || source?.trust === 'official') return 'official'
-  if (source?.scope === 'user') return 'personal'
-  return 'team'
+  return 'personal'
 }
 
 function catalogCredentialStatusLabel(status: CatalogCredentialStatusV1 | undefined, text: Text): string {
@@ -448,11 +476,109 @@ export type PluginMarketplaceViewProps = {
   onToggleLeftSidebar?: () => void
 }
 
+type SkillCategoryFilter = 'all' | 'engineering' | 'documents' | 'creative' | 'dev'
+
+const SKILL_FEATURED_IDS = [
+  'ppt-master',
+  'di-bao-monitoring',
+  'operational-monitoring',
+  'tender-master',
+  'writing-agent',
+  'document-illustrator'
+] as const
+
+const SKILL_TRY_PROMPTS: Record<string, { zh: string; en: string }> = {
+  'ppt-master': {
+    zh: '请用 PPT Master 帮我规划并制作一份 12 页的地铁保护区监测阶段成果汇报 PPT。',
+    en: 'Use PPT Master to plan and create a 12-slide engineering monitoring briefing deck.'
+  },
+  'di-bao-monitoring': {
+    zh: '请依据 GB 50911-2013 为我起草一份地铁保护区盾构穿越第三方监测实施方案大纲。',
+    en: 'Draft a metro protection zone third-party monitoring scheme outline based on GB 50911-2013.'
+  },
+  'operational-monitoring': {
+    zh: '请结合运营期长期变形监测规范，帮我生成一份运营期结构沉降监测期报模板与限差核验清单。',
+    en: 'Generate an operational structural settlement monitoring report template and tolerance checklist.'
+  },
+  'rail-any-station-control-network': {
+    zh: '我想导入任意设站控制网观测数据进行预检与严密平差，请告诉我需要准备哪些文件。',
+    en: 'I want to import free-station control network observations for QA and adjustment. What files do I need?'
+  },
+  'tender-master': {
+    zh: '我将上传一份工程招标文件，请帮我提取评分标准、废标项并生成可追溯响应矩阵。',
+    en: 'I will attach a tender document. Please extract evaluation criteria and build a traceable response matrix.'
+  },
+  'writing-agent': {
+    zh: '请帮我从选题、大纲到成稿分阶段撰写一篇关于轨道交通智能监测技术路线的深度文章。',
+    en: 'Help me outline and draft an in-depth technical article on intelligent rail transit monitoring.'
+  },
+  'document-illustrator': {
+    zh: '请为我当前的监测技术报告规划 3 张风格统一的工程示意图与封面视觉方案。',
+    en: 'Plan 3 cohesive engineering diagrams and a cover illustration style for my technical report.'
+  },
+  'humanizer-zh': {
+    zh: '请帮我润色以下报告段落，去掉明显的 AI 腔并保持专业严谨的工程表达：',
+    en: 'Polish the following technical text to sound natural and authoritative while preserving technical accuracy:'
+  },
+  'nuwa-skill': {
+    zh: '请帮我把我们团队的工程监测评审方法论蒸馏成一个可复用的自定义 Skill。',
+    en: 'Distill our engineering review methodology into a reusable custom Skill.'
+  },
+  'video-shotcraft': {
+    zh: '请用 Video Shotcraft 为 RailWise AI 规划一段 45 秒的产品亮点介绍视频分镜。',
+    en: 'Use Video Shotcraft to storyboard a 45-second product highlight video for RailWise AI.'
+  },
+  'diagram-design': {
+    zh: '请帮我制作一张用于技术汇报的自动化监测系统架构 SVG 矢量图。',
+    en: 'Create a presentation-ready SVG architecture diagram for our automated monitoring system.'
+  },
+  'arch-diagram-skill': {
+    zh: '请分析当前工作区结构并生成一张可交互的系统架构图。',
+    en: 'Analyze the current workspace and generate an interactive system architecture diagram.'
+  },
+  'project-source-index': {
+    zh: '请盘点当前工作区里的所有工程资料、版本与缺失项，整理一份可追溯来源索引表。',
+    en: 'Audit all project documents in this workspace and compile a traceable source index.'
+  },
+  'monitoring-data-check': {
+    zh: '请检查我上传的监测数据表的单位、缺失值、重复记录与时序连续性，并生成统计图表。',
+    en: 'Validate units, missing values, duplicates, and continuity in my monitoring table and plot trends.'
+  },
+  'document-change-review': {
+    zh: '请对照基线版本和修改稿，逐条列出关键变更来源、冲突点与待确认事项。',
+    en: 'Compare the baseline and revised draft, listing key changes, conflicts, and open questions.'
+  },
+  'meeting-action-items': {
+    zh: '请从以下工程例会记录中提取已确认决议、责任人、截止时间与待确认风险项：',
+    en: 'Extract confirmed decisions, owners, deadlines, and open risks from these meeting notes:'
+  }
+}
+
+function skillCategoryBucket(item: MarketplacePackageV1): Exclude<SkillCategoryFilter, 'all'> {
+  const id = item.id
+  if (
+    ['di-bao-monitoring', 'operational-monitoring', 'rail-any-station-control-network', 'autocad-dwg-redraw', 'autocad-image-redraw'].includes(id) ||
+    item.categories?.includes('engineering')
+  ) {
+    return 'engineering'
+  }
+  if (
+    ['ppt-master', 'tender-master', 'writing-agent', 'humanizer-zh', 'antv-chart-skill'].includes(id) ||
+    item.categories?.includes('documents')
+  ) {
+    return 'documents'
+  }
+  if (['document-illustrator', 'video-shotcraft', 'blender-skills', 'diagram-design', 'arch-diagram-skill'].includes(id)) {
+    return 'creative'
+  }
+  return 'dev'
+}
+
 export function PluginMarketplaceView({
   leftSidebarCollapsed = false,
   onToggleLeftSidebar
 }: PluginMarketplaceViewProps = {}): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
   const text = useCallback<Text>((key, fallback, values) => {
     const translated = t(key, { defaultValue: fallback, ...values })
     return typeof translated === 'string' ? translated : fallback
@@ -494,7 +620,7 @@ export function PluginMarketplaceView({
   const [importOpen, setImportOpen] = useState(false)
   const [prepared, setPrepared] = useState<PreparedPluginImportV1 | null>(null)
   const [permissions, setPermissions] = useState<PermissionSelections>({})
-  const [scope, setScope] = useState<'user' | 'workspace' | 'team'>('user')
+  const [scope, setScope] = useState<'user' | 'workspace'>('user')
   const [oauth, setOauth] = useState<{
     serverId: string
     state: string
@@ -503,12 +629,36 @@ export function PluginMarketplaceView({
     callback: 'loopback' | 'manual'
   } | null>(null)
   const [viewMode, setViewMode] = useState<MarketplaceView>('skills')
+  const [skillsSubView, setSkillsSubView] = useState<'discover' | 'installed'>('discover')
+  const [skillCategoryFilter, setSkillCategoryFilter] = useState<SkillCategoryFilter>('all')
   const [connectionRefresh, setConnectionRefresh] = useState(0)
   const [skillFilter, setSkillFilter] = useState<SkillBrowseFilter>('overview')
 
   useEffect(() => {
+    setNotice(null)
+  }, [viewMode])
+
+  useEffect(() => {
     if (connectorTarget) { setViewMode('connectors'); setQuery(''); setDetailsOpen(false) }
   }, [connectorTarget])
+
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('zh')
+
+  const launchSkillInChat = useCallback((prompt: string) => {
+    const clean = prompt.trim()
+    if (!clean) return
+    setDetailsOpen(false)
+    useChatStore.getState().setRoute('chat')
+    window.dispatchEvent(new CustomEvent('workwise:chat-prefill-prompt', { detail: { prompt: clean } }))
+  }, [])
+
+  const tryPromptForPackage = useCallback((item: MarketplacePackageV1): string | undefined => {
+    const curated = SKILL_TRY_PROMPTS[item.id]
+    if (curated) return isZh ? curated.zh : curated.en
+    const firstExample = item.usage?.examples?.[0]?.trim()
+    if (firstExample) return firstExample
+    return undefined
+  }, [isZh])
 
   const installed = useMemo(
     () => new Map(installedPackages.map((item) => [item.packageId, item])),
@@ -574,7 +724,7 @@ export function PluginMarketplaceView({
     }
     const catalog = catalogResult.status === 'fulfilled' ? catalogResult.value : null
     const diagnostics = diagnosticsResult.status === 'fulfilled' ? diagnosticsResult.value : []
-    const blocked = diagnostics.filter((item) => item.state === 'runtime-drift' || item.state === 'unavailable')
+    const blocked = diagnostics.filter((item) => item.state === 'unavailable')
     const hasCatalog = catalogResult.status === 'fulfilled' && catalogResult.value.packages.length > 0
     if (failures.length > 0) {
       setNotice({
@@ -615,18 +765,43 @@ export function PluginMarketplaceView({
   }, [refresh])
 
   useEffect(() => window.workwise.onSkillsChanged(() => {
-    void window.workwise.listSkills(workspaceRoot || undefined)
-      .then((result) => {
-        if (result.ok) {
-          setSkills(result.skills)
-          setSkillCount(result.skills.length)
-          setSkillValidationErrors(result.validationErrors)
-        }
-      })
-      .catch(() => undefined)
+    void Promise.allSettled([
+      window.workwise.listSkills(workspaceRoot || undefined),
+      window.workwise.listInstalledPlugins(),
+      window.workwise.runtimeRequest?.(
+        `/v1/skills?${new URLSearchParams({ scope: 'available', workspace: workspaceRoot })}`, 'GET'
+      )
+    ]).then(([skillsResult, packagesResult, runtimeSkillsResult]) => {
+      if (skillsResult.status === 'fulfilled' && skillsResult.value?.ok) {
+        setSkills(skillsResult.value.skills)
+        setSkillCount(skillsResult.value.skills.length)
+        setSkillValidationErrors(skillsResult.value.validationErrors)
+      }
+      if (packagesResult.status === 'fulfilled') {
+        setInstalledPackages(packagesResult.value)
+      }
+      if (runtimeSkillsResult.status === 'fulfilled') {
+        setSkillSnapshot({
+          workspace: workspaceRoot,
+          snapshot: readMarketplaceSkillSnapshot(runtimeSkillsResult.value)
+        })
+      }
+    }).catch(() => undefined)
   }), [workspaceRoot])
 
-  const pluginEntries = useMemo(() => entries.filter(entry => productType(entry.package) !== 'connector'), [entries])
+  // Keep Plugins, Skills, and Connectors strictly mutually exclusive:
+  // - Connectors own productType==='connector' and NATIVE_CONNECTOR_PACKAGE_IDS
+  //   (Lark / DingTalk / BrowserSkill / CUA Driver).
+  // - Skills own all non-connector packages that ship a skill component.
+  // - Plugins own all remaining standalone tools, CLIs, and utilities.
+  const pluginEntries = useMemo(
+    () => entries.filter((entry) =>
+      productType(entry.package) !== 'connector' &&
+      !hasSkillComponent(entry.package) &&
+      !NATIVE_CONNECTOR_PACKAGE_IDS.has(entry.package.id)
+    ),
+    [entries]
+  )
   const categories = useMemo(() => {
     const available = new Set(
       pluginEntries
@@ -678,6 +853,8 @@ export function PluginMarketplaceView({
   )
   const connectorEntries = useMemo(() => entries.filter(entry => productType(entry.package) === 'connector'), [entries])
   const skillCatalogEntries = useMemo(() => entries.filter(entry => {
+    if (NATIVE_CONNECTOR_PACKAGE_IDS.has(entry.package.id)) return false
+    if (productType(entry.package) === 'connector') return false
     if (!entry.package.components.some(component => component.type === 'skill')) return false
     const needle = query.trim().toLowerCase()
     return !needle || [packageDisplayName(entry.package, text), packageDisplaySummary(entry.package, text), entry.package.id]
@@ -794,9 +971,7 @@ export function PluginMarketplaceView({
     const current = installed.get(value.package.id)
     setPrepared(value)
     setPermissions(reviewedPermissions(value.package, current))
-    setScope(current?.scope === 'workspace' || current?.scope === 'team' || current?.scope === 'user'
-      ? current.scope
-      : 'user')
+    setScope(current?.scope === 'workspace' ? 'workspace' : 'user')
     setImportOpen(false)
     setDetailsOpen(false)
   }, [installed])
@@ -846,8 +1021,13 @@ export function PluginMarketplaceView({
     setBusy(`prepared:${prepared.id}`)
     try {
       const current = installed.get(prepared.package.id)
+      const diagnostic = diagnosticMap.get(prepared.package.id)
+      const permissionOnlyUpdate =
+        current?.version === prepared.package.version &&
+        prepared.format === 'catalog' &&
+        diagnostic?.state !== 'runtime-drift'
       let skillRuntime: MarketplaceSkillReadiness | undefined
-      if (current?.version === prepared.package.version && prepared.format === 'catalog') {
+      if (permissionOnlyUpdate) {
         await window.workwise.updatePluginPermissions({
           packageId: prepared.package.id,
           expectedCurrentVersion: current.version,
@@ -882,9 +1062,8 @@ export function PluginMarketplaceView({
       await window.workwise.cancelPluginImport(prepared.id).catch(() => false)
       setPrepared(null)
       const name = packageDisplayName(prepared.package, text)
-      const permissionUpdate = current?.version === prepared.package.version && prepared.format === 'catalog'
       const fromMirror = prepared.format === 'catalog' && marketplacePackageDelivery(prepared.package) === 'railwise'
-      const confirmation = permissionUpdate
+      const confirmation = permissionOnlyUpdate
         ? text('pluginUnifiedPermissionsUpdated', '{{name}} permissions updated.', { name })
         : fromMirror && !marketplaceHasBundledPayload(prepared.package)
           ? text('pluginDeliveryRailWiseInstalled', '{{name}} was downloaded from RailWise, verified, and installed.', { name })
@@ -1078,7 +1257,7 @@ export function PluginMarketplaceView({
       return
     }
     const diagnostic = diagnosticMap.get(item.id)
-    if (diagnostic && ['runtime-drift', 'unavailable'].includes(diagnostic.state)) {
+    if (diagnostic?.state === 'unavailable') {
       setSelectedKey(packageKey(entry))
       setDetailsOpen(true)
       return
@@ -1209,6 +1388,46 @@ export function PluginMarketplaceView({
             )}
           </div>
 
+        {viewMode === 'skills' ? (() => {
+          const discoverTotal = OPTIONAL_ENGINEERING_SKILLS.length +
+            skillCatalogEntries.filter(entry => !OPTIONAL_ENGINEERING_SKILLS.some(skill => skill.id === entry.package.id)).length
+          return (
+            <div className="mt-3 flex items-center justify-between gap-3 border-b border-ds-border">
+              <div
+                className="flex min-w-0 items-center gap-1"
+                role="tablist"
+                data-testid="skills-subview-tabs"
+                aria-label={text('pluginSkillsSubtabsLabel', 'Skills view')}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="skills-subtab-discover"
+                  aria-selected={skillsSubView === 'discover'}
+                  onClick={() => setSkillsSubView('discover')}
+                  className={`h-9 shrink-0 whitespace-nowrap border-b-2 px-2.5 text-[12px] font-medium transition ${
+                    skillsSubView === 'discover' ? 'border-accent text-ds-ink' : 'border-transparent text-ds-muted hover:text-ds-ink'
+                  }`}
+                >
+                  {text('connectorHubSkillCatalog', 'Discover skills')} <span className="text-[11px] text-ds-faint">{discoverTotal}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="skills-subtab-installed"
+                  aria-selected={skillsSubView === 'installed'}
+                  onClick={() => setSkillsSubView('installed')}
+                  className={`h-9 shrink-0 whitespace-nowrap border-b-2 px-2.5 text-[12px] font-medium transition ${
+                    skillsSubView === 'installed' ? 'border-accent text-ds-ink' : 'border-transparent text-ds-muted hover:text-ds-ink'
+                  }`}
+                >
+                  {text('pluginFilterInstalled', 'Installed')} <span className="text-[11px] text-ds-faint">{skills.length}</span>
+                </button>
+              </div>
+            </div>
+          )
+        })() : null}
+
         {viewMode === 'plugins' ? <>
           <InstalledPluginStrip entries={installedEntries} text={text} onSelect={(entry) => {
             setSelectedKey(packageKey(entry))
@@ -1242,7 +1461,10 @@ export function PluginMarketplaceView({
               })}
             </span>
           </div>
-          {filtersOpen ? <div className="plugin-hub-grid-3 mt-2 gap-2 rounded-lg border border-ds-border bg-ds-subtle/40 p-2">
+          {filtersOpen ? (() => {
+            const hasCustomSources = sources.some((source) => sourceAudience(source, source.id) !== 'official')
+            const showAudienceToggle = hasCustomSources || audienceFilter !== 'official'
+            return <div className={`${showAudienceToggle ? 'plugin-hub-grid-3' : 'plugin-hub-grid-2'} mt-2 gap-2 rounded-lg border border-ds-border bg-ds-subtle/40 p-2`}>
             <AccessibleSelect
               value={categoryFilter}
               onChange={setCategoryFilter}
@@ -1263,14 +1485,14 @@ export function PluginMarketplaceView({
                 ...sources.filter((source) => source.searchable).map((source) => ({ value: source.id, label: sourceLabel(source, source.id, text) }))
               ]}
             />
-            <div className="flex h-9 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={text('pluginUnifiedAudience', 'Catalog audience')}>
+            {showAudienceToggle ? <div className="flex h-9 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={text('pluginUnifiedAudience', 'Catalog audience')}>
               {([
                 ['official', text('pluginAudienceOfficial', 'Official')],
-                ['personal', text('pluginAudiencePersonal', 'Personal')],
-                ['team', text('pluginAudienceTeam', 'Team')]
+                ['personal', text('pluginAudiencePersonal', 'Custom')]
               ] as Array<[AudienceFilter, string]>).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={audienceFilter === value} onClick={() => setAudienceFilter(value)} className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-2.5 text-[11.5px] font-medium transition ${audienceFilter === value ? 'bg-ds-card text-ds-ink shadow-sm' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'}`}>{label}</button>)}
-            </div>
-          </div> : null}
+            </div> : null}
+          </div>
+          })() : null}
         </> : null}
         </div>
       </header>
@@ -1300,43 +1522,263 @@ export function PluginMarketplaceView({
             setSelectedKey(packageKey(entry)); setDetailsOpen(true)
           }}
           onRefresh={() => refresh()}
-        /> : viewMode === 'skills' ? (
-          <>
-          <section className="mx-auto w-full max-w-[1040px] px-5 pt-5 md:px-7" aria-label={text('engineeringSkillSelection', 'Engineering skills')}>
-            <h2 className="mb-2 text-[14px] font-semibold">{text('engineeringSkillSelection', 'Engineering skills')}</h2>
-            <div className="plugin-hub-grid-2 gap-3">{OPTIONAL_ENGINEERING_SKILLS.filter(skill => !query || `${skill.name} ${skill.summary}`.toLowerCase().includes(query.toLowerCase())).map(skill => {
-              const added = skills.some(item => item.id === skill.id || item.name === skill.id)
-              const actionLabel = added ? text('pluginInstalled', 'Installed') : busy === `skill:${skill.id}` ? text('pluginInstalling', 'Installing…') : text('pluginUnifiedInstall', 'Install')
-              return <article key={skill.id} className="flex items-start justify-between gap-3 rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/35"><div className="flex min-w-0 items-start gap-3"><span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent"><Sparkles className="h-4 w-4" /></span><div className="min-w-0"><h3 className="text-[13.5px] font-semibold text-ds-ink">{skill.name}</h3><p className="mt-1 text-[12px] leading-5 text-ds-muted">{skill.summary}</p></div></div><button type="button" data-testid={`skill-action-${skill.id}`} aria-label={`${actionLabel} ${skill.name}`} disabled={added || busy === `skill:${skill.id}`} onClick={() => void installEngineeringSkill(skill.id)} className="h-8 shrink-0 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-ds-hover disabled:opacity-50">{actionLabel}</button></article>
-            })}</div>
-          </section>
-          {skillCatalogEntries.length ? <section className="mx-auto w-full max-w-[1040px] px-5 pt-5 md:px-7" aria-label={text('connectorHubSkillCatalog', 'Discover skills')}>
-            <h2 className="mb-2 text-[14px] font-semibold">{text('connectorHubSkillCatalog', 'Discover skills')}</h2>
-            <div className="plugin-hub-grid-2">{skillCatalogEntries.filter(entry => !OPTIONAL_ENGINEERING_SKILLS.some(skill => skill.id === entry.package.id)).map(entry => {
-              const record = installed.get(entry.package.id)
-              return <PluginRow key={packageKey(entry)} entry={entry} installed={record} skillRuntime={runtimeStateForSkill(entry.package)} diagnostic={diagnosticMap.get(entry.package.id)} reviewSha256={entry.reviewSha256} server={installedServerForPackage(entry.package, mcpServers)} busy={busy === packageKey(entry) || busy === `promote:${entry.package.id}`} text={text} onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }} onAction={() => void invokePrimaryAction(entry)} onPromoteGlobal={record?.scope === 'workspace' ? () => void promoteToGlobal(entry, record) : undefined} />
-            })}</div>
-          </section> : null}
-          <LocalSkillsList
-            skills={visibleSkills}
-            allSkills={skills}
-            totalIndexed={skillCount}
-            totalMatches={matchingSkills.length}
-            filter={skillFilter}
-            groupCounts={skillGroupCounts}
-            query={query}
-            validationErrors={skillValidationErrors}
-            duplicateNames={duplicateSkillNames}
-            text={text}
-            onFilter={setSkillFilter}
-            onRefresh={() => void refresh(true)}
-            onOpenSource={(skill) => {
-              const url = skillSourceUrl(skill)
-              if (url) void window.workwise.openExternal(url)
-            }}
-          />
-          </>
-        ) : loading && entries.length === 0 ? (
+        /> : viewMode === 'skills' ? (() => {
+          const allDiscoverEntries = skillCatalogEntries.filter(
+            entry => !OPTIONAL_ENGINEERING_SKILLS.some(skill => skill.id === entry.package.id)
+          )
+          const upstreamCommunityEntries = allDiscoverEntries.filter(
+            entry => entry.package.installation.mode === 'upstream-only'
+          )
+          const officialDiscoverEntries = allDiscoverEntries.filter(
+            entry => entry.package.installation.mode !== 'upstream-only'
+          )
+          const showFeaturedShelf = !query.trim() && skillCategoryFilter === 'all'
+          const featuredEntries = showFeaturedShelf
+            ? SKILL_FEATURED_IDS
+                .map((id) => officialDiscoverEntries.find((entry) => entry.package.id === id))
+                .filter((entry): entry is MarketplaceCatalogPackageEntryV1 => Boolean(entry))
+            : []
+          const featuredIdSet = new Set(featuredEntries.map((entry) => entry.package.id))
+          const filteredOfficialEntries = officialDiscoverEntries.filter((entry) => {
+            if (showFeaturedShelf && featuredIdSet.has(entry.package.id)) return false
+            if (skillCategoryFilter === 'all') return true
+            return skillCategoryBucket(entry.package) === skillCategoryFilter
+          })
+          const filteredCommunityEntries = upstreamCommunityEntries.filter((entry) => {
+            if (skillCategoryFilter === 'all') return true
+            return skillCategoryBucket(entry.package) === skillCategoryFilter
+          })
+          const matchingEngineeringSkills = OPTIONAL_ENGINEERING_SKILLS.filter((skill) => {
+            if (skillCategoryFilter !== 'all' && skillCategoryFilter !== 'engineering') return false
+            return !query || `${skill.name} ${skill.summary}`.toLowerCase().includes(query.toLowerCase())
+          })
+          const showLocalInDiscover = skillsSubView === 'discover' && Boolean(query.trim()) && matchingSkills.length > 0
+          const categoryPills: Array<{ id: SkillCategoryFilter; label: string }> = [
+            { id: 'all', label: text('pluginSkillsCatAll', '全部') },
+            { id: 'engineering', label: text('pluginSkillsCatEngineering', '工程监测') },
+            { id: 'documents', label: text('pluginSkillsCatDocuments', '文档与演示') },
+            { id: 'creative', label: text('pluginSkillsCatCreative', '视觉与创意') },
+            { id: 'dev', label: text('pluginSkillsCatDev', '开发与效率') }
+          ]
+          return skillsSubView === 'installed' ? (
+            <LocalSkillsList
+              skills={visibleSkills}
+              allSkills={skills}
+              totalIndexed={skillCount}
+              totalMatches={matchingSkills.length}
+              filter={skillFilter}
+              groupCounts={skillGroupCounts}
+              query={query}
+              validationErrors={skillValidationErrors}
+              duplicateNames={duplicateSkillNames}
+              text={text}
+              onFilter={setSkillFilter}
+              onRefresh={() => void refresh(true)}
+              onOpenSource={(skill) => {
+                const url = skillSourceUrl(skill)
+                if (url) void window.workwise.openExternal(url)
+              }}
+            />
+          ) : (
+            <div className="pb-10">
+              {/* Shelf 1: Curated Featured Picks */}
+              {featuredEntries.length > 0 ? (
+                <section
+                  data-testid="skills-featured-section"
+                  className="mx-auto w-full max-w-[1040px] px-5 pt-5 md:px-7"
+                  aria-label={text('pluginSkillsFeaturedTitle', '精选推荐')}
+                >
+                  <div className="mb-3 flex items-baseline justify-between gap-2">
+                    <div>
+                      <h2 className="text-[13.5px] font-semibold text-ds-ink">{text('pluginSkillsFeaturedTitle', '精选推荐')}</h2>
+                      <p className="mt-0.5 text-[11.5px] text-ds-muted">{text('pluginSkillsFeaturedDesc', '开箱即用的高频核心能力，点击「去使用」即可在对话中直接调用。')}</p>
+                    </div>
+                  </div>
+                  <div className="plugin-hub-grid-2 gap-3">
+                    {featuredEntries.map((entry) => {
+                      const record = installed.get(entry.package.id)
+                      const localSkill = findLocalSkillForPackage(entry.package, skills)
+                      const tryPrompt = tryPromptForPackage(entry.package)
+                      return (
+                        <PluginRow
+                          key={packageKey(entry)}
+                          entry={entry}
+                          installed={record}
+                          localSkill={localSkill}
+                          skillRuntime={runtimeStateForSkill(entry.package)}
+                          diagnostic={diagnosticMap.get(entry.package.id)}
+                          reviewSha256={entry.reviewSha256}
+                          server={installedServerForPackage(entry.package, mcpServers)}
+                          busy={busy === packageKey(entry) || busy === `promote:${entry.package.id}`}
+                          featured
+                          text={text}
+                          onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }}
+                          onAction={() => void invokePrimaryAction(entry)}
+                          onTry={tryPrompt ? () => launchSkillInChat(tryPrompt) : undefined}
+                          onPromoteGlobal={record?.scope === 'workspace' ? () => void promoteToGlobal(entry, record) : undefined}
+                        />
+                      )
+                    })}
+                  </div>
+                </section>
+              ) : null}
+
+              {/* Category filter pills */}
+              <div
+                data-testid="skills-category-pills"
+                className="mx-auto flex w-full max-w-[1040px] flex-wrap items-center gap-1.5 px-5 pt-5 md:px-7"
+                role="group"
+                aria-label={text('pluginSkillsCategoryFilterLabel', '按场景筛选技能')}
+              >
+                {categoryPills.map((pill) => {
+                  const active = skillCategoryFilter === pill.id
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      data-testid={`skills-cat-${pill.id}`}
+                      aria-pressed={active}
+                      onClick={() => setSkillCategoryFilter(pill.id)}
+                      className={`h-7 rounded-full border px-3 text-[11.5px] font-medium transition ${
+                        active
+                          ? 'border-accent/40 bg-accent/10 text-accent'
+                          : 'border-ds-border-muted bg-ds-card text-ds-muted hover:border-ds-border hover:text-ds-ink'
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Shelf 2: Engineering workflow skills */}
+              {matchingEngineeringSkills.length > 0 ? (
+                <section className="mx-auto w-full max-w-[1040px] px-5 pt-5 md:px-7" aria-label={text('engineeringSkillSelection', 'Engineering skills')}>
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <h2 className="text-[13px] font-semibold text-ds-ink">{text('engineeringSkillSelection', 'Engineering skills')}</h2>
+                    <span className="text-[11px] text-ds-faint">{matchingEngineeringSkills.length}</span>
+                  </div>
+                  <div className="plugin-hub-grid-2 gap-3">{matchingEngineeringSkills.map(skill => {
+                    const added = skills.some(item => item.id === skill.id || item.name === skill.id)
+                    const actionLabel = added ? text('pluginInstalled', 'Installed') : busy === `skill:${skill.id}` ? text('pluginInstalling', 'Installing…') : text('pluginUnifiedInstall', 'Install')
+                    const tryPrompt = SKILL_TRY_PROMPTS[skill.id]?.[isZh ? 'zh' : 'en']
+                    return (
+                      <article key={skill.id} className="flex items-start justify-between gap-3 rounded-xl border border-ds-border bg-ds-card px-4 py-3.5 transition hover:border-accent/40 hover:shadow-xs">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <CapabilityGlyph id={skill.id} size="lg" className="mt-0.5" />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <h3 className="truncate text-[13.5px] font-semibold text-ds-ink">{skill.name}</h3>
+                              {added ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" /> : null}
+                            </div>
+                            <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-ds-muted">{skill.summary}</p>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {added && tryPrompt ? (
+                            <button
+                              type="button"
+                              data-testid={`skill-try-${skill.id}`}
+                              onClick={() => launchSkillInChat(tryPrompt)}
+                              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-accent/35 bg-accent/10 px-2.5 text-[11.5px] font-semibold text-accent transition hover:bg-accent/15"
+                            >
+                              {text('pluginSkillTryAction', '去使用')}
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            data-testid={`skill-action-${skill.id}`}
+                            aria-label={`${actionLabel} ${skill.name}`}
+                            disabled={added || busy === `skill:${skill.id}`}
+                            onClick={() => void installEngineeringSkill(skill.id)}
+                            className={`inline-flex h-8 min-w-[70px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-3 text-[11.5px] font-semibold transition disabled:opacity-60 ${
+                              added
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : 'border-ds-border bg-ds-card text-ds-ink hover:border-accent/40 hover:bg-ds-hover'
+                            }`}
+                          >
+                            {actionLabel}
+                          </button>
+                        </div>
+                      </article>
+                    )
+                  })}</div>
+                </section>
+              ) : null}
+
+              {/* Shelf 3: More curated official skills */}
+              {filteredOfficialEntries.length > 0 ? (
+                <section className="mx-auto w-full max-w-[1040px] px-5 pt-5 md:px-7" aria-label={text('connectorHubSkillCatalog', 'Discover skills')}>
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <h2 className="text-[13px] font-semibold text-ds-ink">
+                      {showFeaturedShelf ? text('pluginSkillsMoreTitle', '更多技能') : text('connectorHubSkillCatalog', 'Discover skills')}
+                    </h2>
+                    <span className="text-[11px] text-ds-faint">{filteredOfficialEntries.length}</span>
+                  </div>
+                  <div className="plugin-hub-grid-2 gap-3">{filteredOfficialEntries.map(entry => {
+                    const record = installed.get(entry.package.id)
+                    const localSkill = findLocalSkillForPackage(entry.package, skills)
+                    const tryPrompt = tryPromptForPackage(entry.package)
+                    return <PluginRow key={packageKey(entry)} entry={entry} installed={record} localSkill={localSkill} skillRuntime={runtimeStateForSkill(entry.package)} diagnostic={diagnosticMap.get(entry.package.id)} reviewSha256={entry.reviewSha256} server={installedServerForPackage(entry.package, mcpServers)} busy={busy === packageKey(entry) || busy === `promote:${entry.package.id}`} text={text} onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }} onAction={() => void invokePrimaryAction(entry)} onTry={tryPrompt ? () => launchSkillInChat(tryPrompt) : undefined} onPromoteGlobal={record?.scope === 'workspace' ? () => void promoteToGlobal(entry, record) : undefined} />
+                  })}</div>
+                </section>
+              ) : null}
+
+              {/* Shelf 4: Community Extensions (Pinned Upstream Sources) */}
+              {filteredCommunityEntries.length > 0 ? (
+                <section
+                  data-testid="skills-community-upstream-section"
+                  className="mx-auto w-full max-w-[1040px] px-5 pt-7 md:px-7"
+                  aria-label={text('pluginCommunityUpstreamTitle', '社区扩展（外部开源源）')}
+                >
+                  <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-t border-ds-border-muted pt-5">
+                    <div>
+                      <h2 className="text-[13px] font-semibold text-ds-ink">{text('pluginCommunityUpstreamTitle', '社区扩展（外部开源源）')}</h2>
+                      <p className="mt-0.5 text-[11.5px] text-ds-muted">{text('pluginCommunityUpstreamDesc', '由开源社区维护，安装时直接从固定版本源校验拉取，许可证与运行依赖可在详情中核对。')}</p>
+                    </div>
+                    <span className="text-[11px] text-ds-faint">{filteredCommunityEntries.length}</span>
+                  </div>
+                  <div className="plugin-hub-grid-2 gap-3">{filteredCommunityEntries.map(entry => {
+                    const record = installed.get(entry.package.id)
+                    const localSkill = findLocalSkillForPackage(entry.package, skills)
+                    const tryPrompt = tryPromptForPackage(entry.package)
+                    return <PluginRow key={packageKey(entry)} entry={entry} installed={record} localSkill={localSkill} skillRuntime={runtimeStateForSkill(entry.package)} diagnostic={diagnosticMap.get(entry.package.id)} reviewSha256={entry.reviewSha256} server={installedServerForPackage(entry.package, mcpServers)} busy={busy === packageKey(entry) || busy === `promote:${entry.package.id}`} text={text} onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }} onAction={() => void invokePrimaryAction(entry)} onTry={tryPrompt ? () => launchSkillInChat(tryPrompt) : undefined} onPromoteGlobal={record?.scope === 'workspace' ? () => void promoteToGlobal(entry, record) : undefined} />
+                  })}</div>
+                </section>
+              ) : null}
+
+              {showLocalInDiscover ? (
+                <div className="mt-4 border-t border-ds-border-muted">
+                  <LocalSkillsList
+                    skills={visibleSkills}
+                    allSkills={skills}
+                    totalIndexed={skillCount}
+                    totalMatches={matchingSkills.length}
+                    filter={skillFilter}
+                    groupCounts={skillGroupCounts}
+                    query={query}
+                    validationErrors={skillValidationErrors}
+                    duplicateNames={duplicateSkillNames}
+                    text={text}
+                    onFilter={setSkillFilter}
+                    onRefresh={() => void refresh(true)}
+                    onOpenSource={(skill) => {
+                      const url = skillSourceUrl(skill)
+                      if (url) void window.workwise.openExternal(url)
+                    }}
+                  />
+                </div>
+              ) : null}
+              {featuredEntries.length === 0 && matchingEngineeringSkills.length === 0 && filteredOfficialEntries.length === 0 && filteredCommunityEntries.length === 0 && !showLocalInDiscover ? (
+                <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                  <Search className="h-7 w-7 text-ds-faint" />
+                  <p className="mt-3 text-[14px] font-medium text-ds-ink">{text('pluginUnifiedNoLocalSkills', 'No matching local Skills.')}</p>
+                </div>
+              ) : null}
+            </div>
+          )
+        })() : loading && entries.length === 0 ? (
           <div className="flex h-full items-center justify-center text-ds-muted">
             <Loader2 className="h-5 w-5 animate-spin" />
           </div>
@@ -1347,16 +1789,16 @@ export function PluginMarketplaceView({
           </div>
         ) : (
           <div className="mx-auto w-full max-w-[1040px] px-5 pb-8 md:px-7">
-            {!query && statusFilter === 'recommended' && categoryFilter === 'all' && audienceFilter === 'official' && sourceFilter === 'all' ? <section className="pt-5" aria-label={text('engineeringPluginSelection', 'Engineering essentials')}><h2 className="border-b border-ds-border pb-2 text-[13px] font-semibold">{text('engineeringPluginSelection', 'Engineering essentials')}</h2><div className="plugin-hub-grid-2">{entries.filter(entry => ENGINEERING_FEATURED_PACKAGE_IDS.some(id => id === entry.package.id)).map(entry => <PluginRow key={packageKey(entry)} entry={entry} installed={installed.get(entry.package.id)} skillRuntime={runtimeStateForSkill(entry.package)} diagnostic={diagnosticMap.get(entry.package.id)} reviewSha256={entry.reviewSha256} server={installedServerForPackage(entry.package, mcpServers)} busy={busy === packageKey(entry)} text={text} onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }} onAction={() => void invokePrimaryAction(entry)} />)}</div></section> : null}
+            {!query && statusFilter === 'recommended' && categoryFilter === 'all' && audienceFilter === 'official' && sourceFilter === 'all' ? <section className="pt-5" aria-label={text('engineeringPluginSelection', 'Engineering essentials')}><h2 className="mb-2.5 text-[13px] font-semibold text-ds-ink">{text('engineeringPluginSelection', 'Engineering essentials')}</h2><div className="plugin-hub-grid-2 gap-3">{pluginEntries.filter(entry => ENGINEERING_FEATURED_PACKAGE_IDS.some(id => id === entry.package.id)).map(entry => <PluginRow key={packageKey(entry)} entry={entry} installed={installed.get(entry.package.id)} localSkill={findLocalSkillForPackage(entry.package, skills)} skillRuntime={runtimeStateForSkill(entry.package)} diagnostic={diagnosticMap.get(entry.package.id)} reviewSha256={entry.reviewSha256} server={installedServerForPackage(entry.package, mcpServers)} busy={busy === packageKey(entry)} text={text} onSelect={() => { setSelectedKey(packageKey(entry)); setDetailsOpen(true) }} onAction={() => void invokePrimaryAction(entry)} />)}</div></section> : null}
             {visibleEntryGroups.map((group) => (
               <section key={group.category} className="pt-5">
-                <div className="flex h-8 items-center justify-between border-b border-ds-border">
+                <div className="mb-2.5 flex items-center justify-between">
                   <h2 className="text-[13px] font-semibold text-ds-ink">
                     {marketplaceCategoryLabel(group.category, text)}
                   </h2>
                   <span className="text-[11px] text-ds-faint">{group.packages.length}</span>
                 </div>
-                <div className="plugin-hub-grid-2">
+                <div className="plugin-hub-grid-2 gap-3">
                   {group.packages.map((entry) => {
                     const record = installed.get(entry.package.id)
                     return (
@@ -1392,6 +1834,7 @@ export function PluginMarketplaceView({
           diagnostic={diagnosticMap.get(selected.package.id)}
           source={sourceMap.get(selected.sourceId)}
           installed={installed.get(selected.package.id)}
+          localSkill={findLocalSkillForPackage(selected.package, skills)}
           skillRuntime={runtimeStateForSkill(selected.package)}
           runtimeSkills={runtimeSkills}
           checkingRuntimeSkills={checkingRuntimeSkills}
@@ -1406,6 +1849,7 @@ export function PluginMarketplaceView({
           onOpenSource={() => {
             if (isHttpUrl(selected.package.source.location)) void window.workwise.openExternal(selected.package.source.location)
           }}
+          onTryExample={(prompt) => launchSkillInChat(prompt)}
         />
       ) : null}
 
@@ -1518,7 +1962,10 @@ export function PluginMarketplaceView({
           prepared={prepared}
           selections={permissions}
           scope={scope}
-          permissionUpdate={installed.get(prepared.package.id)?.version === prepared.package.version}
+          permissionUpdate={
+            installed.get(prepared.package.id)?.version === prepared.package.version &&
+            diagnosticMap.get(prepared.package.id)?.state !== 'runtime-drift'
+          }
           workspaceAvailable={Boolean(workspaceRoot)}
           busy={busy === `prepared:${prepared.id}`}
           text={text}
@@ -1749,6 +2196,11 @@ function LocalSkillsList({
                     <span className="shrink-0 whitespace-nowrap rounded bg-ds-subtle px-1.5 py-0.5 text-[11px] font-medium text-ds-muted">
                       {skill.scope === 'project' ? text('pluginUnifiedScopeWorkspace', 'Workspace') : text('pluginUnifiedScopeUser', 'User')}
                     </span>
+                    {skill.id === 'browser-skill' ? (
+                      <span className="shrink-0 whitespace-nowrap rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
+                        {text('pluginSkillManagedByConnector', '由连接器托管')}
+                      </span>
+                    ) : null}
                     {duplicate ? <span className="shrink-0 whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">{text('pluginUnifiedSkillDuplicate', 'Duplicate')}</span> : null}
                     <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-semibold ${invalid ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
                       {invalid ? <CircleAlert className="h-3 w-3 shrink-0" /> : <CheckCircle2 className="h-3 w-3 shrink-0" />}
@@ -1816,16 +2268,6 @@ function ProductTypeBadge({ item, text }: { item: MarketplacePackageV1; text: Te
   return <span className="inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded px-1.5 text-[11px] font-medium text-ds-muted ring-1 ring-inset ring-ds-border">{productTypeLabel(type, text)}</span>
 }
 
-const iconToneClasses: Record<NonNullable<MarketplaceIconV1['tone']>, string> = {
-  blue: 'bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300',
-  teal: 'bg-teal-100 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300',
-  green: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
-  orange: 'bg-orange-100 text-orange-700 dark:bg-orange-950/50 dark:text-orange-300',
-  red: 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300',
-  violet: 'bg-violet-100 text-violet-700 dark:bg-violet-950/50 dark:text-violet-300',
-  slate: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-}
-
 export function fallbackPluginMonogram(item: MarketplacePackageV1): string {
   const source = item.name.trim() || item.id.trim()
   const latin = source.replace(/[^A-Za-z0-9]+/g, '').slice(0, 2).toUpperCase()
@@ -1837,25 +2279,19 @@ export function fallbackPluginMonogram(item: MarketplacePackageV1): string {
 function PluginIcon({ item, text, compact = false }: { item: MarketplacePackageV1; text: Text; compact?: boolean }): ReactElement {
   const [assetFailed, setAssetFailed] = useState(false)
   const configuredIcon = item.icon
-  const icon = configuredIcon && configuredIcon.value.trim()
-    ? configuredIcon
-    : {
-        kind: 'monogram' as const,
-        value: fallbackPluginMonogram(item),
-        tone: 'slate' as const,
-        alt: item.name
-      }
-  const size = compact ? 'h-9 w-9 text-[11px]' : 'h-10 w-10 text-[12px]'
-  const alt = icon.alt?.trim() || packageDisplayName(item, text)
-  if (icon.kind === 'asset' && /^(?:\/|\.\/)/i.test(icon.value) && !assetFailed) {
-    return <img src={icon.value} alt={alt} onError={() => setAssetFailed(true)} className={`${size} shrink-0 rounded-lg object-cover ring-1 ring-inset ring-black/10 dark:ring-white/10`} />
+  const size = compact ? 'h-7 w-7' : 'h-10 w-10'
+  const alt = configuredIcon?.alt?.trim() || packageDisplayName(item, text)
+  if (configuredIcon?.kind === 'asset' && /^(?:\/|\.\/)/i.test(configuredIcon.value) && !assetFailed) {
+    return <img src={configuredIcon.value} alt={alt} onError={() => setAssetFailed(true)} className={`${size} shrink-0 rounded-[10px] object-cover ring-1 ring-inset ring-black/10 dark:ring-white/10`} />
   }
-  // Catalog payloads can come from older or third-party sources. Keep a
-  // deterministic visible fallback when an unknown tone or broken asset is
-  // returned instead of leaving an empty icon slot.
-  const tone = icon.tone && iconToneClasses[icon.tone] ? icon.tone : 'slate'
-  const value = icon.kind === 'monogram' && icon.value.trim() ? icon.value.trim().slice(0, 3) : fallbackPluginMonogram(item)
-  return <span role="img" aria-label={alt} className={`inline-flex ${size} shrink-0 items-center justify-center rounded-lg font-bold ring-1 ring-inset ring-black/10 dark:ring-white/10 ${iconToneClasses[tone]}`}>{!configuredIcon?.value.trim() || assetFailed || icon.kind !== 'monogram' || !/[\p{L}\p{N}]/u.test(value) ? <ProductIcon name="plugins" className="h-5 w-5" aria-hidden="true" /> : value}</span>
+  return (
+    <CapabilityGlyph
+      id={item.id}
+      category={item.categories?.[0]}
+      size={compact ? 'sm' : 'lg'}
+      label={alt}
+    />
+  )
 }
 
 function InstalledPluginStrip({ entries, text, onSelect }: {
@@ -1871,18 +2307,22 @@ function InstalledPluginStrip({ entries, text, onSelect }: {
         <span className="text-[11px] text-ds-faint">{text('pluginUnifiedManageInstalled', 'Manage from plugin details')}</span>
       </div>
       <div className="mt-2 flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {entries.slice(0, 12).map((entry) => (
-          <button
-            key={packageKey(entry)}
-            type="button"
-            title={packageDisplayName(entry.package, text)}
-            aria-label={packageDisplayName(entry.package, text)}
-            onClick={() => onSelect(entry)}
-            className="shrink-0 rounded-lg p-0.5 transition hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-          >
-            <PluginIcon item={entry.package} text={text} compact />
-          </button>
-        ))}
+        {entries.slice(0, 12).map((entry) => {
+          const displayName = packageDisplayName(entry.package, text)
+          return (
+            <button
+              key={packageKey(entry)}
+              type="button"
+              title={displayName}
+              aria-label={displayName}
+              onClick={() => onSelect(entry)}
+              className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-ds-border-muted bg-ds-card pl-1 pr-2.5 text-[12px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-ds-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            >
+              <PluginIcon item={entry.package} text={text} compact />
+              <span className="max-w-[136px] truncate">{displayName}</span>
+            </button>
+          )
+        })}
       </div>
     </section>
   )
@@ -1917,14 +2357,23 @@ function packageStatusLabel(
   }
 }
 
-function PackageStatus({ item, installed, server, reviewSha256, diagnostic, text }: {
+function PackageStatus({ item, installed, localSkill, server, reviewSha256, diagnostic, text }: {
   item: MarketplacePackageV1
   installed?: InstalledPackageV1
+  localSkill?: SkillListItem
   server?: McpServerConfigV2
   reviewSha256?: string
   diagnostic?: PluginUpdateDiagnosticV1
   text: Text
 }): ReactElement {
+  if (!installed && !server && localSkill) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        {text('pluginFilterInstalled', 'Installed')}
+      </span>
+    )
+  }
   const status = marketplacePackageStatus(item, installed, server, diagnostic)
   const tone = status.tone === 'success' ? 'text-emerald-700 dark:text-emerald-300'
     : status.tone === 'attention' ? 'text-amber-700 dark:text-amber-300' : 'text-ds-muted'
@@ -1934,9 +2383,10 @@ function PackageStatus({ item, installed, server, reviewSha256, diagnostic, text
   </span>
 }
 
-function PrimaryAction({ item, installed, server, reviewSha256, diagnostic, busy, text, onClick }: {
+function PrimaryAction({ item, installed, localSkill, server, reviewSha256, diagnostic, busy, text, onClick }: {
   item: MarketplacePackageV1
   installed?: InstalledPackageV1
+  localSkill?: SkillListItem
   server?: McpServerConfigV2
   reviewSha256?: string
   diagnostic?: PluginUpdateDiagnosticV1
@@ -1947,13 +2397,28 @@ function PrimaryAction({ item, installed, server, reviewSha256, diagnostic, busy
   if (item.installation.mode === 'system-managed') return null
   const sourceOnly = item.availability.status === 'unavailable'
   if (sourceOnly && !isHttpUrl(item.source.location)) return null
-  const added = Boolean(installed || server || isManagedInstalled(item))
+  const addedByDiskSkill = Boolean(!installed && !server && localSkill)
+  const added = Boolean(installed || server || isManagedInstalled(item) || addedByDiskSkill)
   const update = hasUpdate(item, installed, reviewSha256, diagnostic)
-  const blocked = diagnostic && ['runtime-drift', 'unavailable'].includes(diagnostic.state)
-  const managesPermissions = isCatalogInstallable(item) && added && !update
+  const blocked = diagnostic?.state === 'unavailable'
+  const managesPermissions = isCatalogInstallable(item) && added && !update && !addedByDiskSkill
   const remote = item.components.some((component) => component.type === 'mcp' && component.runtime.kind === 'remote')
   const canAct = isCatalogInstallable(item) || remote || isHttpUrl(item.source.location)
   if (!canAct) return null
+  const itemName = packageDisplayName(item, text)
+  if (addedByDiskSkill && !sourceOnly) {
+    const installedLabel = text('pluginInstalled', 'Installed')
+    return (
+      <span
+        data-testid={`skill-installed-${item.id}`}
+        aria-label={`${installedLabel} ${itemName}`}
+        className="inline-flex h-8 min-w-[76px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 text-[11.5px] font-semibold text-emerald-700 dark:text-emerald-300"
+      >
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+        {installedLabel}
+      </span>
+    )
+  }
   const installLabel = item.installation.mode === 'upstream-only'
     ? text('pluginUnifiedInstallUpstream', 'Install from upstream') : text('pluginUnifiedInstall', 'Install')
   const label = sourceOnly ? text('pluginOpenSource', 'Open source') : blocked ? diagnosticLabel(diagnostic!, text) : update
@@ -1963,7 +2428,6 @@ function PrimaryAction({ item, installed, server, reviewSha256, diagnostic, busy
     : remote && !added ? text('pluginUnifiedConnect', 'Connect')
     : managesPermissions ? text('pluginUnifiedPermissions', 'Permissions')
     : text('pluginOpenSource', 'Open source')
-  const itemName = packageDisplayName(item, text)
   return (
     <button type="button" data-testid={`skill-action-${item.id}`} aria-label={`${label} ${itemName}`} disabled={busy || (!sourceOnly && Boolean(blocked))} onClick={(event) => { event.stopPropagation(); onClick() }} className="inline-flex h-8 min-w-[76px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[11.5px] font-semibold transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-50">
       {busy ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : sourceOnly || item.installation.mode === 'external' ? <ExternalLink className="h-3.5 w-3.5 shrink-0" /> : update ? <RefreshCw className="h-3.5 w-3.5 shrink-0" /> : managesPermissions ? <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" /> : <Download className="h-3.5 w-3.5 shrink-0" />}
@@ -1972,54 +2436,93 @@ function PrimaryAction({ item, installed, server, reviewSha256, diagnostic, busy
   )
 }
 
-function PluginRow({ entry, installed, skillRuntime, server, reviewSha256, diagnostic, busy, text, onSelect, onAction, onPromoteGlobal }: {
+function PluginRow({ entry, installed, localSkill, skillRuntime, server, reviewSha256, diagnostic, busy, featured = false, text, onSelect, onAction, onTry, onPromoteGlobal }: {
   entry: MarketplaceCatalogPackageEntryV1
   installed?: InstalledPackageV1
+  localSkill?: SkillListItem
   skillRuntime?: MarketplaceSkillReadiness
   server?: McpServerConfigV2
   reviewSha256?: string
   diagnostic?: PluginUpdateDiagnosticV1
   busy: boolean
+  featured?: boolean
   text: Text
   onSelect: () => void
   onAction: () => void
+  onTry?: () => void
   onPromoteGlobal?: () => void
 }): ReactElement {
   const item = entry.package
-  const delivery = marketplacePackageDelivery(item) !== 'upstream' ? packageDeliveryLabel(item, text) : undefined
+  const addedByDiskSkill = Boolean(!installed && !server && localSkill)
+  const isReady = Boolean(installed || server || isManagedInstalled(item) || addedByDiskSkill)
+  const hasPendingUpdate = hasUpdate(item, installed, reviewSha256, diagnostic)
+  const showTryButton = Boolean(onTry && isReady && !hasPendingUpdate && item.availability.status !== 'unavailable')
+  const showPrimaryAction = !showTryButton || Boolean(installed && item.permissions.length > 0)
   return (
-    <div data-marketplace-package={item.id} role="button" tabIndex={0} onClick={onSelect} onKeyDown={(event) => { if (event.key === 'Enter') onSelect() }} className="grid min-h-[96px] cursor-pointer grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 border-b border-ds-border px-1 py-3 hover:bg-ds-hover/60">
-      <PluginIcon item={item} text={text} />
-      <div className="min-w-0">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate text-[14px] font-semibold">{packageDisplayName(item, text)}</span>
-          <ProductTypeBadge item={item} text={text} />
-          {item.publisher.verified ? <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-label={text('pluginUnifiedVerified', 'Verified publisher')} /> : null}
-        </div>
-        <p className="mt-1 line-clamp-1 text-[12px] text-ds-muted">{packageDisplaySummary(item, text)}</p>
-        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ds-faint">
-          <span>{item.publisher.name}</span>
-          {delivery ? <span>{delivery}</span> : null}
-          {skillRuntime && item.id !== 'browser-skill' && !hasUpdate(item, installed, reviewSha256, diagnostic)
-            ? <span>{skillRuntimeLabel(skillRuntime, text)}</span>
-            : <PackageStatus item={item} installed={installed} server={server} diagnostic={diagnostic} reviewSha256={reviewSha256} text={text} />}
+    <div
+      data-marketplace-package={item.id}
+      role="button"
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={(event) => { if (event.key === 'Enter') onSelect() }}
+      className="group flex min-h-[104px] cursor-pointer items-start justify-between gap-3 rounded-xl border border-ds-border bg-ds-card px-4 py-3.5 transition hover:border-accent/40 hover:shadow-xs"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <PluginIcon item={item} text={text} />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="truncate text-[13.5px] font-semibold text-ds-ink group-hover:text-accent">
+              {packageDisplayName(item, text)}
+            </span>
+            {featured ? (
+              <span className="shrink-0 rounded-md bg-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                {text('pluginUnifiedFeatured', 'Featured')}
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-ds-muted">{packageDisplaySummary(item, text)}</p>
+          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ds-faint">
+            {addedByDiskSkill && showTryButton ? (
+              <span data-testid={`skill-installed-${item.id}`} className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                {text('pluginInstalled', 'Installed')}
+              </span>
+            ) : skillRuntime && item.id !== 'browser-skill' && !hasPendingUpdate
+              ? <span>{skillRuntimeLabel(skillRuntime, text)}</span>
+              : <PackageStatus item={item} installed={installed} localSkill={localSkill} server={server} diagnostic={diagnostic} reviewSha256={reviewSha256} text={text} />}
+          </div>
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {skillRuntime === 'different-workspace' && onPromoteGlobal ? (
-          <button
-            type="button"
-            data-testid={`skill-promote-${item.id}`}
-            aria-label={`${text('pluginPromoteGlobalShort', 'Use globally')} ${packageDisplayName(item, text)}`}
-            disabled={busy}
-            onClick={(event) => { event.stopPropagation(); onPromoteGlobal() }}
-            className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-[11.5px] font-semibold text-accent transition hover:bg-accent/15 disabled:opacity-50"
-          >
-            {text('pluginPromoteGlobalShort', 'Use globally')}
-          </button>
-        ) : null}
-        <PrimaryAction item={item} installed={installed} server={server} diagnostic={diagnostic} reviewSha256={reviewSha256} busy={busy} text={text} onClick={onAction} />
-        <ChevronRight className="h-4 w-4 shrink-0 text-ds-faint" />
+      <div className="flex shrink-0 flex-col items-end justify-between self-stretch">
+        <div className="flex shrink-0 items-center gap-1.5">
+          {skillRuntime === 'different-workspace' && onPromoteGlobal ? (
+            <button
+              type="button"
+              data-testid={`skill-promote-${item.id}`}
+              aria-label={`${text('pluginPromoteGlobalShort', 'Use globally')} ${packageDisplayName(item, text)}`}
+              disabled={busy}
+              onClick={(event) => { event.stopPropagation(); onPromoteGlobal() }}
+              className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-[11.5px] font-semibold text-accent transition hover:bg-accent/15 disabled:opacity-50"
+            >
+              {text('pluginPromoteGlobalShort', 'Use globally')}
+            </button>
+          ) : null}
+          {showTryButton && onTry ? (
+            <button
+              type="button"
+              data-testid={`skill-try-${item.id}`}
+              aria-label={`${text('pluginSkillTryAction', '去使用')} ${packageDisplayName(item, text)}`}
+              onClick={(event) => { event.stopPropagation(); onTry() }}
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-accent/35 bg-accent/10 px-2.5 text-[11.5px] font-semibold text-accent transition hover:bg-accent/15"
+            >
+              {text('pluginSkillTryAction', '去使用')}
+              <ArrowRight className="h-3 w-3" />
+            </button>
+          ) : null}
+          {showPrimaryAction ? (
+            <PrimaryAction item={item} installed={installed} localSkill={localSkill} server={server} diagnostic={diagnostic} reviewSha256={reviewSha256} busy={busy} text={text} onClick={onAction} />
+          ) : null}
+        </div>
       </div>
     </div>
   )
@@ -2043,10 +2546,11 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
   return <section className="border-b border-ds-border px-5 py-4"><h3 className="mb-2 text-[11px] font-semibold uppercase text-ds-faint">{title}</h3>{children}</section>
 }
 
-function DetailsDrawer({ entry, source, installed, skillRuntime, runtimeSkills, checkingRuntimeSkills, server, diagnostic, busy, text, onClose, onAction, onRollback, onPromoteGlobal, onRefreshSkillRuntime, onOpenSource }: {
+function DetailsDrawer({ entry, source, installed, localSkill, skillRuntime, runtimeSkills, checkingRuntimeSkills, server, diagnostic, busy, text, onClose, onAction, onRollback, onPromoteGlobal, onRefreshSkillRuntime, onOpenSource, onTryExample }: {
   entry: MarketplaceCatalogPackageEntryV1
   source?: CatalogSourceV1
   installed?: InstalledPackageV1
+  localSkill?: SkillListItem
   skillRuntime?: MarketplaceSkillReadiness
   runtimeSkills: ReturnType<typeof readMarketplaceSkillSnapshot>
   checkingRuntimeSkills: boolean
@@ -2060,6 +2564,7 @@ function DetailsDrawer({ entry, source, installed, skillRuntime, runtimeSkills, 
   onPromoteGlobal?: (record: InstalledPackageV1) => void
   onRefreshSkillRuntime: (enable: boolean) => void
   onOpenSource: () => void
+  onTryExample?: (prompt: string) => void
 }): ReactElement {
   const item = entry.package
   const delivery = packageDeliveryLabel(item, text)
@@ -2077,7 +2582,7 @@ function DetailsDrawer({ entry, source, installed, skillRuntime, runtimeSkills, 
           </div>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <PrimaryAction item={item} installed={installed} server={server} diagnostic={diagnostic} reviewSha256={entry.reviewSha256} busy={busy === packageKey(entry) || busy === `connect:${item.id}`} text={text} onClick={onAction} />
+          <PrimaryAction item={item} installed={installed} localSkill={localSkill} server={server} diagnostic={diagnostic} reviewSha256={entry.reviewSha256} busy={busy === packageKey(entry) || busy === `connect:${item.id}`} text={text} onClick={onAction} />
           {installed?.rollback.available ? (
             <button type="button" disabled={busy === `rollback:${item.id}`} onClick={() => onRollback(installed)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border px-3 text-[11.5px] font-semibold transition hover:bg-ds-hover disabled:opacity-50">
               <RotateCcw className="h-3.5 w-3.5" />{text('pluginUnifiedRollback', 'Rollback')}
@@ -2135,7 +2640,25 @@ function DetailsDrawer({ entry, source, installed, skillRuntime, runtimeSkills, 
         <DetailSection title={text('pluginUnifiedHowToUse', 'How to use')}>
           <p className="whitespace-pre-wrap text-[12px] leading-5 text-ds-muted">{item.usage.howToUse}</p>
           {item.usage.requirements?.length ? <p className="mt-2 text-[11px] text-ds-faint">{text('pluginUnifiedRequirements', 'Requirements')}: {item.usage.requirements.join(' · ')}</p> : null}
-          {item.usage.examples?.length ? <div className="mt-2 space-y-1.5">{item.usage.examples.map((example) => <code key={example} className="block rounded bg-ds-subtle px-2 py-1 text-[11px] text-ds-ink">{example}</code>)}</div> : null}
+          {item.usage.examples?.length ? (
+            <div className="mt-2.5 space-y-1.5">
+              {item.usage.examples.map((example) =>
+                onTryExample ? (
+                  <button
+                    key={example}
+                    type="button"
+                    onClick={() => onTryExample(example)}
+                    className="group flex w-full items-center justify-between gap-2 rounded-lg border border-ds-border-muted bg-ds-subtle/70 px-2.5 py-2 text-left text-[11.5px] leading-5 text-ds-ink transition hover:border-accent/40 hover:bg-accent/5"
+                  >
+                    <span className="min-w-0 flex-1">{example}</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-ds-faint transition group-hover:translate-x-0.5 group-hover:text-accent" />
+                  </button>
+                ) : (
+                  <code key={example} className="block rounded bg-ds-subtle px-2 py-1 text-[11px] text-ds-ink">{example}</code>
+                )
+              )}
+            </div>
+          ) : null}
         </DetailSection>
       ) : null}
       <DetailSection title={text('pluginUnifiedImplementation', 'Implementation')}>
@@ -2232,9 +2755,8 @@ function SourceDrawer({ sources, credentialStatuses, busy, text, workspaceAvaila
                 ariaLabel={text('pluginUnifiedScope', 'Scope')}
                 testId="plugins-source-scope"
                 options={[
-                  { value: 'user', label: text('pluginUnifiedScopeUser', 'User') },
-                  { value: 'workspace', label: text('pluginUnifiedScopeWorkspace', 'Workspace'), disabled: !workspaceAvailable },
-                  { value: 'team', label: text('pluginUnifiedScopeTeam', 'Team') }
+                  { value: 'user', label: text('pluginUnifiedScopeUser', 'This computer') },
+                  { value: 'workspace', label: text('pluginUnifiedScopeWorkspace', 'Current workspace'), disabled: !workspaceAvailable }
                 ]}
               />
             </div>
@@ -2292,13 +2814,13 @@ function ImportChoice({ icon, title, description, busy, onClick }: { icon: React
 function ReviewModal({ prepared, selections, scope, permissionUpdate, workspaceAvailable, busy, text, onSelection, onScope, onClose, onInstall }: {
   prepared: PreparedPluginImportV1
   selections: PermissionSelections
-  scope: 'user' | 'workspace' | 'team'
+  scope: 'user' | 'workspace'
   permissionUpdate: boolean
   workspaceAvailable: boolean
   busy: boolean
   text: Text
   onSelection: (permissionId: string, value: boolean) => void
-  onScope: (scope: 'user' | 'workspace' | 'team') => void
+  onScope: (scope: 'user' | 'workspace') => void
   onClose: () => void
   onInstall: () => void
 }): ReactElement {
@@ -2313,7 +2835,33 @@ function ReviewModal({ prepared, selections, scope, permissionUpdate, workspaceA
       {item.installation.mode === 'upstream-only' && !item.license ? <p className="mt-3 text-[12px] leading-5 text-amber-700 dark:text-amber-300">{text('pluginUnifiedUndeclaredLicenseNotice', 'The upstream repository has no declared license. Installation uses its pinned source version.')}</p> : null}
       {!prepared.compatibility.workwiseCompatible ? <div className="mt-3 flex gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-[12px] text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"><CircleAlert className="h-4 w-4 shrink-0" /><span>{prepared.compatibility.reasons.join(' ')}</span></div> : null}
       <div className="mt-4"><h3 className="text-[11px] font-semibold uppercase text-ds-faint">{text('pluginUnifiedPermissions', 'Permissions')}</h3><div className="mt-2 max-h-[230px] space-y-2 overflow-y-auto">{item.permissions.length ? item.permissions.map((permission) => <label key={permission.id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-ds-border p-3"><input type="checkbox" checked={Boolean(selections[permission.id])} onChange={(event) => onSelection(permission.id, event.target.checked)} className="mt-0.5 h-4 w-4" /><div><div className="text-[12px] font-medium">{permissionKindLabel(permission.kind, text)} · {permissionAccessLabel(permission.access, text)}</div><p className="mt-0.5 text-[11px] leading-4 text-ds-muted">{permissionDescription(permission, text)}</p></div></label>) : <p className="text-[12px] text-ds-faint">{text('pluginUnifiedNoPermissions', 'No additional permissions declared.')}</p>}</div></div>
-      <div className="mt-4"><h3 className="text-[11px] font-semibold uppercase text-ds-faint">{text('pluginUnifiedScope', 'Install scope')}</h3><div className="mt-2 inline-flex rounded-lg bg-ds-subtle p-1">{(['user', 'workspace', 'team'] as const).map((value) => <button key={value} type="button" disabled={(permissionUpdate && !(scope === 'workspace' && value === 'user')) || (value === 'workspace' && !workspaceAvailable)} onClick={() => onScope(value)} className={`h-8 rounded-md px-3 text-[11.5px] font-medium ${scope === value ? 'bg-ds-card shadow-sm' : 'text-ds-muted'} disabled:opacity-40`}>{text(`pluginUnifiedScope${value[0]!.toUpperCase()}${value.slice(1)}`, value)}</button>)}</div></div>
+      {(workspaceAvailable || scope === 'workspace') ? (
+        <details className="mt-4 text-[11.5px] text-ds-muted">
+          <summary className="cursor-pointer select-none font-medium text-ds-faint hover:text-ds-ink">
+            {text('pluginInstallAdvancedOptions', '高级选项')}
+          </summary>
+          <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-ds-border px-3 py-2 text-[12px] text-ds-ink">
+            <span>{text('pluginInstallCurrentWorkspaceOnly', '仅在当前工作区生效（默认本机全局可用）')}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={scope === 'workspace'}
+              data-testid="plugin-install-workspace-only"
+              disabled={permissionUpdate && scope !== 'workspace'}
+              onClick={() => onScope(scope === 'workspace' ? 'user' : 'workspace')}
+              className={`h-7 shrink-0 rounded-md border px-2.5 text-[11.5px] font-medium transition disabled:opacity-40 ${
+                scope === 'workspace'
+                  ? 'border-accent bg-accent/10 text-accent'
+                  : 'border-ds-border bg-ds-subtle text-ds-muted hover:bg-ds-hover'
+              }`}
+            >
+              {scope === 'workspace'
+                ? text('pluginInstallWorkspaceOnlyOn', '仅当前工作区')
+                : text('pluginInstallGlobalDefault', '本机全局')}
+            </button>
+          </div>
+        </details>
+      ) : null}
       {prepared.warnings.length ? <div className="mt-4 text-[11px] leading-4 text-amber-700 dark:text-amber-300">{prepared.warnings.join(' ')}</div> : null}
       <div className="mt-5 flex justify-end gap-2"><button type="button" onClick={onClose} className="h-9 rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{text('pluginUnifiedCancel', 'Cancel')}</button><button type="button" disabled={busy || !prepared.compatibility.workwiseCompatible} onClick={onInstall} className="inline-flex h-9 min-w-[96px] items-center justify-center gap-2 rounded-lg bg-accent px-3 text-[12px] font-semibold text-white transition hover:brightness-105 disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <><Check className="h-4 w-4" />{permissionUpdate ? text('pluginUnifiedApplyPermissions', 'Apply') : installLabel}</>}</button></div>
     </Modal>

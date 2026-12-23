@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react'
-import { Clock, Compass, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, PackageOpen, Presentation, RefreshCw, ShieldCheck, Sparkles, Target, TrainTrack } from 'lucide-react'
+import { Clock, Compass, FileInput, FilePenLine, FilePlus2, FileText, FolderOpen, ListTodo, PackageOpen, Presentation, RefreshCw, ShieldCheck, Sparkles, Target, TrainTrack } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkspaceEntry } from '@shared/workspace-file'
 import type { EngineeringSchemeTemplateKind } from '@shared/engineering-project-profile'
@@ -90,6 +90,7 @@ export function WriteWorkspaceStart({
   onAskAssistant,
   onCreateDraft,
   onCreatePresentation,
+  onImportDocument,
   onPickWorkspace,
   onRefreshWorkspace,
   workspaceName,
@@ -101,6 +102,7 @@ export function WriteWorkspaceStart({
   onAskAssistant: (prompt: string) => void
   onCreateDraft: (brief?: string) => void
   onCreatePresentation: (brief?: string) => void
+  onImportDocument?: () => void
   onPickWorkspace: () => void
   onRefreshWorkspace: () => void
   workspaceName: string
@@ -189,7 +191,7 @@ export function WriteWorkspaceStart({
                 {zh ? 'RailWise 工程方案模板（含规范校验与空白签署栏）' : 'RailWise Engineering Scheme Starters'}
               </span>
             </div>
-            <div className="grid gap-2.5 sm:grid-cols-3">
+            <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(195px,1fr))]">
               {RAILWISE_SCHEME_STARTERS.map((scheme) => {
                 const SchemeIcon = scheme.kind === 'di-bao-scheme'
                   ? ShieldCheck
@@ -206,15 +208,15 @@ export function WriteWorkspaceStart({
                     className="group flex flex-col items-start rounded-xl border border-accent/25 bg-accent/[0.04] px-3.5 py-3 text-left transition hover:border-accent/60 hover:bg-accent/[0.08] disabled:opacity-50"
                   >
                     <span className="flex w-full items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ds-ink group-hover:text-accent">
-                        <SchemeIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
-                        {zh ? scheme.titleZh : scheme.titleEn}
-                      </span>
-                      <span className="shrink-0 rounded-full bg-accent/12 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                      <SchemeIcon className="h-4 w-4 shrink-0 text-accent" />
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-accent/12 px-2 py-0.5 text-[10.5px] font-medium text-accent">
                         {zh ? scheme.badgeZh : scheme.badgeEn}
                       </span>
                     </span>
-                    <span className="mt-1.5 text-[11.5px] leading-4 text-ds-muted">
+                    <span className="mt-2 block text-[13px] font-semibold leading-5 text-ds-ink group-hover:text-accent">
+                      {zh ? scheme.titleZh : scheme.titleEn}
+                    </span>
+                    <span className="mt-1 text-[11.5px] leading-4 text-ds-muted">
                       {zh ? scheme.descZh : scheme.descEn}
                     </span>
                   </button>
@@ -314,10 +316,37 @@ export function WriteWorkspaceStart({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-ds-border-muted bg-ds-subtle/40 px-4 py-3">
-            <div className="text-[11.5px] font-semibold text-ds-faint">{t('writeStartWorkspacePath')}</div>
-            <div className="mt-1 break-all font-mono text-[11.5px] leading-5 text-ds-muted" title={workspacePathLabel}>
-              {workspacePathLabel}
+          <div className="rounded-2xl border border-ds-border-muted bg-ds-card/85 p-4">
+            <div className="text-[12.5px] font-semibold text-ds-ink">
+              {zh ? '快捷起步' : 'Quick actions'}
+            </div>
+            <p className="mt-1 text-[11.5px] leading-5 text-ds-muted">
+              {zh
+                ? '直接导入已有 Word / PDF 文档进入排版精修，或新建空白草稿开始写作。'
+                : 'Import an existing Word / PDF document for AI editing, or start from a blank page.'}
+            </p>
+            <div className="mt-3 flex flex-col gap-2">
+              {onImportDocument ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="write-start-import-doc"
+                  onClick={onImportDocument}
+                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:border-accent/40 hover:bg-ds-hover disabled:opacity-50"
+                >
+                  <FileInput className="h-3.5 w-3.5 text-accent" />
+                  <span>{zh ? '导入 Word / PDF 文档' : 'Import Word / PDF'}</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onCreateDraft('')}
+                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-accent/10 px-3 text-[12px] font-medium text-accent transition hover:bg-accent/15 disabled:opacity-50"
+              >
+                <FilePlus2 className="h-3.5 w-3.5" />
+                <span>{zh ? '新建空白文档' : 'New blank document'}</span>
+              </button>
             </div>
           </div>
         </aside>

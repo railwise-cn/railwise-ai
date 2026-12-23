@@ -5,7 +5,7 @@ import type {
   AgentProfileV1,
   WorkspaceTrustLevel
 } from '@shared/agent-workbench'
-import { AlertTriangle, Bot, Copy, Loader2, RefreshCw, Save } from 'lucide-react'
+import { AlertTriangle, Bot, ChevronDown, Copy, Loader2, RefreshCw, Save, SlidersHorizontal } from 'lucide-react'
 import { localizeAgentProfile } from '../lib/agent-profile-labels'
 import { AccessibleSelect } from './ui/AccessibleSelect'
 
@@ -70,6 +70,7 @@ export function AgentProfileCenter({ workspaceRoot, t }: AgentProfileCenterProps
   const [scope, setScope] = useState<'global' | 'workspace'>('workspace')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; message: string } | null>(null)
 
   const reload = useCallback(async (): Promise<void> => {
@@ -198,10 +199,24 @@ export function AgentProfileCenter({ workspaceRoot, t }: AgentProfileCenterProps
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-[13px] text-ds-muted">{isReadOnly ? t('agentCenterBuiltInReadOnly') : t('agentCenterEditable')}</div>
                 <div className="flex flex-wrap gap-2">
-                  {selected ? <button type="button" onClick={cloneSelected} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-ds-border px-3 py-2 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"><Copy className="h-3.5 w-3.5" />{t('agentCenterClone')}</button> : null}
-                  <button type="button" disabled={isReadOnly || saving} onClick={() => void save()} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-3 py-2 text-[12px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-                    {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}{t('agentCenterSave')}
-                  </button>
+                  {isReadOnly && selected ? (
+                    <button
+                      type="button"
+                      data-testid="agent-center-create-custom-btn"
+                      onClick={cloneSelected}
+                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-3.5 py-2 text-[12px] font-semibold text-white shadow-sm transition hover:brightness-105"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      {t('agentCenterCreateCustom')}
+                    </button>
+                  ) : (
+                    <>
+                      {selected ? <button type="button" onClick={cloneSelected} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-ds-border px-3 py-2 text-[12px] font-medium text-ds-ink hover:bg-ds-hover"><Copy className="h-3.5 w-3.5" />{t('agentCenterClone')}</button> : null}
+                      <button type="button" disabled={isReadOnly || saving} onClick={() => void save()} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-3 py-2 text-[12px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                        {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}{t('agentCenterSave')}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -213,14 +228,41 @@ export function AgentProfileCenter({ workspaceRoot, t }: AgentProfileCenterProps
                 <div className="text-[12px] text-ds-muted"><span>{t('agentCenterTrust')}</span><AccessibleSelect<WorkspaceTrustLevel> disabled={isReadOnly} ariaLabel={t('agentCenterTrust')} testId="settings-select-agent-profile-trust" className="mt-1" value={draft.trustLevel} options={TRUST_LEVELS.map((level) => ({ value: level, label: t(`agentCenterTrust_${level}`) }))} onChange={(trustLevel) => setDraft({ ...draft, trustLevel })} /></div>
               </div>
               <label className="block text-[12px] text-ds-muted">{t('agentCenterPrompt')}<textarea disabled={isReadOnly} className={`${inputClass} mt-1 min-h-[110px] resize-y`} value={draft.systemPrompt} onChange={(event) => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-[12px] text-ds-muted">{t('agentCenterTools')}<textarea disabled={isReadOnly} className={`${inputClass} mt-1 min-h-[85px] resize-y font-mono`} value={listText(draft.toolAllowlist)} onChange={(event) => setDraft({ ...draft, toolAllowlist: parseList(event.target.value) })} /></label>
-                <label className="text-[12px] text-ds-muted">{t('agentCenterMcp')}<textarea disabled={isReadOnly} className={`${inputClass} mt-1 min-h-[85px] resize-y font-mono`} value={listText(draft.mcpAllowlist)} onChange={(event) => setDraft({ ...draft, mcpAllowlist: parseList(event.target.value) })} /></label>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <label className="text-[12px] text-ds-muted">{t('agentCenterAttempts')}<input disabled={isReadOnly} type="number" min={1} max={128} className={`${inputClass} mt-1`} value={draft.budget.maxAttempts} onChange={(event) => setDraft({ ...draft, budget: { ...draft.budget, maxAttempts: Number(event.target.value) } })} /></label>
-                <label className="text-[12px] text-ds-muted">{t('agentCenterMinutes')}<input disabled={isReadOnly} type="number" min={1} max={1440} className={`${inputClass} mt-1`} value={Math.round(draft.budget.maxDurationMs / 60000)} onChange={(event) => setDraft({ ...draft, budget: { ...draft.budget, maxDurationMs: Number(event.target.value) * 60000 } })} /></label>
-                <label className="text-[12px] text-ds-muted">{t('agentCenterCost')}<input disabled={isReadOnly} type="number" min={0} step="0.1" className={`${inputClass} mt-1`} value={draft.budget.maxCostUsd ?? ''} onChange={(event) => setDraft({ ...draft, budget: { ...draft.budget, maxCostUsd: event.target.value ? Number(event.target.value) : undefined } })} /></label>
+              <div className="overflow-hidden rounded-xl border border-ds-border-muted bg-ds-subtle/40">
+                <button
+                  type="button"
+                  data-testid="agent-center-advanced-toggle"
+                  aria-expanded={advancedOpen}
+                  onClick={() => setAdvancedOpen((open) => !open)}
+                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-ds-ink transition hover:bg-ds-hover/70"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-ds-muted" />
+                    <span>{t('agentCenterAdvancedTitle')}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-2 text-[11px] font-normal text-ds-muted">
+                    <span>
+                      {t('agentCenterAdvancedSummary', {
+                        attempts: draft.budget.maxAttempts,
+                        minutes: Math.round(draft.budget.maxDurationMs / 60000)
+                      })}
+                    </span>
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
+                  </span>
+                </button>
+                {advancedOpen ? (
+                  <div className="space-y-3 border-t border-ds-border-muted p-3.5">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="text-[12px] text-ds-muted">{t('agentCenterTools')}<textarea disabled={isReadOnly} className={`${inputClass} mt-1 min-h-[85px] resize-y font-mono`} value={listText(draft.toolAllowlist)} onChange={(event) => setDraft({ ...draft, toolAllowlist: parseList(event.target.value) })} /></label>
+                      <label className="text-[12px] text-ds-muted">{t('agentCenterMcp')}<textarea disabled={isReadOnly} className={`${inputClass} mt-1 min-h-[85px] resize-y font-mono`} value={listText(draft.mcpAllowlist)} onChange={(event) => setDraft({ ...draft, mcpAllowlist: parseList(event.target.value) })} /></label>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label className="text-[12px] text-ds-muted">{t('agentCenterAttempts')}<input disabled={isReadOnly} type="number" min={1} max={128} className={`${inputClass} mt-1`} value={draft.budget.maxAttempts} onChange={(event) => setDraft({ ...draft, budget: { ...draft.budget, maxAttempts: Number(event.target.value) } })} /></label>
+                      <label className="text-[12px] text-ds-muted">{t('agentCenterMinutes')}<input disabled={isReadOnly} type="number" min={1} max={1440} className={`${inputClass} mt-1`} value={Math.round(draft.budget.maxDurationMs / 60000)} onChange={(event) => setDraft({ ...draft, budget: { ...draft.budget, maxDurationMs: Number(event.target.value) * 60000 } })} /></label>
+                      <label className="text-[12px] text-ds-muted">{t('agentCenterCost')}<input disabled={isReadOnly} type="number" min={0} step="0.1" className={`${inputClass} mt-1`} value={draft.budget.maxCostUsd ?? ''} onChange={(event) => setDraft({ ...draft, budget: { ...draft.budget, maxCostUsd: event.target.value ? Number(event.target.value) : undefined } })} /></label>
+                    </div>
+                  </div>
+                ) : null}
               </div>
               {notice ? <div className={`rounded-xl border px-3 py-2 text-[12px] ${notice.tone === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/20 dark:text-emerald-200' : 'border-red-300 bg-red-50 text-red-800 dark:bg-red-950/20 dark:text-red-200'}`}>{notice.message}</div> : null}
             </div>

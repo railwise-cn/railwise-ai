@@ -1,6 +1,7 @@
 import { beginEngineeringJourney, leaveEngineeringJourney, recordEngineeringJourneyFailure, recordEngineeringUsage } from './engineering-usage'
 import { EngineeringDrawer } from './EngineeringDrawer'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
+import { CapabilityGlyph } from '../ui/CapabilityGlyph'
 import { SurveyCollaborationPanel } from './SurveyCollaborationPanel'
 import { engineeringImportKind, type EngineeringImportKind } from './engineering-import'
 import {
@@ -2410,18 +2411,11 @@ export function EngineeringWorkspaceView({
                       </div>
                       <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                         {tierTemplates.map((tpl) => {
-                          const Icon =
-                            tier.id === 'deformation-monitoring'
-                              ? Activity
-                              : tier.id === 'construction-special'
-                                ? LineChart
-                                : tpl.taskType === 'leveling-network'
-                                  ? Compass
-                                  : LocateFixed
                           const badge = isZh
                             ? (tpl.badgeZh ?? tpl.standardCode ?? tpl.unit)
                             : (tpl.badgeEn ?? tpl.standardCode ?? tpl.unit)
                           const subtitle = isZh ? (tpl.subtitleZh ?? '') : (tpl.subtitleEn ?? '')
+                          const glyphId = tpl.scenarioId ?? tpl.id
                           return (
                             <button
                               key={tpl.id}
@@ -2430,9 +2424,11 @@ export function EngineeringWorkspaceView({
                               onClick={() => void createProject(tpl)}
                               className="engineering-studio-card group flex items-start gap-3 p-3.5 text-left transition hover:-translate-y-0.5 hover:border-accent/40 disabled:opacity-50"
                             >
-                              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent transition group-hover:bg-accent/15">
-                                <Icon className="h-4 w-4" />
-                              </span>
+                              <CapabilityGlyph
+                                id={glyphId}
+                                size="md"
+                                className="mt-0.5"
+                              />
                               <span className="min-w-0 flex-1">
                                 <span className="flex items-start justify-between gap-1.5">
                                   <span className="line-clamp-1 text-[12.5px] font-semibold text-ds-ink group-hover:text-accent">

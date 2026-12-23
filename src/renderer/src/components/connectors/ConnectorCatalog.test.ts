@@ -59,7 +59,7 @@ describe('ConnectorCatalog', () => {
     expect(container.textContent).toContain('Connecting an account does not approve business actions')
     expect(mocks.lark.mock.lastCall?.[0]).toMatchObject({ autoConnect: false, initialState: 'not_installed' })
     await click('Close connector details')
-    await click('Connect')
+    await click('Connect Feishu / Lark')
     expect(mocks.lark.mock.lastCall?.[0]).toMatchObject({ autoConnect: true })
     expect(container.textContent).toContain('Official Feishu connection flow')
   })

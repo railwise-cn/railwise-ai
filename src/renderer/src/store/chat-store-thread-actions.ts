@@ -114,6 +114,22 @@ type StoreActionContext = {
 }
 
 let drainingQueuedMessages = false
+let sseSubscriptionGeneration = 0
+
+function abortActiveSse(sseAbortRef: SseAbortRef): number {
+  sseSubscriptionGeneration += 1
+  sseAbortRef.current?.abort()
+  sseAbortRef.current = null
+  return sseSubscriptionGeneration
+}
+
+function attachSseSubscription(sseAbortRef: SseAbortRef, generation: number): AbortController | null {
+  if (generation !== sseSubscriptionGeneration) return null
+  sseAbortRef.current?.abort()
+  const ac = new AbortController()
+  sseAbortRef.current = ac
+  return ac
+}
 
 function engineeringThreadContentScore(thread: NormalizedThread): number {
   if (typeof thread.messageCount !== 'number') return 1
@@ -357,8 +373,7 @@ export function createThreadActions(
     if (!state.activeThreadId) return false
     const { activeThreadId } = state
     const p = getProvider()
-    sseAbortRef.current?.abort()
-    sseAbortRef.current = null
+    const sseGen = abortActiveSse(sseAbortRef)
     clearBusyWatchdog()
     set({ error: runtimeStreamRecoveringMessage() })
     try {
@@ -389,12 +404,14 @@ export function createThreadActions(
         : null
 
       const waitingForHuman = hasPendingHumanControl(blocks)
+      if (sseGen !== sseSubscriptionGeneration) return get().busy
       set((s) => ({
         activeThreadId,
         activeThreadGoal: goal ?? null,
         activeThreadTodos: todos ?? null,
         blocks,
         lastSeq: latestSeq,
+        lastAppliedDeltaSeq: latestSeq,
         liveReasoning: '',
         liveAssistant: '',
         error: busy && !waitingForHuman ? runtimeStreamRecoveringMessage() : null,
@@ -405,8 +422,8 @@ export function createThreadActions(
         queuedMessages: s.queuedMessages
       }))
 
-      const ac = new AbortController()
-      sseAbortRef.current = ac
+      const ac = attachSseSubscription(sseAbortRef, sseGen)
+      if (!ac) return get().busy
       const sink = buildThreadEventSink(set, get, { threadId: activeThreadId, signal: ac.signal, sinceSeq: latestSeq })
       if (recoveredTerminalTurn && latestTurnId) {
         const reason = terminalReasonForTurnSnapshot(latestTurnStatus, latestTurnError)
@@ -460,8 +477,7 @@ export function createThreadActions(
     const nextUnread = { ...get().unreadThreadIds }
     delete nextUnread[id]
 
-    sseAbortRef.current?.abort()
-    sseAbortRef.current = null
+    const sseGen = abortActiveSse(sseAbortRef)
     const p = getProvider()
     try {
       resetBusyRecoveryAttempts()
@@ -482,6 +498,7 @@ export function createThreadActions(
       const currentTurnUserId = busy
         ? latestUserMessageId ?? findLatestUserBlockId(blocks)
         : null
+      if (sseGen !== sseSubscriptionGeneration) return
       set({
         watchTurnCompletion: nextWatch,
         unreadThreadIds: nextUnread,
@@ -490,6 +507,7 @@ export function createThreadActions(
         activeThreadTodos: todos ?? null,
         blocks,
         lastSeq: latestSeq,
+        lastAppliedDeltaSeq: latestSeq,
         liveReasoning: '',
         liveAssistant: '',
         error: null,
@@ -504,8 +522,8 @@ export function createThreadActions(
         queuedMessages: []
       })
       syncTurnCompletionPoll(set, get)
-      const ac = new AbortController()
-      sseAbortRef.current = ac
+      const ac = attachSseSubscription(sseAbortRef, sseGen)
+      if (!ac) return
       const sink = buildThreadEventSink(set, get, { threadId: id, signal: ac.signal, sinceSeq: latestSeq })
       subscribeThreadEventsWithRecovery(p, id, latestSeq, sink, ac.signal, get)
       if (busy && !hasPendingHumanControl(blocks)) armBusyWatchdog(set, get)
@@ -553,8 +571,12 @@ export function createThreadActions(
     }
     const p = getProvider()
     if (get().route === 'write') {
-      const writeThreadId = await get().ensureWriteThreadForWorkspace()
-      if (!writeThreadId) return false
+      const alreadyBoundWriteThread =
+        Boolean(overrides?.threadId) && overrides?.threadId === get().activeThreadId
+      if (!alreadyBoundWriteThread) {
+        const writeThreadId = await get().ensureWriteThreadForWorkspace()
+        if (!writeThreadId) return false
+      }
     }
     const queued = overrides?.queued
     const messageAttachments =
@@ -698,12 +720,40 @@ export function createThreadActions(
       })
       return true
     }
+    let sseGenForSend: number | null = null
+    let seqBeforeCoordinate: number | null = null
+    let hadActiveSseBeforeCoordinate = false
+    const reattachIdleSseIfNeeded = (threadId: string, gen: number | null): void => {
+      if (gen === null || !hadActiveSseBeforeCoordinate || typeof p.subscribeThreadEvents !== 'function') return
+      const ac = attachSseSubscription(sseAbortRef, gen)
+      if (!ac) return
+      const sinceSeq = get().lastSeq
+      const sink = buildThreadEventSink(set, get, { threadId, signal: ac.signal, sinceSeq })
+      subscribeThreadEventsWithRecovery(p, threadId, sinceSeq, sink, ac.signal, get)
+    }
     if(canCoordinate && get().activeThreadId){
+      const coordThreadId = get().activeThreadId!
+      const idleBeforeCoordinate = !get().busy && !get().blocks.some(hasPendingRuntimeWork)
       try {
         const settings=await rendererRuntimeClient.getSettings()
-        const runtimePrompt=get().threads.find(thread=>thread.id===get().activeThreadId)?.domain==='engineering'?trimmedText:buildCodeRuntimePrompt(settings,trimmedText)
-        if(await coordinate(get().activeThreadId!,runtimePrompt))return true
-      } catch(error) { set({error:formatRuntimeError(error)});return false }
+        const runtimePrompt=get().threads.find(thread=>thread.id===coordThreadId)?.domain==='engineering'?trimmedText:buildCodeRuntimePrompt(settings,trimmedText)
+        // Abort any idle SSE stream BEFORE coordinate() starts a new turn so
+        // early deltas cannot stream into the old sink and race with the new
+        // turn's reset & fresh subscription.
+        if (idleBeforeCoordinate) {
+          seqBeforeCoordinate = get().lastSeq
+          hadActiveSseBeforeCoordinate = sseAbortRef.current !== null
+          sseGenForSend = abortActiveSse(sseAbortRef)
+        }
+        if(await coordinate(coordThreadId,runtimePrompt)){
+          reattachIdleSseIfNeeded(coordThreadId, sseGenForSend)
+          return true
+        }
+      } catch(error) {
+        reattachIdleSseIfNeeded(coordThreadId, sseGenForSend)
+        set({error:formatRuntimeError(error)})
+        return false
+      }
     }
     const hasPendingActiveTurn = get().blocks.some(hasPendingRuntimeWork)
     if (!coordinatedTurn && (get().busy || hasPendingActiveTurn)) {
@@ -870,6 +920,7 @@ export function createThreadActions(
           activeThreadId: threadId,
           codeWorkspaceRoots: rememberCodeWorkspaceRoots(s.codeWorkspaceRoots, [workspaceRoot, createdThread?.workspace]),
           lastSeq: 0,
+          lastAppliedDeltaSeq: 0,
           inspectorSelectedId: null,
           threads:
             createdThread && !s.threads.some((thread) => thread.id === createdThread.id)
@@ -901,11 +952,13 @@ export function createThreadActions(
         return false
       }
     }
-    sseAbortRef.current?.abort()
-    sseAbortRef.current = null
+    if (sseGenForSend === null) {
+      sseGenForSend = abortActiveSse(sseAbortRef)
+    }
     clearBusyWatchdog()
     try {
-      const seqAtSend = get().lastSeq
+      const seqAtSend = seqBeforeCoordinate ?? get().lastSeq
+      set({ lastAppliedDeltaSeq: seqAtSend })
       const channel = get().route === 'claw' ? activeClawChannel(get()) : null
       const settings = await rendererRuntimeClient.getSettings()
       let runtimeText: string
@@ -1026,10 +1079,11 @@ export function createThreadActions(
         }
       }
       set({ currentTurnId: turnId })
-      const ac = new AbortController()
-      sseAbortRef.current = ac
-      const sink = buildThreadEventSink(set, get, { threadId: activeThreadId, signal: ac.signal, sinceSeq: seqAtSend })
-      subscribeThreadEventsWithRecovery(p, activeThreadId, seqAtSend, sink, ac.signal, get)
+      const ac = attachSseSubscription(sseAbortRef, sseGenForSend)
+      if (ac) {
+        const sink = buildThreadEventSink(set, get, { threadId: activeThreadId, signal: ac.signal, sinceSeq: seqAtSend })
+        subscribeThreadEventsWithRecovery(p, activeThreadId, seqAtSend, sink, ac.signal, get)
+      }
       armBusyWatchdog(set, get)
       await get().refreshThreads()
       return true
@@ -1129,11 +1183,11 @@ export function createThreadActions(
       const userModelChip = optimisticUserModelLabel(composerModel, threadSnap?.model)
       const seqAtSend = get().lastSeq
       resetBusyRecoveryAttempts()
-      sseAbortRef.current?.abort()
-      sseAbortRef.current = null
+      const reviewSseGen = abortActiveSse(sseAbortRef)
       clearBusyWatchdog()
       set({
         busy: true,
+        lastAppliedDeltaSeq: seqAtSend,
         liveReasoning: '',
         liveAssistant: '',
         error: null,
@@ -1148,10 +1202,11 @@ export function createThreadActions(
         rememberTurnModel(activeThreadId, userMessageItemId, userModelChip)
       }
       set({ currentTurnId: turnId })
-      const ac = new AbortController()
-      sseAbortRef.current = ac
-      const sink = buildThreadEventSink(set, get, { threadId: activeThreadId, signal: ac.signal, sinceSeq: seqAtSend })
-      subscribeThreadEventsWithRecovery(p, activeThreadId, seqAtSend, sink, ac.signal, get)
+      const ac = attachSseSubscription(sseAbortRef, reviewSseGen)
+      if (ac && typeof p.subscribeThreadEvents === 'function') {
+        const sink = buildThreadEventSink(set, get, { threadId: activeThreadId, signal: ac.signal, sinceSeq: seqAtSend })
+        subscribeThreadEventsWithRecovery(p, activeThreadId, seqAtSend, sink, ac.signal, get)
+      }
       armBusyWatchdog(set, get)
       await get().refreshThreads()
       return true

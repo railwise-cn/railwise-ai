@@ -383,13 +383,27 @@ export function createMarketplaceModelAcceptance() {
 }
 
 async function installMarketplacePackageViaUi(cdp, id, name, { useUserScope = false, offline = false } = {}) {
-  await cdp.fill('input[placeholder="搜索插件、发布者和能力"]', name)
+  await cdp.fill('[data-testid="plugins-search-input"]', name)
   await cdp.click(`[data-marketplace-package="${id}"] button`, '安装')
   if (offline) {
     await cdp.wait(`document.querySelector('[role="dialog"]')?.textContent.includes('安装包随应用提供，已通过验证')`,
       'the verified bundled archive in the installation review')
+  } else {
+    await cdp.wait(`Boolean(document.querySelector('[role="dialog"]'))`, `the ${name} installation review modal`)
   }
-  await cdp.click('[role="dialog"] button', useUserScope ? '个人' : '工作区')
+  const hasWorkspaceToggle = await cdp.evaluate(`Boolean(document.querySelector('[role="dialog"] button[data-testid="plugin-install-workspace-only"]'))`)
+  if (hasWorkspaceToggle) {
+    if (!useUserScope) {
+      await cdp.evaluate(`(() => { const d = document.querySelector('[role="dialog"] details'); if (d && !d.open) d.open = true; })()`)
+      const alreadyWorkspace = await cdp.evaluate(`document.querySelector('[role="dialog"] button[data-testid="plugin-install-workspace-only"]')?.getAttribute('aria-checked') === 'true'`)
+      if (!alreadyWorkspace) {
+        await cdp.click('[role="dialog"] button[data-testid="plugin-install-workspace-only"]')
+        await cdp.wait(`document.querySelector('[role="dialog"] button[data-testid="plugin-install-workspace-only"]')?.getAttribute('aria-checked') === 'true'`, 'workspace-only install scope enabled')
+      }
+    }
+  } else {
+    await cdp.click('[role="dialog"] button', useUserScope ? '个人' : '工作区')
+  }
   await cdp.click('[role="dialog"] button', '安装')
   await cdp.wait(`!document.querySelector('[role="dialog"]')`, `the completed ${name} review`, 240_000)
   return cdp.wait(`window.workwise.listInstalledPlugins().then(all => all.find(row => row.packageId === ${literal(id)}))`,
@@ -467,7 +481,7 @@ export async function verifyWindowsColdMarketplace(cdp, { workspace, environment
     const reports = []
     if (!videoOnly) {
       await cdp.click('.ds-sidebar-shell button', '技能与连接器')
-      await cdp.click('[role="tab"]', '插件')
+      await cdp.click('[role="tablist"][aria-label="技能与连接器分类"] [role="tab"]', '技能')
     }
     for (const [id, row] of selection) {
       assert.ok(row, `The mirror lock must include ${id}`)

@@ -77,6 +77,7 @@ export type GuiDesignMessageContext = {
 
 export type SendMessageOverrides = {
   queued?: QueuedUserMessage
+  threadId?: string
   model?: string
   providerId?: string
   modelLabel?: string
@@ -166,6 +167,12 @@ export type ChatState = {
   liveReasoning: string
   liveAssistant: string
   lastSeq: number
+  /**
+   * Monotonic highest `seq` already applied to `liveAssistant` / `liveReasoning`
+   * for the active thread. Shared across SSE sinks so overlapping or replayed
+   * streams can never append duplicate text deltas.
+   */
+  lastAppliedDeltaSeq?: number
   usageRefreshKey: number
   runActivity?: ThreadRunActivity | null
   liveUsageByThreadId: Record<string, LiveUsageProjection>

@@ -550,4 +550,30 @@ describe('task actions in the original conversation', () => {
     await render({ conversationActive: false, conversationHasError: false, latestUserMessageAt: '2026-12-20T04:46:22Z' })
     expect(container.textContent).toBe('')
   })
+
+  it('promotes a one-click Confirm & continue primary action when waiting on outline confirmation', async () => {
+    const waitingPpt = run('ppt-outline', 'waiting_user', {
+      goal: '制作 12 页地铁监测汇报 PPT',
+      waitingReason: '等待用户确认大纲后继续生成最终 PPTX。',
+      presentation: { reason: 'input_required', actions: ['supplement', 'resume'] }
+    })
+    tasks = [waitingPpt]
+    attention = []
+    const onQuickConfirm = vi.fn(async () => undefined)
+
+    await render({
+      onSupplement: vi.fn(),
+      onQuickConfirm,
+      latestAssistantText: '请确认以上 12 页大纲与风格方案，确认后我将开始生成 PPTX。'
+    })
+
+    const confirmBtn = container.querySelector<HTMLButtonElement>('[data-testid="task-quick-confirm-btn"]')
+    expect(confirmBtn).not.toBeNull()
+    expect(confirmBtn?.textContent).toContain('确认并继续生成')
+    await act(async () => {
+      confirmBtn?.click()
+    })
+    expect(onQuickConfirm).toHaveBeenCalledOnce()
+    expect(onQuickConfirm).toHaveBeenCalledWith('确认，按此方案继续生成。')
+  })
 })

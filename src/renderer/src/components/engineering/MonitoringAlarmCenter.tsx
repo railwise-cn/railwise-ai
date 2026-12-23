@@ -12,6 +12,7 @@ import {
   ShieldCheck
 } from 'lucide-react'
 import { AccessibleSelect, type AccessibleSelectOption } from '../ui/AccessibleSelect'
+import { saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
 
 export type AlarmSeverity = 'normal' | 'yellow' | 'orange' | 'red'
 export type AlarmLifecycleState =
@@ -325,7 +326,28 @@ function buildLocalClearanceDocument(
   }
 }
 
-function triggerDownloadText(filename: string, content: string, mimeType: string): void {
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!)
+  return btoa(binary)
+}
+
+async function triggerDownloadText(
+  filename: string,
+  content: string,
+  mimeType: string,
+  workspaceRoot?: string
+): Promise<void> {
+  if (typeof window !== 'undefined' && typeof window.workwise?.saveWorkspaceFileAs === 'function') {
+    const saved = await saveGeneratedWorkspaceFileAs({
+      suggestedName: filename,
+      workspaceRoot,
+      dataBase64: utf8ToBase64(content),
+      mimeType
+    })
+    if (saved.ok || saved.canceled) return
+  }
   if (typeof document === 'undefined' || typeof URL === 'undefined') return
   const blob = new Blob([content], { type: mimeType })
   const url = URL.createObjectURL(blob)
@@ -347,6 +369,7 @@ export function MonitoringAlarmCenter({
 }: MonitoringAlarmCenterProps): ReactElement {
   const isZh = locale.startsWith('zh')
   const [alarms, setAlarms] = useState<AlarmLedgerItem[]>([])
+  const [isDemoLedger, setIsDemoLedger] = useState(false)
   const [loading, setLoading] = useState(false)
   const [severityFilter, setSeverityFilter] = useState<'all' | AlarmSeverity>('all')
   const [stateFilter, setStateFilter] = useState<'all' | 'active' | 'clearance_pending' | 'cleared'>('all')
@@ -368,6 +391,7 @@ export function MonitoringAlarmCenter({
       )
       if (Array.isArray(res?.alarms) && res.alarms.length > 0) {
         setAlarms(res.alarms)
+        setIsDemoLedger(false)
       }
     } catch {
       // Non-fatal: keep local state
@@ -428,6 +452,7 @@ export function MonitoringAlarmCenter({
 
   const handleLoadSample = (): void => {
     setAlarms(buildDemoAlarms(projectId))
+    setIsDemoLedger(true)
     setPreviewDoc(null)
     setStatusNotice(
       isZh
@@ -690,6 +715,33 @@ export function MonitoringAlarmCenter({
         </div>
       </div>
 
+      {isDemoLedger ? (
+        <div
+          data-testid="alarm-demo-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            {isZh
+              ? '当前展示的是演示示例报警台账（非当前项目真实报警记录）。'
+              : 'Showing sample alarm ledger (not real active alarms for this project).'}
+          </span>
+          <button
+            type="button"
+            data-testid="alarm-clear-sample"
+            onClick={() => {
+              setAlarms([])
+              setIsDemoLedger(false)
+              setPreviewDoc(null)
+              setStatusNotice(null)
+            }}
+            className="rounded border border-amber-400/60 px-2 py-0.5 text-[11px] font-medium hover:bg-amber-500/10"
+          >
+            {isZh ? '清空示例' : 'Clear Sample'}
+          </button>
+        </div>
+      ) : null}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
         {[
@@ -923,12 +975,13 @@ export function MonitoringAlarmCenter({
               <button
                 type="button"
                 onClick={() =>
-                  triggerDownloadText(
+                  void triggerDownloadText(
                     `${previewDoc.documentId}.${previewFormat === 'markdown' ? 'md' : 'json'}`,
                     previewFormat === 'markdown'
                       ? previewDoc.markdown
                       : JSON.stringify(previewDoc.json, null, 2),
-                    previewFormat === 'markdown' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8'
+                    previewFormat === 'markdown' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8',
+                    workspaceRoot
                   )
                 }
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-ds-border-muted bg-ds-card px-2.5 text-[11px] font-medium text-ds-ink hover:border-accent/50"

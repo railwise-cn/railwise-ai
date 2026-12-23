@@ -35,6 +35,11 @@ import { DesignNewDocumentDialog, type DesignNewDocumentOptions } from './Design
 import { DesignPageBar } from './DesignPageBar'
 import { DesignPropertiesPanel } from './DesignPropertiesPanel'
 import { DesignShapeLibraryPanel } from './DesignShapeLibraryPanel'
+import {
+  buildDesignStarterDocument,
+  DESIGN_STARTER_TEMPLATES,
+  type DesignStarterTemplateId
+} from './design-starter-templates'
 import { PptxEditorAdapter, type NativePptxController } from './PptxEditorAdapter'
 import type { DesignEditorMode } from './design-editor-mode'
 import { useDesignExport } from './useDesignExport'
@@ -56,7 +61,8 @@ export function DesignWorkspaceShell({
   onOpenWrite,
   workspaceRoot
 }: DesignWorkspaceViewProps): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('zh')
   const {
     document,
     activeTool,
@@ -527,13 +533,13 @@ export function DesignWorkspaceShell({
           <Loader2 className="h-5 w-5 animate-spin" strokeWidth={1.8} />
         </div>
       ) : !document ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-8">
-          <div className="max-w-md text-center">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-accent/10">
-              <Palette className="h-8 w-8 text-accent" strokeWidth={1.6} />
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6 md:p-8">
+          <div className="w-full max-w-[820px] text-center">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/10">
+              <Palette className="h-7 w-7 text-accent" strokeWidth={1.6} />
             </div>
             <h2 className="mb-2 text-lg font-semibold text-ds-ink">{t('designEmptyTitle')}</h2>
-            <p className="mb-6 text-[13px] leading-relaxed text-ds-faint">{t('designEmptyHint')}</p>
+            <p className="mx-auto mb-5 max-w-md text-[13px] leading-relaxed text-ds-faint">{t('designEmptyHint')}</p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
@@ -552,6 +558,83 @@ export function DesignWorkspaceShell({
                 <Upload className="h-4 w-4 shrink-0" />
                 {importing ? t('designImporting') : t('designImportPptx')}
               </button>
+            </div>
+
+            <div className="mt-8 text-left">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="text-[12px] font-semibold tracking-wide text-ds-muted">
+                  {t('designStarterTemplatesHeading')}
+                </span>
+                <span className="text-[11px] text-ds-faint">{t('designStarterTemplatesHint')}</span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {DESIGN_STARTER_TEMPLATES.map((tpl) => {
+                  const handlePickTemplate = (): void => {
+                    const starterDoc = buildDesignStarterDocument(tpl.id as DesignStarterTemplateId, isZh)
+                    loadDocument(starterDoc, { persistedRevision: null })
+                    if (workspaceRoot.trim()) {
+                      rememberActiveDesignDocument(workspaceRoot, starterDoc.id)
+                    }
+                    window.dispatchEvent(new CustomEvent('workwise:design-documents-changed'))
+                  }
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      data-testid={`design-starter-${tpl.id}`}
+                      onClick={handlePickTemplate}
+                      className="group flex flex-col overflow-hidden rounded-xl border border-ds-border bg-ds-card text-left transition hover:border-accent/45 hover:shadow-sm"
+                    >
+                      <div className="relative flex h-24 w-full items-center justify-center border-b border-ds-border-muted bg-ds-subtle/70 px-4">
+                        {tpl.id === 'monitoring-layout' ? (
+                          <svg viewBox="0 0 180 86" className="h-20 w-full" aria-hidden="true">
+                            <rect x="6" y="24" width="168" height="54" rx="4" fill="#E2E8F0" opacity="0.55" />
+                            <line x1="6" y1="24" x2="174" y2="24" stroke="#475569" strokeWidth="2" />
+                            <circle cx="62" cy="54" r="18" fill="#E0F2FE" stroke="#0284C7" strokeWidth="2.5" />
+                            <line x1="48" y1="54" x2="76" y2="54" stroke="#DC2626" strokeWidth="1.8" />
+                            <rect x="114" y="24" width="46" height="30" fill="#FEF3C7" stroke="#D97706" strokeWidth="1.5" strokeDasharray="3 2" />
+                            <circle cx="32" cy="24" r="3" fill="#EF4444" />
+                            <circle cx="62" cy="24" r="3" fill="#EF4444" />
+                            <circle cx="94" cy="24" r="3" fill="#EF4444" />
+                          </svg>
+                        ) : tpl.id === 'monitoring-workflow' ? (
+                          <svg viewBox="0 0 180 86" className="h-20 w-full" aria-hidden="true">
+                            <rect x="8" y="22" width="32" height="40" rx="5" fill="#EFF6FF" stroke="#2563EB" strokeWidth="1.5" />
+                            <rect x="52" y="22" width="32" height="40" rx="5" fill="#ECFEFF" stroke="#0891B2" strokeWidth="1.5" />
+                            <rect x="96" y="22" width="32" height="40" rx="5" fill="#FFFBEB" stroke="#D97706" strokeWidth="1.5" />
+                            <rect x="140" y="22" width="32" height="40" rx="5" fill="#ECFDF5" stroke="#059669" strokeWidth="1.5" />
+                            <line x1="41" y1="42" x2="50" y2="42" stroke="#64748B" strokeWidth="1.5" />
+                            <line x1="85" y1="42" x2="94" y2="42" stroke="#64748B" strokeWidth="1.5" />
+                            <line x1="129" y1="42" x2="138" y2="42" stroke="#64748B" strokeWidth="1.5" />
+                          </svg>
+                        ) : (
+                          <svg viewBox="0 0 180 86" className="h-20 w-full" aria-hidden="true">
+                            <rect x="10" y="8" width="160" height="70" rx="6" fill="#0F172A" />
+                            <rect x="122" y="8" width="48" height="70" rx="0" fill="#1E293B" />
+                            <rect x="22" y="22" width="22" height="3" rx="1.5" fill="#0088FF" />
+                            <rect x="22" y="32" width="76" height="8" rx="2" fill="#FFFFFF" opacity="0.92" />
+                            <rect x="22" y="45" width="58" height="5" rx="1.5" fill="#94A3B8" opacity="0.7" />
+                            <circle cx="146" cy="43" r="16" fill="none" stroke="#38BDF8" strokeWidth="2" />
+                          </svg>
+                        )}
+                      </div>
+                      <div className="flex flex-1 flex-col p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-semibold text-ds-ink group-hover:text-accent">
+                            {t(tpl.titleKey)}
+                          </span>
+                          <span className="shrink-0 rounded-md bg-ds-subtle px-1.5 py-0.5 text-[10px] font-medium text-ds-muted">
+                            {t(tpl.badgeKey)}
+                          </span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-[11.5px] leading-5 text-ds-muted">
+                          {t(tpl.descKey)}
+                        </p>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -919,7 +1002,8 @@ function DesignSidebarTabs({
   onInsertPreset: (name: string) => Promise<void>
   onCanvasCommands: (commands: DesignCanvasCommandV1[]) => void
 }): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? 'zh').toLowerCase().startsWith('zh')
   const activePage = useDesignWorkspaceStore((s): DesignPage | undefined =>
     s.document && s.activePageId ? s.document.pages.find((item) => item.id === s.activePageId) : undefined
   )

@@ -24,9 +24,9 @@ describe('shouldAnimateStreamingText', () => {
       }
     } finally { await i18n.changeLanguage(previousLanguage) }
   })
-  it('keeps the lightweight reveal for short single-line text', () => {
-    expect(shouldAnimateStreamingText('正在检查配置。')).toBe(true)
-    expect(shouldAnimateStreamingText('Checking the CSS variables.')).toBe(true)
+  it('disables per-character streaming animation to avoid Windows variable-font glyph overlap', () => {
+    expect(shouldAnimateStreamingText('正在检查配置。')).toBe(false)
+    expect(shouldAnimateStreamingText('Checking the CSS variables.')).toBe(false)
   })
 
   it('lets multiline streaming render from the actual SSE sequence', () => {

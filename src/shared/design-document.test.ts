@@ -392,6 +392,32 @@ describe('normalizeDesignElement - 防御性归一化', () => {
     })
     expect(nan?.w).toBe(100)
     expect(nan?.h).toBe(100)
+
+    const horizontal = normalizeDesignElement({
+      id: 'el_line_h',
+      type: 'line',
+      x: 10,
+      y: 20,
+      w: 320,
+      h: 0,
+      rotation: 0,
+      zIndex: 1
+    })
+    expect(horizontal?.w).toBe(320)
+    expect(horizontal?.h).toBe(0)
+
+    const vertical = normalizeDesignElement({
+      id: 'el_line_v',
+      type: 'line',
+      x: 10,
+      y: 20,
+      w: 0,
+      h: 180,
+      rotation: 0,
+      zIndex: 2
+    })
+    expect(vertical?.w).toBe(0)
+    expect(vertical?.h).toBe(180)
   })
 
   it('预设多路径保留顺序、颜色与显式 none', () => {

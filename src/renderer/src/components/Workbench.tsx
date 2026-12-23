@@ -1366,6 +1366,8 @@ export function Workbench(): ReactElement {
       const reasoningEffort = composerReasoningEffortRequestValue(composerReasoningEffort)
       const attachmentIds = attachments.map((attachment) => attachment.id)
       const sent = await sendMessage(prompt, mode === 'plan' ? 'plan' : 'agent', {
+        threadId,
+        displayText: requestText,
         ...(model ? { model } : {}),
         providerId: savedState.assistantProviderId,
         ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -2172,13 +2174,22 @@ export function Workbench(): ReactElement {
       queue((event as CustomEvent<unknown>).detail)
     }
     window.addEventListener('railwise:open-task', openTask)
+    const onPrefillPrompt = (event: Event): void => {
+      const detail = (event as CustomEvent<{ prompt?: string }>).detail
+      const prompt = typeof detail?.prompt === 'string' ? detail.prompt.trim() : ''
+      if (!prompt) return
+      setInput(prompt)
+      window.setTimeout(() => composerActionsRef.current?.focus(), 60)
+    }
+    window.addEventListener('workwise:chat-prefill-prompt', onPrefillPrompt)
     queue(takeRequestedTask())
     const unsubscribe = window.workwise?.onNotificationOpenTask?.(requestTaskDetail)
     return () => {
       unsubscribe?.()
       window.removeEventListener('railwise:open-task', openTask)
+      window.removeEventListener('workwise:chat-prefill-prompt', onPrefillPrompt)
     }
-  }, [])
+  }, [setInput])
 
   useEffect(() => {
     if (runtimeConnection !== 'ready' || !requestedTaskLink) return
@@ -2807,6 +2818,8 @@ export function Workbench(): ReactElement {
                     </span>
                   ) : null}
                   <WorkbenchTopBar
+                    route={route}
+                    workspaceRoot={workspaceRoot}
                     rightPanelMode={rightPanelMode}
                     onToggleRightPanelMode={toggleRightPanelMode}
                     planPanelEnabled={Boolean(activeGuiPlan)}
@@ -2841,12 +2854,28 @@ export function Workbench(): ReactElement {
                     }
                     return undefined
                   })()}
+                  latestAssistantText={(() => {
+                    for (let i = timelineBlocks.length - 1; i >= 0; i -= 1) {
+                      const candidate = timelineBlocks[i]
+                      if (candidate.kind === 'assistant' && candidate.text.trim()) return candidate.text
+                    }
+                    return undefined
+                  })()}
                   conversationControls={conversationControls}
                   composerReplies={route === 'chat' && mode === 'agent'}
                   onComposerQuestionChange={setTaskComposerQuestion}
                   visibleMessageIds={timelineMessageIds}
                   linkedTask={linkedTask ?? undefined}
                   onSupplement={() => composerActionsRef.current?.focus()}
+                  onQuickConfirm={
+                    route === 'chat' && !busy
+                      ? async (prompt) => {
+                          await sendMessage(prompt, mode === 'plan' ? 'plan' : 'agent', {
+                            ...(composerReasoningEffort ? { reasoningEffort: composerReasoningEffort } : {})
+                          })
+                        }
+                      : undefined
+                  }
                   onPickAttachments={attachmentUploadEnabled && !attachmentUploadBusy ? () => composerActionsRef.current?.pickAttachments() : undefined}
                   onOpenArtifact={(task, artifact) => openWorkspaceArtifact({ taskId: task.id, artifactId: artifact.id })}
                 />

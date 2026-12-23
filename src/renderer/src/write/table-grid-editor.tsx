@@ -300,7 +300,8 @@ export class TableGridEditorWidget extends WidgetType {
     const sourceBtn = document.createElement('button')
     sourceBtn.type = 'button'
     sourceBtn.className = 'cm-write-table-tool-btn cm-write-table-tool-source'
-    sourceBtn.textContent = 'Markdown 源码'
+    sourceBtn.textContent = '源码'
+    sourceBtn.title = '查看或编辑表格 Markdown 源码'
     sourceBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()

@@ -28,10 +28,10 @@ describe('WorkspaceModeTabs', () => {
     (activeView) => {
       const html = renderTabs(activeView)
 
-      expect(html).toContain('Code')
+      expect(html).toContain('Chat')
       expect(html).toContain('Survey')
       expect(html).not.toContain('Write')
-      expect(html).toContain('Code / Survey')
+      expect(html).toContain('Chat / Survey')
       expect(html).not.toContain('role="tab"')
       expect(html).not.toContain('role="tablist"')
     }
@@ -62,7 +62,7 @@ describe('WorkspaceModeTabs', () => {
       }))
     })
 
-    const tabs = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Code / Survey"] button')
+    const tabs = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Chat / Survey"] button')
     await act(async () => tabs[0]?.click())
     await act(async () => tabs[1]?.click())
 
@@ -97,7 +97,7 @@ describe('WorkspaceModeTabs', () => {
     expect(html).toContain('aria-checked="true"')
     expect(html).toContain('Focus')
     expect(html).toContain('On')
-    expect(html).toContain('Code / Survey')
+    expect(html).toContain('Chat / Survey')
   })
 
   it('uses the configured language for both primary entries', async () => {
@@ -105,8 +105,8 @@ describe('WorkspaceModeTabs', () => {
 
     const html = renderTabs('write')
 
-    expect(html).toContain('编程')
+    expect(html).toContain('对话')
     expect(html).toContain('内业')
-    expect(html).toContain('编程 / 内业')
+    expect(html).toContain('对话 / 内业')
   })
 })

@@ -3042,7 +3042,7 @@ export async function runWindowsUiSmoke({ executable, version, sourceHead, evide
       })))`)
     assert.equal(localCatalog.length, 4)
     assert.ok(localCatalog.every(entry => entry.catalogSourceType === 'built-in'))
-    await cdp.wait(`['AutoCAD DWG 重绘','图片转 CAD 重绘'].every(name=>Array.from(document.querySelectorAll('section[aria-label="发现技能"] [role="button"] .truncate')).some(node=>node.textContent.trim()===name))`, 'both locally cataloged CAD skills', 60_000)
+    await cdp.wait(`['AutoCAD DWG 重绘','图片转 CAD 重绘'].every(name=>Array.from(document.querySelectorAll('section[aria-label="发现技能"] [role="button"] .truncate, section[aria-label="社区扩展（外部开源源）"] [role="button"] .truncate')).some(node=>node.textContent.trim()===name))`, 'both locally cataloged CAD skills', 60_000)
     report.resources = { defaultSkills: [], engineeringSkills: [], connectors: [], cad: [], connectionsUnchanged: false }
     report.resources.engineeringSkills = await cdp.evaluate(`Array.from(document.querySelectorAll('section[aria-label="工程技能"] article')).map(article=>({
       name:article.querySelector('h3')?.textContent.trim(),installEnabled:Array.from(article.querySelectorAll('button')).some(button=>button.textContent.trim()==='安装'&&!button.disabled)
@@ -3084,16 +3084,16 @@ export async function runWindowsUiSmoke({ executable, version, sourceHead, evide
       })`, `${skill.id} in its actual local package directory`)
     }
     await cdp.fill('input[placeholder*="已索引"]', '')
-    await cdp.wait(`['AutoCAD DWG 重绘','图片转 CAD 重绘'].every(name=>Array.from(document.querySelectorAll('section[aria-label="发现技能"] [role="button"] .truncate')).some(node=>node.textContent.trim()===name))`, 'the catalog after clearing the local Skill search')
+    await cdp.wait(`['AutoCAD DWG 重绘','图片转 CAD 重绘'].every(name=>Array.from(document.querySelectorAll('section[aria-label="发现技能"] [role="button"] .truncate, section[aria-label="社区扩展（外部开源源）"] [role="button"] .truncate')).some(node=>node.textContent.trim()===name))`, 'the catalog after clearing the local Skill search')
     report.resources.defaultSkills = defaultSkills
     report.checks.push('packaged-skills-and-engineering-entries')
     for (const expected of cadEntries) {
-      await cdp.click('section[aria-label="发现技能"] [role="button"] .truncate', expected.name)
+      await cdp.click('section[aria-label="发现技能"] [role="button"] .truncate, section[aria-label="社区扩展（外部开源源）"] [role="button"] .truncate', expected.name)
       const observation = await cdp.wait(`(() => {
         const drawer=Array.from(document.querySelectorAll('aside')).find(node=>node.querySelector('header h2')?.textContent.trim()===${JSON.stringify(expected.name)});
         if(!drawer)return null;
         const text=drawer.innerText;
-        return {installEnabled:Array.from(drawer.querySelectorAll('button')).some(button=>button.textContent.trim()==='从上游安装'&&!button.disabled),
+        return {installEnabled:Array.from(drawer.querySelectorAll('button')).some(button=>['从上游安装','获取扩展'].includes(button.textContent.trim())&&!button.disabled),
           dependenciesVisible:${JSON.stringify(expected.dependencies)}.every(value=>text.includes(value)),
           licenseNoticeVisible:text.includes('上游未声明许可证'),versionVisible:text.includes(${JSON.stringify(cadCommit)}),publisherVisible:text.includes('pengxiaoan')};
       })()`, `${expected.name} source, install entry and dependencies`)

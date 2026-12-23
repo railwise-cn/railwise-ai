@@ -37,6 +37,9 @@ describe('MonitoringAdvancedWorkbench', () => {
 
     // Zero native <select> elements
     expect(container.querySelectorAll('select')).toHaveLength(0)
+    // Explicit demo-data banner is displayed until real CSV data is imported
+    expect(container.querySelector('[data-testid="monitoring-adv-demo-banner"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="monitoring-adv-import-csv"]')).not.toBeNull()
 
     // Tab 1: Signal & Thermal Separation
     expect(container.querySelector('[data-testid="signal-outlier-count"]')?.textContent).toContain('2')

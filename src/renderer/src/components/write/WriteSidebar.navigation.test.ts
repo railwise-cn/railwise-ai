@@ -52,9 +52,9 @@ describe('WriteSidebar navigation', () => {
     const sidebarProps = createProps()
     await act(async () => root.render(createElement(WriteSidebar, sidebarProps)))
 
-    const primaryButtons = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Code / Survey"] button')
+    const primaryButtons = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Chat / Survey"] button')
     const collapsedToolButtons = container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workspace tools"] button')
-    expect([...primaryButtons].map((button) => button.textContent)).toEqual(['Code', 'Survey'])
+    expect([...primaryButtons].map((button) => button.textContent)).toEqual(['Chat', 'Survey'])
     expect([...collapsedToolButtons].map((button) => button.textContent)).toEqual([
       'Write',
       'Skills & connectors',

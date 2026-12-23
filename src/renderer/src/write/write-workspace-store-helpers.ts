@@ -45,11 +45,10 @@ const DEFAULT_WRITE_ASSISTANT_MODEL = 'auto'
 
 export function readStoredPreviewMode(): WritePreviewMode {
   const raw = readBrowserStorageItem(WRITE_PREVIEW_MODE_KEY)
-  // Migrate legacy 'rich' shim mode transparently to unified CodeMirror 6 'live' mode.
-  if (raw === 'rich') return 'live'
-  return raw === 'source' || raw === 'live' || raw === 'split' || raw === 'preview'
-    ? raw
-    : 'live'
+  // Default to the unified rendered editing view ('live'). Legacy 'rich',
+  // 'split', and 'preview' values migrate cleanly to 'live'; 'source' is
+  // preserved only when the user explicitly switched to Markdown source.
+  return raw === 'source' ? 'source' : 'live'
 }
 
 export function readStoredAssistantOpen(): boolean {

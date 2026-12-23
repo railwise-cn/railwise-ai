@@ -1,8 +1,22 @@
-import { useEffect, useState } from 'react'
-import { ArrowUpCircle, X } from 'lucide-react'
+import { useEffect, useState, type ReactElement } from 'react'
+import { ArrowUpCircle, ExternalLink, Sparkles, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-const releaseHighlights = {
+type ReleaseHighlightSection = {
+  title: string
+  items: string[]
+}
+
+type ReleaseHighlightEntry = {
+  zh: string
+  en: string
+  sections?: {
+    zh: ReleaseHighlightSection[]
+    en: ReleaseHighlightSection[]
+  }
+}
+
+const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
   '0.5.9': {
     zh: '聊天附件支持粘贴和 PDF 读取。「＋」菜单可选技能、目标、计划和插件。执行记录更简洁，Windows 更新提示更清楚。',
     en: 'Paste files and read PDFs in chat. Use the add menu for skills, goals, plans and plugins. Tool details stay collapsed, and Windows updates show clearer status.'
@@ -28,33 +42,140 @@ const releaseHighlights = {
     en: 'Adds pre-field survey scheme & precision design, offline standards catalog & deterministic NE field tools, publication-grade engineering DOCX/PDF & review loop, survey symbols/DXF interop, field guidance, offline tunnel PWA packet, DingTalk bidirectional stream, and 3D laser scan convergence.'
   },
   '0.6.2': {
-    zh: '全面适配 DeepSeek-V4.1-Flash-1214，新增 CUA Driver 自主操控电脑能力：支持按需托管安装、持久脚本模式（cua_run_code）、辅助功能树增量差分省 Token、按应用粒度图标授权、桌面目标窗口高亮边框与对话区实时小窗急停接管。',
-    en: 'Full DeepSeek-V4.1-Flash-1214 support plus native CUA Driver computer use: on-demand verified driver install, persistent cua_run_code sandbox, incremental accessibility-tree diffs, per-app icon authorization, target window highlight overlay, and live preview with one-click emergency stop.'
+    zh: '全面适配 DeepSeek-V4.1-Flash-1214，新增 CUA Driver 自主操控电脑能力，支持增量辅助功能树、按应用授权与实时小窗急停接管。',
+    en: 'Full DeepSeek-V4.1-Flash-1214 support plus native CUA Driver computer use with incremental AX diffs, per-app authorization, and live emergency stop.'
   },
   '0.6.3': {
-    zh: '电脑操控（CUA Driver）全面升级：内置零下载 MIT 签名驱动（cua-driver 0.76.1），输入框新增一键状态开关与「后台静默 / 前台虚拟鼠标」切换，支持直接拖入应用图标完成 macOS 系统权限授权；桌面虚拟光标升级为跨步记忆 + 虚线拖拽轨迹 + 实时动作标签，并新增窗口分屏排版、剪贴板协同、浏览器脚本注入硬护栏、交互循环防误拦截与缓存友好型截图精简。',
-    en: 'Major Computer Use (CUA Driver) upgrade: zero-download bundled signed driver (cua-driver 0.76.1), one-click composer toggle with Background vs. Foreground Virtual Cursor modes, drag-to-System-Settings macOS permission onboarding, persistent virtual cursor with drag trajectory & live mirror, window tiling & clipboard tools, browser script-injection guardrails, storm-free observe-act loops, and cache-aware screenshot pruning.'
+    zh: '电脑操控（CUA Driver）内置零下载签名驱动，支持前后台模式切换、虚拟光标轨迹、窗口分屏与剪贴板协同。',
+    en: 'Major Computer Use (CUA Driver) upgrade with bundled signed driver, background/foreground cursor modes, drag trajectories, window tiling, and clipboard tools.'
   },
   '0.6.4': {
-    zh: '电脑操控（CUA）跨平台实机可用性全面跃升：Windows 原生桌面驱动与多笔连续作画、macOS Retina 2× 坐标对齐与远程桌面可见 HUD、CUA 轮次强制切换原生视觉模型并剔除浮窗干扰按笔画区校验、BrowserSkill 0.7.1 升级，以及 402 余额不足/401 密钥无效等中文错误直达提示。',
-    en: 'Cross-platform Computer Use (CUA) reliability overhaul: native Windows desktop pointer & multi-stroke drawing, macOS Retina 2x coordinate parity & remote-desktop-visible HUD, automatic DeepSeek vision upgrade on CUA turns with HUD-masked stroke ROI verification, BrowserSkill 0.7.1, and actionable localized 402/401/429 error banners.'
+    zh: '电脑操控跨平台实机可用性跃升，原生视觉模型自动切换，BrowserSkill 0.7.1 升级，新增 401/402/429 中文直达提示。',
+    en: 'Cross-platform CUA reliability overhaul, automatic vision model upgrade, BrowserSkill 0.7.1, and actionable localized 401/402/429 error banners.'
   },
   '0.7.0': {
-    zh: '全栈大版本升级：PPT Master 8.0 与全部内置技能/插件/受管工具同步至上游最新稳定版；写作工作台升级 Paged.js 出版级排版、词级修订追踪、大纲拖拽、可视化表格与引用溯源；设计画布升级多选对齐、CAD 高清矢量底图与 OSNAP 捕捉、AI 视觉自检及跨工作区测点联动；测量与监测内业全面重构稀疏 CPIII 严密平差、Baarda DIA/IGG-III/HVCE、3D GNSS 联合平差、非线性七参/高斯改化/三维线元 LandXML 1.2、多模型双向预测、Peck 沉降槽/地铁限界/TQI、穿越快报与三色消警闭环。',
-    en: 'Major v0.7.0 release: PPT Master 8.0 and full upstream sync across bundled skills, marketplace plugins, and managed runtimes; next-gen Writing studio (Paged.js print export, word-level track changes, outline drag, visual table editor, citation popover); CAD-grade Design canvas (multi-select/align, high-DPI DXF underlay + OSNAP, VLM visual critic, SurveyPointManifest cross-workspace bridge); and flagship Survey & Monitoring overhaul (sparse Schur/RCM/Skyline CPIII adjustment, Baarda DIA/IGG-III/HVCE, 3D GNSS combined adjustment, nonlinear 7-param/Gauss reduction/3D alignment LandXML 1.2, 7-model bidirectional forecast, Peck trough/clearance/TQI, crossing express, and 3-color alarm/clearance ledger).'
+    zh: '全栈大版本升级：PPT Master 8.0、出版级写作排版、CAD 级设计画布与稀疏 CPIII / 监测预警内业重构。',
+    en: 'Major v0.7.0 release: PPT Master 8.0, publication-grade Writing studio, CAD-grade Design canvas, and Survey & Monitoring overhaul.',
+    sections: {
+      zh: [
+        {
+          title: '写作与演示（PPT Master 8.0）',
+          items: [
+            '写作工作台升级 Paged.js 出版级导出、词级修订追踪、大纲拖拽与可视化表格编辑。',
+            'PPT Master 8.0 及全部内置技能/插件同步至上游稳定版，支持一键确认大纲后直接成稿。'
+          ]
+        },
+        {
+          title: '设计画布与 CAD 互通',
+          items: [
+            '支持多选对齐、CAD 高清矢量底图与 OSNAP 捕捉、AI 视觉自检及跨工作区测点联动。',
+            '空画布新增地铁测点布设、监测工艺流程与 16:9 技术汇报封面模板，一键开始编辑。'
+          ]
+        },
+        {
+          title: '测量与监测内业全面重构',
+          items: [
+            '升级稀疏 CPIII 严密平差、Baarda DIA/IGG-III/HVCE、3D GNSS 联合平差与非线性七参/高斯改化。',
+            '内置 7 模型双向预测、Peck 沉降槽/地铁限界/TQI、穿越快报、9 类专报排版预览与三色消警闭环。'
+          ]
+        }
+      ],
+      en: [
+        {
+          title: 'Writing & Presentations (PPT Master 8.0)',
+          items: [
+            'Next-gen Writing studio with Paged.js print export, word-level track changes, outline drag, and visual table editor.',
+            'PPT Master 8.0 and all bundled skills/plugins synced to latest upstream releases.'
+          ]
+        },
+        {
+          title: 'Design Canvas & CAD Interop',
+          items: [
+            'Multi-select/align, high-DPI DXF underlay with OSNAP, VLM visual critic, and cross-workspace survey point linking.',
+            'Empty canvas quick-start templates for Metro Monitoring Layout, Monitoring Workflow, and 16:9 Briefing Cover.'
+          ]
+        },
+        {
+          title: 'Survey & Monitoring Overhaul',
+          items: [
+            'Sparse CPIII adjustment, Baarda DIA/IGG-III/HVCE, 3D GNSS combined adjustment, and nonlinear 7-param/Gauss reduction.',
+            '7-model bidirectional forecast, Peck trough/clearance/TQI, crossing express, formatted 9-type reports, and 3-color alarm closure.'
+          ]
+        }
+      ]
+    }
+  },
+  '0.7.1': {
+    zh: '全面稳定性修复与交互升级：根除流式重叠与重复推理、精简写作视图、技能中心两段式重构、对话|内业导航与工程专报排版预览。',
+    en: 'Stability & UX upgrade: zero streaming overlap or repeat reasoning, streamlined Writing studio, unified Skills Hub, Chat | Survey nav, and formatted Monitoring reports.',
+    sections: {
+      zh: [
+        {
+          title: '核心稳定性修复',
+          items: [
+            '彻底修复 Windows/macOS 写作助手流式文字重叠与重复多轮“正在推理”的问题。',
+            '修复技能/插件/连接器三栏重复归类、对勾与安装按钮冲突及冗余安装范围选项。'
+          ]
+        },
+        {
+          title: '写作与对话体验升级',
+          items: [
+            '写作顶部精简为专注文档视图，新增关闭文档按钮与按需切换「查看 Markdown 源码」。',
+            '顶部主模式切换更名为「对话 | 内业」，任务等待确认卡片新增「确认并继续生成」一键主按钮。',
+            '表格工具栏与图表标签改为悬停显隐，写作侧边栏多按钮折叠为「…」菜单。'
+          ]
+        },
+        {
+          title: '技能、工程内业与设计画布',
+          items: [
+            '技能中心统一为「发现技能 / 已安装」两段式视图，补全全部技能与插件中文介绍。',
+            '监测 9 类专报默认按排版 Markdown 渲染，设计空画布新增 3 张工程与汇报模板卡片。',
+            '版本更新说明升级为应用内结构化弹窗，设置中 AI 助手高阶参数默认折叠收纳。'
+          ]
+        }
+      ],
+      en: [
+        {
+          title: 'Core Reliability Fixes',
+          items: [
+            'Eliminated streaming text overlap and multi-turn repeated reasoning loops in Writing and PPT workflows.',
+            'Enforced zero-overlap routing across Skills, Plugins, and Connectors with accurate installed states.'
+          ]
+        },
+        {
+          title: 'Writing & Chat Polish',
+          items: [
+            'Streamlined Writing toolbar to a clean document view with a Close Document button and optional Markdown source toggle.',
+            'Renamed primary tabs to Chat | Survey and added one-click "Confirm & continue" on waiting task cards.',
+            'Table and Mermaid controls now reveal smoothly on hover/focus; file tree actions consolidate into a single overflow menu.'
+          ]
+        },
+        {
+          title: 'Skills, Survey & Design Upgrades',
+          items: [
+            'Unified Skills Hub into Discover / Installed views with complete localized catalog summaries.',
+            'Monitoring 9-type reports render formatted Markdown by default; Design empty canvas offers 3 one-click vector starter templates.',
+            'In-app Release Notes dialog and collapsible Advanced settings in Settings → AI Assistant.'
+          ]
+        }
+      ]
+    }
   }
-} satisfies Record<string, { zh: string; en: string }>
+}
 
 type ReleaseVersion = keyof typeof releaseHighlights
 
 function hasHighlights(version: string): version is ReleaseVersion {
   return Object.hasOwn(releaseHighlights, version)
 }
+
 const detailsUrl = 'https://www.railwise.cn/products/railwise-ai/#download'
 
-export function ReleaseHighlights() {
+export function ReleaseHighlights(): ReactElement | null {
   const { i18n } = useTranslation()
   const [releaseVersion, setReleaseVersion] = useState<ReleaseVersion>()
+  const [modalOpen, setModalOpen] = useState(false)
+
   useEffect(() => {
     let active = true
     void window.workwise?.getAppVersion?.().then(version => {
@@ -70,31 +191,156 @@ export function ReleaseHighlights() {
     return () => { active = false }
   }, [])
 
+  useEffect(() => {
+    if (!modalOpen) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setModalOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [modalOpen])
+
   if (!releaseVersion) return null
   const chinese = (i18n.resolvedLanguage ?? i18n.language ?? '').startsWith('zh')
+  const entry = releaseHighlights[releaseVersion]
   const title = chinese ? '本版更新' : 'What’s new'
-  const description = releaseHighlights[releaseVersion][chinese ? 'zh' : 'en']
+  const description = entry[chinese ? 'zh' : 'en']
+  const sections = entry.sections?.[chinese ? 'zh' : 'en']
   const details = chinese ? '查看更新说明' : 'Release notes'
   const dismiss = chinese ? '关闭本版更新' : 'Dismiss release highlights'
+
   const dismissHighlights = (): void => {
     try {
       localStorage.setItem(`railwise.release-highlights.${releaseVersion}`, '1')
     } catch {
       // The current session can still dismiss the announcement.
     }
+    setModalOpen(false)
     setReleaseVersion(undefined)
   }
+
   return (
-    <section aria-label={title} className="ds-no-drag flex min-h-[40px] shrink-0 items-center gap-2.5 border-b border-ds-border-muted bg-accent/5 px-3.5 py-1.5 text-[12px] text-ds-ink">
-      <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent/12 px-2 py-0.5 text-[11px] font-semibold text-accent">
-        <ArrowUpCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-        <span>{title} · {releaseVersion}</span>
-      </span>
-      <p className="min-w-0 flex-1 truncate text-ds-muted" title={description}>{description}</p>
-      <button type="button" className="shrink-0 whitespace-nowrap font-medium text-accent transition hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 rounded" onClick={() => void window.workwise.openExternal(detailsUrl)}>{details}</button>
-      <button type="button" className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40" aria-label={dismiss} onClick={dismissHighlights}>
-        <X aria-hidden="true" className="h-3.5 w-3.5" />
-      </button>
-    </section>
+    <>
+      <section aria-label={title} className="ds-no-drag flex min-h-[40px] shrink-0 items-center gap-2.5 border-b border-ds-border-muted bg-accent/5 px-3.5 py-1.5 text-[12px] text-ds-ink">
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent/12 px-2 py-0.5 text-[11px] font-semibold text-accent">
+          <ArrowUpCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          <span>{title} · {releaseVersion}</span>
+        </span>
+        <p className="min-w-0 flex-1 truncate text-ds-muted" title={description}>{description}</p>
+        <button
+          type="button"
+          data-testid="release-highlights-open-modal"
+          className="shrink-0 whitespace-nowrap rounded font-medium text-accent transition hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          onClick={() => setModalOpen(true)}
+        >
+          {details}
+        </button>
+        <button
+          type="button"
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          aria-label={dismiss}
+          onClick={dismissHighlights}
+        >
+          <X aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      </section>
+
+      {modalOpen ? (
+        <div
+          className="ds-no-drag fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setModalOpen(false)
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="release-highlights-modal-title"
+            data-testid="release-highlights-modal"
+            className="flex max-h-[82vh] w-full max-w-[580px] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-elevated shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent/12 text-accent">
+                  <Sparkles className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 id="release-highlights-modal-title" className="text-[15px] font-semibold text-ds-ink">
+                    {chinese ? `RailWise AI v${releaseVersion} 更新说明` : `RailWise AI v${releaseVersion} Release Notes`}
+                  </h2>
+                  <p className="text-[11.5px] text-ds-muted">
+                    {chinese ? '本版核心功能与体验改进一览' : 'Key improvements and highlights in this release'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label={chinese ? '关闭弹窗' : 'Close dialog'}
+                onClick={() => setModalOpen(false)}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              <p className="rounded-xl border border-ds-border-muted bg-ds-subtle/70 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-ds-ink">
+                {description}
+              </p>
+
+              {sections?.length ? (
+                <div className="space-y-3">
+                  {sections.map((section) => (
+                    <div
+                      key={section.title}
+                      className="rounded-xl border border-ds-border-muted bg-ds-card px-4 py-3"
+                    >
+                      <h3 className="text-[13px] font-semibold text-ds-ink">{section.title}</h3>
+                      <ul className="mt-2 space-y-1.5 text-[12.5px] leading-relaxed text-ds-muted">
+                        {section.items.map((item) => (
+                          <li key={item} className="flex items-start gap-2">
+                            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ds-border-muted bg-ds-subtle/40 px-5 py-3">
+              <button
+                type="button"
+                data-testid="release-highlights-external-link"
+                onClick={() => void window.workwise?.openExternal?.(detailsUrl)}
+                className="inline-flex items-center gap-1.5 text-[12px] font-medium text-accent transition hover:underline underline-offset-2"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>{chinese ? '前往官网查看完整日志' : 'View full changelog online'}</span>
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="inline-flex h-8 items-center rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
+                >
+                  {chinese ? '稍后再看' : 'Close'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="release-highlights-modal-dismiss"
+                  onClick={dismissHighlights}
+                  className="inline-flex h-8 items-center rounded-lg bg-accent px-3.5 text-[12px] font-semibold text-white transition hover:brightness-105"
+                >
+                  {chinese ? '知道了，不再提示' : 'Got it'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
   )
 }

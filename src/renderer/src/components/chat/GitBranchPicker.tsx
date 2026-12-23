@@ -137,7 +137,7 @@ export function GitBranchPicker({ workspaceRoot, onRepositoryRootChange }: Props
     }
   }
 
-  if (!root) return null
+  if (!root || !result?.ok) return null
 
   return (
     <div ref={wrapRef} className="ds-git-branch-picker ds-no-drag relative min-w-0">

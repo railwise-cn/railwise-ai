@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { CheckCircle2, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
+import { AccessibleSelect } from '../ui/AccessibleSelect'
 import { surveyRuntimeErrorText } from './survey-diagnostic-text'
 
 export type RemappableMonitoringDataset = {
@@ -184,130 +185,116 @@ export function MonitoringFieldMappingBar({
             <p className="text-[11px] text-ds-muted">
               {isZh ? '未检测到可用表头列，请检查工作表是否为空。' : 'No table columns detected in this dataset.'}
             </p>
-          ) : (
+          ) : (() => {
+            const colOptions = (emptyLabel: string) => [
+              { value: '', label: emptyLabel },
+              ...allColumns.map((col) => ({ value: col, label: col }))
+            ]
+            return (
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="space-y-1 text-[11px] text-ds-muted">
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '测点编号列 *' : 'Point ID column *'}</span>
-                <select value={pointIdCol} onChange={(e) => setPointIdCol(e.target.value)} className={selectClass}>
-                  <option value="">{isZh ? '请选择列…' : 'Select…'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                <AccessibleSelect
+                  ariaLabel={isZh ? '测点编号列' : 'Point ID column'}
+                  value={pointIdCol}
+                  onChange={setPointIdCol}
+                  options={colOptions(isZh ? '请选择列…' : 'Select…')}
+                  className={selectClass}
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '观测值列 *' : 'Observed value column *'}</span>
-                <select value={valueCol} onChange={(e) => setValueCol(e.target.value)} className={selectClass}>
-                  <option value="">{isZh ? '请选择列…' : 'Select…'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                <AccessibleSelect
+                  ariaLabel={isZh ? '观测值列' : 'Observed value column'}
+                  value={valueCol}
+                  onChange={setValueCol}
+                  options={colOptions(isZh ? '请选择列…' : 'Select…')}
+                  className={selectClass}
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '本次变化量列（可选）' : 'Period delta column (optional)'}</span>
-                <select
-                  aria-label={isZh ? '本次变化量列' : 'Period delta column'}
+                <AccessibleSelect
+                  ariaLabel={isZh ? '本次变化量列' : 'Period delta column'}
                   value={periodDeltaCol}
-                  onChange={(e) => setPeriodDeltaCol(e.target.value)}
+                  onChange={setPeriodDeltaCol}
+                  options={colOptions(isZh ? '由相邻两期自动差分' : 'Derive from adjacent epochs')}
                   className={selectClass}
-                >
-                  <option value="">{isZh ? '由相邻两期自动差分' : 'Derive from adjacent epochs'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '初始值列（可选）' : 'Initial baseline column (optional)'}</span>
-                <select
-                  aria-label={isZh ? '初始值列' : 'Initial baseline column'}
+                <AccessibleSelect
+                  ariaLabel={isZh ? '初始值列' : 'Initial baseline column'}
                   value={initialValueCol}
-                  onChange={(e) => setInitialValueCol(e.target.value)}
+                  onChange={setInitialValueCol}
+                  options={colOptions(isZh ? '默认取首期观测值' : 'Default to first epoch')}
                   className={selectClass}
-                >
-                  <option value="">{isZh ? '默认取首期观测值' : 'Default to first epoch'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '累计变化量列（可选）' : 'Cumulative change column (optional)'}</span>
-                <select value={cumulativeCol} onChange={(e) => setCumulativeCol(e.target.value)} className={selectClass}>
-                  <option value="">{isZh ? '由多期观测自动推算' : 'Derive across epochs'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                <AccessibleSelect
+                  ariaLabel={isZh ? '累计变化量列' : 'Cumulative change column'}
+                  value={cumulativeCol}
+                  onChange={setCumulativeCol}
+                  options={colOptions(isZh ? '由多期观测自动推算' : 'Derive across epochs')}
+                  className={selectClass}
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '变化速率列（可选）' : 'Change rate column (optional)'}</span>
-                <select value={rateCol} onChange={(e) => setRateCol(e.target.value)} className={selectClass}>
-                  <option value="">{isZh ? '由相邻期次自动计算' : 'Derive from epochs'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                <AccessibleSelect
+                  ariaLabel={isZh ? '变化速率列' : 'Change rate column'}
+                  value={rateCol}
+                  onChange={setRateCol}
+                  options={colOptions(isZh ? '由相邻期次自动计算' : 'Derive from epochs')}
+                  className={selectClass}
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '观测时间列（单期表可留空）' : 'Timestamp column (optional)'}</span>
-                <select value={observedAtCol} onChange={(e) => setObservedAtCol(e.target.value)} className={selectClass}>
-                  <option value="">{isZh ? '表头/文件名日期自动提取' : 'Auto-detect from sheet/file'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                <AccessibleSelect
+                  ariaLabel={isZh ? '观测时间列' : 'Timestamp column'}
+                  value={observedAtCol}
+                  onChange={setObservedAtCol}
+                  options={colOptions(isZh ? '表头/文件名日期自动提取' : 'Auto-detect from sheet/file')}
+                  className={selectClass}
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '单位列（可选，支持表头单位）' : 'Unit column (optional)'}</span>
-                <select value={unitCol} onChange={(e) => setUnitCol(e.target.value)} className={selectClass}>
-                  <option value="">{isZh ? '从列名括号或项目单位自动识别' : 'Auto-detect from header/project'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                <AccessibleSelect
+                  ariaLabel={isZh ? '单位列' : 'Unit column'}
+                  value={unitCol}
+                  onChange={setUnitCol}
+                  options={colOptions(isZh ? '从列名括号或项目单位自动识别' : 'Auto-detect from header/project')}
+                  className={selectClass}
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '监测项目/传感器列（可选）' : 'Sensor/type column (optional)'}</span>
-                <select value={sensorTypeCol} onChange={(e) => setSensorTypeCol(e.target.value)} className={selectClass}>
-                  <option value="">{isZh ? '不映射' : 'None'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-[11px] text-ds-muted">
+                <AccessibleSelect
+                  ariaLabel={isZh ? '监测项目/传感器列' : 'Sensor/type column'}
+                  value={sensorTypeCol}
+                  onChange={setSensorTypeCol}
+                  options={colOptions(isZh ? '不映射' : 'None')}
+                  className={selectClass}
+                />
+              </div>
+              <div className="space-y-1 text-[11px] text-ds-muted">
                 <span>{isZh ? '控制阈值列（可选）' : 'Control threshold column (optional)'}</span>
-                <select value={controlThresholdCol} onChange={(e) => setControlThresholdCol(e.target.value)} className={selectClass}>
-                  <option value="">{isZh ? '使用项目统一阈值' : 'Use project thresholds'}</option>
-                  {allColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <AccessibleSelect
+                  ariaLabel={isZh ? '控制阈值列' : 'Control threshold column'}
+                  value={controlThresholdCol}
+                  onChange={setControlThresholdCol}
+                  options={colOptions(isZh ? '使用项目统一阈值' : 'Use project thresholds')}
+                  className={selectClass}
+                />
+              </div>
             </div>
-          )}
+            )
+          })()}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="inline-flex items-center gap-2 text-[11.5px] text-ds-ink">

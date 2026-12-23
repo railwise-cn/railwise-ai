@@ -591,10 +591,62 @@ describe('PluginMarketplaceView unified catalog', () => {
     expect(button('All plugins').getAttribute('aria-selected')).toBe('true')
   })
 
-  it('shows the five pinned GitHub Skills on the default plugin surface', () => {
+  it('keeps pure GitHub Skills out of the Plugins tab and places BrowserSkill solely in Connectors', async () => {
+    // Plugins tab must not duplicate pure-skill packages
     for (const name of ['browser-skill', 'blender-skills', 'video-shotcraft', 'diagram-design', 'arch-diagram-skill']) {
+      expect(container.textContent).not.toContain(name)
+    }
+    // Skills tab holds pure-skill packages (excluding native connector browser-skill)
+    await act(async () => exactButton('Skills').click())
+    await settle()
+    for (const name of ['blender-skills', 'video-shotcraft', 'diagram-design', 'arch-diagram-skill']) {
       expect(container.textContent).toContain(name)
     }
+    expect(container.querySelector('[data-marketplace-package="browser-skill"]')).toBeNull()
+    // Connectors tab holds native BrowserSkill
+    await act(async () => exactButton('Connectors').click())
+    await settle()
+    expect(container.querySelector('[data-testid="connector-action-browser-skill"]')).not.toBeNull()
+  })
+
+  it('never renders a green checkmark icon next to an Install button and reconciles disk-installed skills', async () => {
+    await act(async () => exactButton('Skills').click())
+    await settle()
+    const videoRow = container.querySelector('[data-marketplace-package="video-shotcraft"]')
+    expect(videoRow).not.toBeNull()
+    // Verified publisher must not render a green ShieldCheck checkmark icon
+    expect(videoRow?.querySelector('.lucide-shield-check')).toBeNull()
+
+    // When video-shotcraft already exists on disk, the Skills catalog shows Installed instead of Install
+    vi.mocked(window.workwise.listSkills).mockResolvedValue({
+      ok: true,
+      generation: 4,
+      skills: [{
+        id: 'video-shotcraft',
+        name: 'video-shotcraft',
+        description: 'Video skill installed on disk.',
+        root: '/Users/test/.workwise/skills/video-shotcraft',
+        entryPath: '/Users/test/.workwise/skills/video-shotcraft/SKILL.md',
+        scope: 'global',
+        legacy: false
+      }],
+      validationErrors: []
+    })
+    await act(async () => iconButton('Refresh').click())
+    await settle()
+    const updatedRow = container.querySelector('[data-marketplace-package="video-shotcraft"]')
+    expect(updatedRow?.querySelector('[data-testid="skill-action-video-shotcraft"]')).toBeNull()
+    expect(updatedRow?.querySelector('[data-testid="skill-installed-video-shotcraft"]')).not.toBeNull()
+  })
+
+  it('omits the Team install scope and audience filter on desktop', async () => {
+    await act(async () => iconButton('Filters').click())
+    expect(container.textContent).not.toContain('Team')
+    await act(async () => button('Add plugin').click())
+    await act(async () => button('WWX or MCPB package').click())
+    await settle()
+    expect(container.textContent).not.toContain('Install scope')
+    expect(container.textContent).not.toContain('Team')
   })
 
   it.each(['pending', 'disabled'] as const)('keeps a %s Skill visible and rechecks Runtime without reinstalling', async (status) => {
@@ -613,6 +665,8 @@ describe('PluginMarketplaceView unified catalog', () => {
     })
     Object.assign(window.workwise, { runtimeRequest, refreshSkills })
     await act(async () => iconButton('Refresh').click())
+    await act(async () => exactButton('Skills').click())
+    await settle()
     const selected = [...container.querySelectorAll('[role="button"]')]
       .find(row => row.querySelector('.truncate')?.textContent === skill.name)
     expect(runtimeRequest).toHaveBeenCalledWith('/v1/skills?scope=available&workspace=%2Ftmp%2Fworkwise-marketplace-qa', 'GET')
@@ -656,6 +710,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     await act(async () => iconButton('Refresh').click())
     await settle()
     await act(async () => button('Skills').click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="skills-subtab-installed"]')?.click())
     expect(container.textContent).toContain('Featured recommendations')
     expect(container.textContent).toContain('PPT Master')
     expect(container.textContent).toContain('Report Writing')
@@ -673,7 +728,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     expect(container.textContent).toContain('AutoCAD DWG 重绘')
     expect(container.textContent).toContain('图片转 CAD 重绘')
     expect(container.textContent).toContain('Available to install')
-    expect([...container.querySelectorAll('button')].filter(item => item.textContent === 'Install from upstream')).toHaveLength(2)
+    expect([...container.querySelectorAll('button')].filter(item => item.textContent === 'Get extension')).toHaveLength(2)
     const row = [...container.querySelectorAll('[role="button"]')].find(item => item.textContent?.includes('AutoCAD DWG 重绘'))
     if (!(row instanceof HTMLElement)) throw new Error('AutoCAD skill catalog row missing')
     await act(async () => row.click())
@@ -718,7 +773,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     expect(container.textContent).toContain('上游未声明许可证')
     for (const dependency of item.dependencies) expect(container.textContent).toContain(dependency.requirement)
     expect(container.textContent).toContain(item.usage!.examples![0])
-    const action = [...container.querySelectorAll('button')].filter(candidate => candidate.textContent === '从上游安装').at(-1)!
+    const action = [...container.querySelectorAll('button')].filter(candidate => candidate.textContent === '获取扩展').at(-1)!
     await act(async () => action.click())
     await settle()
     expect(window.workwise.prepareCatalogPlugin).toHaveBeenCalledExactlyOnceWith({ sourceId: SOURCE.id, packageId: id })
@@ -730,7 +785,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     expect(permissions.every(permission => !permission.checked)).toBe(true)
     const readIndex = item.permissions.findIndex(permission => permission.id === 'filesystem.read')
     await act(async () => permissions[readIndex]!.click())
-    const install = [...container.querySelectorAll('button')].filter(candidate => candidate.textContent === '从上游安装').at(-1)!
+    const install = [...container.querySelectorAll('button')].filter(candidate => candidate.textContent === '获取扩展').at(-1)!
     expect(install.disabled).toBe(false)
     await act(async () => install.click())
     await settle()
@@ -748,6 +803,8 @@ describe('PluginMarketplaceView unified catalog', () => {
   })
 
   it('shows a clear usage guide, requirements, and example in Skill details', async () => {
+    await act(async () => exactButton('Skills').click())
+    await settle()
     const row = [...container.querySelectorAll('[role="button"]')].find((item) => item.textContent?.includes('arch-diagram-skill'))
     if (!(row instanceof HTMLElement)) throw new Error('Arch Diagram catalog row was not rendered.')
     await act(async () => row.click())
@@ -798,6 +855,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     await act(async () => iconButton('Refresh').click())
     await settle()
     await act(async () => button('Skills').click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="skills-subtab-installed"]')?.click())
 
     expect(container.textContent).toContain('200 Skills indexed')
     expect(container.textContent).not.toContain('Indexed Skill 199')
@@ -839,7 +897,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     expect(installPrepared).not.toHaveBeenCalled()
   })
 
-  it('does not include runtime drift in Updates or expose an update action', async () => {
+  it('allows runtime drift packages to be updated instead of locking the button disabled', async () => {
     vi.mocked(window.workwise.listPluginUpdateDiagnostics).mockResolvedValue([{
       packageId: BROWSER.id,
       installedVersion: BROWSER.version,
@@ -851,10 +909,12 @@ describe('PluginMarketplaceView unified catalog', () => {
     await settle()
 
     expect(container.textContent).toContain('Complete update required')
+    const actionBtn = container.querySelector<HTMLButtonElement>(`[data-testid="skill-action-${BROWSER.id}"]`)
+    expect(actionBtn).not.toBeNull()
+    expect(actionBtn?.disabled).toBe(false)
     await act(async () => iconButton('Filters').click())
     await act(async () => button('Updates').click())
-    expect(container.textContent).not.toContain('Browser Tools')
-    expect(installPrepared).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Browser Tools')
   })
 
   it('labels the installed direct-mirror action as permission management', async () => {
@@ -1036,6 +1096,8 @@ describe('PluginMarketplaceView unified catalog', () => {
 
     await act(async () => iconButton('Refresh').click())
     await settle()
+    await act(async () => exactButton('Skills').click())
+    await settle()
 
     const promoteButton = exactButton('Use globally')
     await act(async () => promoteButton.click())
@@ -1079,5 +1141,36 @@ describe('PluginMarketplaceView unified catalog', () => {
       // Includes more than just generic "Install" / "Permissions"
       expect(label.length).toBeGreaterThan((actionBtn.textContent ?? '').trim().length)
     }
+  })
+
+  it('keeps hybrid skill packages and native Lark connector out of the Plugins tab', async () => {
+    const official = getOfficialMarketplaceCatalog()
+    const basePkg = catalogPackage('document-tools', '1.0.0')
+    const larkCliPkg = official.find((item) => item.id === 'lark-cli')!
+    const playwrightCliSkills = official.find((item) => item.id === 'playwright-cli-skills')!
+    expect(larkCliPkg).toBeDefined()
+    expect(playwrightCliSkills).toBeDefined()
+    vi.mocked(window.workwise.listCatalogPackages).mockResolvedValue({
+      packages: [
+        { key: `${SOURCE.id}:${basePkg.id}`, sourceId: SOURCE.id, package: basePkg, reviewSha256: 'sha-pkg', conflicted: false },
+        { key: `${SOURCE.id}:${larkCliPkg.id}`, sourceId: SOURCE.id, package: larkCliPkg, reviewSha256: 'sha-lark', conflicted: false },
+        { key: `${SOURCE.id}:${playwrightCliSkills.id}`, sourceId: SOURCE.id, package: playwrightCliSkills, reviewSha256: 'sha-pw', conflicted: false }
+      ],
+      conflicts: []
+    })
+    await act(async () => iconButton('Refresh').click())
+    await settle()
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="plugins-tab-plugins"]')!.click())
+    await settle()
+    const pluginIds = [...container.querySelectorAll('[data-marketplace-package]')].map((el) => el.getAttribute('data-marketplace-package'))
+    expect(pluginIds).toContain(basePkg.id)
+    expect(pluginIds).not.toContain('lark-cli')
+    expect(pluginIds).not.toContain('playwright-cli-skills')
+
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="plugins-tab-skills"]')!.click())
+    await settle()
+    const skillIds = [...container.querySelectorAll('[data-marketplace-package]')].map((el) => el.getAttribute('data-marketplace-package'))
+    expect(skillIds).toContain('playwright-cli-skills')
+    expect(skillIds).not.toContain('lark-cli')
   })
 })

@@ -48,9 +48,11 @@ import {
   completionIntentText,
   declaredFileOutputPaths,
   fileOutputPaths,
+  isWriteWorkspacePrompt,
   looksLikeCuaOrBrowserCapabilityBlockedReply,
   looksLikeExternalCapabilityBlockedReply,
   looksLikeProgressOnlyReply,
+  looksLikeUserConfirmationGateReply,
   looksLikeWebAccessFailureReply,
   promptRequiresExternalEffect,
   promptRequiresFileDeliverable,
@@ -290,7 +292,12 @@ export class TaskController {
     const consultation = input.thread.domain === 'engineering' && !input.engineeringExecution
     const source = input.retrySource
     const taskGoal = source?.goal ?? (input.request.displayText?.trim() || input.request.prompt)
-    const acceptance = source ? structuredClone(source.acceptance) : acceptanceForPrompt(consultation ? 'Answer the Survey question or propose a plan for review.' : taskGoal)
+    const acceptancePrompt = consultation
+      ? 'Answer the Survey question or propose a plan for review.'
+      : isWriteWorkspacePrompt(input.request.prompt)
+        ? input.request.prompt
+        : taskGoal
+    const acceptance = source ? structuredClone(source.acceptance) : acceptanceForPrompt(acceptancePrompt)
     const id = input.id ?? `task_${randomUUID()}`
     const nodes = nodeBlueprint(id, acceptance)
     const profile = input.thread.agentProfile
@@ -1098,7 +1105,30 @@ export class TaskController {
         turnId
       )
     }
-    if (looksLikeProgressOnlyReply(finalResponse)) {
+    if (
+      task.acceptance.kind === 'files' &&
+      looksLikeUserConfirmationGateReply(finalResponse)
+    ) {
+      return this.waitForUser(
+        task,
+        '请确认上述大纲或参数方案后继续生成最终文件。',
+        finalResponse,
+        fingerprint(turnItems),
+        turnId
+      )
+    }
+    const alreadyHasRequiredFileDeliverables =
+      task.acceptance.kind === 'files' &&
+      artifacts.filter(
+        (artifact) =>
+          artifact.validation === 'valid' &&
+          (!task.acceptance.requiresWebEvidence ||
+            !['html', 'htm'].includes(artifact.format ?? '') ||
+            artifact.sourceEvidenceStatus === 'verified') &&
+          (!task.acceptance.requiredFormats?.length ||
+            task.acceptance.requiredFormats.includes(artifact.format ?? ''))
+      ).length >= (task.acceptance.minimumArtifacts ?? 1)
+    if (!alreadyHasRequiredFileDeliverables && looksLikeProgressOnlyReply(finalResponse)) {
       return this.retry(task, '最终回复仍是进度说明，没有交付具体结果。', fingerprint(turnItems), turnId)
     }
     if (looksLikeWebAccessFailureReply(finalResponse)) {
@@ -1448,7 +1478,12 @@ export class TaskController {
           : 'cost_budget_exhausted'
       return this.finish(task, 'failed', message, undefined, nodeErrorCode)
     }
-    if (code === 'web_access_exhausted' || code === 'max_tokens' || code === 'tool_storm_recovery_exhausted') {
+    if (
+      code === 'web_access_exhausted' ||
+      code === 'max_tokens' ||
+      code === 'tool_storm_recovery_exhausted' ||
+      code === 'incomplete_deliverable_exhausted'
+    ) {
       return this.finish(task, 'failed', message, code === 'tool_storm_recovery_exhausted' ? 'tool_repeated_failure' : undefined)
     }
     if (hostShell.lastFailed) return this.waitForUser(task,'最后一次已授权命令没有执行成功。请先处理失败原因，再明确授权新的检查命令。', '', `host-shell-failed:${hostShell.lastFailed.id}`,turnId)
@@ -2803,20 +2838,21 @@ function makeToolResultForVerifiedResolution(task: TaskRun, turnId: string, call
 }
 
 function acceptanceForPrompt(prompt: string): TaskAcceptance {
-  const feedHtml = asksForObservedFeedSummary(prompt) && /\bhtml?\b|汇总网页|汇总页面|生成网页/i.test(prompt)
+  const intentText = completionIntentText(prompt)
+  const feedHtml = asksForObservedFeedSummary(intentText) && /\bhtml?\b|汇总网页|汇总页面|生成网页/i.test(intentText)
   const files = promptRequiresFileDeliverable(prompt) || feedHtml
-  const web = requiresWebSourceEvidence(prompt)
+  const web = requiresWebSourceEvidence(intentText)
   const effect = promptRequiresExternalEffect(prompt)
-  const intent = effect ? externalTaskIntent(prompt) : null
+  const intent = effect ? externalTaskIntent(intentText) : null
   const requiredFormats = requiredFileExtensionsForPrompt(prompt) ?? (feedHtml ? ['html'] : undefined)
   return {
-    schedule: extractScheduleRequirement(prompt),
+    schedule: extractScheduleRequirement(intentText),
     kind: files ? 'files' : effect ? 'effect' : 'answer',
     requiredNodeKinds: files || effect ? ['execute', 'verify', 'deliver'] : ['deliver'],
     sourceInferenceVersion: TASK_SOURCE_INFERENCE_VERSION,
     ...(requiredFormats ? { requiredFormats: [...requiredFormats] } : {}),
     ...(files ? { minimumArtifacts: 1 } : {}),
-    ...(web ? {requiresWebEvidence:true,requiredSourceOrigins:browserTaskOrigins(prompt, { includeBareWww: true }), ...(asksForObservedFeedSummary(prompt) ? { webEvidenceBasis: 'observed_feed' as const } : {})} : {}),
+    ...(web ? {requiresWebEvidence:true,requiredSourceOrigins:browserTaskOrigins(intentText, { includeBareWww: true }), ...(asksForObservedFeedSummary(intentText) ? { webEvidenceBasis: 'observed_feed' as const } : {})} : {}),
     requireFinalResponse: true,
     requireActionableArtifactCard: files,
     ...(effect ? { requiresExternalEffects: true } : {}),

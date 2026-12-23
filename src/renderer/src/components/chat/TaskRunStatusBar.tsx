@@ -36,6 +36,8 @@ type Props = {
   inlineRequests?: readonly string[]
   visibleMessageIds?: ReadonlySet<string>
   onSupplement?: () => void
+  onQuickConfirm?: (prompt: string) => void | Promise<void>
+  latestAssistantText?: string
   onPickAttachments?: () => void
   onComposerQuestionChange?: (question: TaskComposerQuestion | null) => void
   onOpenArtifact?: (task: TaskRunV1, artifact: TaskRunV1['artifacts'][number]) => void | Promise<void>
@@ -196,7 +198,7 @@ export function TaskRunStatusBar(props: Props): ReactElement | null {
   </div>
 }
 
-function ConversationTask({ group, live, threadId, runtimeReady, conversationControls = EMPTY_CONTROLS, inlineCapabilityCards, inlineRequests, composerReplies, visibleMessageIds, onSupplement, onPickAttachments, onComposerQuestionChange, onOpenArtifact, showTitle, isPrimary }: Props & {
+function ConversationTask({ group, live, threadId, runtimeReady, conversationControls = EMPTY_CONTROLS, inlineCapabilityCards, inlineRequests, composerReplies, visibleMessageIds, onSupplement, onQuickConfirm, latestAssistantText, onPickAttachments, onComposerQuestionChange, onOpenArtifact, showTitle, isPrimary }: Props & {
   group: TaskWorkspaceTaskGroup
   live: ReturnType<typeof useTaskState>
   showTitle: boolean
@@ -311,7 +313,7 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
     (item.presentation?.scope === 'host' || item.message.startsWith('Run request_host_shell\n')))
   const pausedQuestionToShow = task.status === 'paused' && pausedQuestion?.turnId === task.activeTurnId &&
     !pending.some(item => item.kind === 'question') ? pausedQuestion : null
-  const [busy, setBusy] = useState<TaskAction | null>(null)
+  const [busy, setBusy] = useState<TaskAction | 'confirm' | null>(null)
   const inFlight = useRef(false)
   const requests = useRef(new Map<string, RevisionRequest>())
   const extendedBudgetKeys = useRef(new Set<string>())
@@ -341,6 +343,33 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
     !group.root.parentTaskId &&
     (!group.root.rootTaskId || group.root.rootTaskId === group.root.id) &&
     (actions?.includes('extend_budget') || legacyBudgetCancelled || isBudgetStopped)
+  const confirmContext = [rawReason, task.finalResponse, latestAssistantText].filter(Boolean).join('\n')
+  const looksLikeOutlineOrPlanConfirmation =
+    /(?:确认|按此|是否继续|大纲|方案|confirm|outline|proceed|approve)/i.test(confirmContext) &&
+    !/(?:缺少|请上传|请提供.*资料|missing.*file|upload.*source)/i.test(rawReason ?? '')
+  const canQuickConfirm = Boolean(
+    onQuickConfirm &&
+    task.status === 'waiting_user' &&
+    canSupplement &&
+    !canExtendBudget &&
+    !needsReview &&
+    looksLikeOutlineOrPlanConfirmation
+  )
+
+  const handleQuickConfirm = async (): Promise<void> => {
+    if (!onQuickConfirm || disabled || inFlight.current) return
+    inFlight.current = true
+    setBusy('confirm')
+    setMessage('')
+    try {
+      await onQuickConfirm(t('taskQuickConfirmMessage'))
+    } catch (error) {
+      setMessage(formatRuntimeError(error, t('taskWorkspaceActionFailed')))
+    } finally {
+      setBusy(null)
+      inFlight.current = false
+    }
+  }
   const normalizedRawReason =
     rawReason === 'execution_budget_exhausted' ||
     rawReason === 'duration_budget_exhausted' ||
@@ -469,7 +498,19 @@ function ConversationTask({ group, live, threadId, runtimeReady, conversationCon
           {t('taskBudgetExtendAndContinue')}
         </button>
       ) : null}
-      {canResume && !canExtendBudget ? <button type="button" disabled={disabled} onClick={() => void run('resume')} className={taskButtonClass}>{t('taskRunResume')}</button> : null}
+      {canQuickConfirm ? (
+        <button
+          type="button"
+          data-testid="task-quick-confirm-btn"
+          disabled={disabled}
+          onClick={() => void handleQuickConfirm()}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:brightness-105 disabled:opacity-50"
+        >
+          <Play className="h-3 w-3 fill-current" />
+          {t('taskQuickConfirmAndContinue')}
+        </button>
+      ) : null}
+      {canResume && !canExtendBudget && !canQuickConfirm ? <button type="button" disabled={disabled} onClick={() => void run('resume')} className={taskButtonClass}>{t('taskRunResume')}</button> : null}
       {canRetry && !canExtendBudget ? <button type="button" disabled={disabled} onClick={() => void run('retry')} className={taskButtonClass}>{t('taskRunRetry')}</button> : null}
       {canSupplement && onSupplement ? <button type="button" disabled={disabled} onClick={onSupplement} className={taskButtonClass}>{t('taskWorkspaceSupplement')}</button> : null}
       {canPickSource && onPickAttachments ? <button type="button" disabled={disabled} onClick={onPickAttachments} className={taskButtonClass}>{t('taskWorkspaceAttachmentPick')}</button> : null}

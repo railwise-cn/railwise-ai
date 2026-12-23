@@ -12,6 +12,7 @@ import {
   Zap
 } from 'lucide-react'
 import { AccessibleSelect, type AccessibleSelectOption } from '../ui/AccessibleSelect'
+import { saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
 import {
   buildCrossingExpressArtifacts,
   buildCrossingExpressCards,
@@ -20,7 +21,6 @@ import {
   runCrossingExpressReport,
   type CrossingExpressReportResult,
   type CrossingStage,
-  type CrossingThreeColorSummary,
   type CrossingWindowInterval
 } from '../../../../../kun/src/engineering/survey-crossing-express'
 
@@ -54,8 +54,32 @@ const SAMPLE_HUAHUAN_CSV = [
   'HH-JLSZ-03,-2.10,-2.22,-2.22,20.1,2026-06-12T12:00:00Z'
 ].join('\n')
 
-function downloadBinary(filename: string, bytes: Uint8Array, mimeType: string): void {
-  if (typeof document === 'undefined' || typeof URL === 'undefined') return
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+async function downloadBinary(
+  filename: string,
+  bytes: Uint8Array,
+  mimeType: string,
+  workspaceRoot?: string
+): Promise<boolean> {
+  if (typeof window !== 'undefined' && typeof window.workwise?.saveWorkspaceFileAs === 'function') {
+    const saved = await saveGeneratedWorkspaceFileAs({
+      suggestedName: filename,
+      workspaceRoot,
+      dataBase64: bytesToBase64(bytes),
+      mimeType
+    })
+    if (saved.ok) return true
+    if (saved.canceled) return false
+  }
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return false
   const copy = new Uint8Array(bytes.byteLength)
   copy.set(bytes)
   const blob = new Blob([copy], { type: mimeType })
@@ -65,10 +89,26 @@ function downloadBinary(filename: string, bytes: Uint8Array, mimeType: string): 
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
+  return true
 }
 
-function downloadText(filename: string, text: string, mimeType: string): void {
-  if (typeof document === 'undefined' || typeof URL === 'undefined') return
+async function downloadText(
+  filename: string,
+  text: string,
+  mimeType: string,
+  workspaceRoot?: string
+): Promise<boolean> {
+  if (typeof window !== 'undefined' && typeof window.workwise?.saveWorkspaceFileAs === 'function') {
+    const saved = await saveGeneratedWorkspaceFileAs({
+      suggestedName: filename,
+      workspaceRoot,
+      dataBase64: bytesToBase64(new TextEncoder().encode(text)),
+      mimeType
+    })
+    if (saved.ok) return true
+    if (saved.canceled) return false
+  }
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return false
   const blob = new Blob([text], { type: mimeType })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -76,12 +116,16 @@ function downloadText(filename: string, text: string, mimeType: string): void {
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
+  return true
 }
 
 export function CrossingExpressPanel({
+  projectId,
   projectName: initialProjectName = '盾构下穿既有地铁保护区高频监测项目',
   workspaceRoot,
   locale = 'zh-CN',
+  runtimeReady = false,
+  runtimeRequest,
   onSendToWrite
 }: CrossingExpressPanelProps): ReactElement {
   const isZh = locale.startsWith('zh')
@@ -101,7 +145,6 @@ export function CrossingExpressPanel({
   const [tpsCsv, setTpsCsv] = useState('')
   const [huahuanCsv, setHuahuanCsv] = useState('')
   const [result, setResult] = useState<CrossingExpressReportResult | null>(null)
-  const [threeColor, setThreeColor] = useState<CrossingThreeColorSummary | null>(null)
   const [summarySvg, setSummarySvg] = useState<string>('')
   const [cardPlatform, setCardPlatform] = useState<'bulletin' | 'dingtalk' | 'lark'>('bulletin')
   const [dingtalkCard, setDingtalkCard] = useState<Record<string, unknown> | null>(null)
@@ -175,7 +218,6 @@ export function CrossingExpressPanel({
       })
       const cards = buildCrossingExpressCards(report)
       setResult(report)
-      setThreeColor(cards.threeColor)
       setSummarySvg(cards.summarySvg)
       setDingtalkCard(cards.dingtalkCard)
       setLarkCard(cards.larkCard)
@@ -184,6 +226,26 @@ export function CrossingExpressPanel({
           ? `已生成 ${report.windowIntervalLabelZh}（纳入 ${report.totalPointCount} 点：全站仪 ${report.totalStationCount} 点 + 华桓静力水准 ${report.staticLevelCount} 点）。`
           : `Generated ${report.windowInterval} crossing express (${report.totalPointCount} points).`
       )
+      if (runtimeReady && runtimeRequest) {
+        void runtimeRequest('/v1/engineering/monitoring/v070/crossing-express', 'POST', {
+          projectId,
+          projectName,
+          lineSection,
+          crossingStage,
+          windowInterval,
+          windowStartIso,
+          windowEndIso,
+          workCondition,
+          thresholds: {
+            warningCumulativeMm: Number(warnCumMm) || 8,
+            alarmCumulativeMm: Number(alarmCumMm) || 12,
+            warningRateMmPerDay: Number(warnRate) || 2.0,
+            alarmRateMmPerDay: Number(alarmRate) || 3.0
+          },
+          totalStationRecords,
+          staticLevelRecords
+        }).catch(() => undefined)
+      }
     } catch (error) {
       setErrorText(error instanceof Error ? error.message : String(error))
     }
@@ -195,28 +257,30 @@ export function CrossingExpressPanel({
     try {
       const stem = `${projectName.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 36)}_${result.windowInterval}_穿越快报`
       if (format === 'md') {
-        downloadText(`${stem}.md`, result.expressReportMarkdown, 'text/markdown;charset=utf-8')
-        setNoticeText(isZh ? `已导出 Markdown 快报：${stem}.md` : `Exported ${stem}.md`)
+        const saved = await downloadText(`${stem}.md`, result.expressReportMarkdown, 'text/markdown;charset=utf-8', workspaceRoot)
+        if (saved) setNoticeText(isZh ? `已导出 Markdown 快报：${stem}.md` : `Exported ${stem}.md`)
         return
       }
       const artifacts = await buildCrossingExpressArtifacts(result)
       if (format === 'xlsx') {
-        downloadBinary(
+        const saved = await downloadBinary(
           `${stem}_A3横版.xlsx`,
           artifacts.xlsxBytes,
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          workspaceRoot
         )
-        setNoticeText(isZh ? `已导出 A3 横版 Excel 快报：${stem}_A3横版.xlsx` : `Exported A3 landscape XLSX.`)
+        if (saved) setNoticeText(isZh ? `已导出 A3 横版 Excel 快报：${stem}_A3横版.xlsx` : `Exported A3 landscape XLSX.`)
       } else if (format === 'docx') {
-        downloadBinary(
+        const saved = await downloadBinary(
           `${stem}_A3横版.docx`,
           artifacts.docxBytes,
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          workspaceRoot
         )
-        setNoticeText(isZh ? `已导出 A3 横版 Word 快报：${stem}_A3横版.docx` : `Exported A3 landscape DOCX.`)
+        if (saved) setNoticeText(isZh ? `已导出 A3 横版 Word 快报：${stem}_A3横版.docx` : `Exported A3 landscape DOCX.`)
       } else {
-        downloadBinary(`${stem}_A3横版.pdf`, artifacts.pdfBytes, 'application/pdf')
-        setNoticeText(isZh ? `已导出 A3 横版 PDF 快报：${stem}_A3横版.pdf` : `Exported A3 landscape PDF.`)
+        const saved = await downloadBinary(`${stem}_A3横版.pdf`, artifacts.pdfBytes, 'application/pdf', workspaceRoot)
+        if (saved) setNoticeText(isZh ? `已导出 A3 横版 PDF 快报：${stem}_A3横版.pdf` : `Exported A3 landscape PDF.`)
       }
     } finally {
       setExporting(false)
@@ -265,10 +329,17 @@ export function CrossingExpressPanel({
         ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200'
         : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200'
 
+  const alertStateLabel = (state: 'normal' | 'warning' | 'alarm'): string =>
+    state === 'alarm'
+      ? (isZh ? '红色报警' : 'Red Alarm')
+      : state === 'warning'
+        ? (isZh ? '黄色预警' : 'Yellow Warning')
+        : (isZh ? '正常受控' : 'Normal')
+
   return (
     <div
       data-testid="crossing-express-panel"
-      className="space-y-4 rounded-xl border border-ds-border-muted bg-ds-card p-5 text-ds-ink"
+      className="space-y-4 rounded-xl border border-ds-border-muted bg-ds-card p-5 pb-7 text-ds-ink"
     >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ds-border-muted pb-3.5">
@@ -306,7 +377,7 @@ export function CrossingExpressPanel({
       </div>
 
       {/* Metadata & Dual-Control Parameters */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block text-[11.5px]">
           <span className="mb-1 block font-medium text-ds-muted">{isZh ? '工程名称' : 'Project'}</span>
           <input
@@ -454,17 +525,16 @@ export function CrossingExpressPanel({
             <div className={`rounded-lg border px-3 py-2 ${alertTone(result.overallAlertState)}`}>
               <p className="text-[11px] opacity-80">{isZh ? '综合双控状态' : 'Overall State'}</p>
               <p data-testid="crossing-overall-state" className="mt-0.5 text-[15px] font-bold">
-                {result.overallAlertState === 'alarm' ? '报警（红色）' : result.overallAlertState === 'warning' ? '预警（黄色）' : '正常受控'}
-                {threeColor ? ` · ${threeColor.overallThreeColor.toUpperCase()}` : ''}
+                {alertStateLabel(result.overallAlertState)}
               </p>
             </div>
             <div className={`rounded-lg border px-3 py-2 ${alertTone(result.cumulativeAlertState)}`}>
               <p className="text-[11px] opacity-80">{isZh ? '累计控制线' : 'Cumulative Line'}</p>
-              <p className="mt-0.5 text-[15px] font-bold">{result.cumulativeAlertState}</p>
+              <p className="mt-0.5 text-[15px] font-bold">{alertStateLabel(result.cumulativeAlertState)}</p>
             </div>
             <div className={`rounded-lg border px-3 py-2 ${alertTone(result.rateAlertState)}`}>
               <p className="text-[11px] opacity-80">{isZh ? '等效日速率控制线' : 'Rate Line'}</p>
-              <p className="mt-0.5 text-[15px] font-bold">{result.rateAlertState}</p>
+              <p className="mt-0.5 text-[15px] font-bold">{alertStateLabel(result.rateAlertState)}</p>
             </div>
             <div className="rounded-lg border border-ds-border-muted bg-ds-subtle px-3 py-2">
               <p className="text-[11px] text-ds-muted">{isZh ? '测点统计 / 超限点数' : 'Points / Exceeded'}</p>

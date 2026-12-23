@@ -1001,19 +1001,22 @@ export function normalizeDesignElement(input: Partial<DesignElement> | null | un
   const normalizedGradient = normalizeDesignGradient(input.gradient)
   const normalizedShadow = normalizeDesignShadow(input.shadow)
   const normalizedSurveyMeta = normalizeDesignSurveyMeta(input.surveyMeta)
+  const rawW = typeof input.w === 'number' && Number.isFinite(input.w) ? input.w : null
+  const rawH = typeof input.h === 'number' && Number.isFinite(input.h) ? input.h : null
+  const validLineGeometry = isLineLike && rawW !== null && rawH !== null && (rawW !== 0 || rawH !== 0)
   const element: DesignElement = {
     id: input.id,
     type: input.type as DesignElementType,
     x: typeof input.x === 'number' && Number.isFinite(input.x) ? input.x : 0,
     y: typeof input.y === 'number' && Number.isFinite(input.y) ? input.y : 0,
-    // 线条/连线用带符号的 w/h 表达方向（向左/向上的线为负值），归一化时必须保留；
+    // 线条/连线用带符号的 w/h 表达方向（支持水平线 h=0、垂直线 w=0 及负方向），仅当 w/h 同时为 0 或非法时回退默认值；
     // 其他元素仍要求正尺寸，缺失或非法时回退默认值。
-    w: typeof input.w === 'number' && Number.isFinite(input.w) && (isLineLike ? input.w !== 0 : input.w > 0)
-      ? input.w
-      : 100,
-    h: typeof input.h === 'number' && Number.isFinite(input.h) && (isLineLike ? input.h !== 0 : input.h > 0)
-      ? input.h
-      : 100,
+    w: isLineLike
+      ? (validLineGeometry ? rawW : 100)
+      : (rawW !== null && rawW > 0 ? rawW : 100),
+    h: isLineLike
+      ? (validLineGeometry ? rawH : 100)
+      : (rawH !== null && rawH > 0 ? rawH : 100),
     rotation: typeof input.rotation === 'number' && Number.isFinite(input.rotation) ? input.rotation : 0,
     zIndex: typeof input.zIndex === 'number' && Number.isFinite(input.zIndex) ? input.zIndex : 0,
     ...(input.fill !== undefined ? { fill: isValidDesignColor(input.fill) ? input.fill : '000000' } : {}),

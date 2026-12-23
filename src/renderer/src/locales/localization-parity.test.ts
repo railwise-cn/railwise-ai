@@ -42,7 +42,7 @@ const MARKETPLACE_KEYS = [
 ] as const
 
 const REQUIRED_CHINESE_NAVIGATION_COPY = {
-  code: '编程',
+  code: '对话',
   sidebarSkill: '技能',
   pluginTabSkill: '技能',
   pluginSearchSkill: '搜索技能',

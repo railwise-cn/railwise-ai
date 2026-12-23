@@ -108,12 +108,14 @@ import {
   loadWorkspaceInstructions
 } from '../workspace/workspace-instructions.js'
 import {
+  completionIntentText,
   hasSuccessfulFileDeliverable,
   incompleteTurnContinuationInstruction,
   latestTurnAssistantText,
   looksLikeExternalCapabilityBlockedReply,
   looksLikeHallucinatedToolRecordReply,
   looksLikeProgressOnlyReply,
+  looksLikeUserConfirmationGateReply,
   promptRequiresFileDeliverable,
   requiredFileExtensionsForPrompt,
   stripHallucinatedToolRecordText
@@ -245,7 +247,7 @@ const PARALLEL_READ_ONLY_TOOL_NAMES = new Set([
 ])
 const MAX_PARALLEL_TOOL_CALLS = 6
 const MAX_TURN_MODEL_STEPS = 64
-const MAX_INCOMPLETE_COMPLETION_RECOVERIES = 2
+const MAX_INCOMPLETE_COMPLETION_RECOVERIES = 1
 const MAX_BROWSER_SUPPRESSION_RECOVERIES = 2
 const RECOVERABLE_BROWSER_OBSERVATIONS = new Set([
   'ego_browser_observe', 'ego_browser_read', 'browser_observe', 'browser_get_html',
@@ -805,7 +807,7 @@ export class AgentLoop {
           this.opts.tasks &&
           (outcome.kind === 'retryable' ||
             (outcome.kind === 'failed' &&
-              ['response_interrupted', 'execution_budget_exhausted', 'cost_budget_exhausted', 'budget_limited'].includes(outcome.code)))
+              ['response_interrupted', 'execution_budget_exhausted', 'cost_budget_exhausted', 'budget_limited', 'incomplete_deliverable_exhausted'].includes(outcome.code)))
         ) {
           const blocked = await this.opts.tasks.assessNonRetryableBlock?.(threadId, turnId)
           if (blocked?.kind === 'stalled') return await this.finishUnknownToolOutcome(threadId, turnId, 'outcome_unknown: 操作结果尚未核验，执行已停止。')
@@ -1259,6 +1261,13 @@ export class AgentLoop {
           message: 'max_tokens: model output reached the configured token limit before completing the response.'
         }
       }
+      if (stepResult === 'incomplete_exhausted') {
+        return {
+          kind: 'failed',
+          code: 'incomplete_deliverable_exhausted',
+          message: '单次自动补救后仍未产生预期交付结果，已停止重复推理。'
+        }
+      }
       if (stepResult === 'failed') {
         return {
           kind: 'retryable',
@@ -1276,7 +1285,7 @@ export class AgentLoop {
     signal: AbortSignal,
     stepIndex: number,
     executionSkills: { resolution?: SkillTurnResolution; selectionKey?: string }
-  ): Promise<'continue' | 'stop' | 'blocked' | 'failed' | 'web_failed' | 'max_tokens' | 'aborted' | 'outcome_unknown' | 'checkpoint_waiting' | 'suppression_exhausted' | InterruptedModelStep | TerminalModelErrorStep> {
+  ): Promise<'continue' | 'stop' | 'blocked' | 'failed' | 'incomplete_exhausted' | 'web_failed' | 'max_tokens' | 'aborted' | 'outcome_unknown' | 'checkpoint_waiting' | 'suppression_exhausted' | InterruptedModelStep | TerminalModelErrorStep> {
     if (shouldVerifyImmutablePrefix()) {
       verifyImmutablePrefix(this.opts.prefix)
     }
@@ -2289,11 +2298,12 @@ export class AgentLoop {
           )
         }
         const incompleteDeliverable = requiresFileDeliverable && !completedFileDeliverable
-        const progressOnly = looksLikeProgressOnlyReply(textAccumulator.value)
+        const progressOnly = !completedFileDeliverable && looksLikeProgressOnlyReply(textAccumulator.value)
         if (incompleteDeliverable || progressOnly) {
           if (
             incompleteDeliverable &&
-            looksLikeExternalCapabilityBlockedReply(textAccumulator.value)
+            (looksLikeExternalCapabilityBlockedReply(textAccumulator.value) ||
+              looksLikeUserConfirmationGateReply(textAccumulator.value))
           ) {
             return 'stop'
           }
@@ -2326,7 +2336,7 @@ export class AgentLoop {
             code,
             severity: 'error'
           })
-          return 'failed'
+          return 'incomplete_exhausted'
         }
       }
       if (this.webToolFailureGuards.get(turnId)?.shouldFailDegradedCompletion()) {
@@ -3998,7 +4008,7 @@ function previousWorkflowTurn(
 }
 
 function isWorkflowContinuationPrompt(prompt: string): boolean {
-  const normalized = prompt.replace(/\s+/g, ' ').trim()
+  const normalized = completionIntentText(prompt).replace(/\s+/g, ' ').trim()
   if (!normalized || normalized.length > 120) return false
   if (/(?:取消|停止|暂停|不要|不用|换个|换一|cancel|stop|pause|instead)/i.test(normalized)) {
     return false

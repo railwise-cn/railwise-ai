@@ -6,8 +6,9 @@ import { parseCliArgs, REPO_ROOT, resolvePackagedExecutable } from './railwise-c
 import * as scenario01 from './scenarios/01-scheme-design.mjs'
 import * as scenario02 from './scenarios/02-scheme-drafting.mjs'
 import * as scenario03 from './scenarios/03-field-guidance.mjs'
+import * as scenario04 from './scenarios/04-v071-regression-qa.mjs'
 
-const ALL_SCENARIOS = [scenario01, scenario02, scenario03]
+const ALL_SCENARIOS = [scenario01, scenario02, scenario03, scenario04]
 
 function readGitHead() {
   try {
