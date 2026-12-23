@@ -1,15 +1,21 @@
-import { useMemo, useState, type ReactElement } from 'react'
+import { useMemo, useRef, useState, type ChangeEvent, type ReactElement } from 'react'
 import {
   Activity,
+  AlertTriangle,
+  Code2,
   Compass,
   Download,
+  Eye,
   FileText,
   Layers,
   Play,
   Send,
   Sparkles,
-  TrendingUp
+  TrendingUp,
+  Upload
 } from 'lucide-react'
+import { saveGeneratedWorkspaceFileAs } from '../../lib/generated-file-actions'
+import { AssistantMarkdown } from '../chat/AssistantMarkdown'
 import { AccessibleSelect, type AccessibleSelectOption } from '../ui/AccessibleSelect'
 import {
   runMonitoringSignalPipeline,
@@ -91,7 +97,23 @@ function buildDemoForecastSamples(mode: 'settlement' | 'heave'): Array<{ day: nu
   })
 }
 
-function downloadMarkdown(fileName: string, content: string): void {
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]!)
+  return btoa(binary)
+}
+
+async function downloadMarkdown(fileName: string, content: string, workspaceRoot?: string): Promise<void> {
+  if (typeof window !== 'undefined' && typeof window.workwise?.saveWorkspaceFileAs === 'function') {
+    const saved = await saveGeneratedWorkspaceFileAs({
+      suggestedName: fileName,
+      workspaceRoot,
+      dataBase64: utf8ToBase64(content),
+      mimeType: 'text/markdown;charset=utf-8'
+    })
+    if (saved.ok || saved.canceled) return
+  }
   if (typeof document === 'undefined' || typeof URL === 'undefined') return
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
@@ -102,6 +124,28 @@ function downloadMarkdown(fileName: string, content: string): void {
   URL.revokeObjectURL(url)
 }
 
+function parseSignalCsv(text: string): MonitoringSignalSample[] {
+  const rows = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'))
+  const samples: MonitoringSignalSample[] = []
+  for (const row of rows) {
+    const cells = row.includes(',') || row.includes('，') ? row.split(/[,，]/).map((c) => c.trim()) : row.split(/\s+/)
+    if (cells.length < 2) continue
+    const day = Number(cells[0])
+    const value = Number(cells[1])
+    if (!Number.isFinite(day) || !Number.isFinite(value)) continue
+    const temp = cells.length >= 3 && cells[2] !== '' ? Number(cells[2]) : undefined
+    samples.push({
+      day,
+      value,
+      ...(typeof temp === 'number' && Number.isFinite(temp) ? { temperatureC: temp } : {})
+    })
+  }
+  return samples
+}
+
 export function MonitoringAdvancedWorkbench({
   projectName = '地铁保护区结构安全监测项目',
   workspaceRoot,
@@ -110,21 +154,44 @@ export function MonitoringAdvancedWorkbench({
 }: MonitoringAdvancedWorkbenchProps): ReactElement {
   const isZh = locale.startsWith('zh')
   const [activeTab, setActiveTab] = useState<WorkbenchTab>('signal')
+  const [dataSourceMode, setDataSourceMode] = useState<'demo' | 'imported'>('demo')
+  const [importedFileName, setImportedFileName] = useState<string>('')
+  const [importError, setImportError] = useState<string | null>(null)
+  const csvInputRef = useRef<HTMLInputElement | null>(null)
 
   // Tab 1: Signal & Thermal Separation
   const [signalSamples, setSignalSamples] = useState<MonitoringSignalSample[]>(() => buildDemoSignalSamples())
   const [hampelK, setHampelK] = useState('3.0')
   const [enableStepSplice, setEnableStepSplice] = useState(true)
 
+  const handleImportCsv = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setImportError(null)
+    const parsed = parseSignalCsv(await file.text())
+    if (parsed.length < 4) {
+      setImportError(
+        isZh
+          ? 'CSV 至少需要 4 条有效「天数,观测值[,温度℃]」数值记录。'
+          : 'CSV requires at least 4 valid numeric rows (day, value[, temperatureC]).'
+      )
+      return
+    }
+    setSignalSamples(parsed)
+    setImportedFileName(file.name)
+    setDataSourceMode('imported')
+  }
+
   const signalResult: MonitoringSignalPipelineResult = useMemo(
     () =>
       runMonitoringSignalPipeline({
-        pointId: 'DB-K12-01',
+        pointId: dataSourceMode === 'imported' && importedFileName ? importedFileName.replace(/\.[^.]+$/, '') : 'DB-K12-01',
         samples: signalSamples,
         hampel: { k: Number(hampelK) || 3.0, halfWindow: 3 },
         stepJump: { enabled: enableStepSplice }
       }),
-    [enableStepSplice, hampelK, signalSamples]
+    [dataSourceMode, enableStepSplice, hampelK, importedFileName, signalSamples]
   )
 
   const signalSvg = useMemo(() => buildSignalThermalComparisonSvg(signalResult), [signalResult])
@@ -138,8 +205,16 @@ export function MonitoringAdvancedWorkbench({
   const forecastResult: MultiModelForecastResult = useMemo(
     () =>
       runMultiModelForecast({
-        pointId: forecastMode === 'settlement' ? 'DBC-01 (下沉)' : 'LQ-08 (隆起)',
-        samples: buildDemoForecastSamples(forecastMode),
+        pointId:
+          dataSourceMode === 'imported' && importedFileName
+            ? importedFileName.replace(/\.[^.]+$/, '')
+            : forecastMode === 'settlement'
+              ? 'DBC-01 (下沉)'
+              : 'LQ-08 (隆起)',
+        samples:
+          dataSourceMode === 'imported'
+            ? signalSamples.map((s) => ({ day: s.day, value: s.value }))
+            : buildDemoForecastSamples(forecastMode),
         horizonsDays: [7, 15, 30],
         thresholds: {
           yellow: Number(yellowLim) || 14,
@@ -147,7 +222,7 @@ export function MonitoringAdvancedWorkbench({
           red: Number(redLim) || 20
         }
       }),
-    [forecastMode, orangeLim, redLim, yellowLim]
+    [dataSourceMode, forecastMode, importedFileName, orangeLim, redLim, signalSamples, yellowLim]
   )
 
   const forecastSvg = useMemo(() => buildForecastConfidenceSvg(forecastResult), [forecastResult])
@@ -290,6 +365,7 @@ export function MonitoringAdvancedWorkbench({
 
   // Tab 5: 9-Type Monitoring Special Reports
   const [reportType, setReportType] = useState<MonitoringSpecialReportType>('monthly')
+  const [showReportSource, setShowReportSource] = useState(false)
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null)
 
   const generatedReport: MonitoringSpecialReportResult = useMemo(
@@ -423,7 +499,7 @@ export function MonitoringAdvancedWorkbench({
         <div>
           <h2 className="flex items-center gap-2 text-[15.5px] font-semibold text-ds-ink">
             <Sparkles className="h-4 w-4 text-accent" />
-            <span>{isZh ? '工程监测高级分析与专报直出工作台 (v0.7.0)' : 'Advanced Monitoring Analytics & Special Reports Workbench'}</span>
+            <span>{isZh ? '工程监测高级分析与专报直出工作台' : 'Advanced Monitoring Analytics & Special Reports Workbench'}</span>
           </h2>
           <p className="mt-1 text-[12px] text-ds-muted">
             {isZh
@@ -431,7 +507,67 @@ export function MonitoringAdvancedWorkbench({
               : 'Signal & thermal separation, 7-model bidirectional forecast, datum stability, Peck/clearance/TQI, and 9-type reports.'}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={csvInputRef}
+            type="file"
+            accept=".csv,.txt"
+            className="hidden"
+            onChange={(e) => void handleImportCsv(e)}
+          />
+          <button
+            type="button"
+            data-testid="monitoring-adv-import-csv"
+            onClick={() => csvInputRef.current?.click()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-subtle px-3 text-[12px] font-medium text-ds-ink hover:border-accent/50"
+          >
+            <Upload className="h-3.5 w-3.5 text-accent" />
+            <span>{isZh ? '导入实测 CSV 序列' : 'Import CSV Series'}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Explicit Demo vs Imported Data Banner */}
+      {dataSourceMode === 'demo' ? (
+        <div
+          data-testid="monitoring-adv-demo-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            {isZh
+              ? '当前展示内置演示序列（非项目实测数据）。可点击右上角「导入实测 CSV 序列」载入真实监测数据。'
+              : 'Showing built-in sample data (not real project observations). Use "Import CSV Series" to load field data.'}
+          </span>
+        </div>
+      ) : (
+        <div
+          data-testid="monitoring-adv-imported-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-[12px] text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+        >
+          <span>
+            {isZh
+              ? `已载入实测序列：${importedFileName}（共 ${signalSamples.length} 期）`
+              : `Loaded real series: ${importedFileName} (${signalSamples.length} epochs)`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setSignalSamples(buildDemoSignalSamples())
+              setImportedFileName('')
+              setDataSourceMode('demo')
+            }}
+            className="rounded border border-emerald-400/50 px-2 py-0.5 text-[11px] font-medium hover:bg-emerald-500/10"
+          >
+            {isZh ? '切回示例序列' : 'Reset to Sample'}
+          </button>
+        </div>
+      )}
+      {importError ? (
+        <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-[12px] text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200">
+          {importError}
+        </div>
+      ) : null}
 
       {/* Tab Bar (opaque surface) */}
       <div className="flex flex-wrap gap-1.5 border-b border-ds-border-muted pb-3" role="tablist">
@@ -789,9 +925,10 @@ export function MonitoringAdvancedWorkbench({
               <button
                 type="button"
                 onClick={() =>
-                  downloadMarkdown(
+                  void downloadMarkdown(
                     generatedReport.writeWorkspaceHandoff.fileName,
-                    generatedReport.markdown
+                    generatedReport.markdown,
+                    workspaceRoot
                   )
                 }
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-card px-3 text-[12px] font-medium text-ds-ink"
@@ -820,20 +957,46 @@ export function MonitoringAdvancedWorkbench({
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-ds-muted">
-            <span>{isZh ? `专报编号：${generatedReport.reportNumber}` : `Report No: ${generatedReport.reportNumber}`}</span>
-            <span>·</span>
-            <span>{isZh ? `内嵌矢量图：${generatedReport.embeddedCharts.length} 幅` : `Charts: ${generatedReport.embeddedCharts.length}`}</span>
-            <span>·</span>
-            <span>{isZh ? `依据标准：${generatedReport.metadata.standards.join('、')}` : generatedReport.metadata.standards.join(', ')}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-ds-muted">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{isZh ? `专报编号：${generatedReport.reportNumber}` : `Report No: ${generatedReport.reportNumber}`}</span>
+              <span>·</span>
+              <span>{isZh ? `内嵌矢量图：${generatedReport.embeddedCharts.length} 幅` : `Charts: ${generatedReport.embeddedCharts.length}`}</span>
+              <span>·</span>
+              <span>{isZh ? `依据标准：${generatedReport.metadata.standards.join('、')}` : generatedReport.metadata.standards.join(', ')}</span>
+            </div>
+            <button
+              type="button"
+              data-testid="special-report-source-toggle"
+              onClick={() => setShowReportSource((v) => !v)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-ds-border-muted bg-ds-card px-2.5 text-[11px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            >
+              {showReportSource ? <Eye className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
+              <span>{showReportSource ? (isZh ? '返回排版视图' : 'Formatted view') : (isZh ? '查看源码' : 'View source')}</span>
+            </button>
           </div>
 
-          <pre
-            data-testid="special-report-markdown-preview"
-            className="max-h-80 overflow-auto whitespace-pre-wrap rounded-xl border border-ds-border-muted bg-ds-subtle p-4 font-mono text-[11.5px] leading-relaxed text-ds-ink"
-          >
-            {generatedReport.markdown}
-          </pre>
+          {showReportSource ? (
+            <pre
+              data-testid="special-report-markdown-preview"
+              className="max-h-[440px] overflow-auto whitespace-pre-wrap rounded-xl border border-ds-border-muted bg-ds-subtle p-4 font-mono text-[11.5px] leading-relaxed text-ds-ink"
+            >
+              {generatedReport.markdown}
+            </pre>
+          ) : (
+            <div
+              data-testid="special-report-markdown-preview"
+              data-render-mode="formatted"
+              className="max-h-[460px] overflow-auto rounded-xl border border-ds-border-muted bg-ds-card px-6 py-5 shadow-2xs"
+            >
+              <AssistantMarkdown
+                text={generatedReport.markdown}
+                streaming={false}
+                restricted
+                className="ds-markdown min-w-0 break-words text-[13px] leading-relaxed text-ds-ink"
+              />
+            </div>
+          )}
         </div>
       ) : null}
     </div>

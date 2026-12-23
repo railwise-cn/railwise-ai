@@ -56,7 +56,10 @@ export async function verifyInstalledWindowsNpmMarketplace(cdp, { workspace }) {
   const permission = `${modal} input[type="checkbox"]`
   if (!await cdp.evaluate(`document.querySelector(${literal(permission)})?.checked === true`)) await cdp.click(permission)
   assert.equal(await cdp.evaluate(`document.querySelector(${literal(permission)})?.checked === true`), true)
-  await cdp.click(`${modal} button`, chinese ? '个人' : 'User')
+  const hasWorkspaceToggle = await cdp.evaluate(`Boolean(document.querySelector(${literal(`${modal} button[data-testid="plugin-install-workspace-only"]`)}))`)
+  if (!hasWorkspaceToggle) {
+    await cdp.click(`${modal} button`, chinese ? '个人' : 'User')
+  }
   await cdp.click(`${modal} button`, install)
 
   const installed = await cdp.wait(installedExpression, 'the installed Playwright MCP receipt', 90_000)

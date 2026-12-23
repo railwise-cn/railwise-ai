@@ -1,7 +1,8 @@
 import { ReadonlyConnectorSetup } from './ReadonlyConnectorSetup'
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, CheckCircle2, Link2, Monitor, PlugZap, RefreshCw, X } from 'lucide-react'
+import { ArrowRight, CheckCircle2, RefreshCw, X } from 'lucide-react'
+import { CapabilityGlyph } from '../ui/CapabilityGlyph'
 import type { MarketplaceCatalogPackageEntryV1 } from '@shared/marketplace'
 import type { ManagedToolStatus } from '@shared/workwise-api'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
@@ -32,7 +33,8 @@ type Props = {
 
 // These are existing first-party execution adapters, not catalog packages or
 // claims of remote authorization. Keep their setup reachable when catalogs fail.
-const nativeConnectors = ['lark', 'dingtalk', 'browser-skill', 'cua-driver'] as const
+const nativeConnectors = ['cua-driver', 'browser-skill', 'lark', 'dingtalk'] as const
+const CORE_CATALOG_CONNECTOR_IDS = new Set(['amap-maps'])
 const larkCatalogIds = new Set(['lark-cli', 'lark-openapi-mcp'])
 
 export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetOpened, name, summary, status, onDetails, onInstall, onRefresh }: Props): ReactElement {
@@ -151,16 +153,34 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
   const larkPackages = entries.filter(entry => larkCatalogIds.has(entry.package.id))
   const natives = nativeConnectors.filter(id => !needle || [id, nativeName(id), nativeSummary(id), nativeSearchKeywords(id)].some(value => value.toLocaleLowerCase().includes(needle)))
   const catalog = entries.filter(entry => !larkCatalogIds.has(entry.package.id) && !['dingtalk', 'browser-skill'].includes(entry.package.id) && (!needle || [name(entry), summary(entry), entry.package.id, entry.package.publisher.name].some(value => value.toLocaleLowerCase().includes(needle))))
+  const coreCatalog = catalog.filter(entry => CORE_CATALOG_CONNECTOR_IDS.has(entry.package.id))
+  const mcpCatalog = catalog.filter(entry => !CORE_CATALOG_CONNECTOR_IDS.has(entry.package.id))
   const details = (entry: MarketplaceCatalogPackageEntryV1): void => {
     if (['amap-maps', 'zotero-mcp'].includes(entry.package.id)) setReadonlyEntry(entry)
     else onDetails(entry)
   }
   const open = (id: NativeConnector, connect = false): void => { setAutoConnect(connect); setSelected(id) }
 
+  const renderCatalogCard = (entry: MarketplaceCatalogPackageEntryV1): ReactElement => (
+    <article key={entry.key} className="group flex min-h-[156px] flex-col rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/40 hover:shadow-xs">
+      <button type="button" onClick={() => details(entry)} aria-label={t('connectorHubViewDetails', { name: name(entry) })} className="flex flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
+        <CapabilityGlyph id={entry.package.id} category={entry.package.categories?.[0]} size="lg" />
+        <span className="min-w-0">
+          <span className="block text-[13.5px] font-semibold text-ds-ink group-hover:text-accent">{name(entry)}</span>
+          <span className="mt-1 line-clamp-2 block text-[12px] leading-5 text-ds-muted">{summary(entry)}</span>
+        </span>
+      </button>
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <span className="min-w-0 break-words text-[11px] text-ds-muted">{status(entry)}</span>
+        <button type="button" data-testid={`connector-action-${entry.package.id}`} aria-label={`${t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')} ${name(entry)}`} onClick={() => details(entry)} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')}<ArrowRight className="h-3.5 w-3.5" /></button>
+      </div>
+    </article>
+  )
+
   return <section className="mx-auto w-full max-w-[1200px] px-5 py-5 md:px-7" aria-label={t('connectorHubTitle')}>
     <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 flex-1">
-        <h2 className="text-[15px] font-semibold">{t('connectorHubTitle')}</h2>
+        <h2 className="text-[15px] font-semibold text-ds-ink">{t('connectorHubTitle')}</h2>
         <p className="mt-1 max-w-3xl text-[12px] leading-5 text-ds-muted">{t('connectorHubDescription')}</p>
       </div>
       <button type="button" disabled={checking} onClick={() => void changed()} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-ds-border bg-ds-card px-3 text-[12px] font-medium transition hover:bg-ds-hover disabled:opacity-50">
@@ -168,27 +188,46 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
       </button>
     </div>
     {!natives.length && !catalog.length ? <p className="py-12 text-center text-sm text-ds-muted">{t('connectorHubNoResults')}</p> : null}
-    <div className="connector-catalog-grid gap-3">
-      {natives.map(id => <article key={id} className="flex min-h-[164px] flex-col rounded-xl border border-ds-border bg-ds-card p-4">
-        <button type="button" onClick={() => open(id)} aria-label={t('connectorHubViewDetails', { name: nativeName(id) })} className="flex flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ds-subtle text-accent">
-            {id === 'cua-driver' ? <Monitor className="h-5 w-5" /> : <Link2 className="h-5 w-5" />}
-          </span>
-          <span className="min-w-0"><span className="block text-[14px] font-semibold">{nativeName(id)}</span><span className="mt-1 block text-[12px] leading-5 text-ds-muted">{nativeSummary(id)}</span></span>
-        </button>
-        <div className="mt-4 flex items-center justify-between gap-3">
-          <span className={`inline-flex min-w-0 break-words items-center gap-1 text-[11px] ${isAvailable(id) ? 'text-emerald-700 dark:text-emerald-300' : 'text-ds-muted'}`}>{isAvailable(id) ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : null}{nativeStatus(id)}</span>
-          <button type="button" data-testid={`connector-action-${id}`} aria-label={`${t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')} ${nativeName(id)}`} onClick={() => open(id, !isAvailable(id))} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')}<ArrowRight className="h-3.5 w-3.5" /></button>
+
+    {natives.length > 0 || coreCatalog.length > 0 ? (
+      <div data-testid="connectors-core-section" className="mb-6">
+        <div className="mb-2.5 flex items-baseline justify-between gap-2">
+          <h3 className="text-[13px] font-semibold text-ds-ink">{t('connectorHubCoreTitle')}</h3>
+          <span className="text-[11px] text-ds-faint">{natives.length + coreCatalog.length}</span>
         </div>
-      </article>)}
-      {catalog.map(entry => <article key={entry.key} className="flex min-h-[164px] flex-col rounded-xl border border-ds-border bg-ds-card p-4">
-        <button type="button" onClick={() => details(entry)} aria-label={t('connectorHubViewDetails', { name: name(entry) })} className="flex flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ds-subtle text-ds-muted"><PlugZap className="h-5 w-5" /></span>
-          <span className="min-w-0"><span className="block text-[14px] font-semibold">{name(entry)}</span><span className="mt-1 line-clamp-2 block text-[12px] leading-5 text-ds-muted">{summary(entry)}</span></span>
-        </button>
-        <div className="mt-4 flex items-center justify-between gap-3"><span className="min-w-0 break-words text-[11px] text-ds-muted">{status(entry)}</span><button type="button" data-testid={`connector-action-${entry.package.id}`} aria-label={`${t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')} ${name(entry)}`} onClick={() => details(entry)} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')}<ArrowRight className="h-3.5 w-3.5" /></button></div>
-      </article>)}
-    </div>
+        <div className="connector-catalog-grid gap-3">
+          {natives.map(id => <article key={id} className="group flex min-h-[156px] flex-col rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/40 hover:shadow-xs">
+            <button type="button" onClick={() => open(id)} aria-label={t('connectorHubViewDetails', { name: nativeName(id) })} className="flex flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
+              <CapabilityGlyph id={id} size="lg" />
+              <span className="min-w-0">
+                <span className="block text-[13.5px] font-semibold text-ds-ink group-hover:text-accent">{nativeName(id)}</span>
+                <span className="mt-1 line-clamp-2 block text-[12px] leading-5 text-ds-muted">{nativeSummary(id)}</span>
+              </span>
+            </button>
+            <div className="mt-4 flex items-center justify-between gap-3">
+              <span className={`inline-flex min-w-0 break-words items-center gap-1 text-[11px] ${isAvailable(id) ? 'text-emerald-700 dark:text-emerald-300' : 'text-ds-muted'}`}>{isAvailable(id) ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : null}{nativeStatus(id)}</span>
+              <button type="button" data-testid={`connector-action-${id}`} aria-label={`${t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')} ${nativeName(id)}`} onClick={() => open(id, !isAvailable(id))} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(isAvailable(id) ? 'connectorHubManage' : 'connectorHubConnect')}<ArrowRight className="h-3.5 w-3.5" /></button>
+            </div>
+          </article>)}
+          {coreCatalog.map(renderCatalogCard)}
+        </div>
+      </div>
+    ) : null}
+
+    {mcpCatalog.length > 0 ? (
+      <div data-testid="connectors-mcp-section">
+        <div className="mb-2.5 flex items-baseline justify-between gap-2 border-t border-ds-border-muted pt-5">
+          <div>
+            <h3 className="text-[13px] font-semibold text-ds-ink">{t('connectorHubMcpTitle')}</h3>
+            <p className="mt-0.5 text-[11.5px] text-ds-muted">{t('connectorHubMcpDesc')}</p>
+          </div>
+          <span className="text-[11px] text-ds-faint">{mcpCatalog.length}</span>
+        </div>
+        <div className="connector-catalog-grid gap-3">
+          {mcpCatalog.map(renderCatalogCard)}
+        </div>
+      </div>
+    ) : null}
     {readonlyEntry ? <ReadonlyConnectorSetup entry={readonlyEntry} onClose={() => setReadonlyEntry(null)} onChanged={changed} onInstall={() => { const entry = readonlyEntry; setReadonlyEntry(null); if (onInstall) onInstall(entry); else onDetails(entry) }} /> : null}
     {selected ? <div className="ds-connector-overlay fixed inset-0 z-40 bg-black/30" onMouseDown={event => { if (event.currentTarget === event.target) setSelected(null) }}>
       <aside role="dialog" aria-modal="true" aria-labelledby="connector-hub-detail-title" className="absolute inset-y-0 right-0 flex w-full max-w-[640px] flex-col border-l border-ds-border bg-ds-card shadow-xl">

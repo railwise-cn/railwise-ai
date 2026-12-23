@@ -48,7 +48,7 @@ describe('v0.6.0 Wave 2 writing and SDD hardening', () => {
     expect(filterWriteSlashCommands('h2')[0]?.id).toBe('h2')
   })
 
-  it('defaults preview mode to live and migrates legacy rich mode to live', () => {
+  it('defaults preview mode to live, migrates legacy rich/split/preview modes to live, and preserves source toggle', () => {
     const map = new Map<string, string>()
     vi.stubGlobal('window', {
       localStorage: {
@@ -61,7 +61,11 @@ describe('v0.6.0 Wave 2 writing and SDD hardening', () => {
     map.set(WRITE_PREVIEW_MODE_KEY, 'rich')
     expect(readStoredPreviewMode()).toBe('live')
     map.set(WRITE_PREVIEW_MODE_KEY, 'split')
-    expect(readStoredPreviewMode()).toBe('split')
+    expect(readStoredPreviewMode()).toBe('live')
+    map.set(WRITE_PREVIEW_MODE_KEY, 'preview')
+    expect(readStoredPreviewMode()).toBe('live')
+    map.set(WRITE_PREVIEW_MODE_KEY, 'source')
+    expect(readStoredPreviewMode()).toBe('source')
   })
 
   it('refuses disk overwrite when saveStatus is error or conflict is active, and flushes kept draft', async () => {

@@ -2,6 +2,7 @@ import { isApprovedAutocadUpstreamSkill, isApprovedUpstreamPackage, isCatalogIns
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import {
+  cp,
   lstat,
   mkdir,
   open,
@@ -36,6 +37,33 @@ const MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 const MAX_INSTALLED_PACKAGES = 1_000
 const MAX_MUTATION_KEYS = 128
 const MAX_IDENTIFIER_LENGTH = 256
+const TRANSIENT_RENAME_ERROR_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'])
+const RENAME_RETRY_DELAYS_MS = [100, 200, 400, 800, 1200, 1600] as const
+
+async function renameDirectoryWithRetry(source: string, destination: string): Promise<void> {
+  let lastError: unknown
+  for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await rename(source, destination)
+      return
+    } catch (error) {
+      lastError = error
+      const code = (error as NodeJS.ErrnoException | undefined)?.code ?? ''
+      if (!TRANSIENT_RENAME_ERROR_CODES.has(code) && code !== 'EXDEV') throw error
+      if (attempt < RENAME_RETRY_DELAYS_MS.length) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, RENAME_RETRY_DELAYS_MS[attempt]))
+        continue
+      }
+      // On Windows, antivirus/indexers can hold transient directory locks after
+      // staging; fall back to copying the verified tree into place and cleaning
+      // up staging best-effort.
+      await cp(source, destination, { recursive: true, force: false, errorOnExist: true })
+      await rm(source, { recursive: true, force: true }).catch(() => undefined)
+      return
+    }
+  }
+  throw lastError
+}
 
 export type PackageInstallLimitsV1 = Readonly<{
   maxFiles: number
@@ -629,7 +657,8 @@ export class PackageInstallationService {
       await this.assertExpectedVersion(
         request.package.id,
         request.expectedCurrentVersion,
-        request.package.version
+        request.package.version,
+        request.reviewSha256
       )
 
       const staging = join(this.rootDirectory, 'staging', randomUUID())
@@ -666,7 +695,7 @@ export class PackageInstallationService {
           }
           await this.removeContainedDirectory(staging)
         } else {
-          await rename(staging, versionLocation)
+          await renameDirectoryWithRetry(staging, versionLocation)
           activatedNew = true
           await syncPackageDirectories(versionLocation, copied.directories)
         }
@@ -948,7 +977,10 @@ export class PackageInstallationService {
       const index = manifest.records.findIndex((item) => item.current.packageId === request.package.id)
       const currentRecord = index >= 0 ? manifest.records[index]! : undefined
       this.assertCurrentVersion(currentRecord?.current.version ?? null, request.expectedCurrentVersion)
-      if (currentRecord?.current.version === request.package.version) {
+      if (
+        currentRecord?.current.version === request.package.version &&
+        currentRecord.current.reviewSha256.toLowerCase() === request.reviewSha256.toLowerCase()
+      ) {
         throw new Error('An installed package version is immutable and cannot be replaced in place.')
       }
       const now = this.now().toISOString()
@@ -1332,14 +1364,19 @@ export class PackageInstallationService {
   private async assertExpectedVersion(
     packageId: string,
     expected: string | null,
-    nextVersion: string
+    nextVersion: string,
+    nextReviewSha256?: string
   ): Promise<void> {
     await runSerialized(this.manifestQueue(), async () => {
-      const current = (await this.readManifest()).records.find((item) =>
+      const existing = (await this.readManifest()).records.find((item) =>
         item.current.packageId === packageId
-      )?.current.version ?? null
+      )?.current
+      const current = existing?.version ?? null
       this.assertCurrentVersion(current, expected)
-      if (current === nextVersion) {
+      if (
+        current === nextVersion &&
+        (!nextReviewSha256 || existing?.reviewSha256.toLowerCase() === nextReviewSha256.toLowerCase())
+      ) {
         throw new Error('An installed package version is immutable and cannot be replaced in place.')
       }
     })

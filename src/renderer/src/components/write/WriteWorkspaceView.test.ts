@@ -63,7 +63,8 @@ afterEach(async () => {
 })
 
 describe('WriteWorkspaceView CUA testids, PDF template routing, resilient comments & Mermaid preview', () => {
-  it('stamps stable CUA data-testid attributes and disables export with tooltip when no active file is open', async () => {
+  it('stamps stable CUA data-testid attributes, omits the 4-mode developer bar, and exposes close & source toggle', async () => {
+    const closeFile = vi.fn(async () => true)
     useWriteWorkspaceStore.setState({
       ...useWriteWorkspaceStore.getInitialState(),
       workspaceRoot: '/tmp/write-cua',
@@ -71,7 +72,8 @@ describe('WriteWorkspaceView CUA testids, PDF template routing, resilient commen
       activeFilePath: null,
       activeFileKind: null,
       loadWriteSettings: vi.fn(async () => undefined),
-      flushSave: vi.fn(async () => true)
+      flushSave: vi.fn(async () => true),
+      closeFile
     }, true)
 
     await act(async () => root.render(createElement(WriteWorkspaceView, {
@@ -81,16 +83,43 @@ describe('WriteWorkspaceView CUA testids, PDF template routing, resilient commen
       setInput: vi.fn()
     })))
 
-    expect(container.querySelector('[data-testid="write-mode-live"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="write-mode-split"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="write-mode-source"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="write-mode-preview"]')).not.toBeNull()
+    // Prime toolbar no longer shows the 4-mode segmented bar (live/split/source/preview)
+    expect(container.querySelector('[data-testid="write-mode-live"]')).toBeNull()
+    expect(container.querySelector('[data-testid="write-mode-split"]')).toBeNull()
+    expect(container.querySelector('[data-testid="write-mode-source"]')).toBeNull()
+    expect(container.querySelector('[data-testid="write-mode-preview"]')).toBeNull()
+    expect(container.querySelector('[data-testid="write-close-file-btn"]')).toBeNull()
     expect(container.querySelector('[data-testid="write-save-btn"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="write-ai-toggle"]')).not.toBeNull()
 
     const exportBtn = container.querySelector<HTMLButtonElement>('[data-testid="write-export-btn"]')!
     expect(exportBtn.disabled).toBe(true)
     expect(exportBtn.title).toContain('请先打开或新建文档后再导出')
+
+    // With an open document: close button appears in header, and More menu toggles Markdown source
+    await act(async () => {
+      useWriteWorkspaceStore.setState({
+        activeFilePath: '/tmp/write-cua/draft.md',
+        activeFileKind: 'text',
+        fileContent: '# 草稿\n\n正文',
+        previewMode: 'live'
+      })
+    })
+    const closeBtn = container.querySelector<HTMLButtonElement>('[data-testid="write-close-file-btn"]')!
+    expect(closeBtn).not.toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="write-more-menu-btn"]')!.click())
+    const toggleSourceBtn = container.querySelector<HTMLButtonElement>('[data-testid="write-toggle-source-btn"]')!
+    expect(toggleSourceBtn.textContent).toContain('查看 Markdown 源码')
+    await act(async () => toggleSourceBtn.click())
+    expect(useWriteWorkspaceStore.getState().previewMode).toBe('source')
+
+    const exitSourceBtn = container.querySelector<HTMLButtonElement>('[data-testid="write-exit-source-btn"]')!
+    expect(exitSourceBtn).not.toBeNull()
+    await act(async () => exitSourceBtn.click())
+    expect(useWriteWorkspaceStore.getState().previewMode).toBe('live')
+
+    await act(async () => closeBtn.click())
+    expect(closeFile).toHaveBeenCalledWith('/tmp/write-cua', '/tmp/write-cua/draft.md')
   })
 
   it('routes PDF export through WriteExportDialog so PDF honors the active export template', async () => {

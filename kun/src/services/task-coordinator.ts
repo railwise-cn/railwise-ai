@@ -20,7 +20,10 @@ import { preflightExternalTask, externalTaskIntent, externalProviderAmbiguity, t
 import { externalPreflightThreadContext } from './contextual-external-task-preflight.js'
 import { explicitWorkspaceWrite } from './workspace-write-preflight.js'
 import { isExplicitCuaRequest } from '../contracts/cua-driver.js'
-import { promptRequiresFileDeliverable } from '../loop/turn-completion-guard.js'
+import {
+  isWriteWorkspacePrompt,
+  promptRequiresFileDeliverable
+} from '../loop/turn-completion-guard.js'
 
 export type TaskCommandDispatchOptions = {
   /** Internal recurrence dispatch does not represent a new user message. */
@@ -131,6 +134,22 @@ export class TaskCoordinator {
       throw Object.assign(new Error('task belongs to another workspace'), { code: 'scope_conflict' })
     }
     let intent = command.intent === 'auto' ? classifyTaskInput(userText,Boolean(task)) : command.intent
+    // Inside the Write Assistant workspace, ordinary prose drafting/editing
+    // prompts ("润色这篇报告", "整理这份文档") must stay in direct chat unless
+    // the user explicitly requests a standalone file export, external action,
+    // scheduled run, or explicit workspace write.
+    if (
+      command.intent === 'auto' &&
+      !task &&
+      intent === 'new' &&
+      isWriteWorkspacePrompt(command.request.prompt) &&
+      !externalTaskIntent(userText) &&
+      !explicitWorkspaceWrite(userText) &&
+      !promptRequiresFileDeliverable(command.request.prompt) &&
+      !/(?:^|\s)(?:新建(?:一个)?任务|另(?:起|开)(?:一个)?任务|独立任务|new task)|(?:使用|用|通过).{0,30}(?:browser[-\s]?skill|浏览器).{0,80}(?:获取|读取|采集|抓取|查询|搜索|检索|打开)|(?:每天|每日|定时|daily|every day).{0,80}(?:执行|运行|采集|汇报|报告|run|collect)/i.test(userText)
+    ) {
+      intent = 'chat'
+    }
     if (
       command.intent === 'auto' &&
       task &&

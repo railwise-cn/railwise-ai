@@ -238,6 +238,7 @@ export class RailWiseCuaDriver {
     const locale = this.options.locale ?? 'zh'
     const theme = this.options.theme ?? 'light'
     const kunPort = await reserveLocalPort()
+    const patch = this.options.settingsPatch ?? {}
     const settings = {
       schema: 'workwise.settings',
       version: 2,
@@ -251,17 +252,19 @@ export class RailWiseCuaDriver {
         workspaces: [this.workspace]
       },
       appBehavior: { closeToTray: false, startMinimized: false, openAtLogin: false },
+      ...patch,
       agents: {
+        ...(patch.agents ?? {}),
         kun: {
           autoStart: true,
           dataDir: runtime,
           port: kunPort,
           baseUrl: 'https://api.deepseek.com',
           providerId: 'deepseek',
-          model: 'deepseek-flash'
+          model: 'deepseek-flash',
+          ...(patch.agents?.kun ?? {})
         }
-      },
-      ...(this.options.settingsPatch ?? {})
+      }
     }
     await writeFile(join(this.profile, 'workwise-settings.json'), JSON.stringify(settings, null, 2), 'utf8')
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { Activity, ChevronLeft, ChevronRight, Search, Sparkles } from 'lucide-react'
+import { AccessibleSelect } from '../ui/AccessibleSelect'
 import { runMonitoringSignalPipeline } from '../../../../../kun/src/engineering/monitoring-signal-engine'
 import { runMultiModelForecast } from '../../../../../kun/src/engineering/monitoring-forecast-engine'
 
@@ -413,18 +414,18 @@ export function InteractiveMonitoringTrendChart({
             {isZh ? '交互式时序变形曲线' : 'Interactive Monitoring Trend'}
           </span>
           {payload.items.length > 1 ? (
-            <select
-              aria-label={isZh ? '监测项目' : 'Monitoring item'}
-              value={itemIndex}
-              onChange={(e) => { setItemIndex(Number(e.target.value)); setPage(1); setHiddenPoints(new Set()) }}
-              className="h-7 rounded-md border border-ds-border-muted bg-ds-card px-2 text-[11.5px] text-ds-ink outline-none focus:border-accent"
-            >
-              {payload.items.map((item, idx) => (
-                <option key={`${item.monitoringItem}-${item.unit}`} value={idx}>
-                  {item.monitoringItem} ({item.points.length})
-                </option>
-              ))}
-            </select>
+            <div className="min-w-[160px]">
+              <AccessibleSelect
+                ariaLabel={isZh ? '监测项目' : 'Monitoring item'}
+                value={String(itemIndex)}
+                onChange={(val) => { setItemIndex(Number(val)); setPage(1); setHiddenPoints(new Set()) }}
+                options={payload.items.map((item, idx) => ({
+                  value: String(idx),
+                  label: `${item.monitoringItem} (${item.points.length})`
+                }))}
+                className="h-7 text-[11.5px]"
+              />
+            </div>
           ) : (
             <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
               {activeItem.monitoringItem} · {activeItem.points.length} {isZh ? '测点' : 'pts'}

@@ -392,9 +392,12 @@ export function FloatingComposerModelPicker({
             {modelLabel}
           </span>
           {reasoningEnabled ? (
-            <span className={`shrink-0 whitespace-nowrap ${compact ? 'text-[11px]' : 'text-[11.5px]'} font-semibold text-ds-faint`}>
-              {currentReasoningLabel}
-            </span>
+            <>
+              <span aria-hidden="true" className="shrink-0 text-ds-faint/60">·</span>
+              <span className={`shrink-0 whitespace-nowrap ${compact ? 'text-[11px]' : 'text-[11.5px]'} font-semibold text-ds-faint`}>
+                {currentReasoningLabel}
+              </span>
+            </>
           ) : null}
           <span className={`mr-0.5 flex ${compact ? 'h-5 w-5' : 'h-6 w-6'} shrink-0 items-center justify-center rounded-md text-ds-faint`}>
             <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -430,9 +433,12 @@ export function FloatingComposerModelPicker({
         <Brain className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.8} />
         <span className="min-w-0 truncate">{modelLabel}</span>
         {reasoningEnabled ? (
-          <span className="shrink-0 whitespace-nowrap text-ds-faint">
-            {t(reasoningLabelKey(currentReasoning))}
-          </span>
+          <>
+            <span aria-hidden="true" className="shrink-0 text-ds-faint/60">·</span>
+            <span className="shrink-0 whitespace-nowrap text-ds-faint">
+              {t(reasoningLabelKey(currentReasoning))}
+            </span>
+          </>
         ) : null}
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.8} />
       </button>

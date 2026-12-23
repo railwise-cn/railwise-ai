@@ -109,19 +109,57 @@ function asksForExternalRead(text: string): boolean {
     /(?:根据|参照|基于|\b(?:from|based\s+on)\b)[\s\S]{0,60}https?:\/\//i.test(request)
 }
 
+/**
+ * Strip system-injected Write Assistant / managed-instruction envelopes
+ * (`[写作上下文]`, `[RailWise 知识库检索结果]`, `[引用片段]`/`[引用原文]`,
+ * `[Code managed instructions]`) so reference URLs or helper boilerplate
+ * never trigger false web-evidence or feed-summary gates.
+ */
+function stripStructuredContextEnvelope(text: string): string {
+  let normalized = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n*\[Current Left-Pane Workspace View:[^\]]*\]/g, '')
+  const codeMarker = '[Current user request]'
+  const codeIdx = normalized.lastIndexOf(codeMarker)
+  if (codeIdx >= 0 && normalized.slice(0, codeIdx).includes('[Code managed instructions]')) {
+    normalized = normalized.slice(codeIdx + codeMarker.length).trimStart()
+  }
+  const writeReqMarker = '[用户请求]'
+  if (!normalized.includes('[写作上下文]') || !normalized.includes(writeReqMarker)) {
+    return normalized
+  }
+  const requests: string[] = []
+  let cursor = 0
+  while (cursor < normalized.length) {
+    const markerIndex = normalized.indexOf(writeReqMarker, cursor)
+    if (markerIndex < 0) break
+    const requestStart = markerIndex + writeReqMarker.length
+    const nextContext = normalized.indexOf('\n[写作上下文]', requestStart)
+    const nextRequest = normalized.indexOf(`\n${writeReqMarker}`, requestStart)
+    const candidates = [nextContext, nextRequest].filter((index) => index >= 0)
+    const requestEnd = candidates.length > 0 ? Math.min(...candidates) : normalized.length
+    const request = normalized.slice(requestStart, requestEnd).trim()
+    if (request) requests.push(request)
+    cursor = requestEnd > requestStart ? requestEnd : requestStart
+  }
+  return requests.join('\n\n').trim()
+}
+
 /** Positive local creation intent, never a blanket exemption for HTML output. */
 export function isLocalHtmlCreativeRequest(text: string): boolean {
-  return !explanatory.test(text.trim()) &&
-    /创建|生成|制作|编写|绘制|设计|写一个|做一个|\b(?:create|generate|make|build|write|draw|design)\b/i.test(text) &&
-    /\bhtml?\b|\bsvg\b|网页|动画|\b(?:webpage|animation)\b/i.test(text) && !asksForExternalRead(text)
+  const intent = stripStructuredContextEnvelope(text)
+  return !explanatory.test(intent.trim()) &&
+    /创建|生成|制作|编写|绘制|设计|写一个|做一个|\b(?:create|generate|make|build|write|draw|design)\b/i.test(intent) &&
+    /\bhtml?\b|\bsvg\b|网页|动画|\b(?:webpage|animation)\b/i.test(intent) && !asksForExternalRead(intent)
 }
 
 export function requiresWebSourceEvidence(text: string): boolean {
-  if (explanatory.test(text.trim())) return false
-  if (asksForExternalRead(text) || asksForObservedFeedSummary(text)) return true
-  if (isLocalHtmlCreativeRequest(text)) return false
-  if (isExplicitCuaRequest(text) && !browserTool.test(text)) return false
-  return browserTool.test(text) || /浏览器|网页.*(?:点击|填写|填表|操作|截图|提取|打开)|(?:点击|填写|填表|操作|截图|提取).*网页|\b(?:chrome|edge)\b/i.test(text)
+  const intent = stripStructuredContextEnvelope(text)
+  if (explanatory.test(intent.trim())) return false
+  if (asksForExternalRead(intent) || asksForObservedFeedSummary(intent)) return true
+  if (isLocalHtmlCreativeRequest(intent)) return false
+  if (isExplicitCuaRequest(intent) && !browserTool.test(intent)) return false
+  return browserTool.test(intent) || /浏览器|网页.*(?:点击|填写|填表|操作|截图|提取|打开)|(?:点击|填写|填表|操作|截图|提取).*网页|\b(?:chrome|edge)\b/i.test(intent)
 }
 
 /** Literal output names only; wildcard or absolute-path requests remain unmet by an unrelated managed file. */
@@ -146,9 +184,10 @@ export function legacyLocalArtifactSourceMismatch(task: { goal: string; acceptan
 
 /** Chosen only from the original user task; model evidence cannot change this basis. */
 export function asksForObservedFeedSummary(text: string): boolean {
-  const subscription = /订阅[\s\S]{0,60}(?:列表|推送|信息流|feed)|(?:列表|推送|信息流|feed)[\s\S]{0,60}订阅|\b(?:subscribed?\s+(?:list|feed)|subscription\s+(?:list|feed)|rss\s+feed|atom\s+feed)\b/i.test(text)
-  const summary = /汇总|整理|筛选|摘要|\b(?:summari[sz]e|digest|filter|aggregate)\b/i.test(text)
-  const affirmative = text.replace(/(?:无需|不需要|不要|禁止|不必)(?:再|逐条)?(?:打开|读取|查看|核验|采集|抓取)(?:官方|公告|正式)?(?:正文|原文|详情)/g, '')
+  const intent = stripStructuredContextEnvelope(text)
+  const subscription = /订阅[\s\S]{0,60}(?:列表|推送|信息流|feed)|(?:列表|推送|信息流|feed)[\s\S]{0,60}订阅|\b(?:subscribed?\s+(?:list|feed)|subscription\s+(?:list|feed)|rss\s+feed|atom\s+feed)\b/i.test(intent)
+  const summary = /汇总|整理|筛选|摘要|\b(?:summari[sz]e|digest|filter|aggregate)\b/i.test(intent)
+  const affirmative = intent.replace(/(?:无需|不需要|不要|禁止|不必)(?:再|逐条)?(?:打开|读取|查看|核验|采集|抓取)(?:官方|公告|正式)?(?:正文|原文|详情)/g, '')
   const primary = /(?:打开|读取|查看|核验|采集|抓取)[^。；\n]{0,16}(?:公告正文|官方原文|正式正文|原始正文)|\b(?:read|verify|open)\b[^.;\n]{0,40}\b(?:primary\s+(?:source|document)|official\s+(?:text|document))\b/i.test(affirmative)
-  return !explanatory.test(text.trim()) && subscription && summary && !primary && !/(?:模拟|合成数据|synthetic|mock)/i.test(text) && (sourceAction.test(text) || /https?:\/\//i.test(text))
+  return !explanatory.test(intent.trim()) && subscription && summary && !primary && !/(?:模拟|合成数据|synthetic|mock)/i.test(intent) && (sourceAction.test(intent) || /https?:\/\//i.test(intent))
 }

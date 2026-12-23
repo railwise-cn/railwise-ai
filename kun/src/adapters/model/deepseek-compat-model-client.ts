@@ -146,25 +146,87 @@ type PendingToolCall = {
   arguments: string
 }
 
+export type ProviderTextStreamState = {
+  cumulative: boolean
+  lastFrame: string
+}
+
+const MARKDOWN_REPEAT_CHARS = new Set(['#', '*', '-', '`', '>', '_', '~'])
+
 /**
  * Providers usually send a delta, but a few OpenAI-compatible gateways send
  * the complete text seen so far on every SSE frame. Appending those frames as
- * if they were deltas produces visible repetition such as “当前当前” or
- * “RailWiseWise”. Keep the public stream contract delta-based while accepting
- * either wire format.
+ * if they were deltas produces visible repetition such as “当前当前”,
+ * “RailWiseWise”, or “a a a BBBCCC”. Keep the public stream contract
+ * delta-based while accepting either wire format, including cumulative streams
+ * whose first frame is a single character (e.g. "a" -> "ab" -> "abc" or
+ * "好" -> "好的" -> "好的，").
  */
-function appendProviderText(previous: string, incoming: string): { next: string; delta: string } {
+export function appendProviderText(
+  previous: string,
+  incoming: string,
+  state?: ProviderTextStreamState
+): { next: string; delta: string } {
   if (!incoming) return { next: previous, delta: '' }
-  if (!previous) return { next: incoming, delta: incoming }
-  if (incoming === previous) return { next: previous, delta: '' }
+  if (!previous) {
+    if (state) {
+      state.cumulative = false
+      state.lastFrame = incoming
+    }
+    return { next: incoming, delta: incoming }
+  }
+  if (incoming === previous) {
+    // Only treat an exact 1-char repeat as a duplicate snapshot if this stream
+    // was already proven cumulative; in normal delta streams "#" + "#" ("##")
+    // or "哈" + "哈" ("哈哈") are legitimate repeated characters.
+    if (previous.length >= 2 || state?.cumulative) {
+      if (state) state.lastFrame = incoming
+      return { next: previous, delta: '' }
+    }
+    if (state) state.lastFrame = incoming
+    return { next: previous + incoming, delta: incoming }
+  }
 
-  // Cumulative streams repeat the complete prefix. Require at least two
-  // characters so a one-character token that happens to start with the
-  // previous token is not mistaken for a snapshot.
+  // Cumulative streams repeat the complete prefix seen so far.
   if (previous.length >= 2 && incoming.startsWith(previous)) {
+    if (state) {
+      state.cumulative = true
+      state.lastFrame = incoming
+    }
     return { next: incoming, delta: incoming.slice(previous.length) }
   }
 
+  // Handle cumulative streams that started with a 1-char first frame (very
+  // common for CJK tokens like "好" -> "好的" or ASCII like "a" -> "a ").
+  // Preserve rare Markdown repeated-delimiter deltas such as "#" + "##" or
+  // "-" + "--" where incoming only repeats the same punctuation char.
+  if (previous.length === 1 && incoming.length > 1 && incoming.startsWith(previous)) {
+    const isRepeatedMarkupDelimiter =
+      MARKDOWN_REPEAT_CHARS.has(previous) && incoming[1] === previous
+    if (!isRepeatedMarkupDelimiter) {
+      if (state) {
+        state.cumulative = true
+        state.lastFrame = incoming
+      }
+      return { next: incoming, delta: incoming.slice(previous.length) }
+    }
+  }
+
+  // Recovery guard: if a cumulative stream was somehow not latched on frame 2
+  // (e.g. "#" -> "##" -> "## 标题"), frame 3 still starts with lastFrame.
+  if (
+    state &&
+    state.lastFrame.length >= 2 &&
+    incoming.length > state.lastFrame.length &&
+    incoming.startsWith(state.lastFrame)
+  ) {
+    state.cumulative = true
+    const delta = incoming.slice(state.lastFrame.length)
+    state.lastFrame = incoming
+    return { next: previous + delta, delta }
+  }
+
+  if (state) state.lastFrame = incoming
   return { next: previous + incoming, delta: incoming }
 }
 type StreamReadResult =
@@ -1017,6 +1079,8 @@ export class DeepseekCompatModelClient implements ModelClient {
     let usage: UsageSnapshot | null = null
     let textAccumulator = ''
     let reasoningAccumulator = ''
+    const textStreamState: ProviderTextStreamState = { cumulative: false, lastFrame: '' }
+    const reasoningStreamState: ProviderTextStreamState = { cumulative: false, lastFrame: '' }
     let stopReason: ModelStopReason = 'stop'
     let finishReason: string | null = null
     let terminalFrameSeen = false
@@ -1082,7 +1146,9 @@ export class DeepseekCompatModelClient implements ModelClient {
             completedToolCalls,
             textAccumulator,
             reasoningAccumulator,
-            endpointFormat
+            endpointFormat,
+            textStreamState,
+            reasoningStreamState
           )
           textAccumulator = result.text
           reasoningAccumulator = result.reasoning
@@ -1174,7 +1240,9 @@ export class DeepseekCompatModelClient implements ModelClient {
     completedToolCalls: Set<string>,
     textAccumulator: string,
     reasoningAccumulator: string,
-    endpointFormat: ModelEndpointFormat
+    endpointFormat: ModelEndpointFormat,
+    textStreamState?: ProviderTextStreamState,
+    reasoningStreamState?: ProviderTextStreamState
   ): {
     chunks: ModelStreamChunk[]
     text: string
@@ -1189,7 +1257,9 @@ export class DeepseekCompatModelClient implements ModelClient {
         pendingByIndex,
         completedToolCalls,
         textAccumulator,
-        reasoningAccumulator
+        reasoningAccumulator,
+        textStreamState,
+        reasoningStreamState
       )
     }
     if (endpointFormat === 'messages') {
@@ -1199,7 +1269,9 @@ export class DeepseekCompatModelClient implements ModelClient {
         pendingByIndex,
         completedToolCalls,
         textAccumulator,
-        reasoningAccumulator
+        reasoningAccumulator,
+        textStreamState,
+        reasoningStreamState
       )
     }
     const chunks: ModelStreamChunk[] = []
@@ -1213,7 +1285,7 @@ export class DeepseekCompatModelClient implements ModelClient {
       if (delta && typeof delta === 'object') {
         const content = delta.content
         if (typeof content === 'string' && content.length > 0) {
-          const normalized = appendProviderText(text, content)
+          const normalized = appendProviderText(text, content, textStreamState)
           text = normalized.next
           if (normalized.delta) {
             chunks.push({ kind: 'assistant_text_delta', text: normalized.delta })
@@ -1221,7 +1293,7 @@ export class DeepseekCompatModelClient implements ModelClient {
         }
         const reasoningContent = delta.reasoning_content ?? delta.reasoning
         if (typeof reasoningContent === 'string' && reasoningContent.length > 0) {
-          const normalized = appendProviderText(reasoning, reasoningContent)
+          const normalized = appendProviderText(reasoning, reasoningContent, reasoningStreamState)
           reasoning = normalized.next
           if (normalized.delta) {
             chunks.push({ kind: 'assistant_reasoning_delta', text: normalized.delta })
@@ -1284,7 +1356,9 @@ export class DeepseekCompatModelClient implements ModelClient {
     pendingByIndex: Map<number, string>,
     completedToolCalls: Set<string>,
     textAccumulator: string,
-    reasoningAccumulator: string
+    reasoningAccumulator: string,
+    textStreamState?: ProviderTextStreamState,
+    reasoningStreamState?: ProviderTextStreamState
   ): {
     chunks: ModelStreamChunk[]
     text: string
@@ -1331,7 +1405,7 @@ export class DeepseekCompatModelClient implements ModelClient {
     if (type === 'response.output_text.delta') {
       const delta = recordString(payload, 'delta')
       if (delta) {
-        const normalized = appendProviderText(text, delta)
+        const normalized = appendProviderText(text, delta, textStreamState)
         text = normalized.next
         if (normalized.delta) {
           chunks.push({ kind: 'assistant_text_delta', text: normalized.delta })
@@ -1344,7 +1418,7 @@ export class DeepseekCompatModelClient implements ModelClient {
     ) {
       const delta = recordString(payload, 'delta')
       if (delta) {
-        const normalized = appendProviderText(reasoning, delta)
+        const normalized = appendProviderText(reasoning, delta, reasoningStreamState)
         reasoning = normalized.next
         if (normalized.delta) {
           chunks.push({ kind: 'assistant_reasoning_delta', text: normalized.delta })
@@ -1403,7 +1477,9 @@ export class DeepseekCompatModelClient implements ModelClient {
     pendingByIndex: Map<number, string>,
     completedToolCalls: Set<string>,
     textAccumulator: string,
-    reasoningAccumulator: string
+    reasoningAccumulator: string,
+    textStreamState?: ProviderTextStreamState,
+    reasoningStreamState?: ProviderTextStreamState
   ): {
     chunks: ModelStreamChunk[]
     text: string
@@ -1444,7 +1520,7 @@ export class DeepseekCompatModelClient implements ModelClient {
       if (deltaType === 'text_delta') {
         const value = recordString(delta, 'text')
         if (value) {
-          const normalized = appendProviderText(text, value)
+          const normalized = appendProviderText(text, value, textStreamState)
           text = normalized.next
           if (normalized.delta) {
             chunks.push({ kind: 'assistant_text_delta', text: normalized.delta })
@@ -1453,7 +1529,7 @@ export class DeepseekCompatModelClient implements ModelClient {
       } else if (deltaType === 'thinking_delta') {
         const value = recordString(delta, 'thinking')
         if (value) {
-          const normalized = appendProviderText(reasoning, value)
+          const normalized = appendProviderText(reasoning, value, reasoningStreamState)
           reasoning = normalized.next
           if (normalized.delta) {
             chunks.push({ kind: 'assistant_reasoning_delta', text: normalized.delta })

@@ -60,6 +60,7 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
 
   useEffect(() => {
     let active = true
+    if (typeof window.workwise?.diagnoseCuaDriver !== 'function') return
     void window.workwise.diagnoseCuaDriver()
       .then((result) => { if (active) apply(result) })
       .catch((error) => { if (active) reportError(error) })

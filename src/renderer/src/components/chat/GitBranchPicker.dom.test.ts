@@ -69,4 +69,23 @@ describe('GitBranchPicker', () => {
 
     expect(switchGitBranch).toHaveBeenCalledWith('/repo/authorized-child', 'feature/test')
   })
+
+  it('hides itself completely when the workspace is not a Git repository', async () => {
+    const getGitBranches = vi.fn(async () => ({
+      ok: false as const,
+      message: 'not a git repository'
+    }))
+    Object.defineProperty(window, 'workwise', {
+      configurable: true,
+      value: { getGitBranches }
+    })
+
+    await act(async () => {
+      root.render(createElement(GitBranchPicker, { workspaceRoot: '/tmp/plain-docs' }))
+    })
+    await settle()
+
+    expect(container.querySelector('button')).toBeNull()
+    expect(container.textContent).toBe('')
+  })
 })

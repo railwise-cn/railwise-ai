@@ -66,6 +66,7 @@ type Props = {
   onAskAssistant: (prompt: string) => void
   onCreateDraft: (brief?: string) => void
   onCreatePresentation: (brief?: string) => void
+  onImportDocument?: () => void
   onPickWorkspace: () => void
   onRefreshWorkspace: () => void
   onContentChange: (content: string) => void
@@ -122,6 +123,7 @@ export function WriteWorkspaceDocumentPane({
   onAskAssistant,
   onCreateDraft,
   onCreatePresentation,
+  onImportDocument,
   onPickWorkspace,
   onRefreshWorkspace,
   onContentChange,
@@ -144,6 +146,7 @@ export function WriteWorkspaceDocumentPane({
         onAskAssistant={onAskAssistant}
         onCreateDraft={onCreateDraft}
         onCreatePresentation={onCreatePresentation}
+        onImportDocument={onImportDocument}
         onPickWorkspace={onPickWorkspace}
         onRefreshWorkspace={onRefreshWorkspace}
       />

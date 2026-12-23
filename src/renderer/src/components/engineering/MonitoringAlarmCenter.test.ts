@@ -39,9 +39,11 @@ describe('MonitoringAlarmCenter', () => {
     expect(container.querySelectorAll('select')).toHaveLength(0)
 
     // Load demo 3-color + composite ledger
+    expect(container.querySelector('[data-testid="alarm-demo-banner"]')).toBeNull()
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="alarm-load-sample"]')!.click()
     })
+    expect(container.querySelector('[data-testid="alarm-demo-banner"]')).not.toBeNull()
     expect(container.textContent).toContain('多指标综合报警组')
     expect(container.querySelector('[data-testid="alarm-row-ALM-K12-001"]')).not.toBeNull()
 

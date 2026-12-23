@@ -1,5 +1,5 @@
-import type { ReactElement, ReactNode } from 'react'
-import { ChevronDown, ChevronRight, FileText, FilePlus2, Folder, FolderInput, FolderPlus, Image, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, FileText, FilePlus2, Folder, FolderInput, FolderPlus, Image, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WorkspaceEntry } from '@shared/workspace-file'
 import { isWriteImageFileExtension, isWriteWorkspaceEntry } from '@shared/write-text-file'
@@ -108,6 +108,25 @@ export function WriteFileTree({
   showRootLabel = true
 }: Props): ReactElement {
   const { t } = useTranslation('common')
+  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null)
+  const menuContainerRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!openMenuPath) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(event.target as Node)) {
+        setOpenMenuPath(null)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpenMenuPath(null)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openMenuPath])
   const hasRootSnapshot = Object.prototype.hasOwnProperty.call(entriesByDir, rootDirectory)
   const rootEntries = (entriesByDir[rootDirectory] ?? []).filter(isWriteDocument)
 
@@ -119,8 +138,9 @@ export function WriteFileTree({
       const loading = isDirectory && loadingDirs[entry.path]
       const selected = !isDirectory && Boolean(selectedFilePath && workspacePathsEqual(selectedFilePath, entry.path))
       const imageEntry = isImageEntry(entry)
+      const menuOpen = openMenuPath === entry.path
       const row = (
-        <div key={entry.path}>
+        <div key={entry.path} className="relative">
           <SidebarTreeRow
             active={selected}
             onClick={() => (isDirectory ? onToggleDir(entry.path) : onSelectFile(entry.path))}
@@ -128,46 +148,15 @@ export function WriteFileTree({
             buttonClassName="items-center gap-2 py-1.5 pr-2.5"
             buttonStyle={{ paddingLeft: 10 + depth * 14 }}
             title={relativeDisplayPath(rootDirectory, entry.path)}
-            actionsVisibility="hidden"
+            actionsVisibility={menuOpen ? 'visible' : 'hidden'}
             actionsLayout="overlay"
             actions={
-              <>
-                {isDirectory ? (
-                  <>
-                    <TreeActionButton
-                      title={t('writeCreateFileInFolder')}
-                      onClick={() => onCreateFile(entry.path)}
-                      tone="accent"
-                    >
-                      <FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    </TreeActionButton>
-                    <TreeActionButton
-                      title={t('writeCreateFolderInFolder')}
-                      onClick={() => onCreateDirectory(entry.path)}
-                    >
-                      <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    </TreeActionButton>
-                  </>
-                ) : null}
-                <TreeActionButton
-                  title={t('writeRenameEntry')}
-                  onClick={() => onRenameEntry(entry)}
-                >
-                  <Pencil className="h-3.5 w-3.5" strokeWidth={1.85} />
-                </TreeActionButton>
-                {onMoveEntry ? (
-                  <TreeActionButton title={t('writeMoveEntry')} onClick={() => onMoveEntry(entry)}>
-                    <FolderInput className="h-3.5 w-3.5" strokeWidth={1.85} />
-                  </TreeActionButton>
-                ) : null}
-                <TreeActionButton
-                  title={isDirectory ? t('writeDeleteFolder') : t('writeDeleteFile')}
-                  onClick={() => onDeleteEntry(entry)}
-                  tone="danger"
-                >
-                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
-                </TreeActionButton>
-              </>
+              <TreeActionButton
+                title={t('writeMoreActions')}
+                onClick={() => setOpenMenuPath((current) => (current === entry.path ? null : entry.path))}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.9} />
+              </TreeActionButton>
             }
           >
             {isDirectory ? (
@@ -191,6 +180,66 @@ export function WriteFileTree({
               <span className="shrink-0 text-[11px] text-ds-faint">{t('writeLoadingShort')}</span>
             ) : null}
           </SidebarTreeRow>
+          {menuOpen ? (
+            <div
+              ref={menuContainerRef}
+              role="menu"
+              className="absolute right-1.5 top-full z-40 mt-1 w-40 overflow-hidden rounded-xl border border-ds-border bg-ds-card p-1 shadow-[0_14px_32px_rgba(15,23,42,0.16)]"
+            >
+              {isDirectory ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setOpenMenuPath(null); onCreateFile(entry.path) }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ds-ink transition hover:bg-ds-hover"
+                  >
+                    <FilePlus2 className="h-3.5 w-3.5 text-accent" strokeWidth={1.8} />
+                    <span>{t('writeCreateFileInFolder')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setOpenMenuPath(null); onCreateDirectory(entry.path) }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ds-ink transition hover:bg-ds-hover"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.8} />
+                    <span>{t('writeCreateFolderInFolder')}</span>
+                  </button>
+                  <div className="my-1 h-px bg-ds-border-muted" />
+                </>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => { setOpenMenuPath(null); onRenameEntry(entry) }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ds-ink transition hover:bg-ds-hover"
+              >
+                <Pencil className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.85} />
+                <span>{t('writeRenameEntry')}</span>
+              </button>
+              {onMoveEntry ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setOpenMenuPath(null); onMoveEntry(entry) }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ds-ink transition hover:bg-ds-hover"
+                >
+                  <FolderInput className="h-3.5 w-3.5 text-ds-faint" strokeWidth={1.85} />
+                  <span>{t('writeMoveEntry')}</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => { setOpenMenuPath(null); onDeleteEntry(entry) }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-red-600 transition hover:bg-red-500/10 dark:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.85} />
+                <span>{isDirectory ? t('writeDeleteFolder') : t('writeDeleteFile')}</span>
+              </button>
+            </div>
+          ) : null}
           {isDirectory && expanded ? <div>{renderEntries(entry.path, depth + 1)}</div> : null}
         </div>
       )

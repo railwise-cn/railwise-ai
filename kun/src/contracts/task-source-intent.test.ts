@@ -147,3 +147,37 @@ it('does not hijack explicit CUA desktop/web-interaction prompts into BrowserSki
   // CUA requests with an explicit external reading/scraping source still retain web evidence
   expect(requiresWebSourceEvidence('用 cua 读取 https://example.com/news 的网页正文并整理摘要')).toBe(true)
 })
+
+it('ignores Write Assistant context, knowledge-base URLs, and quoted excerpts when inferring web evidence', () => {
+  const writePromptWithKbAndQuote = [
+    '[写作上下文]',
+    '交互限制: 当前 GUI 无法提交 request_user_input 的 HTTP 响应；需要更多信息时，直接用普通文本向用户提问，不要调用 request_user_input。',
+    '输出约束: 不要复述 RailWise AI 内部绝对路径、线程元数据或重复拼接的文字；当前文件和工作区已由线程设置提供，需要读取时使用工作区工具，不要猜测或拼接路径。',
+    '工作空间: /tmp/write-qa',
+    '当前文件: 01-监测技术报告.md',
+    '',
+    '[RailWise 知识库检索结果]',
+    '检索状态: live',
+    '检索关键词: 监测报告、结构',
+    '来源: [GB 50911 监测规范](https://railwise.ai/kb/gb50911)',
+    '',
+    '[引用片段] 01-监测技术报告.md（第1-10行，共42字）路径: /tmp/write-qa/01-监测技术报告.md',
+    '[引用原文]',
+    '当前累计沉降最大值 -8.65 mm，变化速率 -0.42 mm/d。',
+    '[/引用原文]',
+    '',
+    '[用户请求]',
+    '帮我整理第二章监测报告的结构并提出修改建议。'
+  ].join('\n')
+  expect(requiresWebSourceEvidence(writePromptWithKbAndQuote)).toBe(false)
+
+  // Genuine user request to fetch an external URL inside Write Assistant still requires web evidence
+  const writePromptWithRealWebFetch = [
+    '[写作上下文]',
+    '当前文件: 01-监测技术报告.md',
+    '',
+    '[用户请求]',
+    '请读取 https://example.com/spec 的网页正文并补充到第二章。'
+  ].join('\n')
+  expect(requiresWebSourceEvidence(writePromptWithRealWebFetch)).toBe(true)
+})

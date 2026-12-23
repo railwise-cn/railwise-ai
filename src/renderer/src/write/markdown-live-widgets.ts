@@ -300,12 +300,20 @@ export class CodeBlockWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
+    const isMermaid = /^mermaid$/i.test(this.block.language)
+    const isMath = /^(?:math|latex)$/i.test(this.block.language)
+    const advanced = isMermaid || isMath
     const wrapper = document.createElement('div')
-    wrapper.className = 'cm-write-md-code-block'
+    wrapper.className = advanced ? 'cm-write-md-code-block cm-write-md-code-block--diagram' : 'cm-write-md-code-block'
     wrapper.tabIndex = -1
-    wrapper.title = 'Click to edit code'
+    wrapper.title = isMermaid ? '点击编辑流程图源码' : isMath ? '点击编辑公式源码' : 'Click to edit code'
 
-    if (this.block.language) {
+    if (advanced) {
+      const hint = document.createElement('div')
+      hint.className = 'cm-write-md-diagram-hint'
+      hint.textContent = isMermaid ? '流程图 · 点击编辑' : '公式 · 点击编辑'
+      wrapper.appendChild(hint)
+    } else if (this.block.language) {
       const label = document.createElement('div')
       label.className = 'cm-write-md-code-lang'
       label.textContent = this.block.language
@@ -316,8 +324,7 @@ export class CodeBlockWidget extends WidgetType {
     body.className = 'cm-write-md-code-block-body'
     const html = document.createElement('div')
     html.className = 'cm-write-md-code-block-html'
-    const advanced = /^(?:mermaid|math|latex)$/i.test(this.block.language)
-    html.innerHTML = /^mermaid$/i.test(this.block.language) ? renderWriteMermaidPlaceholder(this.block.code) : advanced ? renderWriteMath(this.block.code, true) : renderFallbackCodeHtml(this.block.code)
+    html.innerHTML = isMermaid ? renderWriteMermaidPlaceholder(this.block.code) : advanced ? renderWriteMath(this.block.code, true) : renderFallbackCodeHtml(this.block.code)
     body.appendChild(html)
     wrapper.appendChild(body)
 
@@ -327,7 +334,7 @@ export class CodeBlockWidget extends WidgetType {
       this.editSourceAtClick(view, event, html)
     })
 
-    if (/^mermaid$/i.test(this.block.language)) void hydrateWriteAdvancedDiagrams(html)
+    if (isMermaid) void hydrateWriteAdvancedDiagrams(html)
     if (!advanced) void highlightCodeHtml(this.block.code, this.block.language).then((nextHtml) => {
       if (!wrapper.isConnected) return
       html.innerHTML = nextHtml

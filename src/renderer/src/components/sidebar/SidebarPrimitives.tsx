@@ -311,23 +311,23 @@ export function SidebarTreeRow({
   const rail = activeVariant === 'rail'
   const actionsClass =
     actionsVisibility === 'hidden'
-      ? 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100'
+      ? 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
       : actionsVisibility === 'visible'
         ? 'opacity-100'
         : 'opacity-55 group-hover:opacity-100 focus-within:opacity-100'
   const actionsWrapClass =
     actionsLayout === 'overlay'
-      ? 'absolute inset-y-0 right-1 flex items-center gap-0.5'
+      ? 'pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5'
       : 'mr-1.5 flex shrink-0 items-center gap-0.5'
   const overlayBackdropClass =
     actionsLayout === 'overlay'
       ? active
-        ? 'rounded-md bg-[var(--ds-sidebar-row-active)] pl-1.5 shadow-[-10px_0_12px_-4px_var(--ds-sidebar-row-active)]'
-        : 'rounded-md bg-[var(--ds-sidebar-row-hover)] pl-1.5 shadow-[-10px_0_12px_-4px_var(--ds-sidebar-row-hover)]'
+        ? 'rounded-md bg-[#e8ecf2] pl-1.5 shadow-[-14px_0_12px_-2px_#e8ecf2] dark:bg-[#2a2a2c] dark:shadow-[-14px_0_12px_-2px_#2a2a2c]'
+        : 'rounded-md bg-[#eef1f6] pl-1.5 shadow-[-14px_0_12px_-2px_#eef1f6] dark:bg-[#232325] dark:shadow-[-14px_0_12px_-2px_#232325]'
       : ''
   const trailingWrapClass =
     actionsLayout === 'overlay'
-      ? 'mr-1.5 flex shrink-0 items-center gap-0.5 transition group-hover:opacity-0 group-focus-within:opacity-0'
+      ? 'mr-1.5 flex shrink-0 items-center gap-0.5 transition group-hover:opacity-0'
       : 'flex shrink-0 items-center gap-0.5'
 
   return (

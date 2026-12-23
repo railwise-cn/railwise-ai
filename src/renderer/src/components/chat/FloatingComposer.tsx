@@ -965,7 +965,7 @@ export function FloatingComposer({
       : route === 'claw'
           ? clawHasInboundConversation
             ? t('clawComposerHint')
-            : t('clawComposerHintNeedsInbound')
+            : ''
           : t('composerSlashHint')
   const slashCommands = useMemo<SlashCommand[]>(() => {
     const threadActionDisabled = !runtimeReady || busy || !activeThreadId
@@ -2636,10 +2636,12 @@ export function FloatingComposer({
       {compact ? null : (
         <div className="ds-composer-footer mt-1 flex min-h-7 flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 px-3">
           <div className="ds-composer-footer-left flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <GitBranchPicker
-              workspaceRoot={effectiveWorkspaceRoot}
-              onRepositoryRootChange={setReviewRepositoryRoot}
-            />
+            {route !== 'claw' ? (
+              <GitBranchPicker
+                workspaceRoot={effectiveWorkspaceRoot}
+                onRepositoryRootChange={setReviewRepositoryRoot}
+              />
+            ) : null}
             {showThreadUsageFooter ? (() => {
               const hasCacheSavings = Boolean(
                 threadUsage &&

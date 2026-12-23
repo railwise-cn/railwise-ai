@@ -362,6 +362,14 @@ export function WriteWorkspaceView({
   const [pendingAiEdit, setPendingAiEdit] = useState<(PendingWriteAiEdit & { hunks: InlineDiffHunk[]; sourceRefs?: string[] }) | null>(null)
   const [aiReviewError, setAiReviewError] = useState<string | null>(null)
   const [outlineOpen, setOutlineOpen] = useState(true)
+  const prevAssistantOpenRef = useRef(assistantOpen)
+  useEffect(() => {
+    const openedNow = assistantOpen && !prevAssistantOpenRef.current
+    prevAssistantOpenRef.current = assistantOpen
+    if (openedNow && typeof window !== 'undefined' && window.innerWidth < 1360) {
+      setOutlineOpen(false)
+    }
+  }, [assistantOpen])
   const [activeEditorLine, setActiveEditorLine] = useState(1)
   const [documentComments, setDocumentComments] = useState<DocumentComment[]>([])
   const [focusedCommentRequest, setFocusedCommentRequest] = useState<{ commentId: string; token: number } | null>(null)
@@ -1677,6 +1685,7 @@ export function WriteWorkspaceView({
         activeFileLabel={activeFileLabel}
         activeFileName={activeFileName}
         activeFilePath={activeFilePath ?? ''}
+        activeFilePinned={Boolean(tabs.find((tab) => tab.id === activeTabId)?.pinned)}
         assistantOpen={assistantOpen}
         exportInFlight={exportInFlight}
         exportMenuOpen={exportMenuOpen}
@@ -1688,6 +1697,7 @@ export function WriteWorkspaceView({
         modeMenuItems={modeMenuItems}
         modeMenuOpen={modeMenuOpen}
         modeMenuRef={modeMenuRef}
+        onCloseFile={activeFilePath ? () => requestCloseFile(activeFilePath) : undefined}
         previewMode={previewMode}
         readOnly={renderSafety.readOnly}
         saveLabel={saveLabel}
@@ -1938,6 +1948,7 @@ export function WriteWorkspaceView({
               void startWritingTask(`${t('writeStartDraftPrompt')}\n\n${brief || ''}`, brief ?? '', uiLabel('文档草稿', 'Draft'))
             }}
             onCreatePresentation={(brief) => void preparePptMaster(brief)}
+            onImportDocument={() => void handleImportWordOrPdf()}
             onPickWorkspace={() => void pickWriteWorkspace()}
             onRefreshWorkspace={() => void refreshWorkspace(workspaceRoot)}
             onContentChange={setFileContent}

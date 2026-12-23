@@ -24,6 +24,7 @@ import type { NormalizedThread } from '../../agent/types'
 import { workspaceLabelFromPath } from '../../lib/workspace-label'
 import { useChatStore } from '../../store/chat-store'
 import { SidebarIconButton } from '../sidebar/SidebarPrimitives'
+import { AccessibleSelect } from '../ui/AccessibleSelect'
 import { surveyRuntimeErrorText } from './survey-diagnostic-text'
 import {
   ENGINEERING_SURVEY_TIERS,
@@ -347,22 +348,22 @@ export function EngineeringSidebarContent({ workspaceRoot, runtimeReady }: Props
       <div className="mx-1.5 mb-1.5 flex items-center gap-1 rounded-lg border border-ds-border-muted bg-ds-main/60 px-2 py-1.5">
         <FolderOpen className="h-3.5 w-3.5 shrink-0 text-ds-faint" strokeWidth={1.75} />
         {knownWorkspaces.length > 1 ? (
-          <select
-            aria-label={isZh ? '切换工程工作区目录' : 'Switch engineering workspace'}
-            value={workspaceRoot}
-            onChange={(event) => void switchToKnownWorkspace(event.target.value)}
-            title={workspaceRoot}
-            className="min-w-0 flex-1 truncate bg-transparent text-[11.5px] font-medium text-ds-ink outline-none"
-          >
-            {knownWorkspaces.map((root) => {
-              const count = projects.filter((item) => item.workspace === root && item.archived !== true).length
-              return (
-                <option key={root} value={root}>
-                  {workspaceFolderLabel(root, isZh)} ({count})
-                </option>
-              )
-            })}
-          </select>
+          <div className="min-w-0 flex-1">
+            <AccessibleSelect
+              ariaLabel={isZh ? '切换工程工作区目录' : 'Switch engineering workspace'}
+              testId="engineering-sidebar-workspace-select"
+              value={workspaceRoot}
+              onChange={(nextRoot) => void switchToKnownWorkspace(nextRoot)}
+              options={knownWorkspaces.map((root) => {
+                const count = projects.filter((item) => item.workspace === root && item.archived !== true).length
+                return {
+                  value: root,
+                  label: `${workspaceFolderLabel(root, isZh)} (${count})`
+                }
+              })}
+              className="h-7 border-0 bg-transparent px-1 text-[11.5px] font-medium shadow-none"
+            />
+          </div>
         ) : (
           <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-ds-ink" title={workspaceRoot}>
             {workspaceFolderLabel(workspaceRoot, isZh)}

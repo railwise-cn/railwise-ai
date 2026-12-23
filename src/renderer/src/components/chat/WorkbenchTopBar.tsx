@@ -15,6 +15,7 @@ import {
   Terminal
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import type { AppRoute } from '../../store/chat-store'
 import { readPreferredEditorId, writePreferredEditorId } from '../../lib/editor-preferences'
 
 export type RightPanelMode = 'changes' | 'browser' | 'file' | 'plan' | 'sdd-ai' | null
@@ -22,6 +23,8 @@ export type RightPanelMode = 'changes' | 'browser' | 'file' | 'plan' | 'sdd-ai' 
 type Props = {
   rightPanelMode: RightPanelMode
   onToggleRightPanelMode: (mode: Exclude<RightPanelMode, null>) => void
+  route?: AppRoute
+  workspaceRoot?: string | null
   planPanelEnabled?: boolean
   deliverableCount?: number
   sideChatCount?: number
@@ -36,6 +39,8 @@ type Props = {
 export function WorkbenchTopBar({
   rightPanelMode,
   onToggleRightPanelMode,
+  route,
+  workspaceRoot,
   planPanelEnabled = false,
   deliverableCount = 0,
   sideChatCount = 0,
@@ -51,11 +56,14 @@ export function WorkbenchTopBar({
   const [selectedEditorId, setSelectedEditorId] = useState(() => readPreferredEditorId() ?? '')
   const [editorMenuOpen, setEditorMenuOpen] = useState(false)
   const [failedIconIds, setFailedIconIds] = useState<Set<string>>(() => new Set())
+  const [hasGitRepo, setHasGitRepo] = useState<boolean>(() => workspaceRoot === undefined)
   const editorMenuRef = useRef<HTMLDivElement>(null)
+  const isClawRoute = route === 'claw'
+  const showEditorPicker = !isClawRoute && (workspaceRoot === undefined || hasGitRepo)
   const items: Array<{ mode: Exclude<RightPanelMode, null>; label: string; icon: typeof FileEdit; badgeCount?: number }> = [
     ...(planPanelEnabled ? [{ mode: 'plan' as const, label: t('rightPanelPlan'), icon: ClipboardList }] : []),
     { mode: 'file' as const, label: t('rightPanelFiles'), icon: FileText, badgeCount: deliverableCount },
-    { mode: 'changes' as const, label: t('rightPanelChanges'), icon: FileEdit },
+    ...(!isClawRoute ? [{ mode: 'changes' as const, label: t('rightPanelChanges'), icon: FileEdit }] : []),
     { mode: 'browser' as const, label: t('rightPanelBrowser'), icon: Globe2 }
   ]
   const selectedEditor = useMemo(
@@ -64,8 +72,31 @@ export function WorkbenchTopBar({
   )
 
   useEffect(() => {
+    if (workspaceRoot === undefined) {
+      setHasGitRepo(true)
+      return
+    }
+    const trimmed = workspaceRoot?.trim() ?? ''
+    if (!trimmed || isClawRoute || typeof window.workwise?.getGitBranches !== 'function') {
+      setHasGitRepo(false)
+      return
+    }
     let cancelled = false
-    if (typeof window.workwise?.listEditors !== 'function') return
+    void window.workwise.getGitBranches(trimmed)
+      .then((res) => {
+        if (!cancelled) setHasGitRepo(Boolean(res?.ok))
+      })
+      .catch(() => {
+        if (!cancelled) setHasGitRepo(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isClawRoute, workspaceRoot])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!showEditorPicker || typeof window.workwise?.listEditors !== 'function') return
 
     void window.workwise.listEditors()
       .then((result) => {
@@ -85,7 +116,7 @@ export function WorkbenchTopBar({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [showEditorPicker])
 
   useEffect(() => {
     if (!editorMenuOpen) return
@@ -134,20 +165,21 @@ export function WorkbenchTopBar({
 
   return (
     <div className="chat-workbench-topbar ds-no-drag flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1">
-      {onNewWorkbook ? <button
+      {!isClawRoute && onNewWorkbook ? <button
         type="button"
         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
         onClick={onNewWorkbook}
         aria-label={t('newWorkbook')}
         title={t('newWorkbook')}
       ><Sheet className="h-4 w-4" strokeWidth={1.8} /></button> : null}
-      {onOpenWorkbook ? <button
+      {!isClawRoute && onOpenWorkbook ? <button
         type="button"
         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
         onClick={onOpenWorkbook}
         aria-label={t('openWorkbook')}
         title={t('openWorkbook')}
       ><FolderOpen className="h-4 w-4" strokeWidth={1.8} /></button> : null}
+      {showEditorPicker ? (
       <div ref={editorMenuRef} className="relative shrink-0">
         <button
           type="button"
@@ -201,6 +233,7 @@ export function WorkbenchTopBar({
           </div>
         ) : null}
       </div>
+      ) : null}
 
       {onOpenSideChat ? (
         <button

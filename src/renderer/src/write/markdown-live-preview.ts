@@ -120,7 +120,8 @@ const writeMarkdownLiveTheme = EditorView.theme({
     padding: '0 2px'
   },
   '&.cm-write-live-preview .cm-write-md-table-grid-wrap': {
-    margin: '0.65rem 0',
+    position: 'relative',
+    margin: '0.75rem 0',
     borderRadius: '10px',
     border: '1px solid var(--ds-border-muted, #e2e8f0)',
     backgroundColor: 'var(--ds-card, #ffffff)',
@@ -130,9 +131,21 @@ const writeMarkdownLiveTheme = EditorView.theme({
     display: 'flex',
     alignItems: 'center',
     gap: '4px',
+    maxHeight: '0px',
+    padding: '0 8px',
+    borderBottom: '0 solid var(--ds-border-muted, #e2e8f0)',
+    backgroundColor: 'var(--ds-subtle, #f8fafc)',
+    opacity: '0',
+    overflow: 'hidden',
+    pointerEvents: 'none',
+    transition: 'opacity 140ms ease, max-height 140ms ease, padding 140ms ease'
+  },
+  '&.cm-write-live-preview .cm-write-md-table-grid-wrap:hover .cm-write-table-toolbar, &.cm-write-live-preview .cm-write-md-table-grid-wrap:focus-within .cm-write-table-toolbar': {
+    maxHeight: '40px',
     padding: '4px 8px',
-    borderBottom: '1px solid var(--ds-border-muted, #e2e8f0)',
-    backgroundColor: 'var(--ds-subtle, #f8fafc)'
+    borderBottomWidth: '1px',
+    opacity: '1',
+    pointerEvents: 'auto'
   },
   '&.cm-write-live-preview .cm-write-table-tool-btn': {
     border: '1px solid var(--ds-border, #cbd5e1)',

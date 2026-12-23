@@ -145,6 +145,7 @@ export const useChatStore = create<ChatState>((rawSet, get) => {
   liveReasoning: '',
   liveAssistant: '',
   lastSeq: 0,
+  lastAppliedDeltaSeq: 0,
   usageRefreshKey: 0,
   liveUsageByThreadId: {},
   busy: false,

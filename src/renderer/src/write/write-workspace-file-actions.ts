@@ -382,7 +382,14 @@ export function createWriteFileActions({
         (tab) => pathsEqual(tab.id, targetId) || pathsEqual(tab.path, targetPath)
       )
       const target = index >= 0 ? state.tabs[index] : undefined
-      if (!target) return true
+      if (!target) {
+        if (state.activeFilePath && pathsEqual(state.activeFilePath, targetPath)) {
+          if (intent === 'save' && !await get().flushSave(workspaceRoot)) return false
+          clearActive()
+          persist(workspaceRoot)
+        }
+        return true
+      }
       const remaining = state.tabs.filter(
         (tab) => !pathsEqual(tab.id, target.id) && !pathsEqual(tab.path, target.path)
       )

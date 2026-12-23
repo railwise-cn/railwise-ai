@@ -675,4 +675,21 @@ describe('PackageInstallationService', () => {
     await expect(new PackageInstallationService({ rootDirectory: installRoot }).list())
       .rejects.toThrow(/artifact location/i)
   })
+
+  it('allows a same-version reviewed metadata update (runtime-drift) while preserving rollback', async () => {
+    const installRoot = await tempRoot('package-install')
+    const source1 = await packageDirectory('1.0.0')
+    const source2 = await packageDirectory('1.0.0-meta-refreshed')
+    const itemV1 = marketplacePackage('1.0.0')
+    const itemV1Drift = {
+      ...marketplacePackage('1.0.0'),
+      dependencies: [{ id: 'uv', kind: 'runtime' as const, requirement: '>=0.5.0', optional: false, managedBy: 'workwise' as const }]
+    }
+    const service = new PackageInstallationService({ rootDirectory: installRoot })
+    const first = await install(service, itemV1, source1, null, 'install-v1')
+    const refreshed = await install(service, itemV1Drift, source2, '1.0.0', 'refresh-v1-drift')
+    expect(refreshed.version).toBe('1.0.0')
+    expect(refreshed.reviewSha256).not.toBe(first.reviewSha256)
+    expect(refreshed.rollback.available).toBe(true)
+  })
 })

@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { Code2, Compass, Focus } from 'lucide-react'
+import { Compass, Focus, MessageSquare } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { AppRoute } from '../../store/chat-store'
 
@@ -48,7 +48,7 @@ export function WorkspaceModeTabs({
         className={tabClass(activeRoute === 'chat')}
       >
         <span className={iconClass(activeRoute === 'chat')}>
-          <Code2 className="h-3.5 w-3.5" strokeWidth={1.9} />
+          <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.9} />
         </span>
         <span className="truncate">{t('code')}</span>
       </button>

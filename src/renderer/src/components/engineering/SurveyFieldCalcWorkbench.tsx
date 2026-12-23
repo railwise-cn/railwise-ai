@@ -15,6 +15,7 @@ import {
   ShieldAlert
 } from 'lucide-react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
+import { AccessibleSelect } from '../ui/AccessibleSelect'
 import {
   computePolarStakeout,
   evaluateAxialForce,
@@ -121,7 +122,8 @@ export function SurveyFieldCalcWorkbench({
   initialTab = 'polar-stakeout',
   className = ''
 }: SurveyFieldCalcWorkbenchProps): ReactElement {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const isZh = i18n.language.startsWith('zh')
   const [activeTab, setActiveTab] = useState<FieldCalcTabId>(initialTab)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -732,17 +734,19 @@ export function SurveyFieldCalcWorkbench({
                 />
               </label>
               <div className="grid grid-cols-[minmax(98px,1.25fr)_1fr_1fr] gap-1.5">
-                <label className="space-y-1">
+                <div className="space-y-1">
                   <span className="block text-[11px] text-ds-muted">坐标系</span>
-                  <select
+                  <AccessibleSelect
+                    ariaLabel="坐标系"
                     value={axisOrder}
-                    onChange={(e) => setAxisOrder(e.target.value as SurveyAxisOrder)}
-                    className="w-full rounded border border-ds-border bg-ds-card py-1 pl-1.5 pr-6 text-[11.5px]"
-                  >
-                    <option value="NE">NE(测量)</option>
-                    <option value="EN">EN(CAD)</option>
-                  </select>
-                </label>
+                    onChange={(val) => setAxisOrder(val as SurveyAxisOrder)}
+                    options={[
+                      { value: 'NE', label: 'NE(测量)' },
+                      { value: 'EN', label: 'EN(CAD)' }
+                    ]}
+                    className="h-7 text-[11.5px]"
+                  />
+                </div>
                 <label className="space-y-1">
                   <span className="block text-[11px] text-ds-muted">仪高(m)</span>
                   <input
@@ -861,7 +865,11 @@ export function SurveyFieldCalcWorkbench({
                   rows={5}
                   value={landXmlText}
                   onChange={(e) => setLandXmlText(e.target.value)}
-                  placeholder="点击下方“执行计算”生成标准 LandXML 1.2，或粘贴已有 LandXML 后点击“解析校验”。"
+                  placeholder={
+                    isZh
+                      ? '点击下方“执行计算”生成标准 LandXML 1.2，或粘贴已有 LandXML 后点击“解析校验”。'
+                      : 'Click "Run Calculation" below to generate LandXML 1.2, or paste LandXML to parse and validate.'
+                  }
                   className="w-full rounded border border-ds-border bg-ds-card p-1.5 font-mono text-[11px]"
                 />
               </div>
@@ -1026,19 +1034,21 @@ export function SurveyFieldCalcWorkbench({
 
         {activeTab === 'gauss-reduction' ? (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-            <label className="space-y-1">
+            <div className="space-y-1">
               <span className="block text-[11px] text-ds-muted">参考椭球</span>
-              <select
+              <AccessibleSelect
+                ariaLabel="参考椭球"
                 value={gaussEllipsoid}
-                onChange={(e) => setGaussEllipsoid(e.target.value as GeodeticEllipsoidId)}
-                className="w-full rounded border border-ds-border bg-ds-card px-2 py-1"
-              >
-                <option value="CGCS2000">CGCS2000</option>
-                <option value="WGS84">WGS84</option>
-                <option value="Xian80">Xi&apos;an 80</option>
-                <option value="Beijing54">Beijing 54</option>
-              </select>
-            </label>
+                onChange={(val) => setGaussEllipsoid(val as GeodeticEllipsoidId)}
+                options={[
+                  { value: 'CGCS2000', label: 'CGCS2000' },
+                  { value: 'WGS84', label: 'WGS84' },
+                  { value: 'Xian80', label: "Xi'an 80" },
+                  { value: 'Beijing54', label: 'Beijing 54' }
+                ]}
+                className="h-7 text-[11.5px]"
+              />
+            </div>
             <label className="space-y-1">
               <span className="block text-[11px] text-ds-muted">测站高斯坐标 (X北, Y东)</span>
               <input

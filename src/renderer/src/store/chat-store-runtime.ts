@@ -839,6 +839,10 @@ export function buildThreadEventSink(
       }),
     onDeltas: (rawDeltas) => {
       if (!isCurrentStream()) return
+      const storeDeltaFloor = typeof get().lastAppliedDeltaSeq === 'number' ? get().lastAppliedDeltaSeq! : 0
+      if (storeDeltaFloor > appliedDeltaSeqFloor) {
+        appliedDeltaSeqFloor = storeDeltaFloor
+      }
       const deltas: typeof rawDeltas = []
       for (const delta of rawDeltas) {
         if (typeof delta.seq === 'number') {
@@ -854,10 +858,15 @@ export function buildThreadEventSink(
           .map((delta) => delta.seq)
           .filter((value): value is number => typeof value === 'number')
         const nextLastSeq = seqs.length > 0 ? Math.max(s.lastSeq, ...seqs) : s.lastSeq
+        const nextAppliedDeltaSeq =
+          seqs.length > 0 ? Math.max(s.lastAppliedDeltaSeq ?? 0, ...seqs) : (s.lastAppliedDeltaSeq ?? 0)
         const base: Partial<ChatState> = {
           error: null,
           runtimeErrorDetail: null,
-          ...(nextLastSeq !== s.lastSeq ? { lastSeq: nextLastSeq } : {})
+          ...(nextLastSeq !== s.lastSeq ? { lastSeq: nextLastSeq } : {}),
+          ...(nextAppliedDeltaSeq !== (s.lastAppliedDeltaSeq ?? 0)
+            ? { lastAppliedDeltaSeq: nextAppliedDeltaSeq }
+            : {})
         }
         // When deltas arrive but busy is false (e.g. switching back to a running
         // thread or SSE stream recovered from a transient error), restore the

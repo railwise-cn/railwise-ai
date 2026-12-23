@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react'
 import type { ComponentPropsWithRef, MouseEvent, ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Streamdown, type AnimateOptions, type StreamdownProps } from 'streamdown'
+import { Streamdown, type StreamdownProps } from 'streamdown'
 import remarkGfm from 'remark-gfm'
 import { harden } from 'rehype-harden'
 import 'streamdown/styles.css'
@@ -15,20 +15,6 @@ import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
 import { MarkdownWorkspaceContext, useMarkdownWorkspaceRoot } from './MarkdownWorkspaceContext'
 import { StreamdownCode } from './StreamdownCode'
-
-/**
- * Tuned for faster, cleaner single-line streaming:
- * - keep per-character reveal for short CJK/plain text
- * - use a quick fade instead of blur
- * - reduce stagger so chunks don't "crawl" across the screen
- */
-const STREAMING_ANIMATED: AnimateOptions = {
-  sep: 'char',
-  duration: 120,
-  stagger: 8,
-  easing: 'ease-out',
-  animation: 'fadeIn'
-}
 
 const rehypePlugins = [
   rehypeFileReferences,
@@ -131,23 +117,16 @@ function StreamdownLink({
   )
 }
 
-const BLOCK_MARKDOWN_REGEX =
-  /(^|\n)\s{0,3}(#{1,6}\s|[-+*]\s|\d+\.\s|>\s|```|~~~)|(^|\n)\|.+\|/m
-
-const INLINE_STRUCTURED_MARKDOWN_REGEX =
-  /`[^`\n]+`|!\[[^\]]*]\([^)\n]+\)|\[[^\]]+]\([^)\n]+\)/
-const MULTILINE_TEXT_REGEX = /\r?\n/
-const MAX_ANIMATED_STREAMING_CHARS = 600
-
-export function shouldAnimateStreamingText(text: string): boolean {
-  const trimmed = text.trim()
-  if (!trimmed) return false
-  if (trimmed.length > MAX_ANIMATED_STREAMING_CHARS) return false
-  if (MULTILINE_TEXT_REGEX.test(trimmed)) return false
-  return !(
-    BLOCK_MARKDOWN_REGEX.test(trimmed) ||
-    INLINE_STRUCTURED_MARKDOWN_REGEX.test(trimmed)
-  )
+/**
+ * Per-character `streamdown` animation (`sep: 'char'`) wraps every single glyph
+ * in its own animated `<span>`, which breaks DirectWrite shaping/kerning on
+ * Windows variable fonts (causing visible glyph overlap such as "a a a BBBCCC")
+ * and triggers `streamdown@2.5.0`'s render-phase char-count reset on double
+ * renders. Keep streaming animation disabled so incremental SSE markdown
+ * renders directly as contiguous text runs.
+ */
+export function shouldAnimateStreamingText(_text: string): boolean {
+  return false
 }
 
 type Props = {
@@ -168,8 +147,6 @@ const REMARK_PLUGINS: StreamdownProps['remarkPlugins'] = [remarkGfm]
 
 export const StreamdownAssistant = memo(function StreamdownAssistant({ text, streaming, className, workspaceRoot, restricted }: Props): ReactElement {
   const { t } = useTranslation('common')
-  const animated = streaming && shouldAnimateStreamingText(text) ? STREAMING_ANIMATED : false
-  const isAnimating = animated !== false
   const translations = useMemo(() => ({
     copyTable: t('markdownCopyTable'),
     downloadTable: t('markdownDownloadTable'),
@@ -182,8 +159,8 @@ export const StreamdownAssistant = memo(function StreamdownAssistant({ text, str
         className={className}
         mode={streaming ? 'streaming' : 'static'}
         parseIncompleteMarkdown={streaming}
-        isAnimating={isAnimating}
-        animated={animated}
+        isAnimating={false}
+        animated={false}
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={rehypePlugins}
         components={restricted ? restrictedComponents : components}

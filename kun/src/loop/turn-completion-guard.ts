@@ -21,7 +21,11 @@ const VIDEO_ADVICE_ONLY =
 const WEB_DELIVERY_PATTERN = /(?:生成|制作|创建|保存|导出|交付|汇报|输出).{0,60}(?:网页|html\b)|(?:网页|html\b).{0,60}(?:生成|制作|创建|保存|导出|交付|汇报|报告)|(?:generate|create|save|export|deliver).{0,60}(?:html|web\s*page)/i
 const CODE_ONLY_PATTERN = /(?:只|仅).{0,8}(?:要|给|提供|输出|展示).{0,8}(?:示例|源码|代码)|(?:解释|讲解|如何|怎么|怎样).{0,30}(?:html|网页)|(?:show|explain).{0,20}(?:code|example)/i
 
+const WRITE_CONTEXT_HEADING = '[写作上下文]'
 const WRITE_USER_REQUEST_HEADING = '[用户请求]'
+
+const WRITE_STANDALONE_FILE_DELIVERY_PATTERN =
+  /(?:导出|另存为|保存为|输出为|转换为|新建(?:一个|一份)?\s*文件|创建(?:一个|一份)?\s*文件|(?:生成|制作|做(?:出|个|一份|一个|份)?|输出|交付)[^\n，,。！？；;]{0,20}(?:独立文件|新文件|PPTX?|演示文稿|幻灯片|PDF|Word|DOCX?|Excel|XLSX?|CSV|HTML|网页|视频|短片|成片)|\b(?:export|save\s+as|convert\s+to)\b|(?:create|make|generate|build|produce|render|deliver)\s+(?:a\s+|an\s+)?(?:standalone\s+|new\s+)?(?:file|presentation|slide\s*deck|pptx?|pdf|docx?|xlsx?|csv|html|web\s*page|video|mp4|mov)\b)/i
 
 const EXPLICIT_FILE_ACTION_PATTERN =
   /(?:形成|生成|创建|制作|编写|编制|撰写|起草|拟定|出具|导出|保存|输出|交付|转换|create|write|draft|generate|export|save|deliver|convert).{0,80}(?:^|[\s"'`/\\])[^\s"'`/\\]+\.(?:md|markdown|txt|docx?|odt|rtf|pdf|xlsx?|csv|pptx?|html?|mp4|m4v|mov)(?:$|[\s"'`,，。；;:：)）])|(?:^|[\s"'`/\\])[^\s"'`/\\]+\.(?:md|markdown|txt|docx?|odt|rtf|pdf|xlsx?|csv|pptx?|html?|mp4|m4v|mov)(?:$|[\s"'`,，。；;:：)）]).{0,80}(?:形成|生成|创建|制作|编写|编制|撰写|起草|拟定|出具|导出|保存|输出|交付|转换|create|write|draft|generate|export|save|deliver|convert)/i
@@ -30,10 +34,24 @@ const NEGATED_FILE_DELIVERY_PATTERN =
   /(?:不要|无需|不用|请勿|禁止|不需要|不必)[^，,；;。！？\n]{0,12}(?:形成|生成|创建|制作|编写|编制|撰写|起草|拟定|出具|导出|保存|输出|交付|转换)[^，,；;。！？\n]{0,48}(?:文档|文件|报告|方案|表格|演示|幻灯片|PPT|PDF|Word|Excel|Markdown|CSV|DOCX?|XLSX?|PPTX?)|(?:do\s+not|don't|without|no\s+need\s+to)[^,;.!?\n]{0,12}(?:create|write|draft|generate|export|save|deliver|convert)[^,;.!?\n]{0,48}(?:document|file|report|spreadsheet|presentation|markdown|pdf|docx|xlsx|pptx|csv)/gi
 
 const PROGRESS_ONLY_PATTERN =
-  /(?:我(?:先|会|将|来|再|现在|马上|继续|帮你)|让我|接下来|现在(?:开始|(?!已|完成))|随即|下面(?:开始|就)?|继续)(?:.{0,80})(?:抓取|收集|查找|查询|查一下|检索|搜索|搜一下|查看|整理|梳理|汇报|撰写|编写|编制|起草|拟定|出具|写入|落盘|保存|生成|创建|处理|检查|执行|继续|补充|验证)|(?:i(?:'ll| will)|let me|next[, ]|i am going to|continuing to|now (?:writing|drafting|generating|creating|saving))(?:.{0,120})(?:fetch|collect|search|look up|review|write|draft|generate|create|save|process|check|continue|verify)/is
+  /(?:我(?:先|会|将|来|再|现在|马上|继续|帮你)|让我|接下来|现在(?:开始|(?!已|完成))|随即|下面(?:开始|就)?|继续)[^\n]{0,80}(?:抓取|收集|查找|查询|查一下|检索|搜索|搜一下|查看|整理|梳理|汇报|撰写|编写|编制|起草|拟定|出具|写入|落盘|保存|生成|创建|处理|检查|执行|继续|补充|验证)|(?:i(?:'ll| will)|let me|next[, ]|i am going to|continuing to|now (?:writing|drafting|generating|creating|saving))[^\n]{0,120}(?:fetch|collect|search|look up|review|write|draft|generate|create|save|process|check|continue|verify)/i
+
+const POLITE_CLOSING_OFFER_PATTERN =
+  /(?:(?:如果|若|如)(?:您|你)?(?:需要|想|希望|还需要|有需要|有其他)[^\n]*|(?:需要|如需|欢迎)(?:进一步|继续)?(?:调整|修改|补充|优化|完善|展开|生成|告诉我)[^\n]*|(?:if you(?:'d| would)? (?:like|need|want)|feel free to|let me know if)[^\n]*)$/gim
+
+const SUBSTANTIVE_MARKDOWN_STRUCTURE_PATTERN =
+  /(?:^|\n)\s{0,3}#{1,6}\s|(?:^|\n)\s*```|(?:^|\n)\|.+\|\s*\n\s*\|[\s:-]+\|/
+
+const SUBSTANTIVE_LIST_ITEM_PATTERN =
+  /(?:^|\n)\s*(?:[-*+]\s|\d+[.、)）]\s)/g
 
 const DELIVERED_RESULT_PATTERN =
-  /(?:文档|文件|报告|方案|表格|PPT|PDF|Word|Excel|Markdown|视频|短片|成片).{0,24}(?:已完成|已生成|已创建|已保存|已写入|已导出)|(?:已完成|已生成|已创建|已保存|已写入|已导出).{0,24}(?:文档|文件|报告|方案|表格|PPT|PDF|Word|Excel|Markdown|视频|短片|成片)|(?:document|file|report|spreadsheet|presentation|video|film).{0,40}(?:completed|created|generated|saved|written|exported)/i
+  /(?:文档|文件|报告|方案|表格|演示文稿|幻灯片|PPTX?|PDF|Word|DOCX?|Excel|XLSX?|Markdown|视频|短片|成片|大纲|初稿).{0,48}(?:已完成|已生成|已创建|已保存|已写入|已导出|已整理|已输出)|(?:已完成|已生成|已创建|已保存|已写入|已导出|已整理|已输出).{0,48}(?:文档|文件|报告|方案|表格|演示文稿|幻灯片|PPTX?|PDF|Word|DOCX?|Excel|XLSX?|Markdown|视频|短片|成片|大纲|初稿)|(?:document|file|report|spreadsheet|presentation|slide\s*deck|pptx?|video|film).{0,48}(?:completed|created|generated|saved|written|exported)/i
+
+const USER_CONFIRMATION_GATE_PATTERN =
+  /(?:请(?:您)?确认|确认后(?:我再|再|即可|将|开始|继续|生成|制作|执行|输出)|确认以下|是否确认|等待(?:您|你)?(?:的)?确认|确认无误后|是否按此(?:大纲|方案|结构|计划)(?:继续|开始|生成)|如需调整.{0,24}(?:告诉我|确认)|回复.{0,8}[「“"']?(?:确认|可以|开始|继续|同意)[」”"']?|⛔\s*BLOCKING|please confirm|confirm.{0,48}(?:before|to proceed|to generate|the outline|the plan|these settings)|reply.{0,16}confirm)/i
+
+const MAX_PROGRESS_ONLY_REPLY_CHARS = 280
 
 const EXTERNAL_CAPABILITY_PATTERN =
   /(?:图片生成|图像生成|生图|图片生成提供商|图片生成工具|image generation|image generator|image provider|image tool)/i
@@ -220,12 +238,24 @@ function requestedVideoFormats(prompt: string): readonly string[] | undefined {
   return VIDEO_DELIVERY_PATTERN.test(positive) ? ['mp4'] : undefined
 }
 
+export function isWriteWorkspacePrompt(prompt: string): boolean {
+  return prompt.includes(WRITE_CONTEXT_HEADING) && prompt.includes(WRITE_USER_REQUEST_HEADING)
+}
+
 export function promptRequiresFileDeliverable(prompt: string): boolean {
   const normalized = completionIntentText(prompt)
     .replace(NEGATED_FILE_DELIVERY_PATTERN, ' ')
     .trim()
   if (!normalized) return false
   if (CODE_ONLY_PATTERN.test(normalized)) return false
+  if (isWriteWorkspacePrompt(prompt)) {
+    return (
+      Boolean(requestedVideoFormats(normalized)) ||
+      WRITE_STANDALONE_FILE_DELIVERY_PATTERN.test(normalized) ||
+      EXPLICIT_FILE_ACTION_PATTERN.test(normalized) ||
+      WEB_DELIVERY_PATTERN.test(normalized)
+    )
+  }
   return Boolean(requestedVideoFormats(normalized)) || DELIVERY_ACTION_PATTERN.test(normalized) || EXPLICIT_FILE_ACTION_PATTERN.test(normalized) || WEB_DELIVERY_PATTERN.test(normalized)
 }
 
@@ -254,9 +284,17 @@ export function requiredFileExtensionsForPrompt(prompt: string): readonly string
 }
 
 export function completionIntentText(prompt: string): string {
-  const normalized = prompt
+  let normalized = prompt
     .replace(/\r\n?/g, '\n')
     .replace(/\n*\[Current Left-Pane Workspace View:[^\]]*\]/g, '')
+  const codeRequestMarker = '[Current user request]'
+  const codeMarkerIndex = normalized.lastIndexOf(codeRequestMarker)
+  if (
+    codeMarkerIndex >= 0 &&
+    normalized.slice(0, codeMarkerIndex).includes('[Code managed instructions]')
+  ) {
+    normalized = normalized.slice(codeMarkerIndex + codeRequestMarker.length).trimStart()
+  }
   if (!normalized.includes(WRITE_USER_REQUEST_HEADING)) return normalized.trim()
 
   const requests: string[] = []
@@ -297,12 +335,34 @@ export function hasSuccessfulFileDeliverable(
   ) || verifiedShellDeliverablePaths(items, turnId).some(matchesRequiredExtension)
 }
 
+export function looksLikeUserConfirmationGateReply(text: string): boolean {
+  const normalized = text.trim()
+  if (!normalized || normalized.length > 8_000) return false
+  if (!USER_CONFIRMATION_GATE_PATTERN.test(normalized)) return false
+  const hasStructuredProposal =
+    SUBSTANTIVE_MARKDOWN_STRUCTURE_PATTERN.test(normalized) ||
+    (normalized.match(SUBSTANTIVE_LIST_ITEM_PATTERN)?.length ?? 0) >= 2 ||
+    normalized.length >= 60
+  return hasStructuredProposal
+}
+
 export function looksLikeProgressOnlyReply(text: string): boolean {
   const normalized = text.trim()
-  if (!normalized || normalized.length > 1_200) return false
+  if (!normalized || normalized.length > MAX_PROGRESS_ONLY_REPLY_CHARS) return false
   if (DELIVERED_RESULT_PATTERN.test(normalized)) return false
   if (looksLikeWebAccessFailureReply(normalized)) return false
-  return PROGRESS_ONLY_PATTERN.test(normalized)
+  if (looksLikeUserConfirmationGateReply(normalized)) return false
+  if (SUBSTANTIVE_MARKDOWN_STRUCTURE_PATTERN.test(normalized)) return false
+  if ((normalized.match(SUBSTANTIVE_LIST_ITEM_PATTERN)?.length ?? 0) >= 2) return false
+  if (
+    absoluteDeliverablePathsFromText(normalized).length > 0 ||
+    relativeDeliverablePathsFromText(normalized).length > 0
+  ) {
+    return false
+  }
+  const withoutPoliteOffer = normalized.replace(POLITE_CLOSING_OFFER_PATTERN, '').trim()
+  if (!withoutPoliteOffer) return false
+  return PROGRESS_ONLY_PATTERN.test(withoutPoliteOffer)
 }
 
 export function looksLikeExternalCapabilityBlockedReply(text: string): boolean {

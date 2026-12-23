@@ -32,7 +32,7 @@
 }
 
 .write-workspace-toolbar-grid {
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .write-workspace-toolbar-title {
@@ -139,11 +139,7 @@
 
 @container write-workspace (min-width: 1020px) {
   .write-workspace-toolbar-grid {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  }
-
-  .write-workspace-toolbar-modes {
-    justify-self: center;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .write-toolbar-label-wide {

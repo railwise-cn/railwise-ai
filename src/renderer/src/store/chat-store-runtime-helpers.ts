@@ -171,6 +171,7 @@ export function clearedThreadSelection(): Pick<
   | 'activeThreadTodos'
   | 'blocks'
   | 'lastSeq'
+  | 'lastAppliedDeltaSeq'
   | 'runActivity'
   | 'liveReasoning'
   | 'liveAssistant'
@@ -190,6 +191,7 @@ export function clearedThreadSelection(): Pick<
     activeThreadTodos: null,
     blocks: [],
     lastSeq: 0,
+    lastAppliedDeltaSeq: 0,
     runActivity: null,
     liveReasoning: '',
     liveAssistant: '',

@@ -530,6 +530,7 @@ summary,
 }
 
 .cm-write-md-code-block {
+  position: relative;
   display: block;
   max-width: 100%;
   margin: 0.7rem 0 0.9rem;
@@ -539,6 +540,39 @@ summary,
   background: var(--ds-pre-bg);
   box-shadow: 0 12px 30px rgba(15, 23, 42, 0.045);
   cursor: text;
+}
+
+.cm-write-md-code-block--diagram {
+  background: var(--ds-card);
+  border-color: var(--ds-border-muted);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.cm-write-md-code-block--diagram .cm-write-md-code-block-body {
+  background: transparent;
+}
+
+.cm-write-md-diagram-hint {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 2;
+  border-radius: 6px;
+  border: 1px solid var(--ds-border-muted);
+  background: var(--ds-card);
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ds-text-muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.cm-write-md-code-block--diagram:hover .cm-write-md-diagram-hint,
+.cm-write-md-code-block--diagram:focus-within .cm-write-md-diagram-hint {
+  opacity: 1;
 }
 
 .cm-write-md-code-lang {
