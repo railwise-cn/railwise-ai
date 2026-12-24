@@ -3635,12 +3635,20 @@ export function EngineeringWorkspaceView({
                                 key={item.id}
                                 type="button"
                                 aria-current={active ? 'page' : undefined}
+                                data-badge={
+                                  active
+                                    ? (zhNav ? '当前' : 'Active')
+                                    : isInlinePanel
+                                      ? (zhNav ? '面板' : 'Panel')
+                                      : undefined
+                                }
+                                data-badge-kind={active ? 'active' : isInlinePanel ? 'panel' : undefined}
                                 onClick={() => {
                                   setTab(item.id)
                                   if (isInlinePanel) setAdvancedOpen(true)
                                   else closeAdvanced()
                                 }}
-                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition ${
+                                className={`engineering-command-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition ${
                                   active
                                     ? 'bg-accent/12 font-semibold text-accent'
                                     : 'text-ds-ink hover:bg-ds-hover'
@@ -3650,15 +3658,6 @@ export function EngineeringWorkspaceView({
                                   <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-accent' : 'text-ds-muted'}`} aria-hidden="true" />
                                   <span className="truncate">{t(item.labelKey)}</span>
                                 </span>
-                                {active ? (
-                                  <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-                                    {zhNav ? '当前' : 'Active'}
-                                  </span>
-                                ) : isInlinePanel ? (
-                                  <span className="shrink-0 text-[10.5px] text-ds-faint">
-                                    {zhNav ? '面板' : 'Panel'}
-                                  </span>
-                                ) : null}
                               </button>
                             )
                           })}

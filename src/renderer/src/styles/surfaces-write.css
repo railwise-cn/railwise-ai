@@ -671,6 +671,23 @@
   box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28);
   overflow: hidden;
 }
+.engineering-command-item[data-badge]::after {
+  content: attr(data-badge);
+  flex-shrink: 0;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+.engineering-command-item[data-badge-kind='active']::after {
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 15%, transparent);
+}
+.engineering-command-item[data-badge-kind='panel']::after {
+  color: var(--ds-text-faint);
+}
 .engineering-detail-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 .engineering-workspace :is(button, select, summary):focus-visible {
   outline: 2px solid var(--ds-accent);
