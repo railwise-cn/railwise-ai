@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.7.1",
+  "sourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+  "platform": "darwin",
+  "arch": "x64",
+  "installerSha256": "484fc9338524d0433ad76c9b2319ab53fd9ec9ef41c3465a268e861583f7faaa",
+  "installedAsarSha256": "00ff141fed21459e1daf43c1cf741f59340b4778d923a1a2042ce4321fa22da1",
+  "buildRunId": 51458384896,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "startup-branding",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "mac-startup-appearance.json records the actual cold startup appearance and transition to the installed workbench.",
+      "proofFile": "mac-startup-appearance.json",
+      "proofSha256": "f5a970910aab60560954d1f919e774d5d595df5104f4c0609ae39fc8784bac05"
+    },
+    {
+      "id": "offline-spreadsheet",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "darwin/x64 ran the offline workbook workflow in the exact installed package and recorded the workbook and read-only XLSX assertions.",
+      "proofFile": "mac-offline-spreadsheet.json",
+      "proofSha256": "b10fe10de6a1f0280d1a1675d7ff6f1d5edcd47b8e7991ce57a21fe7d3c7457a"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "53e97cc5bcc2e34357036846738b902588efc02b",
+    "runId": 51488998503,
+    "runAttempt": 1
+  }
+}
