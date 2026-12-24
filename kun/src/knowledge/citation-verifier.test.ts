@@ -152,4 +152,40 @@ describe('citation-verifier', () => {
     expect(gb11?.section).toBe('7.2.1')
     expect(report.hasIssues).toBe(false)
   })
+
+  it('runs multiple public KB lookups in parallel and degrades gracefully on HTTP 502 outage', async () => {
+    let activeInFlight = 0
+    let maxInFlight = 0
+    const parallelFetch = vi.fn(async (url: string | URL) => {
+      activeInFlight += 1
+      maxInFlight = Math.max(maxInFlight, activeInFlight)
+      await new Promise((r) => setTimeout(r, 40))
+      activeInFlight -= 1
+      if (String(url).includes('55018')) {
+        return new Response(JSON.stringify({
+          total: 1,
+          results: [{
+            slug: 'standards/gb-55018',
+            title: 'GB 55018-2021 工程测量通用规范',
+            url: '/standards/gb-55018/',
+            scope: 'engineering',
+            reviewStatus: 'reviewed',
+            evidenceEligible: true,
+            snippet: 'GB 55018-2021 强制规范',
+            scores: { rerank: 0.9 }
+          }]
+        }), { status: 200 })
+      }
+      return new Response('Bad Gateway', { status: 502 })
+    })
+
+    const report = await verifyCitationsInText(
+      '涉及 GB 55018-2021、GB 55033-2022、GB 99991-2099、GB 99992-2099、GB 99993-2099 与 GB 50026-2020。',
+      { checkPublicKb: true, maxPublicLookups: 5, fetchImpl: parallelFetch as unknown as typeof fetch }
+    )
+    expect(maxInFlight).toBeGreaterThanOrEqual(3)
+    expect(report.verifiedActive).toBe(1)
+    expect(report.verifiedPublicKb).toBe(1)
+    expect(report.unverifiedFabricated).toBe(4)
+  })
 })

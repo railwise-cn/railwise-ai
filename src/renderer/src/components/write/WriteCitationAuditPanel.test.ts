@@ -158,4 +158,77 @@ describe('WriteCitationAuditPanel component', () => {
     expect(updatedText).not.toContain('GB 50026-2007')
     expect(updatedText).not.toContain('JGJ 120-99')
   })
+
+  it('debounces rapid consecutive edits and drops stale out-of-order responses', async () => {
+    vi.useFakeTimers()
+    try {
+      const resolvers: Array<(value: { ok: boolean; status: number; body: string }) => void> = []
+      const runtimeSpy = vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(
+        () => new Promise((resolve) => { resolvers.push(resolve) })
+      )
+
+      await act(async () => {
+        root.render(createElement(WriteCitationAuditPanel, { content: '初稿 GB 50026-2007', readOnly: false, onChange: vi.fn() }))
+      })
+      // Initial mount triggers 1 immediate request
+      expect(runtimeSpy).toHaveBeenCalledTimes(1)
+
+      // Rapidly edit 4 times within 100ms -> should coalesce into ONE debounced request
+      for (const draft of ['改1 GB 50026-2007', '改2 GB 50026-2020', '改3 GB 50026-2020', '终稿 GB 50026-2020']) {
+        await act(async () => {
+          root.render(createElement(WriteCitationAuditPanel, { content: draft, readOnly: false, onChange: vi.fn() }))
+        })
+      }
+      expect(runtimeSpy).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        vi.advanceTimersByTime(350)
+      })
+      expect(runtimeSpy).toHaveBeenCalledTimes(2)
+
+      // Resolve NEWER request (#2) FIRST, then resolve STALE older request (#1) AFTER -> stale MUST be ignored!
+      await act(async () => {
+        resolvers[1]!({
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            schemaVersion: 1,
+            catalogVersion: '2026.2',
+            checkedPublicKb: true,
+            total: 1,
+            verifiedActive: 1,
+            verifiedPublicKb: 0,
+            superseded: 0,
+            unverifiedFabricated: 0,
+            hasIssues: false,
+            items: [{ rawText: 'GB 50026-2020', kind: 'standard_code', normalizedCode: 'GB 50026-2020', status: 'verified_active', message: '现行有效' }]
+          })
+        })
+      })
+      expect(container.querySelector('[data-testid="write-citation-audit-summary"]')?.getAttribute('data-status')).toBe('verified')
+
+      await act(async () => {
+        resolvers[0]!({
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            schemaVersion: 1,
+            catalogVersion: '2026.2',
+            checkedPublicKb: true,
+            total: 1,
+            verifiedActive: 0,
+            verifiedPublicKb: 0,
+            superseded: 1,
+            unverifiedFabricated: 0,
+            hasIssues: true,
+            items: [{ rawText: 'GB 50026-2007', kind: 'standard_code', normalizedCode: 'GB 50026-2007', status: 'superseded', message: '已废止' }]
+          })
+        })
+      })
+      // Still verified — stale request #1 was safely ignored!
+      expect(container.querySelector('[data-testid="write-citation-audit-summary"]')?.getAttribute('data-status')).toBe('verified')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

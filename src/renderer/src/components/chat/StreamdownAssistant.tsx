@@ -143,7 +143,10 @@ type Props = {
   restricted?: boolean
 }
 
-const REMARK_PLUGINS: StreamdownProps['remarkPlugins'] = [remarkGfm]
+// Disable single-tilde strikethrough (`~foo~`) so Chinese engineering ranges
+// like `5~10 m（穿越核心区加密至 3~5 m）` never render as accidental deletions;
+// standard GFM double-tilde (`~~deleted~~`) remains fully supported.
+const REMARK_PLUGINS: StreamdownProps['remarkPlugins'] = [[remarkGfm, { singleTilde: false }]]
 
 export const StreamdownAssistant = memo(function StreamdownAssistant({ text, streaming, className, workspaceRoot, restricted }: Props): ReactElement {
   const { t } = useTranslation('common')

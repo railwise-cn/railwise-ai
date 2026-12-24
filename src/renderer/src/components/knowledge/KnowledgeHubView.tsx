@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   AlertTriangle,
@@ -193,6 +193,24 @@ export function KnowledgeHubView({
   const [activeDoc, setActiveDoc] = useState<PublicKbDocRequest | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null
+      const typing = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+      } else if (!typing && event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault()
+        searchInputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -369,6 +387,7 @@ export function KnowledgeHubView({
             <div className="relative min-w-[240px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-faint" aria-hidden="true" />
               <input
+                ref={searchInputRef}
                 type="text"
                 role="searchbox"
                 data-testid="knowledge-hub-search-input"
@@ -520,7 +539,15 @@ export function KnowledgeHubView({
                       : (zh ? '官方工程知识库精选（kb.railwise.cn · 703+ 篇）' : 'Featured Engineering Wiki (kb.railwise.cn · 703+ docs)')}
                   </h2>
                 </div>
-                {searchResult?.publicKb.filteredOutNoise ? (
+                {searchResult?.publicKb.source === 'unavailable' ? (
+                  <span data-testid="knowledge-wiki-offline-pill" className="rounded bg-amber-600/12 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                    {zh ? '官网百科离线 · 已降级为本地 24 部权威规范' : 'Public Wiki offline · offline standards ready'}
+                  </span>
+                ) : searchResult?.publicKb.source === 'stale-cache' ? (
+                  <span data-testid="knowledge-wiki-offline-pill" className="rounded bg-amber-600/12 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                    {zh ? '弱网缓存命中' : 'Cached offline snapshot'}
+                  </span>
+                ) : searchResult?.publicKb.filteredOutNoise ? (
                   <span className="text-[11px] text-ds-faint">
                     {zh ? `已自动过滤 ${searchResult.publicKb.filteredOutNoise} 条非工程噪声` : `Filtered ${searchResult.publicKb.filteredOutNoise} non-engineering hits`}
                   </span>
@@ -716,33 +743,60 @@ export function KnowledgeHubView({
 
                         {isOpen && std.clauses?.length ? (
                           <ul className="divide-y divide-ds-border-muted/60 border-t border-ds-border-muted bg-ds-main/40 px-4 py-1">
-                            {std.clauses.map((clause) => (
-                              <li key={clause.id} className="flex flex-col gap-1.5 py-2.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="rounded bg-ds-card px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ds-ink ring-1 ring-ds-border-muted">
-                                    {zh ? `第 ${clause.section} 条` : `§ ${clause.section}`}
-                                  </span>
-                                  {clause.mandatory ? (
-                                    <span className="rounded bg-rose-600/12 px-1.5 py-0.5 text-[10.5px] font-semibold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
-                                      {zh ? '强制性 / 红线条文' : 'Mandatory'}
-                                    </span>
-                                  ) : null}
-                                  {clause.tolerances ? (
-                                    <div className="flex flex-wrap items-center gap-1">
-                                      {Object.entries(clause.tolerances).map(([k, v]) => (
-                                        <span
-                                          key={k}
-                                          className="rounded bg-sky-600/10 px-1.5 py-0.5 text-[10.5px] font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-200"
-                                        >
-                                          {formatToleranceLabel(k, zh)}：<span className="font-mono">{String(v)}</span>
+                            {std.clauses.map((clause) => {
+                              const clauseCitation = `《${std.title}》（${std.code}）第 ${clause.section} 条：${clause.summary}`
+                              return (
+                                <li key={clause.id} className="group flex flex-col gap-1.5 py-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="rounded bg-ds-card px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ds-ink ring-1 ring-ds-border-muted">
+                                        {zh ? `第 ${clause.section} 条` : `§ ${clause.section}`}
+                                      </span>
+                                      {clause.mandatory ? (
+                                        <span className="rounded bg-rose-600/12 px-1.5 py-0.5 text-[10.5px] font-semibold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                                          {zh ? '强制性 / 红线条文' : 'Mandatory'}
                                         </span>
-                                      ))}
+                                      ) : null}
+                                      {clause.tolerances ? (
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {Object.entries(clause.tolerances).map(([k, v]) => (
+                                            <span
+                                              key={k}
+                                              className="rounded bg-sky-600/10 px-1.5 py-0.5 text-[10.5px] font-medium text-sky-800 dark:bg-sky-500/20 dark:text-sky-200"
+                                            >
+                                              {formatToleranceLabel(k, zh)}：<span className="font-mono">{String(v)}</span>
+                                            </span>
+                                          ))}
+                                        </div>
+                                      ) : null}
                                     </div>
-                                  ) : null}
-                                </div>
-                                <p className="text-[12.5px] leading-5 text-ds-muted">{clause.summary}</p>
-                              </li>
-                            ))}
+                                    <div className="flex shrink-0 items-center gap-1 opacity-85 transition group-hover:opacity-100">
+                                      <button
+                                        type="button"
+                                        data-testid={`kb-clause-copy-${clause.id}`}
+                                        onClick={() => handleCopy(`clause:${clause.id}`, clauseCitation)}
+                                        aria-label={`${zh ? '复制该条文' : 'Copy clause'}: ${std.code} ${clause.section}`}
+                                        className="inline-flex h-6 items-center gap-1 rounded border border-ds-border bg-ds-card px-1.5 text-[10.5px] text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+                                      >
+                                        {copiedId === `clause:${clause.id}` ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                                        {copiedId === `clause:${clause.id}` ? (zh ? '已复制' : 'Copied') : (zh ? '复制条文' : 'Copy')}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        data-testid={`kb-clause-insert-${clause.id}`}
+                                        onClick={() => handleInsertMarkdown(`\n- 依据 **${canonical}** 第 ${clause.section} 条：${clause.summary}\n`)}
+                                        aria-label={`${zh ? '插入该条文到当前写作文档' : 'Insert clause into Write'}: ${std.code} ${clause.section}`}
+                                        className="inline-flex h-6 items-center gap-1 rounded border border-ds-border bg-ds-card px-1.5 text-[10.5px] text-ds-ink transition hover:bg-ds-hover"
+                                      >
+                                        <FilePlus2 className="h-3 w-3" aria-hidden="true" />
+                                        {zh ? '插入条文' : 'Insert clause'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <p className="text-[12.5px] leading-5 text-ds-muted">{clause.summary}</p>
+                                </li>
+                              )
+                            })}
                           </ul>
                         ) : null}
                       </article>

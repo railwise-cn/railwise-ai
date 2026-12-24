@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BookOpen, CheckCircle2, Loader2, RefreshCw, Replace, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
@@ -104,11 +104,15 @@ export function WriteCitationAuditPanel({
   const [error, setError] = useState<string | null>(null)
   const [statusNotice, setStatusNotice] = useState<string | null>(null)
   const [activeDoc, setActiveDoc] = useState<PublicKbDocRequest | null>(null)
+  const requestEpochRef = useRef(0)
+  const hasAuditedOnceRef = useRef(false)
 
   const runAudit = useCallback(async (sourceText: string) => {
+    const epoch = ++requestEpochRef.current
     if (!sourceText.trim()) {
       setReport(null)
       setError(null)
+      setLoading(false)
       return
     }
     setLoading(true)
@@ -119,20 +123,32 @@ export function WriteCitationAuditPanel({
         'POST',
         JSON.stringify({ text: sourceText.slice(0, 58_000), checkPublicKb: true })
       )
+      if (epoch !== requestEpochRef.current) return
       if (!response.ok) {
         setError(zh ? `规范体检接口不可用（HTTP ${response.status}）。` : `Citation audit failed (HTTP ${response.status}).`)
         return
       }
       setReport(JSON.parse(response.body) as CitationAuditReport)
     } catch (cause) {
+      if (epoch !== requestEpochRef.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setLoading(false)
+      if (epoch === requestEpochRef.current) setLoading(false)
     }
   }, [zh])
 
   useEffect(() => {
-    void runAudit(content)
+    if (!hasAuditedOnceRef.current) {
+      hasAuditedOnceRef.current = true
+      void runAudit(content)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void runAudit(content)
+    }, 320)
+    return () => {
+      window.clearTimeout(timer)
+    }
   }, [content, runAudit])
 
   const sortedItems = report

@@ -200,5 +200,84 @@ describe('KnowledgeHubView', () => {
     })
     expect(onAskInChat).toHaveBeenCalledTimes(1)
     expect(onAskInChat.mock.calls[0]?.[0]).toContain('https://kb.railwise.cn/monitoring/metro-pit-heave')
+
+    // Per-clause insert inserts the exact clause summary
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-clause-insert-jgj120-4.2.5"]')?.click()
+    })
+    expect(onInsertToWrite).toHaveBeenCalledTimes(2)
+    expect(onInsertToWrite.mock.calls[1]?.[0]).toContain('第 4.2.5 条')
+  })
+
+  it('recovers from transient 502 error in PublicKbDocDrawer via Retry and rewrites relative KB links', async () => {
+    let docCalls = 0
+    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
+      if (path === '/v1/knowledge/standards') {
+        return { ok: true, status: 200, body: JSON.stringify({ catalogVersion: '2026.2', totalStandards: 0, totalClauses: 0, standards: [], supersededStandards: [] }) }
+      }
+      if (path.startsWith('/v1/knowledge/search')) {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            query: 'test',
+            publicKb: {
+              source: 'api',
+              total: 1,
+              filteredOutNoise: 0,
+              results: [{
+                slug: 'standards/retry-doc',
+                title: '弱网重试验证文档',
+                url: 'https://kb.railwise.cn/standards/retry-doc/',
+                snippet: '验证弱网重试与相对链接改写',
+                reviewStatus: 'reviewed',
+                evidenceEligible: true,
+                sources: [],
+                score: 0.9
+              }]
+            },
+            offlineStandards: { totalMatches: 0, matches: [] }
+          })
+        }
+      }
+      if (path.startsWith('/v1/knowledge/doc?slug=')) {
+        docCalls += 1
+        if (docCalls === 1) {
+          return { ok: false, status: 502, body: JSON.stringify({ ok: false, error: 'Upstream timeout' }) }
+        }
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            ok: true,
+            slug: 'standards/retry-doc',
+            url: 'https://kb.railwise.cn/standards/retry-doc/',
+            markdown: '详见 [关联规范](/standards/gb-50911/)，监测间距 5~10 m（核心区 3~5 m）。'
+          })
+        }
+      }
+      return { ok: false, status: 404, body: '' }
+    })
+
+    await act(async () => {
+      root.render(createElement(KnowledgeHubView, { onAskInChat: vi.fn(), onInsertToWrite: vi.fn(() => true) }))
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-read-standards/retry-doc"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="public-kb-doc-error"]')).not.toBeNull()
+    const retryBtn = container.querySelector<HTMLButtonElement>('[data-testid="public-kb-doc-retry"]')
+    expect(retryBtn).not.toBeNull()
+
+    await act(async () => {
+      retryBtn?.click()
+    })
+    expect(docCalls).toBe(2)
+    expect(container.querySelector('[data-testid="public-kb-doc-error"]')).toBeNull()
+    expect(container.querySelector('[data-testid="public-kb-doc-body"]')?.textContent).toContain('监测间距 5~10 m')
+    const link = container.querySelector<HTMLAnchorElement>('[data-testid="public-kb-doc-body"] a')
+    if (link) {
+      expect(link.getAttribute('href')).toBe('https://kb.railwise.cn/standards/gb-50911/')
+    }
   })
 })

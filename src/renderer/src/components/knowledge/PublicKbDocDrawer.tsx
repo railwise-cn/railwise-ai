@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Check, Copy, ExternalLink, FilePlus2, Loader2, MessageSquarePlus, X } from 'lucide-react'
+import { BookOpen, Check, Copy, ExternalLink, FilePlus2, FileText, Loader2, MessageSquarePlus, RefreshCw, X } from 'lucide-react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { AssistantMarkdown } from '../chat/AssistantMarkdown'
 
@@ -45,9 +45,14 @@ function normalizeAdmonitions(markdown: string): string {
   )
 }
 
+/** Rewrite root-relative Markdown links (`[label](/path/)`) to canonical `https://kb.railwise.cn/path/`. */
+function resolveRelativeKbLinks(markdown: string): string {
+  return markdown.replace(/\]\(\/([^)\s]+)\)/g, '](https://kb.railwise.cn/$1)')
+}
+
 function stripFrontmatter(raw: string): { meta: Record<string, string>; body: string } {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw)
-  if (!match) return { meta: {}, body: normalizeAdmonitions(raw.trim()) }
+  if (!match) return { meta: {}, body: resolveRelativeKbLinks(normalizeAdmonitions(raw.trim())) }
   const meta: Record<string, string> = {}
   for (const line of match[1]!.split(/\r?\n/)) {
     const idx = line.indexOf(':')
@@ -56,7 +61,7 @@ function stripFrontmatter(raw: string): { meta: Record<string, string>; body: st
     const val = line.slice(idx + 1).trim().replace(/^["']|["']$/g, '')
     if (key && val) meta[key] = val
   }
-  return { meta, body: normalizeAdmonitions(match[2]!.trim()) }
+  return { meta, body: resolveRelativeKbLinks(normalizeAdmonitions(match[2]!.trim())) }
 }
 
 export function slugFromPublicKbUrl(url: string): string | null {
@@ -88,6 +93,8 @@ export function PublicKbDocDrawer({
   const [content, setContent] = useState('')
   const [meta, setMeta] = useState<Record<string, string>>({})
   const [copied, setCopied] = useState(false)
+  const [copiedMarkdown, setCopiedMarkdown] = useState(false)
+  const [reloadNonce, setReloadNonce] = useState(0)
   const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -140,7 +147,7 @@ export function PublicKbDocDrawer({
     return () => {
       active = false
     }
-  }, [doc.slug, zh])
+  }, [doc.slug, reloadNonce, zh])
 
   const displayTitle = meta.title || doc.title || doc.slug
   const canonicalUrl = meta.canonicalUrl || doc.url || `https://kb.railwise.cn/${doc.slug}/`
@@ -150,6 +157,14 @@ export function PublicKbDocDrawer({
     void navigator.clipboard?.writeText(`[${displayTitle}](${canonicalUrl})`).then(() => {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1_600)
+    }).catch(() => undefined)
+  }
+
+  const handleCopyMarkdown = (): void => {
+    if (!content) return
+    void navigator.clipboard?.writeText(`# ${displayTitle}\n\n> 来源：${canonicalUrl}\n\n${content}`).then(() => {
+      setCopiedMarkdown(true)
+      window.setTimeout(() => setCopiedMarkdown(false), 1_600)
     }).catch(() => undefined)
   }
 
@@ -240,6 +255,17 @@ export function PublicKbDocDrawer({
           </button>
           <button
             type="button"
+            data-testid="kb-doc-copy-markdown"
+            disabled={loading || !content}
+            onClick={handleCopyMarkdown}
+            aria-label={zh ? '复制全文 Markdown' : 'Copy full Markdown'}
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
+          >
+            {copiedMarkdown ? <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" /> : <FileText className="h-3.5 w-3.5" aria-hidden="true" />}
+            {copiedMarkdown ? t('citationAuditCopied', zh ? '已复制' : 'Copied') : (zh ? '复制正文' : 'Copy text')}
+          </button>
+          <button
+            type="button"
             onClick={() => void window.workwise?.openExternal?.(canonicalUrl)?.catch(() => undefined)}
             aria-label={t('knowledgeDocOpenExternal', zh ? '在外部浏览器打开原文' : 'Open original in browser')}
             className="ml-auto inline-flex h-7 items-center gap-1 text-[12px] text-accent hover:underline"
@@ -256,8 +282,27 @@ export function PublicKbDocDrawer({
               <span>{t('knowledgeDocLoading', zh ? '正在从 kb.railwise.cn 加载洁净正文…' : 'Loading clean Markdown from kb.railwise.cn…')}</span>
             </div>
           ) : error ? (
-            <div role="alert" className="rounded-xl border border-rose-300/70 bg-rose-50/70 p-4 text-[13px] text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200">
-              {error}
+            <div role="alert" data-testid="public-kb-doc-error" className="flex flex-col gap-3 rounded-xl border border-rose-300/70 bg-rose-50/70 p-4 text-[13px] text-rose-900 dark:border-rose-500/40 dark:bg-rose-950/30 dark:text-rose-200">
+              <span>{error}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="public-kb-doc-retry"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-rose-300 bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover dark:border-rose-500/40"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  {zh ? '重新加载' : 'Retry'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void window.workwise?.openExternal?.(canonicalUrl)?.catch(() => undefined)}
+                  className="inline-flex h-7 items-center gap-1 text-[12px] font-medium text-accent hover:underline"
+                >
+                  {zh ? '在外部浏览器打开原文' : 'Open in browser'}
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           ) : (
             <article className="ds-markdown text-[13.5px] leading-6 text-ds-ink">

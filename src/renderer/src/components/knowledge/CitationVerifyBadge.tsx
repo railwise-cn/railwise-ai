@@ -73,10 +73,19 @@ export function textMayContainStandardCitations(text: string): boolean {
   return /《[^《》\n]{3,48}?(?:规范|标准|规程|导则|指南|规定)/u.test(text)
 }
 
+function fnv1aHash(value: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(36)
+}
+
 function cacheKeyFor(text: string): string {
   const trimmed = text.trim()
   if (trimmed.length <= 256) return trimmed
-  return `${trimmed.length}:${trimmed.slice(0, 128)}:${trimmed.slice(-128)}`
+  return `${trimmed.length}:${fnv1aHash(trimmed)}`
 }
 
 function copyTextForItem(item: CitationAuditItem): string | null {

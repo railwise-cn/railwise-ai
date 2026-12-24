@@ -330,37 +330,42 @@ export async function verifyCitationsInText(
     return summarizeReport(items, false)
   }
 
-  let lookups = 0
-  for (let i = 0; i < items.length && lookups < maxPublicLookups; i += 1) {
+  const pendingTargets: Array<{ index: number; item: CitationCheckItemV1; query: string }> = []
+  for (let i = 0; i < items.length && pendingTargets.length < maxPublicLookups; i += 1) {
     const current = items[i]!
     if (current.status !== 'unverified_fabricated') continue
     const query = current.normalizedCode ?? current.title
     if (!query) continue
-    lookups += 1
-    const kb = await searchPublicKb({
-      query,
-      limit: 4,
-      domain: 'engineering',
-      baseUrl: options.baseUrl,
-      timeoutMs: options.timeoutMs ?? 2_500,
-      fetchImpl: options.fetchImpl
-    })
-    const matched = kb.results.find((hit) => publicResultMatchesCitation(hit, current))
-    if (matched) {
-      const canonical = current.normalizedCode && current.title
-        ? formatCanonicalCitation(current.title, current.normalizedCode, current.section)
-        : current.canonicalCitation
-      items[i] = {
-        ...current,
-        status: 'verified_public_kb',
-        ...(canonical ? { canonicalCitation: canonical } : {}),
-        publicUrl: matched.url,
-        publicTitle: matched.title,
-        reviewStatus: matched.reviewStatus,
-        message: `已在 RailWise 公开工程知识库中检索到关联条目《${matched.title}》（${matched.reviewStatus === 'reviewed' ? '已复核' : '待专业复核'}），建议结合原文条款核对。`
-      }
-    }
+    pendingTargets.push({ index: i, item: current, query })
   }
+
+  await Promise.all(
+    pendingTargets.map(async ({ index, item: current, query }) => {
+      const kb = await searchPublicKb({
+        query,
+        limit: 4,
+        domain: 'engineering',
+        baseUrl: options.baseUrl,
+        timeoutMs: options.timeoutMs ?? 2_500,
+        fetchImpl: options.fetchImpl
+      })
+      const matched = kb.results.find((hit) => publicResultMatchesCitation(hit, current))
+      if (matched) {
+        const canonical = current.normalizedCode && current.title
+          ? formatCanonicalCitation(current.title, current.normalizedCode, current.section)
+          : current.canonicalCitation
+        items[index] = {
+          ...current,
+          status: 'verified_public_kb',
+          ...(canonical ? { canonicalCitation: canonical } : {}),
+          publicUrl: matched.url,
+          publicTitle: matched.title,
+          reviewStatus: matched.reviewStatus,
+          message: `已在 RailWise 公开工程知识库中检索到关联条目《${matched.title}》（${matched.reviewStatus === 'reviewed' ? '已复核' : '待专业复核'}），建议结合原文条款核对。`
+        }
+      }
+    })
+  )
 
   return summarizeReport(items, true)
 }
