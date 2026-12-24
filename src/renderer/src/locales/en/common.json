@@ -510,7 +510,9 @@
         "report_export": "Export a report",
         "archive": "Archive results",
         "survey_draft_check": "Check results and draft",
-        "survey_draft_export": "Export a review draft"
+        "survey_draft_export": "Export a review draft",
+        "crossing_express_report": "Crossing express report",
+        "im_alert_notify": "IM alert notification"
       },
       "other": "Workflow step"
     },
@@ -592,6 +594,10 @@
   "engineeringGroupDelivery": "Delivery and review",
   "engineeringTabAi": "AI conversation",
   "engineeringTabAiShort": "AI",
+  "engineeringTabDesign": "Scheme & design",
+  "engineeringTabDesignShort": "Scheme",
+  "engineeringTabField": "Field guidance",
+  "engineeringTabFieldShort": "Field",
   "engineeringTabDashboard": "Delivery overview",
   "engineeringTabDashboardShort": "Overview",
   "engineeringTabProject": "Project setup",

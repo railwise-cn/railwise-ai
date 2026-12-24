@@ -510,7 +510,9 @@
         "report_export": "导出报告",
         "archive": "归档成果",
         "survey_draft_check": "检查成果与草稿",
-        "survey_draft_export": "导出专业审查稿"
+        "survey_draft_export": "导出专业审查稿",
+        "crossing_express_report": "穿越高频快报",
+        "im_alert_notify": "预警快报推送"
       },
       "other": "流程步骤"
     },
@@ -592,6 +594,10 @@
   "engineeringGroupDelivery": "交付与审查",
   "engineeringTabAi": "AI 会话",
   "engineeringTabAiShort": "AI",
+  "engineeringTabDesign": "方案与设计",
+  "engineeringTabDesignShort": "方案",
+  "engineeringTabField": "现场指导",
+  "engineeringTabFieldShort": "外业",
   "engineeringTabDashboard": "交付总览",
   "engineeringTabDashboardShort": "总览",
   "engineeringTabProject": "项目配置",
