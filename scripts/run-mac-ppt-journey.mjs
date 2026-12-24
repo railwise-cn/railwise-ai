@@ -157,10 +157,15 @@ async function readArtifactOpenFailure(cdp) {
     const text = document.querySelector('.ds-workbench-shell main')?.innerText ?? '';
     const message = text.includes('操作未完成，请重试。') ? 'localized-action-failure'
       : text.includes('The action did not complete. Try again.') ? 'localized-action-failure' : null;
+    const inspector = document.querySelector('#workbench-inspector');
+    const shell = document.querySelector('.ds-workbench-shell');
     return {
       artifactVisible: text.includes('website.pptx'),
       visibleFailure: message,
-      workbenchVisible: Boolean(document.querySelector('.ds-workbench-shell main')?.getClientRects().length)
+      workbenchVisible: Boolean(document.querySelector('.ds-workbench-shell main')?.getClientRects().length),
+      inspectorPresent: Boolean(inspector?.getClientRects().length),
+      activeOverlay: shell?.dataset?.activeOverlay ?? '',
+      inspectorButtons: inspector ? [...inspector.querySelectorAll('button')].filter(b => b.getClientRects().length).map(b => ({ text: b.textContent.trim(), disabled: b.disabled })).slice(0, 12) : []
     };
   })()`)
 }
@@ -233,7 +238,12 @@ export async function openPreviewedPptxInSystemApp(cdp) {
 async function readNativeOpenResult(cdp, { artifact, path }) {
   const filename = artifact.relativePath.split(/[\\/]/).at(-1)
   assert.ok(filename)
-  await openPreviewedPptxInSystemApp(cdp)
+  let clicked = await openPreviewedPptxInSystemApp(cdp)
+  if (!clicked) {
+    await wait(300)
+    await cdp.click('.ds-message-timeline-content section[aria-label="任务"] ul[aria-label="成果"] button', filename).catch(() => null)
+    clicked = await openPreviewedPptxInSystemApp(cdp)
+  }
   return waitForNativeMacDocument(cdp, filename, path)
 }
 
