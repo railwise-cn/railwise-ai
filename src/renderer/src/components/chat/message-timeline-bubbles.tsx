@@ -27,6 +27,7 @@ import { TaskIntentChoiceCard } from './TaskIntentChoiceCard'
 import { DiffView } from '../DiffView'
 import { isPptProcessArtifactPath } from '../../lib/session-deliverables'
 import { AssistantMarkdown } from './AssistantMarkdown'
+import { CitationVerifyBadge } from '../knowledge/CitationVerifyBadge'
 import { AttachmentFileName } from './FloatingComposerAttachments'
 import { ModelMetaTag, WritePromptMetaDisclosure } from './message-timeline-cards'
 import { readNumber, formatDuration } from './message-timeline-tools'
@@ -1532,6 +1533,7 @@ export const MessageBubble = memo(function MessageBubble({ block, nested = false
       <div className="group/message flex min-w-0 max-w-full flex-col">
         <div className="ds-markdown ds-chat-answer min-w-0 max-w-full text-ds-ink">
           {!streaming && block.capabilityCard ? <CapabilityRequiredCard card={block.capabilityCard} /> : !streaming && block.intentCard ? <TaskIntentChoiceCard card={block.intentCard} message={displayedText} /> : <AssistantMarkdown text={displayedText} streaming={streaming} workspaceRoot={resolvedWorkspaceRoot} />}
+          {!streaming && displayedText ? <CitationVerifyBadge text={displayedText} /> : null}
           {uiBlocks?.length ? (
             <DshUiBlocks
               blocks={uiBlocks}

@@ -138,6 +138,7 @@ import { EngineeringAiOrchestrator } from '../engineering/engineering-ai-orchest
 import { buildEngineeringConversationTools } from '../adapters/tool/engineering-conversation-tools.js'
 import { EngineeringAiRepository } from '../engineering/engineering-ai-repository.js'
 import { buildRailwiseToolProviders } from '../adapters/tool/railwise-tool-provider.js'
+import { buildKnowledgeToolProviders } from '../adapters/tool/knowledge-tool-provider.js'
 import { buildLarkCliToolProvider } from '../adapters/tool/lark-cli-tool-provider.js'
 import { ManagedDingTalkRuntime } from '../services/managed-dingtalk-runtime.js'
 import { ManagedLarkRuntime } from '../services/managed-lark-runtime.js'
@@ -770,6 +771,7 @@ export async function createKunServeRuntime(
     browserRuntime.provider(),
     cuaDriverRuntime.provider(),
     egoRuntime.provider(),
+    ...buildKnowledgeToolProviders(),
     ...buildRailwiseToolProviders(engineeringService, surveyService, () => engineeringAi)
   ]
   const childRegistry = new CapabilityRegistry(baseToolProviders)

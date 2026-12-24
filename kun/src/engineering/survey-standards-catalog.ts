@@ -1,4 +1,4 @@
-export const SURVEY_STANDARDS_CATALOG_VERSION = '2026.1' as const
+export const SURVEY_STANDARDS_CATALOG_VERSION = '2026.2' as const
 
 export type SurveyStandardStatus = 'active' | 'superseded' | 'local-checklist'
 
@@ -161,7 +161,92 @@ export const ACTIVE_SURVEY_STANDARDS: readonly SurveyStandardMetadata[] = [
     title: '建筑地基基础设计规范',
     status: 'active',
     category: 'geotechnical',
-    effectiveDate: '2012-08-01'
+    effectiveDate: '2012-08-01',
+    replaces: ['GB 50007-2002']
+  },
+  {
+    code: 'GB 50021-2001(2009)',
+    baseCode: 'GB 50021',
+    title: '岩土工程勘察规范',
+    status: 'active',
+    category: 'geotechnical',
+    effectiveDate: '2009-07-01',
+    replaces: ['GB 50021-2001']
+  },
+  {
+    code: 'GB 55003-2021',
+    baseCode: 'GB 55003',
+    title: '建筑与市政地基基础通用规范',
+    status: 'active',
+    category: 'geotechnical',
+    effectiveDate: '2022-04-01'
+  },
+  {
+    code: 'JGJ 120-2012',
+    baseCode: 'JGJ 120',
+    title: '建筑基坑支护技术规程',
+    status: 'active',
+    category: 'foundation-pit',
+    effectiveDate: '2012-10-01',
+    replaces: ['JGJ 120-99']
+  },
+  {
+    code: 'GB 50330-2013',
+    baseCode: 'GB 50330',
+    title: '建筑边坡工程技术规范',
+    status: 'active',
+    category: 'geotechnical',
+    effectiveDate: '2014-06-01',
+    replaces: ['GB 50330-2002']
+  },
+  {
+    code: 'JGJ 94-2008',
+    baseCode: 'JGJ 94',
+    title: '建筑桩基技术规范',
+    status: 'active',
+    category: 'geotechnical',
+    effectiveDate: '2008-10-01',
+    replaces: ['JGJ 94-94']
+  },
+  {
+    code: 'JGJ 311-2013',
+    baseCode: 'JGJ 311',
+    title: '建筑深基坑工程施工安全技术规范',
+    status: 'active',
+    category: 'foundation-pit',
+    effectiveDate: '2014-04-01'
+  },
+  {
+    code: 'DB33/T 1096-2014',
+    baseCode: 'DB33/T 1096',
+    title: '浙江省建筑基坑工程技术规程',
+    status: 'active',
+    category: 'local-regulation',
+    effectiveDate: '2014-08-01'
+  },
+  {
+    code: 'DB33/T 1139-2017',
+    baseCode: 'DB33/T 1139',
+    title: '浙江省城市轨道交通结构安全保护监测技术规程',
+    status: 'active',
+    category: 'local-regulation',
+    effectiveDate: '2017-12-01'
+  },
+  {
+    code: 'DG/TJ 08-2001-2016',
+    baseCode: 'DG/TJ 08-2001',
+    title: '上海市基坑工程技术标准',
+    status: 'active',
+    category: 'local-regulation',
+    effectiveDate: '2017-01-01'
+  },
+  {
+    code: 'DB11/T 489-2016',
+    baseCode: 'DB11/T 489',
+    title: '北京市建筑基坑支护技术规程',
+    status: 'active',
+    category: 'local-regulation',
+    effectiveDate: '2016-11-01'
   },
   {
     code: 'LOCAL-RAIL-PROTECTION',
@@ -228,6 +313,46 @@ export const SUPERSEDED_SURVEY_STANDARDS: readonly SupersededStandardRecord[] = 
     supersededBy: 'GB/T 24356-2023',
     replacementTitle: '测绘成果质量检查与验收',
     reason: 'GB/T 24356-2009 已废止，自 2023-12-01 起由现行国家标准 GB/T 24356-2023 替代。'
+  },
+  {
+    code: 'JGJ 120-99',
+    baseCode: 'JGJ 120',
+    title: '建筑基坑支护技术规程',
+    supersededBy: 'JGJ 120-2012',
+    replacementTitle: '建筑基坑支护技术规程',
+    reason: 'JGJ 120-99 已废止，自 2012-10-01 起由现行行业标准《建筑基坑支护技术规程》（JGJ 120-2012）替代。'
+  },
+  {
+    code: 'GB 50330-2002',
+    baseCode: 'GB 50330',
+    title: '建筑边坡工程技术规范',
+    supersededBy: 'GB 50330-2013',
+    replacementTitle: '建筑边坡工程技术规范',
+    reason: 'GB 50330-2002 已废止，自 2014-06-01 起由现行国家标准《建筑边坡工程技术规范》（GB 50330-2013）替代。'
+  },
+  {
+    code: 'JGJ 94-94',
+    baseCode: 'JGJ 94',
+    title: '建筑桩基技术规范',
+    supersededBy: 'JGJ 94-2008',
+    replacementTitle: '建筑桩基技术规范',
+    reason: 'JGJ 94-94 已废止，由现行行业标准《建筑桩基技术规范》（JGJ 94-2008）替代。'
+  },
+  {
+    code: 'GB 50007-2002',
+    baseCode: 'GB 50007',
+    title: '建筑地基基础设计规范',
+    supersededBy: 'GB 50007-2011',
+    replacementTitle: '建筑地基基础设计规范',
+    reason: 'GB 50007-2002 已废止，自 2012-08-01 起由现行国家标准《建筑地基基础设计规范》（GB 50007-2011）及全文强制《建筑与市政地基基础通用规范》（GB 55003-2021）协同执行。'
+  },
+  {
+    code: 'GB 50021-2001',
+    baseCode: 'GB 50021',
+    title: '岩土工程勘察规范',
+    supersededBy: 'GB 50021-2001(2009)',
+    replacementTitle: '岩土工程勘察规范',
+    reason: 'GB 50021-2001 原版已由 2009 年局部修订版《岩土工程勘察规范》（GB 50021-2001(2009)）替代，强制性条文应同步对照 GB 55017-2021。'
   }
 ]
 
@@ -961,6 +1086,195 @@ export const SURVEY_STANDARD_CLAUSES: readonly SurveyStandardClause[] = [
     mandatory: false,
     keywords: ['地基变形', '允许值', '沉降差', '倾斜', '相邻工程']
   },
+  // =========================================================================
+  // 岩土工程勘察、基坑支护、边坡、桩基与地方保护区核心规范（v0.7.2 增补）
+  // =========================================================================
+  {
+    id: 'GB50021-2001-2009:4.8.2',
+    code: 'GB 50021-2001(2009)',
+    baseCode: 'GB 50021',
+    title: '岩土工程勘察规范',
+    section: '4.8.2',
+    summary: '基坑工程岩土勘察深度宜为开挖深度的 2~3 倍，当遇软土层、承压含水层或邻近地铁隧道时应适当加深并查明各土层抗剪强度（c、φ）、静止土压力系数 K0、渗透系数 k 及压缩模量 Es。',
+    tolerances: {
+      boreholeDepthMinFactor: 2,
+      boreholeDepthMaxFactor: 3
+    },
+    category: 'geotechnical',
+    mandatory: false,
+    keywords: ['岩土勘察', '基坑勘察', '钻孔深度', '承压水', '软土', '渗透系数', '压缩模量', '抗剪强度', '粘聚力', '内摩擦角']
+  },
+  {
+    id: 'GB50021-2001-2009:7.2.2',
+    code: 'GB 50021-2001(2009)',
+    baseCode: 'GB 50021',
+    title: '岩土工程勘察规范',
+    section: '7.2.2',
+    summary: '存在地下水影响的基坑与地下工程应查明含水层和隔水层的埋藏条件、地下水类型、水位变化幅度及承压水头，评价降水引起的周边地表与既有轨交结构附加沉降。',
+    category: 'geotechnical',
+    mandatory: false,
+    keywords: ['地下水', '承压水头', '降水沉降', '隔水层', '含水层']
+  },
+  {
+    id: 'GB55003-2021:2.1.4',
+    code: 'GB 55003-2021',
+    baseCode: 'GB 55003',
+    title: '建筑与市政地基基础通用规范',
+    section: '2.1.4',
+    summary: '全文强制要求：地基基础与基坑工程设计必须同时满足承载能力极限状态与正常使用极限状态要求，邻近轨道交通等重要设施的基坑应严格控制变形并实施全过程监测。',
+    category: 'geotechnical',
+    mandatory: true,
+    keywords: ['通用规范', '全文强制', '地基基础', '极限状态', '基坑变形控制']
+  },
+  {
+    id: 'GB55003-2021:6.1.2',
+    code: 'GB 55003-2021',
+    baseCode: 'GB 55003',
+    title: '建筑与市政地基基础通用规范',
+    section: '6.1.2',
+    summary: '基坑支护结构应进行整体稳定性、坑底抗隆起、抗渗流/管涌、抗承压水突涌及支护结构承载力与变形验算；安全等级为一级、二级的基坑必须开展第三方或专项监测。',
+    category: 'geotechnical',
+    mandatory: true,
+    keywords: ['抗隆起', '抗突涌', '抗管涌', '基坑稳定', '安全等级', '强制性条款']
+  },
+  {
+    id: 'JGJ120-2012:3.1.3',
+    code: 'JGJ 120-2012',
+    baseCode: 'JGJ 120',
+    title: '建筑基坑支护技术规程',
+    section: '3.1.3',
+    summary: '支护结构安全等级按破坏后果严重程度分为一级（重要系数 γ0 ≥ 1.10）、二级（γ0 = 1.00）、三级（γ0 = 0.90）；临近运营地铁保护区的深基坑原则上按一级基坑控制。',
+    tolerances: {
+      grade1ImportanceFactorMin: 1.1,
+      grade2ImportanceFactor: 1.0,
+      grade3ImportanceFactor: 0.9
+    },
+    category: 'foundation-pit',
+    mandatory: true,
+    keywords: ['基坑支护', '安全等级', '重要性系数', 'γ0', '1.10', '一级基坑']
+  },
+  {
+    id: 'JGJ120-2012:4.1.1',
+    code: 'JGJ 120-2012',
+    baseCode: 'JGJ 120',
+    title: '建筑基坑支护技术规程',
+    section: '4.1.1',
+    summary: '排桩与地下连续墙支护内力与位移可采用平面弹性支点法（m 法）计算，嵌固段土体水平反力比例系数 m 应结合地区经验、地质条件与实测测斜/轴力反演校核确定。',
+    category: 'foundation-pit',
+    mandatory: false,
+    keywords: ['弹性支点法', 'm法', '水平反力比例系数', '地下连续墙', '排桩', '测斜', '支撑轴力']
+  },
+  {
+    id: 'JGJ120-2012:4.2.4',
+    code: 'JGJ 120-2012',
+    baseCode: 'JGJ 120',
+    title: '建筑基坑支护技术规程',
+    section: '4.2.4',
+    summary: '坑底抗隆起稳定性、抗倾覆及整体圆弧滑动稳定性安全系数应按基坑安全等级满足规范限值（一级基坑抗隆起安全系数 Ks 不宜小于 1.8，抗突涌安全系数不应小于 1.1~1.2）。',
+    tolerances: {
+      grade1HeaveSafetyFactorMin: 1.8,
+      pipingBurstSafetyFactorMin: 1.1
+    },
+    category: 'foundation-pit',
+    mandatory: false,
+    keywords: ['抗隆起', '抗突涌', '安全系数', 'Ks', '圆弧滑动', '基坑稳定']
+  },
+  {
+    id: 'GB50330-2013:5.2.3',
+    code: 'GB 50330-2013',
+    baseCode: 'GB 50330',
+    title: '建筑边坡工程技术规范',
+    section: '5.2.3',
+    summary: '土质边坡圆弧滑动稳定分析宜采用简化毕肖普（Bishop）法或传递系数法；一级边坡正常工况下稳定安全系数 Fs 不应小于 1.35，二级不小于 1.30，三级不小于 1.25。',
+    tolerances: {
+      grade1SlopeFsMin: 1.35,
+      grade2SlopeFsMin: 1.30,
+      grade3SlopeFsMin: 1.25
+    },
+    category: 'geotechnical',
+    mandatory: true,
+    keywords: ['边坡稳定', '简化毕肖普', 'Bishop', '安全系数', '1.35', '圆弧滑动']
+  },
+  {
+    id: 'JGJ94-2008:5.5.1',
+    code: 'JGJ 94-2008',
+    baseCode: 'JGJ 94',
+    title: '建筑桩基技术规范',
+    section: '5.5.1',
+    summary: '软土地区及邻近既有轨交隧道的桩基施工应评估挤土效应、负摩阻力与群桩沉降影响，必要时采取应力释放孔、隔离桩与全程自动化监测措施。',
+    category: 'geotechnical',
+    mandatory: false,
+    keywords: ['桩基', '挤土效应', '负摩阻力', '群桩沉降', '邻近隧道']
+  },
+  {
+    id: 'JGJ311-2013:6.2.1',
+    code: 'JGJ 311-2013',
+    baseCode: 'JGJ 311',
+    title: '建筑深基坑工程施工安全技术规范',
+    section: '6.2.1',
+    summary: '深基坑开挖必须坚持“分层、分段、对称、均衡、限时”原则，严禁超挖；当测斜速率、支撑轴力或坑外沉降触发预警时应立即停止开挖并启动加固应急响应。',
+    category: 'foundation-pit',
+    mandatory: true,
+    keywords: ['深基坑施工', '分层开挖', '限时支撑', '超挖', '预警响应']
+  },
+  {
+    id: 'DB33T1096-2014:4.2.1',
+    code: 'DB33/T 1096-2014',
+    baseCode: 'DB33/T 1096',
+    title: '浙江省建筑基坑工程技术规程',
+    section: '4.2.1',
+    summary: '浙江深厚软土地区基坑支护设计应重点控制时空效应与流变变形，环境保护等级为一级（邻近运营地铁）时围护墙最大水平位移控制值一般从严取 0.14%H~0.18%H 且不大于 30mm。',
+    tolerances: {
+      softSoilWallDeflectionMaxMm: 30,
+      softSoilWallDeflectionRatioMinPct: 0.14,
+      softSoilWallDeflectionRatioMaxPct: 0.18
+    },
+    category: 'local-regulation',
+    mandatory: false,
+    keywords: ['浙江', 'DB33/T 1096', '软土基坑', '时空效应', '围护墙水平位移', '30mm']
+  },
+  {
+    id: 'DB33T1139-2017:6.1.2',
+    code: 'DB33/T 1139-2017',
+    baseCode: 'DB33/T 1139',
+    title: '浙江省城市轨道交通结构安全保护监测技术规程',
+    section: '6.1.2',
+    summary: '浙江轨交保护区外部施工监测应实行预警（控制值 60%~70%）、报警（80%）及控制值分级管理；运营区间竖向与水平位移累计控制值通常从严按 ±10mm~±20mm 及运营单位审查意见执行。',
+    tolerances: {
+      warningPct: 70,
+      alarmPct: 80,
+      controlMaxMm: 20
+    },
+    category: 'local-regulation',
+    mandatory: false,
+    keywords: ['浙江', 'DB33/T 1139', '轨道交通保护区', '地保监测', '分级预警', '控制值']
+  },
+  {
+    id: 'DGTJ08-2001-2016:15.2.3',
+    code: 'DG/TJ 08-2001-2016',
+    baseCode: 'DG/TJ 08-2001',
+    title: '上海市基坑工程技术标准',
+    section: '15.2.3',
+    summary: '上海软土一级环境保护基坑（临近运营地铁）要求地下连续墙最大侧移 ≤ 0.14%H、地表最大沉降 ≤ 0.10%H，并优先采用混凝土支撑加钢支撑轴力伺服系统控制变形。',
+    tolerances: {
+      wallLateralMaxRatioPct: 0.14,
+      groundSettlementMaxRatioPct: 0.10
+    },
+    category: 'local-regulation',
+    mandatory: false,
+    keywords: ['上海', 'DG/TJ 08-2001', '软土基坑', '轴力伺服', '0.14%H', '0.10%H']
+  },
+  {
+    id: 'DB11T489-2016:8.1.3',
+    code: 'DB11/T 489-2016',
+    baseCode: 'DB11/T 489',
+    title: '北京市建筑基坑支护技术规程',
+    section: '8.1.3',
+    summary: '北京地区邻近地铁与重要市政管线的基坑支护应进行变形专项评估与监测信息化施工，支护桩顶水平位移与周边建构筑物沉降应满足风险等级限值。',
+    category: 'local-regulation',
+    mandatory: false,
+    keywords: ['北京', 'DB11/T 489', '基坑支护', '变形评估', '信息化施工']
+  },
   {
     id: 'LOCAL-RAIL-PROTECTION:CHECKLIST',
     code: 'LOCAL-RAIL-PROTECTION',
@@ -975,7 +1289,7 @@ export const SURVEY_STANDARD_CLAUSES: readonly SurveyStandardClause[] = [
 ]
 
 const STANDARD_CODE_PATTERN =
-  /\b((?:GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|DB\d{2}\/T|DB\d{2})\s*\d{1,6}(?:-\d{4})?|LOCAL-RAIL-PROTECTION)\b/gi
+  /(?<![A-Za-z0-9/])((?:DG\/TJ\s*\d{2}-\d{1,6}(?:-\d{4})?|(?:GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|SL\/T|SL|CH\/T|CH|DB\d{2}\/T|DB\d{2})\s*\d{1,6}(?:-(?:\d{4}|\d{2}))?(?:\(\d{4}(?:年版)?\))?)|LOCAL-RAIL-PROTECTION)(?![A-Za-z0-9/-])/gi
 
 /** Normalize spacing, case and fullwidth separators in standard codes (e.g. `GB/T50308-2017` -> `GB/T 50308-2017`). */
 export function normalizeStandardCode(raw: string): string {
@@ -983,13 +1297,21 @@ export function normalizeStandardCode(raw: string): string {
     .normalize('NFKC')
     .trim()
     .replace(/[—–−]/g, '-')
+    .replace(/（/g, '(')
+    .replace(/）/g, ')')
     .replace(/\s+/g, ' ')
     .toUpperCase()
   if (cleaned === 'LOCAL-RAIL-PROTECTION') return cleaned
-  const match = cleaned.match(/^(GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|DB\d{2}\/T|DB\d{2})\s*(\d{1,6})(?:\s*-\s*(\d{4}))?$/)
+  const shanghaiMatch = cleaned.match(/^(DG\/TJ)\s*(\d{2})\s*-\s*(\d{1,6})(?:\s*-\s*(\d{4}))?$/)
+  if (shanghaiMatch) {
+    const [, prefix, area, num, year] = shanghaiMatch
+    return year ? `${prefix} ${area}-${num}-${year}` : `${prefix} ${area}-${num}`
+  }
+  const match = cleaned.match(/^(GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|SL\/T|SL|CH\/T|CH|DB\d{2}\/T|DB\d{2})\s*(\d{1,6})(?:\s*-\s*(\d{4}|\d{2}))?(?:\s*\((\d{4})(?:年版)?\))?$/)
   if (!match) return cleaned
-  const [, prefix, num, year] = match
-  return year ? `${prefix} ${num}-${year}` : `${prefix} ${num}`
+  const [, prefix, num, year, revYear] = match
+  const base = year ? `${prefix} ${num}-${year}` : `${prefix} ${num}`
+  return revYear ? `${base}(${revYear})` : base
 }
 
 export function extractStandardCodesFromText(text: string): string[] {
@@ -1051,14 +1373,28 @@ function findActiveStandard(codeRaw: string): SurveyStandardMetadata | undefined
   const exact = ACTIVE_SURVEY_STANDARDS.find((s) => normalizeStandardCode(s.code) === normalized)
   if (exact) return exact
   // Match by base code (also tolerate GB 50308 -> GB/T 50308 or CJJ 202 -> CJJ/T 202 when year is omitted)
-  const baseNormalized = normalized.replace(/-\d{4}$/, '')
+  const hasExplicitYear = /-(?:\d{4}|\d{2})(?:\(\d{4}\))?$/.test(normalized)
+  const baseNormalized = normalized.replace(/-(?:\d{4}|\d{2})(?:\(\d{4}\))?$/, '')
   const byBase = ACTIVE_SURVEY_STANDARDS.find((s) => normalizeStandardCode(s.baseCode) === baseNormalized)
-  if (byBase && !/-\d{4}$/.test(normalized)) return byBase
-  if (!/-\d{4}$/.test(normalized)) {
+  if (byBase && !hasExplicitYear) return byBase
+  if (!hasExplicitYear) {
     const loose = baseNormalized.replace('/T', '')
     return ACTIVE_SURVEY_STANDARDS.find((s) => normalizeStandardCode(s.baseCode).replace('/T', '') === loose)
   }
   return undefined
+}
+
+export function findSurveyStandardByTitle(titleRaw: string): {
+  active?: SurveyStandardMetadata
+  superseded?: SupersededStandardRecord
+} {
+  const cleaned = titleRaw.normalize('NFKC').trim().replace(/^[《<]|([》>])$/g, '').replace(/\s+/g, '')
+  if (!cleaned) return {}
+  const active = ACTIVE_SURVEY_STANDARDS.find((s) => s.title.replace(/\s+/g, '') === cleaned)
+  if (active) return { active }
+  const superseded = SUPERSEDED_SURVEY_STANDARDS.find((s) => s.title.replace(/\s+/g, '') === cleaned)
+  if (superseded) return { superseded }
+  return {}
 }
 
 function findSupersededStandard(codeRaw: string): SupersededStandardRecord | undefined {

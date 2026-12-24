@@ -52,14 +52,31 @@ afterEach(async () => {
 })
 
 describe('write-knowledge-service', () => {
-  it('uses the minimal public API contract and keeps paths and full documents out of the request', async () => {
+  it('uses the live GET /api/v1/search contract on kb.railwise.cn, filters vibe-coding noise, and keeps paths out of the request', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      results: [{
-        title: '沉降监测',
-        url: 'https://kb.railwise.cn/monitoring/settlement',
-        snippet: '监测频率应结合风险和工况确定。',
-        score: 0.91
-      }]
+      results: [
+        {
+          slug: 'vibe-coding/stack',
+          title: 'Vibe Coding 技术栈',
+          url: '/vibe-coding/stack/',
+          scope: 'learning',
+          docType: 'visual-glossary',
+          reviewStatus: 'unreviewed',
+          evidenceEligible: false,
+          snippet: 'Vibe Coding 可视化图鉴',
+          scores: { rerank: 0.99 }
+        },
+        {
+          slug: 'monitoring/settlement',
+          title: '沉降监测',
+          url: '/monitoring/settlement/',
+          scope: 'engineering',
+          reviewStatus: 'reviewed',
+          evidenceEligible: true,
+          snippet: '监测频率应结合风险和工况确定。',
+          scores: { rerank: 0.91 }
+        }
+      ]
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -67,17 +84,42 @@ describe('write-knowledge-service', () => {
 
     expect(result.source).toBe('api')
     expect(result.snippets).toHaveLength(1)
+    expect(result.snippets[0]).toMatchObject({
+      title: '沉降监测',
+      url: 'https://kb.railwise.cn/monitoring/settlement/',
+      source: 'railwise-api'
+    })
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('https://api.railwise.cn/v1/kb/search')
-    const body = String(init.body)
-    expect(JSON.parse(body)).toMatchObject({ limit: 3, visibility: 'public' })
-    expect(body).not.toContain('/客户/秘密项目')
-    expect(body).not.toContain('不应上传的完整正文')
+    expect(url).toContain('https://kb.railwise.cn/api/v1/search?q=')
+    expect(init.method).toBe('GET')
+    expect(url).not.toContain(encodeURIComponent('/客户/秘密项目'))
+    expect(url).not.toContain(encodeURIComponent('不应上传的完整正文'))
+  })
+
+  it('migrates legacy api.railwise.cn settings to kb.railwise.cn automatically', async () => {
+    const fetchMock = vi.fn(async (_url: string | URL) => new Response(JSON.stringify({
+      results: [{
+        title: '沉降监测',
+        url: '/monitoring/settlement/',
+        scope: 'engineering',
+        snippet: '监测频率要求。',
+        scores: { rerank: 0.88 }
+      }]
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const legacySettings = {
+      ...defaultWriteSettings().knowledgeBase,
+      apiBaseUrl: 'https://api.railwise.cn'
+    }
+    const result = await retrieveWriteKnowledgeContext(request(), legacySettings)
+    expect(result.source).toBe('api')
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('https://kb.railwise.cn/api/v1/search?q=')
   })
 
   it('falls back to the static index when the API response violates the contract', async () => {
     const fetchMock = vi.fn(async (url: string) => {
-      if (url.includes('/v1/kb/search')) {
+      if (url.includes('/api/v1/search')) {
         return new Response(JSON.stringify({ results: [{ title: 'bad', url: 'https://evil.example/x' }] }), { status: 200 })
       }
       return new Response([
@@ -95,10 +137,8 @@ describe('write-knowledge-service', () => {
       title: '沉降监测方法',
       source: 'railwise-static'
     })
-    expect(fetchMock.mock.calls.slice(0, 2).map(([url]) => String(url))).toEqual([
-      'https://api.railwise.cn/v1/kb/search',
-      'https://kb.railwise.cn/llms-full.txt'
-    ])
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('https://kb.railwise.cn/api/v1/search?q=')
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe('https://kb.railwise.cn/llms-full.txt')
   })
 
   it('builds a bounded keyword query without file metadata', () => {

@@ -82,7 +82,7 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
   knowledgeBase: {
     enabled: true,
     mode: 'hybrid',
-    apiBaseUrl: 'https://api.railwise.cn',
+    apiBaseUrl: 'https://kb.railwise.cn',
     publicBaseUrl: 'https://kb.railwise.cn'
   },
   inlineCompletionApiReady: false,

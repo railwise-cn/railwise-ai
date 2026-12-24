@@ -160,6 +160,57 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
         }
       ]
     }
+  },
+  '0.7.2': {
+    zh: '官方知识库全面连通、岩土规范扩至 23 部与全量规范引用自动核验标红：对话与写作直连 703 篇编译工程 Wiki，支持匿名只读 MCP 连接器与废止/编造标准实时警示。',
+    en: 'Federated public engineering KB (703+ docs), 23 offline surveying & geotech standards, anonymous read-only KB MCP connector, and automatic red-flag citation auditing in Chat & Writing.',
+    sections: {
+      zh: [
+        {
+          title: '官方工程知识库（703 篇）全链路修复与开放',
+          items: [
+            '修复写作知识库默认接口地址至 kb.railwise.cn/api/v1/search，自动屏蔽非工程学习噪声并按复核等级加权。',
+            '向对话与写作全工作台智能体开放 kb_search / kb_read_public_doc / kb_verify_citations 工具。',
+            '在「连接器」核心区上线 RailWise 知识库官方匿名只读 MCP（https://kb.railwise.cn/api/mcp），无需 Key 一键检查启用。'
+          ]
+        },
+        {
+          title: '离线岩土与地方规范扩库（13 → 23 部）',
+          items: [
+            '新增 GB 50021-2001(2009)、GB 55003-2021、JGJ 120-2012、GB 50330-2013、JGJ 94-2008、JGJ 311-2013 等核心岩土/基坑/边坡规范。',
+            '补齐浙江（DB33/T 1096、DB33/T 1139）、上海（DG/TJ 08-2001-2016）、北京（DB11/T 489-2016）地方基坑与地保规程及 12 项废止替代映射。'
+          ]
+        },
+        {
+          title: '全量规范引用自动核验与标红防幻觉',
+          items: [
+            '对话与写作助手输出规范编号或书名号规程时，底部自动核验现行有效性；命中已废止或未收录/疑编造标准时自动展开标红警示并给出替代版本建议。'
+          ]
+        }
+      ],
+      en: [
+        {
+          title: 'Federated Official Engineering KB (703+ Docs)',
+          items: [
+            'Repaired Write KB endpoint to live kb.railwise.cn/api/v1/search with automatic non-engineering noise filtering and review-status weighting.',
+            'Exposed kb_search, kb_read_public_doc, and kb_verify_citations across Chat, Writing, and Survey agents.',
+            'Promoted RailWise KB into Core Connectors with anonymous read-only MCP setup (https://kb.railwise.cn/api/mcp, 6 verified read-only tools).'
+          ]
+        },
+        {
+          title: 'Expanded Offline Geotechnical & Regional Standards (13 → 23)',
+          items: [
+            'Added GB 50021-2001(2009), GB 55003-2021, JGJ 120-2012, GB 50330-2013, JGJ 94-2008, JGJ 311-2013 plus Zhejiang/Shanghai/Beijing regional regulations and 12 superseded mappings.'
+          ]
+        },
+        {
+          title: 'Automatic Citation Verification & Red-Flag Alerts',
+          items: [
+            'Finished assistant responses citing standards automatically audit every code and titled standard, highlighting superseded editions with replacement versions and flagging unverified/fabricated citations.'
+          ]
+        }
+      ]
+    }
   }
 }
 

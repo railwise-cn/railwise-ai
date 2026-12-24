@@ -34,7 +34,7 @@ type Props = {
 // These are existing first-party execution adapters, not catalog packages or
 // claims of remote authorization. Keep their setup reachable when catalogs fail.
 const nativeConnectors = ['cua-driver', 'browser-skill', 'lark', 'dingtalk'] as const
-const CORE_CATALOG_CONNECTOR_IDS = new Set(['amap-maps'])
+const CORE_CATALOG_CONNECTOR_IDS = new Set(['railwise-kb', 'amap-maps'])
 const larkCatalogIds = new Set(['lark-cli', 'lark-openapi-mcp'])
 
 export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetOpened, name, summary, status, onDetails, onInstall, onRefresh }: Props): ReactElement {
@@ -156,7 +156,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
   const coreCatalog = catalog.filter(entry => CORE_CATALOG_CONNECTOR_IDS.has(entry.package.id))
   const mcpCatalog = catalog.filter(entry => !CORE_CATALOG_CONNECTOR_IDS.has(entry.package.id))
   const details = (entry: MarketplaceCatalogPackageEntryV1): void => {
-    if (['amap-maps', 'zotero-mcp'].includes(entry.package.id)) setReadonlyEntry(entry)
+    if (['railwise-kb', 'amap-maps', 'zotero-mcp'].includes(entry.package.id)) setReadonlyEntry(entry)
     else onDetails(entry)
   }
   const open = (id: NativeConnector, connect = false): void => { setAutoConnect(connect); setSelected(id) }

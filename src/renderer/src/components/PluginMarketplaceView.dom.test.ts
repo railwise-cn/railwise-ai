@@ -564,15 +564,15 @@ describe('PluginMarketplaceView unified catalog', () => {
     expect(container.textContent).not.toContain('The download source could not be reached')
   })
 
-  it('shows managed connectors as installed and managed in details', async () => {
+  it('shows managed connectors as installed and opens anonymous read-only MCP setup for RailWise KB', async () => {
     await act(async () => exactButton('Connectors').click())
     const managed = container.querySelector('button[aria-label="View RailWise Knowledge Base connection"]')
     if (!(managed instanceof HTMLButtonElement)) throw new Error('Managed connector was not rendered.')
+    expect(container.textContent).toContain('Installed')
     await act(async () => managed.click())
 
-    expect(container.textContent).toContain('RailWise AI managed connector')
-    expect(container.textContent).toContain('installed · RailWise AI managed')
-    expect(container.textContent).toContain('Managed with RailWise AI releases')
+    expect(container.textContent).toContain('https://kb.railwise.cn/api/mcp')
+    expect(container.textContent).toContain('Check connection')
     expect(container.textContent).not.toContain('not installed')
   })
 

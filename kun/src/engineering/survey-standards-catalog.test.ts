@@ -115,4 +115,36 @@ describe('survey-standards-catalog', () => {
     const leveling34 = querySurveyStandards({ code: 'GB/T 12898-2009', query: '闭合差 ±12√L ±20√L' })
     expect(leveling34.matches.some((m) => m.tolerances?.thirdOrderClosureMmSqrtKm === '±12√L')).toBe(true)
   })
+
+  it('includes the 10 expanded geotechnical, foundation-pit, slope, and regional standards (23 active + 12 superseded)', () => {
+    const listed = listSurveyStandards()
+    expect(listed.totalStandards).toBeGreaterThanOrEqual(23)
+    expect(listed.supersededStandards.length).toBeGreaterThanOrEqual(12)
+    const codes = listed.standards.map((s) => s.code)
+    expect(codes).toEqual(
+      expect.arrayContaining([
+        'GB 50021-2001(2009)',
+        'GB 55003-2021',
+        'JGJ 120-2012',
+        'GB 50330-2013',
+        'JGJ 94-2008',
+        'JGJ 311-2013',
+        'DB33/T 1096-2014',
+        'DB33/T 1139-2017',
+        'DG/TJ 08-2001-2016',
+        'DB11/T 489-2016'
+      ])
+    )
+    expect(normalizeStandardCode('GB 50021-2001（2009年版）')).toBe('GB 50021-2001(2009)')
+    expect(normalizeStandardCode('dg/tj08-2001-2016')).toBe('DG/TJ 08-2001-2016')
+    expect(normalizeStandardCode('jgj120-99')).toBe('JGJ 120-99')
+    expect(verifyStandardCitation({ code: 'JGJ 120-99' })).toMatchObject({
+      status: 'superseded',
+      supersededBy: 'JGJ 120-2012'
+    })
+    expect(verifyStandardCitation({ code: 'GB 50330-2013', section: '5.2.3' })).toMatchObject({
+      status: 'active',
+      verified: true
+    })
+  })
 })

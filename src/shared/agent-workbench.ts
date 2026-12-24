@@ -388,7 +388,7 @@ export type McpServerConfigV2 = {
   source: 'user' | 'skill' | 'managed-tool' | 'migration'
   credentialRef?: McpCredentialReferenceV1
   credentialEnvironmentVariables?: string[]
-  managedPreset?: 'amap-readonly' | 'zotero-readonly'
+  managedPreset?: 'amap-readonly' | 'zotero-readonly' | 'railwise-kb-readonly'
   readOnlyTools?: string[]
   oauth?: {
     resource?: string

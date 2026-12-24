@@ -103,4 +103,40 @@ describe('read-only connection setup', () => {
     expect(container.textContent).toContain('Get an Amap Web Service Key')
     expect(container.textContent).toContain('Check connection')
   })
+
+  it('connects anonymous read-only RailWise KB MCP without requiring an API key', async () => {
+    const kbEntry = { key: 'kb', package: { id: 'railwise-kb', name: 'RailWise 知识库', summary: '官方公开工程知识库' } } as unknown as MarketplaceCatalogPackageEntryV1
+    const changed = vi.fn()
+    vi.mocked(window.workwise.testMcpServer).mockImplementationOnce(async () => {
+      saved = {
+        ...saved!,
+        connectionCheck: {
+          serverRevision: saved!.revision,
+          configurationHash: 'b'.repeat(64),
+          checkedAt: '2026-12-24T09:00:00.000Z',
+          state: 'connected',
+          authorized: true,
+          verification: 'tool_discovery',
+          toolCount: 6
+        }
+      }
+      return { id: 'railwise-kb-server', state: 'connected', authorized: true, verification: 'tool_discovery', toolCount: 6, message: '已发现 6 项只读工具。' }
+    })
+
+    await act(async () => root.render(createElement(ReadonlyConnectorSetup, { entry: kbEntry, onClose: vi.fn(), onInstall: vi.fn(), onChanged: changed })))
+    expect(container.querySelector('input')).toBeNull()
+    expect(container.textContent).toContain('https://kb.railwise.cn/api/mcp')
+
+    await act(async () => button('检查连接').click())
+    expect(saved?.id).toBe('railwise-kb-server')
+    expect(saved?.managedPreset).toBe('railwise-kb-readonly')
+    expect(saved?.url).toBe('https://kb.railwise.cn/api/mcp')
+    expect(saved?.enabled).toBe(false)
+    expect(window.workwise.setMcpServerCredential).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('连接检查通过（6 项工具）')
+
+    await act(async () => button('启用只读工具').click())
+    expect(saved?.enabled).toBe(true)
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
 })
