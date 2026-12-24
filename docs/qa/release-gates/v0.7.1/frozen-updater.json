@@ -1,0 +1,1432 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "baseVersion": "0.7.0",
+  "targetVersion": "0.7.1",
+  "platform": "darwin",
+  "arch": "arm64",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/release.yml",
+    "workflowRef": "railwise-cn/railwise-ai/.github/workflows/release.yml@refs/heads/main",
+    "workflowSha": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+    "sourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+    "runId": 51458384896,
+    "runAttempt": 1,
+    "mode": "private-exact-package-smoke"
+  },
+  "productionTouched": false,
+  "systemTrustModified": false,
+  "officialFeedsModified": false,
+  "publicReleasePerformed": false,
+  "transport": "Temporary externally reachable Cloudflare Quick Tunnel with default CA TLS and a 256-bit bearer capability path; no persistent remote storage.",
+  "steps": [
+    {
+      "operation": "sw_vers",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:53:42.785Z"
+    },
+    {
+      "operation": "trust-runner-environment",
+      "command": "macos-version",
+      "status": "recorded",
+      "exitCode": 0,
+      "stdout": "ProductName:\t\tmacOS\nProductVersion:\t\t15.8.3\nBuildVersion:\t\t24H241\n",
+      "stderr": "",
+      "at": "2026-12-23T23:53:42.805Z"
+    },
+    {
+      "operation": "sw_vers",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:53:42.807Z"
+    },
+    {
+      "operation": "xcode-select",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:53:42.807Z"
+    },
+    {
+      "operation": "trust-runner-environment",
+      "command": "xcode-selection",
+      "status": "recorded",
+      "exitCode": 0,
+      "stdout": "/Applications/Xcode_16.4.app/Contents/Developer\n",
+      "stderr": "",
+      "at": "2026-12-23T23:53:42.816Z"
+    },
+    {
+      "operation": "xcode-select",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:53:42.817Z"
+    },
+    {
+      "operation": "xcodebuild",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:53:42.817Z"
+    },
+    {
+      "operation": "trust-runner-environment",
+      "command": "xcode-version",
+      "status": "recorded",
+      "exitCode": 0,
+      "stdout": "Xcode 16.4\nBuild version 16F6\n",
+      "stderr": "",
+      "at": "2026-12-23T23:53:43.212Z"
+    },
+    {
+      "operation": "xcodebuild",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:53:43.214Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:53:43.214Z"
+    },
+    {
+      "operation": "trust-runner-environment",
+      "command": "stapler-location",
+      "status": "recorded",
+      "exitCode": 0,
+      "stdout": "/Applications/Xcode_16.4.app/Contents/Developer/usr/bin/stapler\n",
+      "stderr": "",
+      "at": "2026-12-23T23:53:44.365Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:53:44.366Z"
+    },
+    {
+      "operation": "hdiutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:53:50.768Z"
+    },
+    {
+      "operation": "hdiutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:53:54.393Z"
+    },
+    {
+      "operation": "ditto",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:53:54.402Z"
+    },
+    {
+      "operation": "ditto",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:05.901Z"
+    },
+    {
+      "operation": "hdiutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:05.904Z"
+    },
+    {
+      "operation": "hdiutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:06.132Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:06.134Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:06.149Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "status": "started",
+      "boundary": "baseline-dmg-copy",
+      "at": "2026-12-23T23:54:06.306Z"
+    },
+    {
+      "operation": "bundle-ticket-files",
+      "boundary": "baseline-dmg-copy",
+      "status": "recorded",
+      "files": [
+        {
+          "path": "Contents/Info.plist",
+          "size": 4088,
+          "sha256": "61d8f3f9b1cbc0ad3479803c5df0bbc24b1ade5528b70e1c2493e154259323e5"
+        },
+        {
+          "path": "Contents/CodeResources",
+          "size": 5454,
+          "sha256": "54e10a554010a5a67cf37cffee2d80de3a08667ae13f982de1ec3e9abb80c492"
+        },
+        {
+          "path": "Contents/_CodeSignature/CodeResources",
+          "size": 3884430,
+          "sha256": "13daf9bda76dfd9f577545caeccc04c3ceecd6b0ea92daa738d0fcc318df08f0"
+        }
+      ],
+      "at": "2026-12-23T23:54:06.315Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:06.316Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "bundle-xattr-names",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-23T23:54:06.323Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:06.324Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:06.324Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "gatekeeper-status",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "assessments enabled\n",
+      "stderr": "",
+      "at": "2026-12-23T23:54:06.333Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:06.334Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:06.335Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "codesign-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-23T23:54:10.891Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:10.893Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:10.894Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "stapler-validate",
+      "attempt": 1,
+      "maxAttempts": 3,
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "Processing: /Users/runner/work/_temp/railwise-frozen-update-NKSMKP/baseline/RailWise AI.app\nProperties are {\n    NSURLIsDirectoryKey = 1;\n    NSURLIsPackageKey = 1;\n    NSURLIsSymbolicLinkKey = 0;\n    NSURLLocalizedTypeDescriptionKey = Application;\n    NSURLTypeIdentifierKey = \"com.apple.application-bundle\";\n    \"_NSURLIsApplicationKey\" = 1;\n}\nProps are {\n    cdhash = {length = 20, bytes = 0x4ad6ba43f01da6aa31e48acd644e003e1d471283};\n    digestAlgorithm = 2;\n    flags = 65536;\n    secureTimestamp = \"2026-12-22 05:25:18 +0000\";\n    signingId = \"com.wangjiawei508.workgpt\";\n    teamId = R35G7F4A9U;\n}\nJSON Data is {\n    records =     (\n                {\n            recordName = \"2/2/4ad6ba43f01da6aa31e48acd644e003e1d471283\";\n        }\n    );\n}\n Headers: {\n    \"Content-Type\" = \"application/json\";\n}\nDomain is api.apple-cloudkit.com\nResponse is <NSHTTPURLResponse: 0x6000037ce400> { URL: [URL redacted] } { Status Code: 200, Headers {\n    \"Alt-Svc\" =     (\n        \"h3=\\\":443\\\"; ma=2592000\"\n    );\n    \"Content-Encoding\" =     (\n        gzip\n    );\n    \"Content-Type\" =     (\n        \"application/json; charset=UTF-8\"\n    );\n    Date =     (\n        \"Wed, 23 Dec 2026 23:54:12 GMT\"\n    );\n    Server =     (\n        \"AppleHttpServer/382f421f086b\"\n    );\n    \"Strict-Transport-Security\" =     (\n        \"max-age=31536000; includeSubDomains;\"\n    );\n    Via =     (\n        \"xrail:icloud-xrail-group68-ext-59c58b5bc9-25vkr:8301:26R430:grp68,631194250daa17e24277dea86cf30319:a7bf05b95cb85fd6b85aa37340049bc1:ussjc1\"\n    );\n    \"access-control-expose-headers\" =     (\n        \"X-Apple-Request-UUID,X-Responding-Instance,Via\"\n    );\n    \"x-apple-cloudkit-version\" =     (\n        \"1.0\"\n    );\n    \"x-apple-edge-response-time\" =     (\n        74\n    );\n    \"x-apple-request-uuid\" =     (\n        \"b10377b8-8bb3-411e-9b7c-49e438fadf30\"\n    );\n    \"x-apple-user-partition\" =     (\n        63\n    );\n    \"x-responding-instance\" =     (\n        \"ckdatabasews:40064659:prod_p63_ckdatabasews_100percent_56947ccc66_h4nr8:8080:2648B184:590fd14bcc60dd66732dee398dfabb7516b044bd\"\n    );\n} }\nSize of data is 7885\nJSON Response is: {\n    records =     (\n                {\n            created =             {\n                deviceID = 2;\n                timestamp = 1797917551545;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            deleted = 0;\n            fields =             {\n                signedTicket =                 {\n                    type = BYTES;\n                    value = \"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\";\n                };\n            };\n            modified =             {\n                deviceID = 2;\n                timestamp = 1797917551545;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            pluginFields =             {\n            };\n            recordChangeTag = mxy9otdi;\n            recordName = \"2/2/4ad6ba43f01da6aa31e48acd644e003e1d471283\";\n            recordType = DeveloperIDTicket;\n        }\n    );\n}\nDownloaded ticket has been stored at file:///var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/b10377b8-8bb3-411e-9b7c-49e438fadf30.ticket.\nThe validate action worked!\n",
+      "stderr": "",
+      "at": "2026-12-23T23:54:11.761Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:11.762Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:11.764Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "baseline-dmg-copy",
+      "command": "gatekeeper-assess",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "/Users/runner/work/_temp/railwise-frozen-update-NKSMKP/baseline/RailWise AI.app: accepted\nsource=Notarized Developer ID\n",
+      "at": "2026-12-23T23:54:16.599Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:16.608Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "boundary": "baseline-dmg-copy",
+      "status": "completed",
+      "at": "2026-12-23T23:54:16.611Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:16.613Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:16.715Z"
+    },
+    {
+      "operation": "unzip",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:16.717Z"
+    },
+    {
+      "operation": "unzip",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:16.799Z"
+    },
+    {
+      "operation": "ditto",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:16.833Z"
+    },
+    {
+      "operation": "ditto",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:22.951Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:22.952Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:22.963Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "status": "started",
+      "boundary": "target-zip-preflight",
+      "at": "2026-12-23T23:54:23.079Z"
+    },
+    {
+      "operation": "bundle-ticket-files",
+      "boundary": "target-zip-preflight",
+      "status": "recorded",
+      "files": [
+        {
+          "path": "Contents/Info.plist",
+          "size": 4088,
+          "sha256": "745bb62c96fe0f66013738951912c7595f92b9ee880f84f5cf62f44f88c5f450"
+        },
+        {
+          "path": "Contents/CodeResources",
+          "size": 5454,
+          "sha256": "b827875fbce65dd54ba63e2e650eb0bae74b961084920add7ffeb0e546539849"
+        },
+        {
+          "path": "Contents/_CodeSignature/CodeResources",
+          "size": 3884430,
+          "sha256": "6c26d08199c10710e495a71bc73c4cd315878b2ae26ab5fb3d86d52b19d3042b"
+        }
+      ],
+      "at": "2026-12-23T23:54:23.085Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:23.086Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "bundle-xattr-names",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-23T23:54:23.090Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:23.091Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:23.091Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "gatekeeper-status",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "assessments enabled\n",
+      "stderr": "",
+      "at": "2026-12-23T23:54:23.098Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:23.099Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:23.099Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "codesign-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-23T23:54:26.665Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:26.666Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:26.667Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "stapler-validate",
+      "attempt": 1,
+      "maxAttempts": 3,
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "Processing: /Users/runner/work/_temp/railwise-frozen-update-NKSMKP/target/RailWise AI.app\nProperties are {\n    NSURLIsDirectoryKey = 1;\n    NSURLIsPackageKey = 1;\n    NSURLIsSymbolicLinkKey = 0;\n    NSURLLocalizedTypeDescriptionKey = Application;\n    NSURLTypeIdentifierKey = \"com.apple.application-bundle\";\n    \"_NSURLIsApplicationKey\" = 1;\n}\nProps are {\n    cdhash = {length = 20, bytes = 0x2ce73c894f9c30e31fcc02d1d520945a2e86aeff};\n    digestAlgorithm = 2;\n    flags = 65536;\n    secureTimestamp = \"2026-12-23 23:39:22 +0000\";\n    signingId = \"com.wangjiawei508.workgpt\";\n    teamId = R35G7F4A9U;\n}\nJSON Data is {\n    records =     (\n                {\n            recordName = \"2/2/2ce73c894f9c30e31fcc02d1d520945a2e86aeff\";\n        }\n    );\n}\n Headers: {\n    \"Content-Type\" = \"application/json\";\n}\nDomain is api.apple-cloudkit.com\nResponse is <NSHTTPURLResponse: 0x600003d36560> { URL: [URL redacted] } { Status Code: 200, Headers {\n    \"Alt-Svc\" =     (\n        \"h3=\\\":443\\\"; ma=2592000\"\n    );\n    \"Content-Encoding\" =     (\n        gzip\n    );\n    \"Content-Type\" =     (\n        \"application/json; charset=UTF-8\"\n    );\n    Date =     (\n        \"Wed, 23 Dec 2026 23:54:27 GMT\"\n    );\n    Server =     (\n        \"AppleHttpServer/382f421f086b\"\n    );\n    \"Strict-Transport-Security\" =     (\n        \"max-age=31536000; includeSubDomains;\"\n    );\n    Via =     (\n        \"xrail:icloud-xrail-group68-ext-59c58b5bc9-5rbpq:8301:26R430:grp68,631194250daa17e24277dea86cf30319:8365650adad944faf07a15f8153c8f99:ussjc1\"\n    );\n    \"access-control-expose-headers\" =     (\n        \"X-Apple-Request-UUID,X-Responding-Instance,Via\"\n    );\n    \"x-apple-cloudkit-version\" =     (\n        \"1.0\"\n    );\n    \"x-apple-edge-response-time\" =     (\n        71\n    );\n    \"x-apple-request-uuid\" =     (\n        \"31d2947c-53e3-4e0c-a3fa-f7b19f1c80ff\"\n    );\n    \"x-apple-user-partition\" =     (\n        63\n    );\n    \"x-responding-instance\" =     (\n        \"ckdatabasews:737648141:prod_p63_ckdatabasews_100percent_56947ccc66_rqm5z:8080:2648B184:590fd14bcc60dd66732dee398dfabb7516b044bd\"\n    );\n} }\nSize of data is 7885\nJSON Response is: {\n    records =     (\n                {\n            created =             {\n                deviceID = 2;\n                timestamp = 1798069522383;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            deleted = 0;\n            fields =             {\n                signedTicket =                 {\n                    type = BYTES;\n                    value = \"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\";\n                };\n            };\n            modified =             {\n                deviceID = 2;\n                timestamp = 1798069522383;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            pluginFields =             {\n            };\n            recordChangeTag = my0s62to;\n            recordName = \"2/2/2ce73c894f9c30e31fcc02d1d520945a2e86aeff\";\n            recordType = DeveloperIDTicket;\n        }\n    );\n}\nDownloaded ticket has been stored at file:///var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/31d2947c-53e3-4e0c-a3fa-f7b19f1c80ff.ticket.\nThe validate action worked!\n",
+      "stderr": "",
+      "at": "2026-12-23T23:54:27.225Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:27.226Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:27.230Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "gatekeeper-assess",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "/Users/runner/work/_temp/railwise-frozen-update-NKSMKP/target/RailWise AI.app: accepted\nsource=Notarized Developer ID\n",
+      "at": "2026-12-23T23:54:29.838Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:29.842Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:29.844Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "codesign-preflight-seal-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-23T23:54:32.830Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:32.832Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:32.833Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "target-zip-preflight",
+      "command": "codesign-preflight-seal-identity",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "Executable=/Users/runner/work/_temp/railwise-frozen-update-NKSMKP/target/RailWise AI.app/Contents/MacOS/RailWise AI\nIdentifier=com.wangjiawei508.workgpt\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=453 flags=0x10000(runtime) hashes=3+7 location=embedded\nVersionPlatform=1\nVersionMin=786432\nVersionSDK=1705216\nHash type=sha256 size=32\nCandidateCDHash sha256=2ce73c894f9c30e31fcc02d1d520945a2e86aeff\nCandidateCDHashFull sha256=2ce73c894f9c30e31fcc02d1d520945a2e86aeff880579b745697ac0da410609\nHash choices=sha256\nCMSDigest=2ce73c894f9c30e31fcc02d1d520945a2e86aeff880579b745697ac0da410609\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=16384\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=2ce73c894f9c30e31fcc02d1d520945a2e86aeff\nSignature size=9112\nAuthority=Developer ID Application: Ningbo Ruiwei Engineering Technology Co., Ltd. (R35G7F4A9U)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=Dec 23, 2026 at 11:39:22 PM\nNotarization Ticket=stapled\nInfo.plist entries=33\nTeamIdentifier=R35G7F4A9U\nRuntime Version=26.5.0\nSealed Resources version=2 rules=13 files=10949\nInternal requirements count=1 size=188\n",
+      "at": "2026-12-23T23:54:32.921Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:32.923Z"
+    },
+    {
+      "operation": "bundle-preflight-seal",
+      "boundary": "target-zip-preflight",
+      "status": "verified",
+      "identity": {
+        "cdhash": "2ce73c894f9c30e31fcc02d1d520945a2e86aeff",
+        "identifier": "com.wangjiawei508.workgpt",
+        "team": "R35G7F4A9U"
+      },
+      "files": [
+        {
+          "path": "Contents/Info.plist",
+          "size": 4088,
+          "sha256": "745bb62c96fe0f66013738951912c7595f92b9ee880f84f5cf62f44f88c5f450"
+        },
+        {
+          "path": "Contents/CodeResources",
+          "size": 5454,
+          "sha256": "b827875fbce65dd54ba63e2e650eb0bae74b961084920add7ffeb0e546539849"
+        },
+        {
+          "path": "Contents/_CodeSignature/CodeResources",
+          "size": 3884430,
+          "sha256": "6c26d08199c10710e495a71bc73c4cd315878b2ae26ab5fb3d86d52b19d3042b"
+        }
+      ],
+      "at": "2026-12-23T23:54:32.943Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "boundary": "target-zip-preflight",
+      "status": "completed",
+      "at": "2026-12-23T23:54:32.945Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:32.946Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:33.063Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "started",
+      "timeoutMs": 300000,
+      "at": "2026-12-23T23:54:35.559Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:38.011Z"
+    },
+    {
+      "operation": "tar",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:38.548Z"
+    },
+    {
+      "operation": "tar",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:38.629Z"
+    },
+    {
+      "operation": "tar",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:54:38.630Z"
+    },
+    {
+      "operation": "tar",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:38.717Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "started",
+      "timeoutMs": 300000,
+      "at": "2026-12-23T23:54:38.720Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:54:49.524Z"
+    },
+    {
+      "operation": "tunnel-connection-readiness",
+      "status": "waiting",
+      "category": "endpoint-pending",
+      "attempt": 1,
+      "elapsedMs": 0,
+      "at": "2026-12-23T23:54:50.559Z"
+    },
+    {
+      "operation": "tunnel-connection-readiness",
+      "status": "waiting",
+      "category": "connection-pending",
+      "attempt": 10,
+      "elapsedMs": 4556,
+      "at": "2026-12-23T23:54:55.117Z"
+    },
+    {
+      "operation": "tunnel-connection-readiness",
+      "status": "completed",
+      "category": "connected",
+      "attempt": 11,
+      "elapsedMs": 5082,
+      "at": "2026-12-23T23:54:55.643Z"
+    },
+    {
+      "operation": "frozen-manifest-readiness",
+      "status": "completed",
+      "category": "identity-verified",
+      "attempt": 1,
+      "elapsedMs": 413,
+      "at": "2026-12-23T23:54:56.067Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:44.967Z"
+    },
+    {
+      "operation": "plutil",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:44.995Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "status": "started",
+      "boundary": "native-installed-target",
+      "at": "2026-12-23T23:56:45.139Z"
+    },
+    {
+      "operation": "bundle-ticket-files",
+      "boundary": "native-installed-target",
+      "status": "recorded",
+      "files": [
+        {
+          "path": "Contents/Info.plist",
+          "size": 4088,
+          "sha256": "745bb62c96fe0f66013738951912c7595f92b9ee880f84f5cf62f44f88c5f450"
+        },
+        {
+          "path": "Contents/CodeResources",
+          "size": 5454,
+          "sha256": "b827875fbce65dd54ba63e2e650eb0bae74b961084920add7ffeb0e546539849"
+        },
+        {
+          "path": "Contents/_CodeSignature/CodeResources",
+          "size": 3884430,
+          "sha256": "6c26d08199c10710e495a71bc73c4cd315878b2ae26ab5fb3d86d52b19d3042b"
+        }
+      ],
+      "at": "2026-12-23T23:56:45.150Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:45.155Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "bundle-xattr-names",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-23T23:56:45.163Z"
+    },
+    {
+      "operation": "xattr",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:45.164Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:45.169Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "gatekeeper-status",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "assessments enabled\n",
+      "stderr": "",
+      "at": "2026-12-23T23:56:45.208Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:45.215Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:45.217Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "codesign-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-23T23:56:47.357Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:47.358Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:47.359Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "stapler-validate",
+      "attempt": 1,
+      "maxAttempts": 3,
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "Processing: /Users/runner/work/_temp/railwise-frozen-update-NKSMKP/native-temp/workwise-native-updater-qT5wHs/Applications/RailWise AI.app\nProperties are {\n    NSURLIsDirectoryKey = 1;\n    NSURLIsPackageKey = 1;\n    NSURLIsSymbolicLinkKey = 0;\n    NSURLLocalizedTypeDescriptionKey = Application;\n    NSURLTypeIdentifierKey = \"com.apple.application-bundle\";\n    \"_NSURLIsApplicationKey\" = 1;\n}\nProps are {\n    cdhash = {length = 20, bytes = 0x2ce73c894f9c30e31fcc02d1d520945a2e86aeff};\n    digestAlgorithm = 2;\n    flags = 65536;\n    secureTimestamp = \"2026-12-23 23:39:22 +0000\";\n    signingId = \"com.wangjiawei508.workgpt\";\n    teamId = R35G7F4A9U;\n}\nJSON Data is {\n    records =     (\n                {\n            recordName = \"2/2/2ce73c894f9c30e31fcc02d1d520945a2e86aeff\";\n        }\n    );\n}\n Headers: {\n    \"Content-Type\" = \"application/json\";\n}\nDomain is api.apple-cloudkit.com\nResponse is <NSHTTPURLResponse: 0x600000e38c20> { URL: [URL redacted] } { Status Code: 200, Headers {\n    \"Alt-Svc\" =     (\n        \"h3=\\\":443\\\"; ma=2592000\"\n    );\n    \"Content-Encoding\" =     (\n        gzip\n    );\n    \"Content-Type\" =     (\n        \"application/json; charset=UTF-8\"\n    );\n    Date =     (\n        \"Wed, 23 Dec 2026 23:56:48 GMT\"\n    );\n    Server =     (\n        \"AppleHttpServer/382f421f086b\"\n    );\n    \"Strict-Transport-Security\" =     (\n        \"max-age=31536000; includeSubDomains;\"\n    );\n    Via =     (\n        \"xrail:icloud-xrail-group68-ext-59c58b5bc9-cbj82:8301:26R430:grp68,631194250daa17e24277dea86cf30319:521bb92c8ca55ce1801b85a050d89477:ussjc1\"\n    );\n    \"access-control-expose-headers\" =     (\n        \"X-Apple-Request-UUID,X-Responding-Instance,Via\"\n    );\n    \"x-apple-cloudkit-version\" =     (\n        \"1.0\"\n    );\n    \"x-apple-edge-response-time\" =     (\n        70\n    );\n    \"x-apple-request-uuid\" =     (\n        \"153eef9b-ec68-4c3a-bbe7-b2b9a6421271\"\n    );\n    \"x-apple-user-partition\" =     (\n        63\n    );\n    \"x-responding-instance\" =     (\n        \"ckdatabasews:1932132366:prod_p63_ckdatabasews_100percent_56947ccc66_dslb4:8080:2648B184:590fd14bcc60dd66732dee398dfabb7516b044bd\"\n    );\n} }\nSize of data is 7885\nJSON Response is: {\n    records =     (\n                {\n            created =             {\n                deviceID = 2;\n                timestamp = 1798069522383;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            deleted = 0;\n            fields =             {\n                signedTicket =                 {\n                    type = BYTES;\n                    value = \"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\";\n                };\n            };\n            modified =             {\n                deviceID = 2;\n                timestamp = 1798069522383;\n                userRecordName = \"_b133e60953755a92966d7ca08d9c731a\";\n            };\n            pluginFields =             {\n            };\n            recordChangeTag = my0s62to;\n            recordName = \"2/2/2ce73c894f9c30e31fcc02d1d520945a2e86aeff\";\n            recordType = DeveloperIDTicket;\n        }\n    );\n}\nDownloaded ticket has been stored at file:///var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/153eef9b-ec68-4c3a-bbe7-b2b9a6421271.ticket.\nThe validate action worked!\n",
+      "stderr": "",
+      "at": "2026-12-23T23:56:47.816Z"
+    },
+    {
+      "operation": "xcrun",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:47.817Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:47.820Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "codesign-preflight-seal-identity",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "Executable=/Users/runner/work/_temp/railwise-frozen-update-NKSMKP/native-temp/workwise-native-updater-qT5wHs/Applications/RailWise AI.app/Contents/MacOS/RailWise AI\nIdentifier=com.wangjiawei508.workgpt\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=453 flags=0x10000(runtime) hashes=3+7 location=embedded\nVersionPlatform=1\nVersionMin=786432\nVersionSDK=1705216\nHash type=sha256 size=32\nCandidateCDHash sha256=2ce73c894f9c30e31fcc02d1d520945a2e86aeff\nCandidateCDHashFull sha256=2ce73c894f9c30e31fcc02d1d520945a2e86aeff880579b745697ac0da410609\nHash choices=sha256\nCMSDigest=2ce73c894f9c30e31fcc02d1d520945a2e86aeff880579b745697ac0da410609\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=16384\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=2ce73c894f9c30e31fcc02d1d520945a2e86aeff\nSignature size=9112\nAuthority=Developer ID Application: Ningbo Ruiwei Engineering Technology Co., Ltd. (R35G7F4A9U)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=Dec 23, 2026 at 11:39:22 PM\nNotarization Ticket=stapled\nInfo.plist entries=33\nTeamIdentifier=R35G7F4A9U\nRuntime Version=26.5.0\nSealed Resources version=2 rules=13 files=10949\nInternal requirements count=1 size=188\n",
+      "at": "2026-12-23T23:56:47.929Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:47.930Z"
+    },
+    {
+      "operation": "bundle-preflight-seal-check",
+      "boundary": "native-installed-target",
+      "status": "verified",
+      "reason": "exact-target-identity-and-bytes",
+      "at": "2026-12-23T23:56:47.933Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:47.936Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "gatekeeper-assess",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "/Users/runner/work/_temp/railwise-frozen-update-NKSMKP/native-temp/workwise-native-updater-qT5wHs/Applications/RailWise AI.app: accepted\nsource=Notarized Developer ID\n",
+      "at": "2026-12-23T23:56:50.097Z"
+    },
+    {
+      "operation": "spctl",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:50.099Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:50.101Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "codesign-installed-seal-verify",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "",
+      "at": "2026-12-23T23:56:51.858Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:51.859Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:51.860Z"
+    },
+    {
+      "operation": "bundle-trust-diagnostic",
+      "boundary": "native-installed-target",
+      "command": "codesign-installed-seal-identity",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "stdout": "",
+      "stderr": "Executable=/Users/runner/work/_temp/railwise-frozen-update-NKSMKP/native-temp/workwise-native-updater-qT5wHs/Applications/RailWise AI.app/Contents/MacOS/RailWise AI\nIdentifier=com.wangjiawei508.workgpt\nFormat=app bundle with Mach-O thin (arm64)\nCodeDirectory v=20500 size=453 flags=0x10000(runtime) hashes=3+7 location=embedded\nVersionPlatform=1\nVersionMin=786432\nVersionSDK=1705216\nHash type=sha256 size=32\nCandidateCDHash sha256=2ce73c894f9c30e31fcc02d1d520945a2e86aeff\nCandidateCDHashFull sha256=2ce73c894f9c30e31fcc02d1d520945a2e86aeff880579b745697ac0da410609\nHash choices=sha256\nCMSDigest=2ce73c894f9c30e31fcc02d1d520945a2e86aeff880579b745697ac0da410609\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=16384\nExecutable Segment flags=0x1\nPage size=16384\nCDHash=2ce73c894f9c30e31fcc02d1d520945a2e86aeff\nSignature size=9112\nAuthority=Developer ID Application: Ningbo Ruiwei Engineering Technology Co., Ltd. (R35G7F4A9U)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTimestamp=Dec 23, 2026 at 11:39:22 PM\nNotarization Ticket=stapled\nInfo.plist entries=33\nTeamIdentifier=R35G7F4A9U\nRuntime Version=26.5.0\nSealed Resources version=2 rules=13 files=10949\nInternal requirements count=1 size=188\n",
+      "at": "2026-12-23T23:56:51.932Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:51.934Z"
+    },
+    {
+      "operation": "bundle-trust-boundary",
+      "boundary": "native-installed-target",
+      "status": "completed",
+      "at": "2026-12-23T23:56:51.939Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:51.941Z"
+    },
+    {
+      "operation": "codesign",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:52.027Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "started",
+      "timeoutMs": 300000,
+      "at": "2026-12-23T23:56:52.834Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:54.552Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "started",
+      "timeoutMs": 300000,
+      "at": "2026-12-23T23:56:54.554Z"
+    },
+    {
+      "operation": "RailWise AI",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:55.654Z"
+    },
+    {
+      "operation": "real-native-update-and-historical-readback",
+      "status": "completed",
+      "at": "2026-12-23T23:56:55.685Z"
+    },
+    {
+      "operation": "ps",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:55.710Z"
+    },
+    {
+      "operation": "ps",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:55.763Z"
+    },
+    {
+      "operation": "ps",
+      "status": "started",
+      "timeoutMs": 120000,
+      "at": "2026-12-23T23:56:55.767Z"
+    },
+    {
+      "operation": "ps",
+      "status": "completed",
+      "exitCode": 0,
+      "signal": null,
+      "at": "2026-12-23T23:56:55.794Z"
+    },
+    {
+      "operation": "owned-resource-cleanup",
+      "status": "completed",
+      "at": "2026-12-23T23:57:01.228Z"
+    }
+  ],
+  "privatePackage": {
+    "sourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+    "artifactRunId": 51458384896,
+    "artifactName": "release-mac",
+    "files": [
+      {
+        "name": "RailWise-AI-0.7.1-mac-arm64.dmg",
+        "platform": "darwin-arm64",
+        "artifact": "release-mac",
+        "size": 436866717,
+        "sha256": "547b0e2ef3d190b0ea016a2d2e714acb381627b8b525fd4f2d7ed9e271e25bae"
+      },
+      {
+        "name": "RailWise-AI-0.7.1-mac-arm64.zip",
+        "platform": "darwin-arm64",
+        "artifact": "release-mac",
+        "size": 444203555,
+        "sha256": "48b1ef2c6f6ce03440d1806c6ac82e14d0355b624848c8549d5a8eb2deb85917"
+      },
+      {
+        "name": "RailWise-AI-0.7.1-mac-x64.dmg",
+        "platform": "darwin-x64",
+        "artifact": "release-mac",
+        "size": 445023642,
+        "sha256": "484fc9338524d0433ad76c9b2319ab53fd9ec9ef41c3465a268e861583f7faaa"
+      },
+      {
+        "name": "RailWise-AI-0.7.1-mac-x64.zip",
+        "platform": "darwin-x64",
+        "artifact": "release-mac",
+        "size": 452725091,
+        "sha256": "7979c97eb1e8e28c5de9b0a4c75899246d68e2a1d20f75317d5cf6acbb859488"
+      },
+      {
+        "name": "latest-mac.yml",
+        "platform": "darwin",
+        "artifact": "release-mac",
+        "size": 839,
+        "sha256": "e88148e53f4ebb55fdc96478f082a3e63970a8ce5a55f74d51ef03429e332dd0"
+      }
+    ]
+  },
+  "baselineAsset": {
+    "tag": "v0.7.0",
+    "name": "RailWise-AI-0.7.0-mac-Apple-Silicon.dmg",
+    "sha256": "7cfe336f4a81140d6a449eedf67a2348f1174e31398e5d194571829c6a350fe4",
+    "size": 436768853
+  },
+  "baselineIdentity": {
+    "version": "0.7.0",
+    "bundleId": "com.wangjiawei508.workgpt",
+    "signature": "verified",
+    "stapledNotarization": "verified",
+    "gatekeeper": "accepted",
+    "gatekeeperAssessments": "enabled",
+    "gatekeeperSource": "Notarized Developer ID",
+    "designatedRequirement": "designated => identifier \"com.wangjiawei508.workgpt\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = R35G7F4A9U"
+  },
+  "targetIdentity": {
+    "version": "0.7.1",
+    "bundleId": "com.wangjiawei508.workgpt",
+    "signature": "verified",
+    "stapledNotarization": "verified",
+    "gatekeeper": "accepted",
+    "gatekeeperAssessments": "enabled",
+    "gatekeeperSource": "Notarized Developer ID",
+    "designatedRequirement": "designated => identifier \"com.wangjiawei508.workgpt\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = R35G7F4A9U"
+  },
+  "targetZipSha256": "48b1ef2c6f6ce03440d1806c6ac82e14d0355b624848c8549d5a8eb2deb85917",
+  "targetAsarSha256": "43955e280e72f213d47eddb010fdc7bc7b49a3db2a2fc28d60716e562e31495f",
+  "targetServiceIdentity": {
+    "schemaVersion": 1,
+    "packageVersion": "0.7.1",
+    "packageSourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+    "asarSha256": "43955e280e72f213d47eddb010fdc7bc7b49a3db2a2fc28d60716e562e31495f",
+    "layout": "asar-unpacked",
+    "serviceSourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+    "serviceTreeSha256": "79cb7db223040b4b26da64f0b99aa9c8600f78f2f5ab5f4a8eb57af81bcf37b1",
+    "modules": [
+      {
+        "path": "dist/engineering/engineering-service.js",
+        "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+      },
+      {
+        "path": "dist/engineering/survey-service.js",
+        "sha256": "fa3d0a24f79cdd2b1d4ce856efc72b5689b91f54fc18b4c533707ca50e30f507"
+      }
+    ],
+    "dependencies": [
+      {
+        "name": "better-sqlite3",
+        "path": "app.asar.unpacked/node_modules/better-sqlite3/package.json",
+        "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+        "treeSha256": "d1c916a254f3643ec5ada4f3b13c1b68ace55f209922e0c764d125340a3e3d29"
+      },
+      {
+        "name": "jszip",
+        "path": "app.asar.unpacked/kun/node_modules/jszip/package.json",
+        "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+        "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+      },
+      {
+        "name": "pdfkit",
+        "path": "app.asar.unpacked/kun/node_modules/pdfkit/package.json",
+        "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+        "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+      },
+      {
+        "name": "zod",
+        "path": "app.asar.unpacked/kun/node_modules/zod/package.json",
+        "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+        "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+      },
+      {
+        "name": "better-sqlite3-native",
+        "path": "app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+        "sha256": "2f7c2dfc1300f71cea381d868ba2347b23e91eb043b55fe8ab6c3f7e340e62e7"
+      }
+    ]
+  },
+  "cloudflared": {
+    "version": "2026.10.0",
+    "name": "cloudflared-darwin-arm64.tgz",
+    "size": 19809074,
+    "sha256": "a2f79ff7b9420aa537d74af239f376da170bbabeb529aec416002adac6a72e70"
+  },
+  "dataSeed": {
+    "schemaVersion": 1,
+    "mode": "seed",
+    "status": "passed",
+    "projects": 1,
+    "networks": 1,
+    "adjustments": 1,
+    "monitoringDatasets": 1,
+    "sourceSha256": "4281cc7a10673570756867e8c8665f22f82611839bd34c396a5eba9dbb89d9f0",
+    "serviceSource": "source-bound-compatibility-service",
+    "serviceIdentity": {
+      "schemaVersion": 1,
+      "packageVersion": "0.7.0",
+      "packageSourceHead": "934c47adeaf0aab20be85d9ad94037f2a2d7e11a",
+      "asarSha256": "38ba0b663b5a6dff85adf79905b1b6c5e2d19fbc2b12b6f54a2489f7a47d13f1",
+      "layout": "source-compatibility",
+      "serviceSourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+      "serviceTreeSha256": "79cb7db223040b4b26da64f0b99aa9c8600f78f2f5ab5f4a8eb57af81bcf37b1",
+      "modules": [
+        {
+          "path": "dist/engineering/engineering-service.js",
+          "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+        },
+        {
+          "path": "dist/engineering/survey-service.js",
+          "sha256": "fa3d0a24f79cdd2b1d4ce856efc72b5689b91f54fc18b4c533707ca50e30f507"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "better-sqlite3",
+          "path": "node_modules/better-sqlite3/package.json",
+          "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+          "treeSha256": "db7aa1e3bf80efeb49e85c87dc0b9eff02a9cf77d2b962f822d5bec8c99c3123"
+        },
+        {
+          "name": "jszip",
+          "path": "node_modules/jszip/package.json",
+          "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+          "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+        },
+        {
+          "name": "pdfkit",
+          "path": "node_modules/pdfkit/package.json",
+          "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+          "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+        },
+        {
+          "name": "zod",
+          "path": "node_modules/zod/package.json",
+          "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+          "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+        },
+        {
+          "name": "better-sqlite3-native",
+          "path": "node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+          "sha256": "d7d8200bd691dc16c32a8f50da05a150f4a73adac90757f995151c820037d53d"
+        }
+      ]
+    },
+    "taskContinuity": {
+      "status": "passed",
+      "taskStates": [
+        "paused",
+        "waiting_user"
+      ],
+      "pendingInputs": 2,
+      "pendingQuestions": 1,
+      "drafts": 1,
+      "readableThreads": 2,
+      "preservedMessages": 2,
+      "draftSha256": "20b98f4c517d24ca720029805608e6823e3cc17d8e56dc8317d0cccca615ece2",
+      "baselineSha256": "3322d8c124e80ddbe36641deb5e4f1541c90d4fc86a396b8156ce046b4d90620",
+      "candidateReceiptStatus": "succeeded",
+      "scope": "Selected package TaskRunRepository and real document candidate tool, reopened in independent packaged Electron processes; no model request or external operation."
+    },
+    "scope": "Synthetic IN2 and CSV storage continuity. Seed uses frozen-source compatibility services with the official 0.7.0 Electron runtime and packaged SQLite ABI; both target readbacks use the frozen target services. This does not certify migration of arbitrary 0.7.0 schemas, field data, vendor interoperability, report/signature migration or live credential/plugin execution."
+  },
+  "tunnelConnectionReadiness": {
+    "attempts": 11,
+    "elapsedMs": 5087,
+    "provisioningAttempts": 1
+  },
+  "frozenManifestReadiness": {
+    "attempts": 1,
+    "elapsedMs": 413,
+    "manifestSha256": "e88148e53f4ebb55fdc96478f082a3e63970a8ce5a55f74d51ef03429e332dd0"
+  },
+  "strictNonceProbe": {
+    "nonceSha256": "3161ac2c4735dc8b9b272739d44c08f4ac8ae5bcb3ebbe2a9a7b601015aa26ab",
+    "strictProbeRequired": true
+  },
+  "installedIdentity": {
+    "version": "0.7.1",
+    "bundleId": "com.wangjiawei508.workgpt",
+    "signature": "verified",
+    "stapledNotarization": "verified",
+    "gatekeeper": "accepted",
+    "gatekeeperAssessments": "enabled",
+    "gatekeeperSource": "Notarized Developer ID",
+    "designatedRequirement": "designated => identifier \"com.wangjiawei508.workgpt\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = R35G7F4A9U"
+  },
+  "installedAsarSha256": "43955e280e72f213d47eddb010fdc7bc7b49a3db2a2fc28d60716e562e31495f",
+  "dataReadback": {
+    "schemaVersion": 1,
+    "mode": "verify",
+    "status": "passed",
+    "projects": 1,
+    "networks": 1,
+    "adjustments": 1,
+    "monitoringDatasets": 1,
+    "sourceSha256": "4281cc7a10673570756867e8c8665f22f82611839bd34c396a5eba9dbb89d9f0",
+    "serviceSource": "target-package",
+    "serviceIdentity": {
+      "schemaVersion": 1,
+      "packageVersion": "0.7.1",
+      "packageSourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+      "asarSha256": "43955e280e72f213d47eddb010fdc7bc7b49a3db2a2fc28d60716e562e31495f",
+      "layout": "asar-unpacked",
+      "serviceSourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+      "serviceTreeSha256": "79cb7db223040b4b26da64f0b99aa9c8600f78f2f5ab5f4a8eb57af81bcf37b1",
+      "modules": [
+        {
+          "path": "dist/engineering/engineering-service.js",
+          "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+        },
+        {
+          "path": "dist/engineering/survey-service.js",
+          "sha256": "fa3d0a24f79cdd2b1d4ce856efc72b5689b91f54fc18b4c533707ca50e30f507"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "better-sqlite3",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/package.json",
+          "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+          "treeSha256": "d1c916a254f3643ec5ada4f3b13c1b68ace55f209922e0c764d125340a3e3d29"
+        },
+        {
+          "name": "jszip",
+          "path": "app.asar.unpacked/kun/node_modules/jszip/package.json",
+          "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+          "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+        },
+        {
+          "name": "pdfkit",
+          "path": "app.asar.unpacked/kun/node_modules/pdfkit/package.json",
+          "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+          "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+        },
+        {
+          "name": "zod",
+          "path": "app.asar.unpacked/kun/node_modules/zod/package.json",
+          "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+          "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+        },
+        {
+          "name": "better-sqlite3-native",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+          "sha256": "2f7c2dfc1300f71cea381d868ba2347b23e91eb043b55fe8ab6c3f7e340e62e7"
+        }
+      ]
+    },
+    "taskContinuity": {
+      "status": "passed",
+      "taskStates": [
+        "paused",
+        "waiting_user"
+      ],
+      "pendingInputs": 2,
+      "pendingQuestions": 1,
+      "drafts": 1,
+      "readableThreads": 2,
+      "preservedMessages": 2,
+      "draftSha256": "20b98f4c517d24ca720029805608e6823e3cc17d8e56dc8317d0cccca615ece2",
+      "baselineSha256": "3322d8c124e80ddbe36641deb5e4f1541c90d4fc86a396b8156ce046b4d90620",
+      "candidateReceiptStatus": "succeeded",
+      "scope": "Selected package TaskRunRepository and real document candidate tool, reopened in independent packaged Electron processes; no model request or external operation."
+    },
+    "scope": "Synthetic IN2 and CSV storage continuity. Seed uses frozen-source compatibility services with the official 0.7.0 Electron runtime and packaged SQLite ABI; both target readbacks use the frozen target services. This does not certify migration of arbitrary 0.7.0 schemas, field data, vendor interoperability, report/signature migration or live credential/plugin execution."
+  },
+  "dataRestartReadback": {
+    "schemaVersion": 1,
+    "mode": "verify",
+    "status": "passed",
+    "projects": 1,
+    "networks": 1,
+    "adjustments": 1,
+    "monitoringDatasets": 1,
+    "sourceSha256": "4281cc7a10673570756867e8c8665f22f82611839bd34c396a5eba9dbb89d9f0",
+    "serviceSource": "target-package",
+    "serviceIdentity": {
+      "schemaVersion": 1,
+      "packageVersion": "0.7.1",
+      "packageSourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+      "asarSha256": "43955e280e72f213d47eddb010fdc7bc7b49a3db2a2fc28d60716e562e31495f",
+      "layout": "asar-unpacked",
+      "serviceSourceHead": "f103ea3f85c1fb54110520b8eb0dd7885bedf673",
+      "serviceTreeSha256": "79cb7db223040b4b26da64f0b99aa9c8600f78f2f5ab5f4a8eb57af81bcf37b1",
+      "modules": [
+        {
+          "path": "dist/engineering/engineering-service.js",
+          "sha256": "fcddd47f4d43c40af03fcaba558f0fc9b10f78bfc561fe035f3002af577d0497"
+        },
+        {
+          "path": "dist/engineering/survey-service.js",
+          "sha256": "fa3d0a24f79cdd2b1d4ce856efc72b5689b91f54fc18b4c533707ca50e30f507"
+        }
+      ],
+      "dependencies": [
+        {
+          "name": "better-sqlite3",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/package.json",
+          "sha256": "35f5841195912569932e7816ca09d03f6567a9c37a6668d4fdd450314d46e24b",
+          "treeSha256": "d1c916a254f3643ec5ada4f3b13c1b68ace55f209922e0c764d125340a3e3d29"
+        },
+        {
+          "name": "jszip",
+          "path": "app.asar.unpacked/kun/node_modules/jszip/package.json",
+          "sha256": "83569b5b130b5ec27ae281ed80420ad364baf1bf64cb82e6ac8fb891e1b4ec4c",
+          "treeSha256": "f43a168df7bc5bc7cdb72d60918ceebc3f2590fd0390aafd446b469c3ff227fd"
+        },
+        {
+          "name": "pdfkit",
+          "path": "app.asar.unpacked/kun/node_modules/pdfkit/package.json",
+          "sha256": "a4a1151ae3f3fdac9c6e24feb68d30b33809377263bf5bab9d6e8aa36983736b",
+          "treeSha256": "fe6f576bf60f12e3f710bdcb9dc2ad7cde763ca82378acc426e2ff1647418dc0"
+        },
+        {
+          "name": "zod",
+          "path": "app.asar.unpacked/kun/node_modules/zod/package.json",
+          "sha256": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
+          "treeSha256": "29cd82e0e6217d0b9470a23767f7f437d5ac089f94bdeaa3b1b0a6b48101e1b6"
+        },
+        {
+          "name": "better-sqlite3-native",
+          "path": "app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+          "sha256": "2f7c2dfc1300f71cea381d868ba2347b23e91eb043b55fe8ab6c3f7e340e62e7"
+        }
+      ]
+    },
+    "taskContinuity": {
+      "status": "passed",
+      "taskStates": [
+        "paused",
+        "waiting_user"
+      ],
+      "pendingInputs": 2,
+      "pendingQuestions": 1,
+      "drafts": 1,
+      "readableThreads": 2,
+      "preservedMessages": 2,
+      "draftSha256": "20b98f4c517d24ca720029805608e6823e3cc17d8e56dc8317d0cccca615ece2",
+      "baselineSha256": "3322d8c124e80ddbe36641deb5e4f1541c90d4fc86a396b8156ce046b4d90620",
+      "candidateReceiptStatus": "succeeded",
+      "scope": "Selected package TaskRunRepository and real document candidate tool, reopened in independent packaged Electron processes; no model request or external operation."
+    },
+    "scope": "Synthetic IN2 and CSV storage continuity. Seed uses frozen-source compatibility services with the official 0.7.0 Electron runtime and packaged SQLite ABI; both target readbacks use the frozen target services. This does not certify migration of arbitrary 0.7.0 schemas, field data, vendor interoperability, report/signature migration or live credential/plugin execution."
+  },
+  "configReferences": {
+    "status": "byte-preserved",
+    "kinds": [
+      "disabled MCP",
+      "plugin manifest reference",
+      "Skill text",
+      "inert credential reference"
+    ],
+    "scope": "Stored bytes only; updater acceptance exits before configuration activation. No real credential, plugin activation or complete catalog migration is certified."
+  },
+  "separateSentinelPreserved": true,
+  "feedRequests": {
+    "manifest": 2,
+    "zip": 1,
+    "rejected": 0,
+    "bytesServed": 444203555
+  },
+  "frozenManifestSha256": "e88148e53f4ebb55fdc96478f082a3e63970a8ce5a55f74d51ef03429e332dd0",
+  "nativeReportSha256": "51f4a29322ee1d2f84f6a9d33204eb72a7fd743ca661531f9e0ee75dfdfa7591"
+}
