@@ -1,10 +1,11 @@
 import { memo, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronUp, ExternalLink, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Copy, ExternalLink, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 
 export type CitationAuditStatus =
   | 'verified_active'
+  | 'verified_standard_clause_unindexed'
   | 'verified_public_kb'
   | 'superseded'
   | 'unverified_fabricated'
@@ -32,6 +33,7 @@ export type CitationAuditReport = {
   checkedPublicKb: boolean
   total: number
   verifiedActive: number
+  clauseUnindexed?: number
   verifiedPublicKb: number
   superseded: number
   unverifiedFabricated: number
@@ -41,15 +43,29 @@ export type CitationAuditReport = {
 
 const MAX_CACHE_ENTRIES = 120
 const auditCache = new Map<string, CitationAuditReport>()
+const expandedPrefCache = new Map<string, boolean>()
 
 export function clearCitationAuditUiCache(): void {
   auditCache.clear()
+  expandedPrefCache.clear()
+}
+
+const STATUS_SORT_ORDER: Record<CitationAuditStatus, number> = {
+  superseded: 0,
+  unverified_fabricated: 1,
+  verified_standard_clause_unindexed: 2,
+  verified_public_kb: 3,
+  verified_active: 4
+}
+
+function isIssueStatus(status: CitationAuditStatus): boolean {
+  return status === 'superseded' || status === 'unverified_fabricated'
 }
 
 /** Fast client-side pre-filter so normal answers never trigger runtime RPCs. */
 export function textMayContainStandardCitations(text: string): boolean {
   if (!text || text.length < 4) return false
-  if (/(?:GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|SL\/T|SL|CH\/T|CH|DB\d{2}|DG\/TJ)\s*\d/i.test(text)) {
+  if (/(?:T\/CECS|CECS|GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|CJ\/T|CJ|JGJ\/T|JGJ|JTG\/T|JTG|JTS\/T|JTS|JTJ|DL\/T|DL|YD\/T|SL\/T|SL|CH\/T|CH|DB\d{2}|DG\/TJ)\s*\d/i.test(text)) {
     return true
   }
   return /《[^《》\n]{3,48}?(?:规范|标准|规程|导则|指南|规定)/u.test(text)
@@ -59,6 +75,19 @@ function cacheKeyFor(text: string): string {
   const trimmed = text.trim()
   if (trimmed.length <= 256) return trimmed
   return `${trimmed.length}:${trimmed.slice(0, 128)}:${trimmed.slice(-128)}`
+}
+
+function copyTextForItem(item: CitationAuditItem): string | null {
+  if (item.status === 'unverified_fabricated') return null
+  if (item.status === 'superseded') {
+    if (!item.replacementCode) return null
+    return item.replacementTitle
+      ? `《${item.replacementTitle}》（${item.replacementCode}）`
+      : item.replacementCode
+  }
+  if (item.canonicalCitation) return item.canonicalCitation
+  if (item.normalizedCode) return item.normalizedCode
+  return null
 }
 
 export const CitationVerifyBadge = memo(function CitationVerifyBadge({
@@ -72,7 +101,12 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
   const [report, setReport] = useState<CitationAuditReport | null>(() =>
     key ? (auditCache.get(key) ?? null) : null
   )
-  const [expanded, setExpanded] = useState<boolean>(() => Boolean(report?.hasIssues))
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    if (key && expandedPrefCache.has(key)) return expandedPrefCache.get(key)!
+    return Boolean(report?.hasIssues)
+  })
+  const [showCleanInWarning, setShowCleanInWarning] = useState(false)
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null)
 
   useEffect(() => {
     if (!candidate || !key) {
@@ -82,7 +116,7 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
     const cached = auditCache.get(key)
     if (cached) {
       setReport(cached)
-      setExpanded(cached.hasIssues)
+      setExpanded(expandedPrefCache.has(key) ? expandedPrefCache.get(key)! : cached.hasIssues)
       return
     }
     let active = true
@@ -104,7 +138,7 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
         }
         auditCache.set(key, parsed)
         setReport(parsed)
-        setExpanded(parsed.hasIssues)
+        setExpanded(expandedPrefCache.has(key) ? expandedPrefCache.get(key)! : parsed.hasIssues)
       })
       .catch(() => {
         // Citation verification is strictly additive and must never disturb chat rendering.
@@ -116,7 +150,17 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
 
   if (!report || report.total === 0) return null
 
+  const sortedItems = [...report.items].sort(
+    (a, b) => (STATUS_SORT_ORDER[a.status] ?? 9) - (STATUS_SORT_ORDER[b.status] ?? 9)
+  )
+  const issueItems = sortedItems.filter((item) => isIssueStatus(item.status))
+  const cleanItems = sortedItems.filter((item) => !isIssueStatus(item.status))
+  const visibleItems = report.hasIssues && !showCleanInWarning && cleanItems.length > 0
+    ? issueItems
+    : sortedItems
+
   const issueCount = report.superseded + report.unverifiedFabricated
+  const clauseUnindexedCount = report.clauseUnindexed ?? report.items.filter((i) => i.status === 'verified_standard_clause_unindexed').length
   const verifiedCount = report.verifiedActive + report.verifiedPublicKb
   const warningParts = [
     report.superseded > 0
@@ -131,13 +175,42 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
         details: warningParts.join(' · '),
         defaultValue: `规范引用核验警示：${warningParts.join(' · ')}`
       })
-    : t('citationAuditVerifiedSummary', {
-        count: verifiedCount,
-        defaultValue: `规范引用已核验（${verifiedCount} 项）`
-      })
+    : clauseUnindexedCount > 0
+      ? t('citationAuditVerifiedWithUnindexedSummary', {
+          verified: verifiedCount + clauseUnindexedCount,
+          unindexed: clauseUnindexedCount,
+          defaultValue: `规范现行有效（${verifiedCount + clauseUnindexedCount} 项，其中 ${clauseUnindexedCount} 项条款待核对原文）`
+        })
+      : t('citationAuditVerifiedSummary', {
+          count: verifiedCount,
+          defaultValue: `规范引用已核验（${verifiedCount} 项）`
+        })
 
   const openPublicLink = (url: string): void => {
     void window.workwise?.openExternal?.(url)?.catch(() => undefined)
+  }
+
+  const copyCitation = (value: string, index: number): void => {
+    void navigator.clipboard?.writeText(value).then(() => {
+      setCopiedIndex(index)
+      window.setTimeout(() => {
+        setCopiedIndex((prev) => (prev === index ? null : prev))
+      }, 1_600)
+    }).catch(() => undefined)
+  }
+
+  const toggleExpanded = (): void => {
+    setExpanded((prev) => {
+      const next = !prev
+      if (key) {
+        if (expandedPrefCache.size >= MAX_CACHE_ENTRIES) {
+          const oldest = expandedPrefCache.keys().next().value
+          if (oldest) expandedPrefCache.delete(oldest)
+        }
+        expandedPrefCache.set(key, next)
+      }
+      return next
+    })
   }
 
   return (
@@ -145,7 +218,8 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
       data-testid="citation-verify-badge"
       data-status={report.hasIssues ? 'warning' : 'verified'}
       data-issue-count={issueCount}
-      className={`mt-2.5 rounded-xl border text-[12px] ${
+      data-clause-unindexed-count={clauseUnindexedCount}
+      className={`mt-2.5 overflow-hidden rounded-xl border text-[12px] ${
         report.hasIssues
           ? 'border-rose-300 bg-rose-50/90 text-rose-950 dark:border-rose-500/40 dark:bg-rose-950/35 dark:text-rose-100'
           : 'border-emerald-300/80 bg-emerald-50/75 text-emerald-950 dark:border-emerald-500/35 dark:bg-emerald-950/25 dark:text-emerald-100'
@@ -156,7 +230,7 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
         data-testid="citation-verify-toggle"
         aria-expanded={expanded}
         aria-label={summaryLabel}
-        onClick={() => setExpanded((prev) => !prev)}
+        onClick={toggleExpanded}
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
       >
         <span className="flex min-w-0 items-center gap-1.5 font-medium">
@@ -175,75 +249,119 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
       </button>
 
       {expanded ? (
-        <ul
-          data-testid="citation-verify-list"
-          className="divide-y divide-ds-border-muted/60 border-t border-current/10 bg-ds-card px-3 py-1 text-ds-ink"
-        >
-          {report.items.map((item, index) => {
-            const isSuperseded = item.status === 'superseded'
-            const isUnverified = item.status === 'unverified_fabricated'
-            const isKb = item.status === 'verified_public_kb'
-            const statusText = isSuperseded
-              ? t('citationAuditStatusSuperseded', '已废止')
-              : isUnverified
-                ? t('citationAuditStatusUnverified', '未核验')
-                : isKb
-                  ? t('citationAuditStatusPublicKb', '公开库匹配')
-                  : t('citationAuditStatusActive', '现行有效')
-            const tagClass = isSuperseded || isUnverified
-              ? 'bg-rose-600/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
-              : isKb
-                ? 'bg-sky-600/12 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
-                : 'bg-emerald-600/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+        <div className="border-t border-current/10 bg-ds-card text-ds-ink">
+          <ul
+            data-testid="citation-verify-list"
+            className="max-h-72 divide-y divide-ds-border-muted/60 overflow-y-auto px-3 py-1"
+          >
+            {visibleItems.map((item, index) => {
+              const isSuperseded = item.status === 'superseded'
+              const isUnverified = item.status === 'unverified_fabricated'
+              const isClauseUnindexed = item.status === 'verified_standard_clause_unindexed'
+              const isKb = item.status === 'verified_public_kb'
+              const statusText = isSuperseded
+                ? t('citationAuditStatusSuperseded', '已废止')
+                : isUnverified
+                  ? t('citationAuditStatusUnverified', '未核验')
+                  : isClauseUnindexed
+                    ? t('citationAuditStatusClauseUnindexed', '标准有效·条款待核对')
+                    : isKb
+                      ? t('citationAuditStatusPublicKb', '公开库匹配')
+                      : t('citationAuditStatusActive', '现行有效')
+              const tagClass = isSuperseded || isUnverified
+                ? 'bg-rose-600/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                : isClauseUnindexed
+                  ? 'bg-amber-600/12 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                  : isKb
+                    ? 'bg-sky-600/12 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+                    : 'bg-emerald-600/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+              const copyValue = copyTextForItem(item)
+              const copyActionLabel = isSuperseded && item.replacementCode
+                ? t('citationAuditCopyReplacement', '复制替代标准')
+                : t('citationAuditCopyCanonical', '复制标准写法')
 
-            return (
-              <li
-                key={`${item.normalizedCode ?? item.rawText}:${item.section ?? ''}:${index}`}
-                data-testid={`citation-verify-item-${item.status}`}
-                className="flex flex-col gap-1 py-2"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className={`inline-flex shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${tagClass}`}>
-                    {statusText}
-                  </span>
-                  <span
-                    className={`font-medium ${
-                      isSuperseded || isUnverified
-                        ? 'text-rose-700 underline decoration-rose-500/60 decoration-wavy underline-offset-2 dark:text-rose-300'
-                        : 'text-ds-ink'
-                    }`}
-                  >
-                    {item.canonicalCitation ?? item.rawText}
-                  </span>
-                  {item.replacementCode ? (
-                    <span className="inline-flex items-center rounded bg-emerald-600/12 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
-                      {t('citationAuditReplaceWith', {
-                        code: item.replacementCode,
-                        title: item.replacementTitle ?? '',
-                        defaultValue: `建议替换：${item.replacementCode}${item.replacementTitle ? `《${item.replacementTitle}》` : ''}`
-                      })}
+              return (
+                <li
+                  key={`${item.normalizedCode ?? item.rawText}:${item.section ?? ''}:${index}`}
+                  data-testid={`citation-verify-item-${item.status}`}
+                  className="flex flex-col gap-1 py-2"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`inline-flex shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${tagClass}`}>
+                      {statusText}
                     </span>
-                  ) : null}
-                  {item.publicUrl ? (
-                    <button
-                      type="button"
-                      onClick={() => openPublicLink(item.publicUrl!)}
-                      aria-label={t('citationAuditOpenPublicKb', {
-                        title: item.publicTitle ?? item.rawText,
-                        defaultValue: `查看官网知识库：${item.publicTitle ?? item.rawText}`
-                      })}
-                      className="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
+                    <span
+                      className={`font-medium ${
+                        isSuperseded || isUnverified
+                          ? 'text-rose-700 underline decoration-rose-500/60 decoration-wavy underline-offset-2 dark:text-rose-300'
+                          : 'text-ds-ink'
+                      }`}
                     >
-                      {t('citationAuditViewKb', '查看知识库')}
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  ) : null}
-                </div>
-                <p className="text-[11.5px] leading-5 text-ds-muted">{item.message}</p>
-              </li>
-            )
-          })}
-        </ul>
+                      {item.canonicalCitation ?? item.rawText}
+                    </span>
+                    {item.replacementCode ? (
+                      <span className="inline-flex items-center rounded bg-emerald-600/12 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                        {t('citationAuditReplaceWith', {
+                          code: item.replacementCode,
+                          title: item.replacementTitle ?? '',
+                          defaultValue: `建议替换：${item.replacementCode}${item.replacementTitle ? `《${item.replacementTitle}》` : ''}`
+                        })}
+                      </span>
+                    ) : null}
+                    {copyValue ? (
+                      <button
+                        type="button"
+                        data-testid={`citation-copy-${index}`}
+                        onClick={() => copyCitation(copyValue, index)}
+                        aria-label={`${copyActionLabel}：${copyValue}`}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+                      >
+                        {copiedIndex === index ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                            <span>{t('citationAuditCopied', '已复制')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" aria-hidden="true" />
+                            <span>{copyActionLabel}</span>
+                          </>
+                        )}
+                      </button>
+                    ) : null}
+                    {item.publicUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => openPublicLink(item.publicUrl!)}
+                        aria-label={t('citationAuditOpenPublicKb', {
+                          title: item.publicTitle ?? item.rawText,
+                          defaultValue: `查看官网知识库：${item.publicTitle ?? item.rawText}`
+                        })}
+                        className="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
+                      >
+                        {t('citationAuditViewKb', '查看知识库')}
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                  <p className="text-[11.5px] leading-5 text-ds-muted">{item.message}</p>
+                </li>
+              )
+            })}
+          </ul>
+          {report.hasIssues && cleanItems.length > 0 ? (
+            <button
+              type="button"
+              data-testid="citation-toggle-clean-items"
+              onClick={() => setShowCleanInWarning((prev) => !prev)}
+              className="flex w-full items-center justify-center gap-1 border-t border-ds-border-muted/60 px-3 py-1.5 text-[11px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            >
+              {showCleanInWarning
+                ? t('citationAuditHideCleanItems', { count: cleanItems.length, defaultValue: `收起其余 ${cleanItems.length} 项现行有效规范` })
+                : t('citationAuditShowCleanItems', { count: cleanItems.length, defaultValue: `展开其余 ${cleanItems.length} 项现行有效规范` })}
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   )

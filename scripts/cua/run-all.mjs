@@ -8,8 +8,20 @@ import * as scenario02 from './scenarios/02-scheme-drafting.mjs'
 import * as scenario03 from './scenarios/03-field-guidance.mjs'
 import * as scenario04 from './scenarios/04-v071-regression-qa.mjs'
 import * as scenario05 from './scenarios/05-v072-knowledge-citations.mjs'
+import * as scenario06 from './scenarios/06-v072-write-migration-adversarial.mjs'
+import * as scenario07 from './scenarios/07-v072-connector-lifecycle-and-workspaces.mjs'
+import * as scenario08 from './scenarios/08-v072-stress-en-dark-narrow-offline.mjs'
 
-const ALL_SCENARIOS = [scenario01, scenario02, scenario03, scenario04, scenario05]
+const ALL_SCENARIOS = [
+  scenario01,
+  scenario02,
+  scenario03,
+  scenario04,
+  scenario05,
+  scenario06,
+  scenario07,
+  scenario08
+]
 
 function readGitHead() {
   try {

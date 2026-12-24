@@ -108,4 +108,48 @@ describe('citation-verifier', () => {
     expect(out.publicKb.results.length).toBe(1)
     expect(out.offlineStandards.totalMatches).toBeGreaterThan(0)
   })
+
+  it('marks unindexed clauses on verified active standards softly instead of false-positive fabricated alarms', () => {
+    const report = verifyCitationsOffline(
+      '依据《工程测量标准》（GB 50026-2020）第 5.3.1 条及《建筑基坑支护技术规程》（JGJ 120-2012）第 4.1.1 条执行。'
+    )
+    expect(report.hasIssues).toBe(false)
+    expect(report.unverifiedFabricated).toBe(0)
+    expect(report.verifiedActive).toBe(1)
+    expect(report.clauseUnindexed).toBe(1)
+    const clauseItem = report.items.find((i) => i.normalizedCode === 'GB 50026-2020')
+    expect(clauseItem?.status).toBe('verified_standard_clause_unindexed')
+    expect(clauseItem?.canonicalCitation).toBe('《工程测量标准》（GB 50026-2020）第5.3.1条')
+  })
+
+  it('handles markdown formatting, revision editions, deduplication, and avoids false positives on engineering IDs', () => {
+    const messy = [
+      '本次复核对比了 **`GB 50026-2007`**、**《岩土工程勘察规范》**（GB 50021-2001（2009年版））以及 `JGJ 120-99`。',
+      '同时提及《城市轨道交通工程监测技术规范》与 GB 50911-2013（不应重复计数），以及团体标准 T/CECS 99999-2099。',
+      '普通字段：2026-12-24、钻孔 ZK12-03、环号 R320-R335、测点 DB1-1、里程 K12+345、内存 16GB 或 GB 64 不得误判。'
+    ].join('\n')
+
+    const report = verifyCitationsOffline(messy)
+    const codes = report.items.map((i) => i.normalizedCode)
+    expect(codes.filter((c) => c === 'GB 50911-2013')).toHaveLength(1)
+    expect(codes).toContain('GB 50026-2007')
+    expect(codes).toContain('GB 50021-2001(2009)')
+    expect(codes).toContain('JGJ 120-99')
+    expect(codes).toContain('T/CECS 99999-2099')
+    expect(codes).not.toContain('GB 64')
+    expect(codes).not.toContain('DB1-1')
+  })
+
+  it('extracts clauses following inline code/bold wrappers and English clause/section labels', () => {
+    const report = verifyCitationsOffline(
+      'Follow `JGJ 120-2012` clause 4.1.1 and `GB 50026-2020` 第 5.3.1 条 as well as **GB 50911-2013** section 7.2.1.'
+    )
+    const jgj = report.items.find((i) => i.normalizedCode === 'JGJ 120-2012')
+    const gb26 = report.items.find((i) => i.normalizedCode === 'GB 50026-2020')
+    const gb11 = report.items.find((i) => i.normalizedCode === 'GB 50911-2013')
+    expect(jgj).toMatchObject({ section: '4.1.1', status: 'verified_active' })
+    expect(gb26).toMatchObject({ section: '5.3.1', status: 'verified_standard_clause_unindexed' })
+    expect(gb11?.section).toBe('7.2.1')
+    expect(report.hasIssues).toBe(false)
+  })
 })

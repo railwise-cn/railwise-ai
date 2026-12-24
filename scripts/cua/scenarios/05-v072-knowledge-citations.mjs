@@ -349,24 +349,29 @@ export async function runScenario(options = {}) {
         const warningBadgeAudit = await driver.evaluate(`(() => {
           const badge = document.querySelector('[data-testid="citation-verify-badge"][data-status="warning"]');
           const text = badge?.innerText || '';
+          const visibleBefore = [...(badge?.querySelectorAll('[data-testid="citation-verify-list"] li') || [])].map((el) => el.getAttribute('data-testid'));
+          const cleanToggle = badge?.querySelector('[data-testid="citation-toggle-clean-items"]');
           return {
             issueCount: Number(badge?.getAttribute('data-issue-count') || '0'),
             autoExpanded: Boolean(badge?.querySelector('[data-testid="citation-verify-list"]')),
-            hasSupersededItem: Boolean(badge?.querySelector('[data-testid="citation-verify-item-superseded"]')),
-            hasFabricatedItem: Boolean(badge?.querySelector('[data-testid="citation-verify-item-unverified_fabricated"]')),
-            hasReplacementSuggestion: text.includes('GB 50026-2020'),
-            hasVerifiedActiveItem: Boolean(badge?.querySelector('[data-testid="citation-verify-item-verified_active"]'))
+            warningsPrioritizedFirst: visibleBefore.length === 2 && visibleBefore[0] === 'citation-verify-item-superseded' && visibleBefore[1] === 'citation-verify-item-unverified_fabricated',
+            hasCleanToggle: Boolean(cleanToggle),
+            hasReplacementSuggestion: text.includes('GB 50026-2020')
           };
         })()`)
+        // Click clean items toggle to verify all verified active items also expand cleanly
+        await driver.evaluate(`document.querySelector('[data-testid="citation-verify-badge"][data-status="warning"] [data-testid="citation-toggle-clean-items"]')?.click()`)
+        await driver.waitUntilSettled()
+        const hasVerifiedAfterExpand = await driver.evaluate(`Boolean(document.querySelector('[data-testid="citation-verify-badge"][data-status="warning"] [data-testid="citation-verify-item-verified_active"]'))`)
         record(
           'chat-citation-badge-red-warning-auto-expanded',
           warningBadgeAudit.issueCount === 2 &&
             warningBadgeAudit.autoExpanded &&
-            warningBadgeAudit.hasSupersededItem &&
-            warningBadgeAudit.hasFabricatedItem &&
+            warningBadgeAudit.warningsPrioritizedFirst &&
+            warningBadgeAudit.hasCleanToggle &&
             warningBadgeAudit.hasReplacementSuggestion &&
-            warningBadgeAudit.hasVerifiedActiveItem,
-          JSON.stringify(warningBadgeAudit)
+            hasVerifiedAfterExpand,
+          JSON.stringify({ ...warningBadgeAudit, hasVerifiedAfterExpand })
         )
         if (options.screenshots) await driver.captureScreenshot('05-chat-citation-warning-light')
 

@@ -8,6 +8,8 @@ import type { WriteInlineCompletionRequest } from '../../shared/write-inline-com
 import {
   buildKnowledgeQuery,
   clearWriteKnowledgeCache,
+  probeWriteKnowledgeBaseStatus,
+  refreshWriteKnowledgeBase,
   retrieveWriteKnowledgeContext,
   searchWriteKnowledge
 } from './write-knowledge-service'
@@ -148,12 +150,13 @@ describe('write-knowledge-service', () => {
     expect(keywords.join(' ')).not.toContain('方案.md')
   })
 
-  it('returns a directory and category summary for explicit KB list questions', async () => {
+  it('returns a clean directory summary without date-fragmented categories or excluded pages', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response([
       '# RailWise Knowledge Base Full Index',
-      '- [工程监测](https://kb.railwise.cn/monitoring) (工程监测) - 工程监测知识。',
-      '- [AI 工具](https://kb.railwise.cn/ai) (AI指南) - AI 工具知识。',
-      '- [项目案例](https://kb.railwise.cn/case) (案例) - 案例知识。'
+      '- [工程监测](https://kb.railwise.cn/monitoring) (engineering-method; searchable; 2026-07-09) - 工程监测知识。',
+      '- [AI 工具](https://kb.railwise.cn/ai) (ai-guide; searchable; 2026-07-10) - AI 工具知识。',
+      '- [工程知识地图](https://kb.railwise.cn/knowledge-map/) (landing; excluded; 2026-12-03) - 导航落地页。',
+      '- [项目案例](https://kb.railwise.cn/case) (case-study; callable; 2026-07-11) - 案例知识。'
     ].join('\n'), { status: 200 })))
 
     const result = await searchWriteKnowledge('RailWise KB 中有哪些知识库？', defaultWriteSettings().knowledgeBase)
@@ -161,10 +164,34 @@ describe('write-knowledge-service', () => {
     expect(result.source).toBe('static')
     expect(result.totalEntries).toBe(3)
     expect(result.snippets).toHaveLength(3)
+    expect(result.snippets.some((s) => s.url.includes('/knowledge-map'))).toBe(false)
     expect(result.categories).toEqual(expect.arrayContaining([
-      { name: '工程监测', count: 1 },
-      { name: 'AI指南', count: 1 },
-      { name: '案例', count: 1 }
+      { name: 'engineering-method', count: 1 },
+      { name: 'ai-guide', count: 1 },
+      { name: 'case-study', count: 1 }
     ]))
+  })
+
+  it('reports api status truthfully on probe and refresh when live /api/v1/search succeeds', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/api/v1/search')) {
+        return new Response(JSON.stringify({
+          results: [{
+            title: 'GB 50911-2013',
+            url: '/standards/gb50911/',
+            scope: 'engineering',
+            snippet: '城市轨道交通工程监测技术规范',
+            scores: { rerank: 0.99 }
+          }]
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response('# Index\n- [GB 50911](https://kb.railwise.cn/standards/gb50911/) (standard-brief; searchable) - 规范。', { status: 200 })
+    }))
+
+    const probed = await probeWriteKnowledgeBaseStatus(defaultWriteSettings().knowledgeBase)
+    expect(probed.state).toBe('api')
+
+    const refreshed = await refreshWriteKnowledgeBase(defaultWriteSettings().knowledgeBase)
+    expect(refreshed.state).toBe('api')
   })
 })

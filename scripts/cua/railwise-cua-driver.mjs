@@ -246,13 +246,14 @@ export class RailWiseCuaDriver {
       locale,
       theme,
       workspaceRoot: this.workspace,
+      appBehavior: { closeToTray: false, startMinimized: false, openAtLogin: false },
+      ...patch,
       write: {
         defaultWorkspaceRoot: this.workspace,
         activeWorkspaceRoot: this.workspace,
-        workspaces: [this.workspace]
+        workspaces: [this.workspace],
+        ...(patch.write ?? {})
       },
-      appBehavior: { closeToTray: false, startMinimized: false, openAtLogin: false },
-      ...patch,
       agents: {
         ...(patch.agents ?? {}),
         kun: {

@@ -162,16 +162,16 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
     }
   },
   '0.7.2': {
-    zh: '官方知识库全面连通、岩土规范扩至 23 部与全量规范引用自动核验标红：对话与写作直连 703 篇编译工程 Wiki，支持匿名只读 MCP 连接器与废止/编造标准实时警示。',
-    en: 'Federated public engineering KB (703+ docs), 23 offline surveying & geotech standards, anonymous read-only KB MCP connector, and automatic red-flag citation auditing in Chat & Writing.',
+    zh: '官方知识库（703 篇）全链路打通、离线岩土规范扩至 23 部，上线匿名只读 MCP 连接器与规范引用四态自动核验。',
+    en: 'Federated public KB (703+ docs), 23 offline geotech & survey standards, anonymous read-only MCP connector, and 4-state citation auditing.',
     sections: {
       zh: [
         {
           title: '官方工程知识库（703 篇）全链路修复与开放',
           items: [
-            '修复写作知识库默认接口地址至 kb.railwise.cn/api/v1/search，自动屏蔽非工程学习噪声并按复核等级加权。',
+            '修复写作知识库默认接口地址至 kb.railwise.cn/api/v1/search（旧版配置自动无感迁移），屏蔽非工程噪声并按复核等级加权。',
             '向对话与写作全工作台智能体开放 kb_search / kb_read_public_doc / kb_verify_citations 工具。',
-            '在「连接器」核心区上线 RailWise 知识库官方匿名只读 MCP（https://kb.railwise.cn/api/mcp），无需 Key 一键检查启用。'
+            '在「连接器」核心区上线 RailWise 知识库官方匿名只读 MCP（https://kb.railwise.cn/api/mcp），无需 Key 一键检查并实时同步启用状态。'
           ]
         },
         {
@@ -182,9 +182,10 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
           ]
         },
         {
-          title: '全量规范引用自动核验与标红防幻觉',
+          title: '规范引用四态自动核验与一键复制',
           items: [
-            '对话与写作助手输出规范编号或书名号规程时，底部自动核验现行有效性；命中已废止或未收录/疑编造标准时自动展开标红警示并给出替代版本建议。'
+            '自动区分「现行有效」「标准有效·条款待核对」「公开库匹配」「已废止/未核验」，实时拦截废止与编造标准，避免现行标准未收录条款误报。',
+            '警示卡片自动置顶异常规范并折叠有效条目，支持一键复制标准写法或替代规范，兼顾对话与窄栏写作助手体验。'
           ]
         }
       ],
@@ -192,9 +193,9 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
         {
           title: 'Federated Official Engineering KB (703+ Docs)',
           items: [
-            'Repaired Write KB endpoint to live kb.railwise.cn/api/v1/search with automatic non-engineering noise filtering and review-status weighting.',
+            'Migrated Write KB endpoint to live kb.railwise.cn/api/v1/search with automatic legacy config migration, noise filtering, and review weighting.',
             'Exposed kb_search, kb_read_public_doc, and kb_verify_citations across Chat, Writing, and Survey agents.',
-            'Promoted RailWise KB into Core Connectors with anonymous read-only MCP setup (https://kb.railwise.cn/api/mcp, 6 verified read-only tools).'
+            'Promoted RailWise KB into Core Connectors with anonymous read-only MCP setup (https://kb.railwise.cn/api/mcp, 6 verified read-only tools) and live card status.'
           ]
         },
         {
@@ -204,9 +205,10 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
           ]
         },
         {
-          title: 'Automatic Citation Verification & Red-Flag Alerts',
+          title: '4-State Automatic Citation Auditing & Copy',
           items: [
-            'Finished assistant responses citing standards automatically audit every code and titled standard, highlighting superseded editions with replacement versions and flagging unverified/fabricated citations.'
+            'Distinguishes active verified clauses, active standards with unindexed clauses, live public KB matches, and superseded/fabricated citations with zero false red alarms.',
+            'Prioritizes warnings at the top with one-click copy of canonical citations and replacement editions across Chat and narrow Write Assistant panes.'
           ]
         }
       ]

@@ -199,7 +199,7 @@ import {
   ensurePptMasterPythonEnv,
   getPptMasterPythonEnvStatus
 } from '../services/ppt-master-python-env'
-import { refreshWriteKnowledgeBase, searchWriteKnowledge } from '../services/write-knowledge-service'
+import { probeWriteKnowledgeBaseStatus, refreshWriteKnowledgeBase, searchWriteKnowledge } from '../services/write-knowledge-service'
 import {
   readDocumentSnapshot,
   searchWorkspaceDocuments,
@@ -3245,7 +3245,7 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   })
   ipcMain.handle('write:knowledge-base:status', async () => {
     const settings = await store.load()
-    return refreshWriteKnowledgeBase(settings.write.knowledgeBase)
+    return probeWriteKnowledgeBaseStatus(settings.write.knowledgeBase)
   })
   ipcMain.handle('write:knowledge-base:refresh', async () => {
     const settings = await store.load()

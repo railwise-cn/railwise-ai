@@ -91,11 +91,11 @@ export function ReadonlyConnectorSetup({ entry, onClose, onInstall, onChanged }:
       }
       const result = await window.workwise.testMcpServer(serverId, current.workspaceRoot)
       const updated = (await window.workwise.listMcpServers()).find(item => item.id === serverId)
+      await onChanged()
       setServer(updated)
       setConnected(mcpToolDiscoveryPassed(updated))
       if (result.state === 'connected' && result.authorized) setMessage('')
       else reportError(result.message, t('readonlyConnectorNotReady', '连接尚未就绪。请核对配置后再检查连接。'))
-      await onChanged()
     } catch (error) { reportError(error) }
     finally { setBusy(false) }
   }
@@ -107,12 +107,12 @@ export function ReadonlyConnectorSetup({ entry, onClose, onInstall, onChanged }:
       const current = (await window.workwise.listMcpServers()).find(item => item.id === serverId)
       if (!current) { setMessage(t('readonlyConnectorConfigChanged', '连接配置有变，请重新打开详情。')); return }
       const saved = await window.workwise.saveMcpServer({ config: { ...current, enabled: !server.enabled }, expectedRevision: current.revision, idempotencyKey: crypto.randomUUID() })
+      await onChanged()
       setServer(saved)
       setConnected(mcpToolDiscoveryPassed(saved))
       setMessage(saved.enabled
         ? t('readonlyConnectorEnabledNotice', '已启用只读工具。')
         : t('readonlyConnectorDisabledNotice', '已停用，重新启用前请检查连接。'))
-      await onChanged()
     } catch (error) { reportError(error) }
     finally { setBusy(false) }
   }

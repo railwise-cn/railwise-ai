@@ -1289,7 +1289,7 @@ export const SURVEY_STANDARD_CLAUSES: readonly SurveyStandardClause[] = [
 ]
 
 const STANDARD_CODE_PATTERN =
-  /(?<![A-Za-z0-9/])((?:DG\/TJ\s*\d{2}-\d{1,6}(?:-\d{4})?|(?:GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|SL\/T|SL|CH\/T|CH|DB\d{2}\/T|DB\d{2})\s*\d{1,6}(?:-(?:\d{4}|\d{2}))?(?:\(\d{4}(?:年版)?\))?)|LOCAL-RAIL-PROTECTION)(?![A-Za-z0-9/-])/gi
+  /(?<![A-Za-z0-9/])((?:DG\/TJ\s*\d{2}-\d{1,6}(?:-\d{4})?|T\/CECS\s*\d{1,6}(?:-(?:\d{4}|\d{2}))?|(?:JGJ\/T|JGJ|SL\/T|SL)\s*\d{1,6}(?:-(?:\d{4}|\d{2}))?(?:\(\d{4}(?:年版)?\))?|(?:GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|CJ\/T|CJ|JTG\/T|JTG|JTS\/T|JTS|JTJ|DL\/T|DL|YD\/T|CH\/T|CH|CECS|DB\d{2}\/T|DB\d{2})\s*\d{2,6}(?:-(?:\d{4}|\d{2}))?(?:\(\d{4}(?:年版)?\))?)|LOCAL-RAIL-PROTECTION)(?![A-Za-z0-9/-])/gi
 
 /** Normalize spacing, case and fullwidth separators in standard codes (e.g. `GB/T50308-2017` -> `GB/T 50308-2017`). */
 export function normalizeStandardCode(raw: string): string {
@@ -1307,7 +1307,7 @@ export function normalizeStandardCode(raw: string): string {
     const [, prefix, area, num, year] = shanghaiMatch
     return year ? `${prefix} ${area}-${num}-${year}` : `${prefix} ${area}-${num}`
   }
-  const match = cleaned.match(/^(GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|SL\/T|SL|CH\/T|CH|DB\d{2}\/T|DB\d{2})\s*(\d{1,6})(?:\s*-\s*(\d{4}|\d{2}))?(?:\s*\((\d{4})(?:年版)?\))?$/)
+  const match = cleaned.match(/^(T\/CECS|CECS|GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|CJ\/T|CJ|JGJ\/T|JGJ|JTG\/T|JTG|JTS\/T|JTS|JTJ|DL\/T|DL|YD\/T|SL\/T|SL|CH\/T|CH|DB\d{2}\/T|DB\d{2})\s*(\d{1,6})(?:\s*-\s*(\d{4}|\d{2}))?(?:\s*\((\d{4})(?:年版)?\))?$/)
   if (!match) return cleaned
   const [, prefix, num, year, revYear] = match
   const base = year ? `${prefix} ${num}-${year}` : `${prefix} ${num}`

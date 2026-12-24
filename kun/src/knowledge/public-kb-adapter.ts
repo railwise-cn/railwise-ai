@@ -353,7 +353,7 @@ export async function fetchPublicKbDocument(options: FetchPublicKbDocumentOption
     return { ok: false, slug, url: baseUrl, error: 'Invalid knowledge document slug.' }
   }
 
-  const docUrl = resolveSafePublicKbUrl(`/api/v1/doc/${encodeURI(slug)}`, baseUrl)
+  const docUrl = resolveSafePublicKbUrl(`/api/v1/doc/${encodeURI(slug)}?format=markdown`, baseUrl)
   if (!docUrl) {
     return { ok: false, slug, url: baseUrl, error: 'Blocked unsafe knowledge document URL.' }
   }

@@ -72,6 +72,7 @@ export type PublicKbSearchResponseV1 = z.infer<typeof PublicKbSearchResponseV1>
 
 export const CitationCheckStatusV1 = z.enum([
   'verified_active',
+  'verified_standard_clause_unindexed',
   'verified_public_kb',
   'superseded',
   'unverified_fabricated'
@@ -102,6 +103,7 @@ export const CitationAuditReportV1 = z.object({
   checkedPublicKb: z.boolean(),
   total: z.number().int().nonnegative(),
   verifiedActive: z.number().int().nonnegative(),
+  clauseUnindexed: z.number().int().nonnegative().default(0),
   verifiedPublicKb: z.number().int().nonnegative(),
   superseded: z.number().int().nonnegative(),
   unverifiedFabricated: z.number().int().nonnegative(),

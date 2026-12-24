@@ -90,9 +90,23 @@ describe('CitationVerifyBadge', () => {
     expect(badge?.getAttribute('data-status')).toBe('warning')
     expect(badge?.getAttribute('data-issue-count')).toBe('2')
     expect(container.querySelector('[data-testid="citation-verify-list"]')).not.toBeNull()
+    // Warning items render first; clean verified items are neatly folded behind toggle
+    const initialItems = [...container.querySelectorAll('[data-testid="citation-verify-list"] li')]
+    expect(initialItems).toHaveLength(2)
+    expect(initialItems[0]?.getAttribute('data-testid')).toBe('citation-verify-item-superseded')
+    expect(initialItems[1]?.getAttribute('data-testid')).toBe('citation-verify-item-unverified_fabricated')
+    // Superseded item has replacement copy button; unverified/fabricated item MUST NOT offer copy
+    expect(initialItems[0]?.querySelector('[data-testid^="citation-copy-"]')).not.toBeNull()
+    expect(initialItems[1]?.querySelector('[data-testid^="citation-copy-"]')).toBeNull()
     expect(container.textContent).toContain('GB 50026-2020')
     expect(container.textContent).toContain('已废止')
     expect(container.textContent).toContain('未核验')
+    // Clicking "展开其余 1 项现行有效规范" reveals clean items too
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="citation-toggle-clean-items"]')?.click()
+    })
+    expect(container.querySelectorAll('[data-testid="citation-verify-list"] li')).toHaveLength(3)
+    expect(container.querySelector('[data-testid="citation-verify-item-verified_active"]')).not.toBeNull()
   })
 
   it('renders collapsed green pill when all citations are verified active', async () => {
@@ -135,5 +149,55 @@ describe('CitationVerifyBadge', () => {
     })
     expect(container.querySelector('[data-testid="citation-verify-list"]')).not.toBeNull()
     expect(container.textContent).toContain('建筑基坑支护技术规程')
+  })
+
+  it('keeps unindexed clauses on verified active standards calm (non-warning) and supports one-click copy', async () => {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: JSON.stringify({
+        schemaVersion: 1,
+        catalogVersion: '2026.2',
+        checkedPublicKb: true,
+        total: 1,
+        verifiedActive: 0,
+        clauseUnindexed: 1,
+        verifiedPublicKb: 0,
+        superseded: 0,
+        unverifiedFabricated: 0,
+        hasIssues: false,
+        items: [
+          {
+            rawText: 'GB 50026-2020 第 5.3.1 条',
+            kind: 'standard_code',
+            normalizedCode: 'GB 50026-2020',
+            section: '5.3.1',
+            canonicalCitation: '《工程测量标准》（GB 50026-2020）第5.3.1条',
+            status: 'verified_standard_clause_unindexed',
+            message: '现行规范《工程测量标准》（GB 50026-2020）有效；离线核心条文库暂未收录第 5.3.1 条，请核对规范原文。'
+          }
+        ]
+      })
+    })
+
+    await act(async () => {
+      root.render(createElement(CitationVerifyBadge, { text: '参照 GB 50026-2020 第 5.3.1 条。' }))
+    })
+
+    const badge = container.querySelector('[data-testid="citation-verify-badge"]')
+    expect(badge?.getAttribute('data-status')).toBe('verified')
+    expect(badge?.getAttribute('data-clause-unindexed-count')).toBe('1')
+    expect(container.querySelector('[data-testid="citation-verify-list"]')).toBeNull()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="citation-verify-toggle"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="citation-verify-item-verified_standard_clause_unindexed"]')).not.toBeNull()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="citation-copy-0"]')?.click()
+    })
+    expect(writeText).toHaveBeenCalledWith('《工程测量标准》（GB 50026-2020）第5.3.1条')
   })
 })

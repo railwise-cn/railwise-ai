@@ -30,15 +30,22 @@ export interface VerifyCitationsOptions {
 }
 
 const BOOK_TITLE_STANDARD_PATTERN =
-  /《([^《》\n]{3,48}?(?:规范|标准|规程|导则|指南|规定)(?:\([^)\n]{1,16}\))?)》(?:\s*\(\s*([^()\n]{4,36}(?:\(\d{4}(?:年版)?\))?)\s*\))?(?:\s*第\s*([0-9]+(?:\.[0-9]+){0,3})\s*[条款表]?)?/gu
+  /《([^《》\n]{3,48}?(?:规范|标准|规程|导则|指南|规定)(?:\([^)\n]{1,16}\))?)》[*_`]*?(?:\s*\(\s*[*_`]*?([^()\n]{4,40}(?:\(\d{4}(?:年版)?\))?)[*_`]*?\s*\))?(?:\s*第\s*([0-9]+(?:\.[0-9]+){0,3})\s*[条款表]?)?/gu
 
 const CODE_WITH_SECTION_PATTERN =
-  /(?<![A-Za-z0-9/])((?:DG\/TJ\s*\d{2}-\d{1,6}(?:-\d{4})?|(?:GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|SL\/T|SL|CH\/T|CH|DB\d{2}\/T|DB\d{2})\s*\d{1,6}(?:-(?:\d{4}|\d{2}))?(?:\(\d{4}(?:年版)?\))?))(?:\s*[）)])?(?:\s*(?:第\s*([0-9]+(?:\.[0-9]+){0,3})\s*[条款表]?))?/gi
+  /(?<![A-Za-z0-9/])((?:DG\/TJ\s*\d{2}-\d{1,6}(?:-\d{4})?|T\/CECS\s*\d{1,6}(?:-(?:\d{4}|\d{2}))?|(?:JGJ\/T|JGJ|SL\/T|SL)\s*\d{1,6}(?:-(?:\d{4}|\d{2}))?(?:\(\d{4}(?:年版)?\))?|(?:GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|CJ\/T|CJ|JTG\/T|JTG|JTS\/T|JTS|JTJ|DL\/T|DL|YD\/T|CH\/T|CH|CECS|DB\d{2}\/T|DB\d{2})\s*\d{2,6}(?:-(?:\d{4}|\d{2}))?(?:\(\d{4}(?:年版)?\))?))(?:\s*[*_`）)]+)?(?:\s*(?:(?:第\s*([0-9]+(?:\.[0-9]+){0,3})\s*[条款表]?)|(?:(?:clause|section|article|§)\s*([0-9]+(?:\.[0-9]+){0,3}))))?/gi
+
+/** Ignore obvious non-standard memory/storage sizes like "GB 16" / "GB 256" when no year or 4+ digit code is given. */
+function isPlausibleStandardCode(code: string): boolean {
+  const m = code.match(/^GB\s+(\d+)$/)
+  if (m && m[1]!.length < 4) return false
+  return true
+}
 
 /** Fast pre-check so UI / hosts skip empty or non-regulatory text with zero overhead. */
 export function mayContainStandardCitations(text: string): boolean {
   if (!text || text.length < 4) return false
-  if (/(?:GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|JGJ\/T|JGJ|JTG\/T|JTG|SL\/T|SL|CH\/T|CH|DB\d{2}|DG\/TJ)\s*\d/i.test(text)) {
+  if (/(?:T\/CECS|CECS|GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|CJ\/T|CJ|JGJ\/T|JGJ|JTG\/T|JTG|JTS\/T|JTS|JTJ|DL\/T|DL|YD\/T|SL\/T|SL|CH\/T|CH|DB\d{2}|DG\/TJ)\s*\d/i.test(text)) {
     return true
   }
   return /《[^《》\n]{3,48}?(?:规范|标准|规程|导则|指南|规定)/u.test(text)
@@ -59,7 +66,7 @@ export function extractCitationsFromText(text: string): ExtractedCitationCandida
     const title = titleMatch[1]!.trim()
     const parenContent = titleMatch[2]?.trim()
     const sectionFromPattern = titleMatch[3]?.trim()
-    const codesInParen = parenContent ? extractStandardCodesFromText(parenContent) : []
+    const codesInParen = parenContent ? extractStandardCodesFromText(parenContent).filter(isPlausibleStandardCode) : []
 
     if (codesInParen.length > 0) {
       const code = codesInParen[0]!
@@ -97,13 +104,14 @@ export function extractCitationsFromText(text: string): ExtractedCitationCandida
   while ((codeMatch = CODE_WITH_SECTION_PATTERN.exec(normalizedText)) !== null) {
     const rawCode = codeMatch[1]!.trim()
     const code = normalizeStandardCode(rawCode)
-    const section = codeMatch[2]?.trim() || extractSectionFromCitation(codeMatch[0]!)
+    if (!isPlausibleStandardCode(code)) continue
+    const section = codeMatch[2]?.trim() || codeMatch[3]?.trim() || extractSectionFromCitation(codeMatch[0]!)
     const exactKey = `${code}|${section ?? ''}`
     if (seenCodes.has(exactKey) || (!section && seenCodes.has(`${code}|`))) continue
     seenCodes.add(exactKey)
     seenCodes.add(`${code}|`)
     results.push({
-      rawText: codeMatch[0]!.trim().replace(/[）)]$/, ''),
+      rawText: codeMatch[0]!.trim().replace(/[*_`）)]+$/, ''),
       kind: 'standard_code',
       normalizedCode: code,
       ...(section ? { section } : {})
@@ -146,14 +154,17 @@ function evaluateCandidateOffline(candidate: ExtractedCitationCandidate): Citati
       }
     }
     if (checked.standardFound && candidate.section) {
+      const title = checked.standard?.title ?? candidate.title ?? checked.normalizedCode
+      const canonical = formatCanonicalCitation(title, checked.normalizedCode, candidate.section)
       return {
         rawText: candidate.rawText,
         kind: 'standard_code',
         normalizedCode: checked.normalizedCode,
-        title: checked.standard?.title ?? candidate.title,
+        title,
         section: candidate.section,
-        status: 'unverified_fabricated',
-        message: checked.message
+        status: 'verified_standard_clause_unindexed',
+        canonicalCitation: canonical,
+        message: `现行规范《${title}》（${checked.normalizedCode}）有效；离线核心条文库暂未收录第 ${candidate.section} 条，请核对规范原文。`
       }
     }
     return {
@@ -171,7 +182,23 @@ function evaluateCandidateOffline(candidate: ExtractedCitationCandidate): Citati
   const title = candidate.title ?? candidate.rawText
   const byTitle = findSurveyStandardByTitle(title)
   if (byTitle.active) {
+    const checked = verifyStandardCitation({
+      code: byTitle.active.code,
+      ...(candidate.section ? { section: candidate.section } : {})
+    })
     const canonical = formatCanonicalCitation(byTitle.active.title, byTitle.active.code, candidate.section)
+    if (candidate.section && checked.status === 'not_found') {
+      return {
+        rawText: candidate.rawText,
+        kind: 'book_title',
+        normalizedCode: byTitle.active.code,
+        title: byTitle.active.title,
+        section: candidate.section,
+        status: 'verified_standard_clause_unindexed',
+        canonicalCitation: canonical,
+        message: `现行规范《${byTitle.active.title}》（${byTitle.active.code}）有效；离线核心条文库暂未收录第 ${candidate.section} 条，请核对规范原文。`
+      }
+    }
     return {
       rawText: candidate.rawText,
       kind: 'book_title',
@@ -180,7 +207,9 @@ function evaluateCandidateOffline(candidate: ExtractedCitationCandidate): Citati
       ...(candidate.section ? { section: candidate.section } : {}),
       status: 'verified_active',
       canonicalCitation: canonical,
-      message: `已匹配现行有效离线标准：${canonical}。`
+      message: checked.clause
+        ? checked.message
+        : `已匹配现行有效离线标准：${canonical}。`
     }
   }
   if (byTitle.superseded) {
@@ -207,13 +236,36 @@ function evaluateCandidateOffline(candidate: ExtractedCitationCandidate): Citati
   }
 }
 
+function deduplicateEvaluatedItems(items: CitationCheckItemV1[]): CitationCheckItemV1[] {
+  const out: CitationCheckItemV1[] = []
+  const seen = new Set<string>()
+  const codesWithSection = new Set(
+    items.filter((i) => i.normalizedCode && i.section).map((i) => i.normalizedCode!)
+  )
+  for (const item of items) {
+    if (item.normalizedCode && !item.section && codesWithSection.has(item.normalizedCode)) {
+      continue
+    }
+    const key = item.normalizedCode
+      ? `code:${item.normalizedCode}|${item.section ?? ''}`
+      : `title:${(item.title ?? item.rawText).replace(/\s+/g, '')}|${item.section ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+  }
+  return out
+}
+
 function summarizeReport(items: CitationCheckItemV1[], checkedPublicKb: boolean): CitationAuditReportV1 {
+  const deduped = deduplicateEvaluatedItems(items)
   let verifiedActive = 0
+  let clauseUnindexed = 0
   let verifiedPublicKb = 0
   let superseded = 0
   let unverifiedFabricated = 0
-  for (const item of items) {
+  for (const item of deduped) {
     if (item.status === 'verified_active') verifiedActive += 1
+    else if (item.status === 'verified_standard_clause_unindexed') clauseUnindexed += 1
     else if (item.status === 'verified_public_kb') verifiedPublicKb += 1
     else if (item.status === 'superseded') superseded += 1
     else unverifiedFabricated += 1
@@ -222,13 +274,14 @@ function summarizeReport(items: CitationCheckItemV1[], checkedPublicKb: boolean)
     schemaVersion: 1,
     catalogVersion: SURVEY_STANDARDS_CATALOG_VERSION,
     checkedPublicKb,
-    total: items.length,
+    total: deduped.length,
     verifiedActive,
+    clauseUnindexed,
     verifiedPublicKb,
     superseded,
     unverifiedFabricated,
     hasIssues: superseded > 0 || unverifiedFabricated > 0,
-    items
+    items: deduped
   }
 }
 
@@ -269,7 +322,7 @@ export async function verifyCitationsInText(
   options: VerifyCitationsOptions = {}
 ): Promise<CitationAuditReportV1> {
   const candidates = extractCitationsFromText(text)
-  const items = candidates.map(evaluateCandidateOffline)
+  const items = deduplicateEvaluatedItems(candidates.map(evaluateCandidateOffline))
   const checkPublicKb = options.checkPublicKb === true
   const maxPublicLookups = Math.max(0, Math.min(8, options.maxPublicLookups ?? 5))
 
@@ -280,11 +333,7 @@ export async function verifyCitationsInText(
   let lookups = 0
   for (let i = 0; i < items.length && lookups < maxPublicLookups; i += 1) {
     const current = items[i]!
-    // Do not try to "rescue" an explicitly missing clause on a known active standard.
     if (current.status !== 'unverified_fabricated') continue
-    if (current.section && current.normalizedCode && verifyStandardCitation({ code: current.normalizedCode }).standardFound) {
-      continue
-    }
     const query = current.normalizedCode ?? current.title
     if (!query) continue
     lookups += 1
@@ -298,9 +347,13 @@ export async function verifyCitationsInText(
     })
     const matched = kb.results.find((hit) => publicResultMatchesCitation(hit, current))
     if (matched) {
+      const canonical = current.normalizedCode && current.title
+        ? formatCanonicalCitation(current.title, current.normalizedCode, current.section)
+        : current.canonicalCitation
       items[i] = {
         ...current,
         status: 'verified_public_kb',
+        ...(canonical ? { canonicalCitation: canonical } : {}),
         publicUrl: matched.url,
         publicTitle: matched.title,
         reviewStatus: matched.reviewStatus,

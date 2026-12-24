@@ -154,5 +154,17 @@ describe('public-kb-adapter', () => {
 
     const badDoc = await fetchPublicKbDocument({ slug: '../etc/passwd' })
     expect(badDoc.ok).toBe(false)
+
+    const docFetch = vi.fn(async (url: string | URL) => new Response('# 地保监测\n正文', {
+      status: 200,
+      headers: { 'Content-Type': 'text/markdown; charset=utf-8' }
+    }))
+    const goodDoc = await fetchPublicKbDocument({
+      slug: 'scenarios/metro-protection-zone',
+      fetchImpl: docFetch as unknown as typeof fetch
+    })
+    expect(goodDoc.ok).toBe(true)
+    expect(String(docFetch.mock.calls[0]?.[0])).toBe('https://kb.railwise.cn/api/v1/doc/scenarios/metro-protection-zone?format=markdown')
+    expect(goodDoc.markdown).toContain('# 地保监测')
   })
 })

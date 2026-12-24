@@ -8,6 +8,7 @@ import {
   DEFAULT_WRITE_INLINE_LONG_COMPLETION_MIN_ACCEPT_SCORE,
   DEFAULT_WRITE_KNOWLEDGE_API_BASE_URL,
   DEFAULT_WRITE_KNOWLEDGE_PUBLIC_BASE_URL,
+  LEGACY_WRITE_KNOWLEDGE_API_BASE_URL,
   DEFAULT_WRITE_WORKSPACE_ROOT,
   normalizeWriteInlineCompletionModel,
   resolveWriteInlineCompletionApiKey,
@@ -139,8 +140,13 @@ export function normalizeWriteSettings(settings?: Partial<WriteSettingsV1> | nul
     knowledgeBase: {
       enabled: rawKnowledgeBase.enabled !== false,
       mode: 'hybrid',
-      apiBaseUrl: rawKnowledgeBase.apiBaseUrl?.trim() || DEFAULT_WRITE_KNOWLEDGE_API_BASE_URL,
-      publicBaseUrl: rawKnowledgeBase.publicBaseUrl?.trim() || DEFAULT_WRITE_KNOWLEDGE_PUBLIC_BASE_URL
+      apiBaseUrl: (() => {
+        const raw = rawKnowledgeBase.apiBaseUrl?.trim().replace(/\/+$/, '') ?? ''
+        return !raw || raw.toLowerCase() === LEGACY_WRITE_KNOWLEDGE_API_BASE_URL
+          ? DEFAULT_WRITE_KNOWLEDGE_API_BASE_URL
+          : raw
+      })(),
+      publicBaseUrl: rawKnowledgeBase.publicBaseUrl?.trim().replace(/\/+$/, '') || DEFAULT_WRITE_KNOWLEDGE_PUBLIC_BASE_URL
     },
     inlineCompletion: {
       enabled: rawInlineCompletion.enabled !== false,
