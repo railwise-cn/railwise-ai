@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type Re
 import { diffLines } from 'diff'
 import JSZip from 'jszip'
 import { parseDocument, stringify } from 'yaml'
-import { ArrowUpRight, CheckCircle2, ClipboardCheck, FileDown, FileSliders, History, Link2, MessageSquare, Sparkles, Upload, X } from 'lucide-react'
+import { ArrowUpRight, CheckCircle2, ClipboardCheck, FileDown, FileSliders, History, Link2, MessageSquare, ShieldCheck, Sparkles, Upload, X } from 'lucide-react'
+import { WriteCitationAuditPanel } from './WriteCitationAuditPanel'
 import { useTranslation } from 'react-i18next'
 import type {
   CommentDisposition,
@@ -27,7 +28,7 @@ import { useWriteDialogFocus } from './use-write-dialog-focus'
 type ReviewCommentMeta = ExpertReviewCommentMetadata
 type EnrichedComment = DocumentComment
 
-type Tool = 'properties' | 'links' | 'history' | 'comments' | 'ai'
+type Tool = 'properties' | 'links' | 'history' | 'comments' | 'citations' | 'ai'
 type Props = {
   workspaceRoot: string
   path: string
@@ -49,6 +50,8 @@ type Props = {
   onCommentsChange?: (comments: DocumentComment[]) => void
   /** Jumps the editor to a comment's anchor range when clicked in the drawer. */
   onFocusCommentAnchor?: (comment: DocumentComment) => void
+  /** Jumps the editor to a 1-based line number (e.g. from the Citation Audit panel). */
+  onJumpToLine?: (line: number) => void
 }
 
 export function replaceDocumentFrontmatter(content: string, raw: string): string {
@@ -313,7 +316,8 @@ export function WriteDocumentToolsPanel({
   onExportReviewResponseTable,
   focusedCommentRequest = null,
   onCommentsChange,
-  onFocusCommentAnchor
+  onFocusCommentAnchor,
+  onJumpToLine
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
@@ -470,6 +474,7 @@ export function WriteDocumentToolsPanel({
     { id: 'links', name: label('链接与关系', 'Links'), icon: Link2 },
     { id: 'history', name: label('历史', 'History'), icon: History },
     { id: 'comments', name: label('批注', 'Comments'), icon: MessageSquare },
+    { id: 'citations', name: label('全文规范体检', 'Citation Audit'), icon: ShieldCheck },
     ...(aiActionsSlot ? [{ id: 'ai' as const, name: label('AI 快捷动作', 'AI Quick Actions'), icon: Sparkles }] : [])
   ]
 
@@ -824,6 +829,14 @@ export function WriteDocumentToolsPanel({
             {busy ? <p role="status" className="py-3 text-[12px] text-ds-muted">{aiEditBusy ? label('正在生成修改建议…', 'Generating a suggestion…') : label('读取中…', 'Loading…')}</p> : null}
             {statusNotice ? <p role="status" className="mb-3 rounded-lg border border-emerald-300/60 bg-emerald-500/10 px-2.5 py-2 text-[11.5px] leading-5 text-emerald-800 dark:text-emerald-200">{statusNotice}</p> : null}
             {error ? <p role="alert" className="mb-3 whitespace-pre-wrap text-[12px] text-red-600 dark:text-red-300">{error}</p> : null}
+            {tool === 'citations' ? (
+              <WriteCitationAuditPanel
+                content={content}
+                readOnly={readOnly}
+                onChange={onChange}
+                onJumpToLine={onJumpToLine}
+              />
+            ) : null}
             {tool === 'ai' && aiActionsSlot ? (
               <div className="space-y-3">
                 <p className="text-[12px] leading-5 text-ds-muted">
@@ -1126,6 +1139,7 @@ export function WriteDocumentToolsPanel({
           <button
             key={id}
             type="button"
+            data-testid={`write-tool-${id}`}
             className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:bg-ds-hover hover:text-ds-ink ${tool === id ? 'bg-accent/12 text-accent' : 'text-ds-faint'}`}
             title={name}
             aria-label={name}

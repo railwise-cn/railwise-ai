@@ -510,6 +510,7 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_USAGE_TEMPLATE, ['GET']),
   compileEndpoint('/v1/knowledge/standards', ['GET'], []),
   compileEndpoint('/v1/knowledge/search', ['GET'], ['q', 'query', 'limit', 'domain', 'onlyReviewed']),
+  compileEndpoint('/v1/knowledge/doc', ['GET'], ['slug']),
   compileEndpoint('/v1/knowledge/verify-citations', ['POST'], [])
 ]
 

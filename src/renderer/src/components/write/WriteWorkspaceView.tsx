@@ -1972,6 +1972,7 @@ export function WriteWorkspaceView({
               selection={selection} readOnly={renderSafety.readOnly} saveRevision={saveRevision}
               onChange={setFileContent}
               onOpenFile={(path) => void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path)}
+              onJumpToLine={(line) => setScrollToLine({ line, token: Date.now() })}
               aiEditBusy={inlineEditInFlight}
               aiActionsSlot={(
                 <WriteDocumentAiActions

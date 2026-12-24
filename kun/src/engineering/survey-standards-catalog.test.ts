@@ -146,5 +146,27 @@ describe('survey-standards-catalog', () => {
       status: 'active',
       verified: true
     })
+
+    // All 10 expanded geotechnical & regional standards must have >= 3 quantitative clauses with tolerances
+    const expanded10 = [
+      'GB 50021-2001(2009)',
+      'GB 55003-2021',
+      'JGJ 120-2012',
+      'GB 50330-2013',
+      'JGJ 94-2008',
+      'JGJ 311-2013',
+      'DB33/T 1096-2014',
+      'DB33/T 1139-2017',
+      'DG/TJ 08-2001-2016',
+      'DB11/T 489-2016'
+    ]
+    expect(listed.totalClauses).toBeGreaterThanOrEqual(75)
+    for (const code of expanded10) {
+      const entry = listed.standards.find((s) => s.code === code)
+      expect(entry, `missing standard ${code}`).toBeDefined()
+      expect(entry!.clauseCount, `${code} should have >= 3 clauses`).toBeGreaterThanOrEqual(3)
+      const q = querySurveyStandards({ code })
+      expect(q.matches.some((m) => m.tolerances && Object.keys(m.tolerances).length > 0), `${code} should carry structured tolerances`).toBe(true)
+    }
   })
 })

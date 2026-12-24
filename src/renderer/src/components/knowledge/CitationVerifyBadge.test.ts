@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
+import { useChatStore } from '../../store/chat-store'
 import {
+  buildCitationFixPrompt,
   CitationVerifyBadge,
   clearCitationAuditUiCache,
   textMayContainStandardCitations
@@ -199,5 +201,116 @@ describe('CitationVerifyBadge', () => {
       container.querySelector<HTMLButtonElement>('[data-testid="citation-copy-0"]')?.click()
     })
     expect(writeText).toHaveBeenCalledWith('《工程测量标准》（GB 50026-2020）第5.3.1条')
+  })
+
+  it('dispatches one-click citation fix prompt via chat store and opens kb.railwise.cn docs in-app', async () => {
+    const sendMessage = vi.fn(async (_text: string, _mode?: string, _overrides?: { threadId?: string }) => true)
+    const openExternal = vi.fn(async () => undefined)
+    vi.stubGlobal('workwise', { openExternal })
+    useChatStore.setState({ busy: false, activeThreadId: 'thread-fix-1', sendMessage })
+
+    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
+      if (path === '/v1/knowledge/verify-citations') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            schemaVersion: 1,
+            catalogVersion: '2026.2',
+            checkedPublicKb: true,
+            total: 2,
+            verifiedActive: 0,
+            verifiedPublicKb: 1,
+            superseded: 1,
+            unverifiedFabricated: 0,
+            hasIssues: true,
+            items: [
+              {
+                rawText: 'GB 50026-2007',
+                kind: 'standard_code',
+                normalizedCode: 'GB 50026-2007',
+                status: 'superseded',
+                replacementCode: 'GB 50026-2020',
+                replacementTitle: '工程测量标准',
+                message: 'GB 50026-2007 已废止。'
+              },
+              {
+                rawText: 'CJJ/T 202-2013',
+                kind: 'standard_code',
+                normalizedCode: 'CJJ/T 202-2013',
+                status: 'verified_public_kb',
+                publicUrl: 'https://kb.railwise.cn/standards/cjjt-202-2013',
+                publicTitle: '城市轨道交通结构安全保护技术规范要点',
+                reviewStatus: 'reviewed',
+                message: '已在官网知识库命中。'
+              }
+            ]
+          })
+        }
+      }
+      if (path.startsWith('/v1/knowledge/doc?slug=')) {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            ok: true,
+            slug: 'standards/cjjt-202-2013',
+            url: 'https://kb.railwise.cn/standards/cjjt-202-2013',
+            markdown: '---\ntitle: 城市轨道交通结构安全保护技术规范要点\nreviewStatus: reviewed\n---\n\n# 控制保护区范围\n\n地下车站与隧道结构外边线外侧 50m 内。'
+          })
+        }
+      }
+      return { ok: false, status: 404, body: '' }
+    })
+
+    await act(async () => {
+      root.render(createElement(CitationVerifyBadge, { text: '依据 GB 50026-2007 与 CJJ/T 202-2013。' }))
+    })
+
+    const fixBtn = container.querySelector<HTMLButtonElement>('[data-testid="citation-fix-all-btn"]')
+    expect(fixBtn).not.toBeNull()
+    await act(async () => {
+      fixBtn?.click()
+    })
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    const [promptArg, , overrides] = sendMessage.mock.calls[0]!
+    expect(promptArg).toContain('GB 50026-2007')
+    expect(promptArg).toContain('GB 50026-2020')
+    expect(overrides).toEqual({ threadId: 'thread-fix-1' })
+
+    // Expand clean items and click "查看知识库" -> should open in-app drawer, NOT external browser
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="citation-toggle-clean-items"]')?.click()
+    })
+    const openKbBtn = container.querySelector<HTMLButtonElement>('[data-testid="citation-open-kb-1"]')
+    expect(openKbBtn).not.toBeNull()
+    await act(async () => {
+      openKbBtn?.click()
+    })
+    expect(openExternal).not.toHaveBeenCalled()
+    const drawer = container.querySelector('[data-testid="public-kb-doc-drawer"]')
+    expect(drawer).not.toBeNull()
+    expect(drawer?.textContent).toContain('地下车站与隧道结构外边线外侧 50m 内')
+    expect(buildCitationFixPrompt({
+      schemaVersion: 1,
+      catalogVersion: '2026.2',
+      checkedPublicKb: true,
+      total: 1,
+      verifiedActive: 0,
+      verifiedPublicKb: 0,
+      superseded: 1,
+      unverifiedFabricated: 0,
+      hasIssues: true,
+      items: [{
+        rawText: 'JGJ 120-99',
+        kind: 'standard_code',
+        normalizedCode: 'JGJ 120-99',
+        status: 'superseded',
+        replacementCode: 'JGJ 120-2012',
+        replacementTitle: '建筑基坑支护技术规程',
+        message: '已废止'
+      }]
+    }, false)).toContain('JGJ 120-2012')
+    vi.unstubAllGlobals()
   })
 })

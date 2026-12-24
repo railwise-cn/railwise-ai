@@ -162,53 +162,55 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
     }
   },
   '0.7.2': {
-    zh: '官方知识库（703 篇）全链路打通、离线岩土规范扩至 23 部，上线匿名只读 MCP 连接器与规范引用四态自动核验。',
-    en: 'Federated public KB (703+ docs), 23 offline geotech & survey standards, anonymous read-only MCP connector, and 4-state citation auditing.',
+    zh: '「工程知识库 · 睿典」独立工作台首秀、应用内 Markdown 原文阅读、写作全文规范体检与行内一键替换、对话一键按现行规范修正，全工作台开放联邦检索。',
+    en: 'Introducing the Engineering Knowledge Base workbench, in-app Markdown reader, Write full-document citation audit & in-place replace, 1-click Chat citation fix, and full-workbench KB tools.',
     sections: {
       zh: [
         {
-          title: '官方工程知识库（703 篇）全链路修复与开放',
+          title: '工程知识库 · 睿典工作台与应用内阅读器',
           items: [
-            '修复写作知识库默认接口地址至 kb.railwise.cn/api/v1/search（旧版配置自动无感迁移），屏蔽非工程噪声并按复核等级加权。',
-            '向对话与写作全工作台智能体开放 kb_search / kb_read_public_doc / kb_verify_citations 工具。',
+            '左侧导航新增独立「知识库」入口，一站式联邦检索 23 部离线核心规范（80+ 量化条款与限值标签）、703+ 篇 kb.railwise.cn 官方百科与 12 项废止替代对照。',
+            '点击官方知识库条目或引用胶囊直接在应用内打开洁净 Markdown 原文阅读器，支持「带此资料提问」与「一键插入当前写作文档」。',
             '在「连接器」核心区上线 RailWise 知识库官方匿名只读 MCP（https://kb.railwise.cn/api/mcp），无需 Key 一键检查并实时同步启用状态。'
           ]
         },
         {
-          title: '离线岩土与地方规范扩库（13 → 23 部）',
+          title: '写作全文规范体检与对话一键修正闭环',
           items: [
-            '新增 GB 50021-2001(2009)、GB 55003-2021、JGJ 120-2012、GB 50330-2013、JGJ 94-2008、JGJ 311-2013 等核心岩土/基坑/边坡规范。',
-            '补齐浙江（DB33/T 1096、DB33/T 1139）、上海（DG/TJ 08-2001-2016）、北京（DB11/T 489-2016）地方基坑与地保规程及 12 项废止替代映射。'
+            '写作工具栏新增「全文规范体检」面板：自动扫描整篇方案/报告，精准定位废止与未核验规范所在行号，支持行号跳转与单条/一键全部替换为现行标准。',
+            '对话与写作助手的规范引用核验警示条新增「一键按现行规范修正」主按钮，直接下发修订指令重生成合规正文。',
+            '自动区分「现行有效」「标准有效·条款待核对」「公开库匹配」「已废止/未核验」四态，避免现行标准未收录条款误报。'
           ]
         },
         {
-          title: '规范引用四态自动核验与一键复制',
+          title: '全工作台智能体工具开放与岩土规范量化扩库',
           items: [
-            '自动区分「现行有效」「标准有效·条款待核对」「公开库匹配」「已废止/未核验」，实时拦截废止与编造标准，避免现行标准未收录条款误报。',
-            '警示卡片自动置顶异常规范并折叠有效条目，支持一键复制标准写法或替代规范，兼顾对话与窄栏写作助手体验。'
+            '向对话、Plan 规划、写作助手与测量内业（Survey AI）全工作台开放 kb_search / kb_read_public_doc / kb_verify_citations 并行只读工具链。',
+            '离线岩土与地方规范扩至 23 部，补齐 GB 50021、GB 55003、JGJ 120、GB 50330、JGJ 94、JGJ 311 及浙/沪/京地方规程 3–5 条量化控制限值。'
           ]
         }
       ],
       en: [
         {
-          title: 'Federated Official Engineering KB (703+ Docs)',
+          title: 'Engineering Knowledge Base & In-App Reader',
           items: [
-            'Migrated Write KB endpoint to live kb.railwise.cn/api/v1/search with automatic legacy config migration, noise filtering, and review weighting.',
-            'Exposed kb_search, kb_read_public_doc, and kb_verify_citations across Chat, Writing, and Survey agents.',
-            'Promoted RailWise KB into Core Connectors with anonymous read-only MCP setup (https://kb.railwise.cn/api/mcp, 6 verified read-only tools) and live card status.'
+            'New top-level Knowledge Base workbench unifying 23 offline standards (80+ quantitative clauses with tolerance chips), 703+ live kb.railwise.cn docs, and 12 superseded replacements.',
+            'Built-in clean Markdown reader drawer with one-click Ask in Chat and Insert into active Write document.',
+            'Anonymous read-only RailWise KB MCP connector (https://kb.railwise.cn/api/mcp, 6 verified tools) in Core Connectors with live status sync.'
           ]
         },
         {
-          title: 'Expanded Offline Geotechnical & Regional Standards (13 → 23)',
+          title: 'Write Full-Document Citation Audit & 1-Click Fix',
           items: [
-            'Added GB 50021-2001(2009), GB 55003-2021, JGJ 120-2012, GB 50330-2013, JGJ 94-2008, JGJ 311-2013 plus Zhejiang/Shanghai/Beijing regional regulations and 12 superseded mappings.'
+            'New Write Studio Citation Audit tool scans the full document, pinpoints exact 1-based line numbers, and offers one-click single or bulk replacement of superseded codes.',
+            'Chat & Write Assistant citation warning banners include a one-click "Fix citations" action plus four-state verification with zero false red alarms.'
           ]
         },
         {
-          title: '4-State Automatic Citation Auditing & Copy',
+          title: 'Full-Workbench Agent Tools & Quantitative Geotech Clauses',
           items: [
-            'Distinguishes active verified clauses, active standards with unindexed clauses, live public KB matches, and superseded/fabricated citations with zero false red alarms.',
-            'Prioritizes warnings at the top with one-click copy of canonical citations and replacement editions across Chat and narrow Write Assistant panes.'
+            'Enabled parallel read-only kb_search, kb_read_public_doc, and kb_verify_citations across Chat, Plan mode, Writing, and Survey AI.',
+            'Expanded all 10 newly added geotechnical and regional standards (Zhejiang/Shanghai/Beijing) with 3–5 quantitative tolerance clauses each.'
           ]
         }
       ]

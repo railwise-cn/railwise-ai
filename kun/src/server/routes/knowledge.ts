@@ -5,8 +5,8 @@ import { isAuthorized } from '../auth.js'
 import { jsonResponse } from '../response.js'
 import { readJsonBody } from '../read-json-body.js'
 import { ERRORS } from './runtime-error.js'
-import { listSurveyStandards, querySurveyStandards } from '../../engineering/survey-standards-catalog.js'
-import { searchPublicKb } from '../../knowledge/public-kb-adapter.js'
+import { listSurveyStandards, querySurveyStandards, SURVEY_STANDARD_CLAUSES } from '../../engineering/survey-standards-catalog.js'
+import { fetchPublicKbDocument, searchPublicKb } from '../../knowledge/public-kb-adapter.js'
 import { verifyCitationsInText } from '../../knowledge/citation-verifier.js'
 
 const verifyCitationsBodySchema = z.object({
@@ -21,7 +21,12 @@ function authorize(request: Request, runtime: ServerRuntime): boolean {
 export function registerKnowledgeRoutes(router: Router, runtime: ServerRuntime): void {
   router.add('GET', '/v1/knowledge/standards', async (request) => {
     if (!authorize(request, runtime)) return ERRORS.unauthorized()
-    return jsonResponse(listSurveyStandards())
+    const summary = listSurveyStandards()
+    const standardsWithClauses = summary.standards.map((std) => ({
+      ...std,
+      clauses: SURVEY_STANDARD_CLAUSES.filter((c) => c.code === std.code)
+    }))
+    return jsonResponse({ ...summary, standards: standardsWithClauses })
   })
 
   router.add('GET', '/v1/knowledge/search', async (request) => {
@@ -35,9 +40,18 @@ export function registerKnowledgeRoutes(router: Router, runtime: ServerRuntime):
     const onlyReviewed = url.searchParams.get('onlyReviewed') === 'true'
     const [publicKb, offlineStandards] = await Promise.all([
       searchPublicKb({ query, limit, domain, onlyReviewed }),
-      Promise.resolve(querySurveyStandards({ query, limit: Math.min(6, limit) }))
+      Promise.resolve(querySurveyStandards({ query, limit: Math.min(10, limit) }))
     ])
     return jsonResponse({ query, publicKb, offlineStandards })
+  })
+
+  router.add('GET', '/v1/knowledge/doc', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const url = new URL(request.url)
+    const slug = (url.searchParams.get('slug') ?? '').trim()
+    if (!slug) return ERRORS.validation('query parameter `slug` is required')
+    const doc = await fetchPublicKbDocument({ slug })
+    return jsonResponse(doc, doc.ok ? 200 : 502)
   })
 
   router.add('POST', '/v1/knowledge/verify-citations', async (request) => {

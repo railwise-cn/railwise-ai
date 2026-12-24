@@ -354,8 +354,18 @@ export async function fetchPublicKbDocument(options: FetchPublicKbDocumentOption
   }
 
   const docUrl = resolveSafePublicKbUrl(`/api/v1/doc/${encodeURI(slug)}?format=markdown`, baseUrl)
+  const canonicalFallbackUrl = resolveSafePublicKbUrl(`/${encodeURI(slug)}/`, baseUrl) ?? baseUrl
   if (!docUrl) {
     return { ok: false, slug, url: baseUrl, error: 'Blocked unsafe knowledge document URL.' }
+  }
+
+  const resolveCanonicalFromMarkdown = (md: string): string => {
+    const match = md.match(/^---[\s\S]*?^canonicalUrl:\s*['"]?([^\s'"]+)['"]?[\s\S]*?^---/m)
+    if (match?.[1]) {
+      const safe = resolveSafePublicKbUrl(match[1], baseUrl)
+      if (safe) return safe
+    }
+    return canonicalFallbackUrl
   }
 
   try {
@@ -365,7 +375,7 @@ export async function fetchPublicKbDocument(options: FetchPublicKbDocumentOption
       signal: AbortSignal.timeout(timeoutMs)
     })
     if (!response.ok) {
-      return { ok: false, slug, url: docUrl, error: `HTTP ${response.status}` }
+      return { ok: false, slug, url: canonicalFallbackUrl, error: `HTTP ${response.status}` }
     }
     const contentType = response.headers.get('content-type') ?? ''
     const raw = await response.text()
@@ -377,17 +387,20 @@ export async function fetchPublicKbDocument(options: FetchPublicKbDocumentOption
           : typeof json.content === 'string'
             ? json.content
             : raw
-        return { ok: true, slug, url: docUrl, contentType, markdown: markdown.slice(0, 64_000) }
+        const canonical = typeof json.canonicalUrl === 'string'
+          ? (resolveSafePublicKbUrl(json.canonicalUrl, baseUrl) ?? resolveCanonicalFromMarkdown(markdown))
+          : resolveCanonicalFromMarkdown(markdown)
+        return { ok: true, slug, url: canonical, contentType, markdown: markdown.slice(0, 64_000) }
       } catch {
-        return { ok: true, slug, url: docUrl, contentType, markdown: raw.slice(0, 64_000) }
+        return { ok: true, slug, url: resolveCanonicalFromMarkdown(raw), contentType, markdown: raw.slice(0, 64_000) }
       }
     }
-    return { ok: true, slug, url: docUrl, contentType, markdown: raw.slice(0, 64_000) }
+    return { ok: true, slug, url: resolveCanonicalFromMarkdown(raw), contentType, markdown: raw.slice(0, 64_000) }
   } catch (error) {
     return {
       ok: false,
       slug,
-      url: docUrl,
+      url: canonicalFallbackUrl,
       error: error instanceof Error ? error.message : 'Failed to fetch public KB document'
     }
   }

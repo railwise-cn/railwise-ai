@@ -165,6 +165,7 @@ describe('public-kb-adapter', () => {
     })
     expect(goodDoc.ok).toBe(true)
     expect(String(docFetch.mock.calls[0]?.[0])).toBe('https://kb.railwise.cn/api/v1/doc/scenarios/metro-protection-zone?format=markdown')
+    expect(goodDoc.url).toBe('https://kb.railwise.cn/scenarios/metro-protection-zone/')
     expect(goodDoc.markdown).toContain('# 地保监测')
   })
 })

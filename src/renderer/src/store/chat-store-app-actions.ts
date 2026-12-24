@@ -35,6 +35,7 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
   | 'openWrite'
   | 'openSettings'
   | 'openPlugins'
+  | 'openKnowledge'
   | 'openClaw'
   | 'openSchedule'
   | 'openFlow'
@@ -126,6 +127,10 @@ export function createAppActions(options: CreateAppActionsOptions): Pick<
         pluginHostRoute: host ?? (state.route === 'claw' ? 'claw' : 'chat'),
         pluginConnectorTarget: connector ?? null
       })),
+
+    openKnowledge: () => {
+      set({ route: 'knowledge' })
+    },
 
     openClaw: () => {
       set({ route: 'claw' })

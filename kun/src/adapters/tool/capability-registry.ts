@@ -26,7 +26,7 @@ export type CapabilityToolSpec = {
   providerKind: ToolProviderKind
 }
 
-const PLAN_MODE_ALLOWED_TOOL_NAMES = new Set([
+export const PLAN_MODE_ALLOWED_TOOL_NAMES = new Set([
   'read',
   'grep',
   'find',
@@ -38,6 +38,10 @@ const PLAN_MODE_ALLOWED_TOOL_NAMES = new Set([
   'survey_read_evidence',
   'standard_query',
   'tool_norm_cite',
+  'kb_search',
+  'kb_read_public_doc',
+  'kb_verify_citations',
+  'kb_list_offline_standards',
   'read_skill_resource',
   'list_attachment_sections',
   'search_attachment',

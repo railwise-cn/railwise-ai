@@ -160,6 +160,7 @@ function buildHarness(overrides: Partial<ChatState> = {}): Harness {
     selectWriteThread: async () => undefined,
     openSettings: () => undefined,
     openPlugins: () => undefined,
+    openKnowledge: () => undefined,
     openClaw: () => undefined,
     refreshClawChannels: async () => undefined,
     addClawChannel: async () => undefined,

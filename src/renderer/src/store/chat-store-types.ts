@@ -104,7 +104,7 @@ export type SettingsRouteSection =
   | 'shortcuts'
   | 'claw'
   | 'help'
-export type AppRoute = 'chat' | 'write' | 'design' | 'flow' | 'tasks' | 'settings' | 'plugins' | 'claw' | 'schedule' | 'engineering'
+export type AppRoute = 'chat' | 'write' | 'design' | 'flow' | 'tasks' | 'settings' | 'plugins' | 'knowledge' | 'claw' | 'schedule' | 'engineering'
 export type PluginHostRoute = 'chat' | 'claw'
 export type ConnectorProviderRoute = 'lark' | 'dingtalk' | 'browser-skill'
 
@@ -213,6 +213,7 @@ export type ChatState = {
   selectWriteThread: (threadId: string, workspaceRoot?: string, filePath?: string | null) => Promise<void>
   openSettings: (section?: SettingsRouteSection) => void
   openPlugins: (host?: PluginHostRoute, connector?: ConnectorProviderRoute) => void
+  openKnowledge: () => void
   openClaw: () => void
   openSchedule: () => void
   openFlow: (filter?: 'scheduled') => void

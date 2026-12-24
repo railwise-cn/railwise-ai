@@ -1,7 +1,9 @@
 import { memo, useEffect, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, ChevronUp, Copy, ExternalLink, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { BookOpen, Check, ChevronDown, ChevronUp, Copy, ExternalLink, ShieldAlert, ShieldCheck, Wand2 } from 'lucide-react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
+import { useChatStore } from '../../store/chat-store'
+import { PublicKbDocDrawer, slugFromPublicKbUrl, type PublicKbDocRequest } from './PublicKbDocDrawer'
 
 export type CitationAuditStatus =
   | 'verified_active'
@@ -90,12 +92,37 @@ function copyTextForItem(item: CitationAuditItem): string | null {
   return null
 }
 
+export function buildCitationFixPrompt(report: CitationAuditReport, zh: boolean): string {
+  const supersededLines = report.items
+    .filter((i) => i.status === 'superseded')
+    .map((i) =>
+      zh
+        ? `- 将已废止规范 ${i.normalizedCode ?? i.rawText} 替换为现行有效版本 ${i.replacementCode ? `《${i.replacementTitle ?? ''}》（${i.replacementCode}）` : '现行标准'}`
+        : `- Replace superseded standard ${i.normalizedCode ?? i.rawText} with ${i.replacementCode ?? 'current edition'}`
+    )
+  const unverifiedLines = report.items
+    .filter((i) => i.status === 'unverified_fabricated')
+    .map((i) =>
+      zh
+        ? `- 核实或删除未收录/疑编造标准「${i.normalizedCode ?? i.rawText}」（严禁凭记忆编造编号或条文）`
+        : `- Verify or remove unverified standard "${i.normalizedCode ?? i.rawText}" (do not fabricate clauses)`
+    )
+  const items = [...supersededLines, ...unverifiedLines].join('\n')
+  return zh
+    ? `请按现行有效工程规范修订上一条回答中的不合规引用，并直接输出修正后的合规正文：\n${items}`
+    : `Please revise the previous answer to fix the flagged standard citations and output the corrected compliant text:\n${items}`
+}
+
 export const CitationVerifyBadge = memo(function CitationVerifyBadge({
   text
 }: {
   text: string
 }): ReactElement | null {
-  const { t } = useTranslation('common')
+  const { t, i18n } = useTranslation('common')
+  const zh = i18n.language.startsWith('zh')
+  const chatBusy = useChatStore((s) => s.busy)
+  const sendMessage = useChatStore((s) => s.sendMessage)
+  const activeThreadId = useChatStore((s) => s.activeThreadId)
   const candidate = textMayContainStandardCitations(text)
   const key = candidate ? cacheKeyFor(text) : ''
   const [report, setReport] = useState<CitationAuditReport | null>(() =>
@@ -107,6 +134,7 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
   })
   const [showCleanInWarning, setShowCleanInWarning] = useState(false)
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null)
+  const [previewDoc, setPreviewDoc] = useState<PublicKbDocRequest | null>(null)
 
   useEffect(() => {
     if (!candidate || !key) {
@@ -186,8 +214,29 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
           defaultValue: `规范引用已核验（${verifiedCount} 项）`
         })
 
-  const openPublicLink = (url: string): void => {
-    void window.workwise?.openExternal?.(url)?.catch(() => undefined)
+  const openPublicLink = (item: CitationAuditItem): void => {
+    if (!item.publicUrl) return
+    const slug = slugFromPublicKbUrl(item.publicUrl)
+    if (slug) {
+      setPreviewDoc({
+        slug,
+        title: item.publicTitle ?? item.rawText,
+        url: item.publicUrl,
+        reviewStatus: item.reviewStatus
+      })
+      return
+    }
+    void window.workwise?.openExternal?.(item.publicUrl)?.catch(() => undefined)
+  }
+
+  const handleRequestFix = (): void => {
+    if (chatBusy || !report?.hasIssues) return
+    const fixPrompt = buildCitationFixPrompt(report, zh)
+    void sendMessage(
+      fixPrompt,
+      undefined,
+      activeThreadId ? { threadId: activeThreadId } : undefined
+    )
   }
 
   const copyCitation = (value: string, index: number): void => {
@@ -225,28 +274,42 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
           : 'border-emerald-300/80 bg-emerald-50/75 text-emerald-950 dark:border-emerald-500/35 dark:bg-emerald-950/25 dark:text-emerald-100'
       }`}
     >
-      <button
-        type="button"
-        data-testid="citation-verify-toggle"
-        aria-expanded={expanded}
-        aria-label={summaryLabel}
-        onClick={toggleExpanded}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-      >
-        <span className="flex min-w-0 items-center gap-1.5 font-medium">
-          {report.hasIssues ? (
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+      <div className="flex w-full items-center justify-between gap-2 px-3 py-2">
+        <button
+          type="button"
+          data-testid="citation-verify-toggle"
+          aria-expanded={expanded}
+          aria-label={summaryLabel}
+          onClick={toggleExpanded}
+          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+        >
+          <span className="flex min-w-0 items-center gap-1.5 font-medium">
+            {report.hasIssues ? (
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            ) : (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            )}
+            <span className="truncate">{summaryLabel}</span>
+          </span>
+          {expanded ? (
+            <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
           ) : (
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
           )}
-          <span className="truncate">{summaryLabel}</span>
-        </span>
-        {expanded ? (
-          <ChevronUp className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
-        ) : (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
-        )}
-      </button>
+        </button>
+        {report.hasIssues ? (
+          <button
+            type="button"
+            data-testid="citation-fix-all-btn"
+            disabled={chatBusy}
+            onClick={handleRequestFix}
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-rose-600 px-2 text-[11px] font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50 dark:bg-rose-500 dark:hover:bg-rose-400"
+          >
+            <Wand2 className="h-3 w-3" aria-hidden="true" />
+            {t('citationAuditFixNow', zh ? '一键按现行规范修正' : 'Fix citations')}
+          </button>
+        ) : null}
+      </div>
 
       {expanded ? (
         <div className="border-t border-current/10 bg-ds-card text-ds-ink">
@@ -332,15 +395,20 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
                     {item.publicUrl ? (
                       <button
                         type="button"
-                        onClick={() => openPublicLink(item.publicUrl!)}
+                        data-testid={`citation-open-kb-${index}`}
+                        onClick={() => openPublicLink(item)}
                         aria-label={t('citationAuditOpenPublicKb', {
                           title: item.publicTitle ?? item.rawText,
                           defaultValue: `查看官网知识库：${item.publicTitle ?? item.rawText}`
                         })}
                         className="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
                       >
+                        {slugFromPublicKbUrl(item.publicUrl) ? (
+                          <BookOpen className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        )}
                         {t('citationAuditViewKb', '查看知识库')}
-                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
                       </button>
                     ) : null}
                   </div>
@@ -362,6 +430,9 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {previewDoc ? (
+        <PublicKbDocDrawer doc={previewDoc} onClose={() => setPreviewDoc(null)} />
       ) : null}
     </div>
   )

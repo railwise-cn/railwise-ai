@@ -9,6 +9,7 @@ import { SidebarCommandRow } from './SidebarPrimitives'
 type Props = {
   activeRoute: AppRoute
   onWriteOpen: () => void
+  onOpenKnowledge?: () => void
   onOpenPlugins: () => void
   onScheduleOpen: () => void
   onFlowOpen: () => void
@@ -33,6 +34,7 @@ function readStoredToolsNavOpen(): boolean | null {
 export function WorkspaceSecondaryNavigation({
   activeRoute,
   onWriteOpen,
+  onOpenKnowledge,
   onOpenPlugins,
   onScheduleOpen,
   onFlowOpen,
@@ -72,6 +74,7 @@ export function WorkspaceSecondaryNavigation({
   return (
     <nav aria-label={t('workspaceToolsNavigation')} className="flex flex-col gap-0.5">
       <SidebarCommandRow testId="nav-write" icon={<ProductIcon name="write" className="h-4 w-4" strokeWidth={1.75} />} label={t('write')} onClick={onWriteOpen} active={activeRoute === 'write'} />
+      {onOpenKnowledge ? <SidebarCommandRow testId="nav-knowledge" icon={<ProductIcon name="knowledge" className="h-4 w-4" strokeWidth={1.75} />} label={t('knowledgeHubNav', '知识库')} onClick={onOpenKnowledge} active={activeRoute === 'knowledge'} /> : null}
       <SidebarCommandRow testId="nav-plugins" icon={<ProductIcon name="plugins" className="h-4 w-4" strokeWidth={1.75} />} label={t('connectorHubHeading')} onClick={onOpenPlugins} active={activeRoute === 'plugins'} />
       {hasTools ? (
         <div>
