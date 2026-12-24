@@ -48,6 +48,7 @@ async function executeFlowTask(runtime: ServerRuntime, context: FlowAdapterConte
           id: 'document-delivery', name: '文档交付', role: '资料、工程成果与文档交付', color: '#0d9488',
           systemPrompt: '持续完成用户指定的文档任务。正文通过 propose_document 提交。按来源撰写并验证每项交付。',
           toolAllowlist: ['read', 'ls', 'find', 'grep', 'list_attachment_sections', 'search_attachment', 'read_attachment_section',
+            'kb_search', 'kb_read_public_doc', 'kb_verify_citations', 'kb_list_offline_standards',
             'propose_document', 'read_delivery_sources', 'export_document', 'analyze_delivery_monitoring', 'read_task_context'],
           mcpAllowlist: [], trustLevel: 'workspace-write', budget: { maxAttempts: 8, maxDurationMs: 30 * 60 * 1000 }, revision: 1
         } })

@@ -125,6 +125,7 @@
     inset-block: 0;
     right: 2.25rem;
     z-index: 25;
+    max-width: none;
     width: min(300px, calc(100cqw - 3rem));
     box-shadow: -8px 0 24px rgba(15, 23, 42, 0.14);
   }
@@ -659,7 +660,35 @@
   box-shadow: -16px 0 48px rgb(15 23 42 / 16%);
 }
 .engineering-detail-drawer.is-wide { width: min(100vw, 1000px); }
-.engineering-detail-drawer::backdrop { background: rgb(15 23 42 / 24%); }
+.engineering-detail-drawer.is-compact {
+  inset: 0;
+  margin: auto;
+  width: min(calc(100vw - 32px), 780px);
+  height: fit-content;
+  max-height: min(82vh, 660px);
+  border-radius: 16px;
+  border: 1px solid var(--ds-border);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+.engineering-command-item[data-badge]::after {
+  content: attr(data-badge);
+  flex-shrink: 0;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+.engineering-command-item[data-badge-kind='active']::after {
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 15%, transparent);
+}
+.engineering-command-item[data-badge-kind='panel']::after {
+  color: var(--ds-text-faint);
+}
+.engineering-detail-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 .engineering-workspace :is(button, select, summary):focus-visible {
   outline: 2px solid var(--ds-accent);
   outline-offset: 2px;

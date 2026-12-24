@@ -310,6 +310,17 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       reasoningEffort: composerReasoningEffortRequestValue(reasoningEffort)
     })
   }, [busy, connected, engineeringThreadActive, isZh, latestPlanMeta, projectId, reasoningEffort, sendMessage, workspaceRoot])
+  const handleRequestCitationFixInEngineering = useCallback(
+    (prompt: string): void => {
+      if (!connected || !engineeringThreadActive || busy || typeof sendMessage !== 'function') return
+      void sendMessage(prompt, 'agent', {
+        ...(timelineThreadId ? { threadId: timelineThreadId } : {}),
+        displayText: isZh ? '按现行工程规范修正上一条回答' : 'Revise previous answer to current standards',
+        reasoningEffort: composerReasoningEffortRequestValue(reasoningEffort)
+      })
+    },
+    [busy, connected, engineeringThreadActive, isZh, reasoningEffort, sendMessage, timelineThreadId]
+  )
   const setGoal = (input: string): void => useEngineeringConversationDrafts.getState().update(JSON.stringify([workspaceRoot, projectId]), (draft) => ({ ...draft, input }))
 
   useEffect(() => {
@@ -838,6 +849,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           planActionsBusy={busy}
           onBuildPlan={handleBuildPlanInEngineering}
           onOpenPlan={handleOpenPlanInEngineering}
+          onRequestCitationFix={handleRequestCitationFixInEngineering}
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-5" data-testid="engineering-ai-empty-state">

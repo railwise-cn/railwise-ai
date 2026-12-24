@@ -1,7 +1,7 @@
 import { ManagedDocumentTool } from './connectors/ManagedDocumentTool'
 import { GitHubConnectorSetup } from './connectors/GitHubConnectorSetup'
 import { isGitHubMcpServer } from '@shared/github-connector'
-import { currentMcpConnectionCheck } from '@shared/mcp-connection-check'
+import { currentMcpConnectionCheck, mcpToolDiscoveryPassed } from '@shared/mcp-connection-check'
 import { ENGINEERING_FEATURED_PACKAGE_IDS, OPTIONAL_ENGINEERING_SKILLS, isCatalogInstallable } from '@shared/engineering-marketplace'
 import { declaredMarketplaceSkills, isMarketplaceSkillWorkspace, marketplaceLoadedSkills, marketplaceSkillReadiness, readMarketplaceSkillSnapshot, type MarketplaceSkillReadiness } from '@shared/marketplace-skill-readiness'
 import type { ReactElement, ReactNode } from 'react'
@@ -153,6 +153,9 @@ function installedServerForPackage(
   servers: McpServerConfigV2[]
 ): McpServerConfigV2 | undefined {
   if (item.id === 'github-mcp') return servers.find(server => server.id === item.id && isGitHubMcpServer(server)) ?? servers.find(isGitHubMcpServer)
+  if (item.id === 'railwise-kb') return servers.find(server => server.id === 'railwise-kb-server' || server.managedPreset === 'railwise-kb-readonly')
+  if (item.id === 'amap-maps') return servers.find(server => server.id === 'amap-maps-server' || server.managedPreset === 'amap-readonly')
+  if (item.id === 'zotero-mcp') return servers.find(server => server.id === 'zotero-mcp-server' || server.managedPreset === 'zotero-readonly')
   const mcpIds = new Set(item.components.filter((component) => component.type === 'mcp').map((component) => component.id))
   return servers.find((server) => server.id === item.id || mcpIds.has(server.id))
 }
@@ -1517,6 +1520,11 @@ export function PluginMarketplaceView({
           name={entry => packageDisplayName(entry.package, text)}
           summary={entry => packageDisplaySummary(entry.package, text)}
           status={entry => packageStatusLabel(entry.package, installed.get(entry.package.id), installedServerForPackage(entry.package, mcpServers), diagnosticMap.get(entry.package.id), text, entry.reviewSha256)}
+          isReady={entry => {
+            const server = installedServerForPackage(entry.package, mcpServers)
+            const state = marketplacePackageStatus(entry.package, installed.get(entry.package.id), server, diagnosticMap.get(entry.package.id)).state
+            return state === 'connection_checked'
+          }}
           onDetails={entry => {
             if (entry.package.id === 'github-mcp') { setGithubOpen(true); return }
             setSelectedKey(packageKey(entry)); setDetailsOpen(true)
@@ -2338,10 +2346,27 @@ function packageStatusLabel(
 ): string {
   const check = currentMcpConnectionCheck(server)
   const checkedAt = check ? new Date(check.checkedAt).toLocaleString() : ''
+  if (item.id === 'railwise-kb') {
+    if (!server) {
+      return text('connectorRailwiseKbBuiltinReady', '内置检索可用 · MCP 未启用')
+    }
+    if (server.enabled && mcpToolDiscoveryPassed(server)) {
+      return text('connectorRailwiseKbMcpEnabled', '已启用 · {{count}} 项只读工具', { count: check?.toolCount ?? 6 })
+    }
+    if (!server.enabled && mcpToolDiscoveryPassed(server)) {
+      return text('connectorRailwiseKbCheckedDisabled', '检查通过（{{count}} 项工具）· 待启用', { count: check?.toolCount ?? 6 })
+    }
+    if (check && (check.state !== 'connected' || !check.authorized)) {
+      return `${text('settings:pluginConnectionFailed', 'Connection check failed')} · ${checkedAt}`
+    }
+    return text('connectorHubDisabled', '已停用')
+  }
   switch (marketplacePackageStatus(item, installed, server, diagnostic).state) {
     case 'available': return text('settings:pluginAvailableToInstall', 'Available to install')
     case 'installed': return item.id === 'browser-skill' ? text('browserSkillFilesInstalled', 'Skill installed · configure browser connection') : text('pluginFilterInstalled', 'Installed')
-    case 'configuration': return text('pluginUnifiedNeedsConfig', 'Needs configuration')
+    case 'configuration': return server && !server.enabled && mcpToolDiscoveryPassed(server)
+      ? text('connectorRailwiseKbCheckedDisabled', '检查通过（{{count}} 项工具）· 待启用', { count: check?.toolCount ?? 0 })
+      : text('pluginUnifiedNeedsConfig', 'Needs configuration')
     case 'configured_unverified': return text('settings:pluginConfiguredUnverified', 'Configured · verification pending')
     case 'connection_checked': return `${text('settings:pluginConnectionChecked', 'Connection check passed ({{count}} tools)', { count: check?.toolCount ?? 0 })} · ${checkedAt}`
     case 'connection_failed': return `${text('settings:pluginConnectionFailed', 'Connection check failed')} · ${checkedAt}`

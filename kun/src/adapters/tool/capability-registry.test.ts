@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { CapabilityRegistry } from './capability-registry.js'
+import { CapabilityRegistry, PLAN_MODE_ALLOWED_TOOL_NAMES } from './capability-registry.js'
+import { resolvePlanModeToolSpecs } from '../../loop/agent-loop.js'
+import { KUN_SYSTEM_PROMPT } from '../../prompt/kun-system-prompt.js'
 import type { ToolHostContext } from '../../ports/tool-host.js'
 import type { LocalTool } from './local-tool-host.js'
 
@@ -50,5 +52,24 @@ describe('CapabilityRegistry sandbox advertisement', () => {
       }
     }
     expect(registry.listTools(scoped)).toEqual([])
+  })
+
+  it('exposes federated knowledge tools in Plan mode and documents citation discipline in Kun system prompt', () => {
+    const kbTools = ['kb_search', 'kb_read_public_doc', 'kb_verify_citations', 'kb_list_offline_standards']
+    for (const name of kbTools) {
+      expect(PLAN_MODE_ALLOWED_TOOL_NAMES.has(name)).toBe(true)
+    }
+    const step0 = resolvePlanModeToolSpecs(
+      [
+        { name: 'create_plan', description: 'plan', inputSchema: {} },
+        { name: 'write', description: 'write', inputSchema: {} },
+        ...kbTools.map((name) => ({ name, description: name, inputSchema: {} }))
+      ],
+      { planTurnActive: true, createPlanSatisfied: false, stepIndex: 0 }
+    ).map((t) => t.name)
+    expect(step0).toEqual(expect.arrayContaining(['create_plan', ...kbTools]))
+    expect(step0).not.toContain('write')
+    expect(KUN_SYSTEM_PROMPT).toContain('kb_search')
+    expect(KUN_SYSTEM_PROMPT).toContain('kb_verify_citations')
   })
 })

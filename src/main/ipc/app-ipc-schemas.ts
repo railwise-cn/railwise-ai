@@ -507,7 +507,11 @@ const ENDPOINTS: readonly EndpointTemplate[] = [
   compileEndpoint(RUNTIME_APPROVAL_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_USER_INPUT_TEMPLATE, ['POST']),
   compileEndpoint(RUNTIME_SESSION_RESUME_TEMPLATE, ['POST']),
-  compileEndpoint(RUNTIME_USAGE_TEMPLATE, ['GET'])
+  compileEndpoint(RUNTIME_USAGE_TEMPLATE, ['GET']),
+  compileEndpoint('/v1/knowledge/standards', ['GET'], []),
+  compileEndpoint('/v1/knowledge/search', ['GET'], ['q', 'query', 'limit', 'domain', 'onlyReviewed']),
+  compileEndpoint('/v1/knowledge/doc', ['GET'], ['slug']),
+  compileEndpoint('/v1/knowledge/verify-citations', ['POST'], [])
 ]
 
 function isAllowedRuntimeRequest(value: { path: string; method?: string }): boolean {
@@ -2159,7 +2163,7 @@ const mcpServerConfigV2Schema = z.object({
     storage: z.enum(['keychain', 'dpapi', 'safe-storage', 'session'])
   }).strict().optional(),
   credentialEnvironmentVariables: z.array(trimmedString(128)).max(32).optional(),
-  managedPreset: z.enum(['amap-readonly', 'zotero-readonly']).optional(),
+  managedPreset: z.enum(['amap-readonly', 'zotero-readonly', 'railwise-kb-readonly']).optional(),
   readOnlyTools: z.array(trimmedString(128)).max(128).optional(),
   oauth: z.object({
     resource: optionalTrimmedString(MAX_URL_LENGTH),

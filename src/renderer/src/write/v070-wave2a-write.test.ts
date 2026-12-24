@@ -19,7 +19,8 @@ import {
 import {
   buildCitationPillExtension,
   parseCitationsInText,
-  setCitationSourcesEffect
+  setCitationSourcesEffect,
+  setStandardAuditEffect
 } from './citation-pill-plugin'
 import {
   applyTsvPasteToTable,
@@ -185,6 +186,47 @@ describe('citation-pill-plugin', () => {
     expect(onClick).toHaveBeenCalledOnce()
     expect(onClick.mock.calls[0]![0]).toMatchObject({ kind: 'pdf-page', targetPath: 'specs/metro.pdf', page: 5 })
     expect(onClick.mock.calls[0]![1]).toMatchObject({ drifted: true })
+  })
+
+  it('parses full legacy/regional standard codes without splitting -99 or (2009) and flags superseded codes inline', () => {
+    const doc = '依据 JGJ 120-99、GB 50026—2007、GB 50021-2001(2009)、DG/TJ 08-2001-2016、DB33/T 1139-2017、T/CECS 100-2020 与 GB 99999-2099，内存 16 GB 16 忽略。'
+    const parsed = parseCitationsInText(doc)
+    expect(parsed.map((c) => c.standardCode)).toEqual([
+      'JGJ 120-99',
+      'GB 50026-2007',
+      'GB 50021-2001(2009)',
+      'DG/TJ 08-2001-2016',
+      'DB33/T 1139-2017',
+      'T/CECS 100-2020',
+      'GB 99999-2099'
+    ])
+
+    activeView = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [buildCitationPillExtension()]
+      }),
+      parent: container
+    })
+
+    // Built-in zero-latency superseded lookup immediately flags JGJ 120-99 & GB 50026-2007 with red wavy warning & replacement chip
+    const supersededPills = Array.from(container.querySelectorAll<HTMLButtonElement>('.cm-citation-pill-superseded'))
+    expect(supersededPills.length).toBe(2)
+    expect(supersededPills[0]!.textContent).toContain('JGJ 120-99')
+    expect(supersededPills[0]!.textContent).toContain('→ JGJ 120-2012')
+    expect(supersededPills[1]!.textContent).toContain('GB 50026-2007')
+    expect(supersededPills[1]!.textContent).toContain('→ GB 50026-2020')
+
+    // Live audit status updates also flag fabricated codes inline
+    activeView.dispatch({
+      effects: setStandardAuditEffect.of({
+        'GB 99999-2099': { status: 'unverified_fabricated', message: '未收录标准' }
+      })
+    })
+    const unverifiedPill = container.querySelector<HTMLButtonElement>('.cm-citation-pill-unverified')
+    expect(unverifiedPill).not.toBeNull()
+    expect(unverifiedPill!.textContent).toContain('未核验')
+    expect(unverifiedPill!.textContent).toContain('GB 99999-2099')
   })
 })
 

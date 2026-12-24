@@ -243,7 +243,11 @@ const PARALLEL_READ_ONLY_TOOL_NAMES = new Set([
   'read_task_context',
   'read_skill_resource',
   'standard_query',
-  'tool_norm_cite'
+  'tool_norm_cite',
+  'kb_search',
+  'kb_read_public_doc',
+  'kb_verify_citations',
+  'kb_list_offline_standards'
 ])
 const MAX_PARALLEL_TOOL_CALLS = 6
 const MAX_TURN_MODEL_STEPS = 64
@@ -315,7 +319,13 @@ const PLAN_READ_ONLY_TOOL_NAMES = new Set([
   'find',
   'grep',
   'web_search',
-  'web_fetch'
+  'web_fetch',
+  'standard_query',
+  'tool_norm_cite',
+  'kb_search',
+  'kb_read_public_doc',
+  'kb_verify_citations',
+  'kb_list_offline_standards'
 ])
 
 /**
@@ -2833,7 +2843,11 @@ export class AgentLoop {
               'survey_adjustment_read',
               'survey_network_validate',
               'standard_query',
-              'tool_norm_cite'
+              'tool_norm_cite',
+              'kb_search',
+              'kb_read_public_doc',
+              'kb_verify_citations',
+              'kb_list_offline_standards'
             ])
             const cancelledSafeLocal = input.context.abortSignal.aborted && (
               SAFE_ABORTABLE_LOCAL_TOOLS.has(input.call.toolName) ||

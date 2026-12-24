@@ -564,16 +564,49 @@ describe('PluginMarketplaceView unified catalog', () => {
     expect(container.textContent).not.toContain('The download source could not be reached')
   })
 
-  it('shows managed connectors as installed and managed in details', async () => {
+  it('shows RailWise KB truthful status before and after MCP enablement and opens anonymous read-only MCP setup', async () => {
     await act(async () => exactButton('Connectors').click())
     const managed = container.querySelector('button[aria-label="View RailWise Knowledge Base connection"]')
     if (!(managed instanceof HTMLButtonElement)) throw new Error('Managed connector was not rendered.')
+    expect(container.querySelector('[data-testid="connector-status-railwise-kb"]')?.textContent).toContain('Built-in search ready')
     await act(async () => managed.click())
 
-    expect(container.textContent).toContain('RailWise AI managed connector')
-    expect(container.textContent).toContain('installed · RailWise AI managed')
-    expect(container.textContent).toContain('Managed with RailWise AI releases')
+    expect(container.textContent).toContain('https://kb.railwise.cn/api/mcp')
+    expect(container.textContent).toContain('Check connection')
     expect(container.textContent).not.toContain('not installed')
+
+    // Simulate MCP server checked & enabled -> card updates to green ready + Manage button
+    vi.mocked(window.workwise.listMcpServers).mockResolvedValue([{
+      id: 'railwise-kb-server',
+      name: 'RailWise Official Knowledge Base',
+      scope: 'global',
+      transport: 'http',
+      url: 'https://kb.railwise.cn/api/mcp',
+      timeoutMs: 30_000,
+      source: 'managed-tool',
+      managedPreset: 'railwise-kb-readonly',
+      toolPolicy: { '*': 'deny', search_docs: 'allow' },
+      readOnlyTools: ['search_docs'],
+      enabled: true,
+      revision: 2,
+      connectionCheck: {
+        serverRevision: 2,
+        configurationHash: 'a'.repeat(64),
+        checkedAt: '2026-12-24T10:00:00.000Z',
+        state: 'connected',
+        authorized: true,
+        verification: 'tool_discovery',
+        toolCount: 6
+      }
+    }])
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Close connection details"]')?.click()
+    })
+    await act(async () => iconButton('Refresh').click())
+    await settle()
+    expect(container.querySelector('[data-connector-card="railwise-kb"]')?.getAttribute('data-connector-ready')).toBe('true')
+    expect(container.querySelector('[data-testid="connector-status-railwise-kb"]')?.textContent).toContain('6 read-only tools')
+    expect(container.querySelector('[data-testid="connector-action-railwise-kb"]')?.textContent).toContain('Manage')
   })
 
   it('exposes the complete catalog and searches advanced packages from the featured view', async () => {

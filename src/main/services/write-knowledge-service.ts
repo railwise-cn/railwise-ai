@@ -3,6 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { WriteKnowledgeBaseSettingsV1 } from '../../shared/app-settings'
+import { DEFAULT_WRITE_KNOWLEDGE_API_BASE_URL, LEGACY_WRITE_KNOWLEDGE_API_BASE_URL } from '../../shared/app-settings'
 import type { WriteInlineCompletionRequest } from '../../shared/write-inline-completion'
 import type {
   WriteKnowledgeBaseStatus,
@@ -29,7 +30,7 @@ export type WriteKnowledgeContext = {
   refreshedAt?: string
 }
 
-type StaticEntry = { title: string; url: string; type: string; summary: string }
+type StaticEntry = { title: string; url: string; type: string; summary: string; excluded?: boolean }
 type StaticCache = { entries: StaticEntry[]; etag?: string; fetchedAt: number }
 type ApiResult = { title: string; url: string; snippet: string; score: number }
 type PageEntry = { url: string; text: string; fetchedAt: number }
@@ -116,14 +117,53 @@ export function buildKnowledgeQuery(request: WriteInlineCompletionRequest): stri
   ].join(' '))
 }
 
-function isAllowedPublicUrl(value: string, publicBaseUrl: string): boolean {
+function resolveAllowedPublicUrl(value: string, publicBaseUrl: string): string | null {
   try {
-    const url = new URL(value)
     const base = new URL(publicBaseUrl)
-    return url.protocol === 'https:' && url.origin === base.origin
+    const url = new URL(value, base)
+    if (url.protocol !== 'https:' || url.origin !== base.origin) return null
+    return url.toString()
   } catch {
-    return false
+    return null
   }
+}
+
+function isAllowedPublicUrl(value: string, publicBaseUrl: string): boolean {
+  return resolveAllowedPublicUrl(value, publicBaseUrl) !== null
+}
+
+function isNonEngineeringEntry(entry: {
+  slug?: string
+  url?: string
+  scope?: string
+  docType?: string
+  category?: string
+  type?: string
+  reviewStatus?: string
+}): boolean {
+  const slug = (entry.slug ?? '').toLowerCase()
+  const url = (entry.url ?? '').toLowerCase()
+  const scope = (entry.scope ?? '').toLowerCase()
+  const docType = (entry.docType ?? '').toLowerCase()
+  const category = `${entry.category ?? ''} ${entry.type ?? ''}`.toLowerCase()
+  const reviewStatus = (entry.reviewStatus ?? '').toLowerCase()
+  if (reviewStatus === 'rejected' || scope === 'excluded') return true
+  if (scope === 'learning' || docType === 'visual-glossary') return true
+  if (slug === 'vibe-coding' || slug.startsWith('vibe-coding/') || url.includes('/vibe-coding')) return true
+  if (category.includes('vibe coding')) return true
+  return false
+}
+
+function wantsLearningGlossary(keywords: string[]): boolean {
+  return keywords.some((kw) => /vibe|图鉴|glossary/i.test(kw))
+}
+
+function effectiveKnowledgeApiBaseUrl(settings: WriteKnowledgeBaseSettingsV1): string {
+  const raw = settings.apiBaseUrl?.trim().replace(/\/+$/, '') ?? ''
+  if (!raw || raw.toLowerCase() === LEGACY_WRITE_KNOWLEDGE_API_BASE_URL) {
+    return settings.publicBaseUrl?.trim().replace(/\/+$/, '') || DEFAULT_WRITE_KNOWLEDGE_API_BASE_URL
+  }
+  return raw
 }
 
 function parseStaticIndex(markdown: string, publicBaseUrl: string): StaticEntry[] {
@@ -131,11 +171,16 @@ function parseStaticIndex(markdown: string, publicBaseUrl: string): StaticEntry[
   for (const line of markdown.split(/\r?\n/)) {
     const match = /^\s*-\s+\[([^\]]+)]\((https:\/\/[^)]+)\)(?:\s+\(([^)]+)\))?\s+-\s+(.+?)\s*$/.exec(line)
     if (!match || !isAllowedPublicUrl(match[2] ?? '', publicBaseUrl)) continue
+    const rawMeta = (match[3] ?? '').trim()
+    const metaParts = rawMeta.split(';').map((part) => part.trim()).filter(Boolean)
+    const primaryType = metaParts[0] ?? ''
+    const excluded = metaParts.some((part) => part.toLowerCase() === 'excluded' || part.toLowerCase() === 'rejected')
     entries.push({
       title: (match[1] ?? '').trim(),
       url: (match[2] ?? '').trim(),
-      type: (match[3] ?? '').trim(),
-      summary: (match[4] ?? '').trim()
+      type: primaryType,
+      summary: (match[4] ?? '').trim(),
+      ...(excluded ? { excluded: true } : {})
     })
   }
   return entries
@@ -273,7 +318,23 @@ async function refreshPageBody(url: string, settings: WriteKnowledgeBaseSettings
   }
 }
 
-function validApiResults(value: unknown, settings: WriteKnowledgeBaseSettingsV1): ApiResult[] | null {
+function extractApiScore(item: Record<string, unknown>): number | null {
+  if (typeof item.score === 'number' && Number.isFinite(item.score)) return item.score
+  const scores = item.scores
+  if (scores && typeof scores === 'object') {
+    const s = scores as Record<string, unknown>
+    for (const candidate of [s.rerank, s.fused, s.keyword, s.vector]) {
+      if (typeof candidate === 'number' && Number.isFinite(candidate)) return candidate
+    }
+  }
+  return null
+}
+
+function validApiResults(
+  value: unknown,
+  settings: WriteKnowledgeBaseSettingsV1,
+  options: { allowLearning?: boolean; limit?: number } = {}
+): ApiResult[] | null {
   const rows = Array.isArray(value)
     ? value
     : value && typeof value === 'object' && Array.isArray((value as { results?: unknown }).results)
@@ -281,34 +342,61 @@ function validApiResults(value: unknown, settings: WriteKnowledgeBaseSettingsV1)
       : null
   if (!rows) return null
   const parsed: ApiResult[] = []
-  for (const row of rows.slice(0, MAX_RESULTS)) {
+  for (const row of rows) {
     if (!row || typeof row !== 'object') return null
     const item = row as Record<string, unknown>
-    if (
-      typeof item.title !== 'string' || typeof item.url !== 'string' ||
-      typeof item.snippet !== 'string' || typeof item.score !== 'number' ||
-      !Number.isFinite(item.score) || !isAllowedPublicUrl(item.url, settings.publicBaseUrl)
-    ) return null
-    parsed.push({ title: item.title, url: item.url, snippet: item.snippet, score: item.score })
+    const title = typeof item.title === 'string' ? item.title.trim() : ''
+    const rawUrl = typeof item.url === 'string' ? item.url.trim() : ''
+    const snippet = typeof item.snippet === 'string'
+      ? item.snippet.trim()
+      : typeof item.description === 'string'
+        ? item.description.trim()
+        : ''
+    const rawScore = extractApiScore(item)
+    const resolvedUrl = rawUrl ? resolveAllowedPublicUrl(rawUrl, settings.publicBaseUrl) : null
+    if (!title || !resolvedUrl || !snippet || rawScore === null) return null
+
+    const reviewStatus = typeof item.reviewStatus === 'string' ? item.reviewStatus : ''
+    const evidenceEligible = item.evidenceEligible === true
+    const scope = typeof item.scope === 'string' ? item.scope : ''
+    const slug = typeof item.slug === 'string' ? item.slug : ''
+    const docType = typeof item.docType === 'string' ? item.docType : ''
+    const category = typeof item.category === 'string' ? item.category : ''
+    if (!options.allowLearning && isNonEngineeringEntry({ slug, url: resolvedUrl, scope, docType, category, reviewStatus })) {
+      continue
+    }
+    let weighted = rawScore
+    if (reviewStatus === 'reviewed') weighted += 0.2
+    if (evidenceEligible) weighted += 0.15
+    if (scope === 'engineering') weighted += 0.05
+    parsed.push({ title, url: resolvedUrl, snippet, score: Number(weighted.toFixed(4)) })
   }
-  return parsed
+  parsed.sort((a, b) => b.score - a.score)
+  return parsed.slice(0, options.limit ?? MAX_RESULTS)
 }
 
 async function searchApi(
   settings: WriteKnowledgeBaseSettingsV1,
-  keywords: string[]
+  keywords: string[],
+  limit = MAX_RESULTS
 ): Promise<ApiResult[] | null> {
   const now = Date.now()
   if (!apiHealth.available && now - apiHealth.checkedAt < API_HEALTH_TTL_MS) return null
+  const apiBaseUrl = effectiveKnowledgeApiBaseUrl(settings)
+  const allowLearning = wantsLearningGlossary(keywords)
+  const query = keywords.join(' ').slice(0, 180)
+  const requestLimit = Math.min(20, allowLearning ? limit : Math.max(limit * 2, limit + 4))
   try {
-    const response = await fetch(`${settings.apiBaseUrl}/v1/kb/search`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: keywords.join(' ').slice(0, 180), limit: MAX_RESULTS, visibility: 'public' }),
+    const searchUrl = new URL('/api/v1/search', apiBaseUrl)
+    searchUrl.searchParams.set('q', query)
+    searchUrl.searchParams.set('limit', String(requestLimit))
+    const response = await fetch(searchUrl.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(API_TIMEOUT_MS)
     })
     if (!response.ok) throw new Error('Knowledge API unavailable')
-    const results = validApiResults(await response.json(), settings)
+    const results = validApiResults(await response.json(), settings, { allowLearning, limit })
     if (!results) throw new Error('Knowledge API returned an invalid response')
     apiHealth = { checkedAt: now, available: true }
     return results
@@ -352,7 +440,11 @@ export async function retrieveWriteKnowledgeContext(
     lastContext = result
     return result
   }
-  const snippets = rankStaticEntries(cache.entries, keywords)
+  const allowLearning = wantsLearningGlossary(keywords)
+  const staticPool = allowLearning
+    ? cache.entries.filter((entry) => !entry.excluded)
+    : cache.entries.filter((entry) => !entry.excluded && !isNonEngineeringEntry({ url: entry.url, type: entry.type }))
+  const snippets = rankStaticEntries(staticPool, keywords)
     .filter((candidate) => candidate.score > 0)
     .slice(0, MAX_RESULTS)
     .map(({ entry, score }) => ({
@@ -405,9 +497,13 @@ export async function searchWriteKnowledge(
 
   const cache = await fetchStaticIndex(settings)
   if (cache) {
+    const allowLearning = wantsLearningGlossary(keywords)
+    const staticPool = listQuery || allowLearning
+      ? cache.entries.filter((entry) => !entry.excluded)
+      : cache.entries.filter((entry) => !entry.excluded && !isNonEngineeringEntry({ url: entry.url, type: entry.type }))
     const ranked = listQuery
-      ? cache.entries.map((entry, index) => ({ entry, score: Math.max(0, cache.entries.length - index) }))
-      : rankStaticEntries(cache.entries, keywords).filter((candidate) => candidate.score > 0)
+      ? staticPool.map((entry, index) => ({ entry, score: Math.max(0, staticPool.length - index) }))
+      : rankStaticEntries(staticPool, keywords).filter((candidate) => candidate.score > 0)
     const snippets = ranked
       .slice(0, listQuery ? MAX_EXPLICIT_SEARCH_RESULTS : MAX_RESULTS)
       .map(({ entry, score }) => staticSnippet(entry, score))
@@ -416,8 +512,8 @@ export async function searchWriteKnowledge(
       source: Date.now() - cache.fetchedAt > INDEX_TTL_MS ? 'stale-cache' : 'static',
       keywords,
       snippets,
-      totalEntries: cache.entries.length,
-      ...(listQuery ? { categories: categorySummary(cache.entries) } : {}),
+      totalEntries: staticPool.length,
+      ...(listQuery ? { categories: categorySummary(staticPool) } : {}),
       refreshedAt: new Date(cache.fetchedAt).toISOString()
     }
   }
@@ -455,6 +551,36 @@ export function getWriteKnowledgeBaseStatus(
   }
 }
 
+export async function probeWriteKnowledgeBaseStatus(
+  settings: WriteKnowledgeBaseSettingsV1
+): Promise<WriteKnowledgeBaseStatus> {
+  if (!settings.enabled) return { state: 'disabled', referenceCount: 0 }
+  await loadPersistentCache()
+  if (lastContext && lastContext.source !== 'unavailable') {
+    return getWriteKnowledgeBaseStatus(settings)
+  }
+  const [apiProbe, cache] = await Promise.all([
+    searchApi(settings, ['GB 50911'], 1),
+    fetchStaticIndex(settings)
+  ])
+  if (apiProbe && apiProbe.length > 0) {
+    lastContext = {
+      source: 'api',
+      keywords: [],
+      snippets: [],
+      refreshedAt: new Date().toISOString()
+    }
+  } else if (cache) {
+    lastContext = {
+      source: Date.now() - cache.fetchedAt > INDEX_TTL_MS ? 'stale-cache' : 'static',
+      keywords: [],
+      snippets: [],
+      refreshedAt: new Date(cache.fetchedAt).toISOString()
+    }
+  }
+  return getWriteKnowledgeBaseStatus(settings)
+}
+
 export async function refreshWriteKnowledgeBase(
   settings: WriteKnowledgeBaseSettingsV1
 ): Promise<WriteKnowledgeBaseStatus> {
@@ -462,9 +588,21 @@ export async function refreshWriteKnowledgeBase(
   await loadPersistentCache()
   if (staticCache) staticCache = { ...staticCache, fetchedAt: 0 }
   apiHealth = { checkedAt: 0, available: true }
-  const cache = await fetchStaticIndex(settings)
-  if (cache) {
-    lastContext = { source: 'static', keywords: [], snippets: [], refreshedAt: new Date(cache.fetchedAt).toISOString() }
+  const [apiProbe, cache] = await Promise.all([
+    searchApi(settings, ['GB 50911'], 1),
+    fetchStaticIndex(settings)
+  ])
+  if (apiProbe && apiProbe.length > 0) {
+    lastContext = { source: 'api', keywords: [], snippets: [], refreshedAt: new Date().toISOString() }
+  } else if (cache) {
+    lastContext = {
+      source: Date.now() - cache.fetchedAt > INDEX_TTL_MS ? 'stale-cache' : 'static',
+      keywords: [],
+      snippets: [],
+      refreshedAt: new Date(cache.fetchedAt).toISOString()
+    }
+  } else {
+    lastContext = { source: 'unavailable', keywords: [], snippets: [] }
   }
   return getWriteKnowledgeBaseStatus(settings)
 }

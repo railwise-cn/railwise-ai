@@ -5,7 +5,7 @@ import type { DocumentComment } from '@shared/write-document'
 import type { WriteRenderSafety } from '../../write/write-render-safety'
 import type { WriteRecentEdit } from '../../write/recent-edits'
 import type { InlineDiffHunk } from '../../write/inline-diff-plugin'
-import type { CitationMatch, CitationSourceMeta } from '../../write/citation-pill-plugin'
+import type { CitationMatch, CitationSourceMeta, StandardCitationAuditMeta } from '../../write/citation-pill-plugin'
 import type { WriteEditorSelectionState, WriteRichEditorHandle } from './WriteMarkdownEditor'
 import { WriteMarkdownEditor } from './WriteMarkdownEditor'
 import { WriteMarkdownPreview } from './WriteMarkdownPreview'
@@ -45,7 +45,8 @@ type Props = {
   onRejectDiffHunk?: (hunk: InlineDiffHunk) => void
   onRefineDiffHunk?: (hunk: InlineDiffHunk) => void
   citationSources?: Record<string, CitationSourceMeta>
-  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta) => void
+  standardAudits?: Record<string, StandardCitationAuditMeta>
+  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta, anchorRect?: DOMRect) => void
   onActiveLineChange?: (line: number) => void
   citationPreview?: {
     title: string
@@ -110,6 +111,7 @@ export function WriteWorkspaceDocumentPane({
   onRejectDiffHunk,
   onRefineDiffHunk,
   citationSources = {},
+  standardAudits = {},
   onCitationClick,
   onActiveLineChange,
   citationPreview = null,
@@ -225,6 +227,7 @@ export function WriteWorkspaceDocumentPane({
               onRejectDiffHunk={onRejectDiffHunk}
               onRefineDiffHunk={onRefineDiffHunk}
               citationSources={citationSources}
+              standardAudits={standardAudits}
               onCitationClick={onCitationClick}
               onActiveLineChange={onActiveLineChange}
             />

@@ -160,6 +160,61 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
         }
       ]
     }
+  },
+  '0.7.2': {
+    zh: '「工程知识库 · 睿典」独立工作台首秀、应用内 Markdown 原文阅读、写作全文规范体检与行内一键替换、对话一键按现行规范修正，全工作台开放联邦检索。',
+    en: 'Introducing the Engineering Knowledge Base workbench, in-app Markdown reader, Write full-document citation audit & in-place replace, 1-click Chat citation fix, and full-workbench KB tools.',
+    sections: {
+      zh: [
+        {
+          title: '工程知识库 · 睿典工作台与应用内阅读器',
+          items: [
+            '左侧导航新增独立「知识库」入口，一站式联邦检索 23 部离线核心规范（80+ 量化条款与限值标签）、703+ 篇 kb.railwise.cn 官方百科与 12 项废止替代对照。',
+            '点击官方知识库条目或引用胶囊直接在应用内打开洁净 Markdown 原文阅读器，支持「带此资料提问」与「一键插入当前写作文档」。',
+            '在「连接器」核心区上线 RailWise 知识库官方匿名只读 MCP（https://kb.railwise.cn/api/mcp），无需 Key 一键检查并实时同步启用状态。'
+          ]
+        },
+        {
+          title: '写作全文规范体检与对话一键修正闭环',
+          items: [
+            '写作工具栏新增「全文规范体检」面板：自动扫描整篇方案/报告，精准定位废止与未核验规范所在行号，支持行号跳转与单条/一键全部替换为现行标准。',
+            '对话与写作助手的规范引用核验警示条新增「一键按现行规范修正」主按钮，直接下发修订指令重生成合规正文。',
+            '自动区分「现行有效」「标准有效·条款待核对」「公开库匹配」「已废止/未核验」四态，避免现行标准未收录条款误报。'
+          ]
+        },
+        {
+          title: '全工作台智能体工具开放与岩土规范量化扩库',
+          items: [
+            '向对话、Plan 规划、写作助手与测量内业（Survey AI）全工作台开放 kb_search / kb_read_public_doc / kb_verify_citations 并行只读工具链。',
+            '离线岩土与地方规范扩至 23 部，补齐 GB 50021、GB 55003、JGJ 120、GB 50330、JGJ 94、JGJ 311 及浙/沪/京地方规程 3–5 条量化控制限值。'
+          ]
+        }
+      ],
+      en: [
+        {
+          title: 'Engineering Knowledge Base & In-App Reader',
+          items: [
+            'New top-level Knowledge Base workbench unifying 23 offline standards (80+ quantitative clauses with tolerance chips), 703+ live kb.railwise.cn docs, and 12 superseded replacements.',
+            'Built-in clean Markdown reader drawer with one-click Ask in Chat and Insert into active Write document.',
+            'Anonymous read-only RailWise KB MCP connector (https://kb.railwise.cn/api/mcp, 6 verified tools) in Core Connectors with live status sync.'
+          ]
+        },
+        {
+          title: 'Write Full-Document Citation Audit & 1-Click Fix',
+          items: [
+            'New Write Studio Citation Audit tool scans the full document, pinpoints exact 1-based line numbers, and offers one-click single or bulk replacement of superseded codes.',
+            'Chat & Write Assistant citation warning banners include a one-click "Fix citations" action plus four-state verification with zero false red alarms.'
+          ]
+        },
+        {
+          title: 'Full-Workbench Agent Tools & Quantitative Geotech Clauses',
+          items: [
+            'Enabled parallel read-only kb_search, kb_read_public_doc, and kb_verify_citations across Chat, Plan mode, Writing, and Survey AI.',
+            'Expanded all 10 newly added geotechnical and regional standards (Zhejiang/Shanghai/Beijing) with 3–5 quantitative tolerance clauses each.'
+          ]
+        }
+      ]
+    }
   }
 }
 
@@ -171,7 +226,7 @@ function hasHighlights(version: string): version is ReleaseVersion {
 
 const detailsUrl = 'https://www.railwise.cn/products/railwise-ai/#download'
 
-export function ReleaseHighlights(): ReactElement | null {
+export function ReleaseHighlights({ focusModeEnabled = false }: { focusModeEnabled?: boolean }): ReactElement | null {
   const { i18n } = useTranslation()
   const [releaseVersion, setReleaseVersion] = useState<ReleaseVersion>()
   const [modalOpen, setModalOpen] = useState(false)
@@ -200,10 +255,10 @@ export function ReleaseHighlights(): ReactElement | null {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [modalOpen])
 
-  if (!releaseVersion) return null
+  if (!releaseVersion || focusModeEnabled) return null
   const chinese = (i18n.resolvedLanguage ?? i18n.language ?? '').startsWith('zh')
   const entry = releaseHighlights[releaseVersion]
-  const title = chinese ? '本版更新' : 'What’s new'
+  const title = chinese ? '本版更新' : "What's new"
   const description = entry[chinese ? 'zh' : 'en']
   const sections = entry.sections?.[chinese ? 'zh' : 'en']
   const details = chinese ? '查看更新说明' : 'Release notes'
@@ -221,7 +276,7 @@ export function ReleaseHighlights(): ReactElement | null {
 
   return (
     <>
-      <section aria-label={title} className="ds-no-drag flex min-h-[40px] shrink-0 items-center gap-2.5 border-b border-ds-border-muted bg-accent/5 px-3.5 py-1.5 text-[12px] text-ds-ink">
+      <section data-testid="release-highlights-banner" aria-label={title} className="ds-no-drag flex min-h-[40px] shrink-0 items-center gap-2.5 border-b border-ds-border-muted bg-accent/5 px-3.5 py-1.5 text-[12px] text-ds-ink">
         <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent/12 px-2 py-0.5 text-[11px] font-semibold text-accent">
           <ArrowUpCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
           <span>{title} · {releaseVersion}</span>

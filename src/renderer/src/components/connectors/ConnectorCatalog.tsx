@@ -26,6 +26,7 @@ type Props = {
   name: (entry: MarketplaceCatalogPackageEntryV1) => string
   summary: (entry: MarketplaceCatalogPackageEntryV1) => string
   status: (entry: MarketplaceCatalogPackageEntryV1) => string
+  isReady?: (entry: MarketplaceCatalogPackageEntryV1) => boolean
   onDetails: (entry: MarketplaceCatalogPackageEntryV1) => void
   onInstall?: (entry: MarketplaceCatalogPackageEntryV1) => void
   onRefresh: () => void | Promise<void>
@@ -34,10 +35,10 @@ type Props = {
 // These are existing first-party execution adapters, not catalog packages or
 // claims of remote authorization. Keep their setup reachable when catalogs fail.
 const nativeConnectors = ['cua-driver', 'browser-skill', 'lark', 'dingtalk'] as const
-const CORE_CATALOG_CONNECTOR_IDS = new Set(['amap-maps'])
+const CORE_CATALOG_CONNECTOR_IDS = new Set(['railwise-kb', 'amap-maps'])
 const larkCatalogIds = new Set(['lark-cli', 'lark-openapi-mcp'])
 
-export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetOpened, name, summary, status, onDetails, onInstall, onRefresh }: Props): ReactElement {
+export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetOpened, name, summary, status, isReady, onDetails, onInstall, onRefresh }: Props): ReactElement {
   const { t } = useTranslation('common')
   const [connections, setConnections] = useState<RuntimeConnections>({})
   const [lark, setLark] = useState<ManagedToolStatus | undefined>()
@@ -156,26 +157,37 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
   const coreCatalog = catalog.filter(entry => CORE_CATALOG_CONNECTOR_IDS.has(entry.package.id))
   const mcpCatalog = catalog.filter(entry => !CORE_CATALOG_CONNECTOR_IDS.has(entry.package.id))
   const details = (entry: MarketplaceCatalogPackageEntryV1): void => {
-    if (['amap-maps', 'zotero-mcp'].includes(entry.package.id)) setReadonlyEntry(entry)
+    if (['railwise-kb', 'amap-maps', 'zotero-mcp'].includes(entry.package.id)) setReadonlyEntry(entry)
     else onDetails(entry)
   }
   const open = (id: NativeConnector, connect = false): void => { setAutoConnect(connect); setSelected(id) }
 
-  const renderCatalogCard = (entry: MarketplaceCatalogPackageEntryV1): ReactElement => (
-    <article key={entry.key} className="group flex min-h-[156px] flex-col rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/40 hover:shadow-xs">
-      <button type="button" onClick={() => details(entry)} aria-label={t('connectorHubViewDetails', { name: name(entry) })} className="flex flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
-        <CapabilityGlyph id={entry.package.id} category={entry.package.categories?.[0]} size="lg" />
-        <span className="min-w-0">
-          <span className="block text-[13.5px] font-semibold text-ds-ink group-hover:text-accent">{name(entry)}</span>
-          <span className="mt-1 line-clamp-2 block text-[12px] leading-5 text-ds-muted">{summary(entry)}</span>
-        </span>
-      </button>
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <span className="min-w-0 break-words text-[11px] text-ds-muted">{status(entry)}</span>
-        <button type="button" data-testid={`connector-action-${entry.package.id}`} aria-label={`${t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')} ${name(entry)}`} onClick={() => details(entry)} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(entry.package.id === 'github-mcp' ? 'connectorHubConnect' : 'connectorHubDetails')}<ArrowRight className="h-3.5 w-3.5" /></button>
-      </div>
-    </article>
-  )
+  const renderCatalogCard = (entry: MarketplaceCatalogPackageEntryV1): ReactElement => {
+    const ready = isReady?.(entry) === true
+    const actionKey = ready
+      ? 'connectorHubManage'
+      : ['github-mcp', 'railwise-kb', 'amap-maps'].includes(entry.package.id)
+        ? 'connectorHubConnect'
+        : 'connectorHubDetails'
+    return (
+      <article key={entry.key} data-connector-card={entry.package.id} data-connector-ready={ready ? 'true' : 'false'} className="group flex min-h-[156px] flex-col rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/40 hover:shadow-xs">
+        <button type="button" onClick={() => details(entry)} aria-label={t('connectorHubViewDetails', { name: name(entry) })} className="flex flex-1 items-start gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
+          <CapabilityGlyph id={entry.package.id} category={entry.package.categories?.[0]} size="lg" />
+          <span className="min-w-0">
+            <span className="block text-[13.5px] font-semibold text-ds-ink group-hover:text-accent">{name(entry)}</span>
+            <span className="mt-1 line-clamp-2 block text-[12px] leading-5 text-ds-muted">{summary(entry)}</span>
+          </span>
+        </button>
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <span data-testid={`connector-status-${entry.package.id}`} className={`inline-flex min-w-0 break-words items-center gap-1 text-[11px] ${ready ? 'font-medium text-emerald-700 dark:text-emerald-300' : 'text-ds-muted'}`}>
+            {ready ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}
+            {status(entry)}
+          </span>
+          <button type="button" data-testid={`connector-action-${entry.package.id}`} aria-label={`${t(actionKey)} ${name(entry)}`} onClick={() => details(entry)} className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-ds-border px-3 text-[12px] font-medium transition hover:bg-ds-hover">{t(actionKey)}<ArrowRight className="h-3.5 w-3.5" /></button>
+        </div>
+      </article>
+    )
+  }
 
   return <section className="mx-auto w-full max-w-[1200px] px-5 py-5 md:px-7" aria-label={t('connectorHubTitle')}>
     <div className="mb-5 flex flex-wrap items-start justify-between gap-4">

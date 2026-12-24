@@ -17,7 +17,8 @@ function dispatchDesignEvent(name: string, detail?: Record<string, string>): voi
 
 export function DesignSidebarContent({ workspaceRoot }: Props): ReactElement {
   const { t } = useTranslation('common')
-  const activeDocumentId = useDesignWorkspaceStore((state) => state.document?.id ?? '')
+  const activeDocument = useDesignWorkspaceStore((state) => state.document)
+  const activeDocumentId = activeDocument?.id ?? ''
   const [documents, setDocuments] = useState<DesignDocumentSummaryV1[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -55,10 +56,20 @@ export function DesignSidebarContent({ workspaceRoot }: Props): ReactElement {
     return () => window.removeEventListener('workwise:design-documents-changed', syncDocuments)
   }, [refresh])
 
-  const orderedDocuments = useMemo(
-    () => [...documents].sort((left, right) => right.updatedAt - left.updatedAt),
-    [documents]
-  )
+  const orderedDocuments = useMemo(() => {
+    const merged = [...documents]
+    if (activeDocument && !merged.some((item) => item.id === activeDocument.id)) {
+      merged.push({
+        id: activeDocument.id,
+        name: activeDocument.name,
+        revision: activeDocument.revision,
+        pageCount: activeDocument.pages.length,
+        updatedAt: activeDocument.updatedAt || Date.now(),
+        documentKind: activeDocument.documentKind === 'pptx' ? 'pptx' : 'free-canvas'
+      })
+    }
+    return merged.sort((left, right) => right.updatedAt - left.updatedAt)
+  }, [activeDocument, documents])
 
   const handleRenameSubmit = async (doc: DesignDocumentSummaryV1): Promise<void> => {
     const nextName = renameDraft.trim()
@@ -130,7 +141,7 @@ export function DesignSidebarContent({ workspaceRoot }: Props): ReactElement {
         <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-ds-faint">
           <Palette className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.8} />
           <span className="truncate">{t('design')}</span>
-          <span className="tabular-nums text-[11px] text-ds-faint">{documents.length}</span>
+          <span className="tabular-nums text-[11px] text-ds-faint">{orderedDocuments.length}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <SidebarIconButton

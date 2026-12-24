@@ -373,7 +373,7 @@ export function engineeringCapabilities(service: SurveyService | undefined): Jso
     { id: 'third-party-monitoring', label: '地保与第三方监测', category: 'monitoring', skillIds: ['di-bao-monitoring', 'report-dibao', 'construction-monitoring', 'operational-monitoring'], toolIds: ['monitoring_csv', 'deformation_rate', 'monitoring_remap_and_analyze', 'monitoring_remap_and_configure', 'engineering_run_special_analysis', 'engineering_finalize_deliverable'], available, ...(available ? {} : { reason: 'engineering runtime unavailable' }) },
     { id: 'engineering-delivery', label: '测绘成果交付', category: 'documents', skillIds: ['report-writing', 'docx-generation', 'excel-operations'], toolIds: ['report_export', 'excel_export', 'chart_generator'], available, ...(available ? {} : { reason: 'survey runtime unavailable' }) },
     { id: 'tender-master', label: '标书编制', category: 'documents', skillIds: ['tender-master', 'bidding-knowledge'], toolIds: ['standard_query'], available, ...(available ? {} : { reason: 'skill runtime unavailable' }) },
-    { id: 'standards', label: '规范与知识库', category: 'standards', skillIds: ['standard-reference'], toolIds: ['standard_query', 'tool_norm_cite'], available, ...(available ? {} : { reason: 'skill runtime unavailable' }) }
+    { id: 'standards', label: '规范与知识库', category: 'standards', skillIds: ['standard-reference'], toolIds: ['standard_query', 'tool_norm_cite', 'kb_search', 'kb_read_public_doc', 'kb_verify_citations', 'kb_list_offline_standards'], available, ...(available ? {} : { reason: 'skill runtime unavailable' }) }
   ]
   return jsonResponse({ schemaVersion: 1, product: { name: 'RailWise Survey', subtitle: '工程测量工作台 · 测绘专业 AI Agent' }, capabilities })
 }

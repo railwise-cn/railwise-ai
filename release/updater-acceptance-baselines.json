@@ -1,6 +1,23 @@
 {
   "schemaVersion": 1,
   "versions": {
+    "0.7.1": {
+      "darwin-arm64": {
+        "name": "RailWise-AI-0.7.1-mac-Apple-Silicon.dmg",
+        "sha256": "547b0e2ef3d190b0ea016a2d2e714acb381627b8b525fd4f2d7ed9e271e25bae",
+        "size": 436866717
+      },
+      "darwin-x64": {
+        "name": "RailWise-AI-0.7.1-mac-Intel.dmg",
+        "sha256": "484fc9338524d0433ad76c9b2319ab53fd9ec9ef41c3465a268e861583f7faaa",
+        "size": 445023642
+      },
+      "win32-x64": {
+        "name": "RailWise-AI-0.7.1-win-x64.exe",
+        "sha256": "d4464ef81e1cd998047d97ec7a96f93fbe4ae47cdf934b1a981880f414df22fc",
+        "size": 348044973
+      }
+    },
     "0.7.0": {
       "darwin-arm64": {
         "name": "RailWise-AI-0.7.0-mac-Apple-Silicon.dmg",

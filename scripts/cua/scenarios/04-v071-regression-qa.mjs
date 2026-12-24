@@ -48,10 +48,11 @@ async function startMockOpenAiServer() {
       const promptText = typeof lastUser?.content === 'string'
         ? lastUser.content
         : JSON.stringify(lastUser?.content ?? '')
-      const isPpt = /PPT|演示文稿|幻灯片/i.test(promptText)
+      const isWriteContext = promptText.includes('[写作上下文]')
       const isWriteFollowup = /监测频率对照段落|展开写成/.test(promptText)
-      const isWrite = promptText.includes('[写作上下文]') || /第二章|监测报告|修改建议/.test(promptText)
-      const isChatNormal = /基坑监测|沉降预警|说明一下/.test(promptText)
+      const isWrite = isWriteContext || /帮我整理第二章监测报告的结构/.test(promptText)
+      const isPpt = !isWrite && /PPT|演示文稿|幻灯片/i.test(promptText)
+      const isChatNormal = !isWrite && /基坑监测|沉降预警|说明一下/.test(promptText)
       calls.push({ url: req.url, isPpt, isWrite, isWriteFollowup, isChatNormal, promptSample: promptText.slice(0, 180) })
 
       const fullReply = isPpt

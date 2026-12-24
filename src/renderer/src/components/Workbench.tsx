@@ -185,6 +185,7 @@ const registerBuiltinWorkbenchView = <Module,>(
   })
 }
 registerBuiltinWorkbenchView('plugins', 10, 'plugins', () => import('./PluginMarketplaceView'))
+registerBuiltinWorkbenchView('knowledge', 15, 'knowledge', () => import('./knowledge/KnowledgeHubView'))
 registerBuiltinWorkbenchView('flow', 20, 'flow', () => import('./flow/FlowWorkspaceView'))
 registerBuiltinWorkbenchView('schedule', 30, 'schedule', () => import('./schedule/ScheduleTasksView'))
 registerBuiltinWorkbenchView('design', 40, 'design', () => import('./design/DesignWorkspaceView'))
@@ -327,6 +328,7 @@ export function Workbench(): ReactElement {
     createWriteThread,
     openSettings,
     openPlugins,
+    openKnowledge,
     openClaw,
     openSchedule,
     openFlow,
@@ -391,6 +393,7 @@ export function Workbench(): ReactElement {
       createWriteThread: s.createWriteThread,
       openSettings: s.openSettings,
       openPlugins: s.openPlugins,
+      openKnowledge: s.openKnowledge,
       openClaw: s.openClaw,
       openSchedule: s.openSchedule,
       openFlow: s.openFlow,
@@ -2248,6 +2251,11 @@ export function Workbench(): ReactElement {
     openPlugins(sidebarView === 'claw' ? 'claw' : 'chat')
   }
 
+  const openKnowledgeView = (): void => {
+    setConnectPhoneSidebarOpen(false)
+    openKnowledge()
+  }
+
   const openScheduleView = (): void => {
     setConnectPhoneSidebarOpen(false)
     openSchedule()
@@ -2492,6 +2500,7 @@ export function Workbench(): ReactElement {
             onRemoveAttachment: (id) => removeComposerAttachment(id, 'write'),
             onRetryAttachment: (id) => void retryComposerAttachment(id, 'write'),
             onSend: handleSend,
+            onSubmitPrompt: sendWritePrompt,
             onInterrupt: (options) => void interrupt(options),
             onRetryConnection: () => void probeRuntime('user'),
             onOpenSettings: () => openSettings('agents'),
@@ -2612,6 +2621,31 @@ export function Workbench(): ReactElement {
       const View = (module as typeof import('./PluginMarketplaceView')).PluginMarketplaceView
       return <View leftSidebarCollapsed={leftSidebarCollapsed} onToggleLeftSidebar={toggleLeftSidebar} />
     },
+    knowledge: (module) => {
+      const View = (module as typeof import('./knowledge/KnowledgeHubView')).KnowledgeHubView
+      return (
+        <View
+          leftSidebarCollapsed={leftSidebarCollapsed}
+          onToggleLeftSidebar={toggleLeftSidebar}
+          onAskInChat={(prompt) => {
+            setComposerDrafts((drafts) => setWorkbenchComposerDraft(drafts, workbenchComposerScope('chat'), prompt))
+            openCodeMode()
+            window.setTimeout(() => composerActionsRef.current?.focus(), 60)
+          }}
+          onInsertToWrite={(markdown) => {
+            const writeState = useWriteWorkspaceStore.getState()
+            if (writeState.activeFilePath && writeState.activeFileKind === 'text') {
+              const sep = writeState.fileContent.endsWith('\n') ? '\n' : '\n\n'
+              writeState.setFileContent(`${writeState.fileContent}${sep}${markdown.trim()}\n`)
+              openWriteMode()
+              return true
+            }
+            openWriteMode()
+            return false
+          }}
+        />
+      )
+    },
     flow: (module) => {
       const View = (module as typeof import('./flow/FlowWorkspaceView')).FlowWorkspaceView
       return <View leftSidebarCollapsed={leftSidebarCollapsed} onToggleLeftSidebar={toggleLeftSidebar} filter={flowFilter} />
@@ -2669,6 +2703,7 @@ export function Workbench(): ReactElement {
                 onCodeOpen={openCodeMode}
                 onEngineeringOpen={openEngineeringMode}
                 onWriteOpen={openWriteMode}
+                onOpenKnowledge={openKnowledgeView}
                 onOpenPlugins={openPluginsView}
                 onScheduleOpen={openScheduleView}
                 onFlowOpen={openFlowView}
@@ -2701,6 +2736,7 @@ export function Workbench(): ReactElement {
               onNewChat={startNewChat}
               onNewChatInWorkspace={startNewChatInWorkspace}
               onOpenSettings={(section) => openSettings(section)}
+              onOpenKnowledge={openKnowledgeView}
               onOpenPlugins={openPluginsView}
               onToggleConnectPhone={toggleConnectPhone}
               onCodeOpen={openCodeMode}
@@ -2730,10 +2766,10 @@ export function Workbench(): ReactElement {
       <main
         inert={activeOverlay ? true : undefined}
         className={`ds-drag ds-stage-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
-          route === 'plugins' ? 'px-0' : ''
+          route === 'plugins' || route === 'knowledge' ? 'px-0' : ''
         }`}
       >
-        <ReleaseHighlights />
+        <ReleaseHighlights focusModeEnabled={focusModeEnabled} />
         {resolvedWorkbenchViewId ? (
           <WorkbenchCapabilityBoundary
             route={route}

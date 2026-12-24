@@ -1941,6 +1941,20 @@ svg.lucide {
   --work-logo-echo-glow: rgba(245, 158, 11, 0.18);
 }
 
+[data-focus-mode='on'] [data-testid='release-highlights-banner'] {
+  display: none !important;
+}
+
+[data-focus-mode='on'] .ds-sidebar-shell {
+  opacity: 0.78;
+  transition: opacity 180ms ease;
+}
+
+[data-focus-mode='on'] .ds-sidebar-shell:hover,
+[data-focus-mode='on'] .ds-sidebar-shell:focus-within {
+  opacity: 1;
+}
+
 [data-focus-mode='on'] .ds-work-logo .ds-work-logo-current,
 [data-focus-mode='on'] .ds-work-logo .ds-work-logo-gust,
 [data-focus-mode='on'] .ds-work-logo .ds-work-logo-swell,

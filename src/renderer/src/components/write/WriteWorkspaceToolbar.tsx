@@ -296,7 +296,7 @@ export function WriteWorkspaceToolbar({
                 ) : null}
                 <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onGeneratePresentation() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><Presentation className="h-3.5 w-3.5 text-ds-faint" />{generatePptLabel}</button>
                 <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onGenerateImage() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><ImagePlus className="h-3.5 w-3.5 text-ds-faint" />{t('writeAgnesImageGenerate')}</button>
-                <button type="button" role="menuitem" onClick={() => { setMoreMenuOpen(false); onAskKnowledgeBase() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><BookOpenCheck className="h-3.5 w-3.5 text-emerald-600" />{t('writeKnowledgeBaseAskPrompt')}</button>
+                <button type="button" role="menuitem" data-testid="write-browse-kb-btn" onClick={() => { setMoreMenuOpen(false); onAskKnowledgeBase() }} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-ds-ink transition hover:bg-ds-hover/80"><BookOpenCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />{t('writeKnowledgeBaseMenuLabel', zh ? '查看官方知识库目录' : 'Browse official KB catalog')}</button>
                 <div className="my-1 h-px bg-ds-border-muted" />
                 {activeFilePath && onCloseFile && !activeFilePinned ? (
                   <button

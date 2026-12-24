@@ -49,6 +49,7 @@ type Props = {
   onNewChat: () => void
   onNewChatInWorkspace: (workspaceRoot: string) => void
   onOpenSettings: (section?: SettingsRouteSection) => void
+  onOpenKnowledge?: () => void
   onOpenPlugins: () => void
   onToggleConnectPhone: () => void
   onCodeOpen: () => void
@@ -81,6 +82,7 @@ export function Sidebar({
   onNewChat,
   onNewChatInWorkspace,
   onOpenSettings,
+  onOpenKnowledge,
   onOpenPlugins,
   onToggleConnectPhone,
   onCodeOpen,
@@ -155,6 +157,7 @@ export function Sidebar({
           toolCapabilities={toolCapabilities}
           activeRoute={navigationRoute}
           onWriteOpen={onWriteOpen}
+          onOpenKnowledge={onOpenKnowledge}
           onOpenPlugins={onOpenPlugins}
           onScheduleOpen={onScheduleOpen}
           onFlowOpen={onFlowOpen}

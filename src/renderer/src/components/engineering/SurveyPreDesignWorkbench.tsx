@@ -665,7 +665,10 @@ export function SurveyPreDesignWorkbench({
             </div>
             <div className="engineering-studio-card p-3.5">
               <p className="text-[11px] font-medium text-ds-muted">{isZh ? '影响里程范围' : 'Mileage Range'}</p>
-              <p className="mt-1.5 truncate tabular-nums text-[14px] font-semibold text-ds-ink">
+              <p
+                title={`${schemeResult.mileageRange.startMileage} ~ ${schemeResult.mileageRange.endMileage}`}
+                className="mt-1.5 break-words tabular-nums text-[13.5px] font-semibold leading-snug text-ds-ink"
+              >
                 {schemeResult.mileageRange.startMileage} ~ {schemeResult.mileageRange.endMileage}
               </p>
               <p className="mt-1 text-[11px] text-ds-faint">

@@ -47,6 +47,7 @@ type Props = {
   onCodeOpen: () => void
   onEngineeringOpen: () => void
   onWriteOpen: () => void
+  onOpenKnowledge?: () => void
   onOpenPlugins: () => void
   onScheduleOpen: () => void
   onFlowOpen: () => void
@@ -75,6 +76,7 @@ export function WriteSidebar({
   onCodeOpen,
   onEngineeringOpen,
   onWriteOpen,
+  onOpenKnowledge,
   onOpenPlugins,
   onScheduleOpen,
   onFlowOpen,
@@ -333,6 +335,7 @@ export function WriteSidebar({
           toolCapabilities={toolCapabilities}
           activeRoute={navigationRoute}
           onWriteOpen={onWriteOpen}
+          onOpenKnowledge={onOpenKnowledge}
           onOpenPlugins={onOpenPlugins}
           onScheduleOpen={onScheduleOpen}
           onFlowOpen={onFlowOpen}

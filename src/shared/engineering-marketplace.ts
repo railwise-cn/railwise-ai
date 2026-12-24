@@ -23,6 +23,12 @@ export const ZOTERO_READ_TOOLS = [
   'zotero_get_tags', 'zotero_get_recent', 'zotero_get_notes', 'zotero_get_annotations'
 ] as const
 
+export const RAILWISE_KB_MCP_ENDPOINT = 'https://kb.railwise.cn/api/mcp' as const
+
+export const RAILWISE_KB_READ_TOOLS = [
+  'search_docs', 'list_sections', 'get_section', 'get_document', 'get_related_docs', 'find_graph_path'
+] as const
+
 export const ZOTERO_PACKAGE = {
   id: 'zotero-mcp', packageName: 'zotero-mcp-server', version: '0.18.0',
   sha256: '143a7366df1389281b958badda4208199d89111a2f5c9ab49010db29421893cd',

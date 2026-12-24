@@ -1,4 +1,4 @@
-import { AMAP_READ_TOOLS, ZOTERO_READ_TOOLS } from '../../shared/engineering-marketplace'
+import { AMAP_READ_TOOLS, RAILWISE_KB_MCP_ENDPOINT, RAILWISE_KB_READ_TOOLS, ZOTERO_READ_TOOLS } from '../../shared/engineering-marketplace'
 import { isGitHubMcpServer } from '../../shared/github-connector'
 import { createHash, randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -460,9 +460,17 @@ export class McpConfigService {
       }
       if (request.config.managedPreset) {
         const isAmap = request.config.managedPreset === 'amap-readonly'
-        const allowed = isAmap ? [...AMAP_READ_TOOLS] : [...ZOTERO_READ_TOOLS]
+        const isRailwiseKb = request.config.managedPreset === 'railwise-kb-readonly'
+        const allowed = isAmap
+          ? [...AMAP_READ_TOOLS]
+          : isRailwiseKb
+            ? [...RAILWISE_KB_READ_TOOLS]
+            : [...ZOTERO_READ_TOOLS]
         if (isAmap && (request.config.transport !== 'http' || request.config.url !== 'https://mcp.amap.com/mcp')) throw new Error('高德连接必须使用官方固定服务地址。')
-        if (!isAmap && (request.config.transport !== 'stdio' || request.config.credentialRef || request.config.credentialEnvironmentVariables?.length)) throw new Error('Zotero 只读连接使用隔离本机配置。')
+        if (isRailwiseKb && (request.config.transport !== 'http' || request.config.url !== RAILWISE_KB_MCP_ENDPOINT || request.config.credentialRef || request.config.credentialEnvironmentVariables?.length)) {
+          throw new Error('RailWise 官方知识库只读连接必须使用固定匿名服务地址 https://kb.railwise.cn/api/mcp。')
+        }
+        if (!isAmap && !isRailwiseKb && (request.config.transport !== 'stdio' || request.config.credentialRef || request.config.credentialEnvironmentVariables?.length)) throw new Error('Zotero 只读连接使用隔离本机配置。')
         request = { ...request, config: { ...request.config, toolPolicy: { '*': 'deny', ...Object.fromEntries(allowed.map(name => [name, 'allow' as const])) }, readOnlyTools: allowed } }
       }
       // Existing OAuth metadata may predate discovery/client registration.
@@ -644,6 +652,11 @@ export class McpConfigService {
         const url = new URL('https://mcp.amap.com/mcp')
         url.searchParams.set('key', credential.accessToken)
         await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { redirect: 'error' } }), { timeout: server.timeoutMs })
+      } else if (server.managedPreset === 'railwise-kb-readonly') {
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(RAILWISE_KB_MCP_ENDPOINT), { requestInit: { redirect: 'error' } }),
+          { timeout: server.timeoutMs }
+        )
       } else {
         const snapshot = await this.runtimeSnapshot()
         const entry = snapshot.servers[server.id]
@@ -672,7 +685,11 @@ export class McpConfigService {
       }
       return { id: server.id, state: 'error', authorized: false, latencyMs: Date.now() - startedAt,
         errorCode: 'connection_failed',
-        message: server.managedPreset === 'amap-readonly' ? '高德连接检查失败。请核对 Web 服务 Key、网络及高德控制台授权。' : 'Zotero 连接检查失败。请打开 Zotero、启用本机 API，并核对连接器安装结果。' }
+        message: server.managedPreset === 'amap-readonly'
+          ? '高德连接检查失败。请核对 Web 服务 Key、网络及高德控制台授权。'
+          : server.managedPreset === 'railwise-kb-readonly'
+            ? 'RailWise 官方知识库 MCP 连接检查失败。请检查到 kb.railwise.cn 的网络连接后重试。'
+            : 'Zotero 连接检查失败。请打开 Zotero、启用本机 API，并核对连接器安装结果。' }
     } finally { await client.close().catch(() => undefined) }
   }
 

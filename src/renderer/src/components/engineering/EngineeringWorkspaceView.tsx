@@ -3557,10 +3557,117 @@ export function EngineeringWorkspaceView({
         </main>
       </div> : null}
     </div>
-    <EngineeringDrawer open={advancedOpen || ADVANCED_TABS.includes(tab)} title={t('engineeringAdvancedNavigation')} onClose={closeAdvanced} wide>
-            <div className="mt-2 grid gap-1 border-t border-ds-border-muted px-3 pt-2 sm:grid-cols-2 lg:grid-cols-4" aria-label={t('engineeringAdvancedNavigation')}>
-              {TABS.filter((item) => !['ai-command', 'dashboard'].includes(item.id)).map((item) => <button key={item.id} type="button" aria-current={tab === item.id ? 'page' : undefined} onClick={() => { setTab(item.id); if (ADVANCED_TABS.includes(item.id)) setAdvancedOpen(true) }} className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 text-left text-[12px] transition ${tab === item.id ? 'bg-accent/10 font-semibold text-accent' : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'}`}>{t(item.labelKey)}</button>)}
-            </div>
+    <EngineeringDrawer
+      open={advancedOpen || ADVANCED_TABS.includes(tab)}
+      title={t('engineeringAdvancedNavigation')}
+      onClose={closeAdvanced}
+      wide={ADVANCED_TABS.includes(tab)}
+      compact={!ADVANCED_TABS.includes(tab)}
+    >
+            {(() => {
+              const zhNav = locale.startsWith('zh')
+              const navGroups: Array<{ title: string; ids: TabId[] }> = [
+                { title: zhNav ? '前期规划与外业' : 'Planning & Field', ids: ['design', 'field', 'project'] },
+                { title: zhNav ? '数据与质量控制' : 'Data & QC', ids: ['data', 'source', 'quality'] },
+                { title: zhNav ? '平差、模型与分析' : 'Adjustment & Analysis', ids: ['survey', 'precision', 'advanced-models', 'analysis'] },
+                { title: zhNav ? '成果、审查与规范' : 'Delivery & Standards', ids: ['deliverables', 'review', 'skills'] }
+              ]
+              const inInlineDetail = ADVANCED_TABS.includes(tab)
+              if (inInlineDetail) {
+                return (
+                  <div className="flex flex-wrap items-center gap-1 border-b border-ds-border-muted bg-ds-card px-4 py-2.5" aria-label={t('engineeringAdvancedNavigation')}>
+                    {TABS.filter((item) => !['ai-command', 'dashboard'].includes(item.id)).map((item) => {
+                      const Icon = item.icon
+                      const active = tab === item.id
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => {
+                            setTab(item.id)
+                            if (ADVANCED_TABS.includes(item.id)) setAdvancedOpen(true)
+                            else closeAdvanced()
+                          }}
+                          className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition ${
+                            active
+                              ? 'bg-accent/12 font-semibold text-accent'
+                              : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                          <span>{t(item.labelKey)}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              }
+              return (
+                <div
+                  data-testid="engineering-advanced-command-grid"
+                  aria-label={t('engineeringAdvancedNavigation')}
+                  className="space-y-4 p-5"
+                >
+                  <p className="text-[12px] text-ds-muted">
+                    {zhNav
+                      ? '按工程生产链路分组直达全部专业模块；「项目配置」「高级模型试算」「技能与规范」可在浮层内直接展开操作。'
+                      : 'Jump directly to any engineering module grouped by production stage.'}
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {navGroups.map((group) => (
+                      <section
+                        key={group.title}
+                        className="rounded-xl border border-ds-border-muted bg-ds-card p-3"
+                      >
+                        <h3 className="mb-2 px-1.5 text-[11px] font-semibold uppercase tracking-wide text-ds-faint">
+                          {group.title}
+                        </h3>
+                        <div className="space-y-1">
+                          {group.ids.map((id) => {
+                            const item = TABS.find((entry) => entry.id === id)
+                            if (!item) return null
+                            const Icon = item.icon
+                            const active = tab === item.id
+                            const isInlinePanel = ADVANCED_TABS.includes(item.id)
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                aria-current={active ? 'page' : undefined}
+                                data-badge={
+                                  active
+                                    ? (zhNav ? '当前' : 'Active')
+                                    : isInlinePanel
+                                      ? (zhNav ? '面板' : 'Panel')
+                                      : undefined
+                                }
+                                data-badge-kind={active ? 'active' : isInlinePanel ? 'panel' : undefined}
+                                onClick={() => {
+                                  setTab(item.id)
+                                  if (isInlinePanel) setAdvancedOpen(true)
+                                  else closeAdvanced()
+                                }}
+                                className={`engineering-command-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition ${
+                                  active
+                                    ? 'bg-accent/12 font-semibold text-accent'
+                                    : 'text-ds-ink hover:bg-ds-hover'
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-2">
+                                  <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-accent' : 'text-ds-muted'}`} aria-hidden="true" />
+                                  <span className="truncate">{t(item.labelKey)}</span>
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                </div>
+              )
+            })()}
       {overview ? <>
             {tab === 'project' ? <section>
               <PanelHeading title={t('engineeringProjectConfigTitle')} description={t('engineeringProjectConfigDescription')} action={<button type="button" onClick={() => void saveProject()} disabled={!runtimeReady || busy || !projectDraft} className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-[12px] font-semibold text-white disabled:opacity-50"><Save className="h-3.5 w-3.5" />{t('engineeringSaveConfig')}</button>} />

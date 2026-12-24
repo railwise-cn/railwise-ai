@@ -9,6 +9,7 @@ import {
   DEFAULT_WRITE_INLINE_LONG_COMPLETION_MIN_ACCEPT_SCORE,
   DEFAULT_WRITE_KNOWLEDGE_API_BASE_URL,
   DEFAULT_WRITE_KNOWLEDGE_PUBLIC_BASE_URL,
+  LEGACY_WRITE_KNOWLEDGE_API_BASE_URL,
   DEFAULT_WRITE_WORKSPACE_ROOT,
   DEFAULT_MODEL_ENDPOINT_FORMAT,
   DEFAULT_MODEL_PROVIDER_ID,
@@ -97,12 +98,16 @@ function normalizeWriteKnowledgeBaseSettings(
   input: Partial<WriteKnowledgeBaseSettingsV1> | undefined
 ): WriteKnowledgeBaseSettingsV1 {
   const defaults = defaultWriteSettings().knowledgeBase
+  const rawApiBase = typeof input?.apiBaseUrl === 'string' && input.apiBaseUrl.trim()
+    ? input.apiBaseUrl.trim().replace(/\/+$/, '')
+    : ''
+  const apiBaseUrl = !rawApiBase || rawApiBase.toLowerCase() === LEGACY_WRITE_KNOWLEDGE_API_BASE_URL
+    ? defaults.apiBaseUrl
+    : rawApiBase
   return {
     enabled: input?.enabled !== false,
     mode: 'hybrid',
-    apiBaseUrl: typeof input?.apiBaseUrl === 'string' && input.apiBaseUrl.trim()
-      ? input.apiBaseUrl.trim().replace(/\/+$/, '')
-      : defaults.apiBaseUrl,
+    apiBaseUrl,
     publicBaseUrl: typeof input?.publicBaseUrl === 'string' && input.publicBaseUrl.trim()
       ? input.publicBaseUrl.trim().replace(/\/+$/, '')
       : defaults.publicBaseUrl

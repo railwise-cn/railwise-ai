@@ -59,7 +59,8 @@ export const DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS = 96
 export const DEFAULT_WRITE_INLINE_LONG_COMPLETION_DEBOUNCE_MS = 2_800
 export const DEFAULT_WRITE_INLINE_LONG_COMPLETION_MIN_ACCEPT_SCORE = 0.36
 export const DEFAULT_WRITE_INLINE_LONG_COMPLETION_MAX_TOKENS = 256
-export const DEFAULT_WRITE_KNOWLEDGE_API_BASE_URL = 'https://api.railwise.cn'
+export const LEGACY_WRITE_KNOWLEDGE_API_BASE_URL = 'https://api.railwise.cn'
+export const DEFAULT_WRITE_KNOWLEDGE_API_BASE_URL = 'https://kb.railwise.cn'
 export const DEFAULT_WRITE_KNOWLEDGE_PUBLIC_BASE_URL = 'https://kb.railwise.cn'
 export const DEFAULT_MANAGED_RUNTIME_PORT = 8899
 /** @deprecated Internal compatibility alias. */

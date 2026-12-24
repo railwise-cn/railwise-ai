@@ -50,7 +50,7 @@ const PROCESS_FILENAMES =
   /(?:^|\/)(?:skill\.md|agents\.md|claude\.md|readme\.md|design_spec\.md|spec_lock\.md|outline\.md|storyboard\.md|shot_list\.md|audio_plan\.md|voiceover_script\.md|scene_plan\.md|remotion_spec\.md|report-workflow\.md|[a-z0-9_-]+-workflow\.md|project\.json|svg_quality_report\.json|svg_quality_first_page_report\.json)$/i
 
 const READ_ONLY_TOOL_SUMMARY_PREFIX =
-  /^(?:read_file|read|view_file|cat|head|tail|grep|rg|glob|find|list_dir|ls|activate_skill|load_skill|survey_read_context|survey_read_evidence|standard_query|norm_cite|读取|检索|查询|搜索|查看|加载)/i
+  /^(?:read_file|read|view_file|cat|head|tail|grep|rg|glob|find|list_dir|ls|activate_skill|load_skill|survey_read_context|survey_read_evidence|standard_query|norm_cite|kb_search|kb_read_public_doc|kb_verify_citations|kb_list_offline_standards|读取|检索|查询|搜索|查看|加载)/i
 
 const SLIDE_DECK_SVG_PATTERN = /^(?:(.+?)\/)?(svg_final|svg_output)\/[^/]+\.svg$/i
 const SLIDE_DECK_TARGET_PATTERN = /^(?:(.+?)\/)?(svg_final|svg_output)$/i

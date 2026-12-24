@@ -439,6 +439,7 @@ export class EngineeringAiOrchestrator {
             'survey_preestimate_network', 'survey_predict_breakthrough', 'survey_design_monitoring_scheme', 'survey_alignment_curve_calc',
             'engineering_run_special_analysis', 'monitoring_remap_and_analyze', 'monitoring_remap_and_configure', 'engineering_finalize_deliverable',
             'standard_query', 'tool_norm_cite',
+            'kb_search', 'kb_read_public_doc', 'kb_verify_citations', 'kb_list_offline_standards',
             'list_attachment_sections', 'search_attachment', 'read_attachment_section',
             'read_skill_resource',
             'read', 'write', 'edit', 'ls', 'find', 'grep', 'bash',
