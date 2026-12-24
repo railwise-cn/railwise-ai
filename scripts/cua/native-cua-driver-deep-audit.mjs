@@ -214,13 +214,16 @@ async function main() {
         const hasModal = await driver.evaluate(`Boolean(document.querySelector('[data-testid="release-highlights-modal-dismiss"]'))`)
         if (hasModal) await hidClick('[data-testid="release-highlights-modal-dismiss"]', 'Dismiss release highlights')
 
-        // 1. Focus Mode toggle roundtrip in Dark Mode
+        // 1. Focus Mode toggle roundtrip in Dark Mode (and hides top release banner cleanly)
         await hidClick('[data-testid="nav-focus-mode"]', 'Enable Focus Mode')
-        const focusOn = await driver.evaluate(`document.querySelector('[data-testid="nav-focus-mode"]')?.getAttribute('aria-checked') === 'true'`)
+        const focusOnState = await driver.evaluate(`(() => ({
+          checked: document.querySelector('[data-testid="nav-focus-mode"]')?.getAttribute('aria-checked') === 'true',
+          bannerHidden: !document.querySelector('[data-testid="release-highlights-banner"]')
+        }))()`)
         const focusBytes = await snap('deep-01-dark-focus-mode')
         await hidClick('[data-testid="nav-focus-mode"]', 'Disable Focus Mode')
         const focusOff = await driver.evaluate(`document.querySelector('[data-testid="nav-focus-mode"]')?.getAttribute('aria-checked') === 'false'`)
-        record('dark-focus-mode-roundtrip', focusOn && focusOff && focusBytes > 10_000, `on=${focusOn}, off=${focusOff}`)
+        record('dark-focus-mode-roundtrip', focusOnState.checked && focusOnState.bannerHidden && focusOff && focusBytes > 10_000, JSON.stringify({ ...focusOnState, focusOff }))
 
         // 2. Connect Phone sidebar panel roundtrip
         await hidClick('[data-testid="nav-connect-phone"]', 'Open Connect Phone panel')
@@ -273,19 +276,32 @@ async function main() {
             await snap('deep-06-dark-survey-field-guidance')
           }
         }
-        // Open Advanced Monitoring Drawer/View if toggle present
+        // Open Advanced Navigation Command Palette and verify compact 4-group layout (no 75% empty void, no raw keys)
         const hasAdv = await driver.evaluate(`Boolean(document.querySelector('[data-testid="eng-advanced-toggle"]'))`)
         let advBytes = 0
         let advRawKeyLeak = false
+        let advPaletteCompact = false
+        let advPaletteHeight = 0
         if (hasAdv) {
           await hidClick('[data-testid="eng-advanced-toggle"]', 'Open Survey Advanced Navigation')
-          advRawKeyLeak = await driver.evaluate(`/engineeringTab(?:Design|Field)/i.test(document.body.innerText || '')`)
+          const advAudit = await driver.evaluate(`(() => {
+            const dlg = document.querySelector('.engineering-detail-drawer.is-compact');
+            const grid = document.querySelector('[data-testid="engineering-advanced-command-grid"]');
+            return {
+              rawKeyLeak: /engineeringTab(?:Design|Field)/i.test(document.body.innerText || ''),
+              hasCompactPalette: Boolean(dlg && grid),
+              height: dlg ? Math.round(dlg.getBoundingClientRect().height) : 0
+            };
+          })()`)
+          advRawKeyLeak = advAudit.rawKeyLeak
+          advPaletteHeight = advAudit.height
+          advPaletteCompact = advAudit.hasCompactPalette && advAudit.height > 180 && advAudit.height < 540
           advBytes = await snap('deep-07-dark-survey-advanced')
           await callNative('press_key', { pid: appPid, window_id: windowId, key: 'Escape', delivery_mode: 'foreground' }, 8_000)
           await driver.waitUntilSettled({ timeoutMs: 4_000, quietMs: 200 })
         }
         const survOv = await checkNoOverflow()
-        record('dark-survey-all-stages-clean', stageIds.length >= 4 && !survOv.overflow && !advRawKeyLeak, `stages=${stageIds.join(',')}, advBytes=${advBytes}, advRawKeyLeak=${advRawKeyLeak}`)
+        record('dark-survey-all-stages-clean', stageIds.length >= 4 && !survOv.overflow && !advRawKeyLeak && advPaletteCompact, `stages=${stageIds.join(',')}, advBytes=${advBytes}, compact=${advPaletteCompact}, advHeight=${advPaletteHeight}`)
 
         // 5. Write (写作) ALL 6 right-rail tools + Inline Red-Wavy Pills in Dark Mode + Source Toggle
         await hidClick('[data-testid="nav-write"]', 'Switch to Write (写作)')
@@ -336,15 +352,22 @@ async function main() {
         await hidClick('[data-testid="nav-settings"]', 'Open Settings')
         await driver.waitFor(`Boolean(document.querySelector('[data-testid="settings-tab-general"]'))`, 'Settings ready', 10_000)
         const allSettingsTabs = ['providers', 'write', 'imageGeneration', 'agents', 'shortcuts', 'claw', 'help', 'general']
+        let helpHasV072 = false
         for (const tab of allSettingsTabs) {
           const exists = await driver.evaluate(`Boolean(document.querySelector('[data-testid="settings-tab-${tab}"]'))`)
           if (!exists) continue
           await hidClick(`[data-testid="settings-tab-${tab}"]`, `Settings tab ${tab}`)
           if (tab === 'write') await snap('deep-11-dark-settings-write')
-          if (tab === 'help') await snap('deep-12-dark-settings-help')
+          if (tab === 'help') {
+            helpHasV072 = await driver.evaluate(`(() => {
+              const txt = document.body.innerText || '';
+              return txt.includes('2026-12-25') && txt.includes('睿典');
+            })()`)
+            await snap('deep-12-dark-settings-help')
+          }
         }
         const setOv = await checkNoOverflow()
-        record('dark-settings-all-8-tabs-clean', !setOv.overflow, JSON.stringify(setOv))
+        record('dark-settings-all-8-tabs-clean', !setOv.overflow && helpHasV072, JSON.stringify({ ...setOv, helpHasV072 }))
 
         // Live switch to English (en) via accessible select combobox and audit Knowledge Hub in Dark EN!
         const hasLangSelect = await driver.evaluate(`Boolean(document.querySelector('[data-testid="settings-select-locale"]'))`)

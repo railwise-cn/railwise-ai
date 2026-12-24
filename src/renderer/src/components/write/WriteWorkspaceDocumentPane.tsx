@@ -46,7 +46,7 @@ type Props = {
   onRefineDiffHunk?: (hunk: InlineDiffHunk) => void
   citationSources?: Record<string, CitationSourceMeta>
   standardAudits?: Record<string, StandardCitationAuditMeta>
-  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta) => void
+  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta, anchorRect?: DOMRect) => void
   onActiveLineChange?: (line: number) => void
   citationPreview?: {
     title: string

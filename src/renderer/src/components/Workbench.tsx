@@ -2769,7 +2769,7 @@ export function Workbench(): ReactElement {
           route === 'plugins' || route === 'knowledge' ? 'px-0' : ''
         }`}
       >
-        <ReleaseHighlights />
+        <ReleaseHighlights focusModeEnabled={focusModeEnabled} />
         {resolvedWorkbenchViewId ? (
           <WorkbenchCapabilityBoundary
             route={route}

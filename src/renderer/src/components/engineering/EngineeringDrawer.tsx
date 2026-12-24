@@ -3,8 +3,8 @@ import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 /** Native modal semantics provide Escape, focus containment and inert background. */
-export function EngineeringDrawer({ open, title, onClose, children, wide = false, fallbackFocusRef }: {
-  open: boolean; title: string; onClose: () => void; children: ReactNode; wide?: boolean; fallbackFocusRef?: RefObject<HTMLElement | null>
+export function EngineeringDrawer({ open, title, onClose, children, wide = false, compact = false, fallbackFocusRef }: {
+  open: boolean; title: string; onClose: () => void; children: ReactNode; wide?: boolean; compact?: boolean; fallbackFocusRef?: RefObject<HTMLElement | null>
 }): ReactElement {
   const { t } = useTranslation('common')
   const titleId = useId()
@@ -24,10 +24,10 @@ export function EngineeringDrawer({ open, title, onClose, children, wide = false
       else fallbackFocusRef?.current?.focus()
     }
   }, [open, fallbackFocusRef])
-  return <dialog ref={dialog} aria-labelledby={titleId} className={`engineering-detail-drawer ${wide ? 'is-wide' : ''}`}
+  return <dialog ref={dialog} aria-labelledby={titleId} className={`engineering-detail-drawer ${compact ? 'is-compact' : wide ? 'is-wide' : ''}`}
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="flex h-full min-h-0 flex-col bg-ds-main text-ds-ink">
+    <div className={`flex min-h-0 flex-col bg-ds-main text-ds-ink ${compact ? 'max-h-[min(82vh,660px)]' : 'h-full'}`}>
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted bg-ds-card px-4">
         <h2 id={titleId} className="min-w-0 truncate text-[14px] font-semibold text-ds-ink">{title}</h2>
         <button ref={closeButton} type="button" onClick={onClose} aria-label={t('engineeringCloseDetails')}

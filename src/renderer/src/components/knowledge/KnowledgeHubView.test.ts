@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
-import { KnowledgeHubView } from './KnowledgeHubView'
+import { cleanWikiSnippet, KnowledgeHubView } from './KnowledgeHubView'
 
 let container: HTMLDivElement
 let root: Root
@@ -376,5 +376,69 @@ describe('KnowledgeHubView', () => {
     })
     expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('standards/gb-50911')
     vi.unstubAllGlobals()
+  })
+
+  it('cleans raw Markdown/ASCII box noise from Wiki snippets and highlights matched query terms', async () => {
+    expect(cleanWikiSnippet('> **本文为** 深基坑方案 --- ···←─── 保护范围 ───→ ○──○ 地表沉降监测点（间距5~10m）')).toBe(
+      '本文为 深基坑方案 地表沉降监测点（间距5~10m）'
+    )
+    expect(cleanWikiSnippet('···5.3.51、5.7.5、本次读取 GB 55018-2021 公告')).toBe(
+      '5.3.51、5.7.5、本次读取 GB 55018-2021 公告'
+    )
+    expect(
+      cleanWikiSnippet('地表沉降监测点（间距5~10m） │ │ 深层水平位移监测孔（间距20~30m） │ │ ○ ○ │ ◇ │ 测斜孔 ←…')
+    ).toBe('地表沉降监测点（间距5~10m） · 深层水平位移监测孔（间距20~30m） · 测斜孔…')
+    expect(cleanWikiSnippet('轨道交通保护区监测数据按监测类型分类如下： | 数据类别 | 数据子类')).toBe(
+      '轨道交通保护区监测数据按监测类型分类如下： 数据类别 · 数据子类'
+    )
+
+    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
+      if (path === '/v1/knowledge/standards') {
+        return { ok: true, status: 200, body: JSON.stringify({ catalogVersion: '2026.2', totalStandards: 0, totalClauses: 0, standards: [], supersededStandards: [] }) }
+      }
+      if (path.startsWith('/v1/knowledge/search')) {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            query: '基坑抗隆起',
+            publicKb: {
+              source: 'api',
+              total: 1,
+              filteredOutNoise: 0,
+              results: [{
+                slug: 'monitoring/heave-clean',
+                title: '深基坑抗隆起核查指南',
+                url: 'https://kb.railwise.cn/monitoring/heave-clean/',
+                snippet: '> 本文系统梳理基坑抗隆起验算与一级控制指标 --- 附参数表。',
+                category: '工程场景',
+                reviewStatus: 'reviewed',
+                evidenceEligible: true,
+                sources: [],
+                score: 0.96
+              }]
+            },
+            offlineStandards: { totalMatches: 0, matches: [] }
+          })
+        }
+      }
+      return { ok: false, status: 404, body: '' }
+    })
+
+    await act(async () => {
+      root.render(createElement(KnowledgeHubView, { onAskInChat: vi.fn(), onInsertToWrite: vi.fn(() => true) }))
+    })
+    await act(async () => {
+      const topicBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.trim() === '基坑抗隆起'
+      )
+      topicBtn?.click()
+    })
+    const snippetEl = container.querySelector('[data-testid="kb-wiki-snippet-monitoring/heave-clean"]')
+    expect(snippetEl?.textContent).not.toContain('>')
+    expect(snippetEl?.textContent).not.toContain('---')
+    const marks = container.querySelectorAll('[data-testid="kb-snippet-highlight"]')
+    expect(marks.length).toBeGreaterThanOrEqual(1)
+    expect(marks[0]?.textContent).toContain('基坑抗隆起')
   })
 })

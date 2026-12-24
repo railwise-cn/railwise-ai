@@ -226,7 +226,7 @@ function hasHighlights(version: string): version is ReleaseVersion {
 
 const detailsUrl = 'https://www.railwise.cn/products/railwise-ai/#download'
 
-export function ReleaseHighlights(): ReactElement | null {
+export function ReleaseHighlights({ focusModeEnabled = false }: { focusModeEnabled?: boolean }): ReactElement | null {
   const { i18n } = useTranslation()
   const [releaseVersion, setReleaseVersion] = useState<ReleaseVersion>()
   const [modalOpen, setModalOpen] = useState(false)
@@ -255,10 +255,10 @@ export function ReleaseHighlights(): ReactElement | null {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [modalOpen])
 
-  if (!releaseVersion) return null
+  if (!releaseVersion || focusModeEnabled) return null
   const chinese = (i18n.resolvedLanguage ?? i18n.language ?? '').startsWith('zh')
   const entry = releaseHighlights[releaseVersion]
-  const title = chinese ? '本版更新' : 'What’s new'
+  const title = chinese ? '本版更新' : "What's new"
   const description = entry[chinese ? 'zh' : 'en']
   const sections = entry.sections?.[chinese ? 'zh' : 'en']
   const details = chinese ? '查看更新说明' : 'Release notes'
@@ -276,7 +276,7 @@ export function ReleaseHighlights(): ReactElement | null {
 
   return (
     <>
-      <section aria-label={title} className="ds-no-drag flex min-h-[40px] shrink-0 items-center gap-2.5 border-b border-ds-border-muted bg-accent/5 px-3.5 py-1.5 text-[12px] text-ds-ink">
+      <section data-testid="release-highlights-banner" aria-label={title} className="ds-no-drag flex min-h-[40px] shrink-0 items-center gap-2.5 border-b border-ds-border-muted bg-accent/5 px-3.5 py-1.5 text-[12px] text-ds-ink">
         <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent/12 px-2 py-0.5 text-[11px] font-semibold text-accent">
           <ArrowUpCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
           <span>{title} · {releaseVersion}</span>

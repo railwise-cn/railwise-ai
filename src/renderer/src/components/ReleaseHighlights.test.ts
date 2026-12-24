@@ -50,3 +50,24 @@ it.each(['0.5.9', '0.5.10', '0.5.11', '0.5.12', '0.6.0', '0.6.1', '0.7.0', '0.7.
     await act(async () => root.unmount())
   }
 })
+
+it('hides the release banner in Focus Mode and uses crisp ASCII apostrophe in English', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  await i18n.changeLanguage('en')
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) })
+  vi.stubGlobal('workwise', { getAppVersion: vi.fn(async () => '0.7.2'), openExternal: vi.fn(async () => undefined) })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  try {
+    await act(async () => root.render(createElement(ReleaseHighlights, { focusModeEnabled: false })))
+    expect(container.querySelector('[data-testid="release-highlights-banner"]')).not.toBeNull()
+    expect(container.textContent).toContain("What's new · 0.7.2")
+    expect(container.textContent).not.toContain('What’s new')
+
+    await act(async () => root.render(createElement(ReleaseHighlights, { focusModeEnabled: true })))
+    expect(container.querySelector('[data-testid="release-highlights-banner"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+  }
+})

@@ -120,7 +120,7 @@ type Props = {
   /** Citation provenance freshness metadata and click jump callback. */
   citationSources?: Record<string, CitationSourceMeta>
   standardAudits?: Record<string, StandardCitationAuditMeta>
-  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta) => void
+  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta, anchorRect?: DOMRect) => void
   /** Active cursor line number reported for scroll-synced Outline Rail. */
   onActiveLineChange?: (line: number) => void
 }
@@ -626,7 +626,7 @@ export function WriteMarkdownEditor({
           onRefineHunk: (hunk) => onRefineDiffHunkRef.current?.(hunk)
         }),
         buildCitationPillExtension({
-          onCitationClick: (citation, meta) => onCitationClickRef.current?.(citation, meta)
+          onCitationClick: (citation, meta, rect) => onCitationClickRef.current?.(citation, meta, rect)
         }),
         ...(requirementBadges ? [sddRequirementBadgeExtension()] : []),
         editableCompartment.of(buildInteractionExtensions(readOnlyRef.current, appearanceRef.current)),

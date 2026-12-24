@@ -502,11 +502,31 @@ async function main() {
         const writePillsShot = await captureNativeShot('native-qa-07-write-inline-superseded-pills')
         record('persona4-write-inline-superseded-pills-visible', writePillsShot.bytes > 10_000, `bytes=${writePillsShot.bytes}`)
 
-        // Real HID click directly on the inline red-wavy JGJ 120-99 pill -> opens 规范体检 drawer automatically!
+        // Real HID click directly on inline red-wavy JGJ 120-99 pill -> opens floating Quick-Fix Popover!
         await nativeClickSelector('.cm-citation-pill-superseded[data-citation-standard="JGJ 120-99"]', 'Click inline red-wavy JGJ 120-99 pill')
         await driver.waitFor(
+          `Boolean(document.querySelector('[data-testid="write-inline-quickfix-popover"]')) && Boolean(document.querySelector('[data-testid="write-inline-quickfix-replace-btn"]'))`,
+          'Clicking inline superseded pill opened floating Quick-Fix Popover',
+          10_000
+        )
+        const quickFixShot = await captureNativeShot('native-qa-08a-inline-quickfix-popover')
+        record('persona4-native-click-inline-pill-opens-quickfix-popover', quickFixShot.bytes > 10_000, `bytes=${quickFixShot.bytes}`)
+
+        // Real HID 1-step in-place replacement of JGJ 120-99 -> JGJ 120-2012 right inside the popover!
+        await nativeClickSelector('[data-testid="write-inline-quickfix-replace-btn"]', 'Replace JGJ 120-99 in place via Quick-Fix Popover')
+        await driver.waitFor(
+          `!document.querySelector('.cm-citation-pill-superseded[data-citation-standard="JGJ 120-99"]') && Boolean(document.querySelector('.cm-citation-pill[data-citation-standard="JGJ 120-2012"]'))`,
+          'Quick-Fix replaced JGJ 120-99 with JGJ 120-2012 in place',
+          10_000
+        )
+
+        // Real HID click on remaining GB 50026-2007 pill -> click "全文体检" to open full 300px audit drawer!
+        await nativeClickSelector('.cm-citation-pill-superseded[data-citation-standard="GB 50026-2007"]', 'Click GB 50026-2007 pill')
+        await driver.waitFor(`Boolean(document.querySelector('[data-testid="write-inline-quickfix-open-audit-btn"]'))`, 'Quick-Fix Full Audit CTA ready', 8_000)
+        await nativeClickSelector('[data-testid="write-inline-quickfix-open-audit-btn"]', 'Open full 规范体检 drawer from Quick-Fix Popover')
+        await driver.waitFor(
           `Boolean(document.querySelector('[data-testid="write-citation-replace-all-btn"]'))`,
-          'Clicking inline superseded pill opened 规范体检 drawer with Replace All CTA',
+          'Full 规范体检 drawer opened with Replace All CTA',
           15_000
         )
         const writeAuditShot = await captureNativeShot('native-qa-08-write-audit-opened-by-inline-pill')

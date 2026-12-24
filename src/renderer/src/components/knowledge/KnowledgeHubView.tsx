@@ -165,6 +165,83 @@ function formatToleranceLabel(key: string, zh: boolean): string {
     .replace(/\bM\b/g, '(m)')
 }
 
+function categoryDotClass(category?: string): string {
+  const c = (category ?? '').toLowerCase()
+  if (/标准|规范|强条|standard/.test(c)) return 'bg-emerald-500'
+  if (/样板|方案|模板|scheme|tender/.test(c)) return 'bg-violet-500'
+  if (/案例|项目|case/.test(c)) return 'bg-amber-500'
+  if (/场景|监测|scenario|monitoring/.test(c)) return 'bg-sky-500'
+  return 'bg-ds-faint'
+}
+
+/** Strip raw Markdown/ASCII box-drawing noise from public KB snippets for editorial scannability. */
+export function cleanWikiSnippet(raw: string): string {
+  if (!raw) return ''
+  let text = raw
+    // Drop decorative ASCII diagram banners like `···←─── 保护范围 ───→` and circle-line chains like `○──○──○`
+    .replace(/[·.…]*\s*←[─━═-]+[^→\n]{0,24}[─━═-]+→/g, ' ')
+    .replace(/[○●□■◇△▽](?:\s*[─━═-]+\s*[○●□■◇△▽])+/g, ' ')
+    // Replace Unicode box-drawing / diagram pipe clusters (`│ │ │`, `┌──┐`, `○ ○`, `◇`) with a clean separator
+    .replace(/(?:\s*[\u2500-\u257F○●◎◇◆□■△▲▽▼←→↑↓↔↕]+\s*)+/g, ' · ')
+    // Strip Starlight admonition fences, headings, blockquote prefixes, horizontal rules, markdown emphasis
+    .replace(/:::(?:caution|warning|danger|tip|note|info)[^\n]*/gi, ' ')
+    .replace(/:::/g, ' ')
+    .replace(/(^|\s)>+\s*/g, '$1')
+    .replace(/(^|\s)#{1,6}\s+/g, '$1')
+    .replace(/(^|\s)---+(?=\s|$)/g, ' ')
+    .replace(/[*_`]+/g, '')
+    // Strip pipe separators from flattened markdown tables
+    .replace(/\s*\|\s*/g, ' · ')
+    // Clean colon-followed-by-dot artifacts (`分类如下： · 数据`) and dangling ellipsis/clause shards
+    .replace(/([：:])\s*·\s*/g, '$1 ')
+    .replace(/^[…·.\-\s]+(?=(?:\d+(?:\.\d+)*[、,，.\s]|[\u4e00-\u9fffA-Za-z]))/, '')
+    .replace(/\s*·\s*(?:·\s*)+/g, ' · ')
+    .replace(/\s*·\s*([….]*)\s*$/, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (text.startsWith('· ')) text = text.slice(2).trim()
+  return text || raw.trim()
+}
+
+export function extractHighlightTerms(query: string): string[] {
+  const cleaned = query.trim()
+  if (!cleaned) return []
+  const parts = cleaned
+    .split(/[\s,，、/]+/)
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 2)
+  const unique = [...new Set([cleaned, ...parts])]
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 6)
+  return unique
+}
+
+function renderHighlightedSnippet(text: string, query: string): ReactElement | string {
+  const terms = extractHighlightTerms(query)
+  if (terms.length === 0) return text
+  const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi')
+  const segments = text.split(regex)
+  if (segments.length <= 1) return text
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        idx % 2 === 1 ? (
+          <mark
+            key={idx}
+            data-testid="kb-snippet-highlight"
+            className="rounded bg-accent/15 px-0.5 font-medium text-ds-ink dark:bg-accent/28 dark:text-sky-100"
+          >
+            {seg}
+          </mark>
+        ) : (
+          <span key={idx}>{seg}</span>
+        )
+      )}
+    </>
+  )
+}
+
 export function KnowledgeHubView({
   leftSidebarCollapsed,
   onToggleLeftSidebar,
@@ -589,10 +666,15 @@ export function KnowledgeHubView({
                               : (zh ? '待复核' : 'Unreviewed')}
                           </span>
                         </div>
-                        <p className="mt-1.5 line-clamp-3 text-[12px] leading-5 text-ds-muted">{item.snippet}</p>
+                        <p data-testid={`kb-wiki-snippet-${item.slug}`} className="mt-1.5 line-clamp-3 text-[12px] leading-5 text-ds-muted">
+                          {renderHighlightedSnippet(cleanWikiSnippet(item.snippet), query)}
+                        </p>
                       </div>
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ds-border-muted/60 pt-2.5">
-                        <span className="truncate text-[11px] text-ds-faint">{item.category || item.slug}</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] text-ds-faint">
+                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${categoryDotClass(item.category)}`} aria-hidden="true" />
+                          <span className="truncate">{item.category || item.slug}</span>
+                        </span>
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"

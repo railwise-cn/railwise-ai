@@ -274,11 +274,31 @@ export async function runScenario(options = {}) {
           JSON.stringify(inlinePills)
         )
 
-        // Click the inline red-wavy JGJ 120-99 pill directly -> opens 规范体检 drawer & marks GB 99999-2099 unverified inline!
+        // Click inline red-wavy JGJ 120-99 pill -> opens floating Quick-Fix Popover right beside the pill!
         await driver.evaluate(`document.querySelector('.cm-citation-pill-superseded[data-citation-standard="JGJ 120-99"]')?.click()`)
         await driver.waitFor(
+          `Boolean(document.querySelector('[data-testid="write-inline-quickfix-popover"]')) && Boolean(document.querySelector('[data-testid="write-inline-quickfix-replace-btn"]'))`,
+          'Clicking inline superseded pill opened floating Quick-Fix Popover',
+          10_000
+        )
+        if (options.screenshots) await driver.captureScreenshot('s11-03a-write-inline-quickfix-popover')
+
+        // Click 1-step in-place replace inside Quick-Fix Popover -> upgrades JGJ 120-99 -> JGJ 120-2012 immediately!
+        await driver.clickByTestId('write-inline-quickfix-replace-btn')
+        await driver.waitFor(
+          `!document.querySelector('[data-testid="write-inline-quickfix-popover"]') && !document.querySelector('.cm-citation-pill-superseded[data-citation-standard="JGJ 120-99"]') && Boolean(document.querySelector('.cm-citation-pill[data-citation-standard="JGJ 120-2012"]'))`,
+          'Inline Quick-Fix replaced JGJ 120-99 with JGJ 120-2012 in place',
+          10_000
+        )
+        record('write-inline-quickfix-replaces-superseded-in-place', true, 'Upgraded JGJ 120-99 -> JGJ 120-2012 via 1-click inline popover')
+
+        // Click GB 50026-2007 pill -> click "全文体检" inside Quick-Fix Popover -> opens audit drawer & syncs GB 99999-2099!
+        await driver.evaluate(`document.querySelector('.cm-citation-pill-superseded[data-citation-standard="GB 50026-2007"]')?.click()`)
+        await driver.waitFor(`Boolean(document.querySelector('[data-testid="write-inline-quickfix-open-audit-btn"]'))`, 'Quick-Fix open-audit CTA ready', 8_000)
+        await driver.clickByTestId('write-inline-quickfix-open-audit-btn')
+        await driver.waitFor(
           `Boolean(document.querySelector('[data-testid="write-citation-audit-panel"]')) && Boolean(document.querySelector('.cm-citation-pill-unverified[data-citation-standard="GB 99999-2099"]'))`,
-          'Clicking inline superseded pill opened 规范体检 and synced unverified GB 99999-2099 pill',
+          'Quick-Fix Full Audit CTA opened 规范体检 and synced unverified GB 99999-2099 pill',
           15_000
         )
         record('write-inline-pill-click-opens-audit-and-syncs-unverified', true, 'Opened write-citation-audit-panel & highlighted GB 99999-2099 inline')

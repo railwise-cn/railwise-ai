@@ -660,7 +660,18 @@
   box-shadow: -16px 0 48px rgb(15 23 42 / 16%);
 }
 .engineering-detail-drawer.is-wide { width: min(100vw, 1000px); }
-.engineering-detail-drawer::backdrop { background: rgb(15 23 42 / 24%); }
+.engineering-detail-drawer.is-compact {
+  inset: 0;
+  margin: auto;
+  width: min(calc(100vw - 32px), 780px);
+  height: fit-content;
+  max-height: min(82vh, 660px);
+  border-radius: 16px;
+  border: 1px solid var(--ds-border);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+.engineering-detail-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 .engineering-workspace :is(button, select, summary):focus-visible {
   outline: 2px solid var(--ds-accent);
   outline-offset: 2px;

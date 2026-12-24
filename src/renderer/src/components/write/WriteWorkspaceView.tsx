@@ -7,6 +7,9 @@ import {
   Columns2,
   Eye,
   FileCode2,
+  Replace,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Type,
   X
@@ -73,6 +76,7 @@ import {
   type StandardCitationAuditMeta
 } from '../../write/citation-pill-plugin'
 import type { CitationAuditReport } from '../knowledge/CitationVerifyBadge'
+import { replaceSupersededStandardInMarkdown } from './WriteCitationAuditPanel'
 import { ENGINEERING_SCHEME_STARTER_PREFIX } from './WriteWorkspaceStart'
 import { useWriteDialogFocus } from './use-write-dialog-focus'
 import {
@@ -383,10 +387,40 @@ export function WriteWorkspaceView({
   const [focusedToolRequest, setFocusedToolRequest] = useState<{ tool: 'citations'; token: number } | null>(null)
   const [citationSources, setCitationSources] = useState<Record<string, CitationSourceMeta>>({})
   const [standardAudits, setStandardAudits] = useState<Record<string, StandardCitationAuditMeta>>({})
+  const [inlineCitationQuickFix, setInlineCitationQuickFix] = useState<{
+    code: string
+    status: 'superseded' | 'unverified_fabricated'
+    title?: string
+    replacementCode?: string
+    replacementTitle?: string
+    message?: string
+    top: number
+    left: number
+  } | null>(null)
+  const quickFixPopoverRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setStandardAudits({})
+    setInlineCitationQuickFix(null)
   }, [activeFilePath, workspaceRoot])
+
+  useEffect(() => {
+    if (!inlineCitationQuickFix) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setInlineCitationQuickFix(null)
+    }
+    const onPointerDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null
+      if (quickFixPopoverRef.current && target && quickFixPopoverRef.current.contains(target)) return
+      setInlineCitationQuickFix(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('mousedown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('mousedown', onPointerDown, true)
+    }
+  }, [inlineCitationQuickFix])
 
   const handleCitationAuditReportChange = useCallback((report: CitationAuditReport | null): void => {
     if (!report || !Array.isArray(report.items)) {
@@ -399,6 +433,7 @@ export function WriteWorkspaceView({
       if (!code) continue
       next[code] = {
         status: item.status,
+        title: item.title,
         replacementCode: item.replacementCode,
         replacementTitle: item.replacementTitle,
         message: item.message
@@ -889,19 +924,37 @@ export function WriteWorkspaceView({
     )
   }
 
-  const handleCitationClick = async (citation: CitationMatch, meta?: CitationSourceMeta): Promise<void> => {
+  const handleCitationClick = async (citation: CitationMatch, meta?: CitationSourceMeta, anchorRect?: DOMRect): Promise<void> => {
     if (citation.kind === 'standard' && citation.standardCode) {
-      setFocusedToolRequest({ tool: 'citations', token: Date.now() })
       const normalized = normalizeInlineStandardCode(citation.standardCode)
       const knownAudit = standardAudits[normalized] ?? getBuiltinSupersededStandard(normalized)
-      if (!knownAudit || (knownAudit.status !== 'superseded' && knownAudit.status !== 'unverified_fabricated')) {
-        setAssistantPrompt(
-          uiLabel(
-            `请核查工程规范 ${citation.standardCode} 的现行有效性、适用条款及本方案相关控制指标。`,
-            `Verify standard ${citation.standardCode} status, applicable clauses, and control limits for this document.`
-          )
-        )
+      if (knownAudit && (knownAudit.status === 'superseded' || knownAudit.status === 'unverified_fabricated')) {
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 840
+        const popoverWidth = 340
+        const rawLeft = anchorRect ? anchorRect.left : Math.round((vw - popoverWidth) / 2)
+        const left = Math.max(16, Math.min(rawLeft, vw - popoverWidth - 16))
+        const preferredTop = anchorRect ? anchorRect.bottom + 8 : 160
+        const top = preferredTop + 170 > vh && anchorRect ? Math.max(56, anchorRect.top - 166) : preferredTop
+        setInlineCitationQuickFix({
+          code: normalized,
+          status: knownAudit.status,
+          title: knownAudit.title,
+          replacementCode: knownAudit.replacementCode,
+          replacementTitle: knownAudit.replacementTitle,
+          message: knownAudit.message,
+          top,
+          left
+        })
+        return
       }
+      setFocusedToolRequest({ tool: 'citations', token: Date.now() })
+      setAssistantPrompt(
+        uiLabel(
+          `请核查工程规范 ${citation.standardCode} 的现行有效性、适用条款及本方案相关控制指标。`,
+          `Verify standard ${citation.standardCode} status, applicable clauses, and control limits for this document.`
+        )
+      )
       return
     }
     if (!citation.targetPath || !workspaceRoot) return
@@ -1943,7 +1996,7 @@ export function WriteWorkspaceView({
             onRefineDiffHunk={handleRefineDiffHunk}
             citationSources={citationSources}
             standardAudits={standardAudits}
-            onCitationClick={(citation, meta) => void handleCitationClick(citation, meta)}
+            onCitationClick={(citation, meta, rect) => void handleCitationClick(citation, meta, rect)}
             onActiveLineChange={setActiveEditorLine}
             citationPreview={citationPreview ? {
               title: citationPreview.title,
@@ -2110,6 +2163,98 @@ export function WriteWorkspaceView({
         onDeleteTemplate={(templateId) => handleDeleteExportTemplate(templateId)}
         onSetDefaultTemplate={(templateId) => handleSetDefaultExportTemplate(templateId)}
       />
+
+      {inlineCitationQuickFix ? (
+        <div
+          ref={quickFixPopoverRef}
+          role="dialog"
+          aria-label={uiLabel('行内规范快速修正', 'Inline standard quick fix')}
+          data-testid="write-inline-quickfix-popover"
+          style={{ top: inlineCitationQuickFix.top, left: inlineCitationQuickFix.left }}
+          className="fixed z-[75] w-[340px] max-w-[calc(100vw-32px)] rounded-xl border border-rose-300/80 bg-ds-elevated p-3.5 text-[12px] shadow-[0_18px_48px_rgba(15,23,42,0.22)] dark:border-rose-500/45"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              <span className="rounded bg-rose-600/12 px-1.5 py-0.5 text-[10.5px] font-semibold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                {inlineCitationQuickFix.status === 'superseded'
+                  ? uiLabel('已废止', 'Superseded')
+                  : uiLabel('未核验', 'Unverified')}
+              </span>
+              <span className="font-mono font-semibold text-rose-700 line-through dark:text-rose-300">
+                {inlineCitationQuickFix.code}
+              </span>
+              {inlineCitationQuickFix.replacementCode ? (
+                <>
+                  <span className="text-ds-faint">→</span>
+                  <span className="rounded bg-emerald-600/12 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                    {inlineCitationQuickFix.replacementCode}
+                  </span>
+                </>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              aria-label={t('close', { defaultValue: uiLabel('关闭', 'Close') })}
+              onClick={() => setInlineCitationQuickFix(null)}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ds-faint transition hover:bg-ds-hover hover:text-ds-ink"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          {inlineCitationQuickFix.replacementTitle ? (
+            <div className="mt-1.5 text-[12px] font-medium text-ds-ink">
+              {uiLabel(`现行替代：《${inlineCitationQuickFix.replacementTitle}》（${inlineCitationQuickFix.replacementCode}）`, `Current edition: ${inlineCitationQuickFix.replacementCode}`)}
+            </div>
+          ) : null}
+          {inlineCitationQuickFix.message ? (
+            <p className="mt-1 text-[11.5px] leading-5 text-ds-muted">{inlineCitationQuickFix.message}</p>
+          ) : null}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {inlineCitationQuickFix.status === 'superseded' && inlineCitationQuickFix.replacementCode && !renderSafety.readOnly ? (
+              <button
+                type="button"
+                data-testid="write-inline-quickfix-replace-btn"
+                onClick={() => {
+                  const res = replaceSupersededStandardInMarkdown(fileContent, {
+                    normalizedCode: inlineCitationQuickFix.code,
+                    title: inlineCitationQuickFix.title,
+                    replacementCode: inlineCitationQuickFix.replacementCode,
+                    replacementTitle: inlineCitationQuickFix.replacementTitle
+                  })
+                  if (res.replacements > 0 && res.updated !== fileContent) {
+                    setFileContent(res.updated)
+                    showExportNotice({
+                      tone: 'success',
+                      message: uiLabel(
+                        `已就地升级 ${res.replacements} 处 ${inlineCitationQuickFix.code} → ${inlineCitationQuickFix.replacementCode}`,
+                        `Upgraded ${res.replacements} occurrence(s) of ${inlineCitationQuickFix.code} → ${inlineCitationQuickFix.replacementCode}`
+                      )
+                    })
+                  }
+                  setInlineCitationQuickFix(null)
+                }}
+                className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-2.5 text-[11.5px] font-semibold text-white transition hover:brightness-105"
+              >
+                <Replace className="h-3.5 w-3.5" aria-hidden="true" />
+                {uiLabel(`就地替换为 ${inlineCitationQuickFix.replacementCode}`, `Replace with ${inlineCitationQuickFix.replacementCode}`)}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              data-testid="write-inline-quickfix-open-audit-btn"
+              onClick={() => {
+                setInlineCitationQuickFix(null)
+                setFocusedToolRequest({ tool: 'citations', token: Date.now() })
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[11.5px] font-medium text-ds-ink transition hover:bg-ds-hover"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+              {uiLabel('全文体检', 'Full audit')}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {fileError ? (
         <div

@@ -46,6 +46,7 @@ export type StandardCitationAuditStatus =
 
 export interface StandardCitationAuditMeta {
   status: StandardCitationAuditStatus
+  title?: string
   replacementCode?: string
   replacementTitle?: string
   message?: string
@@ -76,18 +77,18 @@ export const standardAuditField = StateField.define<Record<string, StandardCitat
 
 /** Zero-latency local map of the 12 superseded engineering standards so inline editor pills flag obsolete codes immediately. */
 const BUILTIN_SUPERSEDED_STANDARDS: Readonly<Record<string, StandardCitationAuditMeta>> = {
-  'GB 50026-2007': { status: 'superseded', replacementCode: 'GB 50026-2020', replacementTitle: '工程测量标准', message: '已废止，自 2021-06-01 起由 GB 50026-2020 替代。' },
-  'TB 10601-2009': { status: 'superseded', replacementCode: 'TB 10601-2022', replacementTitle: '高速铁路工程测量规范', message: '已废止，自 2023-03-01 起由 TB 10601-2022 替代。' },
-  'TB 10101-2009': { status: 'superseded', replacementCode: 'TB 10101-2018', replacementTitle: '铁路工程测量规范', message: '已废止，由现行行业标准 TB 10101-2018 替代。' },
-  'GB 50308-2008': { status: 'superseded', replacementCode: 'GB/T 50308-2017', replacementTitle: '城市轨道交通工程测量规范', message: '已废止，自 2018-04-01 起由 GB/T 50308-2017 替代。' },
-  'GB 50497-2009': { status: 'superseded', replacementCode: 'GB 50497-2019', replacementTitle: '建筑基坑工程监测技术标准', message: '已废止，自 2020-02-01 起由 GB 50497-2019 替代。' },
-  'JGJ 8-2007': { status: 'superseded', replacementCode: 'JGJ 8-2016', replacementTitle: '建筑变形测量规范', message: '已废止，由 JGJ 8-2016 替代。' },
-  'GB/T 24356-2009': { status: 'superseded', replacementCode: 'GB/T 24356-2023', replacementTitle: '测绘成果质量检查与验收', message: '已废止，自 2023-12-01 起由 GB/T 24356-2023 替代。' },
-  'JGJ 120-99': { status: 'superseded', replacementCode: 'JGJ 120-2012', replacementTitle: '建筑基坑支护技术规程', message: '已废止，自 2012-10-01 起由 JGJ 120-2012 替代。' },
-  'GB 50330-2002': { status: 'superseded', replacementCode: 'GB 50330-2013', replacementTitle: '建筑边坡工程技术规范', message: '已废止，自 2014-06-01 起由 GB 50330-2013 替代。' },
-  'JGJ 94-94': { status: 'superseded', replacementCode: 'JGJ 94-2008', replacementTitle: '建筑桩基技术规范', message: '已废止，由现行行业标准 JGJ 94-2008 替代。' },
-  'GB 50007-2002': { status: 'superseded', replacementCode: 'GB 50007-2011', replacementTitle: '建筑地基基础设计规范', message: '已废止，自 2012-08-01 起由 GB 50007-2011 替代。' },
-  'GB 50021-2001': { status: 'superseded', replacementCode: 'GB 50021-2001(2009)', replacementTitle: '岩土工程勘察规范', message: '原版已由 2009 年局部修订版 GB 50021-2001(2009) 替代。' }
+  'GB 50026-2007': { status: 'superseded', title: '工程测量规范', replacementCode: 'GB 50026-2020', replacementTitle: '工程测量标准', message: '已废止，自 2021-06-01 起由 GB 50026-2020 替代。' },
+  'TB 10601-2009': { status: 'superseded', title: '高速铁路工程测量规范', replacementCode: 'TB 10601-2022', replacementTitle: '高速铁路工程测量规范', message: '已废止，自 2023-03-01 起由 TB 10601-2022 替代。' },
+  'TB 10101-2009': { status: 'superseded', title: '铁路工程测量规范', replacementCode: 'TB 10101-2018', replacementTitle: '铁路工程测量规范', message: '已废止，由现行行业标准 TB 10101-2018 替代。' },
+  'GB 50308-2008': { status: 'superseded', title: '城市轨道交通工程测量规范', replacementCode: 'GB/T 50308-2017', replacementTitle: '城市轨道交通工程测量规范', message: '已废止，自 2018-04-01 起由 GB/T 50308-2017 替代。' },
+  'GB 50497-2009': { status: 'superseded', title: '建筑基坑工程监测技术规范', replacementCode: 'GB 50497-2019', replacementTitle: '建筑基坑工程监测技术标准', message: '已废止，自 2020-02-01 起由 GB 50497-2019 替代。' },
+  'JGJ 8-2007': { status: 'superseded', title: '建筑变形测量规范', replacementCode: 'JGJ 8-2016', replacementTitle: '建筑变形测量规范', message: '已废止，由 JGJ 8-2016 替代。' },
+  'GB/T 24356-2009': { status: 'superseded', title: '测绘成果质量检查与验收', replacementCode: 'GB/T 24356-2023', replacementTitle: '测绘成果质量检查与验收', message: '已废止，自 2023-12-01 起由 GB/T 24356-2023 替代。' },
+  'JGJ 120-99': { status: 'superseded', title: '建筑基坑支护技术规程', replacementCode: 'JGJ 120-2012', replacementTitle: '建筑基坑支护技术规程', message: '已废止，自 2012-10-01 起由 JGJ 120-2012 替代。' },
+  'GB 50330-2002': { status: 'superseded', title: '建筑边坡工程技术规范', replacementCode: 'GB 50330-2013', replacementTitle: '建筑边坡工程技术规范', message: '已废止，自 2014-06-01 起由 GB 50330-2013 替代。' },
+  'JGJ 94-94': { status: 'superseded', title: '建筑桩基技术规范', replacementCode: 'JGJ 94-2008', replacementTitle: '建筑桩基技术规范', message: '已废止，由现行行业标准 JGJ 94-2008 替代。' },
+  'GB 50007-2002': { status: 'superseded', title: '建筑地基基础设计规范', replacementCode: 'GB 50007-2011', replacementTitle: '建筑地基基础设计规范', message: '已废止，自 2012-08-01 起由 GB 50007-2011 替代。' },
+  'GB 50021-2001': { status: 'superseded', title: '岩土工程勘察规范', replacementCode: 'GB 50021-2001(2009)', replacementTitle: '岩土工程勘察规范', message: '原版已由 2009 年局部修订版 GB 50021-2001(2009) 替代。' }
 }
 
 export function normalizeInlineStandardCode(raw: string): string {
@@ -252,7 +253,7 @@ class CitationPillWidget extends WidgetType {
     readonly citation: CitationMatch,
     readonly sourceMeta: CitationSourceMeta | undefined,
     readonly auditMeta: StandardCitationAuditMeta | undefined,
-    readonly onClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta) => void
+    readonly onClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta, anchorRect?: DOMRect) => void
   ) {
     super()
   }
@@ -358,7 +359,7 @@ class CitationPillWidget extends WidgetType {
     button.addEventListener('click', (event) => {
       event.preventDefault()
       event.stopPropagation()
-      this.onClick?.(this.citation, this.sourceMeta)
+      this.onClick?.(this.citation, this.sourceMeta, button.getBoundingClientRect())
     })
 
     return button
@@ -477,7 +478,7 @@ const citationPillBaseTheme = EditorView.baseTheme({
 })
 
 export function buildCitationPillExtension(options: {
-  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta) => void
+  onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta, anchorRect?: DOMRect) => void
 } = {}): Extension {
   const plugin = ViewPlugin.fromClass(
     class {
