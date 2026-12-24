@@ -3113,12 +3113,13 @@ export async function runWindowsUiSmoke({ executable, version, sourceHead, evide
     report.checks.push('plugins-tab')
     await cdp.click('[role="tab"]', '连接器')
     await cdp.wait(`document.querySelector('[role="tablist"][aria-label="技能与连接器分类"] [aria-selected="true"]')?.textContent.trim()==='连接器' && document.body.innerText.includes('钉钉') && document.body.innerText.includes('飞书')`, 'native connector catalog')
-    await cdp.wait(`['查看 高德地图 连接详情','查看 Zotero 本机文献 连接详情'].every(label=>Array.from(document.querySelectorAll('button')).some(button=>button.getAttribute('aria-label')===label&&!button.disabled))`, 'the loaded local Amap and Zotero catalog entries', 60_000)
+    await cdp.wait(`[['查看 高德地图 连接详情'],['查看 Zotero 本地文献库 连接详情','查看 Zotero 本机文献 连接详情']].every(labels=>labels.some(label=>Array.from(document.querySelectorAll('button')).some(button=>button.getAttribute('aria-label')===label&&!button.disabled)))`, 'the loaded local Amap and Zotero catalog entries', 60_000)
     report.checks.push('connectors-tab')
     const connectorsScreenshot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
     await writeFile(join(evidenceDir, 'windows-connectors-zh-dark.png'), Buffer.from(connectorsScreenshot.data, 'base64'))
     const connectionsBefore = await cdp.evaluate('window.workwise.listMcpServers().then(servers=>JSON.stringify(servers))')
-    for (const connector of [{ id: 'amap-maps', name: '高德地图' }, { id: 'zotero-mcp', name: 'Zotero 本机文献' }]) {
+    const zoteroConnectorName = await cdp.evaluate(`document.querySelector('button[aria-label="查看 Zotero 本地文献库 连接详情"]') ? 'Zotero 本地文献库' : 'Zotero 本机文献'`)
+    for (const connector of [{ id: 'amap-maps', name: '高德地图' }, { id: 'zotero-mcp', name: zoteroConnectorName }]) {
       await cdp.click(`button[aria-label="查看 ${connector.name} 连接详情"]`)
       const detailsReady = await cdp.wait(readonlyConnectorSetupExpression(connector), `${connector.name} actionable local setup details`)
       report.resources.connectors.push({ ...localCatalog.find(item => item.id === connector.id), detailsReady })
