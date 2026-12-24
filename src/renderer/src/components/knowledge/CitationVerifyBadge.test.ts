@@ -313,4 +313,52 @@ describe('CitationVerifyBadge', () => {
     }, false)).toContain('JGJ 120-2012')
     vi.unstubAllGlobals()
   })
+
+  it('routes one-click citation fix through custom onRequestFix handler when provided (Write Assistant / Survey AI context)', async () => {
+    const storeSendMessage = vi.fn().mockResolvedValue(true)
+    const customRequestFix = vi.fn().mockResolvedValue(undefined)
+    useChatStore.setState({ busy: false, activeThreadId: 'main-chat-thread', sendMessage: storeSendMessage as never })
+    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: JSON.stringify({
+        schemaVersion: 1,
+        catalogVersion: '2026.2',
+        checkedPublicKb: true,
+        total: 1,
+        verifiedActive: 0,
+        verifiedPublicKb: 0,
+        superseded: 1,
+        unverifiedFabricated: 0,
+        hasIssues: true,
+        items: [{
+          rawText: 'JGJ 120-99',
+          kind: 'standard_code',
+          normalizedCode: 'JGJ 120-99',
+          status: 'superseded',
+          replacementCode: 'JGJ 120-2012',
+          replacementTitle: '建筑基坑支护技术规程',
+          message: 'JGJ 120-99 已废止。'
+        }]
+      })
+    })
+
+    await act(async () => {
+      root.render(createElement(CitationVerifyBadge, {
+        text: '支护设计参照 JGJ 120-99 编制。',
+        onRequestFix: customRequestFix
+      }))
+    })
+
+    const fixBtn = container.querySelector<HTMLButtonElement>('[data-testid="citation-fix-all-btn"]')
+    expect(fixBtn).not.toBeNull()
+    await act(async () => {
+      fixBtn?.click()
+    })
+
+    expect(customRequestFix).toHaveBeenCalledTimes(1)
+    expect(customRequestFix.mock.calls[0]?.[0]).toContain('JGJ 120-99')
+    expect(customRequestFix.mock.calls[0]?.[0]).toContain('JGJ 120-2012')
+    expect(storeSendMessage).not.toHaveBeenCalled()
+  })
 })

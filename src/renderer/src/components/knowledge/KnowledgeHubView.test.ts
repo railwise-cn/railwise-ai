@@ -280,4 +280,101 @@ describe('KnowledgeHubView', () => {
       expect(link.getAttribute('href')).toBe('https://kb.railwise.cn/standards/gb-50911/')
     }
   })
+
+  it('intercepts internal kb.railwise.cn links in-app with Back/Forward history stack without calling openExternal', async () => {
+    const openExternal = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('workwise', { openExternal })
+
+    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
+      if (path === '/v1/knowledge/standards') {
+        return { ok: true, status: 200, body: JSON.stringify({ catalogVersion: '2026.2', totalStandards: 0, totalClauses: 0, standards: [], supersededStandards: [] }) }
+      }
+      if (path.startsWith('/v1/knowledge/search')) {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            query: 'test',
+            publicKb: {
+              source: 'api',
+              total: 1,
+              filteredOutNoise: 0,
+              results: [{
+                slug: 'monitoring/root-doc',
+                title: '地铁保护区监测总览',
+                url: 'https://kb.railwise.cn/monitoring/root-doc/',
+                snippet: '含站内互链文档',
+                reviewStatus: 'reviewed',
+                evidenceEligible: true,
+                sources: [],
+                score: 0.95
+              }]
+            },
+            offlineStandards: { totalMatches: 0, matches: [] }
+          })
+        }
+      }
+      if (path === '/v1/knowledge/doc?slug=monitoring%2Froot-doc') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            ok: true,
+            slug: 'monitoring/root-doc',
+            url: 'https://kb.railwise.cn/monitoring/root-doc/',
+            markdown: '---\ntitle: 地铁保护区监测总览\nreviewStatus: reviewed\n---\n\n请继续参阅 [GB 50911-2013 要点](/standards/gb-50911/)。'
+          })
+        }
+      }
+      if (path === '/v1/knowledge/doc?slug=standards%2Fgb-50911') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            ok: true,
+            slug: 'standards/gb-50911',
+            url: 'https://kb.railwise.cn/standards/gb-50911/',
+            markdown: '---\ntitle: GB 50911-2013 核心要点\nreviewStatus: reviewed\n---\n\n本文档详述一级保护区控制值。'
+          })
+        }
+      }
+      return { ok: false, status: 404, body: '' }
+    })
+
+    await act(async () => {
+      root.render(createElement(KnowledgeHubView, { onAskInChat: vi.fn(), onInsertToWrite: vi.fn(() => true) }))
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-read-monitoring/root-doc"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('monitoring/root-doc')
+
+    // Wait for lazy StreamdownAssistant chunk to mount the rendered <a> link
+    await vi.waitFor(() => {
+      expect(container.querySelector<HTMLAnchorElement>('[data-testid="public-kb-doc-body"] a')).not.toBeNull()
+    })
+    const internalLink = container.querySelector<HTMLAnchorElement>('[data-testid="public-kb-doc-body"] a')
+    expect(internalLink).not.toBeNull()
+    await act(async () => {
+      internalLink?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    expect(openExternal).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('standards/gb-50911')
+    expect(container.querySelector('[data-testid="kb-doc-history-depth"]')?.textContent).toBe('2/2')
+    expect(container.querySelector('[data-testid="public-kb-doc-body"]')?.textContent).toContain('一级保护区控制值')
+
+    // Click Back -> returns to root-doc with Forward button enabled
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-doc-back-btn"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('monitoring/root-doc')
+    expect(container.querySelector('[data-testid="kb-doc-history-depth"]')?.textContent).toBe('1/2')
+
+    // Click Forward -> returns to gb-50911
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-doc-forward-btn"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('standards/gb-50911')
+    vi.unstubAllGlobals()
+  })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { SurveyDraftEditorNotice } from '../engineering/SurveyDraftEditorNotice'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -65,7 +65,14 @@ import { WriteDocumentAiActions } from './WriteDocumentAiActions'
 import { WriteRelocateDocumentDialog } from './WriteRelocateDocumentDialog'
 import { WriteOutlineRail } from './WriteOutlineRail'
 import { computeInlineDiffHunks, type InlineDiffHunk } from '../../write/inline-diff-plugin'
-import type { CitationMatch, CitationSourceMeta } from '../../write/citation-pill-plugin'
+import {
+  getBuiltinSupersededStandard,
+  normalizeInlineStandardCode,
+  type CitationMatch,
+  type CitationSourceMeta,
+  type StandardCitationAuditMeta
+} from '../../write/citation-pill-plugin'
+import type { CitationAuditReport } from '../knowledge/CitationVerifyBadge'
 import { ENGINEERING_SCHEME_STARTER_PREFIX } from './WriteWorkspaceStart'
 import { useWriteDialogFocus } from './use-write-dialog-focus'
 import {
@@ -373,7 +380,32 @@ export function WriteWorkspaceView({
   const [activeEditorLine, setActiveEditorLine] = useState(1)
   const [documentComments, setDocumentComments] = useState<DocumentComment[]>([])
   const [focusedCommentRequest, setFocusedCommentRequest] = useState<{ commentId: string; token: number } | null>(null)
+  const [focusedToolRequest, setFocusedToolRequest] = useState<{ tool: 'citations'; token: number } | null>(null)
   const [citationSources, setCitationSources] = useState<Record<string, CitationSourceMeta>>({})
+  const [standardAudits, setStandardAudits] = useState<Record<string, StandardCitationAuditMeta>>({})
+
+  useEffect(() => {
+    setStandardAudits({})
+  }, [activeFilePath, workspaceRoot])
+
+  const handleCitationAuditReportChange = useCallback((report: CitationAuditReport | null): void => {
+    if (!report || !Array.isArray(report.items)) {
+      setStandardAudits({})
+      return
+    }
+    const next: Record<string, StandardCitationAuditMeta> = {}
+    for (const item of report.items) {
+      const code = item.normalizedCode ? normalizeInlineStandardCode(item.normalizedCode) : ''
+      if (!code) continue
+      next[code] = {
+        status: item.status,
+        replacementCode: item.replacementCode,
+        replacementTitle: item.replacementTitle,
+        message: item.message
+      }
+    }
+    setStandardAudits(next)
+  }, [])
   const [citationPreview, setCitationPreview] = useState<{
     title: string
     path: string
@@ -859,12 +891,17 @@ export function WriteWorkspaceView({
 
   const handleCitationClick = async (citation: CitationMatch, meta?: CitationSourceMeta): Promise<void> => {
     if (citation.kind === 'standard' && citation.standardCode) {
-      setAssistantPrompt(
-        uiLabel(
-          `请核查工程规范 ${citation.standardCode} 的现行有效性、适用条款及本方案相关控制指标。`,
-          `Verify standard ${citation.standardCode} status, applicable clauses, and control limits for this document.`
+      setFocusedToolRequest({ tool: 'citations', token: Date.now() })
+      const normalized = normalizeInlineStandardCode(citation.standardCode)
+      const knownAudit = standardAudits[normalized] ?? getBuiltinSupersededStandard(normalized)
+      if (!knownAudit || (knownAudit.status !== 'superseded' && knownAudit.status !== 'unverified_fabricated')) {
+        setAssistantPrompt(
+          uiLabel(
+            `请核查工程规范 ${citation.standardCode} 的现行有效性、适用条款及本方案相关控制指标。`,
+            `Verify standard ${citation.standardCode} status, applicable clauses, and control limits for this document.`
+          )
         )
-      )
+      }
       return
     }
     if (!citation.targetPath || !workspaceRoot) return
@@ -1905,6 +1942,7 @@ export function WriteWorkspaceView({
             onRejectDiffHunk={handleRejectSingleDiffHunk}
             onRefineDiffHunk={handleRefineDiffHunk}
             citationSources={citationSources}
+            standardAudits={standardAudits}
             onCitationClick={(citation, meta) => void handleCitationClick(citation, meta)}
             onActiveLineChange={setActiveEditorLine}
             citationPreview={citationPreview ? {
@@ -2010,6 +2048,8 @@ export function WriteWorkspaceView({
                 await createStructuredMarkdownFile(suggestedTitle, markdown)
               }}
               focusedCommentRequest={focusedCommentRequest}
+              focusedToolRequest={focusedToolRequest}
+              onCitationAuditReportChange={handleCitationAuditReportChange}
               onCommentsChange={setDocumentComments}
               onFocusCommentAnchor={(comment) => {
                 const resolved = resolveResilientCommentSelection(fileContent, activeFilePath, comment)

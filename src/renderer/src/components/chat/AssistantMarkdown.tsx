@@ -10,13 +10,15 @@ export function AssistantMarkdown({
   streaming,
   className,
   workspaceRoot,
-  restricted
+  restricted,
+  onLinkClick
 }: {
   text: string
   streaming: boolean
   className?: string
   workspaceRoot?: string
   restricted?: boolean
+  onLinkClick?: (href: string) => boolean
 }): ReactElement {
   return (
     <Suspense
@@ -26,7 +28,14 @@ export function AssistantMarkdown({
         </div>
       }
     >
-      <LazyStreamdownAssistant text={text} streaming={streaming} className={className} workspaceRoot={workspaceRoot} restricted={restricted} />
+      <LazyStreamdownAssistant
+        text={text}
+        streaming={streaming}
+        className={className}
+        workspaceRoot={workspaceRoot}
+        restricted={restricted}
+        onLinkClick={onLinkClick}
+      />
     </Suspense>
   )
 }

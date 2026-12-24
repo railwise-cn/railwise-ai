@@ -123,9 +123,12 @@ export function buildCitationFixPrompt(report: CitationAuditReport, zh: boolean)
 }
 
 export const CitationVerifyBadge = memo(function CitationVerifyBadge({
-  text
+  text,
+  onRequestFix
 }: {
   text: string
+  /** Optional surface-aware fix handler (e.g. Write Assistant or Survey AI thread submit). */
+  onRequestFix?: (prompt: string) => void | Promise<void>
 }): ReactElement | null {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
@@ -241,6 +244,10 @@ export const CitationVerifyBadge = memo(function CitationVerifyBadge({
   const handleRequestFix = (): void => {
     if (chatBusy || !report?.hasIssues) return
     const fixPrompt = buildCitationFixPrompt(report, zh)
+    if (onRequestFix) {
+      void Promise.resolve(onRequestFix(fixPrompt)).catch(() => undefined)
+      return
+    }
     void sendMessage(
       fixPrompt,
       undefined,

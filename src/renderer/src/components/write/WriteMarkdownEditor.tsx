@@ -33,8 +33,10 @@ import {
 import {
   buildCitationPillExtension,
   setCitationSourcesEffect,
+  setStandardAuditEffect,
   type CitationMatch,
-  type CitationSourceMeta
+  type CitationSourceMeta,
+  type StandardCitationAuditMeta
 } from '../../write/citation-pill-plugin'
 import { buildWriteTemplateShortcutExpansion } from '../../write/template-shortcuts'
 import {
@@ -117,6 +119,7 @@ type Props = {
   onRefineDiffHunk?: (hunk: InlineDiffHunk) => void
   /** Citation provenance freshness metadata and click jump callback. */
   citationSources?: Record<string, CitationSourceMeta>
+  standardAudits?: Record<string, StandardCitationAuditMeta>
   onCitationClick?: (citation: CitationMatch, sourceMeta?: CitationSourceMeta) => void
   /** Active cursor line number reported for scroll-synced Outline Rail. */
   onActiveLineChange?: (line: number) => void
@@ -457,6 +460,7 @@ export function WriteMarkdownEditor({
   onRejectDiffHunk,
   onRefineDiffHunk,
   citationSources = {},
+  standardAudits = {},
   onCitationClick,
   onActiveLineChange
 }: Props): ReactElement {
@@ -906,6 +910,14 @@ export function WriteMarkdownEditor({
       effects: setCitationSourcesEffect.of(citationSources)
     })
   }, [citationSources])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: setStandardAuditEffect.of(standardAudits)
+    })
+  }, [standardAudits])
 
   const slashItems = slashState ? filterWriteSlashCommands(slashState.query) : []
   slashStateRef.current = slashState

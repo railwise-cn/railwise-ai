@@ -90,12 +90,14 @@ export function WriteCitationAuditPanel({
   content,
   readOnly,
   onChange,
-  onJumpToLine
+  onJumpToLine,
+  onReportChange
 }: {
   content: string
   readOnly: boolean
   onChange: (nextContent: string) => void
   onJumpToLine?: (line: number) => void
+  onReportChange?: (report: CitationAuditReport | null) => void
 }): ReactElement {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
@@ -111,6 +113,7 @@ export function WriteCitationAuditPanel({
     const epoch = ++requestEpochRef.current
     if (!sourceText.trim()) {
       setReport(null)
+      onReportChange?.(null)
       setError(null)
       setLoading(false)
       return
@@ -128,14 +131,16 @@ export function WriteCitationAuditPanel({
         setError(zh ? `规范体检接口不可用（HTTP ${response.status}）。` : `Citation audit failed (HTTP ${response.status}).`)
         return
       }
-      setReport(JSON.parse(response.body) as CitationAuditReport)
+      const parsed = JSON.parse(response.body) as CitationAuditReport
+      setReport(parsed)
+      onReportChange?.(parsed)
     } catch (cause) {
       if (epoch !== requestEpochRef.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       if (epoch === requestEpochRef.current) setLoading(false)
     }
-  }, [zh])
+  }, [onReportChange, zh])
 
   useEffect(() => {
     if (!hasAuditedOnceRef.current) {

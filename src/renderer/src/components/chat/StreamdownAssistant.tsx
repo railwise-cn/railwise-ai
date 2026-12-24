@@ -13,7 +13,12 @@ import {
 import { useValidatedFileReference } from '../../lib/file-reference-validation'
 import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
-import { MarkdownWorkspaceContext, useMarkdownWorkspaceRoot } from './MarkdownWorkspaceContext'
+import {
+  MarkdownLinkHandlerContext,
+  MarkdownWorkspaceContext,
+  useMarkdownLinkHandler,
+  useMarkdownWorkspaceRoot
+} from './MarkdownWorkspaceContext'
 import { StreamdownCode } from './StreamdownCode'
 
 const rehypePlugins = [
@@ -55,6 +60,7 @@ function StreamdownLink({
   title
 }: StreamdownLinkProps): ReactElement {
   const workspaceRoot = useMarkdownWorkspaceRoot()
+  const onLinkClick = useMarkdownLinkHandler()
   const fileTarget = useMemo(() => parseFileReferenceHref(href), [href])
   const validation = useValidatedFileReference(fileTarget, workspaceRoot)
   const isExternal = href ? /^(https?:|mailto:)/i.test(href) : false
@@ -77,6 +83,11 @@ function StreamdownLink({
     if (resolvedFileTarget) {
       event.preventDefault()
       previewWorkspaceFile({ ...resolvedFileTarget, workspaceRoot })
+      return
+    }
+
+    if (href && onLinkClick && onLinkClick(href)) {
+      event.preventDefault()
       return
     }
 
@@ -141,6 +152,8 @@ type Props = {
   workspaceRoot?: string
   /** Task delivery notes render Markdown without raw HTML or image resources. */
   restricted?: boolean
+  /** Optional click interceptor; returning true handles navigation in-app instead of opening external browser. */
+  onLinkClick?: (href: string) => boolean
 }
 
 // Disable single-tilde strikethrough (`~foo~`) so Chinese engineering ranges
@@ -148,7 +161,7 @@ type Props = {
 // standard GFM double-tilde (`~~deleted~~`) remains fully supported.
 const REMARK_PLUGINS: StreamdownProps['remarkPlugins'] = [[remarkGfm, { singleTilde: false }]]
 
-export const StreamdownAssistant = memo(function StreamdownAssistant({ text, streaming, className, workspaceRoot, restricted }: Props): ReactElement {
+export const StreamdownAssistant = memo(function StreamdownAssistant({ text, streaming, className, workspaceRoot, restricted, onLinkClick }: Props): ReactElement {
   const { t } = useTranslation('common')
   const translations = useMemo(() => ({
     copyTable: t('markdownCopyTable'),
@@ -158,20 +171,22 @@ export const StreamdownAssistant = memo(function StreamdownAssistant({ text, str
 
   return (
     <MarkdownWorkspaceContext.Provider value={workspaceRoot}>
-      <Streamdown
-        className={className}
-        mode={streaming ? 'streaming' : 'static'}
-        parseIncompleteMarkdown={streaming}
-        isAnimating={false}
-        animated={false}
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={rehypePlugins}
-        components={restricted ? restrictedComponents : components}
-        skipHtml={restricted || undefined}
-        translations={translations}
-      >
-        {text}
-      </Streamdown>
+      <MarkdownLinkHandlerContext.Provider value={onLinkClick}>
+        <Streamdown
+          className={className}
+          mode={streaming ? 'streaming' : 'static'}
+          parseIncompleteMarkdown={streaming}
+          isAnimating={false}
+          animated={false}
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={rehypePlugins}
+          components={restricted ? restrictedComponents : components}
+          skipHtml={restricted || undefined}
+          translations={translations}
+        >
+          {text}
+        </Streamdown>
+      </MarkdownLinkHandlerContext.Provider>
     </MarkdownWorkspaceContext.Provider>
   )
 })

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, Check, Copy, ExternalLink, FilePlus2, FileText, Loader2, MessageSquarePlus, RefreshCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Check, Copy, ExternalLink, FilePlus2, FileText, Loader2, MessageSquarePlus, RefreshCw, X } from 'lucide-react'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { AssistantMarkdown } from '../chat/AssistantMarkdown'
 
@@ -64,12 +64,19 @@ function stripFrontmatter(raw: string): { meta: Record<string, string>; body: st
   return { meta, body: resolveRelativeKbLinks(normalizeAdmonitions(match[2]!.trim())) }
 }
 
+const NON_DOC_EXTENSION_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|pdf|docx?|xlsx?|pptx?|zip|tar|gz|mp4|webm|mp3|wav|json|xml|css|js)$/i
+
 export function slugFromPublicKbUrl(url: string): string | null {
   try {
-    const parsed = new URL(url)
+    const trimmed = url.trim()
+    if (!trimmed || trimmed.startsWith('#')) return null
+    const parsed = trimmed.startsWith('/')
+      ? new URL(trimmed, 'https://kb.railwise.cn')
+      : new URL(trimmed)
     if (parsed.hostname !== 'kb.railwise.cn') return null
     const slug = parsed.pathname.replace(/^\/+|\/+$/g, '')
-    return slug || null
+    if (!slug || slug.startsWith('api/') || NON_DOC_EXTENSION_RE.test(slug)) return null
+    return slug
   } catch {
     return null
   }
@@ -88,6 +95,8 @@ export function PublicKbDocDrawer({
 }): ReactElement {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
+  const [history, setHistory] = useState<PublicKbDocRequest[]>(() => [doc])
+  const [historyIndex, setHistoryIndex] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [content, setContent] = useState('')
@@ -96,29 +105,77 @@ export function PublicKbDocDrawer({
   const [copiedMarkdown, setCopiedMarkdown] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+
+  // Reset in-drawer navigation stack whenever the caller opens a different root document.
+  useEffect(() => {
+    setHistory([{
+      slug: doc.slug,
+      title: doc.title,
+      url: doc.url,
+      reviewStatus: doc.reviewStatus
+    }])
+    setHistoryIndex(0)
+  }, [doc.slug, doc.title, doc.url, doc.reviewStatus])
+
+  const activeDoc = history[historyIndex] ?? doc
+  const canGoBack = historyIndex > 0
+  const canGoForward = historyIndex < history.length - 1
+
+  const navigateBack = useCallback((): void => {
+    setHistoryIndex((idx) => (idx > 0 ? idx - 1 : idx))
+  }, [])
+
+  const navigateForward = useCallback((): void => {
+    setHistoryIndex((idx) => (idx < history.length - 1 ? idx + 1 : idx))
+  }, [history.length])
+
+  const handleInAppLinkClick = useCallback((href: string): boolean => {
+    const targetSlug = slugFromPublicKbUrl(href)
+    if (!targetSlug) return false
+    if (targetSlug === activeDoc.slug) return true
+    const canonical = `https://kb.railwise.cn/${targetSlug}/`
+    setHistory((prev) => {
+      const sliced = prev.slice(0, historyIndex + 1)
+      return [...sliced, { slug: targetSlug, url: canonical }]
+    })
+    setHistoryIndex((idx) => idx + 1)
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+    return true
+  }, [activeDoc.slug, historyIndex])
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     closeRef.current?.focus()
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        onClose()
+      } else if (event.altKey && event.key === 'ArrowLeft') {
+        event.preventDefault()
+        navigateBack()
+      } else if (event.altKey && event.key === 'ArrowRight') {
+        event.preventDefault()
+        navigateForward()
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       previous?.focus()
     }
-  }, [onClose])
+  }, [onClose, navigateBack, navigateForward])
 
   useEffect(() => {
     let active = true
     setLoading(true)
     setError(null)
     setContent('')
+    setMeta({})
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
     void Promise.resolve()
       .then(() =>
         rendererRuntimeClient.runtimeRequest(
-          `/v1/knowledge/doc?slug=${encodeURIComponent(doc.slug)}`,
+          `/v1/knowledge/doc?slug=${encodeURIComponent(activeDoc.slug)}`,
           'GET'
         )
       )
@@ -147,11 +204,11 @@ export function PublicKbDocDrawer({
     return () => {
       active = false
     }
-  }, [doc.slug, reloadNonce, zh])
+  }, [activeDoc.slug, reloadNonce, zh])
 
-  const displayTitle = meta.title || doc.title || doc.slug
-  const canonicalUrl = meta.canonicalUrl || doc.url || `https://kb.railwise.cn/${doc.slug}/`
-  const effectiveReviewStatus = (meta.reviewStatus as PublicKbDocRequest['reviewStatus']) || doc.reviewStatus || 'unknown'
+  const displayTitle = meta.title || activeDoc.title || activeDoc.slug
+  const canonicalUrl = meta.canonicalUrl || activeDoc.url || `https://kb.railwise.cn/${activeDoc.slug}/`
+  const effectiveReviewStatus = (meta.reviewStatus as PublicKbDocRequest['reviewStatus']) || activeDoc.reviewStatus || 'unknown'
 
   const handleCopyLink = (): void => {
     void navigator.clipboard?.writeText(`[${displayTitle}](${canonicalUrl})`).then(() => {
@@ -185,13 +242,47 @@ export function PublicKbDocDrawer({
       >
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-              <BookOpen className="h-4 w-4" aria-hidden="true" />
-            </span>
+            {history.length > 1 ? (
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="kb-doc-back-btn"
+                  disabled={!canGoBack}
+                  onClick={navigateBack}
+                  aria-label={zh ? '返回上一篇资料' : 'Back to previous document'}
+                  title={zh ? '返回上一篇 (Alt+←)' : 'Back (Alt+←)'}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-ds-border bg-ds-subtle px-2 text-[11.5px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{zh ? '返回' : 'Back'}</span>
+                </button>
+                {canGoForward ? (
+                  <button
+                    type="button"
+                    data-testid="kb-doc-forward-btn"
+                    onClick={navigateForward}
+                    aria-label={zh ? '前进到下一篇资料' : 'Forward to next document'}
+                    title={zh ? '前进 (Alt+→)' : 'Forward (Alt+→)'}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-ds-border bg-ds-subtle text-ds-ink transition hover:bg-ds-hover"
+                  >
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+                <BookOpen className="h-4 w-4" aria-hidden="true" />
+              </span>
+            )}
             <div className="min-w-0">
               <h2 className="truncate text-[14.5px] font-semibold text-ds-ink">{displayTitle}</h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ds-muted">
-                <span className="truncate font-mono">{doc.slug}</span>
+                <span data-testid="kb-doc-current-slug" className="truncate font-mono">{activeDoc.slug}</span>
+                {history.length > 1 ? (
+                  <span data-testid="kb-doc-history-depth" className="rounded bg-ds-subtle px-1.5 py-0.5 font-mono text-[10px] text-ds-muted">
+                    {historyIndex + 1}/{history.length}
+                  </span>
+                ) : null}
                 {effectiveReviewStatus === 'reviewed' ? (
                   <span className="rounded bg-emerald-600/12 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                     {t('knowledgeReviewReviewed', zh ? '已复核' : 'Reviewed')}
@@ -275,7 +366,7 @@ export function PublicKbDocDrawer({
           </button>
         </div>
 
-        <div data-testid="public-kb-doc-body" className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div ref={bodyRef} data-testid="public-kb-doc-body" className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
           {loading ? (
             <div className="flex items-center gap-2 py-12 text-[13px] text-ds-muted">
               <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
@@ -306,7 +397,7 @@ export function PublicKbDocDrawer({
             </div>
           ) : (
             <article className="ds-markdown text-[13.5px] leading-6 text-ds-ink">
-              <AssistantMarkdown text={content} streaming={false} />
+              <AssistantMarkdown text={content} streaming={false} onLinkClick={handleInAppLinkClick} />
             </article>
           )}
         </div>

@@ -1486,7 +1486,7 @@ function formatMessageDateTime(input: string, locale: string): string {
   }).format(date)
 }
 
-export const MessageBubble = memo(function MessageBubble({ block, nested = false, workspaceRoot, professionalSurface = false, language, replyInComposer = false, taskPausedQuestion = false, sources }: { block: ChatBlock; nested?: boolean; workspaceRoot?: string; professionalSurface?: boolean; language?: string; replyInComposer?: boolean; taskPausedQuestion?: boolean; sources?: ConversationSource[] }): ReactElement {
+export const MessageBubble = memo(function MessageBubble({ block, nested = false, workspaceRoot, professionalSurface = false, language, replyInComposer = false, taskPausedQuestion = false, sources, onRequestCitationFix }: { block: ChatBlock; nested?: boolean; workspaceRoot?: string; professionalSurface?: boolean; language?: string; replyInComposer?: boolean; taskPausedQuestion?: boolean; sources?: ConversationSource[]; onRequestCitationFix?: (prompt: string) => void | Promise<void> }): ReactElement {
   const { t, i18n } = useTranslation('common')
   const activeThreadId = useChatStore((s) => s.activeThreadId)
   const storeWorkspaceRoot = useChatStore((s) => s.workspaceRoot)
@@ -1533,7 +1533,7 @@ export const MessageBubble = memo(function MessageBubble({ block, nested = false
       <div className="group/message flex min-w-0 max-w-full flex-col">
         <div className="ds-markdown ds-chat-answer min-w-0 max-w-full text-ds-ink">
           {!streaming && block.capabilityCard ? <CapabilityRequiredCard card={block.capabilityCard} /> : !streaming && block.intentCard ? <TaskIntentChoiceCard card={block.intentCard} message={displayedText} /> : <AssistantMarkdown text={displayedText} streaming={streaming} workspaceRoot={resolvedWorkspaceRoot} />}
-          {!streaming && displayedText ? <CitationVerifyBadge text={displayedText} /> : null}
+          {!streaming && displayedText ? <CitationVerifyBadge text={displayedText} onRequestFix={onRequestCitationFix} /> : null}
           {uiBlocks?.length ? (
             <DshUiBlocks
               blocks={uiBlocks}

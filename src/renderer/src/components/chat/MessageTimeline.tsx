@@ -57,6 +57,8 @@ type Props = {
   onBuildPlan?: () => void
   /** Opens/focuses the Plan panel (Open button on the inline card). */
   onOpenPlan?: () => void
+  /** Optional surface-aware handler when clicking "Fix citations" in CitationVerifyBadge. */
+  onRequestCitationFix?: (prompt: string) => void | Promise<void>
   viewMode?: ConversationViewMode
   professionalSurface?: boolean
 }
@@ -104,6 +106,7 @@ export function MessageTimeline({
   planActionsBusy,
   onBuildPlan,
   onOpenPlan,
+  onRequestCitationFix,
   viewMode = 'concise',
   professionalSurface = false
 }: Props): ReactElement {
@@ -285,6 +288,7 @@ export function MessageTimeline({
                 planActionsBusy={planActionsBusy}
                 onBuildPlan={onBuildPlan}
                 onOpenPlan={onOpenPlan}
+                onRequestCitationFix={onRequestCitationFix}
                 viewportRef={containerRef}
                 workspaceRoot={timelineWorkspaceRoot}
                 activeThreadId={activeThreadId}
@@ -324,6 +328,7 @@ export function MessageTimeline({
             liveReasoning={liveReasoning}
             live={live}
             devPreviewCard={devPreviewCard}
+            onRequestCitationFix={onRequestCitationFix}
             viewportRef={containerRef}
             workspaceRoot={timelineWorkspaceRoot}
             activeThreadId={activeThreadId}
@@ -368,6 +373,7 @@ function MessageTurn({
   planActionsBusy,
   onBuildPlan,
   onOpenPlan,
+  onRequestCitationFix,
   viewportRef,
   workspaceRoot,
   activeThreadId,
@@ -391,6 +397,7 @@ function MessageTurn({
   planActionsBusy?: boolean
   onBuildPlan?: () => void
   onOpenPlan?: () => void
+  onRequestCitationFix?: (prompt: string) => void | Promise<void>
   viewportRef: RefObject<HTMLDivElement | null>
   workspaceRoot: string
   activeThreadId: string | null
@@ -495,7 +502,8 @@ function MessageTurn({
           sources={block.kind === 'assistant' && !professionalSurface
             ? conversationSources.byAssistantId.get(block.id) ?? (block.id === 'live-assistant' ? conversationSources.pendingSources : undefined)
             : undefined}
-          taskPausedQuestion={block.kind === 'user_input' && pausedTaskQuestionRequestIds?.has(block.requestId)} />
+          taskPausedQuestion={block.kind === 'user_input' && pausedTaskQuestionRequestIds?.has(block.requestId)}
+          onRequestCitationFix={onRequestCitationFix} />
       ))}
 
       {!isProcessing && !professionalSurface && interruptionKind && (!isLatestTurn || interruptionKind === 'interrupted') ? (
@@ -591,6 +599,7 @@ const MemoMessageTurn = memo(MessageTurn, (prev, next) => (
   prev.planActionsBusy === next.planActionsBusy &&
   prev.onBuildPlan === next.onBuildPlan &&
   prev.onOpenPlan === next.onOpenPlan &&
+  prev.onRequestCitationFix === next.onRequestCitationFix &&
   prev.viewportRef === next.viewportRef &&
   prev.workspaceRoot === next.workspaceRoot &&
   prev.activeThreadId === next.activeThreadId &&

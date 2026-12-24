@@ -2500,6 +2500,7 @@ export function Workbench(): ReactElement {
             onRemoveAttachment: (id) => removeComposerAttachment(id, 'write'),
             onRetryAttachment: (id) => void retryComposerAttachment(id, 'write'),
             onSend: handleSend,
+            onSubmitPrompt: sendWritePrompt,
             onInterrupt: (options) => void interrupt(options),
             onRetryConnection: () => void probeRuntime('user'),
             onOpenSettings: () => openSettings('agents'),

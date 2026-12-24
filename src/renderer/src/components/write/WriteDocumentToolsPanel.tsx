@@ -4,6 +4,8 @@ import JSZip from 'jszip'
 import { parseDocument, stringify } from 'yaml'
 import { ArrowUpRight, CheckCircle2, ClipboardCheck, FileDown, FileSliders, History, Link2, MessageSquare, ShieldCheck, Sparkles, Upload, X } from 'lucide-react'
 import { WriteCitationAuditPanel } from './WriteCitationAuditPanel'
+import type { CitationAuditReport } from '../knowledge/CitationVerifyBadge'
+import { writeRelativeToWorkspace } from '../../write/write-workspace-store'
 import { useTranslation } from 'react-i18next'
 import type {
   CommentDisposition,
@@ -52,6 +54,10 @@ type Props = {
   onFocusCommentAnchor?: (comment: DocumentComment) => void
   /** Jumps the editor to a 1-based line number (e.g. from the Citation Audit panel). */
   onJumpToLine?: (line: number) => void
+  /** External request to open a specific tool tab (e.g. clicking an inline standard pill opens Citations). */
+  focusedToolRequest?: { tool: Tool; token: number } | null
+  /** Emits the latest document citation audit report so inline CM6 pills reflect live verification status. */
+  onCitationAuditReportChange?: (report: CitationAuditReport | null) => void
 }
 
 export function replaceDocumentFrontmatter(content: string, raw: string): string {
@@ -317,7 +323,9 @@ export function WriteDocumentToolsPanel({
   focusedCommentRequest = null,
   onCommentsChange,
   onFocusCommentAnchor,
-  onJumpToLine
+  onJumpToLine,
+  focusedToolRequest = null,
+  onCitationAuditReportChange
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
@@ -398,6 +406,11 @@ export function WriteDocumentToolsPanel({
     setFocusedCommentId(focusedCommentRequest.commentId)
     setTool('comments')
   }, [focusedCommentRequest])
+
+  useEffect(() => {
+    if (!focusedToolRequest?.tool) return
+    setTool(focusedToolRequest.tool)
+  }, [focusedToolRequest])
 
   useEffect(() => {
     if (!tool || tool === 'ai') return
@@ -806,7 +819,7 @@ export function WriteDocumentToolsPanel({
     <div className="relative flex h-full min-h-0 shrink-0 items-stretch border-l border-ds-border-muted bg-ds-card">
       {tool ? (
         <aside
-          className="write-tools-drawer flex h-full min-h-0 w-[300px] max-w-full flex-col border-r border-ds-border-muted bg-ds-card px-4 py-3"
+          className="write-tools-drawer flex h-full min-h-0 w-[300px] shrink-0 flex-col border-r border-ds-border-muted bg-ds-card px-4 py-3"
           role="complementary"
           aria-labelledby="write-document-tools-title"
         >
@@ -824,7 +837,12 @@ export function WriteDocumentToolsPanel({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="mt-0.5 truncate text-[11px] text-ds-faint">{path}</div>
+          <div
+            className="mt-0.5 truncate text-[11px] text-ds-faint"
+            title={path}
+          >
+            {writeRelativeToWorkspace(workspaceRoot, path) || path}
+          </div>
           <div className="mt-3 min-h-0 flex-1 overflow-auto pr-0.5">
             {busy ? <p role="status" className="py-3 text-[12px] text-ds-muted">{aiEditBusy ? label('正在生成修改建议…', 'Generating a suggestion…') : label('读取中…', 'Loading…')}</p> : null}
             {statusNotice ? <p role="status" className="mb-3 rounded-lg border border-emerald-300/60 bg-emerald-500/10 px-2.5 py-2 text-[11.5px] leading-5 text-emerald-800 dark:text-emerald-200">{statusNotice}</p> : null}
@@ -835,6 +853,7 @@ export function WriteDocumentToolsPanel({
                 readOnly={readOnly}
                 onChange={onChange}
                 onJumpToLine={onJumpToLine}
+                onReportChange={onCitationAuditReportChange}
               />
             ) : null}
             {tool === 'ai' && aiActionsSlot ? (

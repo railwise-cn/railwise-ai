@@ -125,6 +125,7 @@
     inset-block: 0;
     right: 2.25rem;
     z-index: 25;
+    max-width: none;
     width: min(300px, calc(100cqw - 3rem));
     box-shadow: -8px 0 24px rgba(15, 23, 42, 0.14);
   }

@@ -54,6 +54,7 @@ type Props = {
   onRemoveAttachment: (id: string) => void
   onRetryAttachment: (id: string) => void
   onSend: () => void
+  onSubmitPrompt?: (value: string) => void | Promise<void>
   onInterrupt: (options?: { discard?: boolean }) => void
   onRetryConnection: () => void
   onOpenSettings: () => void
@@ -91,6 +92,7 @@ export function WriteAssistantPanel({
   onRemoveAttachment,
   onRetryAttachment,
   onSend,
+  onSubmitPrompt,
   onInterrupt,
   onRetryConnection,
   onOpenSettings,
@@ -207,6 +209,7 @@ export function WriteAssistantPanel({
             onRetryConnection={onRetryConnection}
             onOpenSettings={onOpenSettings}
             onSelectSuggestion={(text) => setInput(text)}
+            onRequestCitationFix={onSubmitPrompt}
           />
         ) : (
           <div className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-4 py-4">
