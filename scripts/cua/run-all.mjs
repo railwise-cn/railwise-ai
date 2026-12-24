@@ -12,6 +12,7 @@ import * as scenario06 from './scenarios/06-v072-write-migration-adversarial.mjs
 import * as scenario07 from './scenarios/07-v072-connector-lifecycle-and-workspaces.mjs'
 import * as scenario08 from './scenarios/08-v072-stress-en-dark-narrow-offline.mjs'
 import * as scenario09 from './scenarios/09-v072-real-toolcall-and-knowledge-hub.mjs'
+import * as scenario10 from './scenarios/10-v072-comprehensive-edge-cases.mjs'
 
 const ALL_SCENARIOS = [
   scenario01,
@@ -22,7 +23,8 @@ const ALL_SCENARIOS = [
   scenario06,
   scenario07,
   scenario08,
-  scenario09
+  scenario09,
+  scenario10
 ]
 
 function readGitHead() {

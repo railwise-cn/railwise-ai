@@ -365,7 +365,7 @@ async function main() {
             record('native-cua-driver-real-click-navigates-to-knowledge-hub', false, nativeUiInteractionStatus)
           }
 
-          // Capture REAL native macOS OS-level PNG screenshot of the Knowledge Hub via cua-driver!
+          // Capture REAL native macOS OS-level PNG screenshot #2 of the Knowledge Hub via cua-driver!
           if (permissions.screenRecording === true) {
             const afterShotFile = join(screenshotsDir, 'native-cua-02-knowledge-hub-after-native-click.png')
             const afterState = await callNativeTool(
@@ -386,6 +386,125 @@ async function main() {
               'native-cua-driver-real-os-screenshot-after-click',
               shotOk,
               shotOk ? `${afterShotFile} (${statSync(afterShotFile).size} bytes)` : afterState.rawText.slice(0, 160)
+            )
+
+            // Read PNG dimensions for subsequent multi-step native HID actions
+            let curPngW = 0
+            let curPngH = 0
+            if (existsSync(afterShotFile)) {
+              const hdr = readFileSync(afterShotFile)
+              if (hdr.length >= 24 && hdr.toString('ascii', 1, 4) === 'PNG') {
+                curPngW = hdr.readUInt32BE(16)
+                curPngH = hdr.readUInt32BE(20)
+              }
+            }
+
+            const screenshotCoordsForTestId = async (testId) => {
+              const box = await driver.evaluate(`(() => {
+                const el = document.querySelector('[data-testid=${JSON.stringify(testId)}]');
+                if (!el) return null;
+                el.scrollIntoView({ block: 'center', inline: 'nearest' });
+                const r = el.getBoundingClientRect();
+                return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, innerW: window.innerWidth, innerH: window.innerHeight };
+              })()`)
+              if (!box || box.innerW <= 0 || box.innerH <= 0) return null
+              const sx = curPngW > 0 ? curPngW / box.innerW : 1
+              const sy = curPngH > 0 ? curPngH / box.innerH : 1
+              return { x: Math.round(box.cx * sx), y: Math.round(box.cy * sy) }
+            }
+
+            // STEP 2 (Multi-Step Real HID Keyboard Flow):
+            // Click search box + REAL native macOS type_text("GB 50026-2007") + REAL native press_key("Return")!
+            const searchPos = await screenshotCoordsForTestId('knowledge-hub-search-input')
+            assert.ok(searchPos, 'knowledge-hub-search-input coordinates unavailable')
+            const typeCall = await callNativeTool(
+              'type_text',
+              {
+                pid: appPid,
+                window_id: windowId,
+                x: searchPos.x,
+                y: searchPos.y,
+                text: 'GB 50026-2007',
+                delivery_mode: 'foreground'
+              },
+              12_000
+            )
+            const enterCall = await callNativeTool(
+              'press_key',
+              {
+                pid: appPid,
+                window_id: windowId,
+                key: 'Return',
+                delivery_mode: 'foreground'
+              },
+              10_000
+            )
+            const supersededVisible = await driver.waitFor(
+              `Boolean(document.querySelector('[data-testid="knowledge-superseded-search-alert"]'))`,
+              'Real native HID keyboard search triggered GB 50026-2007 superseded alert',
+              12_000
+            ).then(() => true).catch(() => false)
+            record(
+              'native-cua-driver-real-keyboard-search-triggers-superseded-alert',
+              !typeCall.isError && !enterCall.isError && supersededVisible,
+              `typed="GB 50026-2007" + Return at (${searchPos.x},${searchPos.y}), alertVisible=${supersededVisible}`
+            )
+
+            // Capture native macOS screenshot #3 showing real keyboard-driven superseded alert!
+            const searchShotFile = join(screenshotsDir, 'native-cua-03-real-keyboard-search-superseded.png')
+            await callNativeTool(
+              'get_window_state',
+              {
+                pid: appPid,
+                window_id: windowId,
+                include_accessibility_tree: false,
+                include_screenshot: true,
+                screenshot_out_file: searchShotFile,
+                timeout_ms: 8_000
+              },
+              15_000
+            )
+            record(
+              'native-cua-driver-real-os-screenshot-search-alert',
+              existsSync(searchShotFile) && statSync(searchShotFile).size > 10_000,
+              `${searchShotFile} (${existsSync(searchShotFile) ? statSync(searchShotFile).size : 0} bytes)`
+            )
+
+            // STEP 3: Real native click on "废止对照" tab -> then real native click on "写作" sidebar item!
+            const supTabPos = await screenshotCoordsForTestId('knowledge-tab-superseded')
+            assert.ok(supTabPos, 'knowledge-tab-superseded coordinates unavailable')
+            const supTabClick = await callNativeTool(
+              'click',
+              { pid: appPid, window_id: windowId, x: supTabPos.x, y: supTabPos.y, delivery_mode: 'foreground' },
+              10_000
+            )
+            const supTabLoaded = await driver.waitFor(
+              `Boolean(document.querySelector('[data-testid="knowledge-superseded-section"]'))`,
+              'Real native click opened Superseded standards tab',
+              8_000
+            ).then(() => true).catch(() => false)
+            record(
+              'native-cua-driver-real-click-switches-to-superseded-tab',
+              !supTabClick.isError && supTabLoaded,
+              `clicked (${supTabPos.x},${supTabPos.y}), supSection=${supTabLoaded}`
+            )
+
+            const writeNavPos = await screenshotCoordsForTestId('nav-write')
+            assert.ok(writeNavPos, 'nav-write coordinates unavailable')
+            const writeClick = await callNativeTool(
+              'click',
+              { pid: appPid, window_id: windowId, x: writeNavPos.x, y: writeNavPos.y, delivery_mode: 'foreground' },
+              10_000
+            )
+            const writeLoaded = await driver.waitFor(
+              `!document.querySelector('[data-testid="knowledge-hub-view"]') && (document.body.innerText || '').includes('写作')`,
+              'Real native click switched back to Write workspace',
+              10_000
+            ).then(() => true).catch(() => false)
+            record(
+              'native-cua-driver-real-click-navigates-to-write-workspace',
+              !writeClick.isError && writeLoaded,
+              `clicked (${writeNavPos.x},${writeNavPos.y}), writeLoaded=${writeLoaded}`
             )
           }
         } else {

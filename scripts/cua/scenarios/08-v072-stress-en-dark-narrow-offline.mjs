@@ -148,10 +148,10 @@ export async function runScenario(options = {}) {
           await driver.waitUntilSettled()
         }
 
-        // Wait for Kun runtime to finish starting before sending chat message
+        // Wait for local agent runtime to finish starting before sending chat message
         await driver.waitFor(
           `(async () => { try { const r = await window.workwise.runtimeRequest('/v1/knowledge/standards', 'GET'); return Boolean(r?.ok); } catch { return false; } })()`,
-          'Kun runtime ready (Part A)',
+          'Local agent runtime ready (Part A)',
           20_000
         )
         await driver.waitUntilSettled()
@@ -402,7 +402,7 @@ export async function runScenario(options = {}) {
         await driver.waitUntilSettled()
         await driver.waitFor(
           `(async () => { try { const r = await window.workwise.runtimeRequest('/v1/knowledge/standards', 'GET'); return Boolean(r?.ok); } catch { return false; } })()`,
-          'Kun runtime ready (Part B)',
+          'Local agent runtime ready (Part B)',
           20_000
         )
         await driver.waitUntilSettled()

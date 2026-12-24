@@ -2627,8 +2627,9 @@ export function Workbench(): ReactElement {
           leftSidebarCollapsed={leftSidebarCollapsed}
           onToggleLeftSidebar={toggleLeftSidebar}
           onAskInChat={(prompt) => {
+            setComposerDrafts((drafts) => setWorkbenchComposerDraft(drafts, workbenchComposerScope('chat'), prompt))
             openCodeMode()
-            setInput(prompt)
+            window.setTimeout(() => composerActionsRef.current?.focus(), 60)
           }}
           onInsertToWrite={(markdown) => {
             const writeState = useWriteWorkspaceStore.getState()

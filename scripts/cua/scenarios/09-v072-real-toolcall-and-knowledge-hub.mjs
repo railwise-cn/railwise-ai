@@ -352,7 +352,7 @@ export async function runScenario(options = {}) {
         }
       },
       async (driver) => {
-        // Wait for Kun runtime HTTP API to be fully ready
+        // Wait for local agent runtime HTTP API to be fully ready
         await driver.waitFor(
           `(async () => {
             try {
@@ -360,7 +360,7 @@ export async function runScenario(options = {}) {
               return Boolean(r && r.ok);
             } catch { return false; }
           })()`,
-          'Kun runtime /v1/knowledge/standards ready',
+          'Local agent runtime /v1/knowledge/standards ready',
           25_000
         )
 

@@ -369,7 +369,8 @@ export function KnowledgeHubView({
             <div className="relative min-w-[240px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-faint" aria-hidden="true" />
               <input
-                type="search"
+                type="text"
+                role="searchbox"
                 data-testid="knowledge-hub-search-input"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
