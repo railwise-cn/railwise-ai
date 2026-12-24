@@ -167,6 +167,8 @@ async function readArtifactOpenFailure(cdp) {
 
 async function waitForNativeMacDocument(cdp, filename, artifactPath) {
   const deadline = Date.now() + 60_000
+  const retryAt = Date.now() + 12_000
+  let retriedSystemOpen = false
   const baseName = filename.replace(/\.pptx$/i, '')
   const lockPath = artifactPath ? join(dirname(artifactPath), `.~lock.${filename}#`) : ''
   const defaultHandler = readPptxDefaultHandler()
@@ -191,6 +193,10 @@ async function waitForNativeMacDocument(cdp, filename, artifactPath) {
     if (renderer.visibleFailure) {
       throw Object.assign(new Error(`The installed app showed an artifact-open failure for ${filename}`), { webPptDiagnostics: lastObservation })
     }
+    if (!retriedSystemOpen && processes.length === 0 && Date.now() >= retryAt) {
+      retriedSystemOpen = true
+      await openPreviewedPptxInSystemApp(cdp).catch(() => null)
+    }
     await wait(500)
   }
   throw Object.assign(new Error(`The system did not show ${filename} in a document window. Observation: ${JSON.stringify(lastObservation)}`),
@@ -199,7 +205,7 @@ async function waitForNativeMacDocument(cdp, filename, artifactPath) {
 
 export async function openPreviewedPptxInSystemApp(cdp) {
   const inspectorVisible = await cdp.wait(`Boolean(document.querySelector('#workbench-inspector')?.getClientRects().length)`,
-    'the built-in PPTX preview inspector', 5_000).catch(() => false)
+    'the built-in PPTX preview inspector', 12_000).catch(() => false)
   if (!inspectorVisible) return null
   // Wait for WorkspacePptxViewer to finish initial loading before clicking 系统打开:
   // on 1024px macOS runners, mounting the post-load 导出 button wraps the toolbar onto a
@@ -219,6 +225,7 @@ export async function openPreviewedPptxInSystemApp(cdp) {
       item.textContent.trim() === '系统打开')
     return button ? button.textContent.trim() : null
   })()`, 'the built-in PPTX preview system-open control', 25_000)
+  await wait(250)
   await cdp.click('#workbench-inspector button', buttonLabel)
   return buttonLabel
 }

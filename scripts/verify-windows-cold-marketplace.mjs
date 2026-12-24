@@ -394,7 +394,7 @@ async function installMarketplacePackageViaUi(cdp, id, name, { useUserScope = fa
   const hasWorkspaceToggle = await cdp.evaluate(`Boolean(document.querySelector('[role="dialog"] button[data-testid="plugin-install-workspace-only"]'))`)
   if (hasWorkspaceToggle) {
     if (!useUserScope) {
-      await cdp.evaluate(`(() => { const d = document.querySelector('[role="dialog"] details'); if (d && !d.open) d.open = true; })()`)
+      await cdp.evaluate(`(() => { const d = document.querySelector('[role="dialog"] button[data-testid="plugin-install-workspace-only"]')?.closest('details'); if (d && !d.open) d.open = true; })()`)
       const alreadyWorkspace = await cdp.evaluate(`document.querySelector('[role="dialog"] button[data-testid="plugin-install-workspace-only"]')?.getAttribute('aria-checked') === 'true'`)
       if (!alreadyWorkspace) {
         await cdp.click('[role="dialog"] button[data-testid="plugin-install-workspace-only"]')
