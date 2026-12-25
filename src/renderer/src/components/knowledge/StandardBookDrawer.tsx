@@ -1,64 +1,34 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Copy, FilePlus2, MessageSquarePlus, ShieldCheck, X } from 'lucide-react'
+import { Check, Copy, FilePlus2, Maximize2, MessageSquarePlus, Minimize2, ShieldCheck, X } from 'lucide-react'
 import { paletteForStandard, type ActiveStandardDto } from './BookCoverCard'
+import { formatToleranceLabel, formatToleranceValue } from './standard-tolerance-labels'
 
-const TOLERANCE_LABELS_ZH: Record<string, string> = {
-  grade1Gamma0: '一级重要性系数 γ₀',
-  grade2Gamma0: '二级重要性系数 γ₀',
-  grade3Gamma0: '三级重要性系数 γ₀',
-  embedmentKeGrade1: '一级嵌固安全系数 Ke',
-  overallSlideKsGrade1: '一级整体滑移 Ks',
-  overallSlideKsGrade2: '二级整体滑移 Ks',
-  heaveKbGrade1: '一级抗隆起 Kb',
-  heaveKbGrade2: '二级抗隆起 Kb',
-  burstSafetyMin: '抗突涌安全系数',
-  seepageGrade1: '一级渗透稳定系数',
-  cutoffCurtainEmbedM: '截水帷幕插入深度',
-  grade1SlopeFsMin: '一级边坡安全系数 Fs',
-  grade2SlopeFsMin: '二级边坡安全系数 Fs',
-  grade3SlopeFsMin: '三级边坡安全系数 Fs',
-  wallDeflectionMaxMm: '围护墙最大侧移',
-  wallDeflectionRatio: '围护墙侧移比',
-  wallLateralMaxRatio: '地下墙最大侧移比',
-  groundSettlementMaxRatio: '地表最大沉降比',
-  warningPct: '预警比例',
-  alarmPct: '报警比例',
-  tunnelDispControlMm: '隧道位移控制值',
-  tunnelRateControlMmPerDay: '隧道变形速率控制',
-  crossingAutoFreq: '穿越加密频率',
-  tunnelSectionSpacingM: '隧道监测断面间距',
-  crossingCoreSpacingM: '穿越核心区间距',
-  benchmarkMinDistanceM: '基准点距影响区',
-  unbracedExposureMaxHr: '无支撑暴露限时',
-  outsideWaterRateMaxMmPerDay: '坑外水位速率限值',
-  outsideWaterDrawdownMaxMm: '坑外水位累计降深',
-  pileTopLateralMaxRatio: '桩顶水平位移比',
-  pileTopLateralMaxMm: '桩顶水平位移限值',
-  nearMetroStrictMaxMm: '临近地铁从严限值',
-  anchorForceLossWarnPct: '锚杆轴力损失预警',
-  pileTopRateWarnMmPerDay: '桩顶速率预警',
-  grade1HeaveSafetyFactorMin: '一级抗隆起安全系数',
-  grade2HeaveSafetyFactorMin: '二级抗隆起安全系数',
-  pipingSafetyFactorMin: '抗突涌安全系数',
-  excavationFreqMin: '开挖期监测频率',
-  deepPitThresholdM: '深基坑判定深度',
-  edgeNoSurchargeZoneM: '坑边禁堆载范围',
-  typicalGroundSurchargeMaxKpa: '地面超载限值',
-  consecutiveWarnDays: '连续预警触发天数',
-  alarmRatioPct: '报警触发比例',
-  intensifiedFreqPerDay: '加密观测频率',
-  tunnelSettlementLimitMm: '隧道沉降限值'
+export { formatToleranceLabel, formatToleranceValue }
+
+const STD_DRAWER_WIDTH_KEY = 'railwise.kb.standardDrawerWidth.v1'
+const DEFAULT_STD_DRAWER_WIDTH = 760
+const MIN_STD_DRAWER_WIDTH = 520
+
+function readStoredStdDrawerWidth(): number {
+  try {
+    const raw = window.localStorage?.getItem(STD_DRAWER_WIDTH_KEY)
+    const parsed = raw ? Number(raw) : NaN
+    if (Number.isFinite(parsed) && parsed >= MIN_STD_DRAWER_WIDTH && parsed <= 1600) {
+      return Math.round(parsed)
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return DEFAULT_STD_DRAWER_WIDTH
 }
 
-export function formatToleranceLabel(key: string, zh: boolean): string {
-  if (zh && TOLERANCE_LABELS_ZH[key]) return TOLERANCE_LABELS_ZH[key]!
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/_/g, ' ')
-    .replace(/\bMm\b/g, '(mm)')
-    .replace(/\bPct\b/g, '(%)')
-    .replace(/\bM\b/g, '(m)')
+function writeStoredStdDrawerWidth(width: number): void {
+  try {
+    window.localStorage?.setItem(STD_DRAWER_WIDTH_KEY, String(Math.round(width)))
+  } catch {
+    // Ignore storage write errors
+  }
 }
 
 export function StandardBookDrawer({
@@ -75,9 +45,33 @@ export function StandardBookDrawer({
   const { i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [insertedId, setInsertedId] = useState<string | null>(null)
+  const [drawerWidth, setDrawerWidth] = useState<number>(() => readStoredStdDrawerWidth())
+  const [draggingResize, setDraggingResize] = useState(false)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const dragStartRef = useRef<{ startX: number; startWidth: number } | null>(null)
   const palette = paletteForStandard(standard.category)
   const canonical = `《${standard.title}》（${standard.code}）`
+
+  const computeMaxWidth = useCallback((): number => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+    return Math.max(MIN_STD_DRAWER_WIDTH, Math.floor(vw * 0.94))
+  }, [])
+
+  const applyClampedWidth = useCallback((next: number): void => {
+    const clamped = Math.max(MIN_STD_DRAWER_WIDTH, Math.min(computeMaxWidth(), Math.round(next)))
+    setDrawerWidth(clamped)
+    writeStoredStdDrawerWidth(clamped)
+  }, [computeMaxWidth])
+
+  useEffect(() => {
+    const onResize = (): void => {
+      const maxW = computeMaxWidth()
+      setDrawerWidth((prev) => (prev > maxW ? maxW : prev))
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [computeMaxWidth])
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -92,11 +86,45 @@ export function StandardBookDrawer({
     }
   }, [onClose])
 
+  const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    dragStartRef.current = { startX: event.clientX, startWidth: drawerWidth }
+    setDraggingResize(true)
+  }
+
+  const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!dragStartRef.current) return
+    const delta = dragStartRef.current.startX - event.clientX
+    applyClampedWidth(dragStartRef.current.startWidth + delta)
+  }
+
+  const handleResizePointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!dragStartRef.current) return
+    dragStartRef.current = null
+    setDraggingResize(false)
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  const isExpanded = drawerWidth >= Math.min(1040, computeMaxWidth() - 40)
+  const handleToggleExpand = (): void => {
+    if (isExpanded) applyClampedWidth(DEFAULT_STD_DRAWER_WIDTH)
+    else applyClampedWidth(computeMaxWidth())
+  }
+
   const copyText = (id: string, value: string): void => {
     void navigator.clipboard?.writeText(value).then(() => {
       setCopiedId(id)
       window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1_500)
     }).catch(() => undefined)
+  }
+
+  const triggerInsert = (id: string, markdown: string, title: string): void => {
+    onInsertToWrite(markdown, title)
+    setInsertedId(id)
+    window.setTimeout(() => setInsertedId((cur) => (cur === id ? null : cur)), 1_500)
   }
 
   const buildStandardMarkdown = (): string => {
@@ -121,8 +149,25 @@ export function StandardBookDrawer({
         aria-modal="true"
         aria-label={canonical}
         data-testid="standard-book-drawer"
-        className="ds-no-drag absolute inset-y-0 right-0 flex w-full max-w-[720px] flex-col border-l border-ds-border bg-ds-card shadow-2xl"
+        style={{ width: `${drawerWidth}px`, maxWidth: '95vw' }}
+        className={`ds-no-drag absolute inset-y-0 right-0 flex flex-col border-l border-ds-border bg-ds-card shadow-2xl ${draggingResize ? 'select-none' : ''}`}
       >
+        {/* Left-edge pointer drag resize handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={zh ? '拖拽调整规范阅读宽度' : 'Resize standard reader width'}
+          data-testid="kb-std-resize-handle"
+          onPointerDown={handleResizePointerDown}
+          onPointerMove={handleResizePointerMove}
+          onPointerUp={handleResizePointerUp}
+          onPointerCancel={handleResizePointerUp}
+          onDoubleClick={handleToggleExpand}
+          className="ds-no-drag group absolute inset-y-0 left-0 z-20 w-2 -translate-x-1 cursor-col-resize touch-none"
+        >
+          <div className={`mx-auto h-full w-[2px] transition-colors ${draggingResize ? 'bg-accent' : 'bg-transparent group-hover:bg-accent/60'}`} />
+        </div>
+
         {/* Book cover hero header */}
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-ds-border-muted px-6 py-4">
           <div className="flex min-w-0 items-center gap-3.5">
@@ -164,16 +209,28 @@ export function StandardBookDrawer({
             </div>
           </div>
 
-          <button
-            ref={closeRef}
-            type="button"
-            data-testid="standard-book-drawer-close"
-            onClick={onClose}
-            aria-label={zh ? '关闭规范阅读器' : 'Close standard reader'}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="kb-std-expand-btn"
+              onClick={handleToggleExpand}
+              title={isExpanded ? (zh ? '还原阅读宽度' : 'Restore width') : (zh ? '宽屏阅读' : 'Widescreen reading')}
+              aria-label={isExpanded ? (zh ? '还原阅读宽度' : 'Restore width') : (zh ? '宽屏阅读' : 'Widescreen reading')}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            >
+              {isExpanded ? <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />}
+            </button>
+            <button
+              ref={closeRef}
+              type="button"
+              data-testid="standard-book-drawer-close"
+              onClick={onClose}
+              aria-label={zh ? '关闭规范阅读器' : 'Close standard reader'}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         {/* Action bar */}
@@ -190,11 +247,11 @@ export function StandardBookDrawer({
           <button
             type="button"
             data-testid={`kb-standard-insert-${standard.code}`}
-            onClick={() => onInsertToWrite(buildStandardMarkdown(), standard.title)}
+            onClick={() => triggerInsert('standard', buildStandardMarkdown(), standard.title)}
             className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
           >
-            <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
-            {zh ? '插入写作文档' : 'Insert into Write'}
+            {insertedId === 'standard' ? <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" /> : <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />}
+            {insertedId === 'standard' ? (zh ? '已插入写作' : 'Inserted') : (zh ? '插入写作文档' : 'Insert into Write')}
           </button>
           <button
             type="button"
@@ -251,15 +308,16 @@ export function StandardBookDrawer({
                           type="button"
                           data-testid={`kb-clause-insert-${clause.id}`}
                           onClick={() =>
-                            onInsertToWrite(
+                            triggerInsert(
+                              `clause:${clause.id}`,
                               `\n- 依据 **${canonical}** 第 ${clause.section} 条：${clause.summary}\n`,
                               `${standard.title}-第${clause.section}条`
                             )
                           }
                           className="inline-flex h-7 items-center gap-1 rounded-lg border border-ds-border bg-ds-card px-2 text-[11px] font-medium text-ds-ink transition hover:bg-ds-hover"
                         >
-                          <FilePlus2 className="h-3 w-3" aria-hidden="true" />
-                          {zh ? '插入条文' : 'Insert'}
+                          {insertedId === `clause:${clause.id}` ? <Check className="h-3 w-3 text-emerald-600" /> : <FilePlus2 className="h-3 w-3" aria-hidden="true" />}
+                          {insertedId === `clause:${clause.id}` ? (zh ? '已插入' : 'Inserted') : (zh ? '插入条文' : 'Insert')}
                         </button>
                       </div>
                     </div>
@@ -269,13 +327,26 @@ export function StandardBookDrawer({
                     </p>
 
                     {toleranceEntries.length > 0 ? (
-                      <div className="mt-3 grid grid-cols-1 gap-1.5 rounded-lg border border-ds-border-muted/80 bg-ds-card/85 p-2.5 sm:grid-cols-2">
-                        {toleranceEntries.map(([k, v]) => (
-                          <div key={k} className="flex items-center justify-between gap-2 rounded bg-ds-subtle/60 px-2.5 py-1.5 text-[11.5px]">
-                            <span className="truncate text-ds-muted">{formatToleranceLabel(k, zh)}</span>
-                            <span className="shrink-0 font-mono font-semibold text-accent">{String(v)}</span>
-                          </div>
-                        ))}
+                      <div
+                        data-testid={`kb-clause-tolerances-${clause.id}`}
+                        className="mt-3 grid grid-cols-1 gap-1.5 rounded-lg border border-ds-border-muted/80 bg-ds-card/85 p-2.5 sm:grid-cols-2"
+                      >
+                        {toleranceEntries.map(([k, v]) => {
+                          const label = formatToleranceLabel(k, zh)
+                          const formattedVal = formatToleranceValue(k, v, zh)
+                          return (
+                            <div
+                              key={k}
+                              title={`${label}: ${formattedVal}`}
+                              className="flex items-center justify-between gap-2.5 rounded bg-ds-subtle/60 px-2.5 py-1.5 text-[11.5px]"
+                            >
+                              <span className="min-w-0 leading-snug text-ds-muted">{label}</span>
+                              <span className="shrink-0 whitespace-nowrap font-mono font-semibold text-accent">
+                                {formattedVal}
+                              </span>
+                            </div>
+                          )
+                        })}
                       </div>
                     ) : null}
                   </li>

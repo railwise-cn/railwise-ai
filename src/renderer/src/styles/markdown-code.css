@@ -674,6 +674,8 @@ html[data-theme='dark'] .ds-file-preview-code-html > pre span {
   overflow: hidden;
   border-radius: 14px;
   border: 1px solid var(--ds-border);
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 
 .ds-markdown [data-streamdown='table-wrapper'] {
@@ -693,6 +695,8 @@ html[data-theme='dark'] .ds-file-preview-code-html > pre span {
   border-color: var(--ds-border);
   border-radius: 8px;
   background: transparent;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .ds-markdown [data-streamdown='table-wrapper'] [data-streamdown='table'] {
@@ -702,15 +706,52 @@ html[data-theme='dark'] .ds-file-preview-code-html > pre span {
 .ds-markdown th,
 .ds-markdown td {
   border-bottom: 1px solid var(--ds-border-muted);
-  padding: 0.7rem 0.8rem;
+  padding: 0.62rem 0.78rem;
   text-align: left;
+  vertical-align: top;
 }
 
 .ds-markdown th {
   background: var(--ds-table-head-bg);
   color: var(--ds-text-muted);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.ds-markdown [data-streamdown='table'] td:first-child {
+  min-width: 6.75rem;
+}
+
+.ds-markdown .ds-math-block {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  margin: 0.65rem 0 0.85rem;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--ds-border-muted);
+  background: color-mix(in srgb, var(--ds-table-head-bg) 68%, transparent);
+  text-align: center;
+}
+
+.ds-markdown .ds-math-block .katex-display {
+  margin: 0;
+  overflow-x: visible;
+}
+
+.ds-markdown .ds-math-block .katex {
+  font-size: 1.05em;
+}
+
+.ds-markdown .ds-math-inline {
+  display: inline;
+  vertical-align: baseline;
+}
+
+.ds-markdown .ds-math-inline .katex {
+  font-size: 1.02em;
 }
 
 /* Streamdown controls are rendered from node_modules and fullscreen tables are
