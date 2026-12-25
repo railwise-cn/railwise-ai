@@ -7,7 +7,7 @@ import {
   type ReactElement,
   type ReactNode
 } from 'react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 export type WorkbenchPanelRegistry = {
   loadTab: <Module = unknown>(id: string) => Promise<Module>
@@ -97,23 +97,35 @@ export function WorkbenchPanelLoader<Module>({
   children?: (module: Module) => ReactNode
 }): ReactElement {
   const [generation, setGeneration] = useState(0)
-  const renderRef = useRef(children)
-  renderRef.current = children
-  const contextRef = useRef(context)
-  contextRef.current = context
-  const cachedModule = kind === 'viewer'
-    ? registry.getLoadedFileViewer?.<Module>(panelId)
-    : registry.getLoadedTab?.<Module>(panelId)
+  // Freeze the direct-cached vs lazy-Suspense branch per (registry, kind, panelId, generation)
+  // so a view that mounted via `<Suspense><LazyPanel /></Suspense>` on first visit is NEVER
+  // unmounted and remounted mid-session when the parent re-renders after the chunk enters cache
+  // (which previously wiped local view state like the Knowledge Q&A sidebar on first open).
+  const initialCachedModule = useMemo(
+    () => {
+      void generation
+      return kind === 'viewer'
+        ? registry.getLoadedFileViewer?.<Module>(panelId)
+        : registry.getLoadedTab?.<Module>(panelId)
+    },
+    [generation, kind, panelId, registry]
+  )
   const LazyPanel = useMemo(() => lazy(async () => {
     const module = kind === 'viewer'
       ? await registry.loadFileViewer<Module>(panelId)
       : await registry.loadTab<Module>(panelId)
     return {
-      default: () => (
+      default: ({
+        panelContext,
+        renderChildren
+      }: {
+        panelContext?: unknown
+        renderChildren?: (loaded: Module) => ReactNode
+      }) => (
         <Fragment key={generation}>
-          {renderRef.current
-            ? renderRef.current(module)
-            : registry.renderTab(panelId, module, contextRef.current) as ReactNode}
+          {renderChildren
+            ? renderChildren(module)
+            : registry.renderTab(panelId, module, panelContext) as ReactNode}
         </Fragment>
       )
     }
@@ -131,15 +143,15 @@ export function WorkbenchPanelLoader<Module>({
         setGeneration((current) => current + 1)
       }}
     >
-      {cachedModule !== undefined ? (
+      {initialCachedModule !== undefined ? (
         <Fragment key={generation}>
           {children
-            ? children(cachedModule)
-            : registry.renderTab(panelId, cachedModule, context) as ReactNode}
+            ? children(initialCachedModule)
+            : registry.renderTab(panelId, initialCachedModule, context) as ReactNode}
         </Fragment>
       ) : (
         <Suspense fallback={fallback ?? <div className="h-full w-full bg-ds-main" />}>
-          <LazyPanel />
+          <LazyPanel panelContext={context} renderChildren={children} />
         </Suspense>
       )}
     </WorkbenchPanelErrorBoundary>
