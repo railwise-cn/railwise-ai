@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.7.2",
+  "sourceHead": "6fcaba14e20d3f9f8e079b977ccbd5f42d4cdbe9",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "d68d35269d81740c53802e30566fb997b046290fe9c59804a65f3b3af5b93aa8",
+  "installedAsarSha256": "972abd8ca5dcdb4dc89f7fffc0440a69db83dfa45740de33afb521e251848101",
+  "buildRunId": 51688697204,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "website-pptx",
+      "method": "live-model-ui",
+      "status": "passed",
+      "evidence": "windows-ui-smoke.json shows the real model completing the original installed GUI conversation from the public website and opening the editable PPTX.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "f02f6d1a5082bc315a641813722fc0ae63c100bd0e851bb32ea3012d9c25a5d3"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "6fcaba14e20d3f9f8e079b977ccbd5f42d4cdbe9",
+    "runId": 51691693464,
+    "runAttempt": 1
+  }
+}
