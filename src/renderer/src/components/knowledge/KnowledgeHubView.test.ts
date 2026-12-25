@@ -4,13 +4,21 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
-import { cleanWikiSnippet, KnowledgeHubView } from './KnowledgeHubView'
+import { cleanWikiSnippet, KnowledgeHubView, resetKnowledgeHubCacheForTests } from './KnowledgeHubView'
 
 let container: HTMLDivElement
 let root: Root
 
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  resetKnowledgeHubCacheForTests()
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+    clear: () => storage.clear()
+  })
   await i18n.changeLanguage('zh')
   container = document.createElement('div')
   document.body.append(container)
@@ -19,8 +27,9 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  await act(async () => root.unmount())
-  container.remove()
+  vi.unstubAllGlobals()
+  if (root) await act(async () => root.unmount())
+  container?.remove()
 })
 
 describe('KnowledgeHubView', () => {
@@ -163,7 +172,12 @@ describe('KnowledgeHubView', () => {
       )
     })
 
-    expect(container.querySelector('[data-testid="knowledge-hub-view"]')).not.toBeNull()
+    const hubView = container.querySelector('[data-testid="knowledge-hub-view"]')
+    const scrollArea = container.querySelector('[data-testid="knowledge-hub-scroll-area"]')
+    expect(hubView).not.toBeNull()
+    expect(hubView?.classList.contains('ds-no-drag')).toBe(true)
+    expect(scrollArea?.classList.contains('ds-no-drag')).toBe(true)
+    expect(container.textContent).not.toContain('联邦')
     expect(container.querySelector('[data-testid="kb-standard-card-JGJ 120-2012"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="kb-standard-card-DB33/T 1139-2017"]')).not.toBeNull()
 
@@ -174,12 +188,15 @@ describe('KnowledgeHubView', () => {
     expect(container.querySelector('[data-testid="kb-standard-card-JGJ 120-2012"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="kb-standard-card-DB33/T 1139-2017"]')).toBeNull()
 
-    // Open in-app Markdown reader drawer for public Wiki card
+    // Open in-app Markdown reader drawer for public Wiki card & assert no-drag scrolling
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-read-monitoring/metro-pit-heave"]')?.click()
     })
     const drawer = container.querySelector('[data-testid="public-kb-doc-drawer"]')
+    const docBody = container.querySelector('[data-testid="public-kb-doc-body"]')
     expect(drawer).not.toBeNull()
+    expect(drawer?.classList.contains('ds-no-drag')).toBe(true)
+    expect(docBody?.classList.contains('ds-no-drag')).toBe(true)
     expect(drawer?.textContent).toContain('坑底抗隆起安全系数 Ks >= 1.8')
     expect(drawer?.textContent).not.toContain('---')
 
@@ -191,15 +208,38 @@ describe('KnowledgeHubView', () => {
     expect(onInsertToWrite.mock.calls[0]?.[0]).toContain('软土深基坑抗隆起验算与地铁保护监测要点')
     expect(container.querySelector('[data-testid="public-kb-doc-drawer"]')).toBeNull()
 
-    // Reopen drawer and click Ask in Chat
+    // Reopen drawer and click Ask -> closes drawer and opens docked right-side KnowledgeAssistantSidebar in-place (NO jump to main Chat!)
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-read-monitoring/metro-pit-heave"]')?.click()
     })
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="kb-doc-ask-chat"]')?.click()
     })
-    expect(onAskInChat).toHaveBeenCalledTimes(1)
-    expect(onAskInChat.mock.calls[0]?.[0]).toContain('https://kb.railwise.cn/monitoring/metro-pit-heave')
+    expect(onAskInChat).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="public-kb-doc-drawer"]')).toBeNull()
+    const qaSidebar = container.querySelector('[data-testid="knowledge-assistant-sidebar"]')
+    expect(qaSidebar).not.toBeNull()
+    expect(qaSidebar?.classList.contains('ds-no-drag')).toBe(true)
+    expect(container.querySelector('[data-testid="kb-qa-context-banner"]')?.textContent).toContain('软土深基坑抗隆起验算与地铁保护监测要点')
+    const qaInput = container.querySelector<HTMLTextAreaElement>('[data-testid="kb-qa-input"]')
+    expect(qaInput?.value).toContain('https://kb.railwise.cn/monitoring/metro-pit-heave')
+
+    // Clicking Ask on a Standard card updates the docked sidebar context directly inside Knowledge Hub
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-standard-ask-JGJ 120-2012"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="kb-qa-context-banner"]')?.textContent).toContain('JGJ 120-2012')
+    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="kb-qa-input"]')?.value).toContain('JGJ 120-2012')
+
+    // Closing and reopening via header toggle works cleanly
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-qa-close-btn"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="knowledge-assistant-sidebar"]')).toBeNull()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="knowledge-qa-toggle-btn"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="knowledge-assistant-sidebar"]')).not.toBeNull()
 
     // Per-clause insert inserts the exact clause summary
     await act(async () => {
@@ -207,6 +247,87 @@ describe('KnowledgeHubView', () => {
     })
     expect(onInsertToWrite).toHaveBeenCalledTimes(2)
     expect(onInsertToWrite.mock.calls[1]?.[0]).toContain('第 4.2.5 条')
+  })
+
+  it('renders fixed-height skeleton placeholders on cold load and serves cached content instantaneously on remount without layout shift', async () => {
+    let resolveWiki!: (value: { ok: boolean; status: number; body: string }) => void
+    const wikiPromise = new Promise<{ ok: boolean; status: number; body: string }>((resolve) => {
+      resolveWiki = resolve
+    })
+    const reqSpy = vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
+      if (path === '/v1/knowledge/standards') {
+        return {
+          ok: true,
+          status: 200,
+          body: JSON.stringify({
+            catalogVersion: '2026.2',
+            totalStandards: 1,
+            totalClauses: 1,
+            standards: [{
+              code: 'JGJ 120-2012',
+              baseCode: 'JGJ 120',
+              title: '建筑基坑支护技术规程',
+              status: 'active',
+              category: 'foundation-pit',
+              clauseCount: 1,
+              mandatoryClauseCount: 0,
+              sections: ['4.2.5'],
+              clauses: []
+            }],
+            supersededStandards: []
+          })
+        }
+      }
+      if (path.startsWith('/v1/knowledge/search')) {
+        return wikiPromise
+      }
+      return { ok: false, status: 404, body: '' }
+    })
+
+    await act(async () => {
+      root.render(createElement(KnowledgeHubView, { onInsertToWrite: vi.fn(() => true) }))
+    })
+    // Cold load shows 6 fixed-height skeleton cards immediately so standards below do not jump when Wiki resolves
+    expect(container.querySelector('[data-testid="knowledge-wiki-skeleton"]')).not.toBeNull()
+
+    await act(async () => {
+      resolveWiki({
+        ok: true,
+        status: 200,
+        body: JSON.stringify({
+          query: '地铁保护区',
+          publicKb: {
+            source: 'https://kb.railwise.cn',
+            total: 1,
+            filteredOutNoise: 0,
+            results: [{
+              slug: 'monitoring/cached-doc',
+              title: '缓存命中零跳动验证',
+              url: 'https://kb.railwise.cn/monitoring/cached-doc',
+              snippet: '二次进入即时渲染，无布局跳动。',
+              reviewStatus: 'reviewed',
+              evidenceEligible: true,
+              sources: [],
+              score: 0.99
+            }]
+          },
+          offlineStandards: { totalMatches: 0, matches: [] }
+        })
+      })
+    })
+    expect(container.querySelector('[data-testid="knowledge-wiki-skeleton"]')).toBeNull()
+    expect(container.querySelector('[data-testid="kb-wiki-card-monitoring/cached-doc"]')).not.toBeNull()
+
+    const callsAfterFirstMount = reqSpy.mock.calls.length
+    // Unmount and remount -> renders cached Wiki & standards immediately with zero skeleton and zero extra network requests
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => {
+      root.render(createElement(KnowledgeHubView, { onInsertToWrite: vi.fn(() => true) }))
+    })
+    expect(container.querySelector('[data-testid="knowledge-wiki-skeleton"]')).toBeNull()
+    expect(container.querySelector('[data-testid="kb-wiki-card-monitoring/cached-doc"]')).not.toBeNull()
+    expect(reqSpy.mock.calls.length).toBe(callsAfterFirstMount)
   })
 
   it('recovers from transient 502 error in PublicKbDocDrawer via Retry and rewrites relative KB links', async () => {

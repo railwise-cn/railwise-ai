@@ -230,6 +230,11 @@ export type ChatState = {
     workspaceRoot?: string,
     title?: string
   ) => Promise<string | null>
+  createKnowledgeThread: (
+    title?: string,
+    sourceMeta?: { sourceTitle?: string; sourceUrl?: string }
+  ) => Promise<string | null>
+  promoteKnowledgeThreadToChat: (threadId: string) => Promise<boolean>
   refreshClawChannels: () => Promise<void>
   addClawChannel: (
     provider: ClawImProvider,

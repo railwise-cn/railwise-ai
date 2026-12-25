@@ -348,9 +348,9 @@ export async function runScenario(options = {}) {
           await driver.waitUntilSettled()
           const enReleaseCheck = await driver.evaluate(`(() => {
             const text = document.querySelector('[data-testid="release-highlights-modal"]')?.innerText || '';
-            return { has072: text.includes('0.7.2'), hasEnCopy: text.includes('Engineering Knowledge Base') || text.includes('Citation Audit'), hasHanLeak: /[\\u4e00-\\u9fff]/.test(text) };
+            return { hasVersion: text.includes('0.7.2') || text.includes('0.7.3'), hasEnCopy: text.includes('Knowledge Base') || text.includes('Citation Audit') || text.includes('Knowledge Q&A'), hasHanLeak: /[\\u4e00-\\u9fff]/.test(text) };
           })()`)
-          record('en-dark-release-highlights-zero-han-leak', enReleaseCheck.has072 && enReleaseCheck.hasEnCopy && !enReleaseCheck.hasHanLeak, JSON.stringify(enReleaseCheck))
+          record('en-dark-release-highlights-zero-han-leak', enReleaseCheck.hasVersion && enReleaseCheck.hasEnCopy && !enReleaseCheck.hasHanLeak, JSON.stringify(enReleaseCheck))
           await driver.clickByTestId('release-highlights-modal-dismiss')
           await driver.waitUntilSettled()
         }

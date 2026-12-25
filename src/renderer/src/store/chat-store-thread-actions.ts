@@ -70,6 +70,13 @@ import {
   writeWorkspaceForThreadId
 } from '../write/write-thread-registry'
 import {
+  KNOWLEDGE_ASSISTANT_THREAD_PREFIX,
+  markKnowledgeAssistantThread,
+  promoteKnowledgeAssistantThread,
+  readKnowledgeThreadRegistry,
+  stripKnowledgeThreadPrefix
+} from '../knowledge/knowledge-thread-registry'
+import {
   clearBusyWatchdog,
   resetBusyRecoveryAttempts,
   scheduleStartupRuntimeProbe,
@@ -169,7 +176,7 @@ function subscribeThreadEventsWithRecovery(
 
 export function createThreadActions(
   { set, get, sseAbortRef }: StoreActionContext
-): Pick<ChatState, 'createThread' | 'ensureEngineeringThread' | 'createEngineeringProjectThread' | 'recoverActiveTurn' | 'selectThread' | 'drainQueuedMessages' | 'removeQueuedMessage' | 'sendMessage' | 'reviewActiveThread'> {
+): Pick<ChatState, 'createThread' | 'ensureEngineeringThread' | 'createEngineeringProjectThread' | 'createKnowledgeThread' | 'promoteKnowledgeThreadToChat' | 'recoverActiveTurn' | 'selectThread' | 'drainQueuedMessages' | 'removeQueuedMessage' | 'sendMessage' | 'reviewActiveThread'> {
   return {
   createThread: async (options = {}) => {
     if (get().runtimeConnection !== 'ready') {
@@ -365,6 +372,65 @@ export function createThreadActions(
     } catch (error) {
       set({ error: formatRuntimeError(error) })
       return null
+    }
+  },
+
+  createKnowledgeThread: async (title, sourceMeta) => {
+    if (get().runtimeConnection !== 'ready') {
+      set({ error: i18n.t('common:runtimeActionNeedsConnection') })
+      return null
+    }
+    try {
+      const current = get()
+      const settings = await rendererRuntimeClient.getSettings().catch(() => null)
+      const targetWorkspace =
+        normalizeWorkspaceRoot(current.workspaceRoot) ||
+        normalizeWorkspaceRoot(settings?.workspaceRoot)
+      const provider = getProvider()
+      const cleanLabel = stripKnowledgeThreadPrefix(title?.trim() || sourceMeta?.sourceTitle?.trim() || '临时问答')
+      const fullTitle = `${KNOWLEDGE_ASSISTANT_THREAD_PREFIX}${cleanLabel.slice(0, 48)}`
+      const created = await provider.createThread({
+        workspace: targetWorkspace || undefined,
+        title: fullTitle,
+        mode: 'agent',
+        forceNew: true
+      })
+      markKnowledgeAssistantThread({
+        threadId: created.id,
+        title: cleanLabel.slice(0, 60),
+        sourceTitle: sourceMeta?.sourceTitle,
+        sourceUrl: sourceMeta?.sourceUrl
+      })
+      set((state) => ({
+        activeThreadId: created.id,
+        threads: state.threads.some((thread) => thread.id === created.id)
+          ? state.threads
+          : [created, ...state.threads]
+      }))
+      await get().selectThread(created.id)
+      await get().refreshThreads()
+      return created.id
+    } catch (error) {
+      set({ error: formatRuntimeError(error) })
+      return null
+    }
+  },
+
+  promoteKnowledgeThreadToChat: async (threadId) => {
+    const id = threadId.trim()
+    if (!id) return false
+    const registry = readKnowledgeThreadRegistry()
+    const record = registry.threads[id]
+    promoteKnowledgeAssistantThread(id)
+    try {
+      const thread = get().threads.find((item) => item.id === id)
+      const baseTitle = stripKnowledgeThreadPrefix(thread?.title || record?.title || '知识问答')
+      const nextTitle = `[知识库] ${baseTitle || '知识问答'}`
+      await get().renameThread(id, nextTitle)
+      await get().refreshThreads()
+      return true
+    } catch {
+      return true
     }
   },
 

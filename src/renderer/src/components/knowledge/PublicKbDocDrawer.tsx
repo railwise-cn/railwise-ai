@@ -228,7 +228,7 @@ export function PublicKbDocDrawer({
   return (
     <div
       data-testid="public-kb-doc-drawer-overlay"
-      className="fixed inset-0 z-50 bg-black/35"
+      className="ds-connector-overlay ds-no-drag fixed inset-0 z-50 bg-black/35"
       onMouseDown={(event) => {
         if (event.currentTarget === event.target) onClose()
       }}
@@ -238,7 +238,7 @@ export function PublicKbDocDrawer({
         aria-modal="true"
         aria-label={displayTitle}
         data-testid="public-kb-doc-drawer"
-        className="absolute inset-y-0 right-0 flex w-full max-w-[720px] flex-col border-l border-ds-border bg-ds-card shadow-2xl"
+        className="ds-no-drag absolute inset-y-0 right-0 flex w-full max-w-[720px] flex-col border-l border-ds-border bg-ds-card shadow-2xl"
       >
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-muted px-5 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -366,7 +366,7 @@ export function PublicKbDocDrawer({
           </button>
         </div>
 
-        <div ref={bodyRef} data-testid="public-kb-doc-body" className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div ref={bodyRef} data-testid="public-kb-doc-body" className="ds-no-drag min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5">
           {loading ? (
             <div className="flex items-center gap-2 py-12 text-[13px] text-ds-muted">
               <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />

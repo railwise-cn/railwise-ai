@@ -34,6 +34,7 @@ import {
 } from '../write/write-thread-registry'
 import { isSddAssistantThread } from '../sdd/sdd-thread-registry'
 import { isDesignAssistantThread } from '../design/design-thread-registry'
+import { isKnowledgeAssistantThread } from '../knowledge/knowledge-thread-registry'
 import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import {
   armBusyWatchdog as armBusyWatchdogImpl,
@@ -532,7 +533,8 @@ export function isCodeThread(
     !isClawThread(thread, clawChannels) &&
     !isWriteThreadId(thread.id) &&
     !isSddAssistantThread(thread) &&
-    !isDesignAssistantThread(thread)
+    !isDesignAssistantThread(thread) &&
+    !isKnowledgeAssistantThread(thread)
 }
 
 export function latestThread(threads: NormalizedThread[]): NormalizedThread | null {

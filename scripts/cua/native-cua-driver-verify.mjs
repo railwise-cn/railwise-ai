@@ -193,7 +193,7 @@ async function main() {
         command: binaryPath,
         args: ['mcp', '--direct', '--legacy-mcp']
       })
-      const client = new Client({ name: 'railwise-v072-full-persona-tester', version: '0.7.2' }, { capabilities: {} })
+      const client = new Client({ name: 'railwise-v073-full-persona-tester', version: '0.7.3' }, { capabilities: {} })
 
       const callNativeTool = async (name, toolArgs = {}, timeoutMs = 20_000) => {
         const t0 = Date.now()
@@ -360,7 +360,7 @@ async function main() {
 
         const hasModal = await driver.evaluate(`Boolean(document.querySelector('[data-testid="release-highlights-modal-dismiss"]'))`)
         if (hasModal) {
-          await nativeClickSelector('[data-testid="release-highlights-modal-dismiss"]', 'Dismiss v0.7.2 release highlights modal')
+          await nativeClickSelector('[data-testid="release-highlights-modal-dismiss"]', 'Dismiss v0.7.3 release highlights modal')
         }
 
         // Real HID click + type into Chat composer, then verify value rendered cleanly
@@ -420,12 +420,70 @@ async function main() {
         record('persona2-native-click-opens-metro-protection-scheme-wizard', engMetroShot.bytes > 10_000, `bytes=${engMetroShot.bytes}`)
 
         // =====================================================================
-        // PERSONA 3: 规范查询与防幻觉审图员 — 工程知识库 · 睿典全交互
+        // PERSONA 3: 规范查询与防幻觉审图员 — 工程知识库 · 睿典全交互 + 真硬件滚轮 + 独立侧栏问答
         // =====================================================================
         await nativeClickSelector('[data-testid="nav-knowledge"]', 'Open Knowledge Hub (知识库)')
         await driver.waitFor(`Boolean(document.querySelector('[data-testid="knowledge-hub-view"]'))`, 'KnowledgeHubView mounted', 10_000)
+        await driver.waitFor(`document.querySelectorAll('[data-testid^="kb-wiki-card-"]').length >= 1 && document.querySelectorAll('[data-testid^="kb-standard-card-"]').length >= 20`, 'Knowledge Hub cards loaded', 15_000)
         const kbHomeShot = await captureNativeShot('native-qa-04-knowledge-hub')
         record('persona3-native-click-opens-knowledge-hub', kbHomeShot.bytes > 10_000, `bytes=${kbHomeShot.bytes}`)
+
+        // Verify ZERO "联邦" jargon & explicit -webkit-app-region: no-drag on scroll container
+        const kbRegionCheck = await driver.evaluate(`(() => {
+          const hub = document.querySelector('[data-testid="knowledge-hub-view"]');
+          const scrollEl = document.querySelector('[data-testid="knowledge-hub-scroll-area"]');
+          const text = hub?.innerText || '';
+          const appRegion = scrollEl ? getComputedStyle(scrollEl).webkitAppRegion : '';
+          return {
+            hasLianbang: text.includes('联邦'),
+            appRegion,
+            scrollHeight: scrollEl?.scrollHeight || 0,
+            clientHeight: scrollEl?.clientHeight || 0
+          };
+        })()`)
+        record(
+          'persona3-knowledge-hub-no-drag-and-clean-copy',
+          !kbRegionCheck.hasLianbang && kbRegionCheck.appRegion === 'no-drag' && kbRegionCheck.scrollHeight > kbRegionCheck.clientHeight + 200,
+          JSON.stringify(kbRegionCheck)
+        )
+
+        // CRITICAL: REAL OS HARDWARE MOUSE-WHEEL SCROLL over non-button content inside Knowledge Hub!
+        const scrollPoint = await driver.evaluate(`(() => {
+          const el = document.querySelector('[data-testid="knowledge-hub-scroll-area"]');
+          if (!el) return null;
+          el.scrollTop = 0;
+          const r = el.getBoundingClientRect();
+          return {
+            cx: r.left + r.width * 0.5,
+            cy: r.top + r.height * 0.45,
+            innerW: window.innerWidth,
+            innerH: window.innerHeight,
+            before: el.scrollTop
+          };
+        })()`)
+        assert.ok(scrollPoint, 'Knowledge Hub scroll area rect unavailable')
+        const kbWheelX = Math.round(scrollPoint.cx * (pngW / scrollPoint.innerW))
+        const kbWheelY = Math.round(scrollPoint.cy * (pngH / scrollPoint.innerH))
+        const wheelDownRes = await callNativeTool(
+          'scroll',
+          { pid: appPid, window_id: windowId, x: kbWheelX, y: kbWheelY, direction: 'down', amount: 12, delivery_mode: 'foreground' },
+          12_000
+        )
+        await driver.waitUntilSettled({ timeoutMs: 4_000, quietMs: 250 })
+        const kbScrollAfterDown = await driver.evaluate(`document.querySelector('[data-testid="knowledge-hub-scroll-area"]')?.scrollTop || 0`)
+        const kbScrolledShot = await captureNativeShot('native-qa-04b-knowledge-hub-wheel-scrolled')
+        const wheelUpRes = await callNativeTool(
+          'scroll',
+          { pid: appPid, window_id: windowId, x: kbWheelX, y: kbWheelY, direction: 'up', amount: 12, delivery_mode: 'foreground' },
+          12_000
+        )
+        await driver.waitUntilSettled({ timeoutMs: 4_000, quietMs: 250 })
+        const kbScrollAfterUp = await driver.evaluate(`document.querySelector('[data-testid="knowledge-hub-scroll-area"]')?.scrollTop || 0`)
+        record(
+          'persona3-real-hid-mouse-wheel-scrolls-knowledge-hub',
+          !wheelDownRes.isError && !wheelUpRes.isError && kbScrollAfterDown >= 80 && kbScrollAfterUp < kbScrollAfterDown && kbScrolledShot.bytes > 10_000,
+          `before=${scrollPoint.before}, afterDown=${Math.round(kbScrollAfterDown)}, afterUp=${Math.round(kbScrollAfterUp)}`
+        )
 
         // Real HID search: type GB 50026-2007 + Return -> verify red superseded banner!
         const searchPos = await coordsForSelector('[data-testid="knowledge-hub-search-input"]')
@@ -458,8 +516,8 @@ async function main() {
         await driver.waitFor(`Boolean(document.querySelector('[data-testid="knowledge-superseded-section"]'))`, 'Superseded table visible', 8_000)
         record('persona3-native-click-superseded-tab', true, '12 superseded standards visible')
 
-        // Back to 联邦总览 -> real native click to open live Wiki in-app reader -> native screenshot -> Escape closes cleanly!
-        await nativeClickSelector('[data-testid="knowledge-tab-all"]', 'Return to Federated overview')
+        // Back to 全部 -> real native click to open live Wiki in-app reader -> REAL MOUSE-WHEEL SCROLL -> Ask in Sidebar!
+        await nativeClickSelector('[data-testid="knowledge-tab-all"]', 'Return to All tab')
         await driver.waitFor(`document.querySelectorAll('[data-testid^="kb-wiki-read-"]').length >= 1`, 'Live wiki cards ready', 15_000)
         await nativeClickSelector('[data-testid^="kb-wiki-read-"]', 'Open first official Wiki article in-app')
         await driver.waitFor(
@@ -468,20 +526,83 @@ async function main() {
           20_000
         )
         const readerShot = await captureNativeShot('native-qa-06-knowledge-in-app-reader')
-        const escCall = await callNativeTool(
-          'press_key',
-          { pid: appPid, window_id: windowId, key: 'Escape', delivery_mode: 'foreground' },
+
+        // CRITICAL: REAL OS HARDWARE MOUSE-WHEEL SCROLL INSIDE PublicKbDocDrawer!
+        const readerScrollInfo = await driver.evaluate(`(() => {
+          const body = document.querySelector('[data-testid="public-kb-doc-body"]');
+          if (!body) return null;
+          body.scrollTop = 0;
+          const r = body.getBoundingClientRect();
+          return {
+            appRegion: getComputedStyle(body).webkitAppRegion,
+            scrollHeight: body.scrollHeight,
+            clientHeight: body.clientHeight,
+            cx: r.left + r.width * 0.5,
+            cy: r.top + r.height * 0.5,
+            innerW: window.innerWidth,
+            innerH: window.innerHeight
+          };
+        })()`)
+        assert.ok(readerScrollInfo, 'PublicKbDocDrawer body rect unavailable')
+        let readerScrollAfterDown = 0
+        if (readerScrollInfo.scrollHeight > readerScrollInfo.clientHeight + 40) {
+          const rx = Math.round(readerScrollInfo.cx * (pngW / readerScrollInfo.innerW))
+          const ry = Math.round(readerScrollInfo.cy * (pngH / readerScrollInfo.innerH))
+          await callNativeTool(
+            'scroll',
+            { pid: appPid, window_id: windowId, x: rx, y: ry, direction: 'down', amount: 12, delivery_mode: 'foreground' },
+            12_000
+          )
+          await driver.waitUntilSettled({ timeoutMs: 4_000, quietMs: 250 })
+          readerScrollAfterDown = await driver.evaluate(`document.querySelector('[data-testid="public-kb-doc-body"]')?.scrollTop || 0`)
+        }
+        const readerScrolledShot = await captureNativeShot('native-qa-06b-knowledge-reader-wheel-scrolled')
+        record(
+          'persona3-real-hid-mouse-wheel-scrolls-doc-reader',
+          readerScrollInfo.appRegion === 'no-drag' &&
+            (readerScrollInfo.scrollHeight <= readerScrollInfo.clientHeight + 40 || readerScrollAfterDown >= 80) &&
+            readerScrolledShot.bytes > 10_000,
+          `appRegion=${readerScrollInfo.appRegion}, scrollH=${readerScrollInfo.scrollHeight}, clientH=${readerScrollInfo.clientHeight}, afterDown=${Math.round(readerScrollAfterDown)}`
+        )
+
+        // Real HID click on "侧栏提问" inside reader -> closes reader and opens docked right-side Q&A sidebar WITHOUT leaving Knowledge Hub!
+        await nativeClickSelector('[data-testid="kb-doc-ask-chat"]', 'Open docked Knowledge Q&A sidebar from doc reader')
+        await driver.waitFor(
+          `!document.querySelector('[data-testid="public-kb-doc-drawer"]') && Boolean(document.querySelector('[data-testid="knowledge-hub-view"]')) && Boolean(document.querySelector('[data-testid="knowledge-assistant-sidebar"]'))`,
+          'Docked Knowledge Q&A sidebar opened right inside Knowledge Hub',
           10_000
         )
-        const drawerClosed = await driver.waitFor(
-          `!document.querySelector('[data-testid="public-kb-doc-drawer"]')`,
-          'Real HID Escape closed in-app reader drawer',
-          8_000
-        ).then(() => true).catch(() => false)
+        const qaSidebarState = await driver.evaluate(`(() => ({
+          inKnowledgeHub: Boolean(document.querySelector('[data-testid="knowledge-hub-view"]')),
+          hasBanner: Boolean(document.querySelector('[data-testid="kb-qa-context-banner"]')),
+          draftLen: (document.querySelector('[data-testid="kb-qa-input"]')?.value || '').trim().length,
+          appRegion: getComputedStyle(document.querySelector('[data-testid="knowledge-assistant-sidebar"]')).webkitAppRegion
+        }))()`)
+        const qaDockedShot = await captureNativeShot('native-qa-06c-knowledge-qa-sidebar-docked')
         record(
-          'persona3-real-hid-in-app-reader-and-escape-close',
-          !escCall.isError && drawerClosed && readerShot.bytes > 10_000,
-          `drawerClosed=${drawerClosed}, bytes=${readerShot.bytes}`
+          'persona3-real-hid-ask-opens-docked-qa-sidebar-in-place',
+          qaSidebarState.inKnowledgeHub && qaSidebarState.hasBanner && qaSidebarState.draftLen > 20 && qaSidebarState.appRegion === 'no-drag' && qaDockedShot.bytes > 10_000 && readerShot.bytes > 10_000,
+          JSON.stringify(qaSidebarState)
+        )
+
+        // Collapse docked sidebar cleanly via real HID click
+        await nativeClickSelector('[data-testid="kb-qa-close-btn"]', 'Collapse Knowledge Q&A sidebar')
+        await driver.waitFor(`!document.querySelector('[data-testid="knowledge-assistant-sidebar"]')`, 'Knowledge Q&A sidebar collapsed', 8_000)
+
+        // Verify instant zero-jump remount on navigating away to Chat and back to Knowledge Hub
+        await nativeClickSelector('[data-testid="nav-mode-chat"]', 'Switch back to Chat')
+        await driver.waitUntilSettled({ timeoutMs: 6_000, quietMs: 250 })
+        const chatNotPolluted = await driver.evaluate(`!(document.body.innerText || '').includes('知识库 · ')`)
+        await nativeClickSelector('[data-testid="nav-knowledge"]', 'Return to Knowledge Hub (cached zero-jump)')
+        const zeroJumpCheck = await driver.evaluate(`(() => ({
+          hasSkeleton: Boolean(document.querySelector('[data-testid="knowledge-wiki-skeleton"]')),
+          wikiCards: document.querySelectorAll('[data-testid^="kb-wiki-card-"]').length,
+          stdCards: document.querySelectorAll('[data-testid^="kb-standard-card-"]').length
+        }))()`)
+        record(
+          'persona3-cached-return-zero-jump-and-main-chat-clean',
+          chatNotPolluted && !zeroJumpCheck.hasSkeleton && zeroJumpCheck.wikiCards >= 1 && zeroJumpCheck.stdCards >= 20,
+          JSON.stringify({ chatNotPolluted, ...zeroJumpCheck })
         )
 
         // =====================================================================

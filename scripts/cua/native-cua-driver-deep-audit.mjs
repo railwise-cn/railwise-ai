@@ -131,7 +131,7 @@ async function main() {
         command: binaryPath,
         args: ['mcp', '--direct', '--legacy-mcp']
       })
-      const client = new Client({ name: 'railwise-v072-deep-auditor', version: '0.7.2' }, { capabilities: {} })
+      const client = new Client({ name: 'railwise-v073-deep-auditor', version: '0.7.3' }, { capabilities: {} })
 
       const callNative = async (name, toolArgs = {}, timeoutMs = 20_000) => {
         const result = await client.callTool({ name, arguments: toolArgs }, undefined, { timeout: timeoutMs })
@@ -327,9 +327,31 @@ async function main() {
           JSON.stringify(toolWidths)
         )
 
-        // 6. Knowledge Hub (睿典) Dark Mode: Expand standard + per-clause buttons + In-app Markdown Reader
+        // 6. Knowledge Hub (睿典) Dark Mode: Real HID Mouse-Wheel Scroll + Docked Q&A Sidebar + In-app Markdown Reader
         await hidClick('[data-testid="nav-knowledge"]', 'Switch to Knowledge Hub (知识库)')
         await driver.waitFor(`Boolean(document.querySelector('[data-testid="knowledge-hub-view"]'))`, 'Knowledge Hub ready', 12_000)
+        await driver.waitFor(`document.querySelectorAll('[data-testid^="kb-wiki-card-"]').length >= 1`, 'Dark mode Wiki cards ready', 15_000)
+        const darkScrollPt = await driver.evaluate(`(() => {
+          const el = document.querySelector('[data-testid="knowledge-hub-scroll-area"]');
+          if (!el) return null;
+          el.scrollTop = 0;
+          const r = el.getBoundingClientRect();
+          return { cx: r.left + r.width * 0.5, cy: r.top + r.height * 0.45, innerW: window.innerWidth, innerH: window.innerHeight };
+        })()`)
+        let darkKbWheelTop = 0
+        if (darkScrollPt) {
+          await callNative('scroll', {
+            pid: appPid,
+            window_id: windowId,
+            x: Math.round(darkScrollPt.cx * (pngW / darkScrollPt.innerW)),
+            y: Math.round(darkScrollPt.cy * (pngH / darkScrollPt.innerH)),
+            direction: 'down',
+            amount: 10,
+            delivery_mode: 'foreground'
+          }, 12_000)
+          await driver.waitUntilSettled({ timeoutMs: 4_000, quietMs: 250 })
+          darkKbWheelTop = await driver.evaluate(`document.querySelector('[data-testid="knowledge-hub-scroll-area"]')?.scrollTop || 0`)
+        }
         await hidClick('[data-testid="knowledge-cat-geotech"]', 'Filter Geotech standards')
         await driver.evaluate(`(() => {
           const card = document.querySelector('[data-testid="kb-standard-card-JGJ 120-2012"]');
@@ -339,14 +361,19 @@ async function main() {
         })()`)
         await driver.waitFor(`Boolean(document.querySelector('[data-testid="kb-clause-insert-JGJ120-2012:4.2.4"]'))`, 'Expanded JGJ 120-2012 clauses visible', 10_000)
         const kbExpBytes = await snap('deep-09-dark-knowledge-hub-expanded')
-        await driver.evaluate(`window.scrollTo(0, 0); document.querySelector('[data-testid="knowledge-hub-view"] main')?.scrollTo?.(0, 0);`)
+        // Open Docked Knowledge Q&A Sidebar in Dark Mode and capture visual proof!
+        await hidClick('[data-testid="kb-standard-ask-JGJ 120-2012"]', 'Open Dark mode docked Knowledge Q&A sidebar')
+        await driver.waitFor(`Boolean(document.querySelector('[data-testid="knowledge-assistant-sidebar"]'))`, 'Dark mode Knowledge Q&A sidebar mounted', 10_000)
+        const kbQaDarkBytes = await snap('deep-09b-dark-knowledge-qa-sidebar')
+        await hidClick('[data-testid="kb-qa-close-btn"]', 'Close Dark mode Knowledge Q&A sidebar')
+        await driver.evaluate(`window.scrollTo(0, 0); document.querySelector('[data-testid="knowledge-hub-scroll-area"]')?.scrollTo?.(0, 0);`)
         await driver.waitUntilSettled({ timeoutMs: 4_000, quietMs: 200 })
         await hidClick('[data-testid^="kb-wiki-read-"]', 'Open live KB doc in Dark mode')
         await driver.waitFor(`Boolean(document.querySelector('[data-testid="public-kb-doc-body"] article'))`, 'Dark KB reader loaded', 20_000)
         const kbReaderBytes = await snap('deep-10-dark-knowledge-reader')
         await callNative('press_key', { pid: appPid, window_id: windowId, key: 'Escape', delivery_mode: 'foreground' }, 8_000)
         await driver.waitFor(`!document.querySelector('[data-testid="public-kb-doc-drawer"]')`, 'Dark KB reader dismissed via Escape', 8_000)
-        record('dark-knowledge-hub-expanded-and-reader', kbExpBytes > 10_000 && kbReaderBytes > 10_000, `exp=${kbExpBytes}B, reader=${kbReaderBytes}B`)
+        record('dark-knowledge-hub-expanded-scroll-qa-and-reader', darkKbWheelTop >= 80 && kbExpBytes > 10_000 && kbQaDarkBytes > 10_000 && kbReaderBytes > 10_000, `wheelTop=${Math.round(darkKbWheelTop)}, exp=${kbExpBytes}B, qa=${kbQaDarkBytes}B, reader=${kbReaderBytes}B`)
 
         // 7. Settings ALL 8 TABS in Dark Mode + Live Language Switch to English
         await hidClick('[data-testid="nav-settings"]', 'Open Settings')

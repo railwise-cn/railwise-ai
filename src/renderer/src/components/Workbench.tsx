@@ -70,6 +70,7 @@ import {
   isDesignAssistantThread,
   requestDesignDocumentOpen
 } from '../design/design-thread-registry'
+import { isKnowledgeAssistantThread } from '../knowledge/knowledge-thread-registry'
 import { useDesignWorkspaceStore } from '../design/design-workspace-store'
 import { createSddDraft, forgetRememberedSddDraft, useSddDraftStore } from '../sdd/sdd-draft-store'
 import type { SddDraft, SddDraftSaveStatus } from '../sdd/sdd-draft-store'
@@ -961,6 +962,7 @@ export function Workbench(): ReactElement {
       !isClawThread(thread, clawChannels) &&
       !isSddAssistantThread(thread) &&
       !isDesignAssistantThread(thread) &&
+      !isKnowledgeAssistantThread(thread) &&
       (thread.domain === undefined || thread.domain === 'code')
     ),
     [clawChannels, threads]
@@ -2627,10 +2629,9 @@ export function Workbench(): ReactElement {
         <View
           leftSidebarCollapsed={leftSidebarCollapsed}
           onToggleLeftSidebar={toggleLeftSidebar}
-          onAskInChat={(prompt) => {
-            setComposerDrafts((drafts) => setWorkbenchComposerDraft(drafts, workbenchComposerScope('chat'), prompt))
+          onOpenChatThread={(threadId) => {
             openCodeMode()
-            window.setTimeout(() => composerActionsRef.current?.focus(), 60)
+            void selectThread(threadId)
           }}
           onInsertToWrite={(markdown) => {
             const writeState = useWriteWorkspaceStore.getState()

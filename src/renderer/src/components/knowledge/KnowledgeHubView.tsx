@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { useTranslation } from 'react-i18next'
 import {
   AlertTriangle,
+  ArrowRight,
   BookOpen,
   Check,
   ChevronDown,
@@ -19,6 +20,11 @@ import {
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { SidebarTitlebarToggleButton } from '../sidebar/SidebarPrimitives'
 import { PublicKbDocDrawer, type PublicKbDocRequest } from './PublicKbDocDrawer'
+import { KnowledgeAssistantSidebar, type KnowledgeQaContext } from './KnowledgeAssistantSidebar'
+import {
+  listKnowledgeAssistantThreads,
+  readKnowledgeThreadRegistry
+} from '../../knowledge/knowledge-thread-registry'
 
 type StandardClauseDto = {
   id: string
@@ -242,15 +248,27 @@ function renderHighlightedSnippet(text: string, query: string): ReactElement | s
   )
 }
 
+// Module-level session cache eliminates the cold reload flash & vertical layout jump
+// when navigating back to Knowledge Hub.
+let cachedStandardsCatalog: StandardsCatalogResponse | null = null
+let cachedFeaturedWiki: PublicKbSearchItem[] | null = null
+
+export function resetKnowledgeHubCacheForTests(): void {
+  cachedStandardsCatalog = null
+  cachedFeaturedWiki = null
+}
+
 export function KnowledgeHubView({
   leftSidebarCollapsed,
   onToggleLeftSidebar,
   onAskInChat,
+  onOpenChatThread,
   onInsertToWrite
 }: {
   leftSidebarCollapsed?: boolean
   onToggleLeftSidebar?: () => void
-  onAskInChat: (prompt: string) => void
+  onAskInChat?: (prompt: string) => void
+  onOpenChatThread?: (threadId: string) => void
   onInsertToWrite: (markdown: string) => boolean
 }): ReactElement {
   const { t, i18n } = useTranslation('common')
@@ -259,8 +277,8 @@ export function KnowledgeHubView({
   const [categoryFilter, setCategoryFilter] = useState<CategoryBucket>('all')
   const [onlyReviewed, setOnlyReviewed] = useState(false)
   const [query, setQuery] = useState('')
-  const [catalog, setCatalog] = useState<StandardsCatalogResponse | null>(null)
-  const [catalogLoading, setCatalogLoading] = useState(true)
+  const [catalog, setCatalog] = useState<StandardsCatalogResponse | null>(() => cachedStandardsCatalog)
+  const [catalogLoading, setCatalogLoading] = useState(() => cachedStandardsCatalog === null)
   const [searchResult, setSearchResult] = useState<KnowledgeSearchResponse | null>(null)
   const [searching, setSearching] = useState(false)
   const [expandedCodes, setExpandedCodes] = useState<Record<string, boolean>>({
@@ -268,9 +286,28 @@ export function KnowledgeHubView({
     'DB33/T 1139-2017': true
   })
   const [activeDoc, setActiveDoc] = useState<PublicKbDocRequest | null>(null)
+  const [qaOpen, setQaOpen] = useState(false)
+  const [qaContext, setQaContext] = useState<KnowledgeQaContext | null>(null)
+  const [qaDraft, setQaDraft] = useState('')
+  const [qaFocusNonce, setQaFocusNonce] = useState(0)
+  const [qaRegistryTick, setQaRegistryTick] = useState(0)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const searchNonceRef = useRef(0)
+
+  const savedQaCount = useMemo(() => {
+    void qaRegistryTick
+    return listKnowledgeAssistantThreads(readKnowledgeThreadRegistry()).length
+  }, [qaRegistryTick])
+
+  const openKnowledgeQa = useCallback((ctx: KnowledgeQaContext | null, initialPrompt: string) => {
+    setActiveDoc(null)
+    setQaContext(ctx)
+    setQaDraft(initialPrompt)
+    setQaOpen(true)
+    setQaFocusNonce((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -290,13 +327,16 @@ export function KnowledgeHubView({
   }, [])
 
   useEffect(() => {
+    if (cachedStandardsCatalog) return
     let active = true
     setCatalogLoading(true)
     void Promise.resolve()
       .then(() => rendererRuntimeClient.runtimeRequest('/v1/knowledge/standards', 'GET'))
       .then((res) => {
         if (!active || !res.ok) return
-        setCatalog(JSON.parse(res.body) as StandardsCatalogResponse)
+        const parsed = JSON.parse(res.body) as StandardsCatalogResponse
+        cachedStandardsCatalog = parsed
+        setCatalog(parsed)
       })
       .catch(() => undefined)
       .finally(() => {
@@ -309,28 +349,48 @@ export function KnowledgeHubView({
 
   const runSearch = useCallback(async (q: string, reviewedOnly: boolean) => {
     const trimmed = q.trim()
+    const nonce = ++searchNonceRef.current
     if (!trimmed) {
       setSearchResult(null)
+      setSearching(false)
       return
     }
     setSearching(true)
     try {
       const path = `/v1/knowledge/search?q=${encodeURIComponent(trimmed)}&limit=10&domain=engineering${reviewedOnly ? '&onlyReviewed=true' : ''}`
       const res = await rendererRuntimeClient.runtimeRequest(path, 'GET')
+      if (nonce !== searchNonceRef.current) return
       if (res.ok) {
         setSearchResult(JSON.parse(res.body) as KnowledgeSearchResponse)
       }
     } catch {
       // Offline mode still preserves local standards browsing
     } finally {
-      setSearching(false)
+      if (nonce === searchNonceRef.current) setSearching(false)
     }
   }, [])
 
-  // Preload featured engineering wiki entries on initial mount so the Official Wiki tab is rich immediately
-  const [featuredWiki, setFeaturedWiki] = useState<PublicKbSearchItem[]>([])
+  // Debounced live search when typing so Wiki + Standards filter smoothly without requiring Enter
   useEffect(() => {
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setSearchResult(null)
+      setSearching(false)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void runSearch(trimmed, onlyReviewed)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [onlyReviewed, query, runSearch])
+
+  // Preload featured engineering wiki entries with session cache + fixed-height skeleton so initial load never jumps
+  const [featuredWiki, setFeaturedWiki] = useState<PublicKbSearchItem[]>(() => cachedFeaturedWiki ?? [])
+  const [featuredWikiLoading, setFeaturedWikiLoading] = useState(() => cachedFeaturedWiki === null)
+  useEffect(() => {
+    if (cachedFeaturedWiki !== null) return
     let active = true
+    setFeaturedWikiLoading(true)
     void Promise.resolve()
       .then(() =>
         rendererRuntimeClient.runtimeRequest(
@@ -341,9 +401,14 @@ export function KnowledgeHubView({
       .then((res) => {
         if (!active || !res.ok) return
         const data = JSON.parse(res.body) as KnowledgeSearchResponse
-        setFeaturedWiki(data.publicKb?.results ?? [])
+        const items = data.publicKb?.results ?? []
+        cachedFeaturedWiki = items
+        setFeaturedWiki(items)
       })
       .catch(() => undefined)
+      .finally(() => {
+        if (active) setFeaturedWikiLoading(false)
+      })
     return () => {
       active = false
     }
@@ -408,117 +473,52 @@ export function KnowledgeHubView({
     { id: 'local', label: t('knowledgeCatLocal', zh ? '地方规程' : 'Regional Codes') }
   ]
 
+  const visibleWikiCards = useMemo(() => {
+    if (tab === 'all' && !query.trim()) return wikiList.slice(0, 6)
+    return wikiList
+  }, [query, tab, wikiList])
+
   return (
     <div
       data-testid="knowledge-hub-view"
-      className="ds-opaque-work-surface flex h-full min-h-0 flex-1 flex-col bg-ds-main text-ds-ink"
+      className="ds-opaque-work-surface ds-no-drag flex h-full min-h-0 flex-1 flex-col bg-ds-main text-ds-ink"
     >
-      <header className="shrink-0 border-b border-ds-border-muted bg-ds-card px-5 py-3.5 md:px-7">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              {leftSidebarCollapsed && onToggleLeftSidebar ? (
-                <SidebarTitlebarToggleButton
-                  onClick={onToggleLeftSidebar}
-                  title={t('sidebarExpand')}
-                  ariaLabel={t('sidebarExpand')}
-                />
-              ) : null}
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/12 text-accent">
-                <BookOpen className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-[15.5px] font-semibold text-ds-ink">
-                    {t('knowledgeHubTitle', zh ? '工程知识库 · 睿典' : 'Engineering Knowledge Base')}
-                  </h1>
-                  <span className="rounded-md bg-emerald-600/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
-                    {zh
-                      ? `${catalog?.totalStandards ?? 23} 部现行规范 · ${catalog?.totalClauses ?? 82} 条定量条文 · 703+ 篇公开 Wiki`
-                      : `${catalog?.totalStandards ?? 23} Active Standards · ${catalog?.totalClauses ?? 82} Quantitative Clauses · 703+ Public Docs`}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-[12px] text-ds-muted">
-                  {t(
-                    'knowledgeHubSubtitle',
-                    zh
-                      ? '联邦检索离线权威国标/岩土/地方规范与 kb.railwise.cn 官方工程 Wiki，支持应用内阅读、一键提问与插入写作文档。'
-                      : 'Unified search across offline surveying/geotech standards and 703 compiled engineering docs at kb.railwise.cn.'
-                  )}
-                </p>
-              </div>
-            </div>
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-subtle px-2.5 py-1 text-[11px] text-ds-muted">
-              <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-              {t('knowledgeLocalPdfComing', zh ? 'v0.7.3 将在此接入本地 PDF 原页知识库' : 'Local PDF page library arrives here in v0.7.3')}
+      <header className="shrink-0 bg-ds-card">
+        <div className="ds-drag flex h-12 flex-nowrap items-center justify-between gap-3 border-b border-ds-border-muted px-4 md:px-6">
+          <div
+            className={`flex min-w-0 items-center gap-2.5 ${
+              leftSidebarCollapsed && onToggleLeftSidebar ? 'ds-window-controls-safe-inset' : ''
+            }`}
+          >
+            {leftSidebarCollapsed && onToggleLeftSidebar ? (
+              <SidebarTitlebarToggleButton
+                onClick={onToggleLeftSidebar}
+                title={t('sidebarExpand')}
+                ariaLabel={t('sidebarExpand')}
+              />
+            ) : null}
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+            <h1 className="truncate text-[14px] font-semibold tracking-[-0.01em] text-ds-ink">
+              {t('knowledgeHubTitle', zh ? '工程知识库 · 睿典' : 'Engineering Knowledge Base')}
+            </h1>
+            <span className="hidden shrink-0 rounded-md bg-emerald-600/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 lg:inline-flex">
+              {zh
+                ? `${catalog?.totalStandards ?? 24} 部规范 · ${catalog?.totalClauses ?? 80} 条文 · 703+ 百科`
+                : `${catalog?.totalStandards ?? 24} Standards · ${catalog?.totalClauses ?? 80} Clauses · 703+ Docs`}
             </span>
           </div>
 
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void runSearch(query, onlyReviewed)
-            }}
-          >
-            <div className="relative min-w-[240px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ds-faint" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                role="searchbox"
-                data-testid="knowledge-hub-search-input"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                aria-label={t('knowledgeSearchAria', zh ? '检索规范编号、条款限值或官网工程知识库' : 'Search standards, clauses, or public engineering KB')}
-                placeholder={t(
-                  'knowledgeSearchPlaceholder',
-                  zh ? '输入规范号、条款或工程关键词，如：JGJ 120 抗隆起、DB33/T 1139、CPIII 限差、GB 50026-2007…' : 'Search standard code, tolerance, or topic (e.g. JGJ 120 heave, DB33/T 1139, CPIII)…'
-                )}
-                className="h-10 w-full rounded-xl border border-ds-border bg-ds-main pl-9 pr-9 text-[13px] text-ds-ink outline-none transition placeholder:text-ds-faint focus:border-accent focus:ring-2 focus:ring-accent/15"
-              />
-              {query ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery('')
-                    setSearchResult(null)
-                  }}
-                  aria-label={t('knowledgeClearSearch', zh ? '清空检索词' : 'Clear search')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ds-faint hover:bg-ds-hover hover:text-ds-ink"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-            <button
-              type="submit"
-              data-testid="knowledge-hub-search-submit"
-              disabled={searching || !query.trim()}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-4 text-[13px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
+          <div className="ds-no-drag flex shrink-0 items-center gap-2">
+            <div
+              role="tablist"
+              aria-label={t('knowledgeTabsAria', zh ? '知识库视图切换' : 'Knowledge base sections')}
+              className="flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-ds-border-muted bg-ds-subtle/80 p-0.5"
             >
-              {searching ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}
-              {t('knowledgeSearchBtn', zh ? '联邦检索' : 'Search KB')}
-            </button>
-            <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-ds-border bg-ds-main px-3 text-[12px] text-ds-muted">
-              <input
-                type="checkbox"
-                checked={onlyReviewed}
-                onChange={(event) => {
-                  const next = event.target.checked
-                  setOnlyReviewed(next)
-                  if (query.trim()) void runSearch(query, next)
-                }}
-              />
-              <span>{t('knowledgeOnlyReviewed', zh ? '官网仅看已复核' : 'Reviewed Wiki only')}</span>
-            </label>
-          </form>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div role="tablist" aria-label={t('knowledgeTabsAria', zh ? '知识库视图切换' : 'Knowledge base sections')} className="flex flex-wrap items-center gap-1">
               {([
-                ['all', t('knowledgeTabAll', zh ? '联邦总览' : 'All')],
-                ['standards', t('knowledgeTabStandards', { count: catalog?.totalStandards ?? 23, defaultValue: `权威规范 (${catalog?.totalStandards ?? 23})` })],
+                ['all', t('knowledgeTabAll', zh ? '全部' : 'All')],
+                ['standards', t('knowledgeTabStandards', { count: catalog?.totalStandards ?? 24, defaultValue: `权威规范 (${catalog?.totalStandards ?? 24})` })],
                 ['wiki', t('knowledgeTabWiki', zh ? '官方百科 (703+)' : 'Public Wiki (703+)')],
                 ['superseded', t('knowledgeTabSuperseded', { count: catalog?.supersededStandards.length ?? 12, defaultValue: `废止对照 (${catalog?.supersededStandards.length ?? 12})` })]
               ] as Array<[HubTab, string]>).map(([id, label]) => (
@@ -529,17 +529,103 @@ export function KnowledgeHubView({
                   data-testid={`knowledge-tab-${id}`}
                   aria-selected={tab === id}
                   onClick={() => setTab(id)}
-                  className={`h-8 rounded-lg px-3 text-[12.5px] font-medium transition ${
+                  className={`h-7 whitespace-nowrap rounded-md px-2.5 text-[12px] font-medium transition ${
                     tab === id
-                      ? 'bg-accent/12 text-accent'
-                      : 'text-ds-muted hover:bg-ds-hover hover:text-ds-ink'
+                      ? 'bg-ds-card text-ds-ink shadow-xs'
+                      : 'text-ds-muted hover:text-ds-ink'
                   }`}
                 >
                   {label}
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              data-testid="knowledge-qa-toggle-btn"
+              aria-pressed={qaOpen}
+              onClick={() => setQaOpen((prev) => !prev)}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-medium transition ${
+                qaOpen
+                  ? 'border-accent/45 bg-accent/12 text-accent'
+                  : 'border-ds-border bg-ds-card text-ds-ink hover:bg-ds-hover'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+              <span>{zh ? '知识问答' : 'Q&A'}</span>
+              {savedQaCount > 0 ? (
+                <span className="rounded bg-accent/15 px-1.5 py-0.2 text-[10.5px] font-semibold tabular-nums text-accent">
+                  {savedQaCount}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        </div>
+
+        <div className="ds-no-drag border-b border-ds-border-muted bg-ds-card/80 px-4 py-2.5 md:px-6">
+          <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-2">
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void runSearch(query, onlyReviewed)
+              }}
+            >
+              <div className="relative min-w-[220px] flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ds-faint" aria-hidden="true" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  role="searchbox"
+                  data-testid="knowledge-hub-search-input"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  aria-label={t('knowledgeSearchAria', zh ? '检索规范编号、条款限值或官网工程知识库' : 'Search standards, clauses, or public engineering KB')}
+                  placeholder={t(
+                    'knowledgeSearchPlaceholder',
+                    zh ? '搜索规范号、条款限值或工程关键词，如：JGJ 120 抗隆起、DB33/T 1139、CPIII 限差…' : 'Search standard code, tolerance, or topic (e.g. JGJ 120 heave, DB33/T 1139, CPIII)…'
+                  )}
+                  className="h-9 w-full rounded-xl border border-ds-border bg-ds-main pl-9 pr-9 text-[13px] text-ds-ink outline-none transition placeholder:text-ds-faint focus:border-accent focus:ring-2 focus:ring-accent/15"
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('')
+                      setSearchResult(null)
+                    }}
+                    aria-label={t('knowledgeClearSearch', zh ? '清空检索词' : 'Clear search')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ds-faint hover:bg-ds-hover hover:text-ds-ink"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+              <button
+                type="submit"
+                data-testid="knowledge-hub-search-submit"
+                disabled={searching || !query.trim()}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-[12.5px] font-medium text-white transition hover:brightness-105 disabled:opacity-50"
+              >
+                {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Search className="h-3.5 w-3.5" aria-hidden="true" />}
+                {t('knowledgeSearchBtn', zh ? '搜索' : 'Search')}
+              </button>
+              <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-ds-border bg-ds-main px-3 text-[12px] text-ds-muted">
+                <input
+                  type="checkbox"
+                  checked={onlyReviewed}
+                  onChange={(event) => {
+                    const next = event.target.checked
+                    setOnlyReviewed(next)
+                    if (query.trim()) void runSearch(query, next)
+                  }}
+                />
+                <span>{t('knowledgeOnlyReviewed', zh ? '仅看已复核' : 'Reviewed only')}</span>
+              </label>
+            </form>
+
             <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-ds-faint">{zh ? '常用主题：' : 'Topics:'}</span>
               {quickTopics.map((topic) => (
                 <button
                   key={topic}
@@ -559,7 +645,7 @@ export function KnowledgeHubView({
       </header>
 
       {notice ? (
-        <div role="status" className="mx-auto mt-3 w-full max-w-[1200px] px-5 md:px-7">
+        <div role="status" className="ds-no-drag mx-auto mt-2.5 w-full max-w-[1200px] px-4 md:px-6">
           <div className="flex items-center justify-between rounded-xl border border-emerald-300/70 bg-emerald-50/85 px-3.5 py-2 text-[12.5px] text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">
             <span>{notice}</span>
             <button type="button" onClick={() => setNotice(null)} aria-label={t('close', zh ? '关闭提示' : 'Dismiss')}>
@@ -569,8 +655,12 @@ export function KnowledgeHubView({
         </div>
       ) : null}
 
-      <main className="min-h-0 flex-1 overflow-y-auto px-5 py-5 md:px-7">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
+      <div className="ds-no-drag flex min-h-0 flex-1 overflow-hidden">
+        <main
+          data-testid="knowledge-hub-scroll-area"
+          className="ds-no-drag min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:px-6"
+        >
+          <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
           {searchResult?.offlineStandards.supersededWarning ? (
             <div
               data-testid="knowledge-superseded-search-alert"
@@ -631,80 +721,131 @@ export function KnowledgeHubView({
                 ) : null}
               </div>
 
-              {wikiList.length === 0 ? (
+              {featuredWikiLoading && !query.trim() && visibleWikiCards.length === 0 ? (
+                <div
+                  data-testid="knowledge-wiki-skeleton"
+                  aria-busy="true"
+                  className="grid grid-cols-1 gap-3 md:grid-cols-2"
+                >
+                  {[0, 1, 2, 3, 4, 5].map((idx) => (
+                    <div
+                      key={idx}
+                      className="flex min-h-[146px] flex-col justify-between rounded-xl border border-ds-border-muted bg-ds-card p-4"
+                    >
+                      <div className="space-y-2">
+                        <div className="h-4 w-3/4 animate-pulse rounded bg-ds-subtle" />
+                        <div className="h-3 w-full animate-pulse rounded bg-ds-subtle/80" />
+                        <div className="h-3 w-5/6 animate-pulse rounded bg-ds-subtle/80" />
+                      </div>
+                      <div className="flex items-center justify-between border-t border-ds-border-muted/50 pt-2.5">
+                        <div className="h-3 w-24 animate-pulse rounded bg-ds-subtle" />
+                        <div className="h-6 w-28 animate-pulse rounded bg-ds-subtle" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : visibleWikiCards.length === 0 ? (
                 <div className="rounded-xl border border-ds-border-muted bg-ds-card px-4 py-6 text-center text-[12.5px] text-ds-muted">
                   {searching
                     ? (zh ? '正在检索 kb.railwise.cn…' : 'Searching kb.railwise.cn…')
-                    : (zh ? '未命中官方百科条目（离线时可继续浏览下方 23 部离线权威规范）。' : 'No public Wiki hits (offline standards remain available below).')}
+                    : (zh ? '未命中官方百科条目（离线时可继续浏览下方 24 部离线权威规范）。' : 'No public Wiki hits (offline standards remain available below).')}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  {wikiList.map((item) => (
-                    <article
-                      key={item.slug}
-                      data-testid={`kb-wiki-card-${item.slug}`}
-                      className="flex flex-col justify-between rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/45"
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setActiveDoc({ slug: item.slug, title: item.title, url: item.url, reviewStatus: item.reviewStatus })}
-                            className="text-left text-[13.5px] font-semibold text-ds-ink hover:text-accent"
-                          >
-                            {item.title}
-                          </button>
-                          <span
-                            className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
-                              item.reviewStatus === 'reviewed'
-                                ? 'bg-emerald-600/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                                : 'bg-amber-600/12 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
-                            }`}
-                          >
-                            {item.reviewStatus === 'reviewed'
-                              ? (zh ? '已复核' : 'Reviewed')
-                              : (zh ? '待复核' : 'Unreviewed')}
+                <>
+                  <div className={`grid grid-cols-1 gap-3 ${qaOpen ? 'xl:grid-cols-2' : 'md:grid-cols-2'}`}>
+                    {visibleWikiCards.map((item) => (
+                      <article
+                        key={item.slug}
+                        data-testid={`kb-wiki-card-${item.slug}`}
+                        className="flex min-h-[146px] flex-col justify-between rounded-xl border border-ds-border bg-ds-card p-4 transition hover:border-accent/45"
+                      >
+                        <div
+                          onClick={() => setActiveDoc({ slug: item.slug, title: item.title, url: item.url, reviewStatus: item.reviewStatus })}
+                          className="cursor-pointer"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setActiveDoc({ slug: item.slug, title: item.title, url: item.url, reviewStatus: item.reviewStatus })
+                              }}
+                              className="text-left text-[13.5px] font-semibold text-ds-ink hover:text-accent"
+                            >
+                              {item.title}
+                            </button>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                                item.reviewStatus === 'reviewed'
+                                  ? 'bg-emerald-600/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                  : 'bg-amber-600/12 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                              }`}
+                            >
+                              {item.reviewStatus === 'reviewed'
+                                ? (zh ? '已复核' : 'Reviewed')
+                                : (zh ? '待复核' : 'Unreviewed')}
+                            </span>
+                          </div>
+                          <p data-testid={`kb-wiki-snippet-${item.slug}`} className="mt-1.5 line-clamp-3 text-[12px] leading-5 text-ds-muted">
+                            {renderHighlightedSnippet(cleanWikiSnippet(item.snippet), query)}
+                          </p>
+                        </div>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ds-border-muted/60 pt-2.5">
+                          <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] text-ds-faint">
+                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${categoryDotClass(item.category)}`} aria-hidden="true" />
+                            <span className="truncate">{item.category || item.slug}</span>
                           </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid={`kb-wiki-read-${item.slug}`}
+                              onClick={() => setActiveDoc({ slug: item.slug, title: item.title, url: item.url, reviewStatus: item.reviewStatus })}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-ds-border px-2.5 text-[11.5px] font-medium text-ds-ink transition hover:bg-ds-hover"
+                            >
+                              <BookOpen className="h-3 w-3" aria-hidden="true" />
+                              {zh ? '应用内阅读' : 'Read in app'}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`kb-wiki-ask-${item.slug}`}
+                              onClick={() =>
+                                openKnowledgeQa(
+                                  {
+                                    kind: 'wiki',
+                                    title: item.title,
+                                    subtitle: item.category || item.slug,
+                                    url: item.url,
+                                    excerpt: cleanWikiSnippet(item.snippet)
+                                  },
+                                  zh
+                                    ? `请结合 RailWise 官方知识库条目《${item.title}》（${item.url}），为我详细解读其中的关键技术要求与现场应用要点。`
+                                    : `Please explain the key engineering requirements from RailWise KB doc "${item.title}" (${item.url}).`
+                                )
+                              }
+                              aria-label={`${zh ? '带此资料提问' : 'Ask about doc'}: ${item.title}`}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-accent/35 bg-accent/8 px-2.5 text-[11.5px] font-medium text-accent transition hover:bg-accent/15"
+                            >
+                              <MessageSquarePlus className="h-3 w-3" aria-hidden="true" />
+                              {zh ? '提问' : 'Ask'}
+                            </button>
+                          </div>
                         </div>
-                        <p data-testid={`kb-wiki-snippet-${item.slug}`} className="mt-1.5 line-clamp-3 text-[12px] leading-5 text-ds-muted">
-                          {renderHighlightedSnippet(cleanWikiSnippet(item.snippet), query)}
-                        </p>
-                      </div>
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ds-border-muted/60 pt-2.5">
-                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] text-ds-faint">
-                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${categoryDotClass(item.category)}`} aria-hidden="true" />
-                          <span className="truncate">{item.category || item.slug}</span>
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            data-testid={`kb-wiki-read-${item.slug}`}
-                            onClick={() => setActiveDoc({ slug: item.slug, title: item.title, url: item.url, reviewStatus: item.reviewStatus })}
-                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-ds-border px-2.5 text-[11.5px] font-medium text-ds-ink transition hover:bg-ds-hover"
-                          >
-                            <BookOpen className="h-3 w-3" aria-hidden="true" />
-                            {zh ? '应用内阅读' : 'Read in app'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onAskInChat(
-                                zh
-                                  ? `请结合 RailWise 官方知识库条目《${item.title}》（${item.url}），为我详细解读其中的关键技术要求与现场应用要点。`
-                                  : `Please explain the key engineering requirements from RailWise KB doc "${item.title}" (${item.url}).`
-                              )
-                            }
-                            aria-label={`${zh ? '带此资料提问' : 'Ask in Chat'}: ${item.title}`}
-                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-accent/35 bg-accent/8 px-2.5 text-[11.5px] font-medium text-accent transition hover:bg-accent/15"
-                          >
-                            <MessageSquarePlus className="h-3 w-3" aria-hidden="true" />
-                            {zh ? '提问' : 'Ask'}
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
+                      </article>
+                    ))}
+                  </div>
+                  {tab === 'all' && !query.trim() && wikiList.length > 6 ? (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setTab('wiki')}
+                        className="inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline"
+                      >
+                        {zh ? '查看全部官方百科（703+ 篇）' : 'Browse all Public Wiki docs (703+)'}
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ) : null}
+                </>
               )}
             </section>
           ) : null}
@@ -808,13 +949,18 @@ export function KnowledgeHubView({
                               type="button"
                               data-testid={`kb-standard-ask-${std.code}`}
                               onClick={() =>
-                                onAskInChat(
+                                openKnowledgeQa(
+                                  {
+                                    kind: 'standard',
+                                    title: canonical,
+                                    subtitle: std.effectiveDate ? `${std.clauseCount} 条核心条文 · ${std.effectiveDate}` : `${std.clauseCount} 条核心条文`
+                                  },
                                   zh
                                     ? `请依据现行规范 ${canonical}，梳理本规范在工程监测与基坑支护中的核心控制指标与实操核查要点。`
                                     : `Summarize the key quantitative tolerances and engineering checkpoints in ${canonical}.`
                                 )
                               }
-                              aria-label={`${zh ? '带此规范提问' : 'Ask in Chat'}: ${canonical}`}
+                              aria-label={`${zh ? '带此规范提问' : 'Ask about standard'}: ${canonical}`}
                               className="inline-flex h-7 items-center gap-1 rounded-lg border border-accent/35 bg-accent/8 px-2.5 text-[11.5px] font-medium text-accent transition hover:bg-accent/15"
                             >
                               <MessageSquarePlus className="h-3 w-3" aria-hidden="true" />
@@ -900,7 +1046,7 @@ export function KnowledgeHubView({
                     : `Superseded Standards Replacement Ledger (${filteredSuperseded.length})`}
                 </h2>
               </div>
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              <div className={`grid grid-cols-1 gap-2.5 ${qaOpen ? 'xl:grid-cols-2' : 'md:grid-cols-2'}`}>
                 {filteredSuperseded.map((item) => {
                   const replacementText = `《${item.replacementTitle}》（${item.supersededBy}）`
                   return (
@@ -939,20 +1085,41 @@ export function KnowledgeHubView({
               </div>
             </section>
           ) : null}
-        </div>
-      </main>
+          </div>
+        </main>
+
+        {qaOpen ? (
+          <KnowledgeAssistantSidebar
+            context={qaContext}
+            draft={qaDraft}
+            onDraftChange={setQaDraft}
+            onClearContext={() => setQaContext(null)}
+            onClose={() => setQaOpen(false)}
+            onOpenInMainChat={onOpenChatThread}
+            onHistoryChange={() => setQaRegistryTick((n) => n + 1)}
+            focusNonce={qaFocusNonce}
+          />
+        ) : null}
+      </div>
 
       {activeDoc ? (
         <PublicKbDocDrawer
           doc={activeDoc}
           onClose={() => setActiveDoc(null)}
-          onAskInChat={(title, url) => {
-            setActiveDoc(null)
-            onAskInChat(
-              zh
-                ? `请结合 RailWise 官方知识库《${title}》（${url}），总结其中可直接用于当前工程方案的要点与控制指标。`
-                : `Summarize actionable requirements and control limits from RailWise KB "${title}" (${url}).`
+          onAskInChat={(title, url, excerpt) => {
+            const prompt = zh
+              ? `请结合 RailWise 官方知识库《${title}》（${url}），总结其中可直接用于当前工程方案的要点与控制指标。`
+              : `Summarize actionable requirements and control limits from RailWise KB "${title}" (${url}).`
+            openKnowledgeQa(
+              {
+                kind: 'wiki',
+                title,
+                url,
+                excerpt
+              },
+              prompt
             )
+            void onAskInChat
           }}
           onInsertToWrite={(md) => {
             setActiveDoc(null)
