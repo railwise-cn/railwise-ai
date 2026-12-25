@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import i18n from '../i18n'
 import {
   DEFAULT_WRITE_INLINE_COMPLETION_DEBOUNCE_MS,
   DEFAULT_WRITE_INLINE_COMPLETION_MAX_TOKENS,
@@ -94,6 +95,8 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
   assistantOpen: readStoredAssistantOpen(),
   assistantModel: readStoredAssistantModel(),
   assistantProviderId: readStoredAssistantSelection()?.providerId,
+  pendingWriteNotice: null,
+  pendingScrollToEndNonce: 0,
 
   ...createWriteSettingsActions({ set, get }),
   ...createWriteFileActions({
@@ -508,6 +511,89 @@ export const useWriteWorkspaceStore = create<WriteWorkspaceState>((set, get) => 
     })),
 
   clearQuotedSelections: () => set({ quotedSelections: [] }),
+
+  clearPendingWriteNotice: () => set({ pendingWriteNotice: null }),
+
+  insertMarkdownSnippet: async (markdown, options) => {
+    const trimmed = markdown.trim()
+    if (!trimmed) return { ok: false, mode: 'copied_only' }
+    const zh = i18n.language.startsWith('zh')
+
+    if (!get().workspaceRoot) {
+      await get().loadWriteSettings()
+    }
+    if (!get().workspaceRoot && options?.fallbackWorkspaceRoot?.trim()) {
+      await get().initializeWorkspace(options.fallbackWorkspaceRoot.trim())
+    }
+
+    const state = get()
+    if (state.activeFilePath && state.activeFileKind === 'text' && !state.fileTruncated) {
+      const sep = state.fileContent.trim().length === 0 ? '' : state.fileContent.endsWith('\n') ? '\n' : '\n\n'
+      const nextContent = `${state.fileContent}${sep}${trimmed}\n`
+      state.setFileContent(nextContent)
+      if (state.workspaceRoot) {
+        await get().flushSave(state.workspaceRoot).catch(() => false)
+      }
+      const fileName = writeBasenameFromPath(state.activeFilePath)
+      set((prev) => ({
+        pendingWriteNotice: {
+          tone: 'success',
+          message: zh ? `已将知识内容插入当前写作文档《${fileName}》` : `Inserted into active document "${fileName}"`,
+          nonce: Date.now()
+        },
+        pendingScrollToEndNonce: prev.pendingScrollToEndNonce + 1
+      }))
+      return { ok: true, mode: 'appended', fileName, path: state.activeFilePath }
+    }
+
+    const wsRoot = state.workspaceRoot || state.defaultWorkspaceRoot
+    const rootDir = state.rootDirectory || wsRoot
+    if (wsRoot && rootDir) {
+      const rawTitle = (options?.title ?? '')
+        .replace(/[《》<>:"/\\|?*\r\n]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 32)
+      const baseName = rawTitle ? `知识摘录-${rawTitle}` : (zh ? '知识摘录草稿' : 'Knowledge-Note')
+      const existingNames = new Set(
+        (get().entriesByDir[rootDir] ?? []).map((entry) => entry.name.toLowerCase())
+      )
+      let fileName = `${baseName}.md`
+      for (let suffix = 2; existingNames.has(fileName.toLowerCase()) && suffix < 100; suffix += 1) {
+        fileName = `${baseName}-${suffix}.md`
+      }
+      const targetPath = writeJoinPath(rootDir, fileName)
+      const heading = rawTitle || (zh ? '工程知识摘录' : 'Engineering Knowledge Note')
+      const docContent = `# ${heading}\n\n${trimmed}\n`
+      const createdPath = await get().createFile(wsRoot, targetPath, docContent)
+      if (createdPath) {
+        const createdName = writeBasenameFromPath(createdPath)
+        set((prev) => ({
+          pendingWriteNotice: {
+            tone: 'success',
+            message: zh
+              ? `未打开写作文档，已自动新建《${createdName}》并插入内容`
+              : `Created "${createdName}" and inserted knowledge snippet`,
+            nonce: Date.now()
+          },
+          pendingScrollToEndNonce: prev.pendingScrollToEndNonce + 1
+        }))
+        return { ok: true, mode: 'created', fileName: createdName, path: createdPath }
+      }
+    }
+
+    void navigator.clipboard?.writeText(trimmed).catch(() => undefined)
+    set({
+      pendingWriteNotice: {
+        tone: 'info',
+        message: zh
+          ? '尚未配置写作工作目录，内容已复制到剪贴板，选择目录后可直接粘贴。'
+          : 'No Write workspace configured yet; snippet copied to clipboard.',
+        nonce: Date.now()
+      }
+    })
+    return { ok: false, mode: 'copied_only' }
+  },
 
   resetWorkspace: () => {
     if (get().guiUpdateInstallPending) return

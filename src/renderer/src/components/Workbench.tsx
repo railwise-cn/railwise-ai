@@ -2633,16 +2633,13 @@ export function Workbench(): ReactElement {
             openCodeMode()
             void selectThread(threadId)
           }}
-          onInsertToWrite={(markdown) => {
-            const writeState = useWriteWorkspaceStore.getState()
-            if (writeState.activeFilePath && writeState.activeFileKind === 'text') {
-              const sep = writeState.fileContent.endsWith('\n') ? '\n' : '\n\n'
-              writeState.setFileContent(`${writeState.fileContent}${sep}${markdown.trim()}\n`)
-              openWriteMode()
-              return true
-            }
+          onInsertToWrite={async (markdown, title) => {
+            const res = await useWriteWorkspaceStore.getState().insertMarkdownSnippet(markdown, {
+              title,
+              fallbackWorkspaceRoot: workspaceRoot
+            })
             openWriteMode()
-            return false
+            return res.ok
           }}
         />
       )
@@ -2766,7 +2763,7 @@ export function Workbench(): ReactElement {
 
       <main
         inert={activeOverlay ? true : undefined}
-        className={`ds-drag ds-stage-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+        className={`ds-no-drag ds-stage-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
           route === 'plugins' || route === 'knowledge' ? 'px-0' : ''
         }`}
       >

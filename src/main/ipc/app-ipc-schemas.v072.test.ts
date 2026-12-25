@@ -9,6 +9,11 @@ describe('v0.7.2 knowledge runtime IPC & MCP preset schemas', () => {
     }).success).toBe(true)
 
     expect(runtimeRequestPayloadSchema.safeParse({
+      path: '/v1/knowledge/catalog?domain=engineering&offset=0&limit=24&category=%E5%B7%A5%E7%A8%8B%E7%9B%91%E6%B5%8B%E5%8F%82%E8%80%83%E5%BA%93&onlyReviewed=true',
+      method: 'GET'
+    }).success).toBe(true)
+
+    expect(runtimeRequestPayloadSchema.safeParse({
       path: '/v1/knowledge/search?q=JGJ120&limit=6&domain=engineering&onlyReviewed=false',
       method: 'GET'
     }).success).toBe(true)

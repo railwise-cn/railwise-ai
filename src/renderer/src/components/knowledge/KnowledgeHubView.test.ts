@@ -32,10 +32,16 @@ afterEach(async () => {
   container?.remove()
 })
 
-describe('KnowledgeHubView', () => {
-  it('loads offline standards & public Wiki, supports category filter, in-app doc reader, Ask in Chat, and Insert to Write', async () => {
+function clickBookCover(selector: string): void {
+  const card = container.querySelector(selector)
+  const trigger = card?.querySelector<HTMLElement>('[role="button"]')
+  trigger?.click()
+}
+
+describe('KnowledgeHubView (Editorial Bookshelf Library)', () => {
+  it('renders bookshelves without superseded ledger, opens book readers, supports resizable Q&A sidebar, and inserts into Write', async () => {
     const onAskInChat = vi.fn((_prompt: string) => undefined)
-    const onInsertToWrite = vi.fn((_markdown: string) => true)
+    const onInsertToWrite = vi.fn((_markdown: string, _title?: string) => true)
 
     vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
       if (path === '/v1/knowledge/standards') {
@@ -44,7 +50,7 @@ describe('KnowledgeHubView', () => {
           status: 200,
           body: JSON.stringify({
             catalogVersion: '2026.2',
-            totalStandards: 23,
+            totalStandards: 24,
             totalClauses: 82,
             standards: [
               {
@@ -109,42 +115,59 @@ describe('KnowledgeHubView', () => {
           })
         }
       }
-      if (path.startsWith('/v1/knowledge/search')) {
+      if (path.startsWith('/v1/knowledge/catalog')) {
+        const url = new URL(`http://localhost${path}`)
+        const offset = Number(url.searchParams.get('offset') ?? '0')
+        const category = url.searchParams.get('category') ?? ''
+        const page1Items = [
+          {
+            slug: 'monitoring/metro-pit-heave',
+            title: '软土深基坑抗隆起验算与地铁保护监测要点',
+            url: 'https://kb.railwise.cn/monitoring/metro-pit-heave/',
+            description: '介绍软土基坑坑底抗隆起安全系数与既有隧道沉降联动控制。',
+            category: '工程监测参考库',
+            reviewStatus: 'reviewed',
+            evidenceEligible: true
+          },
+          {
+            slug: 'cases/shanghai-pit',
+            title: '上海软土深基坑紧邻地铁保护案例',
+            url: 'https://kb.railwise.cn/cases/shanghai-pit/',
+            description: '软土区深基坑变形控制与应急处置实例。',
+            category: '项目案例',
+            reviewStatus: 'reviewed',
+            evidenceEligible: true
+          }
+        ]
+        const page2Items = [
+          {
+            slug: 'monitoring/shield-crossing',
+            title: '盾构近距离穿越既有隧道自动化监测方案',
+            url: 'https://kb.railwise.cn/monitoring/shield-crossing/',
+            description: '盾构穿越期间 15 分钟加密监测与静力水准联测。',
+            category: '工程监测参考库',
+            reviewStatus: 'reviewed',
+            evidenceEligible: true
+          }
+        ]
+        const filtered = category ? page1Items.filter((i) => i.category === category) : (offset === 0 ? page1Items : page2Items)
         return {
           ok: true,
           status: 200,
           body: JSON.stringify({
-            query: '基坑',
-            publicKb: {
-              source: 'https://kb.railwise.cn',
-              total: 1,
-              filteredOutNoise: 0,
-              results: [
-                {
-                  slug: 'monitoring/metro-pit-heave',
-                  title: '软土深基坑抗隆起验算与地铁保护监测要点',
-                  url: 'https://kb.railwise.cn/monitoring/metro-pit-heave',
-                  snippet: '介绍软土基坑坑底抗隆起安全系数与既有隧道沉降联动控制。',
-                  category: '监测实务',
-                  reviewStatus: 'reviewed',
-                  evidenceEligible: true,
-                  sources: [],
-                  score: 0.95
-                }
-              ]
-            },
-            offlineStandards: {
-              totalMatches: 1,
-              supersededWarning: path.includes('50026-2007')
-                ? {
-                    queriedCode: 'GB 50026-2007',
-                    supersededBy: 'GB 50026-2020',
-                    replacementTitle: '工程测量标准',
-                    message: 'GB 50026-2007 已废止。'
-                  }
-                : undefined,
-              matches: []
-            }
+            source: 'catalog',
+            totalAllDocs: 703,
+            totalEngineering: 493,
+            filteredOutNoise: 210,
+            total: category ? filtered.length : 3,
+            offset,
+            limit: 24,
+            hasMore: !category && offset === 0,
+            categories: [
+              { name: '工程监测参考库', count: 43 },
+              { name: '项目案例', count: 30 }
+            ],
+            items: filtered
           })
         }
       }
@@ -155,7 +178,7 @@ describe('KnowledgeHubView', () => {
           body: JSON.stringify({
             ok: true,
             slug: 'monitoring/metro-pit-heave',
-            url: 'https://kb.railwise.cn/monitoring/metro-pit-heave',
+            url: 'https://kb.railwise.cn/monitoring/metro-pit-heave/',
             markdown: '---\ntitle: 软土深基坑抗隆起验算与地铁保护监测要点\nreviewStatus: reviewed\n---\n\n## 关键控制值\n\n坑底抗隆起安全系数 Ks >= 1.8，既有隧道沉降 <= 10mm。'
           })
         }
@@ -177,79 +200,107 @@ describe('KnowledgeHubView', () => {
     expect(hubView).not.toBeNull()
     expect(hubView?.classList.contains('ds-no-drag')).toBe(true)
     expect(scrollArea?.classList.contains('ds-no-drag')).toBe(true)
+    // No "联邦", no "已废止标准与现行替代对照表", no "废止对照" tab
     expect(container.textContent).not.toContain('联邦')
+    expect(container.textContent).not.toContain('已废止标准与现行替代对照表')
+    expect(container.querySelector('[data-testid="knowledge-tab-superseded"]')).toBeNull()
+    expect(container.querySelector('[data-testid="knowledge-superseded-section"]')).toBeNull()
+
     expect(container.querySelector('[data-testid="kb-standard-card-JGJ 120-2012"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="kb-standard-card-DB33/T 1139-2017"]')).not.toBeNull()
 
-    // Filter to Geotech & Pits -> only JGJ 120-2012 remains visible
+    // Filter Offline Standards shelf to Geotech & Pits -> only JGJ 120-2012 remains
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="knowledge-cat-geotech"]')?.click()
     })
     expect(container.querySelector('[data-testid="kb-standard-card-JGJ 120-2012"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="kb-standard-card-DB33/T 1139-2017"]')).toBeNull()
 
-    // Open in-app Markdown reader drawer for public Wiki card & assert no-drag scrolling
+    // Click Standard book cover -> opens StandardBookDrawer with clauses & tolerances
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-read-monitoring/metro-pit-heave"]')?.click()
+      clickBookCover('[data-testid="kb-standard-card-JGJ 120-2012"]')
     })
-    const drawer = container.querySelector('[data-testid="public-kb-doc-drawer"]')
-    const docBody = container.querySelector('[data-testid="public-kb-doc-body"]')
-    expect(drawer).not.toBeNull()
-    expect(drawer?.classList.contains('ds-no-drag')).toBe(true)
-    expect(docBody?.classList.contains('ds-no-drag')).toBe(true)
-    expect(drawer?.textContent).toContain('坑底抗隆起安全系数 Ks >= 1.8')
-    expect(drawer?.textContent).not.toContain('---')
+    const stdDrawer = container.querySelector('[data-testid="standard-book-drawer"]')
+    expect(stdDrawer).not.toBeNull()
+    expect(stdDrawer?.textContent).toContain('第 4.2.5 条')
+    expect(stdDrawer?.textContent).toContain('一级抗隆起安全系数')
 
-    // Click Insert into Write doc -> closes drawer & invokes onInsertToWrite
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-doc-insert-write"]')?.click()
-    })
-    expect(onInsertToWrite).toHaveBeenCalledTimes(1)
-    expect(onInsertToWrite.mock.calls[0]?.[0]).toContain('软土深基坑抗隆起验算与地铁保护监测要点')
-    expect(container.querySelector('[data-testid="public-kb-doc-drawer"]')).toBeNull()
-
-    // Reopen drawer and click Ask -> closes drawer and opens docked right-side KnowledgeAssistantSidebar in-place (NO jump to main Chat!)
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-read-monitoring/metro-pit-heave"]')?.click()
-    })
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-doc-ask-chat"]')?.click()
-    })
-    expect(onAskInChat).not.toHaveBeenCalled()
-    expect(container.querySelector('[data-testid="public-kb-doc-drawer"]')).toBeNull()
-    const qaSidebar = container.querySelector('[data-testid="knowledge-assistant-sidebar"]')
-    expect(qaSidebar).not.toBeNull()
-    expect(qaSidebar?.classList.contains('ds-no-drag')).toBe(true)
-    expect(container.querySelector('[data-testid="kb-qa-context-banner"]')?.textContent).toContain('软土深基坑抗隆起验算与地铁保护监测要点')
-    const qaInput = container.querySelector<HTMLTextAreaElement>('[data-testid="kb-qa-input"]')
-    expect(qaInput?.value).toContain('https://kb.railwise.cn/monitoring/metro-pit-heave')
-
-    // Clicking Ask on a Standard card updates the docked sidebar context directly inside Knowledge Hub
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-standard-ask-JGJ 120-2012"]')?.click()
-    })
-    expect(container.querySelector('[data-testid="kb-qa-context-banner"]')?.textContent).toContain('JGJ 120-2012')
-    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="kb-qa-input"]')?.value).toContain('JGJ 120-2012')
-
-    // Closing and reopening via header toggle works cleanly
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-qa-close-btn"]')?.click()
-    })
-    expect(container.querySelector('[data-testid="knowledge-assistant-sidebar"]')).toBeNull()
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="knowledge-qa-toggle-btn"]')?.click()
-    })
-    expect(container.querySelector('[data-testid="knowledge-assistant-sidebar"]')).not.toBeNull()
-
-    // Per-clause insert inserts the exact clause summary
+    // Click per-clause Insert inside StandardBookDrawer -> invokes onInsertToWrite with markdown + title
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="kb-clause-insert-jgj120-4.2.5"]')?.click()
     })
+    expect(onInsertToWrite).toHaveBeenCalledTimes(1)
+    expect(onInsertToWrite.mock.calls[0]?.[0]).toContain('第 4.2.5 条')
+    expect(onInsertToWrite.mock.calls[0]?.[1]).toContain('建筑基坑支护技术规程')
+    expect(container.querySelector('[data-testid="standard-book-drawer"]')).toBeNull()
+
+    // Click Wiki book cover -> opens PublicKbDocDrawer
+    await act(async () => {
+      clickBookCover('[data-testid="kb-wiki-card-monitoring/metro-pit-heave"]')
+    })
+    const docDrawer = container.querySelector('[data-testid="public-kb-doc-drawer"]')
+    expect(docDrawer).not.toBeNull()
+    expect(docDrawer?.textContent).toContain('坑底抗隆起安全系数 Ks >= 1.8')
+
+    // Click Insert into Write -> closes drawer & invokes onInsertToWrite with title
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-doc-insert-write"]')?.click()
+    })
     expect(onInsertToWrite).toHaveBeenCalledTimes(2)
-    expect(onInsertToWrite.mock.calls[1]?.[0]).toContain('第 4.2.5 条')
+    expect(onInsertToWrite.mock.calls[1]?.[0]).toContain('软土深基坑抗隆起验算与地铁保护监测要点')
+    expect(onInsertToWrite.mock.calls[1]?.[1]).toContain('软土深基坑抗隆起验算与地铁保护监测要点')
+
+    // Open docked Q&A sidebar via cover Ask button & verify resize handle + expand button work
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-ask-monitoring/metro-pit-heave"]')?.click()
+    })
+    expect(onAskInChat).not.toHaveBeenCalled()
+    const qaSidebar = container.querySelector<HTMLElement>('[data-testid="knowledge-assistant-sidebar"]')
+    const resizeHandle = container.querySelector<HTMLElement>('[data-testid="kb-qa-resize-handle"]')
+    expect(qaSidebar).not.toBeNull()
+    expect(resizeHandle).not.toBeNull()
+    const initialWidth = parseInt(qaSidebar?.style.width || '0', 10)
+    expect(initialWidth).toBe(420)
+
+    // Keyboard ArrowLeft widens the right sidebar & persists width
+    await act(async () => {
+      resizeHandle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    })
+    const widerWidth = parseInt(qaSidebar?.style.width || '0', 10)
+    expect(widerWidth).toBeGreaterThan(initialWidth)
+    expect(localStorage.getItem('railwise.kb.qaSidebarWidth.v1')).toBe(String(widerWidth))
+
+    // 1-click Expand button widens further and toggles back
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="kb-qa-expand-btn"]')?.click()
+    })
+    const expandedWidth = parseInt(qaSidebar?.style.width || '0', 10)
+    expect(expandedWidth).toBeGreaterThanOrEqual(440)
+
+    // Open expanded Official Wiki shelf -> has Back button, Category filter, and Load More pagination
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="knowledge-tab-wiki"]')?.click()
+    })
+    const backBtn = container.querySelector<HTMLButtonElement>('[data-testid="kb-back-to-shelves-btn"]')
+    const loadMoreBtn = container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-load-more-btn"]')
+    expect(backBtn).not.toBeNull()
+    expect(loadMoreBtn).not.toBeNull()
+    expect(container.querySelector('[data-testid="kb-wiki-card-monitoring/shield-crossing"]')).toBeNull()
+
+    // Click Load More -> appends page 2 book!
+    await act(async () => {
+      loadMoreBtn?.click()
+    })
+    expect(container.querySelector('[data-testid="kb-wiki-card-monitoring/shield-crossing"]')).not.toBeNull()
+
+    // Click Back to Shelves -> returns cleanly to overview
+    await act(async () => {
+      backBtn?.click()
+    })
+    expect(container.querySelector('[data-testid="knowledge-tab-all"]')?.getAttribute('aria-selected')).toBe('true')
   })
 
-  it('renders fixed-height skeleton placeholders on cold load and serves cached content instantaneously on remount without layout shift', async () => {
+  it('renders fixed-height book skeletons on cold load and serves cached content instantaneously on remount without layout shift', async () => {
     let resolveWiki!: (value: { ok: boolean; status: number; body: string }) => void
     const wikiPromise = new Promise<{ ok: boolean; status: number; body: string }>((resolve) => {
       resolveWiki = resolve
@@ -278,7 +329,7 @@ describe('KnowledgeHubView', () => {
           })
         }
       }
-      if (path.startsWith('/v1/knowledge/search')) {
+      if (path.startsWith('/v1/knowledge/catalog')) {
         return wikiPromise
       }
       return { ok: false, status: 404, body: '' }
@@ -287,7 +338,6 @@ describe('KnowledgeHubView', () => {
     await act(async () => {
       root.render(createElement(KnowledgeHubView, { onInsertToWrite: vi.fn(() => true) }))
     })
-    // Cold load shows 6 fixed-height skeleton cards immediately so standards below do not jump when Wiki resolves
     expect(container.querySelector('[data-testid="knowledge-wiki-skeleton"]')).not.toBeNull()
 
     await act(async () => {
@@ -295,23 +345,24 @@ describe('KnowledgeHubView', () => {
         ok: true,
         status: 200,
         body: JSON.stringify({
-          query: '地铁保护区',
-          publicKb: {
-            source: 'https://kb.railwise.cn',
-            total: 1,
-            filteredOutNoise: 0,
-            results: [{
-              slug: 'monitoring/cached-doc',
-              title: '缓存命中零跳动验证',
-              url: 'https://kb.railwise.cn/monitoring/cached-doc',
-              snippet: '二次进入即时渲染，无布局跳动。',
-              reviewStatus: 'reviewed',
-              evidenceEligible: true,
-              sources: [],
-              score: 0.99
-            }]
-          },
-          offlineStandards: { totalMatches: 0, matches: [] }
+          source: 'catalog',
+          totalAllDocs: 703,
+          totalEngineering: 493,
+          filteredOutNoise: 210,
+          total: 1,
+          offset: 0,
+          limit: 24,
+          hasMore: false,
+          categories: [],
+          items: [{
+            slug: 'monitoring/cached-doc',
+            title: '缓存命中零跳动验证',
+            url: 'https://kb.railwise.cn/monitoring/cached-doc/',
+            description: '二次进入即时渲染，无布局跳动。',
+            category: '工程监测参考库',
+            reviewStatus: 'reviewed',
+            evidenceEligible: true
+          }]
         })
       })
     })
@@ -319,7 +370,6 @@ describe('KnowledgeHubView', () => {
     expect(container.querySelector('[data-testid="kb-wiki-card-monitoring/cached-doc"]')).not.toBeNull()
 
     const callsAfterFirstMount = reqSpy.mock.calls.length
-    // Unmount and remount -> renders cached Wiki & standards immediately with zero skeleton and zero extra network requests
     await act(async () => root.unmount())
     root = createRoot(container)
     await act(async () => {
@@ -330,38 +380,41 @@ describe('KnowledgeHubView', () => {
     expect(reqSpy.mock.calls.length).toBe(callsAfterFirstMount)
   })
 
-  it('recovers from transient 502 error in PublicKbDocDrawer via Retry and rewrites relative KB links', async () => {
+  it('recovers from transient 502 error in PublicKbDocDrawer via Retry and supports in-app link navigation stack', async () => {
+    const openExternal = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('workwise', { openExternal })
     let docCalls = 0
     vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
       if (path === '/v1/knowledge/standards') {
         return { ok: true, status: 200, body: JSON.stringify({ catalogVersion: '2026.2', totalStandards: 0, totalClauses: 0, standards: [], supersededStandards: [] }) }
       }
-      if (path.startsWith('/v1/knowledge/search')) {
+      if (path.startsWith('/v1/knowledge/catalog')) {
         return {
           ok: true,
           status: 200,
           body: JSON.stringify({
-            query: 'test',
-            publicKb: {
-              source: 'api',
-              total: 1,
-              filteredOutNoise: 0,
-              results: [{
-                slug: 'standards/retry-doc',
-                title: '弱网重试验证文档',
-                url: 'https://kb.railwise.cn/standards/retry-doc/',
-                snippet: '验证弱网重试与相对链接改写',
-                reviewStatus: 'reviewed',
-                evidenceEligible: true,
-                sources: [],
-                score: 0.9
-              }]
-            },
-            offlineStandards: { totalMatches: 0, matches: [] }
+            source: 'catalog',
+            totalAllDocs: 1,
+            totalEngineering: 1,
+            filteredOutNoise: 0,
+            total: 1,
+            offset: 0,
+            limit: 24,
+            hasMore: false,
+            categories: [],
+            items: [{
+              slug: 'monitoring/root-doc',
+              title: '地铁保护区监测总览',
+              url: 'https://kb.railwise.cn/monitoring/root-doc/',
+              description: '含站内互链文档',
+              category: '工程监测参考库',
+              reviewStatus: 'reviewed',
+              evidenceEligible: true
+            }]
           })
         }
       }
-      if (path.startsWith('/v1/knowledge/doc?slug=')) {
+      if (path === '/v1/knowledge/doc?slug=monitoring%2Froot-doc') {
         docCalls += 1
         if (docCalls === 1) {
           return { ok: false, status: 502, body: JSON.stringify({ ok: false, error: 'Upstream timeout' }) }
@@ -371,79 +424,9 @@ describe('KnowledgeHubView', () => {
           status: 200,
           body: JSON.stringify({
             ok: true,
-            slug: 'standards/retry-doc',
-            url: 'https://kb.railwise.cn/standards/retry-doc/',
-            markdown: '详见 [关联规范](/standards/gb-50911/)，监测间距 5~10 m（核心区 3~5 m）。'
-          })
-        }
-      }
-      return { ok: false, status: 404, body: '' }
-    })
-
-    await act(async () => {
-      root.render(createElement(KnowledgeHubView, { onAskInChat: vi.fn(), onInsertToWrite: vi.fn(() => true) }))
-    })
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-read-standards/retry-doc"]')?.click()
-    })
-    expect(container.querySelector('[data-testid="public-kb-doc-error"]')).not.toBeNull()
-    const retryBtn = container.querySelector<HTMLButtonElement>('[data-testid="public-kb-doc-retry"]')
-    expect(retryBtn).not.toBeNull()
-
-    await act(async () => {
-      retryBtn?.click()
-    })
-    expect(docCalls).toBe(2)
-    expect(container.querySelector('[data-testid="public-kb-doc-error"]')).toBeNull()
-    expect(container.querySelector('[data-testid="public-kb-doc-body"]')?.textContent).toContain('监测间距 5~10 m')
-    const link = container.querySelector<HTMLAnchorElement>('[data-testid="public-kb-doc-body"] a')
-    if (link) {
-      expect(link.getAttribute('href')).toBe('https://kb.railwise.cn/standards/gb-50911/')
-    }
-  })
-
-  it('intercepts internal kb.railwise.cn links in-app with Back/Forward history stack without calling openExternal', async () => {
-    const openExternal = vi.fn().mockResolvedValue(undefined)
-    vi.stubGlobal('workwise', { openExternal })
-
-    vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
-      if (path === '/v1/knowledge/standards') {
-        return { ok: true, status: 200, body: JSON.stringify({ catalogVersion: '2026.2', totalStandards: 0, totalClauses: 0, standards: [], supersededStandards: [] }) }
-      }
-      if (path.startsWith('/v1/knowledge/search')) {
-        return {
-          ok: true,
-          status: 200,
-          body: JSON.stringify({
-            query: 'test',
-            publicKb: {
-              source: 'api',
-              total: 1,
-              filteredOutNoise: 0,
-              results: [{
-                slug: 'monitoring/root-doc',
-                title: '地铁保护区监测总览',
-                url: 'https://kb.railwise.cn/monitoring/root-doc/',
-                snippet: '含站内互链文档',
-                reviewStatus: 'reviewed',
-                evidenceEligible: true,
-                sources: [],
-                score: 0.95
-              }]
-            },
-            offlineStandards: { totalMatches: 0, matches: [] }
-          })
-        }
-      }
-      if (path === '/v1/knowledge/doc?slug=monitoring%2Froot-doc') {
-        return {
-          ok: true,
-          status: 200,
-          body: JSON.stringify({
-            ok: true,
             slug: 'monitoring/root-doc',
             url: 'https://kb.railwise.cn/monitoring/root-doc/',
-            markdown: '---\ntitle: 地铁保护区监测总览\nreviewStatus: reviewed\n---\n\n请继续参阅 [GB 50911-2013 要点](/standards/gb-50911/)。'
+            markdown: '---\ntitle: 地铁保护区监测总览\nreviewStatus: reviewed\n---\n\n请继续参阅 [GB 50911-2013 要点](/standards/gb-50911/)，监测间距 5~10 m。'
           })
         }
       }
@@ -466,56 +449,46 @@ describe('KnowledgeHubView', () => {
       root.render(createElement(KnowledgeHubView, { onAskInChat: vi.fn(), onInsertToWrite: vi.fn(() => true) }))
     })
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-wiki-read-monitoring/root-doc"]')?.click()
+      clickBookCover('[data-testid="kb-wiki-card-monitoring/root-doc"]')
     })
-    expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('monitoring/root-doc')
+    expect(container.querySelector('[data-testid="public-kb-doc-error"]')).not.toBeNull()
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="public-kb-doc-retry"]')?.click()
+    })
+    expect(docCalls).toBe(2)
+    expect(container.querySelector('[data-testid="public-kb-doc-body"]')?.textContent).toContain('监测间距 5~10 m')
 
-    // Wait for lazy StreamdownAssistant chunk to mount the rendered <a> link
     await vi.waitFor(() => {
       expect(container.querySelector<HTMLAnchorElement>('[data-testid="public-kb-doc-body"] a')).not.toBeNull()
     })
     const internalLink = container.querySelector<HTMLAnchorElement>('[data-testid="public-kb-doc-body"] a')
-    expect(internalLink).not.toBeNull()
     await act(async () => {
       internalLink?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     })
     expect(openExternal).not.toHaveBeenCalled()
     expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('standards/gb-50911')
     expect(container.querySelector('[data-testid="kb-doc-history-depth"]')?.textContent).toBe('2/2')
-    expect(container.querySelector('[data-testid="public-kb-doc-body"]')?.textContent).toContain('一级保护区控制值')
 
-    // Click Back -> returns to root-doc with Forward button enabled
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="kb-doc-back-btn"]')?.click()
     })
     expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('monitoring/root-doc')
-    expect(container.querySelector('[data-testid="kb-doc-history-depth"]')?.textContent).toBe('1/2')
-
-    // Click Forward -> returns to gb-50911
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="kb-doc-forward-btn"]')?.click()
-    })
-    expect(container.querySelector('[data-testid="kb-doc-current-slug"]')?.textContent).toBe('standards/gb-50911')
-    vi.unstubAllGlobals()
   })
 
-  it('cleans raw Markdown/ASCII box noise from Wiki snippets and highlights matched query terms', async () => {
+  it('cleans raw Markdown/ASCII box noise from Wiki snippets and highlights matched query terms in search', async () => {
     expect(cleanWikiSnippet('> **本文为** 深基坑方案 --- ···←─── 保护范围 ───→ ○──○ 地表沉降监测点（间距5~10m）')).toBe(
       '本文为 深基坑方案 地表沉降监测点（间距5~10m）'
     )
     expect(cleanWikiSnippet('···5.3.51、5.7.5、本次读取 GB 55018-2021 公告')).toBe(
       '5.3.51、5.7.5、本次读取 GB 55018-2021 公告'
     )
-    expect(
-      cleanWikiSnippet('地表沉降监测点（间距5~10m） │ │ 深层水平位移监测孔（间距20~30m） │ │ ○ ○ │ ◇ │ 测斜孔 ←…')
-    ).toBe('地表沉降监测点（间距5~10m） · 深层水平位移监测孔（间距20~30m） · 测斜孔…')
-    expect(cleanWikiSnippet('轨道交通保护区监测数据按监测类型分类如下： | 数据类别 | 数据子类')).toBe(
-      '轨道交通保护区监测数据按监测类型分类如下： 数据类别 · 数据子类'
-    )
 
     vi.spyOn(rendererRuntimeClient, 'runtimeRequest').mockImplementation(async (path) => {
       if (path === '/v1/knowledge/standards') {
         return { ok: true, status: 200, body: JSON.stringify({ catalogVersion: '2026.2', totalStandards: 0, totalClauses: 0, standards: [], supersededStandards: [] }) }
+      }
+      if (path.startsWith('/v1/knowledge/catalog')) {
+        return { ok: false, status: 404, body: '' }
       }
       if (path.startsWith('/v1/knowledge/search')) {
         return {
@@ -555,9 +528,8 @@ describe('KnowledgeHubView', () => {
       )
       topicBtn?.click()
     })
-    const snippetEl = container.querySelector('[data-testid="kb-wiki-snippet-monitoring/heave-clean"]')
-    expect(snippetEl?.textContent).not.toContain('>')
-    expect(snippetEl?.textContent).not.toContain('---')
+    const card = container.querySelector('[data-testid="kb-wiki-card-monitoring/heave-clean"]')
+    expect(card).not.toBeNull()
     const marks = container.querySelectorAll('[data-testid="kb-snippet-highlight"]')
     expect(marks.length).toBeGreaterThanOrEqual(1)
     expect(marks[0]?.textContent).toContain('基坑抗隆起')

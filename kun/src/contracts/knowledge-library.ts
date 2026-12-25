@@ -70,6 +70,46 @@ export const PublicKbSearchResponseV1 = z.object({
 })
 export type PublicKbSearchResponseV1 = z.infer<typeof PublicKbSearchResponseV1>
 
+export const PublicKbCatalogCategoryV1 = z.object({
+  name: z.string(),
+  count: z.number().int().nonnegative()
+})
+export type PublicKbCatalogCategoryV1 = z.infer<typeof PublicKbCatalogCategoryV1>
+
+export const PublicKbCatalogItemV1 = z.object({
+  layer: z.literal('public_kb'),
+  slug: z.string(),
+  title: z.string(),
+  url: z.string().url(),
+  description: z.string().default(''),
+  category: z.string().default('综合资料'),
+  docType: z.string().optional(),
+  reviewStatus: PublicKbReviewStatusV1,
+  evidenceEligible: z.boolean().default(false),
+  agentCallable: z.boolean().default(false),
+  sectionCount: z.number().int().nonnegative().optional(),
+  sourceLabel: z.string().optional()
+})
+export type PublicKbCatalogItemV1 = z.infer<typeof PublicKbCatalogItemV1>
+
+export const PublicKbCatalogResponseV1 = z.object({
+  source: z.enum(['catalog', 'stale-cache', 'unavailable']),
+  baseUrl: z.string().url(),
+  domain: z.enum(['engineering', 'all']),
+  category: z.string().optional(),
+  onlyReviewed: z.boolean(),
+  totalAllDocs: z.number().int().nonnegative(),
+  totalEngineering: z.number().int().nonnegative(),
+  filteredOutNoise: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  hasMore: z.boolean(),
+  categories: z.array(PublicKbCatalogCategoryV1),
+  items: z.array(PublicKbCatalogItemV1)
+})
+export type PublicKbCatalogResponseV1 = z.infer<typeof PublicKbCatalogResponseV1>
+
 export const CitationCheckStatusV1 = z.enum([
   'verified_active',
   'verified_standard_clause_unindexed',

@@ -6,7 +6,7 @@ import { jsonResponse } from '../response.js'
 import { readJsonBody } from '../read-json-body.js'
 import { ERRORS } from './runtime-error.js'
 import { listSurveyStandards, querySurveyStandards, SURVEY_STANDARD_CLAUSES } from '../../engineering/survey-standards-catalog.js'
-import { fetchPublicKbDocument, searchPublicKb } from '../../knowledge/public-kb-adapter.js'
+import { fetchPublicKbCatalog, fetchPublicKbDocument, searchPublicKb } from '../../knowledge/public-kb-adapter.js'
 import { verifyCitationsInText } from '../../knowledge/citation-verifier.js'
 
 const verifyCitationsBodySchema = z.object({
@@ -27,6 +27,28 @@ export function registerKnowledgeRoutes(router: Router, runtime: ServerRuntime):
       clauses: SURVEY_STANDARD_CLAUSES.filter((c) => c.code === std.code)
     }))
     return jsonResponse({ ...summary, standards: standardsWithClauses })
+  })
+
+  router.add('GET', '/v1/knowledge/catalog', async (request) => {
+    if (!authorize(request, runtime)) return ERRORS.unauthorized()
+    const url = new URL(request.url)
+    const category = (url.searchParams.get('category') ?? '').trim() || undefined
+    const query = (url.searchParams.get('q') ?? url.searchParams.get('query') ?? '').trim() || undefined
+    const domain = url.searchParams.get('domain') === 'all' ? 'all' : 'engineering'
+    const onlyReviewed = url.searchParams.get('onlyReviewed') === 'true'
+    const rawOffset = Number(url.searchParams.get('offset') ?? '0')
+    const rawLimit = Number(url.searchParams.get('limit') ?? '24')
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(60, Math.floor(rawLimit))) : 24
+    const catalog = await fetchPublicKbCatalog({
+      category,
+      query,
+      domain,
+      onlyReviewed,
+      offset,
+      limit
+    })
+    return jsonResponse(catalog)
   })
 
   router.add('GET', '/v1/knowledge/search', async (request) => {

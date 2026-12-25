@@ -160,6 +160,7 @@ export function WriteCitationAuditPanel({
     ? [...report.items].sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9))
     : []
   const replaceableSuperseded = sortedItems.filter((item) => item.status === 'superseded' && item.replacementCode)
+  const hasSupersededIssues = Boolean(report && report.superseded > 0)
 
   const handleReplaceSingle = (item: CitationAuditItem): void => {
     if (readOnly) return
@@ -238,35 +239,27 @@ export function WriteCitationAuditPanel({
         <>
           <div
             data-testid="write-citation-audit-summary"
-            data-status={report.hasIssues ? 'warning' : 'verified'}
+            data-status={hasSupersededIssues ? 'warning' : 'verified'}
             className={`rounded-xl border p-3 ${
-              report.hasIssues
+              hasSupersededIssues
                 ? 'border-rose-300 bg-rose-50/90 text-rose-950 dark:border-rose-500/40 dark:bg-rose-950/35 dark:text-rose-100'
                 : 'border-emerald-300/80 bg-emerald-50/75 text-emerald-950 dark:border-emerald-500/35 dark:bg-emerald-950/25 dark:text-emerald-100'
             }`}
           >
             <div className="flex items-center gap-1.5 font-semibold">
-              {report.hasIssues ? (
+              {hasSupersededIssues ? (
                 <ShieldAlert className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
               ) : (
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               )}
               <span>
-                {report.hasIssues
-                  ? (() => {
-                      const parts = [
-                        report.superseded > 0
-                          ? (zh ? `${report.superseded} 项已废止` : `${report.superseded} superseded`)
-                          : '',
-                        report.unverifiedFabricated > 0
-                          ? (zh ? `${report.unverifiedFabricated} 项未核验` : `${report.unverifiedFabricated} unverified`)
-                          : ''
-                      ].filter(Boolean)
-                      return zh ? `发现 ${parts.join(' · ')}` : parts.join(' · ')
-                    })()
+                {hasSupersededIssues
+                  ? (zh
+                      ? `发现 ${report.superseded} 项已废止旧规范，可一键升级为现行版`
+                      : `Found ${report.superseded} superseded standard(s)`)
                   : (zh
-                      ? `全文规范体检通过（共 ${report.total} 项现行有效）`
-                      : `All ${report.total} cited standard(s) verified active`)}
+                      ? `未发现已废止规范（共扫描 ${report.total} 项引用）`
+                      : `No superseded standards found (${report.total} citation(s) scanned)`)}
               </span>
             </div>
             {replaceableSuperseded.length > 0 && !readOnly ? (
@@ -294,19 +287,21 @@ export function WriteCitationAuditPanel({
               const statusLabel = isSuperseded
                 ? t('citationAuditStatusSuperseded', zh ? '已废止' : 'Superseded')
                 : isUnverified
-                  ? t('citationAuditStatusUnverified', zh ? '未核验' : 'Unverified')
+                  ? (zh ? '本地未收录' : 'Not in local index')
                   : isClauseUnindexed
                     ? t('citationAuditStatusClauseUnindexed', zh ? '标准有效·条款待核对' : 'Active · verify clause')
                     : isKb
                       ? t('citationAuditStatusPublicKb', zh ? '公开库匹配' : 'Public KB')
                       : t('citationAuditStatusActive', zh ? '现行有效' : 'Active')
-              const badgeClass = isSuperseded || isUnverified
+              const badgeClass = isSuperseded
                 ? 'bg-rose-600/12 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
-                : isClauseUnindexed
-                  ? 'bg-amber-600/12 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
-                  : isKb
-                    ? 'bg-sky-600/12 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
-                    : 'bg-emerald-600/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                : isUnverified
+                  ? 'bg-ds-subtle text-ds-muted'
+                  : isClauseUnindexed
+                    ? 'bg-amber-600/12 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                    : isKb
+                      ? 'bg-sky-600/12 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+                      : 'bg-emerald-600/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
               const kbSlug = item.publicUrl ? slugFromPublicKbUrl(item.publicUrl) : null
 
               return (

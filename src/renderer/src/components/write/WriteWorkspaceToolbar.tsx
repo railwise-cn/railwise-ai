@@ -113,7 +113,7 @@ export function WriteWorkspaceToolbar({
           ? 'bg-sky-500 animate-pulse'
           : 'bg-emerald-500'
   return (
-    <header className="relative z-10 flex h-12 shrink-0 items-center border-b border-ds-border-muted bg-ds-card px-3.5">
+    <header className="ds-drag relative z-10 flex h-12 shrink-0 items-center border-b border-ds-border-muted bg-ds-card px-3.5">
       <div className="write-workspace-toolbar-grid grid w-full min-w-0 items-center gap-2">
         <div
           className={`write-workspace-toolbar-title flex min-w-0 items-center gap-2 ${
