@@ -794,3 +794,187 @@ html[data-theme='dark'] .ds-file-preview-code-html > pre span {
 [data-streamdown='table-fullscreen'] button {
   -webkit-app-region: no-drag;
 }
+
+/* Editorial typography for Knowledge Base in-app article reader (PublicKbDocDrawer) */
+.kb-article-prose {
+  color: var(--ds-text);
+  font-size: 14.5px;
+  line-height: 1.78;
+  word-wrap: break-word;
+}
+
+.kb-article-prose > :first-child {
+  margin-top: 0;
+}
+
+.kb-article-prose p {
+  margin: 0 0 0.85rem;
+}
+
+.kb-article-prose h1,
+.kb-article-prose h2,
+.kb-article-prose h3,
+.kb-article-prose h4 {
+  color: var(--ds-text);
+  font-family: var(--ds-ui-font);
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: -0.01em;
+}
+
+.kb-article-prose h2 {
+  margin: 1.75rem 0 0.75rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--ds-border-muted);
+  font-size: 1.12rem;
+}
+
+.kb-article-prose h3 {
+  margin: 1.35rem 0 0.55rem;
+  font-size: 0.99rem;
+}
+
+.kb-article-prose h4 {
+  margin: 1.1rem 0 0.45rem;
+  font-size: 0.92rem;
+}
+
+.kb-article-prose hr {
+  margin: 1.5rem 0;
+  border: 0;
+  border-top: 1px solid var(--ds-border-muted);
+}
+
+.kb-article-prose ul,
+.kb-article-prose ol {
+  margin: 0 0 0.95rem;
+  padding-left: 1.35rem;
+}
+
+.kb-article-prose li {
+  margin: 0.35rem 0;
+}
+
+.kb-article-prose li > ul,
+.kb-article-prose li > ol {
+  margin: 0.3rem 0 0.35rem;
+}
+
+.kb-article-prose blockquote {
+  margin: 1rem 0 1.15rem;
+  padding: 0.78rem 1rem;
+  border-left: 3px solid var(--ds-accent);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--ds-accent) 6%, var(--ds-bg-canvas));
+  color: var(--ds-text);
+  font-style: normal;
+  font-size: 13.5px;
+  line-height: 1.72;
+}
+
+.kb-article-prose blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.kb-article-prose .write-math-block {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  margin: 0.85rem 0 1rem;
+  padding: 0.85rem 1.1rem;
+  border-radius: 10px;
+  border: 1px solid var(--ds-border-muted);
+  background: color-mix(in srgb, var(--ds-table-head-bg) 68%, transparent);
+  text-align: center;
+}
+
+.kb-article-prose .write-math-block .katex-display {
+  margin: 0;
+  overflow-x: visible;
+}
+
+.kb-article-prose .write-math-block .katex {
+  font-size: 1.08em;
+}
+
+.kb-article-prose .write-math-inline .katex {
+  font-size: 1.03em;
+}
+
+.kb-article-prose .write-math-error {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, #e11d48 10%, transparent);
+  color: #be123c;
+  font-size: 12.5px;
+}
+
+.kb-article-prose .kb-table-wrap {
+  margin: 1rem 0 1.25rem;
+  overflow-x: auto;
+  max-width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-bg-canvas);
+  -webkit-overflow-scrolling: touch;
+}
+
+.kb-article-prose .kb-table-wrap table {
+  width: 100%;
+  min-width: 560px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  border-collapse: collapse;
+  font-size: 12.75px;
+  line-height: 1.62;
+  overflow: visible;
+}
+
+.kb-article-prose .kb-table-wrap th {
+  padding: 0.62rem 0.85rem;
+  background: var(--ds-table-head-bg);
+  color: var(--ds-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--ds-border);
+}
+
+.kb-article-prose .kb-table-wrap td {
+  padding: 0.62rem 0.85rem;
+  vertical-align: top;
+  border-bottom: 1px solid var(--ds-border-muted);
+  word-break: break-word;
+}
+
+.kb-article-prose .kb-table-wrap tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.kb-article-prose .kb-table-wrap tbody tr:hover td {
+  background: color-mix(in srgb, var(--ds-accent) 4%, transparent);
+}
+
+.kb-article-prose .kb-table-wrap td code {
+  white-space: nowrap;
+  font-size: 0.86em;
+}
+
+.kb-article-prose .write-mermaid {
+  margin: 1rem 0 1.2rem;
+  padding: 0.9rem;
+  border-radius: 10px;
+  border: 1px solid var(--ds-border-muted);
+  background: var(--ds-bg-canvas);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.kb-article-prose .write-mermaid img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+}

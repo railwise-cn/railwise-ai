@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../../i18n'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { cleanWikiSnippet, KnowledgeHubView, resetKnowledgeHubCacheForTests } from './KnowledgeHubView'
+import { normalizeKbBreadcrumbHeadings, renderKbArticleHtml, slugFromPublicKbUrl } from './PublicKbDocDrawer'
 
 let container: HTMLDivElement
 let root: Root
@@ -533,5 +534,31 @@ describe('KnowledgeHubView (Editorial Bookshelf Library)', () => {
     const marks = container.querySelectorAll('[data-testid="kb-snippet-highlight"]')
     expect(marks.length).toBeGreaterThanOrEqual(1)
     expect(marks[0]?.textContent).toContain('基坑抗隆起')
+  })
+
+  it('renders KaTeX equations, scrollable tables, cleaned breadcrumb headings, and excludes CSV downloads from in-app doc slugs', () => {
+    const cleaned = normalizeKbBreadcrumbHeadings(
+      '### 《测绘地理信息技术服务成本要素》系列 9 项团体标准解析与成本测算指南 / 三、重点专业参考成本基数精萃',
+      '《测绘地理信息技术服务成本要素》系列 9 项团体标准解析与成本测算指南'
+    )
+    expect(cleaned).toBe('## 三、重点专业参考成本基数精萃')
+
+    const html = renderKbArticleHtml([
+      '$$\\text{总成本} = \\text{成本基数} \\times \\text{工作量}$$',
+      '',
+      '1. 人工费：$C_{\\text{人工费}} = \\dfrac{C_{\\text{年}}}{D_{\\text{工作日}}} \\times \\dfrac{1}{L}$',
+      '2. 直接成本与成本基数：',
+      '   $$C_{\\text{直接}} = C_{\\text{人工费}} + C_{\\text{其他}}$$',
+      '',
+      '| 序号 | 标准编号 | 标准名称 |',
+      '| :---: | --- | --- |',
+      '| 1 | `T/CAGIS 20-2026` | 《通则》 |'
+    ].join('\n'))
+    expect(html.match(/class="katex"/g)).toHaveLength(3)
+    expect(html).not.toContain('$$')
+    expect(html).not.toContain('write-math-error')
+    expect(html).toContain('<div class="kb-table-wrap"><table>')
+    expect(slugFromPublicKbUrl('https://kb.railwise.cn/downloads/kb-templates/cost.csv')).toBeNull()
+    expect(slugFromPublicKbUrl('https://kb.railwise.cn/reference/engineering-survey/gb-55018-2021/')).toBe('reference/engineering-survey/gb-55018-2021')
   })
 })
