@@ -48,9 +48,9 @@ type Props = {
 }
 
 const QA_SIDEBAR_WIDTH_STORAGE_KEY = 'railwise.kb.qaSidebarWidth.v1'
-const DEFAULT_QA_WIDTH = 420
-const EXPANDED_QA_WIDTH = 660
-const MIN_QA_WIDTH = 320
+const DEFAULT_QA_WIDTH = 468
+const EXPANDED_QA_WIDTH = 680
+const MIN_QA_WIDTH = 340
 
 function readStoredQaSidebarWidth(): number {
   try {
@@ -440,14 +440,14 @@ export function KnowledgeAssistantSidebar({
         className="ds-no-drag flex h-full min-h-0 min-w-[300px] max-w-[75%] shrink-0 flex-col bg-ds-card text-ds-ink"
       >
       <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-ds-border-muted px-3">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           <Sparkles className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-          <span className="truncate text-[13px] font-semibold text-ds-ink">
+          <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-ds-ink">
             {zh ? '知识问答' : 'Knowledge Q&A'}
           </span>
           <span
             data-testid="kb-qa-scope-badge"
-            className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium ${
+            className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10.5px] font-medium ${
               activeRecord?.promotedToChat
                 ? 'bg-emerald-600/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                 : 'bg-ds-subtle text-ds-muted'
@@ -455,7 +455,7 @@ export function KnowledgeAssistantSidebar({
           >
             {activeRecord?.promotedToChat
               ? (zh ? '已存主对话' : 'Saved in Chat')
-              : (zh ? '临时 · 自动保存' : 'Scoped · Auto-saved')}
+              : (zh ? '自动保存' : 'Auto-saved')}
           </span>
         </div>
 

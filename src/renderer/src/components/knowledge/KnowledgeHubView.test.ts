@@ -261,7 +261,7 @@ describe('KnowledgeHubView (Editorial Bookshelf Library)', () => {
     expect(qaSidebar).not.toBeNull()
     expect(resizeHandle).not.toBeNull()
     const initialWidth = parseInt(qaSidebar?.style.width || '0', 10)
-    expect(initialWidth).toBe(420)
+    expect(initialWidth).toBe(468)
 
     // Keyboard ArrowLeft widens the right sidebar & persists width
     await act(async () => {
