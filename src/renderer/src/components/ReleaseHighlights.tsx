@@ -162,15 +162,15 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
     }
   },
   '0.7.2': {
-    zh: '「工程知识库 · 睿典」独立工作台首秀、应用内 Markdown 原文阅读、写作全文规范体检与行内一键替换、对话一键按现行规范修正，全工作台开放联邦检索。',
+    zh: '「工程知识库 · 睿典」独立工作台首秀、应用内 Markdown 原文阅读、写作全文规范体检与行内一键替换、对话一键按现行规范修正。',
     en: 'Introducing the Engineering Knowledge Base workbench, in-app Markdown reader, Write full-document citation audit & in-place replace, 1-click Chat citation fix, and full-workbench KB tools.',
     sections: {
       zh: [
         {
           title: '工程知识库 · 睿典工作台与应用内阅读器',
           items: [
-            '左侧导航新增独立「知识库」入口，一站式联邦检索 23 部离线核心规范（80+ 量化条款与限值标签）、703+ 篇 kb.railwise.cn 官方百科与 12 项废止替代对照。',
-            '点击官方知识库条目或引用胶囊直接在应用内打开洁净 Markdown 原文阅读器，支持「带此资料提问」与「一键插入当前写作文档」。',
+            '左侧导航新增独立「知识库」入口，一站式检索 24 部离线核心规范（80+ 量化条款与限值标签）、703+ 篇 kb.railwise.cn 官方百科与 12 项废止替代对照。',
+            '点击官方知识库条目或引用胶囊直接在应用内打开洁净 Markdown 原文阅读器，支持一键提问与插入当前写作文档。',
             '在「连接器」核心区上线 RailWise 知识库官方匿名只读 MCP（https://kb.railwise.cn/api/mcp），无需 Key 一键检查并实时同步启用状态。'
           ]
         },
@@ -186,7 +186,7 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
           title: '全工作台智能体工具开放与岩土规范量化扩库',
           items: [
             '向对话、Plan 规划、写作助手与测量内业（Survey AI）全工作台开放 kb_search / kb_read_public_doc / kb_verify_citations 并行只读工具链。',
-            '离线岩土与地方规范扩至 23 部，补齐 GB 50021、GB 55003、JGJ 120、GB 50330、JGJ 94、JGJ 311 及浙/沪/京地方规程 3–5 条量化控制限值。'
+            '离线岩土与地方规范扩至 24 部，补齐 GB 50021、GB 55003、JGJ 120、GB 50330、JGJ 94、JGJ 311 及浙/沪/京地方规程 3–5 条量化控制限值。'
           ]
         }
       ],
@@ -194,8 +194,8 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
         {
           title: 'Engineering Knowledge Base & In-App Reader',
           items: [
-            'New top-level Knowledge Base workbench unifying 23 offline standards (80+ quantitative clauses with tolerance chips), 703+ live kb.railwise.cn docs, and 12 superseded replacements.',
-            'Built-in clean Markdown reader drawer with one-click Ask in Chat and Insert into active Write document.',
+            'New top-level Knowledge Base workbench unifying 24 offline standards (80+ quantitative clauses with tolerance chips), 703+ live kb.railwise.cn docs, and 12 superseded replacements.',
+            'Built-in clean Markdown reader drawer with one-click Q&A and Insert into active Write document.',
             'Anonymous read-only RailWise KB MCP connector (https://kb.railwise.cn/api/mcp, 6 verified tools) in Core Connectors with live status sync.'
           ]
         },
@@ -211,6 +211,44 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
           items: [
             'Enabled parallel read-only kb_search, kb_read_public_doc, and kb_verify_citations across Chat, Plan mode, Writing, and Survey AI.',
             'Expanded all 10 newly added geotechnical and regional standards (Zhejiang/Shanghai/Beijing) with 3–5 quantitative tolerance clauses each.'
+          ]
+        }
+      ]
+    }
+  },
+  '0.7.3': {
+    zh: '修复知识库与原文阅读器在 macOS / Windows 无法鼠标滚轮滚动问题、消除首屏加载跳动、移除生硬术语，并上线知识库右侧独立临时问答侧栏。',
+    en: 'Fixes macOS/Windows mouse-wheel scrolling in Knowledge Base & document reader, eliminates initial load layout jump, simplifies search wording, and adds a docked isolated Knowledge Q&A sidebar.',
+    sections: {
+      zh: [
+        {
+          title: '知识库与原文阅读器滚轮滚动彻底修复（macOS / Windows）',
+          items: [
+            '补齐知识库工作台、原文阅读器及全站主内容区与对话框的 no-drag 保护，彻底解决 Electron 拖拽区拦截鼠标滚轮、双指滑动与文字划选问题。',
+            '原文阅读器在 Windows 端自动避让顶部标题栏，长文档可流畅滚动阅读。'
+          ]
+        },
+        {
+          title: '知识库右侧独立「临时问答侧栏」与轻量体验重构',
+          items: [
+            '点击任意规范卡片、官方百科卡片或原文阅读器「侧栏提问」不再跳转默认主会话，而是直接在知识库右侧展开独立问答侧栏，自动保存至知识库「历史问答」，需要时可一键「存至主对话」。',
+            '增加知识库会话级缓存与等高骨架屏占位，切换进入零跳动；精简顶部头栏、支持输入实时防抖检索，并简化搜索与分类标签文案。'
+          ]
+        }
+      ],
+      en: [
+        {
+          title: 'Smooth Mouse-Wheel Scrolling Across Knowledge Base & Reader',
+          items: [
+            'Added explicit no-drag regions to Knowledge Hub, PublicKbDocDrawer, and all main/dialog surfaces so mouse wheels, trackpads, and text selection work smoothly on macOS and Windows.',
+            'Cleared the custom Windows titlebar cleanly when opening the in-app document reader.'
+          ]
+        },
+        {
+          title: 'Docked Isolated Knowledge Q&A Sidebar & Zero-Jump Redesign',
+          items: [
+            'Clicking Ask on any standard, Wiki card, or inside the document reader now opens a docked right-side Q&A sidebar right inside Knowledge Base—auto-saved in its own history without cluttering main Chat, with 1-click "Save to Chat".',
+            'Added session caching and fixed-height card skeletons to eliminate layout shift on entry, compacted the header bar, enabled live debounced search, and simplified search labels.'
           ]
         }
       ]

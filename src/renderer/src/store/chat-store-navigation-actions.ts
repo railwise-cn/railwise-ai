@@ -63,6 +63,7 @@ import {
   isSddAssistantThread,
   readSddThreadRegistry
 } from '../sdd/sdd-thread-registry'
+import { isKnowledgeAssistantThread } from '../knowledge/knowledge-thread-registry'
 import {
   cancelStartupRuntimeProbe,
   clearBusyWatchdog,
@@ -719,7 +720,8 @@ export function createNavigationActions(
         get().route === 'chat' &&
         activeThread != null &&
         (isWriteThreadId(activeThread.id, writeRegistry) ||
-          isClawThread(activeThread, get().clawChannels))
+          isClawThread(activeThread, get().clawChannels) ||
+          isKnowledgeAssistantThread(activeThread))
       const shouldClearSelection =
         activeThreadId != null && !displayThreads.some((thread) => thread.id === activeThreadId)
       if (shouldClearSelection) {

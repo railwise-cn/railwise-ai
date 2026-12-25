@@ -237,6 +237,9 @@ body,
 }
 
 .ds-no-drag,
+main,
+dialog,
+[role='dialog'],
 button,
 input,
 select,

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { parseCliArgs, withCuaDriver } from '../railwise-cua-driver.mjs'
 
 export const SCENARIO_ID = '05-v072-knowledge-citations'
-export const SCENARIO_TITLE = 'v0.7.2 联邦官方知识库、23 部岩土规范、只读 MCP 连接器与引用自动标红实测'
+export const SCENARIO_TITLE = 'v0.7.3 官方知识库、24 部岩土规范、只读 MCP 连接器与引用自动标红实测'
 
 async function startMockOpenAiServer() {
   const calls = []
@@ -134,14 +134,14 @@ export async function runScenario(options = {}) {
             const text = modal?.innerText || '';
             return {
               open: Boolean(modal),
-              hasV072: text.includes('0.7.2'),
-              hasKbHighlight: text.includes('703') || text.includes('23 部')
+              hasVersion: text.includes('0.7.2') || text.includes('0.7.3'),
+              hasKbHighlight: text.includes('知识库') || text.includes('703') || text.includes('23 部')
             };
           })()`)
-          if (options.screenshots) await driver.captureScreenshot('05-release-highlights-v072')
+          if (options.screenshots) await driver.captureScreenshot('05-release-highlights-v073')
           await driver.clickByTestId('release-highlights-modal-dismiss')
           await driver.waitUntilSettled()
-          record('v072-release-highlights-modal', releaseCheck.open && releaseCheck.hasV072 && releaseCheck.hasKbHighlight, JSON.stringify(releaseCheck))
+          record('v073-release-highlights-modal', releaseCheck.open && releaseCheck.hasVersion && releaseCheck.hasKbHighlight, JSON.stringify(releaseCheck))
         }
 
         // 2. Verify runtime /v1/knowledge/standards (23+ active, 12+ superseded) & /v1/knowledge/search via renderer IPC

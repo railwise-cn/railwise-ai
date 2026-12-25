@@ -391,19 +391,69 @@ export async function runScenario(options = {}) {
         await driver.waitFor(`!document.querySelector('[data-testid="public-kb-doc-drawer"]')`, 'Drawer closed on Escape key', 6_000)
         record('public-kb-doc-drawer-closes-on-escape-key', true, 'Escape dismissed in-app reader cleanly')
 
-        // A7: Click "提问" on DB33/T 1139-2017 -> verify Chat opens with prefilled prompt!
+        // A7: Click "提问" on DB33/T 1139-2017 -> opens docked right-side KnowledgeAssistantSidebar in-place,
+        //     executes a real isolated Q&A turn auto-saved in Knowledge history, and NEVER pollutes main Chat!
         await driver.clickByTestId('knowledge-cat-local')
         await driver.waitUntilSettled({ timeoutMs: 5000, quietMs: 250 })
         await driver.clickByTestId('kb-standard-ask-DB33/T 1139-2017')
         await driver.waitFor(
           `(() => {
-            const ta = document.querySelector('textarea');
-            return Boolean(ta && (ta.value || '').includes('DB33/T 1139-2017'));
+            const sidebar = document.querySelector('[data-testid="knowledge-assistant-sidebar"]');
+            const banner = document.querySelector('[data-testid="kb-qa-context-banner"]');
+            const ta = document.querySelector('[data-testid="kb-qa-input"]');
+            return Boolean(sidebar && banner && (banner.textContent || '').includes('DB33/T 1139-2017') && ta && (ta.value || '').includes('DB33/T 1139-2017'));
           })()`,
-          'Chat composer prefilled with DB33/T 1139-2017 prompt',
+          'Docked KnowledgeAssistantSidebar opened in-place with DB33/T 1139-2017 context & draft',
           12_000
         )
-        record('knowledge-ask-in-chat-prefills-composer', true, 'DB33/T 1139-2017 prefilled in Chat composer')
+        await driver.clickByTestId('kb-qa-send-btn')
+        try {
+          await driver.waitFor(
+            `(() => {
+              const sidebar = document.querySelector('[data-testid="knowledge-assistant-sidebar"]');
+              const promoteBtn = document.querySelector('[data-testid="kb-qa-promote-btn"]');
+              return Boolean(sidebar && promoteBtn && (sidebar.innerText || '').includes('GB 50026-2020'));
+            })()`,
+            'Isolated Knowledge Q&A turn completed and auto-saved with Save-to-Chat button',
+            25_000
+          )
+        } catch (err) {
+          const diag = await driver.evaluate(`(async () => {
+            const sidebar = document.querySelector('[data-testid="knowledge-assistant-sidebar"]');
+            const btn = document.querySelector('[data-testid="kb-qa-send-btn"]');
+            const regRaw = localStorage.getItem('railwise.knowledge.threads.v1');
+            let threadDetail = null;
+            try {
+              const reg = JSON.parse(regRaw || '{}');
+              if (reg.activeThreadId) {
+                const r = await window.workwise.runtimeRequest('/v1/threads/' + encodeURIComponent(reg.activeThreadId), 'GET');
+                threadDetail = r.ok ? JSON.parse(r.body) : { status: r.status, body: r.body };
+              }
+            } catch (e) { threadDetail = { err: String(e) }; }
+            return {
+              sidebarText: sidebar?.innerText || '',
+              hasPromoteBtn: Boolean(document.querySelector('[data-testid="kb-qa-promote-btn"]')),
+              sendDisabled: btn ? btn.disabled : null,
+              reg: regRaw,
+              threadItems: (threadDetail?.items || []).map((i) => ({ type: i.type, status: i.status, text: (i.text || '').slice(0, 80) })),
+              threadStatus: threadDetail?.status,
+              latestSeq: threadDetail?.latestSeq,
+              rwErrors: window.__rwErrors || []
+            };
+          })()`)
+          throw new Error(`${err.message} | DIAG=${JSON.stringify(diag)} | TRACE=${JSON.stringify(mockModel.trace)}`)
+        }
+        if (options.screenshots) await driver.captureScreenshot('s10-01b-knowledge-docked-qa-sidebar-live-reply')
+        record('knowledge-ask-opens-docked-isolated-qa-sidebar-and-auto-saves', true, 'DB33/T 1139-2017 answered & auto-saved in docked sidebar without leaving Knowledge Hub')
+
+        // Switch to main Chat -> verify isolated KB Q&A did NOT pollute main Chat thread list!
+        await driver.clickByTestId('nav-mode-chat')
+        await driver.waitUntilSettled({ timeoutMs: 8000, quietMs: 350 })
+        const mainChatUnpolluted = await driver.evaluate(`(() => {
+          const sidebarText = document.querySelector('.ds-sidebar-shell')?.innerText || '';
+          return { hasKbPrefixInMainSidebar: sidebarText.includes('知识库 · ') };
+        })()`)
+        record('knowledge-isolated-qa-does-not-pollute-main-chat-list', !mainChatUnpolluted.hasKbPrefixInMainSidebar, JSON.stringify(mainChatUnpolluted))
 
         // =====================================================================
         // PART B: Chat CitationVerifyBadge clicking "查看知识库" opens PublicKbDocDrawer IN-APP!
