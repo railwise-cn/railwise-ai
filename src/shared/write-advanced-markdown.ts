@@ -49,7 +49,25 @@ export function installWriteAdvancedMarkdown(md: MarkdownIt): void {
     }
   })
   md.renderer.rules.write_task_checkbox = (tokens, index) => `<input type="checkbox" data-write-task="true" disabled${tokens[index].meta.checked ? ' checked' : ''}> `
-  md.inline.ruler.after('escape', 'write_math', (state, silent) => {
+  // Support display math `$$...$$` nested inside paragraphs or list items (e.g. `4. 公式：\n   $$...$$`).
+  md.inline.ruler.after('escape', 'write_math_display_inline', (state, silent) => {
+    const from = state.pos
+    const source = state.src
+    if (!source.startsWith('$$', from)) return false
+    let to = source.indexOf('$$', from + 2)
+    while (to !== -1 && isEscaped(source, to)) to = source.indexOf('$$', to + 2)
+    if (to === -1) return false
+    const content = source.slice(from + 2, to).trim()
+    if (!content) return false
+    if (!silent) {
+      const token = state.push('math_display_inline', 'math', 0)
+      token.content = content
+      token.markup = '$$'
+    }
+    state.pos = to + 2
+    return true
+  })
+  md.inline.ruler.after('write_math_display_inline', 'write_math', (state, silent) => {
     const from = state.pos
     const source = state.src
     const slash = source.startsWith('\\(', from)
@@ -118,6 +136,7 @@ export function installWriteAdvancedMarkdown(md: MarkdownIt): void {
     return true
   }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] })
   md.renderer.rules.math_inline = (tokens, index) => `<span class="write-math-inline" data-write-math="${encodeURIComponent(tokens[index].content)}">${renderWriteMath(tokens[index].content, false)}</span>`
+  md.renderer.rules.math_display_inline = (tokens, index) => `<span class="write-math-block write-math-block-inline" data-write-math="${encodeURIComponent(tokens[index].content)}">${renderWriteMath(tokens[index].content, true)}</span>`
   md.renderer.rules.math_block = (tokens, index) => `<div class="write-math-block" data-write-math="${encodeURIComponent(tokens[index].content)}">${renderWriteMath(tokens[index].content, true)}</div>\n`
   const fence = md.renderer.rules.fence!
   md.renderer.rules.fence = (tokens, index, options, env, renderer) => {

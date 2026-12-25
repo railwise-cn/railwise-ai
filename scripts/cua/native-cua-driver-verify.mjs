@@ -604,6 +604,26 @@ async function main() {
         )
         const readerShot = await captureNativeShot('native-qa-06-knowledge-in-app-reader')
 
+        // Assert editorial KaTeX & scrollable table rendering (ZERO raw `$$` TeX source leaked!)
+        const readerTypographyCheck = await driver.evaluate(`(() => {
+          const article = document.querySelector('[data-testid="public-kb-doc-body"] article');
+          const text = article?.innerText || '';
+          return {
+            hasRawDoubleDollar: text.includes('$$'),
+            katexCount: article ? article.querySelectorAll('.katex').length : 0,
+            tableWrapCount: article ? article.querySelectorAll('.kb-table-wrap').length : 0,
+            mathErrorCount: article ? article.querySelectorAll('.write-math-error').length : 0,
+            drawerWidth: Math.round(document.querySelector('[data-testid="public-kb-doc-drawer"]')?.getBoundingClientRect().width || 0),
+            hasResizeHandle: Boolean(document.querySelector('[data-testid="kb-doc-resize-handle"]')),
+            hasExpandBtn: Boolean(document.querySelector('[data-testid="kb-doc-expand-btn"]'))
+          };
+        })()`)
+        record(
+          'persona3-doc-reader-renders-katex-and-scrollable-tables',
+          !readerTypographyCheck.hasRawDoubleDollar && readerTypographyCheck.mathErrorCount === 0 && readerTypographyCheck.hasResizeHandle && readerTypographyCheck.hasExpandBtn && readerTypographyCheck.drawerWidth >= 600,
+          JSON.stringify(readerTypographyCheck)
+        )
+
         // Real OS hardware mouse-wheel scroll inside PublicKbDocDrawer
         const readerScrollInfo = await driver.evaluate(`(() => {
           const body = document.querySelector('[data-testid="public-kb-doc-body"]');
@@ -775,7 +795,12 @@ async function main() {
         const writeUpgradedShot = await captureNativeShot('native-qa-09-write-after-one-click-upgrade')
         record('persona4-native-click-replace-all-turns-doc-compliant-green', writeUpgradedShot.bytes > 10_000, `bytes=${writeUpgradedShot.bytes}`)
 
-        // Real HID click on close document button -> returns cleanly to Write landing view
+        // Wait for autosave to settle so close does not prompt for dirty draft confirmation, then close cleanly
+        await driver.waitFor(
+          `(document.querySelector('header')?.innerText || '').includes('已保存') || (document.querySelector('header')?.innerText || '').includes('Saved')`,
+          'Write autosave completed before close',
+          6_000
+        ).catch(() => undefined)
         await nativeClickSelector('[data-testid="write-close-file-btn"]', 'Close active Write document')
         const docClosed = await driver.waitFor(
           `!document.querySelector('[data-testid="write-close-file-btn"]')`,

@@ -12,6 +12,20 @@ describe('shared advanced Markdown semantics', () => {
     expect(html).toContain('display="block"')
   })
 
+  it('renders Chinese \\text{} engineering formulas and $$...$$ nested inside list items', () => {
+    const md = [
+      '$$\\text{总成本} = \\text{成本基数} \\times \\text{工作量}$$',
+      '',
+      '1. **人工费**（式 B.1）：$C_{\\text{人工费}} = \\dfrac{C_{\\text{年}}}{D_{\\text{工作日}}} \\times \\dfrac{1}{L}$',
+      '2. **直接成本与成本基数**（式 B.4、B.5）：',
+      '   $$C_{\\text{直接}} = C_{\\text{人工费}} + C_{\\text{设备使用}}, \\qquad C_{\\text{成本基数}} = \\frac{C_{\\text{直接}}}{P_{\\text{比例}}}$$'
+    ].join('\n')
+    const html = createWriteMarkdownIt().render(md)
+    expect(html.match(/class="katex"/g)).toHaveLength(3)
+    expect(html).not.toContain('$$')
+    expect(html).not.toContain('write-math-error')
+  })
+
   it('leaves escaped dollars, currency and code literal', () => {
     const html = createWriteMarkdownIt().render('A price of $20 and $30. A literal \\$x\\$. `$x$` and `\\(x\\)`.\n\n```ts\nconst amount = "$x$"\n```')
     expect(html).not.toContain('class="katex"')
