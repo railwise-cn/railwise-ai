@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -8,6 +8,8 @@ import {
   BookOpen,
   History,
   Loader2,
+  Maximize2,
+  Minimize2,
   PanelRightClose,
   Plus,
   Send,
@@ -43,6 +45,32 @@ type Props = {
   onOpenInMainChat?: (threadId: string) => void
   onHistoryChange?: () => void
   focusNonce?: number
+}
+
+const QA_SIDEBAR_WIDTH_STORAGE_KEY = 'railwise.kb.qaSidebarWidth.v1'
+const DEFAULT_QA_WIDTH = 420
+const EXPANDED_QA_WIDTH = 660
+const MIN_QA_WIDTH = 320
+
+function readStoredQaSidebarWidth(): number {
+  try {
+    const raw = window.localStorage?.getItem(QA_SIDEBAR_WIDTH_STORAGE_KEY)
+    const parsed = raw ? Number(raw) : NaN
+    if (Number.isFinite(parsed) && parsed >= MIN_QA_WIDTH && parsed <= 1200) {
+      return Math.round(parsed)
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return DEFAULT_QA_WIDTH
+}
+
+function writeStoredQaSidebarWidth(width: number): void {
+  try {
+    window.localStorage?.setItem(QA_SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(width)))
+  } catch {
+    // Ignore storage write errors
+  }
 }
 
 function formatShortTime(iso: string, zh: boolean): string {
@@ -113,10 +141,67 @@ export function KnowledgeAssistantSidebar({
   const [sending, setSending] = useState(false)
   const [promoting, setPromoting] = useState(false)
   const [statusNotice, setStatusNotice] = useState<string | null>(null)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => readStoredQaSidebarWidth())
+  const [draggingResize, setDraggingResize] = useState(false)
+  const asideRef = useRef<HTMLElement>(null)
+  const dragStartRef = useRef<{ startX: number; startWidth: number } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const historyMenuRef = useRef<HTMLDivElement>(null)
   const timelineScrollRef = useRef<HTMLDivElement>(null)
   const lastFocusNonceRef = useRef<number>(focusNonce)
+
+  const computeMaxQaWidth = useCallback((): number => {
+    const parentWidth = asideRef.current?.parentElement?.clientWidth ?? window.innerWidth
+    if (!Number.isFinite(parentWidth) || parentWidth <= 0) return 760
+    return Math.max(440, Math.min(980, Math.floor(parentWidth * 0.72)))
+  }, [])
+
+  const applyClampedWidth = useCallback((next: number): void => {
+    const maxWidth = computeMaxQaWidth()
+    const clamped = Math.max(MIN_QA_WIDTH, Math.min(maxWidth, Math.round(next)))
+    setSidebarWidth(clamped)
+    writeStoredQaSidebarWidth(clamped)
+  }, [computeMaxQaWidth])
+
+  useEffect(() => {
+    const onWindowResize = (): void => {
+      const maxWidth = computeMaxQaWidth()
+      setSidebarWidth((prev) => (prev > maxWidth ? maxWidth : prev))
+    }
+    window.addEventListener('resize', onWindowResize)
+    return () => window.removeEventListener('resize', onWindowResize)
+  }, [computeMaxQaWidth])
+
+  const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    dragStartRef.current = { startX: event.clientX, startWidth: sidebarWidth }
+    setDraggingResize(true)
+  }
+
+  const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!dragStartRef.current) return
+    const delta = dragStartRef.current.startX - event.clientX
+    applyClampedWidth(dragStartRef.current.startWidth + delta)
+  }
+
+  const handleResizePointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!dragStartRef.current) return
+    dragStartRef.current = null
+    setDraggingResize(false)
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  const isExpanded = sidebarWidth >= EXPANDED_QA_WIDTH - 40
+  const handleToggleExpandWidth = (): void => {
+    if (isExpanded) {
+      applyClampedWidth(DEFAULT_QA_WIDTH)
+    } else {
+      applyClampedWidth(Math.min(EXPANDED_QA_WIDTH, computeMaxQaWidth()))
+    }
+  }
 
   const savedThreads = useMemo<KnowledgeThreadRecord[]>(() => {
     void registryVersion
@@ -305,11 +390,55 @@ export function KnowledgeAssistantSidebar({
           ])
 
   return (
-    <aside
-      data-testid="knowledge-assistant-sidebar"
-      aria-label={zh ? '知识库临时问答侧栏' : 'Knowledge Q&A sidebar'}
-      className="ds-no-drag flex h-full min-h-0 w-[340px] max-w-[48%] shrink-0 flex-col border-l border-ds-border-muted bg-ds-card text-ds-ink lg:w-[390px] xl:w-[430px]"
-    >
+    <>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={zh ? '拖动调整知识问答侧栏宽度' : 'Drag to resize Knowledge Q&A sidebar'}
+        aria-valuemin={MIN_QA_WIDTH}
+        aria-valuemax={980}
+        aria-valuenow={Math.round(sidebarWidth)}
+        tabIndex={0}
+        data-testid="kb-qa-resize-handle"
+        title={zh ? '左右拖动调整宽度（双击还原默认）' : 'Drag to resize (double-click to reset)'}
+        onPointerDown={handleResizePointerDown}
+        onPointerMove={handleResizePointerMove}
+        onPointerUp={handleResizePointerUp}
+        onPointerCancel={handleResizePointerUp}
+        onDoubleClick={() => applyClampedWidth(DEFAULT_QA_WIDTH)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault()
+            applyClampedWidth(sidebarWidth + 28)
+          } else if (event.key === 'ArrowRight') {
+            event.preventDefault()
+            applyClampedWidth(sidebarWidth - 28)
+          } else if (event.key === 'Home') {
+            event.preventDefault()
+            applyClampedWidth(DEFAULT_QA_WIDTH)
+          }
+        }}
+        className={`ds-no-drag group/splitter relative z-20 flex w-[6px] shrink-0 cursor-col-resize select-none items-center justify-center border-l border-ds-border-muted bg-transparent transition-colors hover:bg-accent/15 focus-visible:bg-accent/20 ${
+          draggingResize ? 'bg-accent/25' : ''
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`h-10 w-[3px] rounded-full transition-colors ${
+            draggingResize
+              ? 'bg-accent'
+              : 'bg-ds-border group-hover/splitter:bg-accent/80'
+          }`}
+        />
+      </div>
+
+      <aside
+        ref={asideRef}
+        data-testid="knowledge-assistant-sidebar"
+        aria-label={zh ? '知识库临时问答侧栏' : 'Knowledge Q&A sidebar'}
+        style={{ width: `${sidebarWidth}px` }}
+        className="ds-no-drag flex h-full min-h-0 min-w-[300px] max-w-[75%] shrink-0 flex-col bg-ds-card text-ds-ink"
+      >
       <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-ds-border-muted px-3">
         <div className="flex min-w-0 items-center gap-2">
           <Sparkles className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
@@ -449,6 +578,17 @@ export function KnowledgeAssistantSidebar({
               </button>
             )
           ) : null}
+
+          <button
+            type="button"
+            data-testid="kb-qa-expand-btn"
+            onClick={handleToggleExpandWidth}
+            aria-label={isExpanded ? (zh ? '还原侧栏宽度' : 'Restore sidebar width') : (zh ? '加宽侧栏便于阅读' : 'Expand sidebar width')}
+            title={isExpanded ? (zh ? '还原默认宽度' : 'Restore width') : (zh ? '加宽侧栏阅读' : 'Widen sidebar')}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+          >
+            {isExpanded ? <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />}
+          </button>
 
           <button
             type="button"
@@ -625,5 +765,6 @@ export function KnowledgeAssistantSidebar({
         </div>
       </div>
     </aside>
+    </>
   )
 }

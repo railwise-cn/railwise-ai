@@ -1,4 +1,7 @@
 import type {
+  PublicKbCatalogCategoryV1,
+  PublicKbCatalogItemV1,
+  PublicKbCatalogResponseV1,
   PublicKbReviewStatusV1,
   PublicKbSearchItemV1,
   PublicKbSearchResponseV1,
@@ -8,7 +11,9 @@ import type {
 export const DEFAULT_PUBLIC_KB_BASE_URL = 'https://kb.railwise.cn'
 export const LEGACY_PUBLIC_KB_API_BASE_URL = 'https://api.railwise.cn'
 const DEFAULT_TIMEOUT_MS = 4_000
+const CATALOG_TIMEOUT_MS = 8_000
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1_000
+const CATALOG_CACHE_TTL_MS = 10 * 60 * 1_000
 const MAX_CACHE_ENTRIES = 128
 
 export type PublicKbDomainFilter = 'engineering' | 'all'
@@ -45,10 +50,33 @@ type CacheEntry = {
   storedAt: number
 }
 
+type CatalogCacheEntry = {
+  totalAllDocs: number
+  allItems: PublicKbCatalogItemV1[]
+  engineeringItems: PublicKbCatalogItemV1[]
+  filteredOutNoise: number
+  storedAt: number
+}
+
 const searchCache = new Map<string, CacheEntry>()
+const catalogCache = new Map<string, CatalogCacheEntry>()
 
 export function clearPublicKbAdapterCache(): void {
   searchCache.clear()
+  catalogCache.clear()
+}
+
+export interface FetchPublicKbCatalogOptions {
+  category?: string
+  onlyReviewed?: boolean
+  domain?: PublicKbDomainFilter
+  query?: string
+  offset?: number
+  limit?: number
+  baseUrl?: string
+  timeoutMs?: number
+  fetchImpl?: typeof fetch
+  bypassCache?: boolean
 }
 
 export function normalizePublicKbBaseUrl(raw?: string): string {
@@ -402,6 +430,285 @@ export async function fetchPublicKbDocument(options: FetchPublicKbDocumentOption
       slug,
       url: canonicalFallbackUrl,
       error: error instanceof Error ? error.message : 'Failed to fetch public KB document'
+    }
+  }
+}
+
+const PRIORITY_CATALOG_CATEGORIES = [
+  '工程监测参考库',
+  '专项技术方案样板',
+  '核心场景指南',
+  '项目案例',
+  '城市更新测量监测专题',
+  '工程任务包',
+  '盾构隧道监测',
+  '场景方案',
+  '工程计算工具',
+  '工程方法'
+] as const
+
+function parseCatalogDocuments(
+  payload: unknown,
+  baseUrl: string
+): {
+  totalAllDocs: number
+  allItems: PublicKbCatalogItemV1[]
+  engineeringItems: PublicKbCatalogItemV1[]
+  filteredOutNoise: number
+} | null {
+  if (!payload || typeof payload !== 'object') return null
+  const obj = payload as Record<string, unknown>
+  const rows = Array.isArray(obj.documents)
+    ? obj.documents
+    : Array.isArray(obj.items)
+      ? obj.items
+      : null
+  if (!rows) return null
+
+  const allItems: PublicKbCatalogItemV1[] = []
+  const engineeringItems: PublicKbCatalogItemV1[] = []
+  let filteredOutNoise = 0
+
+  for (const entry of rows) {
+    if (!entry || typeof entry !== 'object') continue
+    const row = entry as Record<string, unknown>
+    const title = typeof row.title === 'string' ? row.title.trim() : ''
+    const rawSlug = typeof row.slug === 'string' ? row.slug.trim().replace(/^\/+|\/+$/g, '') : ''
+    const rawUrl = typeof row.url === 'string' && row.url.trim()
+      ? row.url.trim()
+      : rawSlug
+        ? `/${encodeURI(rawSlug)}/`
+        : ''
+    if (!title || !rawUrl) continue
+    const url = resolveSafePublicKbUrl(rawUrl, baseUrl)
+    if (!url) continue
+    const slug = rawSlug || new URL(url).pathname.replace(/^\/+|\/+$/g, '')
+    if (!slug) continue
+
+    const scope = typeof row.scope === 'string' ? row.scope.trim() : undefined
+    const docType = typeof row.docType === 'string' ? row.docType.trim() : undefined
+    const category = typeof row.category === 'string' && row.category.trim() ? row.category.trim() : '综合资料'
+    const reviewStatus = normalizeReviewStatus(row.reviewStatus)
+    const evidenceEligible = row.evidenceEligible === true
+    const agentCallable = row.agentCallable === true
+    const description = typeof row.description === 'string' ? row.description.trim().slice(0, 600) : ''
+    const sectionCount = typeof row.sectionCount === 'number' && Number.isFinite(row.sectionCount) && row.sectionCount >= 0
+      ? Math.floor(row.sectionCount)
+      : undefined
+    const sourceLabel = typeof row.sourceLabel === 'string' && row.sourceLabel.trim() ? row.sourceLabel.trim() : undefined
+
+    const item: PublicKbCatalogItemV1 = {
+      layer: 'public_kb',
+      slug,
+      title,
+      url,
+      description,
+      category,
+      ...(docType ? { docType } : {}),
+      reviewStatus,
+      evidenceEligible,
+      agentCallable,
+      ...(sectionCount !== undefined ? { sectionCount } : {}),
+      ...(sourceLabel ? { sourceLabel } : {})
+    }
+    allItems.push(item)
+
+    if (reviewStatus === 'rejected' || isNonEngineeringKbNoise({ slug, url, scope, docType, category, reviewStatus })) {
+      filteredOutNoise += 1
+      continue
+    }
+    engineeringItems.push(item)
+  }
+
+  const rankItem = (item: PublicKbCatalogItemV1): number => {
+    let score = 0
+    if (item.reviewStatus === 'reviewed') score += 40
+    if (item.evidenceEligible) score += 20
+    if (item.agentCallable) score += 10
+    const catIdx = PRIORITY_CATALOG_CATEGORIES.indexOf(item.category as (typeof PRIORITY_CATALOG_CATEGORIES)[number])
+    if (catIdx >= 0) score += 18 - catIdx
+    if (item.description.length > 24) score += 4
+    return score
+  }
+
+  const compareItems = (a: PublicKbCatalogItemV1, b: PublicKbCatalogItemV1): number =>
+    rankItem(b) - rankItem(a) || a.title.localeCompare(b.title, 'zh-Hans-CN')
+
+  allItems.sort(compareItems)
+  engineeringItems.sort(compareItems)
+
+  return {
+    totalAllDocs: rows.length,
+    allItems,
+    engineeringItems,
+    filteredOutNoise
+  }
+}
+
+function buildCatalogCategories(items: PublicKbCatalogItemV1[]): PublicKbCatalogCategoryV1[] {
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    const key = item.category || '综合资料'
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => {
+      const aPrio = PRIORITY_CATALOG_CATEGORIES.indexOf(a.name as (typeof PRIORITY_CATALOG_CATEGORIES)[number])
+      const bPrio = PRIORITY_CATALOG_CATEGORIES.indexOf(b.name as (typeof PRIORITY_CATALOG_CATEGORIES)[number])
+      if (aPrio >= 0 && bPrio >= 0) return aPrio - bPrio
+      if (aPrio >= 0) return -1
+      if (bPrio >= 0) return 1
+      if (a.name === '综合资料') return 1
+      if (b.name === '综合资料') return -1
+      return b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN')
+    })
+}
+
+function sliceCatalogResponse(
+  entry: CatalogCacheEntry,
+  source: PublicKbCatalogResponseV1['source'],
+  options: {
+    baseUrl: string
+    domain: PublicKbDomainFilter
+    category?: string
+    onlyReviewed: boolean
+    query?: string
+    offset: number
+    limit: number
+  }
+): PublicKbCatalogResponseV1 {
+  const pool = options.domain === 'all' ? entry.allItems : entry.engineeringItems
+  const reviewedPool = options.onlyReviewed ? pool.filter((item) => item.reviewStatus === 'reviewed') : pool
+  const categories = buildCatalogCategories(reviewedPool)
+  const category = options.category?.trim() || undefined
+  const needle = options.query?.trim().toLowerCase() || ''
+
+  const filtered = reviewedPool.filter((item) => {
+    if (category && item.category !== category) return false
+    if (!needle) return true
+    return `${item.title} ${item.description} ${item.category} ${item.slug}`.toLowerCase().includes(needle)
+  })
+
+  const total = filtered.length
+  const offset = Math.max(0, Math.min(options.offset, total))
+  const items = filtered.slice(offset, offset + options.limit)
+
+  return {
+    source,
+    baseUrl: options.baseUrl,
+    domain: options.domain,
+    ...(category ? { category } : {}),
+    onlyReviewed: options.onlyReviewed,
+    totalAllDocs: entry.totalAllDocs,
+    totalEngineering: entry.engineeringItems.length,
+    filteredOutNoise: entry.filteredOutNoise,
+    total,
+    offset,
+    limit: options.limit,
+    hasMore: offset + items.length < total,
+    categories,
+    items
+  }
+}
+
+export async function fetchPublicKbCatalog(options: FetchPublicKbCatalogOptions = {}): Promise<PublicKbCatalogResponseV1> {
+  const baseUrl = normalizePublicKbBaseUrl(options.baseUrl)
+  const domain: PublicKbDomainFilter = options.domain === 'all' ? 'all' : 'engineering'
+  const onlyReviewed = options.onlyReviewed === true
+  const offset = Number.isFinite(options.offset) ? Math.max(0, Math.floor(options.offset ?? 0)) : 0
+  const limit = Number.isFinite(options.limit) ? Math.max(1, Math.min(60, Math.floor(options.limit ?? 24))) : 24
+  const timeoutMs = Math.max(500, Math.min(20_000, options.timeoutMs ?? CATALOG_TIMEOUT_MS))
+  const fetchFn = options.fetchImpl ?? fetch
+  const now = Date.now()
+
+  if (!options.bypassCache) {
+    const cached = catalogCache.get(baseUrl)
+    if (cached && now - cached.storedAt < CATALOG_CACHE_TTL_MS) {
+      return sliceCatalogResponse(cached, 'catalog', {
+        baseUrl,
+        domain,
+        category: options.category,
+        onlyReviewed,
+        query: options.query,
+        offset,
+        limit
+      })
+    }
+  }
+
+  const catalogUrl = resolveSafePublicKbUrl('/agent/v1/catalog.json', baseUrl)
+  if (!catalogUrl) {
+    return {
+      source: 'unavailable',
+      baseUrl,
+      domain,
+      ...(options.category?.trim() ? { category: options.category.trim() } : {}),
+      onlyReviewed,
+      totalAllDocs: 0,
+      totalEngineering: 0,
+      filteredOutNoise: 0,
+      total: 0,
+      offset,
+      limit,
+      hasMore: false,
+      categories: [],
+      items: []
+    }
+  }
+
+  try {
+    const response = await fetchFn(catalogUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    if (!response.ok) {
+      throw new Error(`Public KB catalog returned HTTP ${response.status}`)
+    }
+    const parsed = parseCatalogDocuments(await response.json(), baseUrl)
+    if (!parsed) {
+      throw new Error('Public KB catalog returned invalid JSON payload')
+    }
+    const entry: CatalogCacheEntry = { ...parsed, storedAt: now }
+    catalogCache.set(baseUrl, entry)
+    return sliceCatalogResponse(entry, 'catalog', {
+      baseUrl,
+      domain,
+      category: options.category,
+      onlyReviewed,
+      query: options.query,
+      offset,
+      limit
+    })
+  } catch {
+    const stale = catalogCache.get(baseUrl)
+    if (stale) {
+      return sliceCatalogResponse(stale, 'stale-cache', {
+        baseUrl,
+        domain,
+        category: options.category,
+        onlyReviewed,
+        query: options.query,
+        offset,
+        limit
+      })
+    }
+    return {
+      source: 'unavailable',
+      baseUrl,
+      domain,
+      ...(options.category?.trim() ? { category: options.category.trim() } : {}),
+      onlyReviewed,
+      totalAllDocs: 0,
+      totalEngineering: 0,
+      filteredOutNoise: 0,
+      total: 0,
+      offset,
+      limit,
+      hasMore: false,
+      categories: [],
+      items: []
     }
   }
 }

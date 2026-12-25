@@ -217,38 +217,38 @@ const releaseHighlights: Record<string, ReleaseHighlightEntry> = {
     }
   },
   '0.7.3': {
-    zh: '修复知识库与原文阅读器在 macOS / Windows 无法鼠标滚轮滚动问题、消除首屏加载跳动、移除生硬术语，并上线知识库右侧独立临时问答侧栏。',
-    en: 'Fixes macOS/Windows mouse-wheel scrolling in Knowledge Base & document reader, eliminates initial load layout jump, simplifies search wording, and adds a docked isolated Knowledge Q&A sidebar.',
+    zh: '知识库全新「实体书架 + 精装书本封面」视觉重构、官方百科分页加载与返回、知识问答侧栏自由拖拽改宽、写作自动建稿插入，并全面移除每条消息下的冗余规范核验警示。',
+    en: 'Redesigned Knowledge Base into an Editorial Bookshelf Library with hardcover book cards, paginated Official Wiki with Back navigation, resizable Knowledge Q&A sidebar, auto-draft Write insertion, and direct latest-standard AI generation without per-message warning nags.',
     sections: {
       zh: [
         {
-          title: '知识库与原文阅读器滚轮滚动彻底修复（macOS / Windows）',
+          title: '知识库「书架 + 精装封面」重构与官方百科完整浏览',
           items: [
-            '补齐知识库工作台、原文阅读器及全站主内容区与对话框的 no-drag 保护，彻底解决 Electron 拖拽区拦截鼠标滚轮、双指滑动与文字划选问题。',
-            '原文阅读器在 Windows 端自动避让顶部标题栏，长文档可流畅滚动阅读。'
+            '全新推出精选工程百科书架、离线权威规范书架与工程专题书架；点开精装书本封面即进入洁净正文/规范条文阅读器，并移除了主界面冗余的「已废止标准对照表」。',
+            '官方百科页新增「返回书架」、专题分类筛选与「显示更多」分页加载（直连 493 篇工程资料），并彻底修复 macOS / Windows 鼠标滚轮无法滚动问题。'
           ]
         },
         {
-          title: '知识库右侧独立「临时问答侧栏」与轻量体验重构',
+          title: '直接按现行规范生成、自动建稿插入与自由拖拽问答侧栏',
           items: [
-            '点击任意规范卡片、官方百科卡片或原文阅读器「侧栏提问」不再跳转默认主会话，而是直接在知识库右侧展开独立问答侧栏，自动保存至知识库「历史问答」，需要时可一键「存至主对话」。',
-            '增加知识库会话级缓存与等高骨架屏占位，切换进入零跳动；精简顶部头栏、支持输入实时防抖检索，并简化搜索与分类标签文案。'
+            '移除了对话与写作回复下方每条必弹的「规范引用核验警示 / 一键修正」干扰框，由底层系统指令直接按现行最新规范一步到位输出。',
+            '知识库任意规范或百科点击「插入写作文档」时，若当前未打开写作文档会自动新建并打开草稿文档直接呈现插入内容；右侧「知识问答」侧栏支持左缘拖拽自由拉宽与一键加宽阅读。'
           ]
         }
       ],
       en: [
         {
-          title: 'Smooth Mouse-Wheel Scrolling Across Knowledge Base & Reader',
+          title: 'Editorial Bookshelf Library & Paginated Official Wiki',
           items: [
-            'Added explicit no-drag regions to Knowledge Hub, PublicKbDocDrawer, and all main/dialog surfaces so mouse wheels, trackpads, and text selection work smoothly on macOS and Windows.',
-            'Cleared the custom Windows titlebar cleanly when opening the in-app document reader.'
+            'Reimagined Knowledge Base as curated hardcover bookshelves (Featured Wiki, 24 Offline Standards, and Practice Shelves) with dedicated slide-over readers and zero obsolete-table clutter.',
+            'Added Back-to-Shelves navigation, category filters, and Load More pagination across 493 engineering Wiki docs, with smooth mouse-wheel scrolling on macOS and Windows.'
           ]
         },
         {
-          title: 'Docked Isolated Knowledge Q&A Sidebar & Zero-Jump Redesign',
+          title: 'Direct Latest-Standard Generation, Auto-Draft Write Insert & Resizable Q&A',
           items: [
-            'Clicking Ask on any standard, Wiki card, or inside the document reader now opens a docked right-side Q&A sidebar right inside Knowledge Base—auto-saved in its own history without cluttering main Chat, with 1-click "Save to Chat".',
-            'Added session caching and fixed-height card skeletons to eliminate layout shift on entry, compacted the header bar, enabled live debounced search, and simplified search labels.'
+            'Removed automatic per-message citation warning banners and repeated fix prompts; AI now cites current active standards directly on the first pass.',
+            'Inserting from Knowledge Base into Write automatically creates and opens a new Markdown draft when no document is open, and the docked Knowledge Q&A sidebar now supports smooth horizontal drag resizing and 1-click widening.'
           ]
         }
       ]

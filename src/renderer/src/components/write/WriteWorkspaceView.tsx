@@ -286,7 +286,10 @@ export function WriteWorkspaceView({
     assistantOpen,
     selection,
     recentEdits,
+    pendingWriteNotice,
+    pendingScrollToEndNonce,
     loadWriteSettings,
+    clearPendingWriteNotice,
     addWriteWorkspace,
     setFileContent,
     syncActiveFileFromDisk,
@@ -333,7 +336,10 @@ export function WriteWorkspaceView({
       assistantOpen: s.assistantOpen,
       selection: s.selection,
       recentEdits: s.recentEdits,
+      pendingWriteNotice: s.pendingWriteNotice,
+      pendingScrollToEndNonce: s.pendingScrollToEndNonce,
       loadWriteSettings: s.loadWriteSettings,
+      clearPendingWriteNotice: s.clearPendingWriteNotice,
       addWriteWorkspace: s.addWriteWorkspace,
       setFileContent: s.setFileContent,
       syncActiveFileFromDisk: s.syncActiveFileFromDisk,
@@ -429,6 +435,7 @@ export function WriteWorkspaceView({
     }
     const next: Record<string, StandardCitationAuditMeta> = {}
     for (const item of report.items) {
+      if (item.status !== 'superseded') continue
       const code = item.normalizedCode ? normalizeInlineStandardCode(item.normalizedCode) : ''
       if (!code) continue
       next[code] = {
@@ -1419,6 +1426,21 @@ export function WriteWorkspaceView({
   useEffect(() => {
     void loadWriteSettings()
   }, [loadWriteSettings])
+
+  useEffect(() => {
+    if (!pendingWriteNotice) return
+    showExportNotice({
+      tone: pendingWriteNotice.tone === 'error' ? 'error' : 'success',
+      message: pendingWriteNotice.message
+    })
+    clearPendingWriteNotice()
+  }, [clearPendingWriteNotice, pendingWriteNotice])
+
+  useEffect(() => {
+    if (!pendingScrollToEndNonce || !activeFilePath) return
+    const totalLines = Math.max(1, fileContent.split(/\r?\n/).length)
+    setScrollToLine({ line: totalLines, token: pendingScrollToEndNonce })
+  }, [activeFilePath, fileContent, pendingScrollToEndNonce])
 
   useEffect(() => {
     setExportMenuOpen(false)

@@ -24,6 +24,19 @@ export type WriteRecentlyClosedTab = Pick<WriteDocumentTab, 'path' | 'kind'> & {
 export type WriteRecentlyOpenedTab = Pick<WriteDocumentTab, 'path' | 'kind'> & { openedAt: number }
 export type WriteCloseIntent = 'save' | 'discard' | 'cancel'
 
+export type WriteInsertSnippetResult = {
+  ok: boolean
+  mode: 'appended' | 'created' | 'copied_only'
+  fileName?: string
+  path?: string
+}
+
+export type WritePendingNotice = {
+  tone: 'success' | 'info' | 'error'
+  message: string
+  nonce: number
+}
+
 export type WriteWorkspaceState = {
   defaultWorkspaceRoot: string
   workspaceRoots: string[]
@@ -71,6 +84,8 @@ export type WriteWorkspaceState = {
   selection: WriteEditorSelectionState
   quotedSelections: WriteQuotedSelection[]
   recentEdits: WriteRecentEdit[]
+  pendingWriteNotice: WritePendingNotice | null
+  pendingScrollToEndNonce: number
   loadWriteSettings: () => Promise<void>
   selectWriteWorkspace: (workspaceRoot: string) => Promise<void>
   addWriteWorkspace: (workspaceRoot: string) => Promise<void>
@@ -115,6 +130,11 @@ export type WriteWorkspaceState = {
   quoteCurrentSelection: (workspaceRoot: string) => void
   removeQuotedSelection: (id: string) => void
   clearQuotedSelections: () => void
+  clearPendingWriteNotice: () => void
+  insertMarkdownSnippet: (
+    markdown: string,
+    options?: { title?: string; fallbackWorkspaceRoot?: string }
+  ) => Promise<WriteInsertSnippetResult>
   resetWorkspace: () => void
 }
 

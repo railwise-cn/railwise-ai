@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_PUBLIC_KB_BASE_URL,
   clearPublicKbAdapterCache,
+  fetchPublicKbCatalog,
   fetchPublicKbDocument,
   isNonEngineeringKbNoise,
   normalizePublicKbBaseUrl,
@@ -167,5 +168,87 @@ describe('public-kb-adapter', () => {
     expect(String(docFetch.mock.calls[0]?.[0])).toBe('https://kb.railwise.cn/api/v1/doc/scenarios/metro-protection-zone?format=markdown')
     expect(goodDoc.url).toBe('https://kb.railwise.cn/scenarios/metro-protection-zone/')
     expect(goodDoc.markdown).toContain('# 地保监测')
+  })
+
+  it('fetches, caches, filters, categorizes, and paginates /agent/v1/catalog.json', async () => {
+    const fetchMock = vi.fn(async (_url: string | URL) => new Response(JSON.stringify({
+      schemaVersion: '1.0',
+      documents: [
+        {
+          slug: 'vibe-coding/noise',
+          title: 'Vibe Coding 图鉴',
+          url: 'https://kb.railwise.cn/vibe-coding/noise/',
+          category: 'Vibe Coding 可视化图鉴',
+          docType: 'visual-glossary',
+          reviewStatus: 'unreviewed',
+          evidenceEligible: false
+        },
+        {
+          slug: 'monitoring/doc-1',
+          title: '自动化全站仪穿越监测指南',
+          description: '介绍地铁保护区穿越监测布点与预警限值。',
+          url: 'https://kb.railwise.cn/monitoring/doc-1/',
+          category: '工程监测参考库',
+          reviewStatus: 'reviewed',
+          evidenceEligible: true
+        },
+        {
+          slug: 'cases/doc-2',
+          title: '深基坑紧邻地铁区间案例',
+          description: '软土深基坑变形控制实例分析。',
+          url: 'https://kb.railwise.cn/cases/doc-2/',
+          category: '项目案例',
+          reviewStatus: 'unreviewed',
+          evidenceEligible: false
+        },
+        {
+          slug: 'monitoring/doc-3',
+          title: '静力水准沉降监测实施要点',
+          description: '高精度静力水准安装与数据校准。',
+          url: 'https://kb.railwise.cn/monitoring/doc-3/',
+          category: '工程监测参考库',
+          reviewStatus: 'reviewed',
+          evidenceEligible: false
+        }
+      ]
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+
+    const page1 = await fetchPublicKbCatalog({
+      offset: 0,
+      limit: 2,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(page1.source).toBe('catalog')
+    expect(page1.totalAllDocs).toBe(4)
+    expect(page1.filteredOutNoise).toBe(1)
+    expect(page1.totalEngineering).toBe(3)
+    expect(page1.total).toBe(3)
+    expect(page1.hasMore).toBe(true)
+    expect(page1.items).toHaveLength(2)
+    expect(page1.items[0]?.slug).toBe('monitoring/doc-1')
+    expect(page1.categories).toEqual([
+      { name: '工程监测参考库', count: 2 },
+      { name: '项目案例', count: 1 }
+    ])
+
+    // Page 2 is served from cache without refetching catalog.json
+    const page2 = await fetchPublicKbCatalog({
+      offset: 2,
+      limit: 2,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(page2.items).toHaveLength(1)
+    expect(page2.hasMore).toBe(false)
+
+    // Category filter & onlyReviewed filter
+    const filtered = await fetchPublicKbCatalog({
+      category: '工程监测参考库',
+      onlyReviewed: true,
+      fetchImpl: fetchMock as unknown as typeof fetch
+    })
+    expect(filtered.total).toBe(2)
+    expect(filtered.items.every((item) => item.category === '工程监测参考库' && item.reviewStatus === 'reviewed')).toBe(true)
   })
 })

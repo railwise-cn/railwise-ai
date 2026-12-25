@@ -91,7 +91,7 @@ export function PublicKbDocDrawer({
   doc: PublicKbDocRequest
   onClose: () => void
   onAskInChat?: (title: string, url: string, excerpt: string) => void
-  onInsertToWrite?: (markdown: string) => void
+  onInsertToWrite?: (markdown: string, title?: string) => void | boolean | Promise<void | boolean>
 }): ReactElement {
   const { t, i18n } = useTranslation('common')
   const zh = i18n.language.startsWith('zh')
@@ -327,12 +327,15 @@ export function PublicKbDocDrawer({
               disabled={loading || !content}
               onClick={() => {
                 const snippet = content.slice(0, 1_200).trim()
-                onInsertToWrite(`\n> **参考资料**：[${displayTitle}](${canonicalUrl})\n>\n> ${snippet.split('\n').slice(0, 6).join('\n> ')}\n`)
+                onInsertToWrite(
+                  `\n> **参考资料**：[${displayTitle}](${canonicalUrl})\n>\n> ${snippet.split('\n').slice(0, 6).join('\n> ')}\n`,
+                  displayTitle
+                )
               }}
               className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
             >
               <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
-              {t('knowledgeDocInsertWrite', zh ? '插入当前写作文档' : 'Insert into Write doc')}
+              {t('knowledgeDocInsertWrite', zh ? '插入写作文档' : 'Insert into Write')}
             </button>
           ) : null}
           <button
