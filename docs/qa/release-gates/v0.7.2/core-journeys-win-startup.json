@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.7.2",
+  "sourceHead": "6fcaba14e20d3f9f8e079b977ccbd5f42d4cdbe9",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "d68d35269d81740c53802e30566fb997b046290fe9c59804a65f3b3af5b93aa8",
+  "installedAsarSha256": "972abd8ca5dcdb4dc89f7fffc0440a69db83dfa45740de33afb521e251848101",
+  "buildRunId": 51688697204,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "startup-branding",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "windows-startup-appearance.json records the actual cold startup appearance and transition to the installed workbench.",
+      "proofFile": "windows-install-smoke.json",
+      "proofSha256": "7c3dcfd85224aaf8677224e21a6400afa493ac258671d79ef14560be09dcbce9"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "6fcaba14e20d3f9f8e079b977ccbd5f42d4cdbe9",
+    "runId": 51691674769,
+    "runAttempt": 1
+  }
+}
