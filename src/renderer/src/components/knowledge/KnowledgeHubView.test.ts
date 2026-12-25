@@ -552,12 +552,17 @@ describe('KnowledgeHubView (Editorial Bookshelf Library)', () => {
       '',
       '| 序号 | 标准编号 | 标准名称 |',
       '| :---: | --- | --- |',
-      '| 1 | `T/CAGIS 20-2026` | 《通则》 |'
+      '| 1 | `T/CAGIS 20-2026` | 《通则》<br>第一行<br/>第二行<script>alert(1)</script> |'
     ].join('\n'))
     expect(html.match(/class="katex"/g)).toHaveLength(3)
     expect(html).not.toContain('$$')
     expect(html).not.toContain('write-math-error')
     expect(html).toContain('<div class="kb-table-wrap"><table>')
+    expect(html).toContain('<br>')
+    expect(html).not.toContain('&lt;br&gt;')
+    expect(html).not.toContain('&lt;br/&gt;')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;script&gt;')
     expect(slugFromPublicKbUrl('https://kb.railwise.cn/downloads/kb-templates/cost.csv')).toBeNull()
     expect(slugFromPublicKbUrl('https://kb.railwise.cn/reference/engineering-survey/gb-55018-2021/')).toBe('reference/engineering-survey/gb-55018-2021')
   })

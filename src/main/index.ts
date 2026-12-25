@@ -12,7 +12,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   JsonSettingsStore,
-  devServerHintUrl
+  devServerHintUrl,
+  resolveDefaultLocaleForSystem
 } from './settings-store'
 import { applySettingsApplicationTransaction } from './settings-application-transaction'
 import workwiseLogoPng from '../asset/img/workwise.png?url'
@@ -885,6 +886,11 @@ function syncApplicationMenu(settings: AppSettingsV1): void {
     }
   })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  if ((process.platform === 'win32' || process.platform === 'linux') && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setMenu(null)
+    mainWindow.setAutoHideMenuBar(true)
+    mainWindow.setMenuBarVisibility(false)
+  }
 }
 
 function syncTray(settings: AppSettingsV1): void {
@@ -1490,7 +1496,8 @@ app.whenReady().then(async () => {
   refreshDockIcon()
 
   store = new JsonSettingsStore(app.getPath('userData'), {
-    workwiseHome: candidateRuntimePaths?.workwiseHome
+    workwiseHome: candidateRuntimePaths?.workwiseHome,
+    defaultLocale: resolveDefaultLocaleForSystem(app.getLocale())
   })
   traceStartup('settings load:start')
   let initial = await store.load()

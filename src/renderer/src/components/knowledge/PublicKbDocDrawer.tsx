@@ -164,6 +164,18 @@ function isSafeArticleHref(rawHref: string): boolean {
 
 function createKbArticleMarkdownEngine() {
   const md = createWriteMarkdownIt()
+  // Allow standard GFM `<br>` / `<br/>` line breaks (common inside official KB
+  // Markdown tables) while keeping `html: false` so arbitrary HTML stays escaped.
+  md.inline.ruler.before('html_inline', 'kb_safe_br', (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x3c /* < */) return false
+    const match = /^<br\s*\/?>/i.exec(state.src.slice(state.pos))
+    if (!match) return false
+    if (!silent) {
+      state.push('hardbreak', 'br', 0)
+    }
+    state.pos += match[0].length
+    return true
+  })
   const defaultTableOpen = md.renderer.rules.table_open
   const defaultTableClose = md.renderer.rules.table_close
   const defaultLinkOpen = md.renderer.rules.link_open
@@ -397,7 +409,7 @@ export function PublicKbDocDrawer({
         label.textContent = language || 'text'
         const copy = document.createElement('button')
         copy.type = 'button'
-        copy.className = 'ds-code-block-action'
+        copy.className = 'ds-code-block-action kb-code-copy-btn'
         copy.textContent = zh ? '复制' : 'Copy'
         copy.addEventListener('click', () => {
           void navigator.clipboard?.writeText(source).then(() => {
