@@ -31,7 +31,9 @@ import {
   highlightCodeHtml,
   renderFallbackCodeHtml
 } from '../../lib/code-highlighting'
-import { useMarkdownWorkspaceRoot } from './MarkdownWorkspaceContext'
+import { renderAssistantMath } from '@shared/write-advanced-markdown'
+import { lookupAssistantMath } from '../../lib/assistant-math'
+import { useMarkdownMathRegistry, useMarkdownWorkspaceRoot } from './MarkdownWorkspaceContext'
 
 const LANGUAGE_REGEX = /language-([^\s]+)/
 const TRAILING_NEWLINES_REGEX = /\n+$/
@@ -312,6 +314,7 @@ function CodeBlock({
 }
 
 function CodeComponent({ node, className, children, ...props }: CodeProps) {
+  const mathRegistry = useMarkdownMathRegistry()
   const text = extractText(children)
   const startLine = node?.position?.start?.line
   const endLine = node?.position?.end?.line
@@ -325,6 +328,18 @@ function CodeComponent({ node, className, children, ...props }: CodeProps) {
   )
 
   if (inline) {
+    const mathEntry = lookupAssistantMath(text, mathRegistry)
+    if (mathEntry) {
+      const html = renderAssistantMath(mathEntry.source, mathEntry.display)
+      return (
+        <span
+          className={mathEntry.display ? 'ds-math-block' : 'ds-math-inline'}
+          data-streamdown={mathEntry.display ? 'math-block' : 'math-inline'}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      )
+    }
+
     const fileReference = inlineFileReference(text)
     if (fileReference) {
       return (
@@ -349,6 +364,18 @@ function CodeComponent({ node, className, children, ...props }: CodeProps) {
 
   const match = className?.match(LANGUAGE_REGEX)
   const language = match?.[1] ?? ''
+  const lowerLang = language.trim().toLowerCase()
+
+  if (lowerLang === 'math' || lowerLang === 'latex') {
+    const html = renderAssistantMath(text, true)
+    return (
+      <div
+        className="ds-math-block"
+        data-streamdown="math-block"
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    )
+  }
 
   if (isPlainTextLanguage(language)) {
     return <PlainTextBlock code={text} />

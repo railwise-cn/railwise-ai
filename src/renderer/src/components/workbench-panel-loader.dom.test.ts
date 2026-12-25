@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { act, createElement } from 'react'
+import { act, createElement, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchRegistry } from './workbench-registry'
@@ -114,5 +114,69 @@ describe('WorkbenchPanelLoader', () => {
 
     expect(container.textContent).toContain('viewer recovered')
     expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves mounted child state across parent re-renders after lazy chunk enters cache', async () => {
+    const registry = new WorkbenchRegistry<{ revision: number }, void>()
+    let mountCount = 0
+    function StatefulPanel({ revision }: { revision: number }) {
+      const [opened, setOpened] = useState(false)
+      useEffect(() => {
+        mountCount += 1
+      }, [])
+      return createElement(
+        'div',
+        null,
+        createElement('button', { type: 'button', 'data-testid': 'toggle', onClick: () => setOpened(true) }, 'Open'),
+        createElement('span', { 'data-testid': 'status' }, `${opened ? 'open' : 'closed'}:${revision}`)
+      )
+    }
+
+    registry.registerTab({
+      id: 'knowledge',
+      order: 1,
+      single: true,
+      dedupeKey: () => 'knowledge',
+      availability: () => true,
+      load: async () => ({ Panel: StatefulPanel }),
+      render: (mod, ctx) => createElement((mod as { Panel: typeof StatefulPanel }).Panel, { revision: ctx.revision }),
+      onOpen: () => undefined,
+      onClose: () => undefined
+    })
+
+    await act(async () => {
+      root.render(createElement(WorkbenchPanelLoader, {
+        registry,
+        panelId: 'knowledge',
+        context: { revision: 1 },
+        title: 'Failed',
+        retryLabel: 'Retry'
+      }))
+    })
+    await settle()
+    await settle()
+
+    expect(mountCount).toBe(1)
+    expect(container.querySelector('[data-testid="status"]')?.textContent).toBe('closed:1')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="toggle"]')?.click()
+    })
+    expect(container.querySelector('[data-testid="status"]')?.textContent).toBe('open:1')
+
+    // Re-render parent with a fresh context object now that the module is cached in registry
+    await act(async () => {
+      root.render(createElement(WorkbenchPanelLoader, {
+        registry,
+        panelId: 'knowledge',
+        context: { revision: 2 },
+        title: 'Failed',
+        retryLabel: 'Retry'
+      }))
+    })
+    await settle()
+
+    expect(mountCount).toBe(1)
+    expect(container.querySelector('[data-testid="status"]')?.textContent).toBe('open:2')
   })
 })

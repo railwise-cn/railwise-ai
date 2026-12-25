@@ -26,6 +26,32 @@ export function renderWriteMath(source: string, display: boolean): string {
   }
 }
 
+/**
+ * Tolerant offline KaTeX renderer for AI answers and Knowledge Base articles.
+ * Keeps `trust: false` and `maxExpand: 1000` security limits while setting
+ * `strict: 'ignore'` so bare CJK or Unicode symbols (`±`, `≥`, `°`) inside
+ * model-generated math render cleanly instead of degrading into error boxes.
+ */
+export function renderAssistantMath(source: string, display: boolean): string {
+  const trimmed = source.trim()
+  if (!trimmed || trimmed.length > WRITE_MATH_MAX_LENGTH) {
+    return `<code class="write-math-error" role="status">${escapeWriteHtml(source)}</code>`
+  }
+  try {
+    const html = katex.renderToString(trimmed, {
+      ...writeMathOptions,
+      strict: 'ignore',
+      displayMode: display,
+      macros: {}
+    })
+    return html.includes('class="katex-error"')
+      ? `<code class="write-math-error" role="status">${escapeWriteHtml(source)}</code>`
+      : html
+  } catch {
+    return `<code class="write-math-error" role="status">${escapeWriteHtml(source)}</code>`
+  }
+}
+
 function isEscaped(source: string, position: number): boolean {
   let slashes = 0
   for (let index = position - 1; index >= 0 && source[index] === '\\'; index -= 1) slashes += 1
@@ -90,15 +116,30 @@ export function installWriteAdvancedMarkdown(md: MarkdownIt): void {
     state.pos = to + closer.length
     return true
   })
-  // Backslash delimiters must precede Markdown's escape rule.
+  // Backslash delimiters (`\(...\)` and list/paragraph-nested `\[...\]`) must precede Markdown's escape rule.
   md.inline.ruler.before('escape', 'write_math_slash', (state, silent) => {
-    if (!state.src.startsWith('\\(', state.pos)) return false
     const from = state.pos
+    if (state.src.startsWith('\\[', from)) {
+      const to = state.src.indexOf('\\]', from + 2)
+      if (to === -1) return false
+      const content = state.src.slice(from + 2, to).trim()
+      if (!content) return false
+      if (!silent) {
+        const token = state.push('math_display_inline', 'math', 0)
+        token.content = content
+        token.markup = '\\['
+      }
+      state.pos = to + 2
+      return true
+    }
+    if (!state.src.startsWith('\\(', from)) return false
     const to = state.src.indexOf('\\)', from + 2)
     if (to === -1 || state.src.slice(from + 2, to).includes('\n')) return false
+    const content = state.src.slice(from + 2, to)
+    if (!content.trim()) return false
     if (!silent) {
       const token = state.push('math_inline', 'math', 0)
-      token.content = state.src.slice(from + 2, to)
+      token.content = content
       token.markup = '\\('
     }
     state.pos = to + 2

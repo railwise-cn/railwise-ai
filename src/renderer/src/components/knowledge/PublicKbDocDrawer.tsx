@@ -16,7 +16,7 @@ import {
   RefreshCw,
   X
 } from 'lucide-react'
-import { createWriteMarkdownIt } from '@shared/write-advanced-markdown'
+import { createWriteMarkdownIt, renderAssistantMath } from '@shared/write-advanced-markdown'
 import { rendererRuntimeClient } from '../../agent/runtime-client'
 import { hydrateWriteAdvancedDiagrams } from '../../write/write-advanced-rendering'
 import { highlightCodeHtml } from '../../lib/code-highlighting'
@@ -115,11 +115,12 @@ export function normalizeKbBreadcrumbHeadings(markdown: string, docTitle?: strin
 }
 
 function stripFrontmatter(raw: string): { meta: Record<string, string>; body: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw)
+  const cleanRaw = raw.replace(/^\uFEFF/, '')
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(cleanRaw)
   if (!match) {
     return {
       meta: {},
-      body: normalizeKbBreadcrumbHeadings(resolveRelativeKbLinks(normalizeAdmonitions(raw.trim())))
+      body: normalizeKbBreadcrumbHeadings(resolveRelativeKbLinks(normalizeAdmonitions(cleanRaw.trim())))
     }
   }
   const meta: Record<string, string> = {}
@@ -176,6 +177,14 @@ function createKbArticleMarkdownEngine() {
     state.pos += match[0].length
     return true
   })
+  // Use tolerant offline KaTeX (`strict: 'ignore'`, `trust: false`) so all 493
+  // official KB articles render cleanly even when formulas contain bare CJK or `±`/`°`.
+  md.renderer.rules.math_inline = (tokens, idx) =>
+    `<span class="write-math-inline" data-write-math="${encodeURIComponent(tokens[idx]!.content)}">${renderAssistantMath(tokens[idx]!.content, false)}</span>`
+  md.renderer.rules.math_display_inline = (tokens, idx) =>
+    `<span class="write-math-block write-math-block-inline" data-write-math="${encodeURIComponent(tokens[idx]!.content)}">${renderAssistantMath(tokens[idx]!.content, true)}</span>`
+  md.renderer.rules.math_block = (tokens, idx) =>
+    `<div class="write-math-block" data-write-math="${encodeURIComponent(tokens[idx]!.content)}">${renderAssistantMath(tokens[idx]!.content, true)}</div>\n`
   const defaultTableOpen = md.renderer.rules.table_open
   const defaultTableClose = md.renderer.rules.table_close
   const defaultLinkOpen = md.renderer.rules.link_open
@@ -229,6 +238,7 @@ export function PublicKbDocDrawer({
   const [meta, setMeta] = useState<Record<string, string>>({})
   const [copied, setCopied] = useState(false)
   const [copiedMarkdown, setCopiedMarkdown] = useState(false)
+  const [insertedWrite, setInsertedWrite] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [drawerWidth, setDrawerWidth] = useState<number>(() => readStoredDocDrawerWidth())
   const [draggingResize, setDraggingResize] = useState(false)
@@ -628,11 +638,13 @@ export function PublicKbDocDrawer({
                     `\n> **参考资料**：[${displayTitle}](${canonicalUrl})\n>\n> ${snippet.split('\n').slice(0, 6).join('\n> ')}\n`,
                     displayTitle
                   )
+                  setInsertedWrite(true)
+                  window.setTimeout(() => setInsertedWrite(false), 1_600)
                 }}
                 className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-ds-border bg-ds-card px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover disabled:opacity-50"
               >
-                <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
-                {t('knowledgeDocInsertWrite', zh ? '插入写作文档' : 'Insert into Write')}
+                {insertedWrite ? <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" /> : <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                {insertedWrite ? (zh ? '已插入写作' : 'Inserted') : t('knowledgeDocInsertWrite', zh ? '插入写作文档' : 'Insert into Write')}
               </button>
             ) : null}
             <button

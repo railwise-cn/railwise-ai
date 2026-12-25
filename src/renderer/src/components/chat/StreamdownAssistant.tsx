@@ -5,6 +5,7 @@ import { Streamdown, type StreamdownProps } from 'streamdown'
 import remarkGfm from 'remark-gfm'
 import { harden } from 'rehype-harden'
 import 'streamdown/styles.css'
+import 'katex/dist/katex.min.css'
 import {
   FILE_REFERENCE_PROTOCOL,
   parseFileReferenceHref,
@@ -15,10 +16,12 @@ import { openWorkspacePathInEditor } from '../../lib/open-workspace-path'
 import { previewWorkspaceFile } from '../../lib/workspace-file-preview'
 import {
   MarkdownLinkHandlerContext,
+  MarkdownMathContext,
   MarkdownWorkspaceContext,
   useMarkdownLinkHandler,
   useMarkdownWorkspaceRoot
 } from './MarkdownWorkspaceContext'
+import { extractAssistantMath } from '../../lib/assistant-math'
 import { StreamdownCode } from './StreamdownCode'
 
 const rehypePlugins = [
@@ -156,10 +159,38 @@ type Props = {
   onLinkClick?: (href: string) => boolean
 }
 
+type MdastNode = {
+  type?: string
+  value?: string
+  children?: MdastNode[]
+}
+
+/**
+ * Convert standalone `<br>` / `<br/>` MDAST `html` nodes (commonly emitted by
+ * LLMs inside GFM table cells) into safe standard MDAST `break` nodes while
+ * leaving all other raw HTML escaped and code spans untouched.
+ */
+function remarkSafeBr() {
+  return (tree: MdastNode): void => {
+    const visit = (node: MdastNode): void => {
+      if (!Array.isArray(node.children)) return
+      for (let i = 0; i < node.children.length; i += 1) {
+        const child = node.children[i]!
+        if (child.type === 'html' && typeof child.value === 'string' && /^<br\s*\/?>$/i.test(child.value.trim())) {
+          node.children[i] = { type: 'break' }
+        } else {
+          visit(child)
+        }
+      }
+    }
+    visit(tree)
+  }
+}
+
 // Disable single-tilde strikethrough (`~foo~`) so Chinese engineering ranges
 // like `5~10 m（穿越核心区加密至 3~5 m）` never render as accidental deletions;
 // standard GFM double-tilde (`~~deleted~~`) remains fully supported.
-const REMARK_PLUGINS: StreamdownProps['remarkPlugins'] = [[remarkGfm, { singleTilde: false }]]
+const REMARK_PLUGINS: StreamdownProps['remarkPlugins'] = [[remarkGfm, { singleTilde: false }], remarkSafeBr]
 
 export const StreamdownAssistant = memo(function StreamdownAssistant({ text, streaming, className, workspaceRoot, restricted, onLinkClick }: Props): ReactElement {
   const { t } = useTranslation('common')
@@ -168,24 +199,27 @@ export const StreamdownAssistant = memo(function StreamdownAssistant({ text, str
     downloadTable: t('markdownDownloadTable'),
     viewFullscreen: t('markdownViewFullscreen')
   }), [t])
+  const prepared = useMemo(() => extractAssistantMath(text), [text])
 
   return (
     <MarkdownWorkspaceContext.Provider value={workspaceRoot}>
       <MarkdownLinkHandlerContext.Provider value={onLinkClick}>
-        <Streamdown
-          className={className}
-          mode={streaming ? 'streaming' : 'static'}
-          parseIncompleteMarkdown={streaming}
-          isAnimating={false}
-          animated={false}
-          remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={rehypePlugins}
-          components={restricted ? restrictedComponents : components}
-          skipHtml={restricted || undefined}
-          translations={translations}
-        >
-          {text}
-        </Streamdown>
+        <MarkdownMathContext.Provider value={prepared.registry}>
+          <Streamdown
+            className={className}
+            mode={streaming ? 'streaming' : 'static'}
+            parseIncompleteMarkdown={streaming}
+            isAnimating={false}
+            animated={false}
+            remarkPlugins={REMARK_PLUGINS}
+            rehypePlugins={rehypePlugins}
+            components={restricted ? restrictedComponents : components}
+            skipHtml={restricted || undefined}
+            translations={translations}
+          >
+            {prepared.text}
+          </Streamdown>
+        </MarkdownMathContext.Provider>
       </MarkdownLinkHandlerContext.Provider>
     </MarkdownWorkspaceContext.Provider>
   )
