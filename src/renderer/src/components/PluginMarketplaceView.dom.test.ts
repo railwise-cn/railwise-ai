@@ -364,7 +364,7 @@ describe('PluginMarketplaceView unified catalog', () => {
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Skills and connector sections"] > [role="tab"]')]
     expect(tabs.map(tab => tab.textContent)).toEqual(['Skills', 'Plugins', 'Connectors'])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    expect(container.textContent).toContain('资料盘点与来源索引')
+    expect(container.textContent).toContain('Project Source Index')
     expect(window.workwise.installPreparedPlugin).not.toHaveBeenCalled()
   })
 

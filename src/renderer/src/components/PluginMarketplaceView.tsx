@@ -577,6 +577,37 @@ function skillCategoryBucket(item: MarketplacePackageV1): Exclude<SkillCategoryF
   return 'dev'
 }
 
+type CachedMarketplaceHubSnapshot = {
+  sources: CatalogSourceV1[]
+  entries: MarketplaceCatalogPackageEntryV1[]
+  installedPackages: InstalledPackageV1[]
+  updateDiagnostics: PluginUpdateDiagnosticV1[]
+  mcpServers: McpServerConfigV2[]
+  skills: SkillListItem[]
+  skillValidationErrors: Array<{ root: string; message: string }>
+}
+
+const marketplaceHubCache = new WeakMap<object, CachedMarketplaceHubSnapshot>()
+
+function readMarketplaceHubCache(): CachedMarketplaceHubSnapshot | undefined {
+  if (typeof window === 'undefined' || !window.workwise) return undefined
+  return marketplaceHubCache.get(window.workwise)
+}
+
+function patchMarketplaceHubCache(partial: Partial<CachedMarketplaceHubSnapshot>): void {
+  if (typeof window === 'undefined' || !window.workwise) return
+  const prev = marketplaceHubCache.get(window.workwise) ?? {
+    sources: [],
+    entries: [],
+    installedPackages: [],
+    updateDiagnostics: [],
+    mcpServers: [],
+    skills: [],
+    skillValidationErrors: []
+  }
+  marketplaceHubCache.set(window.workwise, { ...prev, ...partial })
+}
+
 export function PluginMarketplaceView({
   leftSidebarCollapsed = false,
   onToggleLeftSidebar
@@ -589,14 +620,15 @@ export function PluginMarketplaceView({
   const workspaceRoot = normalizeWorkspaceRoot(useChatStore((state) => state.workspaceRoot))
   const openSettings = useChatStore(state => state.openSettings)
   const connectorTarget = useChatStore(state => state.pluginConnectorTarget)
-  const [sources, setSources] = useState<CatalogSourceV1[]>([])
+  const initialCache = readMarketplaceHubCache()
+  const [sources, setSources] = useState<CatalogSourceV1[]>(() => initialCache?.sources ?? [])
   const [catalogCredentials, setCatalogCredentials] = useState<CatalogCredentialStatusV1[]>([])
   const credentialRefreshRevision = useRef(0)
-  const [entries, setEntries] = useState<MarketplaceCatalogPackageEntryV1[]>([])
-  const [installedPackages, setInstalledPackages] = useState<InstalledPackageV1[]>([])
-  const [updateDiagnostics, setUpdateDiagnostics] = useState<PluginUpdateDiagnosticV1[]>([])
+  const [entries, setEntries] = useState<MarketplaceCatalogPackageEntryV1[]>(() => initialCache?.entries ?? [])
+  const [installedPackages, setInstalledPackages] = useState<InstalledPackageV1[]>(() => initialCache?.installedPackages ?? [])
+  const [updateDiagnostics, setUpdateDiagnostics] = useState<PluginUpdateDiagnosticV1[]>(() => initialCache?.updateDiagnostics ?? [])
   const diagnosticMap = useMemo(() => new Map(updateDiagnostics.map((item) => [item.packageId, item])), [updateDiagnostics])
-  const [mcpServers, setMcpServers] = useState<McpServerConfigV2[]>([])
+  const [mcpServers, setMcpServers] = useState<McpServerConfigV2[]>(() => initialCache?.mcpServers ?? [])
   const [skillSnapshot, setSkillSnapshot] = useState<{
     workspace: string
     snapshot: ReturnType<typeof readMarketplaceSkillSnapshot>
@@ -604,10 +636,10 @@ export function PluginMarketplaceView({
   const runtimeSkills = skillSnapshot?.workspace === workspaceRoot ? skillSnapshot?.snapshot : undefined
   const refreshRevision = useRef(0)
   const [checkingRuntimeSkills, setCheckingRuntimeSkills] = useState(false)
-  const [skills, setSkills] = useState<SkillListItem[]>([])
-  const [skillValidationErrors, setSkillValidationErrors] = useState<Array<{ root: string; message: string }>>([])
-  const [skillCount, setSkillCount] = useState(0)
-  const [loading, setLoading] = useState(true)
+  const [skills, setSkills] = useState<SkillListItem[]>(() => initialCache?.skills ?? [])
+  const [skillValidationErrors, setSkillValidationErrors] = useState<Array<{ root: string; message: string }>>(() => initialCache?.skillValidationErrors ?? [])
+  const [skillCount, setSkillCount] = useState(() => initialCache?.skills.length ?? 0)
+  const [loading, setLoading] = useState(() => !initialCache || initialCache.entries.length === 0)
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState<Notice | null>(null)
   const [query, setQuery] = useState('')
@@ -677,7 +709,7 @@ export function PluginMarketplaceView({
   }
 
   const refresh = useCallback(async (showSpinner = false): Promise<void> => {
-    if (showSpinner) setLoading(true)
+    if (showSpinner && !readMarketplaceHubCache()?.entries.length) setLoading(true)
     const revision = ++refreshRevision.current
     const credentialRevision = ++credentialRefreshRevision.current
     // Protected storage can await a system prompt. Local catalogs remain
@@ -690,39 +722,78 @@ export function PluginMarketplaceView({
         message: text('pluginUnifiedPartialOffline', 'Featured catalog remains available offline while some online sources are unavailable.')
       })
     })
+    // Commit fast offline catalog & local skills progressively as each IPC
+    // settles so Featured Skills never flash empty while waiting on slower
+    // runtime/update probes (especially on fresh Windows machines).
+    const sourcesPromise = window.workwise.listCatalogSources().then((value) => {
+      if (revision === refreshRevision.current) {
+        setSources(value)
+        patchMarketplaceHubCache({ sources: value })
+      }
+      return value
+    })
+    const catalogPromise = window.workwise.listCatalogPackages().then((value) => {
+      if (revision === refreshRevision.current) {
+        setEntries(value.packages)
+        patchMarketplaceHubCache({ entries: value.packages })
+      }
+      return value
+    })
+    const packagesPromise = window.workwise.listInstalledPlugins().then((value) => {
+      if (revision === refreshRevision.current) {
+        setInstalledPackages(value)
+        patchMarketplaceHubCache({ installedPackages: value })
+      }
+      return value
+    })
+    const diagnosticsPromise = (window.workwise.listPluginUpdateDiagnostics?.() ?? Promise.resolve([])).then((value) => {
+      if (revision === refreshRevision.current) {
+        setUpdateDiagnostics(value)
+        patchMarketplaceHubCache({ updateDiagnostics: value })
+      }
+      return value
+    })
+    const serversPromise = window.workwise.listMcpServers(workspaceRoot || undefined).then((value) => {
+      if (revision === refreshRevision.current) {
+        setMcpServers(value)
+        patchMarketplaceHubCache({ mcpServers: value })
+      }
+      return value
+    })
+    const skillsPromise = window.workwise.listSkills(workspaceRoot || undefined).then((value) => {
+      if (revision === refreshRevision.current && value?.ok) {
+        setSkills(value.skills)
+        setSkillCount(value.skills.length)
+        setSkillValidationErrors(value.validationErrors)
+        patchMarketplaceHubCache({ skills: value.skills, skillValidationErrors: value.validationErrors })
+      }
+      return value
+    })
+    const runtimeSkillsPromise = window.workwise.runtimeRequest?.(
+      `/v1/skills?${new URLSearchParams({ scope: 'available', workspace: workspaceRoot })}`, 'GET'
+    )
     const results = await Promise.allSettled([
-      window.workwise.listCatalogSources(),
-      window.workwise.listCatalogPackages(),
-      window.workwise.listInstalledPlugins(),
-      window.workwise.listPluginUpdateDiagnostics?.() ?? Promise.resolve([]),
-      window.workwise.listMcpServers(workspaceRoot || undefined),
-      window.workwise.listSkills(workspaceRoot || undefined),
-      window.workwise.runtimeRequest?.(
-        `/v1/skills?${new URLSearchParams({ scope: 'available', workspace: workspaceRoot })}`, 'GET'
-      )
+      sourcesPromise,
+      catalogPromise,
+      packagesPromise,
+      diagnosticsPromise,
+      serversPromise,
+      skillsPromise,
+      runtimeSkillsPromise
     ])
     if (revision !== refreshRevision.current) return
     const [sourcesResult, catalogResult, packagesResult, diagnosticsResult, serversResult, skillsResult, runtimeSkillsResult] = results
     const failures: string[] = []
-    if (sourcesResult.status === 'fulfilled') setSources(sourcesResult.value)
-    else failures.push('sources')
-    if (catalogResult.status === 'fulfilled') setEntries(catalogResult.value.packages)
-    else failures.push('catalog')
-    if (packagesResult.status === 'fulfilled') setInstalledPackages(packagesResult.value)
-    else failures.push('installed')
-    if (diagnosticsResult.status === 'fulfilled') setUpdateDiagnostics(diagnosticsResult.value)
-    else failures.push('diagnostics')
-    if (serversResult.status === 'fulfilled') setMcpServers(serversResult.value)
-    else failures.push('mcp')
+    if (sourcesResult.status === 'rejected') failures.push('sources')
+    if (catalogResult.status === 'rejected') failures.push('catalog')
+    if (packagesResult.status === 'rejected') failures.push('installed')
+    if (diagnosticsResult.status === 'rejected') failures.push('diagnostics')
+    if (serversResult.status === 'rejected') failures.push('mcp')
     setSkillSnapshot({
       workspace: workspaceRoot,
       snapshot: runtimeSkillsResult.status === 'fulfilled' ? readMarketplaceSkillSnapshot(runtimeSkillsResult.value) : undefined
     })
-    if (skillsResult.status === 'fulfilled' && skillsResult.value?.ok) {
-      setSkills(skillsResult.value.skills)
-      setSkillCount(skillsResult.value.skills.length)
-      setSkillValidationErrors(skillsResult.value.validationErrors)
-    } else if (skillsResult.status === 'rejected') {
+    if (skillsResult.status === 'rejected') {
       failures.push('skills')
     }
     const catalog = catalogResult.status === 'fulfilled' ? catalogResult.value : null
@@ -1556,9 +1627,14 @@ export function PluginMarketplaceView({
             if (skillCategoryFilter === 'all') return true
             return skillCategoryBucket(entry.package) === skillCategoryFilter
           })
-          const matchingEngineeringSkills = OPTIONAL_ENGINEERING_SKILLS.filter((skill) => {
+          const localizedEngineeringSkills = OPTIONAL_ENGINEERING_SKILLS.map((skill) => ({
+            ...skill,
+            displayName: text(`pluginCatalogPackage_${skill.id}_name`, skill.name),
+            displaySummary: text(`pluginCatalogPackage_${skill.id}_summary`, skill.summary)
+          }))
+          const matchingEngineeringSkills = localizedEngineeringSkills.filter((skill) => {
             if (skillCategoryFilter !== 'all' && skillCategoryFilter !== 'engineering') return false
-            return !query || `${skill.name} ${skill.summary}`.toLowerCase().includes(query.toLowerCase())
+            return !query || `${skill.displayName} ${skill.displaySummary} ${skill.name} ${skill.id}`.toLowerCase().includes(query.toLowerCase())
           })
           const showLocalInDiscover = skillsSubView === 'discover' && Boolean(query.trim()) && matchingSkills.length > 0
           const categoryPills: Array<{ id: SkillCategoryFilter; label: string }> = [
@@ -1587,6 +1663,18 @@ export function PluginMarketplaceView({
                 if (url) void window.workwise.openExternal(url)
               }}
             />
+          ) : loading && entries.length === 0 && skills.length === 0 ? (
+            <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-3 px-5 py-6 md:px-7" data-testid="skills-catalog-loading">
+              <div className="flex items-center gap-2 text-[12px] text-ds-muted">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                {text('pluginLoading', 'Loading…')}
+              </div>
+              <div className="plugin-hub-grid-2 gap-3">
+                {[0, 1, 2, 3].map((slot) => (
+                  <div key={slot} className="h-[104px] animate-pulse rounded-xl border border-ds-border bg-ds-subtle/50" />
+                ))}
+              </div>
+            </div>
           ) : (
             <div className="pb-10">
               {/* Shelf 1: Curated Featured Picks */}
@@ -1676,10 +1764,10 @@ export function PluginMarketplaceView({
                           <CapabilityGlyph id={skill.id} size="lg" className="mt-0.5" />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <h3 className="truncate text-[13.5px] font-semibold text-ds-ink">{skill.name}</h3>
+                              <h3 className="truncate text-[13.5px] font-semibold text-ds-ink">{skill.displayName}</h3>
                               {added ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" /> : null}
                             </div>
-                            <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-ds-muted">{skill.summary}</p>
+                            <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-ds-muted">{skill.displaySummary}</p>
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -1697,7 +1785,7 @@ export function PluginMarketplaceView({
                           <button
                             type="button"
                             data-testid={`skill-action-${skill.id}`}
-                            aria-label={`${actionLabel} ${skill.name}`}
+                            aria-label={`${actionLabel} ${skill.displayName}`}
                             disabled={added || busy === `skill:${skill.id}`}
                             onClick={() => void installEngineeringSkill(skill.id)}
                             className={`inline-flex h-8 min-w-[70px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-3 text-[11.5px] font-semibold transition disabled:opacity-60 ${

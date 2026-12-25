@@ -13,6 +13,7 @@ import { FileWorkspaceTrustReader } from '../../kun/src/services/workspace-trust
 import {
   JsonSettingsStore,
   LegacySettingsSourceConflictError,
+  resolveDefaultLocaleForSystem,
   resolveWorkwiseHome,
   SettingsRevisionConflictError
 } from './settings-store'
@@ -870,6 +871,27 @@ describe('JsonSettingsStore', () => {
       // No .tmp leftover from the atomic write.
       const entries = await readdir(userDataDir)
       expect(entries.filter((entry) => entry.includes('.tmp'))).toEqual([])
+    } finally {
+      await rm(userDataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('defaults fresh installations on Chinese OS locales to zh while preserving explicit persisted locale', async () => {
+    expect(resolveDefaultLocaleForSystem('zh-CN')).toBe('zh')
+    expect(resolveDefaultLocaleForSystem('zh-Hans')).toBe('zh')
+    expect(resolveDefaultLocaleForSystem('en-US')).toBe('en')
+    expect(resolveDefaultLocaleForSystem(undefined)).toBe('en')
+
+    const userDataDir = await mkdtemp(join(tmpdir(), 'ds-gui-settings-locale-'))
+    try {
+      const workwiseHome = join(userDataDir, '.workwise')
+      const freshStore = new JsonSettingsStore(userDataDir, { workwiseHome, defaultLocale: 'zh' })
+      const loaded = await freshStore.load()
+      expect(loaded.locale).toBe('zh')
+
+      await freshStore.patch({ locale: 'en' }, loaded.revision)
+      const reloaded = await new JsonSettingsStore(userDataDir, { workwiseHome, defaultLocale: 'zh' }).load()
+      expect(reloaded.locale).toBe('en')
     } finally {
       await rm(userDataDir, { recursive: true, force: true })
     }

@@ -263,11 +263,18 @@ async function ensureClawChannelWorkspaceRootsExist(settings: AppSettingsV1): Pr
   }
 }
 
-const defaultSettings = (workwiseHome: string): WorkWiseSettingsV2 => ({
+export function resolveDefaultLocaleForSystem(systemLocale: string | undefined): 'en' | 'zh' {
+  return (systemLocale ?? '').trim().toLowerCase().startsWith('zh') ? 'zh' : 'en'
+}
+
+const defaultSettings = (
+  workwiseHome: string,
+  defaultLocale: 'en' | 'zh' = 'en'
+): WorkWiseSettingsV2 => ({
   schema: 'workwise.settings',
   version: 2,
   revision: 0,
-  locale: 'en',
+  locale: defaultLocale,
   theme: 'system',
   uiFontScale: 'small',
   provider: defaultModelProviderSettings(),
@@ -309,9 +316,13 @@ const defaultSettings = (workwiseHome: string): WorkWiseSettingsV2 => ({
   schedule: defaultScheduleSettings()
 })
 
-function buildMergedSettings(parsed: Partial<AppSettingsV1>, workwiseHome: string): WorkWiseSettingsV2 {
+function buildMergedSettings(
+  parsed: Partial<AppSettingsV1>,
+  workwiseHome: string,
+  defaultLocale: 'en' | 'zh' = 'en'
+): WorkWiseSettingsV2 {
   const migrated = migrateLegacyAppSettings(parsed)
-  const defaults = defaultSettings(workwiseHome)
+  const defaults = defaultSettings(workwiseHome, defaultLocale)
   const runtime = mergeManagedRuntimeSettings(
     getManagedRuntimeSettings(defaults),
     migrated.agents?.kun
@@ -356,8 +367,12 @@ function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
   return typeof error === 'object' && error !== null
 }
 
-async function loadDefaultSettings(workwiseHome: string, firstInitialization = false): Promise<WorkWiseSettingsV2> {
-  const defaults = normalizeStoredSettings(defaultSettings(workwiseHome), workwiseHome)
+async function loadDefaultSettings(
+  workwiseHome: string,
+  firstInitialization = false,
+  defaultLocale: 'en' | 'zh' = 'en'
+): Promise<WorkWiseSettingsV2> {
+  const defaults = normalizeStoredSettings(defaultSettings(workwiseHome, defaultLocale), workwiseHome)
   if (firstInitialization) {
     await new WorkspaceTrustService(join(workwiseHome, 'workspace-trust.json'))
       .initializeDefaultWorkspace(workwiseHome, defaults.workspaceRoot)
@@ -501,11 +516,13 @@ async function readSettingsFileWithCompatibility(
 export class JsonSettingsStore {
   private path: string
   private workwiseHome: string
+  private defaultLocale: 'en' | 'zh'
   private cache: WorkWiseSettingsV2 | null = null
 
-  constructor(userDataPath: string, options?: { workwiseHome?: string }) {
+  constructor(userDataPath: string, options?: { workwiseHome?: string; defaultLocale?: 'en' | 'zh' }) {
     this.path = join(userDataPath, SETTINGS_FILE_NAME)
     this.workwiseHome = resolveWorkwiseHome(options?.workwiseHome)
+    this.defaultLocale = options?.defaultLocale ?? 'en'
   }
 
   async load(): Promise<WorkWiseSettingsV2> {
@@ -516,7 +533,7 @@ export class JsonSettingsStore {
     try {
       const loaded = await readSettingsFileWithCompatibility(this.path)
       if (!loaded) {
-        const defaults = await loadDefaultSettings(this.workwiseHome, true)
+        const defaults = await loadDefaultSettings(this.workwiseHome, true, this.defaultLocale)
         await mkdir(dirname(this.path), { recursive: true })
         await atomicWriteFile(this.path, serializeSettingsForDisk(defaults, this.workwiseHome))
         this.cache = defaults
@@ -536,7 +553,7 @@ export class JsonSettingsStore {
     } catch (error) {
       if (error instanceof SyntaxError) {
         const backupPath = await writeInvalidSettingsBackup(sourcePath, raw)
-        const defaults = await loadDefaultSettings(this.workwiseHome)
+        const defaults = await loadDefaultSettings(this.workwiseHome, false, this.defaultLocale)
         await this.save(defaults)
         if (backupPath) {
           console.warn(
@@ -554,7 +571,7 @@ export class JsonSettingsStore {
     }
 
     const normalized = normalizeStoredSettings(
-      buildMergedSettings(parsed, this.workwiseHome),
+      buildMergedSettings(parsed, this.workwiseHome, this.defaultLocale),
       this.workwiseHome
     )
     await ensureWorkspaceRootExists(normalized.workspaceRoot)

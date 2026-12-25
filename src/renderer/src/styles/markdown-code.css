@@ -978,3 +978,22 @@ html[data-theme='dark'] .ds-file-preview-code-html > pre span {
   max-width: 100%;
   height: auto;
 }
+
+.kb-article-prose .ds-code-block {
+  margin: 0.9rem 0 1.15rem;
+}
+
+.kb-article-prose .ds-code-block-action.kb-code-copy-btn {
+  width: auto;
+  min-width: max-content;
+  height: 1.55rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--ds-border-muted);
+  border-radius: 6px;
+  background: var(--ds-bg-canvas);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}

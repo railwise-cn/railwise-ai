@@ -678,53 +678,56 @@ export function SurveyPreDesignWorkbench({
           </div>
 
           {/* Generated Monitoring Items Table */}
-          <div className="engineering-studio-card overflow-hidden">
-            <div className="border-b border-ds-border-muted bg-ds-subtle px-5 py-3">
+          <div className="engineering-studio-card min-w-0 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-border-muted bg-ds-subtle px-5 py-3">
               <h3 className="text-[13px] font-semibold text-ds-ink">
                 {isZh ? '自动生成的监测项目、布点编号、三级限值与频率配置' : 'Generated Monitoring Items & Thresholds'}
               </h3>
+              <span className="text-[11px] text-ds-faint">
+                {isZh ? '可左右滚动查看完整频率与仪器配置' : 'Scroll horizontally for full frequencies & instruments'}
+              </span>
             </div>
             <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-[12px]">
-                <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11.5px] text-ds-muted">
+              <table className="min-w-full text-left text-[11.5px]">
+                <thead className="border-b border-ds-border-muted bg-ds-subtle text-[11px] text-ds-muted">
                   <tr>
-                    <th className="px-3.5 py-2.5 font-medium">编号</th>
-                    <th className="px-3.5 py-2.5 font-medium">监测项目</th>
-                    <th className="px-3.5 py-2.5 font-medium">点号范围 (点数)</th>
-                    <th className="px-3.5 py-2.5 font-medium">间距</th>
-                    <th className="px-3.5 py-2.5 font-medium">预警 / 报警 / 控制</th>
-                    <th className="px-3.5 py-2.5 font-medium">速率控值</th>
-                    <th className="px-3.5 py-2.5 font-medium">常规 / 关键 / 穿越频率</th>
-                    <th className="px-3.5 py-2.5 font-medium">仪器配置</th>
+                    <th className="whitespace-nowrap px-3 py-2 font-medium">编号</th>
+                    <th className="whitespace-nowrap px-3 py-2 font-medium">监测项目</th>
+                    <th className="whitespace-nowrap px-3 py-2 font-medium">点号范围 (点数)</th>
+                    <th className="whitespace-nowrap px-3 py-2 font-medium">间距</th>
+                    <th className="whitespace-nowrap px-3 py-2 font-medium">预警 / 报警 / 控制</th>
+                    <th className="whitespace-nowrap px-3 py-2 font-medium">速率控值</th>
+                    <th className="whitespace-nowrap px-3 py-2 font-medium">常规 / 关键 / 穿越频率</th>
+                    <th className="whitespace-nowrap px-3 py-2 font-medium">仪器配置</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ds-border-muted/70">
                   {schemeResult.monitoringItems.map((item) => (
                     <tr key={item.code} className="bg-ds-card">
-                      <td className="whitespace-nowrap px-3.5 py-2.5 font-semibold text-accent">{item.code}</td>
-                      <td className="min-w-[180px] px-3.5 py-2.5 text-ds-ink">
+                      <td className="whitespace-nowrap px-3 py-2 font-semibold text-accent">{item.code}</td>
+                      <td className="min-w-[156px] px-3 py-2 text-ds-ink">
                         <span className="font-medium">{item.name}</span>
-                        <span className="ml-1.5 rounded bg-ds-subtle px-1.5 py-0.5 text-[10.5px] text-ds-muted">
+                        <span className="ml-1.5 whitespace-nowrap rounded bg-ds-subtle px-1.5 py-0.5 text-[10px] text-ds-muted">
                           {item.mandatory ? '必测' : '选测'}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-[11.5px] text-ds-ink">
+                      <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-ds-ink">
                         {item.pointIds[0]} ~ {item.pointIds[item.pointIds.length - 1]}{' '}
                         <span className="text-ds-muted">({item.pointCount})</span>
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 tabular-nums text-ds-muted">
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums text-ds-muted">
                         {item.sectionSpacingM} m
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 tabular-nums text-ds-ink">
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums text-ds-ink">
                         {item.warningValue} / {item.alarmValue} / <strong>{item.controlValue}</strong> {item.unit}
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 tabular-nums text-ds-muted">
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums text-ds-muted">
                         {item.rateControlMmPerDay} {item.unit}/d
                       </td>
-                      <td className="min-w-[180px] px-3.5 py-2.5 text-[11.5px] text-ds-muted">
+                      <td className="min-w-[164px] whitespace-nowrap px-3 py-2 text-[11px] text-ds-muted">
                         {item.frequencyNormal} · {item.frequencyCritical} · {item.frequencyCrossing}
                       </td>
-                      <td className="min-w-[180px] px-3.5 py-2.5 text-[11.5px] text-ds-muted">
+                      <td className="min-w-[164px] px-3 py-2 text-[11px] text-ds-muted">
                         {item.instrumentSpec}
                       </td>
                     </tr>
