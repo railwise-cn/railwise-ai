@@ -1,8 +1,13 @@
 import { useEffect, useState, type ReactElement } from 'react'
+import { ChevronDown, ChevronUp, ExternalLink, Sparkles } from 'lucide-react'
 import {
   CUSTOM_IMAGE_GENERATION_PROVIDER_ID,
   DEFAULT_IMAGE_GENERATION_PROTOCOL,
+  DEFAULT_MINIMAX_IMAGE_BASE_URL,
+  DEFAULT_MINIMAX_IMAGE_MODEL,
+  DEFAULT_MINIMAX_IMAGE_PROVIDER_ID,
   IMAGE_GENERATION_PROTOCOLS,
+  getModelProviderPreset,
   resolveKunImageGenerationSettings
 } from '@shared/app-settings'
 import { SecretInput, SettingsCard, SettingRow, Toggle } from './settings-controls'
@@ -52,17 +57,41 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
   const effectiveImageGeneration = form
     ? resolveKunImageGenerationSettings(form)
     : imageGeneration
-  const imageProviders = (provider?.providers ?? []).filter((item: {
+
+  const minimaxPreset = getModelProviderPreset(DEFAULT_MINIMAX_IMAGE_PROVIDER_ID)
+  const configuredImageProviders = (provider?.providers ?? []).filter((item: {
     image?: unknown
   }) => Boolean(item.image))
+  const configuredMiniMaxProvider = (provider?.providers ?? []).find(
+    (item: { id: string }) => item.id === DEFAULT_MINIMAX_IMAGE_PROVIDER_ID
+  )
+
   const selectedProviderId = imageGeneration.providerId || CUSTOM_IMAGE_GENERATION_PROVIDER_ID
-  const selectedImageProvider = imageProviders.find((item: { id: string }) => item.id === selectedProviderId)
-  const usingCustomProvider = selectedProviderId === CUSTOM_IMAGE_GENERATION_PROVIDER_ID || !selectedImageProvider
-  const selectedProviderImage = selectedImageProvider?.image
-  const imageModelOptions = usingCustomProvider
-    ? []
+  const usingMiniMaxPreset = selectedProviderId === DEFAULT_MINIMAX_IMAGE_PROVIDER_ID
+  const selectedImageProvider = configuredImageProviders.find(
+    (item: { id: string }) => item.id === selectedProviderId
+  )
+  const usingCustomProvider =
+    selectedProviderId === CUSTOM_IMAGE_GENERATION_PROVIDER_ID ||
+    (!usingMiniMaxPreset && !selectedImageProvider)
+  const isMiniMaxProtocol =
+    usingMiniMaxPreset || imageGeneration.protocol === 'minimax-image'
+
+  const selectedProviderImage = usingMiniMaxPreset
+    ? (configuredMiniMaxProvider?.image ?? minimaxPreset?.image)
+    : selectedImageProvider?.image
+  const imageModelOptions: string[] = usingCustomProvider
+    ? (imageGeneration.protocol === 'minimax-image' ? [DEFAULT_MINIMAX_IMAGE_MODEL] : [])
     : selectedProviderImage?.models ?? []
+
+  const reusedMiniMaxKey = Boolean(
+    usingMiniMaxPreset &&
+    !imageGeneration.apiKey.trim() &&
+    configuredMiniMaxProvider?.apiKey?.trim()
+  )
+
   const [showImageGenApiKey, setShowImageGenApiKey] = useState(false)
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState(false)
   const [modelDraft, setModelDraft] = useState(imageGeneration.model || effectiveImageGeneration.model || '')
   const [defaultSizeDraft, setDefaultSizeDraft] = useState(imageGeneration.defaultSize || '')
   const [defaultSizeError, setDefaultSizeError] = useState('')
@@ -89,6 +118,18 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
         ...imageGeneration,
         ...patch
       }
+    })
+  }
+
+  const applyMiniMaxPreset = (overrides: Record<string, unknown> = {}): void => {
+    const presetBaseUrl = minimaxPreset?.image?.baseUrl ?? DEFAULT_MINIMAX_IMAGE_BASE_URL
+    const presetModel = minimaxPreset?.image?.models?.[0] ?? DEFAULT_MINIMAX_IMAGE_MODEL
+    updateImageGeneration({
+      providerId: DEFAULT_MINIMAX_IMAGE_PROVIDER_ID,
+      protocol: 'minimax-image',
+      baseUrl: presetBaseUrl,
+      model: presetModel,
+      ...overrides
     })
   }
 
@@ -131,9 +172,16 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     setConnectionStatus(null)
     try {
       const resolved = form ? resolveKunImageGenerationSettings(form) : effectiveImageGeneration
-      const baseUrl = (resolved.baseUrl || '').trim().replace(/\/+$/, '')
+      const baseUrl = (
+        resolved.baseUrl ||
+        (isMiniMaxProtocol ? DEFAULT_MINIMAX_IMAGE_BASE_URL : '')
+      ).trim().replace(/\/+$/, '')
       const apiKey = (resolved.apiKey || '').trim()
-      const model = (modelDraft.trim() || resolved.model || '').trim()
+      const model = (
+        modelDraft.trim() ||
+        resolved.model ||
+        (isMiniMaxProtocol ? DEFAULT_MINIMAX_IMAGE_MODEL : '')
+      ).trim()
       const locale = typeof form?.locale === 'string' ? form.locale : 'zh'
       if (!baseUrl || !apiKey || !model) {
         const missing = [
@@ -197,6 +245,121 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     }
   }
 
+  const providerSelectOptions = [
+    {
+      value: DEFAULT_MINIMAX_IMAGE_PROVIDER_ID,
+      label: t('imageGenProviderMiniMaxPreset')
+    },
+    ...configuredImageProviders
+      .filter((item: { id: string }) => item.id !== DEFAULT_MINIMAX_IMAGE_PROVIDER_ID)
+      .map((item: { id: string; name: string }) => ({
+        value: item.id,
+        label: item.name
+      })),
+    { value: CUSTOM_IMAGE_GENERATION_PROVIDER_ID, label: t('imageGenProviderCustom') }
+  ]
+
+  const effectiveBaseUrlDisplay =
+    (imageGeneration.baseUrl || effectiveImageGeneration.baseUrl || DEFAULT_MINIMAX_IMAGE_BASE_URL).trim()
+  const effectiveModelDisplay =
+    (modelDraft || imageGeneration.model || effectiveImageGeneration.model || DEFAULT_MINIMAX_IMAGE_MODEL).trim()
+  const effectiveTimeoutSec = Math.round((imageGeneration.timeoutMs ?? 180000) / 1000)
+
+  const renderBaseUrlRow = (): ReactElement => (
+    <SettingRow
+      title={t('imageGenBaseUrl')}
+      description={isMiniMaxProtocol ? t('imageGenBaseUrlMiniMaxDesc') : t('imageGenBaseUrlDesc')}
+      control={
+        <input
+          aria-label={t('imageGenBaseUrl')}
+          className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
+          value={imageGeneration.baseUrl || (usingMiniMaxPreset ? DEFAULT_MINIMAX_IMAGE_BASE_URL : '')}
+          placeholder={isMiniMaxProtocol ? t('imageGenBaseUrlMiniMaxPlaceholder') : t('imageGenBaseUrlPlaceholder')}
+          onChange={(e) => updateImageGeneration({ baseUrl: e.target.value })}
+        />
+      }
+    />
+  )
+
+  const renderModelRow = (): ReactElement => (
+    <SettingRow
+      title={t('imageGenModel')}
+      description={isMiniMaxProtocol ? t('imageGenModelMiniMaxDesc') : t('imageGenModelDesc')}
+      control={
+        <div className="w-full min-w-0 md:max-w-md">
+          <input
+            aria-label={t('imageGenModel')}
+            list="image-generation-model-options"
+            className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+            value={modelDraft}
+            placeholder={isMiniMaxProtocol ? t('imageGenModelMiniMaxPlaceholder') : t('imageGenModelPlaceholder')}
+            onChange={(e) => setModelDraft(e.target.value)}
+            onBlur={commitModelDraft}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitModelDraft()
+            }}
+          />
+          <datalist id="image-generation-model-options">
+            {imageModelOptions.map((model: string) => (
+              <option key={model} value={model} />
+            ))}
+          </datalist>
+        </div>
+      }
+    />
+  )
+
+  const renderDefaultSizeRow = (): ReactElement => (
+    <SettingRow
+      title={t('imageGenDefaultSize')}
+      description={t('imageGenDefaultSizeDesc')}
+      control={
+        <div className="grid gap-1">
+          <input
+            aria-label={t('imageGenDefaultSize')}
+            className="w-40 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+            value={defaultSizeDraft}
+            placeholder="1024x1024"
+            onChange={(e) => {
+              setDefaultSizeDraft(e.target.value)
+              if (defaultSizeError) setDefaultSizeError('')
+            }}
+            onBlur={commitDefaultSizeDraft}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitDefaultSizeDraft()
+            }}
+          />
+          {defaultSizeError ? (
+            <span className="text-[12px] text-rose-600 dark:text-rose-300">{defaultSizeError}</span>
+          ) : null}
+        </div>
+      }
+    />
+  )
+
+  const renderTimeoutRow = (): ReactElement => (
+    <SettingRow
+      title={t('imageGenTimeout')}
+      description={t('imageGenTimeoutDesc')}
+      control={
+        <input
+          aria-label={t('imageGenTimeout')}
+          type="number"
+          min={10000}
+          max={600000}
+          step={10000}
+          className="w-32 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
+          value={timeoutDraft}
+          onChange={(e) => setTimeoutDraft(e.target.value)}
+          onBlur={commitTimeoutDraft}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commitTimeoutDraft()
+          }}
+        />
+      }
+    />
+  )
+
   return (
     <SettingsCard title={t('imageGen')}>
       <SettingRow
@@ -207,7 +370,18 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             ariaLabel={t('imageGenEnabled')}
             testId="settings-toggle-image-gen-enabled"
             checked={imageGeneration.enabled}
-            onChange={(enabled) => updateImageGeneration({ enabled })}
+            onChange={(enabled) => {
+              const isBlankConfig =
+                !imageGeneration.providerId &&
+                !imageGeneration.baseUrl.trim() &&
+                !imageGeneration.apiKey.trim() &&
+                !imageGeneration.model.trim()
+              if (enabled && isBlankConfig) {
+                applyMiniMaxPreset({ enabled: true })
+                return
+              }
+              updateImageGeneration({ enabled })
+            }}
           />
         }
       />
@@ -222,15 +396,17 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                   ariaLabel={t('imageGenProvider')}
                   testId="settings-select-image-gen-provider"
                   value={usingCustomProvider ? CUSTOM_IMAGE_GENERATION_PROVIDER_ID : selectedProviderId}
-                  options={[
-                    ...imageProviders.map((item: { id: string; name: string }) => ({
-                      value: item.id,
-                      label: item.name
-                    })),
-                    { value: CUSTOM_IMAGE_GENERATION_PROVIDER_ID, label: t('imageGenProviderCustom') }
-                  ]}
+                  options={providerSelectOptions}
                   onChange={(providerId) => {
-                    const nextProvider = imageProviders.find((item: { id: string }) => item.id === providerId)
+                    if (providerId === DEFAULT_MINIMAX_IMAGE_PROVIDER_ID) {
+                      applyMiniMaxPreset()
+                      setShowAdvancedOptions(false)
+                      setConnectionStatus(null)
+                      return
+                    }
+                    const nextProvider = configuredImageProviders.find(
+                      (item: { id: string }) => item.id === providerId
+                    )
                     updateImageGeneration({
                       providerId,
                       baseUrl: providerId === CUSTOM_IMAGE_GENERATION_PROVIDER_ID ? imageGeneration.baseUrl : '',
@@ -242,9 +418,10 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                         ? imageGeneration.model
                         : nextProvider?.image?.models?.[0] ?? ''
                     })
+                    setConnectionStatus(null)
                   }}
                 />
-                {!usingCustomProvider && !selectedImageProvider?.apiKey?.trim() ? (
+                {!usingCustomProvider && !usingMiniMaxPreset && !selectedImageProvider?.apiKey?.trim() ? (
                   <p className="mt-2 text-[12px] text-amber-700 dark:text-amber-300">
                     {t('imageGenProviderMissingKey', { provider: selectedImageProvider?.name ?? selectedProviderId })}
                   </p>
@@ -252,126 +429,147 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
               </div>
             }
           />
-          {usingCustomProvider ? (
+
+          {usingMiniMaxPreset ? (
             <>
               <SettingRow
-                title={t('imageGenProtocol')}
-                description={t('imageGenProtocolDesc')}
-                control={
-                  <AccessibleSelect
-                    ariaLabel={t('imageGenProtocol')}
-                    testId="settings-select-image-gen-protocol"
-                    value={imageGeneration.protocol}
-                    options={IMAGE_GENERATION_PROTOCOLS.map((protocol) => ({
-                      value: protocol,
-                      label: t(protocol === 'minimax-image' ? 'imageGenProtocolMiniMax' : 'imageGenProtocolOpenAi')
-                    }))}
-                    onChange={(protocol) => updateImageGeneration({ protocol })}
-                  />
-                }
-              />
-              <SettingRow
-                title={t('imageGenBaseUrl')}
-                description={t('imageGenBaseUrlDesc')}
-                control={
-                  <input
-                    aria-label={t('imageGenBaseUrl')}
-                    className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
-                    value={imageGeneration.baseUrl}
-                    placeholder={t('imageGenBaseUrlPlaceholder')}
-                    onChange={(e) => updateImageGeneration({ baseUrl: e.target.value })}
-                  />
-                }
-              />
-              <SettingRow
                 title={t('imageGenApiKey')}
-                description={t('imageGenApiKeyDesc')}
+                description={t('imageGenMiniMaxApiKeyDesc')}
                 control={
-                  <SecretInput
-                    ariaLabel={t('imageGenApiKey')}
-                    value={imageGeneration.apiKey}
-                    onChange={(value) => updateImageGeneration({ apiKey: value })}
-                    visible={showImageGenApiKey}
-                    onToggleVisibility={() => setShowImageGenApiKey((value) => !value)}
-                    autoComplete="off"
-                    showLabel={t('showSecret')}
-                    hideLabel={t('hideSecret')}
-                    className="md:max-w-md"
-                  />
+                  <div className="grid w-full min-w-0 gap-2 md:max-w-md">
+                    <SecretInput
+                      ariaLabel={t('imageGenApiKey')}
+                      testId="settings-input-image-gen-api-key"
+                      value={imageGeneration.apiKey}
+                      onChange={(value) => updateImageGeneration({ apiKey: value })}
+                      placeholder={
+                        reusedMiniMaxKey
+                          ? t('imageGenMiniMaxApiKeyReusedPlaceholder')
+                          : t('imageGenMiniMaxApiKeyPlaceholder')
+                      }
+                      visible={showImageGenApiKey}
+                      onToggleVisibility={() => setShowImageGenApiKey((value) => !value)}
+                      autoComplete="off"
+                      showLabel={t('showSecret')}
+                      hideLabel={t('hideSecret')}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      {reusedMiniMaxKey ? (
+                        <span className="text-emerald-700 dark:text-emerald-300">
+                          {t('imageGenMiniMaxApiKeyReusedBadge')}
+                        </span>
+                      ) : minimaxPreset?.apiKeyUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => void window.workwise?.openExternal?.(minimaxPreset.apiKeyUrl)?.catch(() => undefined)}
+                          className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                        >
+                          <span>{t('imageGenMiniMaxGetKey')}</span>
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                 }
               />
+
+              <div className="px-4 py-3 sm:px-5">
+                <div
+                  data-testid="settings-image-gen-minimax-defaults-summary"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ds-border-muted bg-ds-subtle/60 px-3.5 py-2.5 text-[12px]"
+                >
+                  <div className="flex min-w-0 items-center gap-2 text-ds-muted">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+                    <span className="break-all leading-5">
+                      {t('imageGenMiniMaxDefaultsSummary', {
+                        baseUrl: effectiveBaseUrlDisplay,
+                        model: effectiveModelDisplay,
+                        timeoutSec: effectiveTimeoutSec
+                      })}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="settings-image-gen-advanced-toggle"
+                    onClick={() => setShowAdvancedOptions((prev) => !prev)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-accent transition hover:bg-accent/10"
+                  >
+                    <span>{showAdvancedOptions ? t('imageGenAdvancedHide') : t('imageGenAdvancedShow')}</span>
+                    {showAdvancedOptions ? (
+                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {showAdvancedOptions ? (
+                <>
+                  {renderBaseUrlRow()}
+                  {renderModelRow()}
+                  {renderDefaultSizeRow()}
+                  {renderTimeoutRow()}
+                </>
+              ) : null}
             </>
-          ) : null}
-          <SettingRow
-            title={t('imageGenModel')}
-            description={t('imageGenModelDesc')}
-            control={
-              <div className="w-full min-w-0 md:max-w-md">
-                <input
-                  aria-label={t('imageGenModel')}
-                  list="image-generation-model-options"
-                  className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
-                  value={modelDraft}
-                  placeholder={t('imageGenModelPlaceholder')}
-                  onChange={(e) => setModelDraft(e.target.value)}
-                  onBlur={commitModelDraft}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitModelDraft()
-                  }}
-                />
-                <datalist id="image-generation-model-options">
-                  {imageModelOptions.map((model: string) => (
-                    <option key={model} value={model} />
-                  ))}
-                </datalist>
-              </div>
-            }
-          />
-          <SettingRow
-            title={t('imageGenDefaultSize')}
-            description={t('imageGenDefaultSizeDesc')}
-            control={
-              <div className="grid gap-1">
-                <input
-                  aria-label={t('imageGenDefaultSize')}
-                  className="w-40 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
-                  value={defaultSizeDraft}
-                  placeholder="1024x1024"
-                  onChange={(e) => {
-                    setDefaultSizeDraft(e.target.value)
-                    if (defaultSizeError) setDefaultSizeError('')
-                  }}
-                  onBlur={commitDefaultSizeDraft}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitDefaultSizeDraft()
-                  }}
-                />
-                {defaultSizeError ? (
-                  <span className="text-[12px] text-rose-600 dark:text-rose-300">{defaultSizeError}</span>
-                ) : null}
-              </div>
-            }
-          />
-          <SettingRow
-            title={t('imageGenTimeout')}
-            description={t('imageGenTimeoutDesc')}
-            control={
-              <input
-                aria-label={t('imageGenTimeout')}
-                type="number"
-                min={10000}
-                max={600000}
-                step={10000}
-                className="w-32 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
-                value={timeoutDraft}
-                onChange={(e) => setTimeoutDraft(e.target.value)}
-                onBlur={commitTimeoutDraft}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') commitTimeoutDraft()
-                }}
-              />
-            }
-          />
+          ) : (
+            <>
+              {usingCustomProvider ? (
+                <>
+                  <SettingRow
+                    title={t('imageGenProtocol')}
+                    description={t('imageGenProtocolDesc')}
+                    control={
+                      <AccessibleSelect
+                        ariaLabel={t('imageGenProtocol')}
+                        testId="settings-select-image-gen-protocol"
+                        value={imageGeneration.protocol}
+                        options={IMAGE_GENERATION_PROTOCOLS.map((protocol) => ({
+                          value: protocol,
+                          label: t(protocol === 'minimax-image' ? 'imageGenProtocolMiniMax' : 'imageGenProtocolOpenAi')
+                        }))}
+                        onChange={(protocol) => {
+                          if (protocol === 'minimax-image') {
+                            updateImageGeneration({
+                              protocol,
+                              baseUrl: imageGeneration.baseUrl.trim() || DEFAULT_MINIMAX_IMAGE_BASE_URL,
+                              model: imageGeneration.model.trim() || DEFAULT_MINIMAX_IMAGE_MODEL
+                            })
+                            return
+                          }
+                          updateImageGeneration({ protocol })
+                        }}
+                      />
+                    }
+                  />
+                  {renderBaseUrlRow()}
+                  <SettingRow
+                    title={t('imageGenApiKey')}
+                    description={t('imageGenApiKeyDesc')}
+                    control={
+                      <SecretInput
+                        ariaLabel={t('imageGenApiKey')}
+                        testId="settings-input-image-gen-api-key"
+                        value={imageGeneration.apiKey}
+                        onChange={(value) => updateImageGeneration({ apiKey: value })}
+                        visible={showImageGenApiKey}
+                        onToggleVisibility={() => setShowImageGenApiKey((value) => !value)}
+                        autoComplete="off"
+                        showLabel={t('showSecret')}
+                        hideLabel={t('hideSecret')}
+                        className="md:max-w-md"
+                      />
+                    }
+                  />
+                </>
+              ) : null}
+              {renderModelRow()}
+              {renderDefaultSizeRow()}
+              {renderTimeoutRow()}
+            </>
+          )}
+
           <SettingRow
             title={t('testConnection', { defaultValue: '测试连接' })}
             description={t('imageGenTestConnectionDesc', { defaultValue: '校验当前图像生成服务地址、密钥与模型配置是否可达。' })}
@@ -379,6 +577,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
               <div className="grid gap-1.5">
                 <button
                   type="button"
+                  data-testid="settings-btn-image-gen-test"
                   disabled={testingConnection}
                   onClick={() => void handleTestConnection()}
                   className="inline-flex h-9 w-fit items-center gap-2 rounded-lg border border-ds-border bg-ds-card px-3.5 text-[13px] font-medium text-ds-ink shadow-sm transition hover:bg-ds-hover disabled:cursor-not-allowed disabled:opacity-55"

@@ -27,6 +27,7 @@ import {
   parseClawUserPromptForDisplay,
   normalizeScheduleSettings,
   scheduleModelOptionsForProvider,
+  resolveKunImageGenerationSettings,
   resolveManagedRuntimeSettings,
   resolveWriteInlineCompletionApiKey,
   resolveWriteInlineCompletionBaseUrl,
@@ -542,6 +543,46 @@ describe('mergeManagedRuntimeSettings', () => {
     })
     expect(invalidSize.imageGeneration.defaultSize).toBe('')
     expect(invalidSize.imageGeneration.timeoutMs).toBe(180000)
+  })
+
+  it('resolves built-in MiniMax image defaults with only an API key even when MiniMax is not added in Providers', () => {
+    const base = settings()
+    const withPresetOnly = applyManagedRuntimePatch(base, {
+      imageGeneration: {
+        enabled: true,
+        providerId: 'minimax',
+        apiKey: 'mm-only-key'
+      }
+    })
+    const resolvedPreset = resolveKunImageGenerationSettings(withPresetOnly)
+    expect(resolvedPreset).toMatchObject({
+      enabled: true,
+      providerId: 'minimax',
+      protocol: 'minimax-image',
+      baseUrl: 'https://api.minimaxi.com',
+      apiKey: 'mm-only-key',
+      model: 'image-01',
+      timeoutMs: 180000
+    })
+
+    const withCustomMiniMaxProtocol = applyManagedRuntimePatch(base, {
+      imageGeneration: {
+        enabled: true,
+        providerId: 'custom',
+        protocol: 'minimax-image',
+        baseUrl: '',
+        model: '',
+        apiKey: 'mm-custom-key'
+      }
+    })
+    const resolvedCustom = resolveKunImageGenerationSettings(withCustomMiniMaxProtocol)
+    expect(resolvedCustom).toMatchObject({
+      enabled: true,
+      protocol: 'minimax-image',
+      baseUrl: 'https://api.minimaxi.com',
+      apiKey: 'mm-custom-key',
+      model: 'image-01'
+    })
   })
 })
 

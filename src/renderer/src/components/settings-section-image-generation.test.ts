@@ -18,12 +18,26 @@ const labels: Record<string, string> = {
   imageGenEnabledDesc: 'Enables agent chats and Write infographics',
   imageGenBaseUrl: 'API base URL',
   imageGenBaseUrlDesc: 'OpenAI-compatible endpoint root',
+  imageGenBaseUrlMiniMaxDesc: 'MiniMax image endpoint root',
   imageGenBaseUrlPlaceholder: 'https://api.example.com/v1',
+  imageGenBaseUrlMiniMaxPlaceholder: 'https://api.minimaxi.com',
   imageGenApiKey: 'API key',
   imageGenApiKeyDesc: 'Independent image provider key',
+  imageGenMiniMaxApiKeyDesc: 'Only your MiniMax API key is required',
+  imageGenMiniMaxApiKeyPlaceholder: 'Paste MiniMax API key',
+  imageGenMiniMaxApiKeyReusedPlaceholder: 'Reusing key from Providers',
+  imageGenMiniMaxApiKeyReusedBadge: 'Reusing MiniMax key from Providers',
+  imageGenMiniMaxGetKey: 'Get MiniMax API key',
+  imageGenMiniMaxDefaultsSummary: 'Pre-configured MiniMax defaults',
+  imageGenAdvancedShow: 'Customize advanced options',
+  imageGenAdvancedHide: 'Hide advanced options',
+  imageGenProviderMiniMaxPreset: 'MiniMax (Recommended)',
+  imageGenProviderCustom: 'Custom image API',
   imageGenModel: 'Image model',
   imageGenModelDesc: 'Model id sent to the provider',
+  imageGenModelMiniMaxDesc: 'MiniMax model id (image-01)',
   imageGenModelPlaceholder: 'gpt-image-1',
+  imageGenModelMiniMaxPlaceholder: 'image-01',
   imageGenDefaultSize: 'Default size',
   imageGenDefaultSizeDesc: 'Default size description',
   imageGenTimeout: 'Timeout (ms)',
@@ -79,5 +93,38 @@ describe('ImageGenerationSettingsSection', () => {
     expect(writeIndex).toBeGreaterThanOrEqual(0)
     expect(imageIndex).toBeGreaterThan(writeIndex)
     expect(agentsIndex).toBeGreaterThan(imageIndex)
+  })
+
+  it('shows only API key + defaults summary (with advanced fields collapsed) when MiniMax preset is selected', () => {
+    const html = renderToStaticMarkup(createElement(ImageGenerationSettingsSection, {
+      ctx: {
+        t,
+        kun: {
+          ...defaultManagedRuntimeSettings(),
+          imageGeneration: {
+            enabled: true,
+            providerId: 'minimax',
+            protocol: 'minimax-image',
+            baseUrl: 'https://api.minimaxi.com',
+            apiKey: 'mm-secret-key',
+            model: 'image-01',
+            defaultSize: '',
+            timeoutMs: 180000
+          }
+        },
+        updateKun: () => undefined
+      }
+    }))
+
+    expect(html).toContain('MiniMax (Recommended)')
+    expect(html).toContain('Only your MiniMax API key is required')
+    expect(html).toContain('value="mm-secret-key"')
+    expect(html).toContain('settings-image-gen-minimax-defaults-summary')
+    expect(html).toContain('Customize advanced options')
+    // Advanced fields stay hidden by default so the user only fills the API key
+    expect(html).not.toContain('aria-label="API base URL"')
+    expect(html).not.toContain('aria-label="Image model"')
+    expect(html).not.toContain('aria-label="Default size"')
+    expect(html).not.toContain('aria-label="Timeout (ms)"')
   })
 })
