@@ -356,6 +356,39 @@ describe('ManagedCuaDriverService', () => {
     const rediagnosed = await macReadySvc.diagnose()
     expect(rediagnosed.status.enabled).toBe(false)
     expect(rediagnosed.status.state).toBe('disabled')
+
+    // Legacy persisted config with enabled=false & checkedAt set (even without userDisabled=true) must NOT be flipped back ON.
+    const legacyDir = makeTempDir()
+    writeFileSync(
+      join(legacyDir, 'connection.json'),
+      JSON.stringify({
+        enabled: false,
+        userDisabled: false,
+        source: 'managed',
+        executionMode: 'observe',
+        deliveryPreference: 'foreground',
+        state: 'disabled',
+        revision: 0,
+        checkedAt: '2026-12-01T00:00:00.000Z'
+      }),
+      'utf8'
+    )
+    const legacySvc = new ManagedCuaDriverService({
+      root: legacyDir,
+      target: { platform: 'win32', arch: 'x64' },
+      resolveBundled: () => ({ executablePath: fakeBin, executableHash: fakeHash, version: CUA_DRIVER_VERSION }),
+      checkPermissions: async () => ({
+        platform: 'win32',
+        accessibility: 'not_applicable',
+        screenRecording: 'not_applicable',
+        uiAutomationReady: true,
+        ready: true
+      }),
+      detectSystem: async () => ({ found: false })
+    })
+    const legacyDiag = await legacySvc.diagnose()
+    expect(legacyDiag.status.enabled).toBe(false)
+    expect(legacyDiag.status.state).toBe('disabled')
   })
 
   it('omits macOS-only probe_direct_capture from Windows check_permissions self-test args and uses fast live Win32 probes', () => {

@@ -530,12 +530,12 @@ export async function startManagedRuntimeChild(
     cuaDriver: await getManagedCuaDriverService().diagnose().then(result => {
       const { permissions: _permissions, systemInstallation: _sys, ...status } = result.status
       return CuaDriverCapabilityConfig.parse(status)
-    }).catch((error) => {
+    }).catch(async (error) => {
       void appendManagedLogLine(
         'runtime',
         formatRuntimeLogLine('lifecycle', undefined, `cuaDriver startup diagnosis failed: ${error instanceof Error ? error.message : String(error)}`)
       ).catch(() => undefined)
-      return CuaDriverCapabilityConfig.parse({})
+      return getManagedCuaDriverService().configuration().catch(() => CuaDriverCapabilityConfig.parse({}))
     }),
     scheduleMcp: {
       settings,

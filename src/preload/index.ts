@@ -245,6 +245,15 @@ const baseApi = {
   relaunchForCuaDriverPermissions: () => ipcRenderer.invoke('tool:cua-driver:relaunch-for-permissions'),
   runCuaDriverSelfTest: () => ipcRenderer.invoke('tool:cua-driver:self-test'),
   completeCuaDriverSetup: () => ipcRenderer.invoke('tool:cua-driver:complete-setup'),
+  onCuaDriverStatusChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { status: import('../shared/managed-cua-driver').ManagedCuaDriverStatus; runtimeSynced?: boolean }) => {
+      listener(payload)
+    }
+    ipcRenderer.on('tool:cua-driver:status-changed', handler)
+    return () => {
+      ipcRenderer.removeListener('tool:cua-driver:status-changed', handler)
+    }
+  },
   onCuaDriverInterrupted: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: { threadId?: string; reason: 'hotkey' | 'mouse_override' | 'hud_stop' | 'hud_dismiss' | 'double_escape' }) => {
       listener(payload)

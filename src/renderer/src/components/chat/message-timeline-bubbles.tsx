@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, Check, ChevronDown, ChevronRight, Copy, Download, File, FileEdit, FolderSearch, ImageIcon, Loader2, MessageSquareQuote, PencilLine, Terminal, Video, Wrench } from 'lucide-react'
+import { AlertCircle, Check, ChevronDown, ChevronRight, Copy, Download, ExternalLink, File, FileEdit, FolderSearch, ImageIcon, Loader2, Maximize2, MessageSquareQuote, PencilLine, Terminal, Video, Wrench, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { AttachmentReference, ChatBlock, GeneratedFileReference, RuntimeDisclosureMetadata, ToolBlock, UserInputAnswer, UserInputQuestion } from '../../agent/types'
 import { extractUnifiedDiffText } from '../../lib/diff-stats'
 import { useChatStore } from '../../store/chat-store'
@@ -578,6 +578,172 @@ function useMediaPreviewUrls(
   return resolvedPreviewUrls
 }
 
+function ImageLightboxDialog({
+  open,
+  src,
+  title,
+  dimensions,
+  canSave,
+  saveBusy,
+  saveLabel,
+  canOpenDisk,
+  onClose,
+  onSaveAs,
+  onOpenDisk,
+  onRevealDisk
+}: {
+  open: boolean
+  src: string
+  title: string
+  dimensions?: string
+  canSave: boolean
+  saveBusy: boolean
+  saveLabel: string
+  canOpenDisk: boolean
+  onClose: () => void
+  onSaveAs: () => void
+  onOpenDisk: () => void
+  onRevealDisk: () => void
+}): ReactElement | null {
+  const { t } = useTranslation('common')
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const [zoom, setZoom] = useState(1)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (open) {
+      setZoom(1)
+      if (!dialog.open && typeof dialog.showModal === 'function') {
+        dialog.showModal()
+      }
+    } else if (dialog.open) {
+      dialog.close()
+    }
+  }, [open])
+
+  if (!open) return null
+
+  const handleBackdropClick = (event: React.MouseEvent<HTMLDialogElement>): void => {
+    const dialog = dialogRef.current
+    if (!dialog || event.target !== dialog) return
+    // Fallback for engines without declarative closedby="any" light-dismiss.
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const rect = dialog.getBoundingClientRect()
+      const inside =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width
+      if (!inside) {
+        onClose()
+      }
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      {...({ closedby: 'any' } as Record<string, string>)}
+      aria-label={title}
+      data-testid="generated-image-lightbox"
+      onClose={onClose}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+      onClick={handleBackdropClick}
+      className="m-auto flex max-h-[92vh] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-ds-border bg-ds-card p-0 text-ds-ink shadow-[0_24px_80px_rgba(15,23,42,0.45)] backdrop:bg-black/75 backdrop:backdrop-blur-xs"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-ds-border-muted bg-ds-card px-4 py-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] font-semibold text-ds-ink" title={title}>
+            {title}
+          </div>
+          {dimensions ? (
+            <div className="text-[11px] text-ds-muted">{dimensions}</div>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+            title={t('generatedImageZoomOut')}
+            aria-label={t('generatedImageZoomOut')}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ds-border-muted bg-ds-subtle text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+          >
+            <ZoomOut className="h-3.5 w-3.5" strokeWidth={1.9} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            title={t('generatedImageZoomReset')}
+            className="inline-flex h-8 min-w-[3.2rem] items-center justify-center rounded-lg border border-ds-border-muted bg-ds-subtle px-2 text-[11.5px] font-medium text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+            title={t('generatedImageZoomIn')}
+            aria-label={t('generatedImageZoomIn')}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ds-border-muted bg-ds-subtle text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+          >
+            <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.9} />
+          </button>
+          {canOpenDisk ? (
+            <>
+              <button
+                type="button"
+                onClick={onOpenDisk}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ds-border-muted bg-ds-subtle px-2.5 text-[12px] font-medium text-ds-ink transition hover:bg-ds-hover"
+              >
+                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} />
+                <span>{t('generatedFileOpen')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRevealDisk}
+                title={t('generatedFileReveal')}
+                aria-label={t('generatedFileReveal')}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ds-border-muted bg-ds-subtle text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+              >
+                <FolderSearch className="h-3.5 w-3.5" strokeWidth={1.9} />
+              </button>
+            </>
+          ) : null}
+          <button
+            type="button"
+            disabled={!canSave || saveBusy}
+            onClick={onSaveAs}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
+            <span>{saveLabel}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title={t('generatedImageClose')}
+            aria-label={t('generatedImageClose')}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ds-border-muted bg-ds-subtle text-ds-muted transition hover:bg-ds-hover hover:text-ds-ink"
+          >
+            <X className="h-4 w-4" strokeWidth={2} />
+          </button>
+        </div>
+      </div>
+      <div className="flex min-h-[260px] flex-1 items-center justify-center overflow-auto bg-zinc-950/90 p-4">
+        <img
+          src={src}
+          alt={title}
+          style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
+          className="max-h-[78vh] max-w-[88vw] rounded-md object-contain shadow-lg transition-transform duration-150"
+        />
+      </div>
+    </dialog>
+  )
+}
+
 function MediaPreviewTile({
   media,
   previewUrl,
@@ -593,6 +759,7 @@ function MediaPreviewTile({
   const globalWorkspaceRoot = useChatStore((s) => s.workspaceRoot)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [actionError, setActionError] = useState<string | null>(null)
+  const [lightboxOpen, setLightboxOpen] = useState(false)
   const title = mediaName(media, variant === 'user' ? t('composerAttachmentUnnamed') : undefined)
   const filePath = mediaPath(media)
   const owningWorkspaceRoot = resolveGeneratedFileWorkspaceRoot(
@@ -644,7 +811,7 @@ function MediaPreviewTile({
         ...(canUsePath && filePath ? { sourcePath: filePath } : {}),
         ...(canUsePath && owningWorkspaceRoot ? { workspaceRoot: owningWorkspaceRoot } : {}),
         ...(media.mimeType || data?.mimeType ? { mimeType: media.mimeType ?? data?.mimeType } : {}),
-        ...(data && !canUsePath ? { dataBase64: data.dataBase64 } : {})
+        ...(data ? { dataBase64: data.dataBase64 } : {})
       })
       if (result.ok) {
         setActionError(null)
@@ -676,8 +843,15 @@ function MediaPreviewTile({
     previewWorkspaceFile({ path: filePath, workspaceRoot: owningWorkspaceRoot })
   }
   const handleOpenInEditor = async (): Promise<void> => {
-    if (!filePath) return
+    if (!filePath) {
+      if (previewUrl && mediaIsImage(media)) setLightboxOpen(true)
+      return
+    }
     if (!owningWorkspaceRoot) {
+      if (previewUrl && mediaIsImage(media)) {
+        setLightboxOpen(true)
+        return
+      }
       setActionError(t('generatedFileWorkspaceUnavailable'))
       return
     }
@@ -687,7 +861,13 @@ function MediaPreviewTile({
       workspaceRoot: owningWorkspaceRoot
     })
     const message = generatedFileActionFailureMessage(result, t('generatedFileOpenFailed'))
-    if (message) setActionError(message)
+    if (message) {
+      if (previewUrl && mediaIsImage(media) && /file not found/i.test(message)) {
+        setLightboxOpen(true)
+        return
+      }
+      setActionError(message)
+    }
   }
   const handleReveal = async (): Promise<void> => {
     if (!filePath) return
@@ -714,25 +894,72 @@ function MediaPreviewTile({
       : <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
 
   if (previewUrl && mediaIsImage(media)) {
+    const dimensions =
+      typeof media.width === 'number' && typeof media.height === 'number' && media.width > 0 && media.height > 0
+        ? `${media.width} × ${media.height}`
+        : undefined
+    const canOpenDisk = Boolean(filePath && owningWorkspaceRoot)
     return (
-      <figure className={`${tileClass} relative`} title={title}>
-        <img src={previewUrl} alt={title} className={mediaClass} loading="lazy" />
-        <button
-          type="button"
-          onClick={() => void handleSaveAs()}
-          disabled={!canSave || saveState === 'saving'}
-          title={saveLabel}
-          aria-label={saveLabel}
-          className={iconButtonClass}
-        >
-          {saveIcon}
-        </button>
-        {actionError ? (
-          <figcaption className="absolute inset-x-2 bottom-2 rounded-md bg-red-950/85 px-2 py-1 text-[11px] text-white" role="alert">
-            {t('generatedFileActionFailed', { message: actionError })}
-          </figcaption>
-        ) : null}
-      </figure>
+      <>
+        <figure className={`${tileClass} group relative`} title={title}>
+          <button
+            type="button"
+            data-testid="generated-image-open-btn"
+            onClick={() => setLightboxOpen(true)}
+            aria-label={`${t('generatedImageInspect')}: ${title}`}
+            className="block h-full w-full cursor-zoom-in border-0 bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <img src={previewUrl} alt={title} className={mediaClass} loading="lazy" />
+          </button>
+          <div className="absolute right-2 top-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(true)}
+              title={t('generatedImageInspect')}
+              aria-label={t('generatedImageInspect')}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-ds-border-muted bg-ds-card/92 text-ds-muted shadow-sm backdrop-blur transition hover:bg-ds-hover hover:text-ds-ink"
+            >
+              <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.9} />
+            </button>
+            <button
+              type="button"
+              data-testid="generated-image-download-btn"
+              onClick={() => void handleSaveAs()}
+              disabled={!canSave || saveState === 'saving'}
+              title={saveLabel}
+              aria-label={saveLabel}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-ds-border-muted bg-ds-card/92 text-ds-muted shadow-sm backdrop-blur transition hover:bg-ds-hover hover:text-ds-ink disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saveIcon}
+            </button>
+          </div>
+          {variant === 'conversation' && !actionError ? (
+            <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/70 via-black/35 to-transparent px-2.5 pb-2 pt-5 text-[11px] text-white opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+              <span className="min-w-0 truncate font-medium">{title}</span>
+              {dimensions ? <span className="shrink-0 opacity-85">{dimensions}</span> : null}
+            </figcaption>
+          ) : null}
+          {actionError ? (
+            <figcaption className="absolute inset-x-2 bottom-2 rounded-md bg-red-950/85 px-2 py-1 text-[11px] text-white" role="alert">
+              {t('generatedFileActionFailed', { message: actionError })}
+            </figcaption>
+          ) : null}
+        </figure>
+        <ImageLightboxDialog
+          open={lightboxOpen}
+          src={previewUrl}
+          title={title}
+          dimensions={dimensions}
+          canSave={canSave}
+          saveBusy={saveState === 'saving'}
+          saveLabel={saveLabel}
+          canOpenDisk={canOpenDisk}
+          onClose={() => setLightboxOpen(false)}
+          onSaveAs={() => void handleSaveAs()}
+          onOpenDisk={() => void handleOpenInEditor()}
+          onRevealDisk={() => void handleReveal()}
+        />
+      </>
     )
   }
 

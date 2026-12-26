@@ -237,25 +237,27 @@ export function buildImageGenToolProviders(
     ? [
         `Active provider: MiniMax (${model}).`,
         `Hard limit: prompt MUST be under ${MINIMAX_MAX_PROMPT_CHARS} characters (keep under 1200 chars).`,
-        'IMPORTANT quality rule: MiniMax image-01 cannot reliably render Chinese text or dense infographic labels and will invent garbled pseudo-English text if asked for infographics, charts, diagrams, or labeled badges.',
-        'For MiniMax image-01, ONLY generate clean text-free visual scenes/covers/editorial illustrations with ZERO words, ZERO labels, ZERO numbers, and NEVER include words like "infographic", "diagram", "chart", "label", or "caption" in the prompt.',
+        'IMPORTANT capability boundary: MiniMax image-01 is a text-to-image model whose subject_reference ONLY supports human portrait faces (character) — it CANNOT reliably perform architecture/landscape/product photo-to-poster redesign or render Chinese poster typography, and will invent garbled pseudo-English text if asked for infographics, charts, diagrams, posters with text, or labeled badges.',
+        'For MiniMax image-01: ONLY generate clean text-free visual scenes/covers/editorial illustrations with ZERO words, ZERO labels, ZERO numbers, and NEVER include words like "infographic", "diagram", "chart", "label", or "caption" in the prompt.',
+        'If the user uploads architecture/landscape/product photos asking for Xiaohongshu-style photo-to-poster redesign or Chinese typography while MiniMax image-01 is active, do NOT waste turns hallucinating unrelated cartoons or running multi-step Python compositing loops that delete output images — explain honestly that MiniMax image-01 does not support non-portrait image-to-image or Chinese poster typography and recommend switching with 1 click in Settings → Image Generation to Doubao Seedream (火山方舟), Qwen-Image / Wan (阿里云百炼), or Gemini Nano Banana.',
         'If the user needs a Chinese infographic, formula breakdown, cost table diagram, or technical flowchart with exact Chinese text, author a clean vector .svg file directly instead of calling generate_image with MiniMax.'
       ].join(' ')
     : isHighTextCapability
       ? [
-          `Active provider: ${model} (${protocol}), capable of crisp typography and structured editorial illustrations.`,
-          'When rendering text in an image, keep labels concise (<= 25 Chinese characters total), wrap exact text in quotation marks, and avoid dense paragraphs.'
+          `Active provider: ${model} (${protocol}), capable of high-fidelity image-to-image (pass user-uploaded photo IDs via reference_attachment_ids) and crisp typography.`,
+          'When rendering text in an image, keep labels concise (<= 25 Chinese characters total), wrap exact text in quotation marks, and avoid dense paragraphs.',
+          'Never delete or rename generated image files returned by generate_image so the user can always open and download every deliverable card directly.'
         ].join(' ')
-      : 'Keep any embedded text minimal and short to avoid garbled typography.'
+      : 'Keep any embedded text minimal and short to avoid garbled typography. Never delete or rename generated image files returned by generate_image.'
 
   const tool = LocalToolHost.defineTool({
     name: 'generate_image',
     description: [
-      'Generate an image from a text prompt using the configured image provider.',
+      'Generate or transform an image using the configured image provider.',
       providerGuidance,
-      'Optionally pass reference_image_paths (image files inside the workspace) to guide the result (image-to-image).',
-      `The generated image is saved under ${GENERATED_IMAGE_DIR}/ (or output_path) in the workspace and returned with inline visual preview so vision-capable models can inspect it directly.`,
-      'Generates exactly one image per call; call again for variations.'
+      'For image-to-image / photo-to-poster tasks using user-uploaded chat photos, pass their attachment IDs via reference_attachment_ids (or pass workspace files via reference_image_paths).',
+      `The generated image is saved under ${GENERATED_IMAGE_DIR}/ (or output_path) in the workspace and returned with inline visual preview so vision-capable models can inspect it directly. Never delete saved output files afterwards.`,
+      'Generates exactly one image per call; call again for variations or additional photos.'
     ].join(' '),
     inputSchema: {
       type: 'object',
@@ -263,11 +265,17 @@ export function buildImageGenToolProviders(
         prompt: { type: 'string', description: 'Detailed description of the image to generate' },
         aspect_ratio: { type: 'string', enum: [...ASPECT_RATIOS] },
         image_size: { type: 'string', enum: Object.keys(SIZE_TIERS), description: 'Resolution tier, defaults to 1K' },
+        reference_attachment_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          maxItems: config.maxReferenceImages,
+          description: 'Attachment IDs (att_...) of user-uploaded images in this thread for image-to-image guidance'
+        },
         reference_image_paths: {
           type: 'array',
           items: { type: 'string' },
           maxItems: config.maxReferenceImages,
-          description: 'Workspace-relative paths of reference images for image-to-image guidance'
+          description: 'Workspace-relative paths (or att_... attachment IDs) of reference images for image-to-image guidance'
         },
         output_path: {
           type: 'string',
@@ -298,7 +306,12 @@ export function buildImageGenToolProviders(
       const references = await collectReferenceImages(
         args.reference_image_paths,
         context.workspace,
-        config.maxReferenceImages
+        config.maxReferenceImages,
+        {
+          attachmentIds: args.reference_attachment_ids,
+          attachmentStore: options.attachmentStore,
+          threadId: context.threadId
+        }
       )
       if ('error' in references) return references.error
 
@@ -449,24 +462,81 @@ type ReferenceError = { error: { output: unknown; isError: true } }
 export async function collectReferenceImages(
   value: unknown,
   workspace: string,
-  maxCount: number
+  maxCount: number,
+  extra?: {
+    attachmentIds?: unknown
+    attachmentStore?: AttachmentStore
+    threadId?: string
+  }
 ): Promise<ReferenceImages | ReferenceError> {
-  if (value === undefined || value === null) return { images: [] }
-  if (!Array.isArray(value)) {
+  if (value !== undefined && value !== null && !Array.isArray(value)) {
     return { error: toolError('invalid_reference_path', 'reference_image_paths must be an array of strings') }
   }
-  const paths = value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
-  if (paths.length > maxCount) {
+  if (extra?.attachmentIds !== undefined && extra.attachmentIds !== null && !Array.isArray(extra.attachmentIds)) {
+    return { error: toolError('invalid_reference_path', 'reference_attachment_ids must be an array of strings') }
+  }
+
+  const rawPaths = Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0).map((s) => s.trim())
+    : []
+  const explicitAttachmentIds = Array.isArray(extra?.attachmentIds)
+    ? extra.attachmentIds.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0).map((s) => s.trim())
+    : []
+
+  const attachmentIdRe = /^att_[a-f0-9]{24}$/i
+  const attachmentIds: string[] = [...explicitAttachmentIds]
+  const workspacePaths: string[] = []
+  for (const rawPath of rawPaths) {
+    if (attachmentIdRe.test(rawPath)) {
+      attachmentIds.push(rawPath)
+    } else {
+      workspacePaths.push(rawPath)
+    }
+  }
+
+  const uniqueAttachmentIds = [...new Set(attachmentIds)]
+  if (workspacePaths.length + uniqueAttachmentIds.length === 0) return { images: [] }
+  if (workspacePaths.length + uniqueAttachmentIds.length > maxCount) {
     return { error: toolError('invalid_reference_path', `at most ${maxCount} reference images are allowed`) }
   }
+
   const images: ReferenceImages['images'] = []
+  for (const attachmentId of uniqueAttachmentIds) {
+    if (!extra?.attachmentStore) {
+      return { error: toolError('invalid_reference_path', `attachment store is unavailable for ${attachmentId}`) }
+    }
+    let resolvedAttachment: Awaited<ReturnType<AttachmentStore['resolveContent']>>
+    try {
+      resolvedAttachment = await extra.attachmentStore.resolveContent(attachmentId, {
+        ...(extra.threadId ? { threadId: extra.threadId } : {}),
+        ...(workspace ? { workspace } : {})
+      })
+    } catch {
+      return { error: toolError('invalid_reference_path', `reference attachment not found or unauthorized: ${attachmentId}`) }
+    }
+    if (resolvedAttachment.data.byteLength > MAX_REFERENCE_IMAGE_BYTES) {
+      return { error: toolError('invalid_reference_path', `reference image exceeds ${MAX_REFERENCE_IMAGE_BYTES} byte limit: ${attachmentId}`) }
+    }
+    const detected = detectImage(resolvedAttachment.data)
+    if (!detected || !REFERENCE_MIME_TYPES.has(detected.mimeType)) {
+      return { error: toolError('invalid_reference_path', `reference attachment must be png, jpeg, or webp: ${attachmentId}`) }
+    }
+    images.push({
+      name: resolvedAttachment.name || `${attachmentId}.png`,
+      mimeType: detected.mimeType,
+      data: resolvedAttachment.data
+    })
+  }
+
+  if (workspacePaths.length === 0) return { images }
+
   let canonicalWorkspace: string
   try {
     canonicalWorkspace = await realpath(resolve(workspace))
   } catch {
     return { error: toolError('invalid_reference_path', 'workspace root is unavailable') }
   }
-  for (const rawPath of paths) {
+  for (const rawPath of workspacePaths) {
     const workspacePath = resolve(workspace)
     const resolved = resolve(workspacePath, rawPath)
     const rel = relative(workspacePath, resolved)
@@ -679,12 +749,13 @@ export class OpenAiCompatImageClient implements ImageGenClient {
 
   async generate(request: ImageGenRequest): Promise<GeneratedImage> {
     const isSeedream = /seedream/i.test(request.model) || /volces\.com/i.test(this.baseUrl)
+    const effectiveSize = request.size ?? (isSeedream ? SEEDREAM_2K_SIZES['1:1'] : undefined)
     const body = (includeResponseFormat: boolean) =>
       JSON.stringify({
         model: request.model,
         prompt: request.prompt,
         n: 1,
-        ...(request.size ? { size: request.size } : {}),
+        ...(effectiveSize ? { size: effectiveSize } : {}),
         ...(isSeedream ? { watermark: false } : {}),
         ...(includeResponseFormat ? { response_format: isSeedream ? 'url' : 'b64_json' } : {})
       })
@@ -699,6 +770,33 @@ export class OpenAiCompatImageClient implements ImageGenClient {
   }
 
   async edit(request: ImageGenEditRequest): Promise<GeneratedImage> {
+    const isSeedream = /seedream/i.test(request.model) || /volces\.com/i.test(this.baseUrl)
+    if (isSeedream) {
+      // Volcengine Ark Seedream performs image-to-image natively on JSON POST /images/generations
+      // with `image` (single data URI or array of data URIs), NOT OpenAI multipart /images/edits.
+      const encodedImages = request.images.map(
+        (image) => `data:${image.mimeType};base64,${image.data.toString('base64')}`
+      )
+      const effectiveSize = request.size ?? SEEDREAM_2K_SIZES['1:1']
+      const body = (includeResponseFormat: boolean) =>
+        JSON.stringify({
+          model: request.model,
+          prompt: request.prompt,
+          image: encodedImages.length === 1 ? encodedImages[0] : encodedImages,
+          n: 1,
+          size: effectiveSize,
+          watermark: false,
+          ...(includeResponseFormat ? { response_format: 'url' } : {})
+        })
+      return this.requestImage(
+        openaiImageEndpointUrl(this.baseUrl, 'generations'),
+        (includeResponseFormat) => ({
+          headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
+          body: body(includeResponseFormat)
+        }),
+        request
+      )
+    }
     const buildForm = (includeResponseFormat: boolean) => {
       const form = new FormData()
       form.set('model', request.model)
@@ -827,8 +925,11 @@ export class MiniMaxImageClient implements ImageGenClient {
     const statusCode = payload.base_resp?.status_code
     if (typeof statusCode === 'number' && statusCode !== 0) {
       const msg = payload.base_resp?.status_msg ?? 'unknown error'
-      if ('subject_reference' in body && /subject_reference|not support|unsupported|invalid.*reference/i.test(msg)) {
-        throw new ImageGenHttpError(501, `MiniMax subject_reference unsupported (${statusCode}): ${msg}`)
+      if ('subject_reference' in body && /subject_reference|face|character|not support|unsupported|invalid.*reference/i.test(msg)) {
+        throw new ImageGenHttpError(
+          501,
+          `MiniMax image-01 subject_reference only supports human portrait faces (${statusCode}: ${msg}). For architecture/landscape/product photo-to-poster redesign, switch to Doubao Seedream, Qwen-Image/Wan, or Gemini Nano Banana in Settings → Image Generation.`
+        )
       }
       throw new Error(`MiniMax image provider failed (${statusCode}): ${msg}`)
     }

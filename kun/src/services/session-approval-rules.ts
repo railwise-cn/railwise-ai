@@ -122,6 +122,31 @@ export class SessionApprovalStore {
     return Boolean(rules?.some((rule) => rule.kind === 'session'))
   }
 
+  getRules(threadId: string): SessionApprovalRule[] {
+    const rules = this.rulesByThread.get(threadId.trim())
+    return rules ? rules.map((rule) => ({ ...rule })) : []
+  }
+
+  hydrate(entries: Record<string, readonly SessionApprovalRule[]>): void {
+    this.rulesByThread.clear()
+    for (const [rawId, rules] of Object.entries(entries)) {
+      const id = rawId.trim()
+      if (!id || !Array.isArray(rules) || rules.length === 0) continue
+      const valid = rules.filter((rule): rule is SessionApprovalRule => {
+        if (!rule || typeof rule !== 'object') return false
+        if (rule.kind === 'session') return typeof rule.grantedAt === 'string'
+        if (rule.kind === 'tool') return typeof rule.toolName === 'string' && typeof rule.grantedAt === 'string'
+        if (rule.kind === 'command_prefix') {
+          return typeof rule.toolName === 'string' && typeof rule.prefix === 'string' && typeof rule.grantedAt === 'string'
+        }
+        return false
+      })
+      if (valid.length > 0) {
+        this.rulesByThread.set(id, valid.map((rule) => ({ ...rule })))
+      }
+    }
+  }
+
   recordFromApproval(
     approval: Pick<ApprovalRequest, 'threadId' | 'toolName' | 'summary'>,
     scope: ApprovalScope,

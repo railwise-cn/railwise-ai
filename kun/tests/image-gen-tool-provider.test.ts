@@ -12,6 +12,7 @@ import {
 } from '../src/adapters/tool/image-gen-tool-provider.js'
 import { FileAttachmentStore } from '../src/attachments/attachment-store.js'
 import {
+  AttachmentsCapabilityConfig,
   buildRuntimeCapabilityManifest,
   KunCapabilitiesConfig
 } from '../src/contracts/capabilities.js'
@@ -546,6 +547,55 @@ describe('Image gen tool provider', () => {
       expect(ok.item.images).toHaveLength(1)
       expect(existsSync(ok.item.images![0].path)).toBe(true)
     }
+  })
+
+  it('resolves reference_attachment_ids and performs native Seedream JSON image-to-image on /images/generations', async () => {
+    const requests: Array<{ url: string; body?: string }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+      requests.push({ url: String(url), body: typeof init?.body === 'string' ? init.body : undefined })
+      return new Response(JSON.stringify({
+        data: [{ b64_json: png(1728, 2304).toString('base64') }]
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+
+    const attachmentStore = new FileAttachmentStore({
+      rootDir: join(workspace, '.attachments-ref'),
+      config: AttachmentsCapabilityConfig.parse({ enabled: true })
+    })
+    const uploaded = await attachmentStore.create({
+      name: 'ningbo-gate.png',
+      data: png(800, 600),
+      mimeType: 'image/png',
+      threadId: 'thr_1',
+      workspace
+    })
+
+    const built = buildImageGenToolProviders({
+      ...imageGenConfig(),
+      protocol: 'openai-images',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+      model: 'doubao-seedream-4-5-251128'
+    }, { attachmentStore })
+    const host = new LocalToolHost({ registry: new CapabilityRegistry(built.providers) })
+
+    const res = await host.execute({
+      callId: 'call_seedream_i2i',
+      toolName: 'generate_image',
+      arguments: {
+        prompt: '将照片中的古城楼重构为极简暖米色设计海报，标题 "城阙晨光"',
+        aspect_ratio: '3:4',
+        reference_attachment_ids: [uploaded.id]
+      }
+    }, buildContext())
+
+    expect(res.item).toMatchObject({ kind: 'tool_result', isError: false })
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe('https://ark.cn-beijing.volces.com/api/v3/images/generations')
+    const parsed = JSON.parse(requests[0].body!) as { image?: string; watermark?: boolean; size?: string; model?: string }
+    expect(parsed.model).toBe('doubao-seedream-4-5-251128')
+    expect(parsed.watermark).toBe(false)
+    expect(parsed.size).toBe('1728x2304')
+    expect(parsed.image).toMatch(/^data:image\/png;base64,/)
   })
 })
 

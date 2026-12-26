@@ -103,7 +103,7 @@ import {
 import { CuaLiveControlBar } from './CuaLiveControlBar'
 import { CuaComposerPopover } from './CuaComposerPopover'
 import { CuaSetupWizardModal, CUA_WIZARD_RESUME_STORAGE_KEY } from '../connectors/CuaSetupWizardModal'
-import type { ManagedCuaDriverStatus } from '@shared/managed-cua-driver'
+import { cuaDriverStatusStore, useCuaDriverStatus } from '../../lib/cua-driver-status-store'
 import {
   type ComposerExecutionSettings
 } from './FloatingComposerExecutionPicker'
@@ -809,59 +809,125 @@ export function FloatingComposer({
   const [sessionAutoApproveBusy, setSessionAutoApproveBusy] = useState(false)
   const [cuaPopoverOpen, setCuaPopoverOpen] = useState(false)
   const [cuaWizardOpen, setCuaWizardOpen] = useState(false)
-  const [cuaDriverStatus, setCuaDriverStatus] = useState<ManagedCuaDriverStatus>()
-  const [cuaRuntimeSynced, setCuaRuntimeSynced] = useState(true)
+  const { status: cuaDriverStatus, runtimeSynced: cuaRuntimeSynced, initialized: cuaStatusInitialized } = useCuaDriverStatus()
 
   const showCuaComposerButton = !compact && (route === 'chat' || route === 'engineering')
   useEffect(() => {
     if (!showCuaComposerButton) return
-    let active = true
-    void window.workwise?.diagnoseCuaDriver?.()
-      .then((res) => {
-        if (!active) return
-        if (res?.status) setCuaDriverStatus(res.status)
-        if (typeof res?.runtimeSynced === 'boolean') {
-          setCuaRuntimeSynced(res.runtimeSynced)
-        } else if (res) {
-          setCuaRuntimeSynced(res.ok !== false)
-        }
-      })
-      .catch(() => {
-        if (active && runtimeReady) setCuaRuntimeSynced(false)
-      })
+    if (!cuaStatusInitialized || (runtimeReady && !cuaRuntimeSynced)) {
+      void cuaDriverStatusStore.refresh().catch(() => undefined)
+    }
     try {
       if (window.localStorage.getItem(CUA_WIZARD_RESUME_STORAGE_KEY)) {
         setCuaWizardOpen(true)
       }
     } catch { /* ignore */ }
-    return () => { active = false }
-  }, [showCuaComposerButton, runtimeReady])
+  }, [showCuaComposerButton, runtimeReady, cuaStatusInitialized, cuaRuntimeSynced])
+  const SESSION_AUTO_APPROVE_PREF_KEY = 'railwise:session-auto-approve-pref'
+  const readStickyAutoApprovePref = (): 'on' | 'off' | null => {
+    try {
+      const value = window.localStorage.getItem(SESSION_AUTO_APPROVE_PREF_KEY)
+      return value === 'on' || value === 'off' ? value : null
+    } catch {
+      return null
+    }
+  }
+  const writeStickyAutoApprovePref = (enabled: boolean): void => {
+    try {
+      window.localStorage.setItem(SESSION_AUTO_APPROVE_PREF_KEY, enabled ? 'on' : 'off')
+    } catch { /* ignore */ }
+  }
+  const manualAutoApproveDisabledThreadsRef = useRef<Set<string>>(new Set())
+  const executionApprovalPolicy = executionSettings?.approvalPolicy
+
   useEffect(() => {
     let active = true
     if (!runtimeReady || !activeThreadId || typeof window.workwise?.runtimeRequest !== 'function') {
       setSessionAutoApprove(false)
       return
     }
-    void window.workwise
-      .runtimeRequest(`/v1/threads/${encodeURIComponent(activeThreadId)}/session-approvals`, 'GET')
-      .then((res) => {
+    const syncThreadSessionApproval = async (): Promise<void> => {
+      try {
+        const res = await window.workwise.runtimeRequest(
+          `/v1/threads/${encodeURIComponent(activeThreadId)}/session-approvals`,
+          'GET'
+        )
         if (!active || !res.ok) return
         const parsed = JSON.parse(res.body) as { allowAll?: boolean }
-        setSessionAutoApprove(Boolean(parsed.allowAll))
-      })
-      .catch(() => undefined)
+        if (parsed.allowAll) {
+          setSessionAutoApprove(true)
+          return
+        }
+        const stickyPref = readStickyAutoApprovePref()
+        const shouldAutoEnable =
+          !manualAutoApproveDisabledThreadsRef.current.has(activeThreadId) &&
+          (stickyPref === 'on' || (stickyPref === null && executionApprovalPolicy === 'auto'))
+        if (shouldAutoEnable) {
+          const postRes = await window.workwise.runtimeRequest(
+            `/v1/threads/${encodeURIComponent(activeThreadId)}/session-approvals`,
+            'POST',
+            JSON.stringify({ allowAll: true })
+          )
+          if (!active) return
+          if (postRes.ok) {
+            const postParsed = (() => {
+              try {
+                return JSON.parse(postRes.body) as { allowAll?: boolean }
+              } catch {
+                return { allowAll: true }
+              }
+            })()
+            setSessionAutoApprove(postParsed.allowAll !== false)
+            return
+          }
+        }
+        setSessionAutoApprove(false)
+      } catch {
+        /* ignore network hiccup */
+      }
+    }
+    void syncThreadSessionApproval()
     const onChanged = (event: Event): void => {
       const detail = (event as CustomEvent<{ threadId?: string | null; allowAll?: boolean }>).detail
       if (detail?.threadId && detail.threadId === activeThreadId && typeof detail.allowAll === 'boolean') {
+        if (detail.allowAll) {
+          manualAutoApproveDisabledThreadsRef.current.delete(activeThreadId)
+        } else {
+          manualAutoApproveDisabledThreadsRef.current.add(activeThreadId)
+        }
         setSessionAutoApprove(detail.allowAll)
       }
     }
+    const onGlobalChanged = (event: Event): void => {
+      const detail = (event as CustomEvent<{ allowAll?: boolean }>).detail
+      if (typeof detail?.allowAll !== 'boolean') return
+      const next = detail.allowAll
+      if (next) {
+        manualAutoApproveDisabledThreadsRef.current.delete(activeThreadId)
+      } else {
+        manualAutoApproveDisabledThreadsRef.current.add(activeThreadId)
+      }
+      void window.workwise.runtimeRequest(
+        `/v1/threads/${encodeURIComponent(activeThreadId)}/session-approvals`,
+        'POST',
+        JSON.stringify({ allowAll: next })
+      ).then((res) => {
+        if (active && res.ok) setSessionAutoApprove(next)
+      }).catch(() => undefined)
+    }
+    const onWindowFocus = (): void => {
+      void syncThreadSessionApproval()
+    }
     window.addEventListener('railwise:session-approval-changed', onChanged)
+    window.addEventListener('railwise:global-auto-approve-changed', onGlobalChanged)
+    window.addEventListener('focus', onWindowFocus)
     return () => {
       active = false
       window.removeEventListener('railwise:session-approval-changed', onChanged)
+      window.removeEventListener('railwise:global-auto-approve-changed', onGlobalChanged)
+      window.removeEventListener('focus', onWindowFocus)
     }
-  }, [activeThreadId, runtimeReady])
+  }, [activeThreadId, runtimeReady, executionApprovalPolicy])
   const toggleSessionAutoApprove = async (): Promise<void> => {
     if (!runtimeReady || !activeThreadId || sessionAutoApproveBusy || typeof window.workwise?.runtimeRequest !== 'function') return
     const next = !sessionAutoApprove
@@ -880,7 +946,14 @@ export function FloatingComposer({
             return {}
           }
         })()
-        setSessionAutoApprove(typeof parsed.allowAll === 'boolean' ? parsed.allowAll : next)
+        const resolvedAllowAll = typeof parsed.allowAll === 'boolean' ? parsed.allowAll : next
+        if (resolvedAllowAll) {
+          manualAutoApproveDisabledThreadsRef.current.delete(activeThreadId)
+        } else {
+          manualAutoApproveDisabledThreadsRef.current.add(activeThreadId)
+        }
+        writeStickyAutoApprovePref(resolvedAllowAll)
+        setSessionAutoApprove(resolvedAllowAll)
         const resolvedIds = Array.isArray(parsed.resolvedApprovalIds) ? new Set(parsed.resolvedApprovalIds) : null
         if (next && resolvedIds && resolvedIds.size > 0) {
           useChatStore.setState((s) => ({
@@ -1853,8 +1926,7 @@ export function FloatingComposer({
         selectedModel={composerModel}
         cuaDriverStatus={cuaDriverStatus}
         onDriverStatusChanged={(next) => {
-          setCuaDriverStatus(next)
-          setCuaRuntimeSynced(true)
+          cuaDriverStatusStore.applyStatus(next, true)
         }}
         onSwitchToVisionModel={onComposerModelChange ? () => { onComposerModelChange('deepseek-flash') } : undefined}
         onOpenSetupWizard={() => setCuaWizardOpen(true)}
@@ -1869,8 +1941,7 @@ export function FloatingComposer({
           status={cuaDriverStatus}
           onClose={() => setCuaPopoverOpen(false)}
           onStatusChanged={(next) => {
-            setCuaDriverStatus(next)
-            setCuaRuntimeSynced(true)
+            cuaDriverStatusStore.applyStatus(next, true)
           }}
           onOpenPermissionGuide={() => setCuaWizardOpen(true)}
         />
@@ -2491,12 +2562,9 @@ export function FloatingComposer({
                     {showCuaComposerButton ? (() => {
                       const cuaReady = Boolean(
                         cuaDriverStatus?.enabled &&
-                        cuaDriverStatus.state === 'ready' &&
-                        (!runtimeReady || cuaRuntimeSynced)
+                        cuaDriverStatus.state === 'ready'
                       )
-                      const cuaNeedsPerm =
-                        cuaDriverStatus?.state === 'needs_permissions' ||
-                        Boolean(runtimeReady && cuaDriverStatus?.enabled && cuaDriverStatus.state === 'ready' && !cuaRuntimeSynced)
+                      const cuaNeedsPerm = cuaDriverStatus?.state === 'needs_permissions'
                       return (
                         <button
                           type="button"
@@ -2833,7 +2901,7 @@ export function FloatingComposer({
         open={cuaWizardOpen}
         initialStatus={cuaDriverStatus}
         onClose={() => setCuaWizardOpen(false)}
-        onReadyChanged={(next) => setCuaDriverStatus(next)}
+        onReadyChanged={(next) => cuaDriverStatusStore.applyStatus(next, true)}
       />
     </div>
   )

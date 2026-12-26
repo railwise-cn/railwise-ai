@@ -595,9 +595,16 @@ async function saveWorkspaceFileAs(
 ): Promise<WorkspaceFileSaveAsResult> {
   const request = parseIpcPayload('file:save-as', workspaceFileSaveAsPayloadSchema, payload)
   try {
-    const sourcePath = request.sourcePath
-      ? await resolveOpenTargetPath(request.sourcePath, request.workspaceRoot, { allowBasenameFallback: false })
-      : ''
+    let sourcePath = ''
+    if (request.sourcePath) {
+      try {
+        sourcePath = await resolveOpenTargetPath(request.sourcePath, request.workspaceRoot, {
+          allowBasenameFallback: true
+        })
+      } catch (error) {
+        if (!request.dataBase64) throw error
+      }
+    }
     const fileName = safeSaveAsFileName(request.suggestedName || (sourcePath ? basename(sourcePath) : undefined))
     const defaultPath = request.workspaceRoot?.trim()
       ? join(expandHomePath(request.workspaceRoot), fileName)
@@ -2048,16 +2055,28 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     }
   })
 
+  const broadcastCuaStatus = (
+    status: import('../../shared/managed-cua-driver').ManagedCuaDriverStatus,
+    runtimeSynced: boolean
+  ): void => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('tool:cua-driver:status-changed', { status, runtimeSynced })
+      }
+    }
+  }
   const refreshCua = async (result: import('../../shared/managed-cua-driver').ManagedCuaDriverResult) => {
     const { permissions: _permissions, systemInstallation: _sys, ...status } = result.status
     getCuaOverlayService().setEnabled(status.enabled && status.showVisualOverlay)
     try {
       await options.refreshCuaDriver?.(status)
+      broadcastCuaStatus(result.status, true)
       return { ...result, runtimeSynced: true }
     } catch (error) {
       logError('cua-driver', 'Failed to refresh CUA Driver in Runtime', {
         message: error instanceof Error ? error.message : String(error)
       })
+      broadcastCuaStatus(result.status, false)
       return {
         ...result,
         ok: false,

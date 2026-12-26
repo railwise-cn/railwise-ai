@@ -9,10 +9,33 @@ import { SessionApprovalStore, type ApprovalScope } from '../services/session-ap
 export class PersistentApprovalGate implements ApprovalGate {
   private readonly resolvers = new Map<string, { promise: Promise<'allow' | 'deny'>; resolve: (decision: 'allow' | 'deny') => void }>()
   private readonly sessionRules = new SessionApprovalStore()
-  constructor(private readonly repository: TaskRunRepository, private readonly nowIso: () => string) {}
+  constructor(private readonly repository: TaskRunRepository, private readonly nowIso: () => string) {
+    this.sessionRules.hydrate(this.repository.loadSessionApprovalRules())
+  }
+
+  private persistSessionRules(threadIds: readonly string[], now: string): void {
+    for (const rawId of new Set(threadIds)) {
+      const id = rawId.trim()
+      if (!id) continue
+      this.repository.saveSessionApprovalRules(id, this.sessionRules.getRules(id), now)
+    }
+  }
+
+  private relatedOriginThreadIds(threadId: string, owner?: TaskRun | null): string[] {
+    const origins = new Set<string>()
+    if (owner?.originThreadId && owner.originThreadId !== threadId) {
+      origins.add(owner.originThreadId)
+    }
+    for (const id of this.repository.findOriginThreadIds(threadId)) {
+      if (id !== threadId) origins.add(id)
+    }
+    return [...origins]
+  }
 
   setSessionAllowAll(threadId: string, enabled: boolean): ApprovalRequest[] {
-    this.sessionRules.setSessionAllowAll(threadId, enabled, this.nowIso())
+    const now = this.nowIso()
+    this.sessionRules.setSessionAllowAll(threadId, enabled, now)
+    this.persistSessionRules([threadId], now)
     if (!enabled) return []
     return this.resolveMatchingPendingForThread(threadId)
   }
@@ -20,12 +43,14 @@ export class PersistentApprovalGate implements ApprovalGate {
   isSessionAllowAll(threadId: string): boolean {
     if (this.sessionRules.isSessionAllowAll(threadId)) return true
     const owner = this.repository.findActiveByThread(threadId)
-    return Boolean(owner?.originThreadId && this.sessionRules.isSessionAllowAll(owner.originThreadId))
+    return this.relatedOriginThreadIds(threadId, owner).some((originId) =>
+      this.sessionRules.isSessionAllowAll(originId)
+    )
   }
 
   autoAllowIfMatched(approval: ApprovalRequest): boolean {
     const owner = this.repository.findByTurn(approval.turnId) ?? this.repository.findActiveByThread(approval.threadId)
-    const extraThreads = owner?.originThreadId && owner.originThreadId !== approval.threadId ? [owner.originThreadId] : []
+    const extraThreads = this.relatedOriginThreadIds(approval.threadId, owner)
     const matched = this.sessionRules.matches(approval, extraThreads)
     if (!matched) return false
     const now = this.nowIso()
@@ -130,8 +155,9 @@ export class PersistentApprovalGate implements ApprovalGate {
       }
     })
     if (decision === 'allow' && approval && scope !== 'once') {
-      const extraThreads = owner?.originThreadId && owner.originThreadId !== approval.threadId ? [owner.originThreadId] : []
+      const extraThreads = this.relatedOriginThreadIds(approval.threadId, owner)
       this.sessionRules.recordFromApproval(approval, scope, extraThreads, now)
+      this.persistSessionRules([approval.threadId, ...extraThreads], now)
       const siblings = this.resolveMatchingPendingForThread(approval.threadId, extraThreads)
       if (siblings.length > 0) this.autoResolvedByTrigger.set(id, siblings)
     }

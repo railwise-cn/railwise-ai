@@ -237,6 +237,8 @@ export function parseCuaApprovalSummary(summary: string): { text: string; meta?:
 const CUA_EXPLANATORY_RE = /^(?:如何|怎么|怎样|什么是|介绍|解释|how\s+to\b|what\s+is\b)/i
 const CUA_NEGATED_CLAUSE_RE = /(?:不要|不用|不使用|别用|无需|禁止|\bdo\s+not\s+use\b|\bdon['’]t\s+use\b|\bwithout\b)\s*(?:使用|用|通过)?\s*(?:\bcua\b|电脑操控|桌面操控|computer\s*use)/gi
 const CUA_EXPLICIT_INTENT_RE = /(?:\bcua\b|电脑操控|桌面操控|computer\s*use)/i
+const CUA_DESKTOP_ACTION_RE = /(?:画画|画一[匹幅张个只头条座棵朵]|画板|画图|画布|小画家|jspaint|无边记|mspaint|打开.{0,12}(?:软件|应用|程序|浏览器|网页|页面|游戏|画图|记事本|计算器|微信|钉钉|飞书|桌面|chrome|edge|safari|excel|word|ppt|wps|cad|autocad|finder|访达|资源管理器)|键鼠|截屏|截图看看桌面|看[一下]*桌面|桌面窗口|桌面操作|操作(?:桌面|电脑|窗口|屏幕|软件|应用)|切到.{0,10}窗口|点击.{0,10}(?:屏幕|窗口|桌面|按钮|图标)|control\s+(?:my\s+)?(?:desktop|screen|computer|mouse|keyboard)|operate\s+(?:the\s+)?(?:desktop|app|window)|take\s+a?\s*screenshot\s+of\s+(?:the\s+)?(?:desktop|screen)|open\s+(?:chrome|edge|safari|paint|freeform|notepad|calculator|excel|word|wechat|dingtalk|finder)\b)/i
+const CUA_CONTINUATION_RE = /(?:画|打开|看看|在哪|屏幕|窗口|页面|浏览器|画布|画板|继续|重画|修改|补笔|点击|操作|拖动|拖拽|输入|按下|按键|下一步|再玩|click|drag|scroll|press|type|window|screen|continue)/i
 
 /**
  * Returns true when the user's prompt positively asks to perform an action via
@@ -248,4 +250,29 @@ export function isExplicitCuaRequest(text: string): boolean {
   if (!trimmed || CUA_EXPLANATORY_RE.test(trimmed)) return false
   const positive = trimmed.replace(CUA_NEGATED_CLAUSE_RE, ' ')
   return CUA_EXPLICIT_INTENT_RE.test(positive)
+}
+
+/**
+ * Returns true only when this turn genuinely requires desktop GUI control
+ * (`cua_*` tools), preventing unrelated writing, coding, image-generation, or
+ * Q&A prompts from ever seeing or spontaneously triggering desktop takeover.
+ */
+export function isCuaRelevantTurn(input: {
+  prompt: string
+  turnHasCuaActivity?: boolean
+  threadHasRecentCuaActivity?: boolean
+}): boolean {
+  if (input.turnHasCuaActivity) return true
+  const trimmed = input.prompt.trim()
+  if (!trimmed) return false
+  if (CUA_EXPLANATORY_RE.test(trimmed)) return false
+  const strippedNegated = trimmed.replace(CUA_NEGATED_CLAUSE_RE, ' ')
+  const explicitlyNegated = strippedNegated !== trimmed && !CUA_EXPLICIT_INTENT_RE.test(strippedNegated)
+  if (explicitlyNegated) return false
+  if (CUA_EXPLICIT_INTENT_RE.test(strippedNegated)) return true
+  if (CUA_DESKTOP_ACTION_RE.test(strippedNegated)) return true
+  if (input.threadHasRecentCuaActivity && CUA_CONTINUATION_RE.test(strippedNegated)) {
+    return true
+  }
+  return false
 }
