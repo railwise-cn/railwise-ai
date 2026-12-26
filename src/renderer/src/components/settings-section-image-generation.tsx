@@ -625,7 +625,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2 text-ds-muted">
                       <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-                      <span className="break-all leading-5">
+                      <span className="break-words leading-5">
                         {t('imageGenPresetDefaultsSummary', {
                           protocol: t(PROTOCOL_LABEL_KEYS[activeProtocol]),
                           baseUrl: effectiveBaseUrlDisplay,
