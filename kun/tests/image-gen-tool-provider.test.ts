@@ -459,7 +459,7 @@ describe('Image gen tool provider', () => {
   })
 
   it('supports Google Gemini Nano Banana native generateContent image protocol', async () => {
-    const requests: Array<{ url: string; headers?: HeadersInit; body?: string }> = []
+    const requests: Array<{ url: string; headers?: RequestInit['headers']; body?: string }> = []
     vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
       requests.push({ url: String(url), headers: init?.headers, body: typeof init?.body === 'string' ? init.body : undefined })
       return new Response(JSON.stringify({
