@@ -119,6 +119,107 @@ function buildMiniMaxImageProbeUrl(baseUrl: string): string {
   return `${normalized}/v1/image_generation`
 }
 
+function buildDashScopeImageProbeUrl(baseUrl: string): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, '')
+  if (/\/generation$/i.test(normalized)) return normalized
+  const stripped = normalized
+    .replace(/\/compatible-mode\/v1$/i, '')
+    .replace(/\/api\/v1$/i, '')
+    .replace(/\/+$/, '')
+  return `${stripped}/api/v1/services/aigc/multimodal-generation/generation`
+}
+
+function buildGeminiModelProbeUrl(baseUrl: string, model: string): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, '')
+  const stripped = normalized
+    .replace(/\/v1beta\/openai$/i, '')
+    .replace(/\/openai$/i, '')
+    .replace(/\/v1beta$/i, '')
+    .replace(/\/+$/, '')
+  const cleanModel = model.trim().replace(/^models\//i, '')
+  if (cleanModel) {
+    return `${stripped}/v1beta/models/${encodeURIComponent(cleanModel)}`
+  }
+  return `${stripped}/v1beta/models`
+}
+
+function interpretDashScopeImageProbeResponse(
+  status: number,
+  bodyText: string,
+  latencyMs: number
+): ModelProviderConnectionTestResult {
+  if (status === 401 || status === 403 || status === 402 || status === 404 || status === 429 || status >= 500) {
+    const code = mapHttpErrorCode(status)
+    return {
+      ok: false,
+      status,
+      latencyMs,
+      code,
+      message: formatHttpErrorMessage(status, code, extractRemoteErrorMessage(bodyText))
+    }
+  }
+  let parsedCode = ''
+  try {
+    const parsed = JSON.parse(bodyText) as { code?: unknown; output?: { code?: unknown } }
+    parsedCode = String(parsed?.code ?? parsed?.output?.code ?? '').trim()
+  } catch {
+    parsedCode = ''
+  }
+  if (/InvalidApiKey|Unauthorized|AccessDenied/i.test(parsedCode)) {
+    return {
+      ok: false,
+      status: 401,
+      latencyMs,
+      code: 'unauthorized',
+      message: formatHttpErrorMessage(401, 'unauthorized', extractRemoteErrorMessage(bodyText))
+    }
+  }
+  if (/Arrearage/i.test(parsedCode)) {
+    return {
+      ok: false,
+      status: 402,
+      latencyMs,
+      code: 'payment_required',
+      message: formatHttpErrorMessage(402, 'payment_required', extractRemoteErrorMessage(bodyText))
+    }
+  }
+  if (/ModelNotFound/i.test(parsedCode)) {
+    return {
+      ok: false,
+      status: 404,
+      latencyMs,
+      code: 'not_found',
+      message: formatHttpErrorMessage(404, 'not_found', extractRemoteErrorMessage(bodyText))
+    }
+  }
+  if (status === 400 || /InvalidParameter/i.test(parsedCode)) {
+    return {
+      ok: true,
+      status,
+      latencyMs,
+      code: 'ok',
+      message: `Connected (DashScope image endpoint reachable, ${latencyMs}ms).`
+    }
+  }
+  if (status >= 200 && status < 300) {
+    return {
+      ok: true,
+      status,
+      latencyMs,
+      code: 'ok',
+      message: `Connected (HTTP ${status}, ${latencyMs}ms).`
+    }
+  }
+  const code = mapHttpErrorCode(status)
+  return {
+    ok: false,
+    status,
+    latencyMs,
+    code,
+    message: formatHttpErrorMessage(status, code, extractRemoteErrorMessage(bodyText))
+  }
+}
+
 function clampTimeoutMs(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_TIMEOUT_MS
   return Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Math.trunc(value)))
@@ -391,6 +492,27 @@ export async function testModelProviderConnection(
       model: payload.model?.trim() || 'image-01',
       prompt: ''
     })
+  } else if (apiFormat === 'dashscope-image') {
+    probeUrl = buildDashScopeImageProbeUrl(normalizedBaseUrl)
+    method = 'POST'
+    headers = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
+    }
+    // Empty-prompt probe verifies API key, model visibility, and DashScope endpoint
+    // without triggering billable generation.
+    body = JSON.stringify({
+      model: payload.model?.trim() || 'qwen-image-3.0',
+      input: { messages: [{ role: 'user', content: [{ text: '' }] }] },
+      parameters: {}
+    })
+  } else if (apiFormat === 'gemini-image') {
+    probeUrl = buildGeminiModelProbeUrl(normalizedBaseUrl, payload.model?.trim() || '')
+    headers = {
+      Accept: 'application/json',
+      ...(apiKey ? { 'x-goog-api-key': apiKey } : {})
+    }
   } else {
     probeUrl = upstreamOpenAiModelsUrl(stripTrailingKnownEndpointPath(normalizedBaseUrl))
     headers = {
@@ -422,6 +544,9 @@ export async function testModelProviderConnection(
     const text = await response.text()
     if (apiFormat === 'minimax-image') {
       return interpretMiniMaxImageProbeResponse(response.status, text, latencyMs)
+    }
+    if (apiFormat === 'dashscope-image') {
+      return interpretDashScopeImageProbeResponse(response.status, text, latencyMs)
     }
 
     if (!response.ok) {

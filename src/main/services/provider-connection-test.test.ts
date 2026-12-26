@@ -132,6 +132,50 @@ describe('testModelProviderConnection', () => {
     expect(badKey).toMatchObject({ ok: false, status: 401, code: 'unauthorized' })
   })
 
+  it('performs lightweight DashScope and Gemini image probes without triggering billable generation', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: 'InvalidParameter',
+        message: 'prompt must not be empty'
+      }), { status: 400, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        code: 'InvalidApiKey',
+        message: 'Invalid API-key provided.'
+      }), { status: 401, headers: { 'Content-Type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        name: 'models/gemini-3-pro-image-preview'
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const dsOk = await testModelProviderConnection({
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      apiKey: 'sk-dashscope-ok',
+      model: 'qwen-image-3.0',
+      apiFormat: 'dashscope-image'
+    })
+    expect(dsOk).toMatchObject({ ok: true, code: 'ok' })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation')
+
+    const dsBad = await testModelProviderConnection({
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      apiKey: 'sk-bad',
+      model: 'qwen-image-3.0',
+      apiFormat: 'dashscope-image'
+    })
+    expect(dsBad).toMatchObject({ ok: false, status: 401, code: 'unauthorized' })
+
+    const geminiOk = await testModelProviderConnection({
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      apiKey: 'gm-valid',
+      model: 'gemini-3-pro-image-preview',
+      apiFormat: 'gemini-image'
+    })
+    expect(geminiOk).toMatchObject({ ok: true, code: 'ok' })
+    const [gemUrl, gemInit] = fetchMock.mock.calls[2] as unknown as [string, RequestInit]
+    expect(gemUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-image-preview')
+    expect((gemInit.headers as Record<string, string>)['x-goog-api-key']).toBe('gm-valid')
+  })
+
   it.each([
     { status: 401, code: 'unauthorized' },
     { status: 403, code: 'unauthorized' },

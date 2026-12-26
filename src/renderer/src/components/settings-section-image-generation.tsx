@@ -1,14 +1,16 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { ChevronDown, ChevronUp, ExternalLink, Sparkles } from 'lucide-react'
 import {
+  BUILT_IN_IMAGE_GENERATION_PRESET_IDS,
   CUSTOM_IMAGE_GENERATION_PROVIDER_ID,
   DEFAULT_IMAGE_GENERATION_PROTOCOL,
-  DEFAULT_MINIMAX_IMAGE_BASE_URL,
-  DEFAULT_MINIMAX_IMAGE_MODEL,
-  DEFAULT_MINIMAX_IMAGE_PROVIDER_ID,
+  DEFAULT_RECOMMENDED_IMAGE_PROVIDER_ID,
   IMAGE_GENERATION_PROTOCOLS,
+  getImageGenerationProtocolDefaults,
   getModelProviderPreset,
-  resolveKunImageGenerationSettings
+  resolveKunImageGenerationSettings,
+  type BuiltInImageGenerationPresetId,
+  type ImageGenerationProtocol
 } from '@shared/app-settings'
 import { SecretInput, SettingsCard, SettingRow, Toggle } from './settings-controls'
 import { AccessibleSelect } from './ui/AccessibleSelect'
@@ -28,6 +30,48 @@ const DEFAULT_IMAGE_GENERATION = {
   timeoutMs: 180000
 }
 
+const PRESET_UI_META: Record<
+  BuiltInImageGenerationPresetId,
+  { labelKey: string; hintKey: string; shortName: string }
+> = {
+  volcengine: {
+    labelKey: 'imageGenProviderVolcenginePreset',
+    hintKey: 'imageGenPresetHintVolcengine',
+    shortName: '火山方舟 Seedream'
+  },
+  dashscope: {
+    labelKey: 'imageGenProviderDashScopePreset',
+    hintKey: 'imageGenPresetHintDashScope',
+    shortName: '阿里云百炼'
+  },
+  gemini: {
+    labelKey: 'imageGenProviderGeminiPreset',
+    hintKey: 'imageGenPresetHintGemini',
+    shortName: 'Google Gemini'
+  },
+  openai: {
+    labelKey: 'imageGenProviderOpenAiPreset',
+    hintKey: 'imageGenPresetHintOpenAi',
+    shortName: 'OpenAI'
+  },
+  minimax: {
+    labelKey: 'imageGenProviderMiniMaxPreset',
+    hintKey: 'imageGenPresetHintMiniMax',
+    shortName: 'MiniMax'
+  }
+}
+
+const PROTOCOL_LABEL_KEYS: Record<ImageGenerationProtocol, string> = {
+  'openai-images': 'imageGenProtocolOpenAi',
+  'dashscope-image': 'imageGenProtocolDashScope',
+  'gemini-image': 'imageGenProtocolGemini',
+  'minimax-image': 'imageGenProtocolMiniMax'
+}
+
+function isBuiltInImagePresetId(value: string): value is BuiltInImageGenerationPresetId {
+  return (BUILT_IN_IMAGE_GENERATION_PRESET_IDS as readonly string[]).includes(value)
+}
+
 function normalizeSizeDraft(raw: string): string {
   const trimmed = raw.trim().toLowerCase()
   if (!trimmed || trimmed === 'auto') return trimmed
@@ -40,6 +84,32 @@ function clampTimeoutDraft(raw: string, fallback: number): number {
   const parsed = Number(raw.trim())
   if (!Number.isFinite(parsed) || parsed <= 0) return fallback
   return Math.min(600000, Math.max(10000, Math.round(parsed)))
+}
+
+function protocolBaseUrlMeta(protocol: ImageGenerationProtocol): { descKey: string; placeholderKey: string } {
+  switch (protocol) {
+    case 'minimax-image':
+      return { descKey: 'imageGenBaseUrlMiniMaxDesc', placeholderKey: 'imageGenBaseUrlMiniMaxPlaceholder' }
+    case 'dashscope-image':
+      return { descKey: 'imageGenBaseUrlDashScopeDesc', placeholderKey: 'imageGenBaseUrlDashScopePlaceholder' }
+    case 'gemini-image':
+      return { descKey: 'imageGenBaseUrlGeminiDesc', placeholderKey: 'imageGenBaseUrlGeminiPlaceholder' }
+    default:
+      return { descKey: 'imageGenBaseUrlDesc', placeholderKey: 'imageGenBaseUrlPlaceholder' }
+  }
+}
+
+function protocolModelMeta(protocol: ImageGenerationProtocol): { descKey: string; placeholderKey: string } {
+  switch (protocol) {
+    case 'minimax-image':
+      return { descKey: 'imageGenModelMiniMaxDesc', placeholderKey: 'imageGenModelMiniMaxPlaceholder' }
+    case 'dashscope-image':
+      return { descKey: 'imageGenModelDashScopeDesc', placeholderKey: 'imageGenModelDashScopePlaceholder' }
+    case 'gemini-image':
+      return { descKey: 'imageGenModelGeminiDesc', placeholderKey: 'imageGenModelGeminiPlaceholder' }
+    default:
+      return { descKey: 'imageGenModelDesc', placeholderKey: 'imageGenModelPlaceholder' }
+  }
 }
 
 export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, any> }): ReactElement {
@@ -58,36 +128,42 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     ? resolveKunImageGenerationSettings(form)
     : imageGeneration
 
-  const minimaxPreset = getModelProviderPreset(DEFAULT_MINIMAX_IMAGE_PROVIDER_ID)
-  const configuredImageProviders = (provider?.providers ?? []).filter((item: {
-    image?: unknown
-  }) => Boolean(item.image))
-  const configuredMiniMaxProvider = (provider?.providers ?? []).find(
-    (item: { id: string }) => item.id === DEFAULT_MINIMAX_IMAGE_PROVIDER_ID
-  )
+  const allProviders: Array<{
+    id: string
+    name: string
+    apiKey?: string
+    image?: { protocol: ImageGenerationProtocol; baseUrl: string; models: string[] }
+  }> = Array.isArray(provider?.providers) ? provider.providers : []
+  const configuredImageProviders = allProviders.filter((item) => Boolean(item.image))
 
   const selectedProviderId = imageGeneration.providerId || CUSTOM_IMAGE_GENERATION_PROVIDER_ID
-  const usingMiniMaxPreset = selectedProviderId === DEFAULT_MINIMAX_IMAGE_PROVIDER_ID
-  const selectedImageProvider = configuredImageProviders.find(
-    (item: { id: string }) => item.id === selectedProviderId
-  )
+  const usingBuiltInPreset = isBuiltInImagePresetId(selectedProviderId)
+  const activeBuiltInPreset = usingBuiltInPreset ? getModelProviderPreset(selectedProviderId) : null
+  const matchingConfiguredProvider = allProviders.find((item) => item.id === selectedProviderId)
+  const selectedCustomImageProvider = !usingBuiltInPreset
+    ? configuredImageProviders.find((item) => item.id === selectedProviderId)
+    : undefined
   const usingCustomProvider =
     selectedProviderId === CUSTOM_IMAGE_GENERATION_PROVIDER_ID ||
-    (!usingMiniMaxPreset && !selectedImageProvider)
-  const isMiniMaxProtocol =
-    usingMiniMaxPreset || imageGeneration.protocol === 'minimax-image'
+    (!usingBuiltInPreset && !selectedCustomImageProvider)
 
-  const selectedProviderImage = usingMiniMaxPreset
-    ? (configuredMiniMaxProvider?.image ?? minimaxPreset?.image)
-    : selectedImageProvider?.image
-  const imageModelOptions: string[] = usingCustomProvider
-    ? (imageGeneration.protocol === 'minimax-image' ? [DEFAULT_MINIMAX_IMAGE_MODEL] : [])
-    : selectedProviderImage?.models ?? []
+  const activeProtocol: ImageGenerationProtocol = usingBuiltInPreset
+    ? (activeBuiltInPreset?.image?.protocol ?? DEFAULT_IMAGE_GENERATION_PROTOCOL)
+    : selectedCustomImageProvider?.image?.protocol ?? imageGeneration.protocol
 
-  const reusedMiniMaxKey = Boolean(
-    usingMiniMaxPreset &&
+  const presetModelOptions: string[] = usingBuiltInPreset
+    ? (activeBuiltInPreset?.image?.models ?? [])
+    : usingCustomProvider
+      ? (() => {
+          const def = getImageGenerationProtocolDefaults(activeProtocol)
+          return def.model ? [def.model] : []
+        })()
+      : (selectedCustomImageProvider?.image?.models ?? [])
+
+  const reusedProviderKey = Boolean(
+    usingBuiltInPreset &&
     !imageGeneration.apiKey.trim() &&
-    configuredMiniMaxProvider?.apiKey?.trim()
+    matchingConfiguredProvider?.apiKey?.trim()
   )
 
   const [showImageGenApiKey, setShowImageGenApiKey] = useState(false)
@@ -113,6 +189,9 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
   }, [imageGeneration.timeoutMs])
 
   const updateImageGeneration = (patch: Record<string, unknown>): void => {
+    if ('apiKey' in patch || 'baseUrl' in patch || 'model' in patch || 'providerId' in patch || 'protocol' in patch) {
+      setConnectionStatus(null)
+    }
     updateKun({
       imageGeneration: {
         ...imageGeneration,
@@ -121,16 +200,31 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     })
   }
 
-  const applyMiniMaxPreset = (overrides: Record<string, unknown> = {}): void => {
-    const presetBaseUrl = minimaxPreset?.image?.baseUrl ?? DEFAULT_MINIMAX_IMAGE_BASE_URL
-    const presetModel = minimaxPreset?.image?.models?.[0] ?? DEFAULT_MINIMAX_IMAGE_MODEL
+  const applyBuiltInPreset = (
+    presetId: BuiltInImageGenerationPresetId,
+    overrides: Record<string, unknown> = {}
+  ): void => {
+    const preset = getModelProviderPreset(presetId)
+    const presetImage = preset?.image
+    const keepSameProviderKey = imageGeneration.providerId === presetId ? imageGeneration.apiKey : ''
     updateImageGeneration({
-      providerId: DEFAULT_MINIMAX_IMAGE_PROVIDER_ID,
-      protocol: 'minimax-image',
-      baseUrl: presetBaseUrl,
-      model: presetModel,
+      providerId: presetId,
+      protocol: presetImage?.protocol ?? DEFAULT_IMAGE_GENERATION_PROTOCOL,
+      baseUrl: presetImage?.baseUrl ?? '',
+      model: presetImage?.models?.[0] ?? '',
+      apiKey: keepSameProviderKey,
       ...overrides
     })
+  }
+
+  const pickBestInitialPreset = (): BuiltInImageGenerationPresetId => {
+    for (const candidateId of BUILT_IN_IMAGE_GENERATION_PRESET_IDS) {
+      const configured = allProviders.find((item) => item.id === candidateId)
+      if (configured?.apiKey?.trim()) {
+        return candidateId
+      }
+    }
+    return DEFAULT_RECOMMENDED_IMAGE_PROVIDER_ID
   }
 
   const commitModelDraft = (): void => {
@@ -149,7 +243,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     }
     const normalized = normalizeSizeDraft(trimmed)
     if (!normalized) {
-      setDefaultSizeError('请输入 auto 或 宽x高 格式（如 1024x1024）')
+      setDefaultSizeError('请输入 auto 或 宽x高 格式（如 2048x2048）')
       return
     }
     setDefaultSizeError('')
@@ -172,15 +266,18 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     setConnectionStatus(null)
     try {
       const resolved = form ? resolveKunImageGenerationSettings(form) : effectiveImageGeneration
+      const protocolDefaults = getImageGenerationProtocolDefaults(activeProtocol)
       const baseUrl = (
         resolved.baseUrl ||
-        (isMiniMaxProtocol ? DEFAULT_MINIMAX_IMAGE_BASE_URL : '')
+        activeBuiltInPreset?.image?.baseUrl ||
+        protocolDefaults.baseUrl
       ).trim().replace(/\/+$/, '')
       const apiKey = (resolved.apiKey || '').trim()
       const model = (
         modelDraft.trim() ||
         resolved.model ||
-        (isMiniMaxProtocol ? DEFAULT_MINIMAX_IMAGE_MODEL : '')
+        activeBuiltInPreset?.image?.models?.[0] ||
+        protocolDefaults.model
       ).trim()
       const locale = typeof form?.locale === 'string' ? form.locale : 'zh'
       if (!baseUrl || !apiKey || !model) {
@@ -207,14 +304,21 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
         })
         return
       }
-      const probeBaseUrl = resolved.protocol === 'minimax-image'
-        ? baseUrl
-        : baseUrl.replace(/\/images\/(?:generations|edits)$/i, '')
+      const resolvedProtocol = resolved.protocol
+      const probeBaseUrl = resolvedProtocol === 'openai-images'
+        ? baseUrl.replace(/\/images\/(?:generations|edits)$/i, '')
+        : baseUrl
+      const apiFormat =
+        resolvedProtocol === 'minimax-image' ||
+        resolvedProtocol === 'dashscope-image' ||
+        resolvedProtocol === 'gemini-image'
+          ? resolvedProtocol
+          : 'chat_completions'
       const result = await tester({
         baseUrl: probeBaseUrl,
         apiKey,
         model,
-        apiFormat: resolved.protocol === 'minimax-image' ? 'minimax-image' : 'chat_completions',
+        apiFormat,
         timeoutMs: 12_000
       })
       if (result.ok) {
@@ -245,36 +349,52 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
     }
   }
 
+  const builtInPresetSet = new Set<string>(BUILT_IN_IMAGE_GENERATION_PRESET_IDS)
   const providerSelectOptions = [
-    {
-      value: DEFAULT_MINIMAX_IMAGE_PROVIDER_ID,
-      label: t('imageGenProviderMiniMaxPreset')
-    },
+    ...BUILT_IN_IMAGE_GENERATION_PRESET_IDS.map((id) => ({
+      value: id,
+      label: t(PRESET_UI_META[id].labelKey)
+    })),
     ...configuredImageProviders
-      .filter((item: { id: string }) => item.id !== DEFAULT_MINIMAX_IMAGE_PROVIDER_ID)
-      .map((item: { id: string; name: string }) => ({
+      .filter((item) => !builtInPresetSet.has(item.id))
+      .map((item) => ({
         value: item.id,
         label: item.name
       })),
     { value: CUSTOM_IMAGE_GENERATION_PROVIDER_ID, label: t('imageGenProviderCustom') }
   ]
 
-  const effectiveBaseUrlDisplay =
-    (imageGeneration.baseUrl || effectiveImageGeneration.baseUrl || DEFAULT_MINIMAX_IMAGE_BASE_URL).trim()
-  const effectiveModelDisplay =
-    (modelDraft || imageGeneration.model || effectiveImageGeneration.model || DEFAULT_MINIMAX_IMAGE_MODEL).trim()
+  const effectiveBaseUrlDisplay = (
+    imageGeneration.baseUrl ||
+    effectiveImageGeneration.baseUrl ||
+    activeBuiltInPreset?.image?.baseUrl ||
+    ''
+  ).trim()
+  const effectiveModelDisplay = (
+    modelDraft ||
+    imageGeneration.model ||
+    effectiveImageGeneration.model ||
+    activeBuiltInPreset?.image?.models?.[0] ||
+    ''
+  ).trim()
   const effectiveTimeoutSec = Math.round((imageGeneration.timeoutMs ?? 180000) / 1000)
+  const baseUrlMeta = protocolBaseUrlMeta(activeProtocol)
+  const modelMeta = protocolModelMeta(activeProtocol)
+  const activePresetUi = usingBuiltInPreset ? PRESET_UI_META[selectedProviderId] : null
+  const activePresetDisplayName = activePresetUi
+    ? (activeBuiltInPreset?.name || activePresetUi.shortName)
+    : ''
 
   const renderBaseUrlRow = (): ReactElement => (
     <SettingRow
       title={t('imageGenBaseUrl')}
-      description={isMiniMaxProtocol ? t('imageGenBaseUrlMiniMaxDesc') : t('imageGenBaseUrlDesc')}
+      description={t(baseUrlMeta.descKey)}
       control={
         <input
           aria-label={t('imageGenBaseUrl')}
           className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30 md:max-w-md"
-          value={imageGeneration.baseUrl || (usingMiniMaxPreset ? DEFAULT_MINIMAX_IMAGE_BASE_URL : '')}
-          placeholder={isMiniMaxProtocol ? t('imageGenBaseUrlMiniMaxPlaceholder') : t('imageGenBaseUrlPlaceholder')}
+          value={imageGeneration.baseUrl || (usingBuiltInPreset ? (activeBuiltInPreset?.image?.baseUrl ?? '') : '')}
+          placeholder={t(baseUrlMeta.placeholderKey)}
           onChange={(e) => updateImageGeneration({ baseUrl: e.target.value })}
         />
       }
@@ -284,15 +404,15 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
   const renderModelRow = (): ReactElement => (
     <SettingRow
       title={t('imageGenModel')}
-      description={isMiniMaxProtocol ? t('imageGenModelMiniMaxDesc') : t('imageGenModelDesc')}
+      description={t(modelMeta.descKey)}
       control={
-        <div className="w-full min-w-0 md:max-w-md">
+        <div className="grid w-full min-w-0 gap-2 md:max-w-md">
           <input
             aria-label={t('imageGenModel')}
             list="image-generation-model-options"
             className="w-full min-w-0 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
             value={modelDraft}
-            placeholder={isMiniMaxProtocol ? t('imageGenModelMiniMaxPlaceholder') : t('imageGenModelPlaceholder')}
+            placeholder={t(modelMeta.placeholderKey)}
             onChange={(e) => setModelDraft(e.target.value)}
             onBlur={commitModelDraft}
             onKeyDown={(e) => {
@@ -300,10 +420,34 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             }}
           />
           <datalist id="image-generation-model-options">
-            {imageModelOptions.map((model: string) => (
+            {presetModelOptions.map((model: string) => (
               <option key={model} value={model} />
             ))}
           </datalist>
+          {presetModelOptions.length > 1 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {presetModelOptions.map((modelOption) => {
+                const selected = modelDraft.trim() === modelOption
+                return (
+                  <button
+                    key={modelOption}
+                    type="button"
+                    onClick={() => {
+                      setModelDraft(modelOption)
+                      updateImageGeneration({ model: modelOption })
+                    }}
+                    className={`rounded-md border px-2 py-0.5 text-[11.5px] transition ${
+                      selected
+                        ? 'border-accent/45 bg-accent/10 font-medium text-accent'
+                        : 'border-ds-border-muted bg-ds-subtle/50 text-ds-muted hover:border-ds-border hover:text-ds-ink'
+                    }`}
+                  >
+                    {modelOption}
+                  </button>
+                )
+              })}
+            </div>
+          ) : null}
         </div>
       }
     />
@@ -319,7 +463,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
             aria-label={t('imageGenDefaultSize')}
             className="w-40 rounded-lg border border-ds-border bg-ds-card px-3 py-1.5 text-[13px] text-ds-ink shadow-sm focus:border-accent/40 focus:outline-none focus:ring-1 focus:ring-accent/30"
             value={defaultSizeDraft}
-            placeholder="1024x1024"
+            placeholder={selectedProviderId === 'volcengine' ? '2304x1728' : '1024x1024'}
             onChange={(e) => {
               setDefaultSizeDraft(e.target.value)
               if (defaultSizeError) setDefaultSizeError('')
@@ -377,7 +521,7 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                 !imageGeneration.apiKey.trim() &&
                 !imageGeneration.model.trim()
               if (enabled && isBlankConfig) {
-                applyMiniMaxPreset({ enabled: true })
+                applyBuiltInPreset(pickBestInitialPreset(), { enabled: true })
                 return
               }
               updateImageGeneration({ enabled })
@@ -398,14 +542,13 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                   value={usingCustomProvider ? CUSTOM_IMAGE_GENERATION_PROVIDER_ID : selectedProviderId}
                   options={providerSelectOptions}
                   onChange={(providerId) => {
-                    if (providerId === DEFAULT_MINIMAX_IMAGE_PROVIDER_ID) {
-                      applyMiniMaxPreset()
+                    if (isBuiltInImagePresetId(providerId)) {
+                      applyBuiltInPreset(providerId)
                       setShowAdvancedOptions(false)
-                      setConnectionStatus(null)
                       return
                     }
                     const nextProvider = configuredImageProviders.find(
-                      (item: { id: string }) => item.id === providerId
+                      (item) => item.id === providerId
                     )
                     updateImageGeneration({
                       providerId,
@@ -418,23 +561,24 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                         ? imageGeneration.model
                         : nextProvider?.image?.models?.[0] ?? ''
                     })
-                    setConnectionStatus(null)
                   }}
                 />
-                {!usingCustomProvider && !usingMiniMaxPreset && !selectedImageProvider?.apiKey?.trim() ? (
+                {!usingCustomProvider && !usingBuiltInPreset && !selectedCustomImageProvider?.apiKey?.trim() ? (
                   <p className="mt-2 text-[12px] text-amber-700 dark:text-amber-300">
-                    {t('imageGenProviderMissingKey', { provider: selectedImageProvider?.name ?? selectedProviderId })}
+                    {t('imageGenProviderMissingKey', {
+                      provider: selectedCustomImageProvider?.name ?? selectedProviderId
+                    })}
                   </p>
                 ) : null}
               </div>
             }
           />
 
-          {usingMiniMaxPreset ? (
+          {usingBuiltInPreset && activePresetUi ? (
             <>
               <SettingRow
                 title={t('imageGenApiKey')}
-                description={t('imageGenMiniMaxApiKeyDesc')}
+                description={t('imageGenPresetApiKeyDesc', { provider: activePresetDisplayName })}
                 control={
                   <div className="grid w-full min-w-0 gap-2 md:max-w-md">
                     <SecretInput
@@ -443,9 +587,9 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                       value={imageGeneration.apiKey}
                       onChange={(value) => updateImageGeneration({ apiKey: value })}
                       placeholder={
-                        reusedMiniMaxKey
-                          ? t('imageGenMiniMaxApiKeyReusedPlaceholder')
-                          : t('imageGenMiniMaxApiKeyPlaceholder')
+                        reusedProviderKey
+                          ? t('imageGenPresetApiKeyReusedPlaceholder', { provider: activePresetDisplayName })
+                          : t('imageGenPresetApiKeyPlaceholder', { provider: activePresetDisplayName })
                       }
                       visible={showImageGenApiKey}
                       onToggleVisibility={() => setShowImageGenApiKey((value) => !value)}
@@ -454,17 +598,17 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                       hideLabel={t('hideSecret')}
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                      {reusedMiniMaxKey ? (
+                      {reusedProviderKey ? (
                         <span className="text-emerald-700 dark:text-emerald-300">
-                          {t('imageGenMiniMaxApiKeyReusedBadge')}
+                          {t('imageGenPresetApiKeyReusedBadge', { provider: activePresetDisplayName })}
                         </span>
-                      ) : minimaxPreset?.apiKeyUrl ? (
+                      ) : activeBuiltInPreset?.apiKeyUrl ? (
                         <button
                           type="button"
-                          onClick={() => void window.workwise?.openExternal?.(minimaxPreset.apiKeyUrl)?.catch(() => undefined)}
+                          onClick={() => void window.workwise?.openExternal?.(activeBuiltInPreset.apiKeyUrl)?.catch(() => undefined)}
                           className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
                         >
-                          <span>{t('imageGenMiniMaxGetKey')}</span>
+                          <span>{t('imageGenPresetGetKey', { provider: activePresetDisplayName })}</span>
                           <ExternalLink className="h-3 w-3" aria-hidden="true" />
                         </button>
                       ) : null}
@@ -475,32 +619,38 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
 
               <div className="px-4 py-3 sm:px-5">
                 <div
-                  data-testid="settings-image-gen-minimax-defaults-summary"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ds-border-muted bg-ds-subtle/60 px-3.5 py-2.5 text-[12px]"
+                  data-testid="settings-image-gen-preset-defaults-summary"
+                  className="grid gap-2 rounded-xl border border-ds-border-muted bg-ds-subtle/60 px-3.5 py-2.5 text-[12px]"
                 >
-                  <div className="flex min-w-0 items-center gap-2 text-ds-muted">
-                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-                    <span className="break-all leading-5">
-                      {t('imageGenMiniMaxDefaultsSummary', {
-                        baseUrl: effectiveBaseUrlDisplay,
-                        model: effectiveModelDisplay,
-                        timeoutSec: effectiveTimeoutSec
-                      })}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2 text-ds-muted">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+                      <span className="break-all leading-5">
+                        {t('imageGenPresetDefaultsSummary', {
+                          protocol: t(PROTOCOL_LABEL_KEYS[activeProtocol]),
+                          baseUrl: effectiveBaseUrlDisplay,
+                          model: effectiveModelDisplay,
+                          timeoutSec: effectiveTimeoutSec
+                        })}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="settings-image-gen-advanced-toggle"
+                      onClick={() => setShowAdvancedOptions((prev) => !prev)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-accent transition hover:bg-accent/10"
+                    >
+                      <span>{showAdvancedOptions ? t('imageGenAdvancedHide') : t('imageGenAdvancedShow')}</span>
+                      {showAdvancedOptions ? (
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    data-testid="settings-image-gen-advanced-toggle"
-                    onClick={() => setShowAdvancedOptions((prev) => !prev)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-accent transition hover:bg-accent/10"
-                  >
-                    <span>{showAdvancedOptions ? t('imageGenAdvancedHide') : t('imageGenAdvancedShow')}</span>
-                    {showAdvancedOptions ? (
-                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                  </button>
+                  <p className="pl-5.5 text-[11.5px] leading-5 text-ds-faint">
+                    {t(activePresetUi.hintKey)}
+                  </p>
                 </div>
               </div>
 
@@ -527,18 +677,22 @@ export function ImageGenerationSettingsSection({ ctx }: { ctx: Record<string, an
                         value={imageGeneration.protocol}
                         options={IMAGE_GENERATION_PROTOCOLS.map((protocol) => ({
                           value: protocol,
-                          label: t(protocol === 'minimax-image' ? 'imageGenProtocolMiniMax' : 'imageGenProtocolOpenAi')
+                          label: t(PROTOCOL_LABEL_KEYS[protocol])
                         }))}
                         onChange={(protocol) => {
-                          if (protocol === 'minimax-image') {
-                            updateImageGeneration({
-                              protocol,
-                              baseUrl: imageGeneration.baseUrl.trim() || DEFAULT_MINIMAX_IMAGE_BASE_URL,
-                              model: imageGeneration.model.trim() || DEFAULT_MINIMAX_IMAGE_MODEL
-                            })
-                            return
-                          }
-                          updateImageGeneration({ protocol })
+                          const prevDefaults = getImageGenerationProtocolDefaults(imageGeneration.protocol)
+                          const nextDefaults = getImageGenerationProtocolDefaults(protocol)
+                          const shouldReplaceBaseUrl =
+                            !imageGeneration.baseUrl.trim() ||
+                            imageGeneration.baseUrl.trim() === prevDefaults.baseUrl
+                          const shouldReplaceModel =
+                            !imageGeneration.model.trim() ||
+                            imageGeneration.model.trim() === prevDefaults.model
+                          updateImageGeneration({
+                            protocol,
+                            ...(shouldReplaceBaseUrl ? { baseUrl: nextDefaults.baseUrl } : {}),
+                            ...(shouldReplaceModel ? { model: nextDefaults.model } : {})
+                          })
                         }}
                       />
                     }

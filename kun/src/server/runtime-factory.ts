@@ -634,6 +634,7 @@ export async function createKunServeRuntime(
   })
   const imageGenProviders = buildImageGenToolProviders(options.capabilities?.imageGen, {
     attachmentStore,
+    toolImageDataDir: options.dataDir,
     nowIso
   })
   let flowDelegationRuntime: DelegationRuntime | undefined

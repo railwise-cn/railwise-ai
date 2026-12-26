@@ -22,6 +22,8 @@ import {
 import { workspaceLabelFromPath } from '../lib/workspace-label'
 import { isInternalTemporaryWorkspace, normalizeWorkspaceRoot } from '../lib/workspace-path'
 import { buildClawRuntimePrompt, getActiveAgentApiKey } from '@shared/app-settings'
+import { composeWritePrompt, parseWritePromptForDisplay, writeContentHash } from '../write/quoted-selection'
+import { useWriteWorkspaceStore } from '../write/write-workspace-store'
 import type { ChatState, ChatStoreGet, ChatStoreSet } from './chat-store-types'
 import {
   activeClawChannel,
@@ -599,14 +601,20 @@ export function createMaintenanceActions(
     }
     const idx = state.blocks.findIndex((b) => b.id === userBlockId && b.kind === 'user')
     if (idx < 0) return
+    const original = state.blocks[idx]
+    const originalBlocks = state.blocks
+    const originalThreadId = state.activeThreadId
+    const originalThreads = state.threads
+    const originalWorkspaceRoot = state.workspaceRoot
+    const originalRoute = state.route
 
     // Drop the target user block and everything after it. The runtime keeps
     // the old items on disk; this only truncates what the UI shows. A future
     // reload of this thread will surface the old items again — acceptable
     // tradeoff while no rewind endpoint is exposed by the runtime.
-    const trimmedBlocks = state.blocks.slice(0, idx)
+    const trimmedBlocks = originalBlocks.slice(0, idx)
 
-    const droppedUserIds = state.blocks
+    const droppedUserIds = originalBlocks
       .slice(idx)
       .filter((b) => b.kind === 'user')
       .map((b) => b.id)
@@ -639,13 +647,58 @@ export function createMaintenanceActions(
       error: null
     })
 
-    const original = state.blocks[idx]
     const skillSelections = original?.kind === 'user' ? original.meta?.skillSelections ?? [] : []
-    const sent = await get().sendMessage(trimmed, undefined, skillSelections.length ? {
-      capabilityReferences: skillSelections.map(skill => ({ kind: 'skill', id: skill.id })),
-      skillSelections
-    } : undefined)
-    if (!sent && skillSelections.length) set({ blocks: state.blocks })
+    const originalParsedWrite = original?.kind === 'user' ? parseWritePromptForDisplay(original.text) : null
+    const isWriteRetry =
+      originalRoute === 'write' ||
+      Boolean(originalParsedWrite) ||
+      Boolean(originalThreadId && isWriteThreadId(originalThreadId))
+
+    let promptToSend = trimmed
+    let displayText: string | undefined
+    let writeModel: string | undefined
+    let writeProviderId: string | undefined
+
+    if (isWriteRetry) {
+      const initialWriteState = useWriteWorkspaceStore.getState()
+      const writeWorkspaceRoot =
+        initialWriteState.workspaceRoot ||
+        originalThreads.find((thread) => thread.id === originalThreadId)?.workspace ||
+        originalWorkspaceRoot
+      if (writeWorkspaceRoot && initialWriteState.activeFilePath) {
+        await initialWriteState.flushSave(writeWorkspaceRoot).catch(() => false)
+        const latestWriteState = useWriteWorkspaceStore.getState()
+        const targetFilePath = latestWriteState.activeFilePath || initialWriteState.activeFilePath
+        promptToSend = composeWritePrompt(trimmed, [], {
+          workspaceRoot: writeWorkspaceRoot,
+          activeFilePath: targetFilePath,
+          contentHash: writeContentHash(latestWriteState.fileContent),
+          saveRevision: latestWriteState.saveRevision
+        })
+        displayText = trimmed
+        if (latestWriteState.assistantModel.trim()) {
+          writeModel = latestWriteState.assistantModel.trim()
+        }
+        if (latestWriteState.assistantProviderId) {
+          writeProviderId = latestWriteState.assistantProviderId
+        }
+      }
+    }
+
+    const sendOptions = {
+      ...(displayText ? { displayText } : {}),
+      ...(writeModel ? { model: writeModel } : {}),
+      ...(writeProviderId ? { providerId: writeProviderId } : {}),
+      ...(skillSelections.length
+        ? {
+            capabilityReferences: skillSelections.map(skill => ({ kind: 'skill' as const, id: skill.id })),
+            skillSelections
+          }
+        : {})
+    }
+    const hasOptions = Object.keys(sendOptions).length > 0
+    const sent = await get().sendMessage(promptToSend, undefined, hasOptions ? sendOptions : undefined)
+    if (!sent && skillSelections.length) set({ blocks: originalBlocks })
   },
 
   resolveApproval: async (blockId, decision, scope = 'once', reason) => {

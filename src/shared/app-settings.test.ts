@@ -583,6 +583,54 @@ describe('mergeManagedRuntimeSettings', () => {
       apiKey: 'mm-custom-key',
       model: 'image-01'
     })
+
+    const withVolcengine = applyManagedRuntimePatch(base, {
+      imageGeneration: {
+        enabled: true,
+        providerId: 'volcengine',
+        apiKey: 'ark-key'
+      }
+    })
+    expect(resolveKunImageGenerationSettings(withVolcengine)).toMatchObject({
+      enabled: true,
+      providerId: 'volcengine',
+      protocol: 'openai-images',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+      apiKey: 'ark-key',
+      model: 'doubao-seedream-5-0-pro-260628'
+    })
+
+    const withDashScope = applyManagedRuntimePatch(base, {
+      imageGeneration: {
+        enabled: true,
+        providerId: 'dashscope',
+        apiKey: 'ds-key'
+      }
+    })
+    expect(resolveKunImageGenerationSettings(withDashScope)).toMatchObject({
+      enabled: true,
+      providerId: 'dashscope',
+      protocol: 'dashscope-image',
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      apiKey: 'ds-key',
+      model: 'qwen-image-3.0'
+    })
+
+    const withGemini = applyManagedRuntimePatch(base, {
+      imageGeneration: {
+        enabled: true,
+        providerId: 'gemini',
+        apiKey: 'gm-key'
+      }
+    })
+    expect(resolveKunImageGenerationSettings(withGemini)).toMatchObject({
+      enabled: true,
+      providerId: 'gemini',
+      protocol: 'gemini-image',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      apiKey: 'gm-key',
+      model: 'gemini-3-pro-image-preview'
+    })
   })
 })
 

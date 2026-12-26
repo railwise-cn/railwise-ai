@@ -337,7 +337,9 @@ function normalizeKunVisionEvidenceSettings(
 }
 
 function normalizeKunImageGenerationProtocol(value: unknown): ImageGenerationProtocol {
-  return value === 'minimax-image' ? 'minimax-image' : DEFAULT_IMAGE_GENERATION_PROTOCOL
+  return value === 'minimax-image' || value === 'dashscope-image' || value === 'gemini-image'
+    ? value
+    : DEFAULT_IMAGE_GENERATION_PROTOCOL
 }
 
 function normalizeKunTokenEconomySettings(

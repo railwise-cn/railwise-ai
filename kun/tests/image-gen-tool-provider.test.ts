@@ -371,6 +371,182 @@ describe('Image gen tool provider', () => {
     expect(manifest.imageGen.available).toBe(true)
     expect(manifest.imageGen.model).toBe('test-image-model')
   })
+
+  it('sends watermark=false and 2K legal size for Volcengine Seedream models', async () => {
+    const requests: Array<{ url: string; body?: string }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const href = String(url)
+      requests.push({ url: href, body: typeof init?.body === 'string' ? init.body : undefined })
+      if (href.endsWith('/images/generations')) {
+        return new Response(JSON.stringify({ data: [{ url: 'https://cdn.volces.test/seedream.png' }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      }
+      return new Response(new Uint8Array(png(2304, 1728)), {
+        status: 200,
+        headers: { 'content-type': 'image/png' }
+      })
+    }))
+    const host = new LocalToolHost({
+      registry: new CapabilityRegistry(buildImageGenToolProviders({
+        ...imageGenConfig(),
+        protocol: 'openai-images',
+        baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+        model: 'doubao-seedream-5-0-pro-260628'
+      }).providers)
+    })
+
+    const result = await host.execute({
+      callId: 'call_seedream',
+      toolName: 'generate_image',
+      arguments: { prompt: '1:500 地形测绘报价流程图', aspect_ratio: '4:3', image_size: '1K' }
+    }, buildContext())
+
+    expect(result.item).toMatchObject({ kind: 'tool_result', isError: false })
+    expect(requests[0].url).toBe('https://ark.cn-beijing.volces.com/api/v3/images/generations')
+    expect(JSON.parse(requests[0].body!)).toMatchObject({
+      model: 'doubao-seedream-5-0-pro-260628',
+      size: '2304x1728',
+      watermark: false,
+      response_format: 'url'
+    })
+  })
+
+  it('supports DashScope Qwen-Image/Wan synchronous multimodal-generation API', async () => {
+    const requests: Array<{ url: string; body?: string }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const href = String(url)
+      requests.push({ url: href, body: typeof init?.body === 'string' ? init.body : undefined })
+      if (href.includes('/multimodal-generation/generation')) {
+        return new Response(JSON.stringify({
+          output: {
+            choices: [{
+              message: {
+                content: [{ image: `data:image/png;base64,${png(1536, 1152).toString('base64')}` }]
+              }
+            }]
+          }
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      throw new Error(`Unexpected fetch URL: ${href}`)
+    }))
+    const host = new LocalToolHost({
+      registry: new CapabilityRegistry(buildImageGenToolProviders({
+        ...imageGenConfig(),
+        protocol: 'dashscope-image',
+        baseUrl: 'https://dashscope.aliyuncs.com',
+        model: 'qwen-image-3.0'
+      }).providers)
+    })
+
+    const result = await host.execute({
+      callId: 'call_dashscope',
+      toolName: 'generate_image',
+      arguments: { prompt: '现代工程信息图', aspect_ratio: '4:3' }
+    }, buildContext())
+
+    expect(result.item).toMatchObject({ kind: 'tool_result', isError: false })
+    expect(requests[0].url).toBe('https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation')
+    expect(JSON.parse(requests[0].body!)).toMatchObject({
+      model: 'qwen-image-3.0',
+      parameters: {
+        size: '1536*1152',
+        watermark: false,
+        prompt_extend: false
+      }
+    })
+  })
+
+  it('supports Google Gemini Nano Banana native generateContent image protocol', async () => {
+    const requests: Array<{ url: string; headers?: HeadersInit; body?: string }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+      requests.push({ url: String(url), headers: init?.headers, body: typeof init?.body === 'string' ? init.body : undefined })
+      return new Response(JSON.stringify({
+        candidates: [{
+          content: {
+            parts: [{
+              inlineData: {
+                mimeType: 'image/png',
+                data: png(1024, 768).toString('base64')
+              }
+            }]
+          }
+        }]
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+    const host = new LocalToolHost({
+      registry: new CapabilityRegistry(buildImageGenToolProviders({
+        ...imageGenConfig(),
+        protocol: 'gemini-image',
+        baseUrl: 'https://generativelanguage.googleapis.com',
+        apiKey: 'gm-test-key',
+        model: 'gemini-3-pro-image-preview'
+      }).providers)
+    })
+
+    const result = await host.execute({
+      callId: 'call_gemini',
+      toolName: 'generate_image',
+      arguments: { prompt: 'clean technical architecture poster', aspect_ratio: '4:3', image_size: '2K' }
+    }, buildContext())
+
+    expect(result.item).toMatchObject({ kind: 'tool_result', isError: false })
+    expect(requests[0].url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-image-preview:generateContent')
+    expect((requests[0].headers as Record<string, string>)['x-goog-api-key']).toBe('gm-test-key')
+    expect(JSON.parse(requests[0].body!)).toMatchObject({
+      generationConfig: {
+        responseModalities: ['TEXT', 'IMAGE'],
+        imageConfig: { aspectRatio: '4:3', imageSize: '2K' }
+      }
+    })
+  })
+
+  it('enforces prompt_optimizer=false, <1500 char guard, and attaches visual self-check image refs', async () => {
+    const requests: Array<{ url: string; body?: string }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+      requests.push({ url: String(url), body: typeof init?.body === 'string' ? init.body : undefined })
+      return new Response(JSON.stringify({
+        base_resp: { status_code: 0, status_msg: 'success' },
+        data: { image_base64: [png(1024, 768).toString('base64')] }
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+    const dataDir = join(workspace, '.tool-images-root')
+    const built = buildImageGenToolProviders({
+      ...imageGenConfig(),
+      protocol: 'minimax-image',
+      baseUrl: 'https://api.minimaxi.com',
+      model: 'image-01'
+    }, { toolImageDataDir: dataDir })
+    expect(built.providers[0].tools[0].description).toContain('1500')
+    expect(built.providers[0].tools[0].description).toContain('ZERO words')
+    const host = new LocalToolHost({ registry: new CapabilityRegistry(built.providers) })
+
+    const tooLong = await host.execute({
+      callId: 'call_mm_long',
+      toolName: 'generate_image',
+      arguments: { prompt: 'x'.repeat(1505) }
+    }, buildContext())
+    expect(tooLong.item).toMatchObject({ kind: 'tool_result', isError: true })
+    expect(requests).toHaveLength(0)
+
+    const ok = await host.execute({
+      callId: 'call_mm_ok',
+      toolName: 'generate_image',
+      arguments: { prompt: 'clean minimalist isometric topographic landscape illustration', aspect_ratio: '4:3' }
+    }, buildContext())
+    expect(ok.item).toMatchObject({ kind: 'tool_result', isError: false })
+    expect(JSON.parse(requests[0].body!)).toMatchObject({
+      model: 'image-01',
+      prompt_optimizer: false,
+      response_format: 'base64'
+    })
+    if (ok.item.kind === 'tool_result') {
+      expect((ok.item.output as { visualPreviewAttached?: boolean }).visualPreviewAttached).toBe(true)
+      expect(ok.item.images).toHaveLength(1)
+      expect(existsSync(ok.item.images![0].path)).toBe(true)
+    }
+  })
 })
 
 function png(width: number, height: number): Buffer {
