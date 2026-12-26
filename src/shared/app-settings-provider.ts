@@ -25,9 +25,13 @@ import { normalizeModelEndpointFormat } from '../../kun/src/contracts/model-endp
 import { getKunRuntimeSettings } from './app-settings-runtime'
 import { normalizeDeepseekBaseUrl } from './app-settings-normalizers'
 import { DEFAULT_COMPOSER_MODEL_IDS } from './default-composer-models'
+import { getModelProviderPreset } from './model-provider-presets'
 
 const DEFAULT_MODEL_PROVIDER_NAME = 'DeepSeek'
 const DEFAULT_AGNES_PROVIDER_NAME = 'Agnes AI'
+export const DEFAULT_MINIMAX_IMAGE_PROVIDER_ID = 'minimax'
+export const DEFAULT_MINIMAX_IMAGE_BASE_URL = 'https://api.minimaxi.com'
+export const DEFAULT_MINIMAX_IMAGE_MODEL = 'image-01'
 
 export type NormalizeModelProviderSettingsOptions = {
   referencedProviderIds?: Iterable<string | null | undefined>
@@ -184,15 +188,26 @@ export function resolveKunImageGenerationSettings(settings: AppSettingsV1): KunI
   const imageGeneration = runtime.imageGeneration
   const providerId = normalizeModelProviderId(imageGeneration.providerId)
   if (!providerId || providerId === CUSTOM_IMAGE_GENERATION_PROVIDER_ID) {
+    const protocol = normalizeImageGenerationProtocol(imageGeneration.protocol)
+    if (protocol === 'minimax-image') {
+      return {
+        ...imageGeneration,
+        providerId,
+        protocol,
+        baseUrl: imageGeneration.baseUrl.trim() || DEFAULT_MINIMAX_IMAGE_BASE_URL,
+        model: imageGeneration.model.trim() || DEFAULT_MINIMAX_IMAGE_MODEL
+      }
+    }
     return {
       ...imageGeneration,
       providerId,
-      protocol: normalizeImageGenerationProtocol(imageGeneration.protocol)
+      protocol
     }
   }
   const provider = getModelProviderSettings(settings).providers.find((profile) => profile.id === providerId)
-  const image = provider?.image
-  if (!provider || !image) {
+  const preset = getModelProviderPreset(providerId)
+  const image = provider?.image ?? preset?.image
+  if (!image) {
     return {
       ...imageGeneration,
       providerId,
@@ -201,10 +216,10 @@ export function resolveKunImageGenerationSettings(settings: AppSettingsV1): KunI
   }
   return {
     ...imageGeneration,
-    providerId: provider.id,
+    providerId: provider?.id ?? preset?.id ?? providerId,
     protocol: image.protocol,
     baseUrl: imageGeneration.baseUrl.trim() || image.baseUrl,
-    apiKey: imageGeneration.apiKey.trim() || provider.apiKey.trim(),
+    apiKey: imageGeneration.apiKey.trim() || provider?.apiKey.trim() || '',
     model: imageGeneration.model.trim() || (image.models[0] ?? '')
   }
 }
