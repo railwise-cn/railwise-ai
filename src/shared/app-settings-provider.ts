@@ -32,6 +32,32 @@ const DEFAULT_AGNES_PROVIDER_NAME = 'Agnes AI'
 export const DEFAULT_MINIMAX_IMAGE_PROVIDER_ID = 'minimax'
 export const DEFAULT_MINIMAX_IMAGE_BASE_URL = 'https://api.minimaxi.com'
 export const DEFAULT_MINIMAX_IMAGE_MODEL = 'image-01'
+export const DEFAULT_VOLCENGINE_IMAGE_PROVIDER_ID = 'volcengine'
+export const DEFAULT_VOLCENGINE_IMAGE_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3'
+export const DEFAULT_VOLCENGINE_IMAGE_MODEL = 'doubao-seedream-5-0-pro-260628'
+export const DEFAULT_DASHSCOPE_IMAGE_PROVIDER_ID = 'dashscope'
+export const DEFAULT_DASHSCOPE_IMAGE_BASE_URL = 'https://dashscope.aliyuncs.com'
+export const DEFAULT_DASHSCOPE_IMAGE_MODEL = 'qwen-image-3.0'
+export const DEFAULT_GEMINI_IMAGE_PROVIDER_ID = 'gemini'
+export const DEFAULT_GEMINI_IMAGE_BASE_URL = 'https://generativelanguage.googleapis.com'
+export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-3-pro-image-preview'
+export const DEFAULT_RECOMMENDED_IMAGE_PROVIDER_ID = DEFAULT_VOLCENGINE_IMAGE_PROVIDER_ID
+
+export function getImageGenerationProtocolDefaults(protocol: ImageGenerationProtocol): {
+  baseUrl: string
+  model: string
+} {
+  switch (protocol) {
+    case 'minimax-image':
+      return { baseUrl: DEFAULT_MINIMAX_IMAGE_BASE_URL, model: DEFAULT_MINIMAX_IMAGE_MODEL }
+    case 'dashscope-image':
+      return { baseUrl: DEFAULT_DASHSCOPE_IMAGE_BASE_URL, model: DEFAULT_DASHSCOPE_IMAGE_MODEL }
+    case 'gemini-image':
+      return { baseUrl: DEFAULT_GEMINI_IMAGE_BASE_URL, model: DEFAULT_GEMINI_IMAGE_MODEL }
+    default:
+      return { baseUrl: '', model: '' }
+  }
+}
 
 export type NormalizeModelProviderSettingsOptions = {
   referencedProviderIds?: Iterable<string | null | undefined>
@@ -189,13 +215,14 @@ export function resolveKunImageGenerationSettings(settings: AppSettingsV1): KunI
   const providerId = normalizeModelProviderId(imageGeneration.providerId)
   if (!providerId || providerId === CUSTOM_IMAGE_GENERATION_PROVIDER_ID) {
     const protocol = normalizeImageGenerationProtocol(imageGeneration.protocol)
-    if (protocol === 'minimax-image') {
+    const protocolDefaults = getImageGenerationProtocolDefaults(protocol)
+    if (protocolDefaults.baseUrl || protocolDefaults.model) {
       return {
         ...imageGeneration,
         providerId,
         protocol,
-        baseUrl: imageGeneration.baseUrl.trim() || DEFAULT_MINIMAX_IMAGE_BASE_URL,
-        model: imageGeneration.model.trim() || DEFAULT_MINIMAX_IMAGE_MODEL
+        baseUrl: imageGeneration.baseUrl.trim() || protocolDefaults.baseUrl,
+        model: imageGeneration.model.trim() || protocolDefaults.model
       }
     }
     return {
@@ -214,13 +241,18 @@ export function resolveKunImageGenerationSettings(settings: AppSettingsV1): KunI
       protocol: normalizeImageGenerationProtocol(imageGeneration.protocol)
     }
   }
+  const defaultPresetModel = preset?.image?.models[0] ?? ''
+  const preferredDefaultModel =
+    defaultPresetModel && image.models.includes(defaultPresetModel)
+      ? defaultPresetModel
+      : (image.models[0] ?? '')
   return {
     ...imageGeneration,
     providerId: provider?.id ?? preset?.id ?? providerId,
     protocol: image.protocol,
     baseUrl: imageGeneration.baseUrl.trim() || image.baseUrl,
     apiKey: imageGeneration.apiKey.trim() || provider?.apiKey.trim() || '',
-    model: imageGeneration.model.trim() || (image.models[0] ?? '')
+    model: imageGeneration.model.trim() || preferredDefaultModel
   }
 }
 
@@ -390,7 +422,9 @@ function normalizeModelProviderImageCapability(
 }
 
 export function normalizeImageGenerationProtocol(value: unknown): ImageGenerationProtocol {
-  return value === 'minimax-image' ? 'minimax-image' : DEFAULT_IMAGE_GENERATION_PROTOCOL
+  return value === 'minimax-image' || value === 'dashscope-image' || value === 'gemini-image'
+    ? value
+    : DEFAULT_IMAGE_GENERATION_PROTOCOL
 }
 
 function normalizeProviderModels(models: unknown): string[] {

@@ -38,6 +38,8 @@ const MODEL_ENDPOINT_FORMAT_LABEL_KEYS: Record<ModelEndpointFormat, string> = {
 
 const IMAGE_GENERATION_PROTOCOL_LABEL_KEYS: Record<ImageGenerationProtocol, string> = {
   'openai-images': 'imageGenProtocolOpenAi',
+  'dashscope-image': 'imageGenProtocolDashScope',
+  'gemini-image': 'imageGenProtocolGemini',
   'minimax-image': 'imageGenProtocolMiniMax'
 }
 

@@ -30,7 +30,12 @@ export type ClawModel = ScheduleModel
 
 export const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
 export const CUSTOM_IMAGE_GENERATION_PROVIDER_ID = 'custom'
-export const IMAGE_GENERATION_PROTOCOLS = ['openai-images', 'minimax-image'] as const
+export const IMAGE_GENERATION_PROTOCOLS = [
+  'openai-images',
+  'dashscope-image',
+  'gemini-image',
+  'minimax-image'
+] as const
 export type ImageGenerationProtocol = (typeof IMAGE_GENERATION_PROTOCOLS)[number]
 export const DEFAULT_IMAGE_GENERATION_PROTOCOL: ImageGenerationProtocol = 'openai-images'
 export const DEFAULT_CLAW_MODEL = 'auto'

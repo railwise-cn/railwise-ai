@@ -23,16 +23,29 @@ const labels: Record<string, string> = {
   imageGenBaseUrlMiniMaxPlaceholder: 'https://api.minimaxi.com',
   imageGenApiKey: 'API key',
   imageGenApiKeyDesc: 'Independent image provider key',
-  imageGenMiniMaxApiKeyDesc: 'Only your MiniMax API key is required',
-  imageGenMiniMaxApiKeyPlaceholder: 'Paste MiniMax API key',
-  imageGenMiniMaxApiKeyReusedPlaceholder: 'Reusing key from Providers',
-  imageGenMiniMaxApiKeyReusedBadge: 'Reusing MiniMax key from Providers',
-  imageGenMiniMaxGetKey: 'Get MiniMax API key',
-  imageGenMiniMaxDefaultsSummary: 'Pre-configured MiniMax defaults',
+  imageGenPresetApiKeyDesc: 'Only your API key is required',
+  imageGenPresetApiKeyPlaceholder: 'Paste API key',
+  imageGenPresetApiKeyReusedPlaceholder: 'Reusing key from Providers',
+  imageGenPresetApiKeyReusedBadge: 'Reusing key from Providers',
+  imageGenPresetGetKey: 'Get API key',
+  imageGenPresetDefaultsSummary: 'Pre-configured defaults',
+  imageGenPresetHintVolcengine: 'Strong at Chinese infographics and layouts',
+  imageGenPresetHintDashScope: 'Strong at Chinese typography',
+  imageGenPresetHintGemini: 'Strong at infographics and multi-image consistency',
+  imageGenPresetHintOpenAi: 'Strong all-round image generation',
+  imageGenPresetHintMiniMax: 'Best for text-free covers and scenes',
   imageGenAdvancedShow: 'Customize advanced options',
   imageGenAdvancedHide: 'Hide advanced options',
-  imageGenProviderMiniMaxPreset: 'MiniMax (Recommended)',
+  imageGenProviderVolcenginePreset: 'Volcengine Seedream (Recommended)',
+  imageGenProviderDashScopePreset: 'Alibaba DashScope Qwen-Image / Wan',
+  imageGenProviderGeminiPreset: 'Google Gemini Nano Banana',
+  imageGenProviderOpenAiPreset: 'OpenAI GPT-Image-1',
+  imageGenProviderMiniMaxPreset: 'MiniMax Image-01',
   imageGenProviderCustom: 'Custom image API',
+  imageGenProtocolOpenAi: 'OpenAI Images',
+  imageGenProtocolDashScope: 'DashScope',
+  imageGenProtocolGemini: 'Gemini',
+  imageGenProtocolMiniMax: 'MiniMax image_generation',
   imageGenModel: 'Image model',
   imageGenModelDesc: 'Model id sent to the provider',
   imageGenModelMiniMaxDesc: 'MiniMax model id (image-01)',
@@ -95,8 +108,35 @@ describe('ImageGenerationSettingsSection', () => {
     expect(agentsIndex).toBeGreaterThan(imageIndex)
   })
 
-  it('shows only API key + defaults summary (with advanced fields collapsed) when MiniMax preset is selected', () => {
-    const html = renderToStaticMarkup(createElement(ImageGenerationSettingsSection, {
+  it('shows only API key + defaults summary (with advanced fields collapsed) for built-in 1-key presets like Seedream and MiniMax', () => {
+    const seedreamHtml = renderToStaticMarkup(createElement(ImageGenerationSettingsSection, {
+      ctx: {
+        t,
+        kun: {
+          ...defaultManagedRuntimeSettings(),
+          imageGeneration: {
+            enabled: true,
+            providerId: 'volcengine',
+            protocol: 'openai-images',
+            baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+            apiKey: 'ark-secret-key',
+            model: 'doubao-seedream-5-0-pro-260628',
+            defaultSize: '',
+            timeoutMs: 180000
+          }
+        },
+        updateKun: () => undefined
+      }
+    }))
+
+    expect(seedreamHtml).toContain('Volcengine Seedream (Recommended)')
+    expect(seedreamHtml).toContain('Strong at Chinese infographics and layouts')
+    expect(seedreamHtml).toContain('value="ark-secret-key"')
+    expect(seedreamHtml).toContain('settings-image-gen-preset-defaults-summary')
+    expect(seedreamHtml).not.toContain('aria-label="API base URL"')
+    expect(seedreamHtml).not.toContain('aria-label="Image model"')
+
+    const minimaxHtml = renderToStaticMarkup(createElement(ImageGenerationSettingsSection, {
       ctx: {
         t,
         kun: {
@@ -116,15 +156,14 @@ describe('ImageGenerationSettingsSection', () => {
       }
     }))
 
-    expect(html).toContain('MiniMax (Recommended)')
-    expect(html).toContain('Only your MiniMax API key is required')
-    expect(html).toContain('value="mm-secret-key"')
-    expect(html).toContain('settings-image-gen-minimax-defaults-summary')
-    expect(html).toContain('Customize advanced options')
-    // Advanced fields stay hidden by default so the user only fills the API key
-    expect(html).not.toContain('aria-label="API base URL"')
-    expect(html).not.toContain('aria-label="Image model"')
-    expect(html).not.toContain('aria-label="Default size"')
-    expect(html).not.toContain('aria-label="Timeout (ms)"')
+    expect(minimaxHtml).toContain('MiniMax Image-01')
+    expect(minimaxHtml).toContain('Best for text-free covers and scenes')
+    expect(minimaxHtml).toContain('value="mm-secret-key"')
+    expect(minimaxHtml).toContain('settings-image-gen-preset-defaults-summary')
+    expect(minimaxHtml).toContain('Customize advanced options')
+    expect(minimaxHtml).not.toContain('aria-label="API base URL"')
+    expect(minimaxHtml).not.toContain('aria-label="Image model"')
+    expect(minimaxHtml).not.toContain('aria-label="Default size"')
+    expect(minimaxHtml).not.toContain('aria-label="Timeout (ms)"')
   })
 })

@@ -26,11 +26,20 @@ const INFOGRAPHIC_ASPECT_RATIO = '3:4'
 const INFOGRAPHIC_SIZE_TIER = '1K'
 
 const INFOGRAPHIC_PROMPT_PREFIX = [
-  'Create a clean, modern infographic that visually summarizes the following content.',
-  'Use a clear visual hierarchy: a short headline, grouped sections with icons or simple charts, and readable labels.',
-  'Keep the text in the infographic in the same language as the source content. Flat design, light background.',
+  'Create a clean, modern editorial infographic that visually summarizes the following content.',
+  'Use a clear visual hierarchy: one short headline, 3 to 5 grouped visual cards with clean icons, and concise readable labels.',
+  'Keep all rendered text strictly in the same language as the source content, accurate with zero typos or garbled characters. Flat vector editorial design, light background.',
   'Source content:'
 ].join(' ')
+
+const MINIMAX_VISUAL_SUMMARY_PROMPT_PREFIX = [
+  'Create a clean, modern flat-vector editorial cover illustration representing the core theme of the following engineering topic.',
+  'CRITICAL: render ZERO text, ZERO words, ZERO letters, ZERO numbers, ZERO captions, ZERO watermarks anywhere in the image.',
+  'Use crisp geometric shapes, cohesive warm light background, balanced composition, and unmistakable visual metaphors.',
+  'Topic:'
+].join(' ')
+
+const MINIMAX_INFOGRAPHIC_MAX_PROMPT_CHARS = 1350
 
 export function isWriteInfographicConfigured(
   imageGeneration: Pick<KunImageGenerationSettingsV1, 'enabled' | 'baseUrl' | 'apiKey' | 'model'>
@@ -43,7 +52,12 @@ export function isWriteInfographicConfigured(
   )
 }
 
-export function buildWriteInfographicPrompt(text: string): string {
+export function buildWriteInfographicPrompt(text: string, protocol?: string): string {
+  if (protocol === 'minimax-image') {
+    const budget = Math.max(120, MINIMAX_INFOGRAPHIC_MAX_PROMPT_CHARS - MINIMAX_VISUAL_SUMMARY_PROMPT_PREFIX.length - 4)
+    const clipped = text.trim().slice(0, budget)
+    return `${MINIMAX_VISUAL_SUMMARY_PROMPT_PREFIX}\n\n${clipped}`
+  }
   const clipped = text.trim().slice(0, WRITE_INFOGRAPHIC_MAX_TEXT_CHARS)
   return `${INFOGRAPHIC_PROMPT_PREFIX}\n\n${clipped}`
 }
@@ -78,9 +92,11 @@ export async function requestWriteInfographic(
   let image: { data: Buffer; mimeType: string }
   try {
     image = await client.generate({
-      prompt: buildWriteInfographicPrompt(text),
+      prompt: buildWriteInfographicPrompt(text, imageGeneration.protocol),
       model: imageGeneration.model.trim(),
       ...(size && size !== 'auto' ? { size } : {}),
+      aspectRatio: INFOGRAPHIC_ASPECT_RATIO,
+      imageSize: INFOGRAPHIC_SIZE_TIER,
       timeoutMs: imageGeneration.timeoutMs,
       signal: AbortSignal.timeout(imageGeneration.timeoutMs)
     })

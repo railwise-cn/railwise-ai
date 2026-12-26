@@ -4,6 +4,8 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import type { KunCapabilitiesConfig } from '../../contracts/capabilities.js'
 import type { AttachmentStore } from '../../attachments/attachment-store.js'
 import { detectImage } from '../../attachments/attachment-store.js'
+import type { ToolResultImageRef } from '../../contracts/items.js'
+import { persistToolResultImage } from '../../services/tool-result-image-store.js'
 import type { CapabilityToolProvider } from './capability-registry.js'
 import { LocalToolHost } from './local-tool-host.js'
 import { resolveWorkspacePath } from './builtin-tool-utils.js'
@@ -12,11 +14,45 @@ import { atomicWriteFile } from '../file/atomic-write.js'
 const GENERATED_IMAGE_DIR = '.workwise/images'
 const MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024
 const MAX_DOWNLOADED_IMAGE_BYTES = 25 * 1024 * 1024
+const MINIMAX_MAX_PROMPT_CHARS = 1500
 const REFERENCE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const ASPECT_RATIOS = new Set(['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'])
 const SIZE_TIERS: Record<string, number> = { '1K': 1024, '2K': 2048 }
 const SIZE_STEP = 64
 const MIN_EDGE = 256
+
+const SEEDREAM_2K_SIZES: Record<string, string> = {
+  '1:1': '2048x2048',
+  '2:3': '1664x2496',
+  '3:2': '2496x1664',
+  '3:4': '1728x2304',
+  '4:3': '2304x1728',
+  '9:16': '1600x2848',
+  '16:9': '2848x1600',
+  '21:9': '3136x1344'
+}
+
+const DASHSCOPE_1K_SIZES: Record<string, string> = {
+  '1:1': '1536x1536',
+  '2:3': '1024x1536',
+  '3:2': '1536x1024',
+  '3:4': '1152x1536',
+  '4:3': '1536x1152',
+  '9:16': '896x1600',
+  '16:9': '1600x896',
+  '21:9': '1792x768'
+}
+
+const DASHSCOPE_2K_SIZES: Record<string, string> = {
+  '1:1': '2048x2048',
+  '2:3': '1664x2496',
+  '3:2': '2496x1664',
+  '3:4': '1728x2368',
+  '4:3': '2368x1728',
+  '9:16': '1536x2688',
+  '16:9': '2688x1536',
+  '21:9': '2688x1152'
+}
 
 export type GeneratedImage = { data: Buffer; mimeType: string }
 
@@ -24,6 +60,8 @@ export type ImageGenRequest = {
   prompt: string
   model: string
   size?: string
+  aspectRatio?: string
+  imageSize?: string
   timeoutMs: number
   signal: AbortSignal
 }
@@ -104,6 +142,7 @@ export type ImageGenDiagnostic = {
 export type ImageGenToolProviderOptions = {
   client?: ImageGenClient
   attachmentStore?: AttachmentStore
+  toolImageDataDir?: string
   nowIso?: () => string
 }
 
@@ -138,6 +177,13 @@ export function mapImageSize(
   }
   if (/^dall-e-2/i.test(normalizedModel)) {
     return '1024x1024'
+  }
+  if (/seedream/i.test(normalizedModel)) {
+    return SEEDREAM_2K_SIZES[aspectRatio ?? '1:1'] ?? SEEDREAM_2K_SIZES['1:1']
+  }
+  if (/^(qwen-image|wan2\.)/i.test(normalizedModel)) {
+    const table = imageSize === '2K' ? DASHSCOPE_2K_SIZES : DASHSCOPE_1K_SIZES
+    return table[aspectRatio ?? '1:1'] ?? table['1:1']
   }
   const tier = SIZE_TIERS[imageSize ?? ''] ?? SIZE_TIERS['1K']
   if (!parsed) return `${tier}x${tier}`
@@ -179,13 +225,36 @@ export function buildImageGenToolProviders(
 
   const client = options.client ?? createImageGenClient(config)
   const model = config.model!
+  const protocol = config.protocol ?? 'openai-images'
+  const isMiniMax = protocol === 'minimax-image' || client.id === 'minimax-image'
+  const isHighTextCapability =
+    !isMiniMax &&
+    (protocol === 'dashscope-image' ||
+      protocol === 'gemini-image' ||
+      /seedream|qwen-image|wan2\.|gemini|nano-banana|gpt-image/i.test(model))
+
+  const providerGuidance = isMiniMax
+    ? [
+        `Active provider: MiniMax (${model}).`,
+        `Hard limit: prompt MUST be under ${MINIMAX_MAX_PROMPT_CHARS} characters (keep under 1200 chars).`,
+        'IMPORTANT quality rule: MiniMax image-01 cannot reliably render Chinese text or dense infographic labels and will invent garbled pseudo-English text if asked for infographics, charts, diagrams, or labeled badges.',
+        'For MiniMax image-01, ONLY generate clean text-free visual scenes/covers/editorial illustrations with ZERO words, ZERO labels, ZERO numbers, and NEVER include words like "infographic", "diagram", "chart", "label", or "caption" in the prompt.',
+        'If the user needs a Chinese infographic, formula breakdown, cost table diagram, or technical flowchart with exact Chinese text, author a clean vector .svg file directly instead of calling generate_image with MiniMax.'
+      ].join(' ')
+    : isHighTextCapability
+      ? [
+          `Active provider: ${model} (${protocol}), capable of crisp typography and structured editorial illustrations.`,
+          'When rendering text in an image, keep labels concise (<= 25 Chinese characters total), wrap exact text in quotation marks, and avoid dense paragraphs.'
+        ].join(' ')
+      : 'Keep any embedded text minimal and short to avoid garbled typography.'
 
   const tool = LocalToolHost.defineTool({
     name: 'generate_image',
     description: [
       'Generate an image from a text prompt using the configured image provider.',
+      providerGuidance,
       'Optionally pass reference_image_paths (image files inside the workspace) to guide the result (image-to-image).',
-      `The generated image is saved under ${GENERATED_IMAGE_DIR}/ in the workspace and returned as an inline attachment preview.`,
+      `The generated image is saved under ${GENERATED_IMAGE_DIR}/ (or output_path) in the workspace and returned with inline visual preview so vision-capable models can inspect it directly.`,
       'Generates exactly one image per call; call again for variations.'
     ].join(' '),
     inputSchema: {
@@ -219,6 +288,13 @@ export function buildImageGenToolProviders(
       const requestedOutputPath = pickString(args.output_path)
       const size = mapImageSize(aspectRatio, imageSize, config.defaultSize, model)
 
+      if (isMiniMax && prompt.length >= MINIMAX_MAX_PROMPT_CHARS) {
+        return toolError(
+          'prompt_too_long',
+          `MiniMax ${model} requires prompt length < ${MINIMAX_MAX_PROMPT_CHARS} characters (got ${prompt.length}). Shorten the prompt to <= 1200 characters and describe a clean, text-free visual scene.`
+        )
+      }
+
       const references = await collectReferenceImages(
         args.reference_image_paths,
         context.workspace,
@@ -229,10 +305,12 @@ export function buildImageGenToolProviders(
       const endpoint = references.images.length > 0 ? 'edits' : 'generations'
       let image: GeneratedImage
       try {
-        const request = {
+        const request: ImageGenRequest = {
           prompt,
           model,
           ...(size && size !== 'auto' ? { size } : {}),
+          ...(aspectRatio ? { aspectRatio } : {}),
+          ...(imageSize ? { imageSize } : {}),
           timeoutMs: config.timeoutMs,
           signal: context.abortSignal
         }
@@ -302,6 +380,24 @@ export function buildImageGenToolProviders(
         warnings.push('inline preview unavailable: attachment store is disabled')
       }
 
+      const toolImages: ToolResultImageRef[] = []
+      if (options.toolImageDataDir) {
+        try {
+          const persisted = await persistToolResultImage({
+            dataDir: options.toolImageDataDir,
+            threadId: context.threadId,
+            image: {
+              dataBase64: image.data.toString('base64'),
+              mimeType,
+              label: relativePath
+            }
+          })
+          if (persisted) toolImages.push(persisted)
+        } catch {
+          // Non-fatal: the saved workspace image and UI attachment remain valid.
+        }
+      }
+
       return {
         output: {
           files: [{
@@ -316,9 +412,11 @@ export function buildImageGenToolProviders(
           model,
           ...(size ? { size } : {}),
           endpoint,
+          visualPreviewAttached: toolImages.length > 0,
           warnings,
           telemetry: telemetry(startedAt, client.id)
-        }
+        },
+        ...(toolImages.length > 0 ? { images: toolImages } : {})
       }
     }
   })
@@ -424,6 +522,34 @@ type MiniMaxImagePayload = {
   }
 }
 
+type DashScopeImagePayload = {
+  code?: string
+  message?: string
+  output?: {
+    code?: string
+    message?: string
+    choices?: {
+      message?: {
+        content?: { image?: string; text?: string }[]
+      }
+    }[]
+  }
+}
+
+type GeminiImagePayload = {
+  candidates?: {
+    finishReason?: string
+    content?: {
+      parts?: {
+        text?: string
+        inlineData?: { mimeType?: string; data?: string }
+        inline_data?: { mime_type?: string; data?: string }
+      }[]
+    }
+  }[]
+  error?: { code?: number; message?: string; status?: string }
+}
+
 export function createImageGenClient(config: {
   protocol?: string
   baseUrl?: string
@@ -431,6 +557,12 @@ export function createImageGenClient(config: {
 }): ImageGenClient {
   if (config.protocol === 'minimax-image') {
     return new MiniMaxImageClient(config.baseUrl!, config.apiKey!)
+  }
+  if (config.protocol === 'dashscope-image') {
+    return new DashScopeImageClient(config.baseUrl!, config.apiKey!)
+  }
+  if (config.protocol === 'gemini-image') {
+    return new GeminiImageClient(config.baseUrl!, config.apiKey!)
   }
   return new OpenAiCompatImageClient(config.baseUrl!, config.apiKey!)
 }
@@ -546,13 +678,15 @@ export class OpenAiCompatImageClient implements ImageGenClient {
   }
 
   async generate(request: ImageGenRequest): Promise<GeneratedImage> {
+    const isSeedream = /seedream/i.test(request.model) || /volces\.com/i.test(this.baseUrl)
     const body = (includeResponseFormat: boolean) =>
       JSON.stringify({
         model: request.model,
         prompt: request.prompt,
         n: 1,
         ...(request.size ? { size: request.size } : {}),
-        ...(includeResponseFormat ? { response_format: 'b64_json' } : {})
+        ...(isSeedream ? { watermark: false } : {}),
+        ...(includeResponseFormat ? { response_format: isSeedream ? 'url' : 'b64_json' } : {})
       })
     return this.requestImage(
       openaiImageEndpointUrl(this.baseUrl, 'generations'),
@@ -641,7 +775,8 @@ export class MiniMaxImageClient implements ImageGenClient {
     return this.requestImage({
       model: request.model,
       prompt: request.prompt,
-      ...minimaxSizeFields(request.size),
+      ...minimaxSizeOrAspectFields(request.size, request.aspectRatio),
+      prompt_optimizer: false,
       response_format: 'base64',
       n: 1
     }, request)
@@ -651,7 +786,8 @@ export class MiniMaxImageClient implements ImageGenClient {
     return this.requestImage({
       model: request.model,
       prompt: request.prompt,
-      ...minimaxSizeFields(request.size),
+      ...minimaxSizeOrAspectFields(request.size, request.aspectRatio),
+      prompt_optimizer: false,
       subject_reference: request.images.map((image) => ({
         type: 'character',
         image_file: `data:${image.mimeType};base64,${image.data.toString('base64')}`
@@ -708,6 +844,248 @@ export class MiniMaxImageClient implements ImageGenClient {
   }
 }
 
+export class DashScopeImageClient implements ImageGenClient {
+  readonly id = 'dashscope-image'
+  private readonly endpointUrl: string
+
+  constructor(
+    baseUrl: string,
+    private readonly apiKey: string
+  ) {
+    this.endpointUrl = dashscopeImageGenerationUrl(baseUrl)
+  }
+
+  async generate(request: ImageGenRequest): Promise<GeneratedImage> {
+    return this.requestImage(
+      [{ text: request.prompt }],
+      request
+    )
+  }
+
+  async edit(request: ImageGenEditRequest): Promise<GeneratedImage> {
+    const content: Record<string, string>[] = request.images.map((image) => ({
+      image: `data:${image.mimeType};base64,${image.data.toString('base64')}`
+    }))
+    content.push({ text: request.prompt })
+    return this.requestImage(content, request)
+  }
+
+  private async requestImage(
+    content: Record<string, string>[],
+    request: ImageGenRequest
+  ): Promise<GeneratedImage> {
+    const signal = withTimeout(request.signal, request.timeoutMs)
+    const size = dashscopeSizeString(request.size, request.aspectRatio, request.imageSize)
+    const isQwen = /^qwen-image/i.test(request.model.trim())
+    const parameters: Record<string, unknown> = {
+      ...(size ? { size } : {}),
+      watermark: false,
+      ...(isQwen ? { prompt_extend: false } : {})
+    }
+    const payloadBody = {
+      model: request.model,
+      input: {
+        messages: [{ role: 'user', content }]
+      },
+      parameters
+    }
+    let response: Response
+    try {
+      response = await fetch(this.endpointUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payloadBody),
+        signal
+      })
+    } catch (error) {
+      throw imageFetchFailure(this.endpointUrl, error, request)
+    }
+    const text = await response.text()
+    if (!response.ok) throw new ImageGenHttpError(response.status, text)
+    let payload: DashScopeImagePayload
+    try {
+      payload = JSON.parse(text) as DashScopeImagePayload
+    } catch {
+      throw new Error('DashScope image provider returned invalid JSON')
+    }
+    const errorCode = payload.code || payload.output?.code
+    if (errorCode) {
+      const msg = payload.message || payload.output?.message || errorCode
+      throw new Error(`DashScope image provider failed (${errorCode}): ${msg}`)
+    }
+    const choices = payload.output?.choices ?? []
+    for (const choice of choices) {
+      const parts = choice.message?.content ?? []
+      for (const part of parts) {
+        const rawImage = typeof part.image === 'string' ? part.image.trim() : ''
+        if (!rawImage) continue
+        const dataUriMatch = rawImage.match(/^data:([^;,]+);base64,(.+)$/is)
+        if (dataUriMatch) {
+          return {
+            data: Buffer.from(dataUriMatch[2], 'base64'),
+            mimeType: dataUriMatch[1].trim().toLowerCase() || 'image/png'
+          }
+        }
+        return downloadRemoteGeneratedImage(rawImage, signal, request, 'image/png')
+      }
+    }
+    throw new Error('DashScope image provider returned no image data')
+  }
+}
+
+export class GeminiImageClient implements ImageGenClient {
+  readonly id = 'gemini-image'
+  private readonly baseUrl: string
+
+  constructor(
+    baseUrl: string,
+    private readonly apiKey: string
+  ) {
+    this.baseUrl = baseUrl.trim().replace(/\/+$/, '')
+  }
+
+  async generate(request: ImageGenRequest): Promise<GeneratedImage> {
+    return this.requestImage([{ text: request.prompt }], request)
+  }
+
+  async edit(request: ImageGenEditRequest): Promise<GeneratedImage> {
+    const parts: Record<string, unknown>[] = request.images.map((image) => ({
+      inlineData: {
+        mimeType: image.mimeType,
+        data: image.data.toString('base64')
+      }
+    }))
+    parts.push({ text: request.prompt })
+    return this.requestImage(parts, request)
+  }
+
+  private async requestImage(
+    parts: Record<string, unknown>[],
+    request: ImageGenRequest
+  ): Promise<GeneratedImage> {
+    const endpointUrl = geminiImageGenerationUrl(this.baseUrl, request.model)
+    const signal = withTimeout(request.signal, request.timeoutMs)
+    const aspectRatio = resolveGeminiAspectRatio(request.aspectRatio, request.size)
+    const imageConfig: Record<string, string> = {}
+    if (aspectRatio) imageConfig.aspectRatio = aspectRatio
+    if (request.imageSize === '1K' || request.imageSize === '2K') {
+      imageConfig.imageSize = request.imageSize
+    }
+    const body: Record<string, unknown> = {
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseModalities: ['TEXT', 'IMAGE'],
+        ...(Object.keys(imageConfig).length > 0 ? { imageConfig } : {})
+      }
+    }
+    let response: Response
+    try {
+      response = await fetch(endpointUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': this.apiKey
+        },
+        body: JSON.stringify(body),
+        signal
+      })
+    } catch (error) {
+      throw imageFetchFailure(endpointUrl, error, request)
+    }
+    const text = await response.text()
+    if (!response.ok) throw new ImageGenHttpError(response.status, text)
+    let payload: GeminiImagePayload
+    try {
+      payload = JSON.parse(text) as GeminiImagePayload
+    } catch {
+      throw new Error('Gemini image provider returned invalid JSON')
+    }
+    if (payload.error) {
+      throw new Error(`Gemini image provider failed (${payload.error.code ?? 'error'}): ${payload.error.message ?? 'unknown error'}`)
+    }
+    for (const candidate of payload.candidates ?? []) {
+      for (const part of candidate.content?.parts ?? []) {
+        const inline = part.inlineData ?? (part.inline_data ? { mimeType: part.inline_data.mime_type, data: part.inline_data.data } : undefined)
+        if (inline?.data) {
+          return {
+            data: Buffer.from(inline.data, 'base64'),
+            mimeType: inline.mimeType || 'image/png'
+          }
+        }
+      }
+    }
+    const finishReason = payload.candidates?.[0]?.finishReason
+    throw new Error(
+      finishReason
+        ? `Gemini image provider returned no image data (finishReason: ${finishReason})`
+        : 'Gemini image provider returned no image data'
+    )
+  }
+}
+
+export function dashscopeImageGenerationUrl(baseUrl: string): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, '')
+  const path = '/api/v1/services/aigc/multimodal-generation/generation'
+  if (!normalized) return `https://dashscope.aliyuncs.com${path}`
+  if (/\/generation$/i.test(normalized)) return normalized
+  const stripped = normalized
+    .replace(/\/compatible-mode\/v1$/i, '')
+    .replace(/\/api\/v1$/i, '')
+    .replace(/\/+$/, '')
+  return `${stripped}${path}`
+}
+
+export function geminiImageGenerationUrl(baseUrl: string, model: string): string {
+  const normalized = baseUrl.trim().replace(/\/+$/, '') || 'https://generativelanguage.googleapis.com'
+  const cleanModel = model.trim().replace(/^models\//i, '')
+  if (/:generateContent$/i.test(normalized)) return normalized
+  const stripped = normalized
+    .replace(/\/v1beta\/openai$/i, '')
+    .replace(/\/openai$/i, '')
+    .replace(/\/v1beta$/i, '')
+    .replace(/\/+$/, '')
+  return `${stripped}/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`
+}
+
+function dashscopeSizeString(
+  size: string | undefined,
+  aspectRatio: string | undefined,
+  imageSize: string | undefined
+): string {
+  const match = size?.trim().match(/^(\d+)[x*](\d+)$/i)
+  if (match) return `${match[1]}*${match[2]}`
+  const table = imageSize === '2K' ? DASHSCOPE_2K_SIZES : DASHSCOPE_1K_SIZES
+  const fallback = table[aspectRatio ?? '1:1'] ?? table['1:1']
+  return fallback.replace('x', '*')
+}
+
+function resolveGeminiAspectRatio(
+  aspectRatio: string | undefined,
+  size: string | undefined
+): string | undefined {
+  if (aspectRatio && ASPECT_RATIOS.has(aspectRatio)) return aspectRatio
+  const match = size?.trim().match(/^(\d+)x(\d+)$/i)
+  if (!match) return undefined
+  const w = Number(match[1])
+  const h = Number(match[2])
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return undefined
+  const ratio = w / h
+  let best: string | undefined
+  let bestDiff = Infinity
+  for (const candidate of ASPECT_RATIOS) {
+    const [cw, ch] = candidate.split(':').map(Number)
+    const diff = Math.abs(ratio - cw / ch)
+    if (diff < bestDiff) {
+      bestDiff = diff
+      best = candidate
+    }
+  }
+  return best
+}
+
 function minimaxImageGenerationUrl(baseUrl: string): string {
   const normalized = baseUrl.trim().replace(/\/+$/, '')
   const lower = normalized.toLowerCase()
@@ -717,13 +1095,23 @@ function minimaxImageGenerationUrl(baseUrl: string): string {
   return `${normalized}/v1/image_generation`
 }
 
-function minimaxSizeFields(size: string | undefined): Record<string, number> {
+function minimaxSizeOrAspectFields(
+  size: string | undefined,
+  aspectRatio: string | undefined
+): Record<string, number | string> {
   const match = size?.trim().match(/^(\d+)x(\d+)$/)
-  if (!match) return {}
-  const width = Number(match[1])
-  const height = Number(match[2])
-  if (!Number.isFinite(width) || !Number.isFinite(height)) return {}
-  return { width, height }
+  if (match) {
+    const rawW = Number(match[1])
+    const rawH = Number(match[2])
+    if (Number.isFinite(rawW) && Number.isFinite(rawH)) {
+      const clampEdge = (n: number) => Math.max(512, Math.min(2048, Math.round(n / 8) * 8))
+      return { width: clampEdge(rawW), height: clampEdge(rawH) }
+    }
+  }
+  if (aspectRatio && ASPECT_RATIOS.has(aspectRatio)) {
+    return { aspect_ratio: aspectRatio }
+  }
+  return {}
 }
 
 function withTimeout(signal: AbortSignal, timeoutMs: number): AbortSignal {

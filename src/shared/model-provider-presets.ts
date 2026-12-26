@@ -8,14 +8,26 @@ import type {
 export type ModelProviderPresetId =
   | 'openai'
   | 'anthropic'
+  | 'gemini'
   | 'openrouter'
   | 'ollama'
   | 'moonshot'
   | 'zhipu'
   | 'dashscope'
+  | 'volcengine'
   | 'siliconflow'
   | 'xiaomi'
   | 'minimax'
+
+export const BUILT_IN_IMAGE_GENERATION_PRESET_IDS = [
+  'volcengine',
+  'dashscope',
+  'gemini',
+  'openai',
+  'minimax'
+] as const
+
+export type BuiltInImageGenerationPresetId = (typeof BUILT_IN_IMAGE_GENERATION_PRESET_IDS)[number]
 
 export type ModelProviderPreset = {
   id: ModelProviderPresetId
@@ -63,6 +75,27 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     ],
     docsUrl: 'https://docs.anthropic.com/en/api/messages',
     apiKeyUrl: 'https://console.anthropic.com/settings/keys'
+  },
+  {
+    id: 'gemini',
+    name: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    endpointFormat: 'chat_completions',
+    models: [
+      'gemini-2.5-pro',
+      'gemini-2.5-flash'
+    ],
+    image: {
+      protocol: 'gemini-image',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      models: [
+        'gemini-3-pro-image-preview',
+        'gemini-2.5-flash-image',
+        'gemini-nano-banana-3'
+      ]
+    },
+    docsUrl: 'https://ai.google.dev/gemini-api/docs/image-generation',
+    apiKeyUrl: 'https://aistudio.google.com/apikey'
   },
   {
     id: 'openrouter',
@@ -124,8 +157,41 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
       'qwen-plus',
       'qwen-turbo'
     ],
+    image: {
+      protocol: 'dashscope-image',
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      models: [
+        'qwen-image-3.0',
+        'qwen-image-3.0-pro',
+        'wan2.7-image-pro',
+        'wan2.7-image',
+        'wan2.6-t2i',
+        'qwen-image-2.0-pro'
+      ]
+    },
     docsUrl: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope',
     apiKeyUrl: 'https://bailian.console.aliyun.com/?tab=model#/api-key'
+  },
+  {
+    id: 'volcengine',
+    name: '火山方舟 · 豆包 Seedream',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    endpointFormat: 'chat_completions',
+    models: [
+      'doubao-seed-1-6-250615'
+    ],
+    image: {
+      protocol: 'openai-images',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+      models: [
+        'doubao-seedream-5-0-pro-260628',
+        'doubao-seedream-5-0-flash-260915',
+        'doubao-seedream-4-5-251128',
+        'doubao-seedream-3-0-t2i-250415'
+      ]
+    },
+    docsUrl: 'https://www.volcengine.com/docs/82379/1541523',
+    apiKeyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey'
   },
   {
     id: 'siliconflow',

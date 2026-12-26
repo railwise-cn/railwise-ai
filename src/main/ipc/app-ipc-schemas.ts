@@ -2344,6 +2344,8 @@ export const providerConnectionTestPayloadSchema = z.object({
     'messages',
     'auto',
     'openai-images',
+    'dashscope-image',
+    'gemini-image',
     'minimax-image'
   ]).optional(),
   timeoutMs: z.number().int().min(500).max(30_000).optional()

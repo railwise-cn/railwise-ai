@@ -393,7 +393,15 @@ export type ModelProviderConnectionTestPayload = {
   baseUrl: string
   apiKey?: string
   model?: string
-  apiFormat?: 'chat_completions' | 'responses' | 'messages' | 'auto' | 'openai-images' | 'minimax-image'
+  apiFormat?:
+    | 'chat_completions'
+    | 'responses'
+    | 'messages'
+    | 'auto'
+    | 'openai-images'
+    | 'dashscope-image'
+    | 'gemini-image'
+    | 'minimax-image'
   timeoutMs?: number
 }
 export type ModelProviderConnectionTestResult = {

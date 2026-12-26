@@ -13,7 +13,11 @@ import {
   normalizeModelProviderId,
   resolveKunImageGenerationSettings
 } from '../../shared/app-settings'
-import { createImageGenClient } from '../../../kun/src/adapters/tool/image-gen-tool-provider.js'
+import {
+  createImageGenClient,
+  dashscopeImageGenerationUrl,
+  geminiImageGenerationUrl
+} from '../../../kun/src/adapters/tool/image-gen-tool-provider.js'
 import {
   AGNES_IMAGE_DIRECTORY,
   isAgnesImageSize,
@@ -67,7 +71,7 @@ function findExactModelProvider(
   return getModelProviderSettings(settings).providers.find((provider) => provider.id === targetId)
 }
 
-function resolveImageEndpointUrl(baseUrl: string, protocol: ImageGenerationProtocol): string {
+function resolveImageEndpointUrl(baseUrl: string, protocol: ImageGenerationProtocol, model = ''): string {
   if (protocol === 'minimax-image') {
     const normalized = baseUrl.trim().replace(/\/+$/, '')
     const lower = normalized.toLowerCase()
@@ -75,6 +79,12 @@ function resolveImageEndpointUrl(baseUrl: string, protocol: ImageGenerationProto
     if (lower.endsWith('/v1/image_generation') || lower.endsWith('/image_generation')) return normalized
     if (lower.endsWith('/v1')) return `${normalized}/image_generation`
     return `${normalized}/v1/image_generation`
+  }
+  if (protocol === 'dashscope-image') {
+    return dashscopeImageGenerationUrl(baseUrl)
+  }
+  if (protocol === 'gemini-image') {
+    return geminiImageGenerationUrl(baseUrl, model || 'gemini-3-pro-image-preview')
   }
   return upstreamOpenAiImagesGenerationsUrl(baseUrl)
 }
@@ -118,7 +128,7 @@ function resolveAgnesImageClientRequest(
         const defaultModel = defaultModelForImageProvider(explicitProvider)
         const model = payload.model?.trim() || defaultModel || DEFAULT_AGNES_IMAGE_MODEL
         return {
-          url: resolveImageEndpointUrl(baseUrl, protocol),
+          url: resolveImageEndpointUrl(baseUrl, protocol, model),
           baseUrl,
           protocol,
           apiKey: explicitProvider.apiKey.trim(),
@@ -143,7 +153,7 @@ function resolveAgnesImageClientRequest(
       : unified.model.trim() || requestedModel || DEFAULT_AGNES_IMAGE_MODEL
     const baseUrl = unified.baseUrl.trim()
     return {
-      url: resolveImageEndpointUrl(baseUrl, unified.protocol),
+      url: resolveImageEndpointUrl(baseUrl, unified.protocol, model),
       baseUrl,
       protocol: unified.protocol,
       apiKey: unified.apiKey.trim(),
@@ -167,7 +177,7 @@ function resolveAgnesImageClientRequest(
       DEFAULT_AGNES_IMAGE_MODEL
     const protocol: ImageGenerationProtocol = legacyAgnesProvider.image?.protocol ?? 'openai-images'
     return {
-      url: resolveImageEndpointUrl(baseUrl, protocol),
+      url: resolveImageEndpointUrl(baseUrl, protocol, model),
       baseUrl,
       protocol,
       apiKey: legacyAgnesProvider.apiKey.trim(),
