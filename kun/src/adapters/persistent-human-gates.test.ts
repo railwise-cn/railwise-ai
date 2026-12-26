@@ -198,7 +198,34 @@ describe('persistent human gates', () => {
     expect(repository.humanRequest('approval-auto-2')?.status).toBe('answered')
     expect(repository.get('task-gate')?.status).toBe('running')
     expect(repository.inbox('/tmp/ws')).toHaveLength(0)
+
+    // 3. Reopening SQLite (simulating Runtime restart) preserves session allow-all AND propagates to side threads!
+    const dbPath = join(root, 'tasks.sqlite3')
+    repository.create({
+      ...task(),
+      id: 'task-side',
+      threadId: 'thr_side_1',
+      originThreadId: 'thread-gate',
+      activeTurnId: 'turn-side-1',
+      nodes: [{ id: 'node-side', taskId: 'task-side', kind: 'deliver', title: 'deliver', status: 'running', dependsOn: [], attempt: 1, maxAttempts: 1, idempotencyKey: 'deliver', evidence: [], revision: 1 }]
+    })
     repository.close()
+
+    const reopened = new TaskRunRepository(dbPath)
+    const restoredGate = new PersistentApprovalGate(reopened, () => '2026-11-09T00:00:05Z')
+    expect(restoredGate.isSessionAllowAll('thread-gate')).toBe(true)
+    expect(restoredGate.isSessionAllowAll('thr_side_1')).toBe(true)
+    const afterRestart = createApprovalRequest({
+      id: 'approval-after-restart',
+      threadId: 'thr_side_1',
+      turnId: 'turn-side-1',
+      toolName: 'request_host_shell',
+      summary: 'Run request_host_shell\nCommand: python3 poster.py',
+      createdAt: '2026-11-09T00:00:05Z'
+    })
+    expect(restoredGate.autoAllowIfMatched(afterRestart)).toBe(true)
+    expect(reopened.humanRequest('approval-after-restart')?.status).toBe('answered')
+    reopened.close()
   })
 
   it('persists structured question payloads for reconnecting UIs', async () => {

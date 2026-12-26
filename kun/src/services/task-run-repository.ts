@@ -1064,6 +1064,63 @@ export class TaskRunRepository {
     })
   }
 
+  loadSessionApprovalRules(): Record<string, import('./session-approval-rules.js').SessionApprovalRule[]> {
+    const out: Record<string, import('./session-approval-rules.js').SessionApprovalRule[]> = {}
+    const rows = this.db.prepare('SELECT thread_id, data_json FROM session_approval_rules').all() as Array<{
+      thread_id: string
+      data_json: string
+    }>
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.data_json) as unknown
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          out[row.thread_id] = parsed as import('./session-approval-rules.js').SessionApprovalRule[]
+        }
+      } catch {
+        /* ignore malformed row */
+      }
+    }
+    return out
+  }
+
+  saveSessionApprovalRules(
+    threadId: string,
+    rules: readonly import('./session-approval-rules.js').SessionApprovalRule[],
+    nowIso: string
+  ): void {
+    const key = threadId.trim()
+    if (!key) return
+    if (rules.length === 0) {
+      this.db.prepare('DELETE FROM session_approval_rules WHERE thread_id = ?').run(key)
+      return
+    }
+    this.db.prepare(`
+      INSERT INTO session_approval_rules (thread_id, data_json, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(thread_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
+    `).run(key, JSON.stringify(rules), nowIso)
+  }
+
+  findOriginThreadIds(threadId: string): string[] {
+    const key = threadId.trim()
+    if (!key) return []
+    const rows = this.db.prepare('SELECT data_json FROM task_runs WHERE thread_id = ?').all(key) as Array<{
+      data_json: string
+    }>
+    const origins = new Set<string>()
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.data_json) as { originThreadId?: unknown }
+        if (typeof parsed.originThreadId === 'string' && parsed.originThreadId.trim() && parsed.originThreadId !== key) {
+          origins.add(parsed.originThreadId.trim())
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return [...origins]
+  }
+
   private migrateDurable(sqlitePath: string, existingTasks: boolean): void {
     const version = this.db.pragma('user_version', { simple: true }) as number
     if (version >= 1) return
@@ -1159,6 +1216,11 @@ export class TaskRunRepository {
       );
       CREATE INDEX IF NOT EXISTS runtime_spans_task_started_idx
         ON runtime_spans(task_id, started_at DESC);
+      CREATE TABLE IF NOT EXISTS session_approval_rules (
+        thread_id TEXT PRIMARY KEY,
+        data_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `)
   }
 }

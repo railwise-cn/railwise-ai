@@ -1625,6 +1625,15 @@ export function AgentsSettingsSection({ ctx }: { ctx: Record<string, any> }): Re
                             approvalPolicy: spec.approvalPolicy,
                             sandboxMode: spec.sandboxMode
                           })
+                          if (typeof window !== 'undefined') {
+                            const allowAll = id === 'full-access'
+                            try {
+                              window.localStorage.setItem('railwise:session-auto-approve-pref', allowAll ? 'on' : 'off')
+                            } catch { /* ignore */ }
+                            window.dispatchEvent(new CustomEvent('railwise:global-auto-approve-changed', {
+                              detail: { allowAll }
+                            }))
+                          }
                           const root = typeof form.workspaceRoot === 'string' ? form.workspaceRoot.trim() : ''
                           if (root && typeof window !== 'undefined' && typeof window.workwise?.getWorkspaceTrust === 'function' && typeof window.workwise?.setWorkspaceTrust === 'function') {
                             void window.workwise.getWorkspaceTrust(root).then((current) => {

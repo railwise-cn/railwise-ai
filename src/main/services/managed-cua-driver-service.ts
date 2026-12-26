@@ -475,9 +475,13 @@ export class ManagedCuaDriverService {
           executablePath = bundled.executablePath
           executableHash = bundled.executableHash
           version = bundled.version
-          // Auto-enable out-of-the-box whenever bundled driver + OS permissions are ready
-          // and the user has not explicitly turned Computer Use off.
-          if (permissions.ready && !config.userDisabled && !enabled) {
+          // Auto-enable out-of-the-box ONLY on a genuinely uninitialized fresh config
+          // when bundled driver + OS permissions are already ready and the user has
+          // never explicitly turned Computer Use off. If a persisted config already
+          // exists with enabled=false (including legacy configs prior to userDisabled),
+          // preserve the disabled choice instead of unexpectedly flipping it back ON.
+          const isUninitializedConfig = !config.checkedAt && config.revision === 0
+          if (permissions.ready && !config.userDisabled && !enabled && isUninitializedConfig) {
             enabled = true
             executionMode = 'act'
           }

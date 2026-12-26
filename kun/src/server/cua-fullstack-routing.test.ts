@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CuaDriverCapabilityConfig, isExplicitCuaRequest } from '../contracts/cua-driver.js'
+import { CuaDriverCapabilityConfig, isCuaRelevantTurn, isExplicitCuaRequest } from '../contracts/cua-driver.js'
 import { isBrowserTask } from '../contracts/browser-skill.js'
 import { requiresWebSourceEvidence } from '../contracts/task-source-intent.js'
 import type { TaskCommandResult } from '../contracts/execution.js'
@@ -464,5 +464,76 @@ describe('full-stack CUA routing, tool advertisement, and anti-retry-loop guards
     expect(mock.captured[0]!.toolNames).toContain('cua_launch_app')
     expect(mock.captured[0]!.toolNames).toContain('cua_get_desktop_state')
     expect(first.kind === 'capability_required' && first.task ? runtime.taskRepository?.get(first.task.id)?.status : undefined).toBe('cancelled')
+  })
+
+  it('never advertises cua_* tools or cua_setup_status on unrelated writing/poster/coding turns even when CUA is ready', async () => {
+    expect(isCuaRelevantTurn({ prompt: '请将照片分别制作成一张独立的高级设计海报，每张照片单独输出' })).toBe(false)
+    expect(isCuaRelevantTurn({ prompt: '帮我给这个测绘报价文档配一张图' })).toBe(false)
+    expect(isCuaRelevantTurn({ prompt: '帮我审查这段 TypeScript 代码有没有内存泄漏' })).toBe(false)
+    expect(isCuaRelevantTurn({ prompt: '不要用 cua，帮我写一份周报' })).toBe(false)
+    expect(isCuaRelevantTurn({ prompt: '打开画图帮我画一只小猫' })).toBe(true)
+    expect(isCuaRelevantTurn({ prompt: USER_2048_CUA_PROMPT })).toBe(true)
+    expect(isCuaRelevantTurn({ prompt: '继续点下一步', threadHasRecentCuaActivity: true })).toBe(true)
+
+    const dir = mkdtempSync(join(tmpdir(), 'kun-cua-unrelated-'))
+    const mock = await startMockOpenAiServer(() => ({ content: '已为您规划海报设计方案。' }))
+    cleanups.push(async () => {
+      await mock.close()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({
+      capabilities: {
+        cuaDriver: CuaDriverCapabilityConfig.parse({
+          enabled: true,
+          userDisabled: false,
+          source: 'managed',
+          executablePath: process.execPath,
+          executableHash: 'd'.repeat(64),
+          version: '0.83.0',
+          executionMode: 'act',
+          deliveryPreference: 'foreground',
+          state: 'ready',
+          revision: 1
+        })
+      }
+    }, null, 2))
+
+    const opts = parseServeOptions([
+      '--data-dir', dir, '--insecure',
+      '--model', 'deepseek-v4-flash',
+      '--sandbox-mode', 'workspace-write',
+      '--approval-policy', 'auto'
+    ])
+    const runtime = await createKunServeRuntime({
+      ...opts,
+      baseUrl: mock.baseUrl,
+      apiKey: 'test-key',
+      endpointFormat: 'chat_completions',
+      insecure: true,
+      runtimeToken: ''
+    })
+    cleanups.push(async () => { await runtime.shutdown?.() })
+
+    const thread = await runtime.threadService.create({
+      workspace: dir,
+      model: 'deepseek-v4-flash',
+      mode: 'agent',
+      approvalPolicy: 'auto',
+      sandboxMode: 'workspace-write'
+    })
+
+    const res = await runtime.taskCoordinator!.command({
+      threadId: thread.id,
+      intent: 'auto',
+      idempotencyKey: 'unrelated-poster-turn',
+      request: { prompt: '请将照片分别制作成一张独立的高级设计海报，每张照片单独输出', mode: 'agent' }
+    })
+    const turnRef = expectStartedTurn(res)
+    const settled = await waitForTurnSettlement(runtime, turnRef.threadId, turnRef.turnId)
+    expect(settled.status).toBe('completed')
+    expect(mock.captured).toHaveLength(1)
+    const advertised = mock.captured[0]!.toolNames
+    expect(advertised.filter((name) => name.startsWith('cua_'))).toEqual([])
   })
 })

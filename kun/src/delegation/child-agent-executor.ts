@@ -242,6 +242,9 @@ export function createChildAgentExecutor(options: ChildAgentExecutorOptions): Ch
       ...(options.runtime?.toolStorm ? { toolStorm: options.runtime.toolStorm } : {}),
       ...(options.runtime?.toolArgumentRepair ? { toolArgumentRepair: options.runtime.toolArgumentRepair } : {})
     })
+    if (options.approvalGate?.isSessionAllowAll?.(input.parentThreadId)) {
+      options.approvalGate.setSessionAllowAll?.(thread.id, true)
+    }
     const started = await turns.startTurn({
       threadId: thread.id,
       ...(tasks?.activeTask(thread.id) ? { continuationTaskId: tasks.activeTask(thread.id)!.id } : {}),

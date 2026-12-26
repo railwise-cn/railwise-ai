@@ -25,6 +25,10 @@ description: 为 Markdown、纯文本、PDF、DOCX、PPTX 或 XLSX 文档规划�
 3. **单图任务轻量化直达（不搞过度工程化）**：
    - 用户说“帮我给这个文档配一张图”时，**不需要写冗长的 `illustration-plan.md`**！直接：读当前文档 → 选路线 A 或 B 生成 1 张高质量图 → 自检过关 → **直接用 Markdown `![图注](相对路径)` 嵌入当前文档最合适位置（如标题下方或核心章节前）**并交付！
    - 仅当用户明确要求**批量配图（≥ 2 张）**或明确要求先出配图计划时，才生成 `illustrations/illustration-plan.md`。
+4. **照片转海报 / 图生图与成果保留红线**：
+   - 用户上传照片要求“把照片做成高级设计海报 / 风格重构”时，优先通过 `generate_image` 的 `reference_attachment_ids` 直接传入用户上传照片的 `attachment_id`（支持豆包 Seedream、阿里云百炼 Qwen-Image/万相、Google Gemini、OpenAI GPT-Image-1）。
+   - 若当前配置为 `MiniMax image-01`，其仅支持人物面部参考且不擅长中文海报排版与建筑/风景图生图：**严禁空想瞎画不相关卡通小图，更严禁花 20~40 轮写临时 Python 拼图脚本并删掉中间图片**；应如实告知当前模型限制并推荐在「设置 → 图片生成」一键切换豆包 Seedream / 阿里云百炼 / Gemini。
+   - **严禁删除、移动或覆盖已通过 `generate_image` 返回的图片文件**，确保对话成果区每张卡片均可直接点击放大查看与下载。
 
 ## 工作边界
 

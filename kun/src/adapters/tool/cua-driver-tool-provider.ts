@@ -1372,6 +1372,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
   const shouldAdvertise = (context: ToolHostContext): boolean => {
     if (!isAvailable()) return false
     if (context.threadMode === 'plan') return false
+    if (context.cuaTurnActive === false) return false
     return true
   }
 
@@ -2142,12 +2143,22 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
 
       const sessionId = `cua_${context.threadId}`
       const phase = isMutationTool(method) ? 'acting' : 'observing'
+      const isReadonlyMetadataMethod =
+        method === 'check_permissions' ||
+        method === 'list_apps' ||
+        method === 'list_windows' ||
+        method === 'get_screen_size' ||
+        method === 'get_cursor_position' ||
+        method === 'list_sessions' ||
+        method === 'get_session'
       let activeDeliveryMode: 'background' | 'foreground' =
-        wantsDesktopScope || forwardedArgs.delivery_mode === 'foreground'
-          ? 'foreground'
-          : forwardedArgs.delivery_mode === 'background'
-            ? 'background'
-            : target.deliveryMode
+        isReadonlyMetadataMethod
+          ? 'background'
+          : wantsDesktopScope || forwardedArgs.delivery_mode === 'foreground'
+            ? 'foreground'
+            : forwardedArgs.delivery_mode === 'background'
+              ? 'background'
+              : target.deliveryMode
       if (
         wireMethod === 'run_steps' &&
         activeDeliveryMode === 'foreground' &&
@@ -2164,25 +2175,27 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
         ...(desktopActivityWaypoints ? { actionWaypoints: desktopActivityWaypoints } : {})
       }
       const readableSummary = formatCuaActivitySummary(method, effectiveTarget, rawArgs)
-      emitActivity({
-        sessionId,
-        threadId: context.threadId,
-        turnId: context.turnId,
-        phase,
-        appName: effectiveTarget.appName,
-        appId: effectiveTarget.appId,
-        executablePath: effectiveTarget.executablePath,
-        pid: effectiveTarget.pid,
-        windowId: effectiveTarget.windowId,
-        windowTitle: effectiveTarget.windowTitle,
-        windowBounds: wantsDesktopScope ? undefined : effectiveTarget.windowBounds,
-        deliveryMode: activeDeliveryMode,
-        actionKind: method,
-        actionSummary: readableSummary,
-        actionPoint: effectiveTarget.actionPoint,
-        ...(effectiveTarget.actionWaypoints?.length ? { actionWaypoints: effectiveTarget.actionWaypoints } : {}),
-        updatedAt: nowIso()
-      })
+      if (!isReadonlyMetadataMethod) {
+        emitActivity({
+          sessionId,
+          threadId: context.threadId,
+          turnId: context.turnId,
+          phase,
+          appName: effectiveTarget.appName,
+          appId: effectiveTarget.appId,
+          executablePath: effectiveTarget.executablePath,
+          pid: effectiveTarget.pid,
+          windowId: effectiveTarget.windowId,
+          windowTitle: effectiveTarget.windowTitle,
+          windowBounds: wantsDesktopScope ? undefined : effectiveTarget.windowBounds,
+          deliveryMode: activeDeliveryMode,
+          actionKind: method,
+          actionSummary: readableSummary,
+          actionPoint: effectiveTarget.actionPoint,
+          ...(effectiveTarget.actionWaypoints?.length ? { actionWaypoints: effectiveTarget.actionWaypoints } : {}),
+          updatedAt: nowIso()
+        })
+      }
 
       // Windows cua-driver.exe (e.g. set_value.rs) strictly requires `pid` even when `element_token`
       // is provided, despite schema descriptions stating pid is optional with element_token.
@@ -3407,7 +3420,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
       }
     },
     policy: 'auto',
-    shouldAdvertise: (context) => context.threadMode !== 'plan',
+    shouldAdvertise: (context) => context.threadMode !== 'plan' && context.cuaTurnActive !== false,
     execute: async (args, context) => {
       const cfg = options.config()
       const ready = isAvailable()
@@ -3516,7 +3529,7 @@ export function buildCuaDriverToolProvider(options: CuaDriverToolProviderOptions
     defineDriverTool({
       name: 'cua_get_desktop_state',
       driverMethod: 'get_desktop_state',
-      description: '【首选看屏工具】截取整个主屏幕桌面画面（默认 max_image_dimension=1280，清晰且省 Token）。返回截图后会给出精确坐标范围，之后可直接基于本图用 relative: true（0..999 全屏相对坐标，推荐）或截图像素坐标执行 cua_click / cua_drag / cua_draw_path。',
+      description: '仅在用户明确要求操控桌面软件/屏幕界面时调用：截取主屏幕桌面画面（默认 max_image_dimension=1280），之后可基于本图用 relative: true（0..999 全屏相对坐标）执行 cua_click / cua_drag / cua_draw_path。严禁在普通问答、文档写作、生图自检或附件读取任务中调用。',
       inputSchema: {
         type: 'object',
         properties: {

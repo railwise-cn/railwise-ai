@@ -14,6 +14,7 @@ import { TechnicalDetails } from '../ui/TechnicalDetails'
 import { AccessibleSelect } from '../ui/AccessibleSelect'
 import { CuaSetupWizardModal } from './CuaSetupWizardModal'
 import { useConnectionNotice } from './use-connection-notice'
+import { cuaDriverStatusStore } from '../../lib/cua-driver-status-store'
 
 export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => void | Promise<void> }): ReactElement {
   const { t, i18n } = useTranslation('common')
@@ -34,6 +35,7 @@ export function ManagedCuaDriverConnection({ onChanged }: { onChanged?: () => vo
 
   const apply = useCallback((result: ManagedCuaDriverResult): void => {
     const next = result.status
+    cuaDriverStatusStore.applyResult(result)
     setStatus(next)
     setSource(next.source)
     setExecutionMode(next.executionMode)

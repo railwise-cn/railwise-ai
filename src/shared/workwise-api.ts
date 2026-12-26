@@ -10,7 +10,8 @@ import type {
   CuaDriverSelfTestResult,
   CuaDriverUpsertAppGrantRequest,
   CuaOsPermissionStatus,
-  ManagedCuaDriverResult
+  ManagedCuaDriverResult,
+  ManagedCuaDriverStatus
 } from './managed-cua-driver'
 import type {
   AppSettingsPatch,
@@ -620,6 +621,7 @@ export type WorkWiseApi = {
   relaunchForCuaDriverPermissions: () => Promise<void>
   runCuaDriverSelfTest: () => Promise<CuaDriverSelfTestResult>
   completeCuaDriverSetup: () => Promise<ManagedCuaDriverResult>
+  onCuaDriverStatusChanged?: (listener: (event: { status: ManagedCuaDriverStatus; runtimeSynced?: boolean }) => void) => () => void
   onCuaDriverInterrupted?: (listener: (event: { threadId?: string; reason: 'hotkey' | 'mouse_override' | 'hud_stop' | 'hud_dismiss' | 'double_escape' }) => void) => () => void
   upsertCuaDriverAppGrant: (request: CuaDriverUpsertAppGrantRequest) => Promise<ManagedCuaDriverResult>
   revokeCuaDriverAppGrant: (request: CuaDriverRevokeAppGrantRequest) => Promise<ManagedCuaDriverResult>

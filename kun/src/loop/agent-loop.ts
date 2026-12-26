@@ -1,5 +1,5 @@
 import { ExecutionGrantSchema, type ExecutionGrant, type ExecutionScope } from '../contracts/permissions.js'
-import { isExplicitCuaRequest } from '../contracts/cua-driver.js'
+import { isCuaRelevantTurn, isExplicitCuaRequest } from '../contracts/cua-driver.js'
 import type { WorkspaceTrustReader } from '../services/workspace-trust-reader.js'
 import { canonicalTrustRoot } from '../services/workspace-trust-reader.js'
 import { intersectGrantedPaths, intersectGrantValues } from '../services/execution-permission-scope.js'
@@ -1539,6 +1539,28 @@ export class AgentLoop {
       requestedAttachmentIds.length > 0 ||
       (thread?.turns.some((candidate) => (candidate.attachmentIds?.length ?? 0) > 0) ?? false) ||
       healed.items.some((item) => item.kind === 'user_message' && (item.attachmentIds?.length ?? 0) > 0)
+    const turnHasCuaActivity = items.some(
+      item =>
+        item.turnId === turnId && (
+          (item.kind === 'tool_call' && item.toolName.startsWith('cua_')) ||
+          (item.kind === 'tool_result' && item.toolName.startsWith('cua_'))
+        )
+    )
+    const threadHasRecentCuaActivity = (thread?.turns ?? [])
+      .filter(candidate => candidate.id !== turnId)
+      .slice(-2)
+      .some(candidate =>
+        candidate.items.some(item =>
+          (item.kind === 'tool_call' || item.kind === 'tool_result') && item.toolName.startsWith('cua_')
+        )
+      )
+    const cuaRelevantTurn =
+      explicitCuaTurn ||
+      isCuaRelevantTurn({
+        prompt: turnPrompt,
+        turnHasCuaActivity,
+        threadHasRecentCuaActivity
+      })
     // IM/headless turns run without the user-input gate; the tools key
     // their advertisement off `awaitUserInput`, so omitting it hides
     // `user_input`/`request_user_input` and rejects stray calls.
@@ -1560,6 +1582,7 @@ export class AgentLoop {
       ...(engineeringUnifiedHarness ? { engineeringConversationEnabled: true } : {}),
       engineeringToolsActive,
       hasAttachments: hasThreadAttachments,
+      cuaTurnActive: cuaRelevantTurn,
       ...(allowedMcpProviderIds ? { allowedMcpProviderIds } : {}),
       approvalPolicy,
       sandboxMode,
@@ -1711,30 +1734,12 @@ export class AgentLoop {
       tool => tool.name === 'cua_get_desktop_state' || tool.name === 'cua_launch_app' || tool.name === 'cua_click'
     )
     const hasCuaSetupTool = effectiveToolSpecs.some(tool => tool.name === 'cua_setup_status')
-    const turnHasCuaActivity = items.some(
-      item =>
-        item.turnId === turnId && (
-          (item.kind === 'tool_call' && item.toolName.startsWith('cua_')) ||
-          (item.kind === 'tool_result' && (item.toolName.startsWith('cua_') || Boolean(item.images?.length)))
-        )
-    )
-    const threadHasRecentCuaActivity = (thread?.turns ?? [])
-      .filter(candidate => candidate.id !== turnId)
-      .slice(-2)
-      .some(candidate =>
-        candidate.items.some(item =>
-          (item.kind === 'tool_call' || item.kind === 'tool_result') && item.toolName.startsWith('cua_')
-        )
-      )
-    const cuaRelevantTurn =
-      explicitCuaTurn ||
-      isExplicitCuaRequest(workflowPrompt) ||
-      turnHasCuaActivity ||
-      /(?:画画|画一[匹幅张个只头条座棵朵]|画板|画图|画布|小画家|jspaint|无边记|打开.*(?:软件|应用|浏览器|网页|页面|游戏)|键鼠|截屏|桌面窗口)/i.test(workflowPrompt) ||
-      (threadHasRecentCuaActivity && /(?:画|打开|看看|在哪|屏幕|窗口|页面|浏览器|画布|画板|继续|重画|修改|补笔|点击|操作)/i.test(workflowPrompt))
     // Volatile per-step reminders stay AFTER history so ticking counters,
     // todos, recoveries, or dynamic memories never bust the history prefix.
     const contextInstructions = [
+      ...(attachments.imageAttachments.length > 0 && effectiveToolSpecs.some(tool => tool.name === 'generate_image') ? [
+        `[Attached User Images] The user uploaded ${attachments.imageAttachments.length} image(s): ${attachments.imageAttachments.map((img) => `"${img.name}" (attachment_id="${img.id}"${img.width && img.height ? `, ${img.width}x${img.height}` : ''})`).join(', ')}. When performing image-to-image, photo-to-poster, or style transfer with \`generate_image\`, pass these exact IDs via \`reference_attachment_ids\` instead of guessing from text alone.`
+      ] : []),
       ...(hasCuaActionTools && cuaRelevantTurn ? [
         '[Authoritative CUA Status — Current Turn] Computer Use (`cua_*`) desktop control tools ARE ENABLED AND READY right now in this turn (including `cua_get_desktop_state`, `cua_launch_app`, `cua_click`, `cua_press_key`, `cua_hotkey`, `cua_type_text`, `cua_draw_path`, etc. in your active tool schema). Ignore any earlier assistant message in conversation history that claimed CUA/desktop control was disabled, unavailable, or read-only. Immediately invoke the live `cua_*` tools to inspect and operate the real desktop or browser window directly; do NOT refuse or claim CUA tools are missing.'
       ] : !hasCuaActionTools && hasCuaSetupTool && (explicitCuaTurn || isExplicitCuaRequest(workflowPrompt)) ? [
@@ -2376,6 +2381,7 @@ export class AgentLoop {
       engineeringConversationEnabled: engineeringUnifiedHarness,
       engineeringToolsActive,
       hasAttachments: hasThreadAttachments,
+      cuaTurnActive: cuaRelevantTurn,
       allowedMcpProviderIds,
       executionGrant,
       userInputDisabled,
@@ -2450,6 +2456,7 @@ export class AgentLoop {
     engineeringConversationEnabled?: boolean
     engineeringToolsActive?: boolean
     hasAttachments?: boolean
+    cuaTurnActive?: boolean
     allowedMcpProviderIds?: readonly string[]
     executionGrant?: ExecutionGrant
     userInputDisabled?: boolean
@@ -2660,6 +2667,7 @@ export class AgentLoop {
     engineeringConversationEnabled?: boolean
     engineeringToolsActive?: boolean
     hasAttachments?: boolean
+    cuaTurnActive?: boolean
     allowedMcpProviderIds?: readonly string[]
     executionGrant?: ExecutionGrant
     userInputDisabled?: boolean
@@ -2686,6 +2694,7 @@ export class AgentLoop {
       ...(input.engineeringConversationEnabled ? { engineeringConversationEnabled: true } : {}),
       ...(input.engineeringToolsActive !== undefined ? { engineeringToolsActive: input.engineeringToolsActive } : {}),
       ...(input.hasAttachments !== undefined ? { hasAttachments: input.hasAttachments } : {}),
+      ...(input.cuaTurnActive !== undefined ? { cuaTurnActive: input.cuaTurnActive } : {}),
       ...(input.allowedMcpProviderIds ? { allowedMcpProviderIds: input.allowedMcpProviderIds } : {}),
       ...(input.executionGrant ? {
         executionGrant: input.executionGrant,
@@ -2705,7 +2714,7 @@ export class AgentLoop {
         const turnTimer = this.turnTimers.get(input.turnId)
         return waitForApprovalDecision(async () => {
           const existing = this.opts.approvalGate.get(approval.id)
-          if (!existing && this.opts.approvalGate.autoAllowIfMatched?.(approval)) {
+          if ((!existing || existing.status === 'pending') && this.opts.approvalGate.autoAllowIfMatched?.(approval)) {
             return 'allow'
           }
           turnTimer?.pause()

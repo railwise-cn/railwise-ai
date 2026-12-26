@@ -5,6 +5,7 @@ import { TaskCommandSchema } from '../contracts/execution.js'
 import type { TaskInput, TaskRun } from '../contracts/tasks.js'
 import type { ThreadRecord } from '../contracts/threads.js'
 import type { ThreadStore } from '../ports/thread-store.js'
+import type { ApprovalGate } from '../ports/approval-gate.js'
 import type { UserInputAnswer, UserInputGate } from '../ports/user-input-gate.js'
 import type { TaskRunRepository } from './task-run-repository.js'
 import { operationFingerprint, TaskRevisionConflictError } from './task-run-repository.js'
@@ -42,7 +43,7 @@ export class TaskCoordinator {
   private readonly pending = new Map<string, Promise<TaskCommandResult>>()
   private flushingMessages?: Promise<void>
   private readonly controls:TaskControlService
-  constructor(private readonly deps: { repository: TaskRunRepository; threads: ThreadService; threadStore: ThreadStore; turns: TurnService; tasks: TaskController; controls?:TaskControlService; context?: TaskContextRuntime; attachments?:AttachmentStore; userInputGate?: UserInputGate; classifyIntent?: (text:string,task:TaskRun) => Promise<'supplement'|'new'|'chat'|'ambiguous'>; requiresBrowserScopeRefresh?: (task: TaskRun, turnId: string, text: string) => boolean | Promise<boolean>; waitTurn?: (threadId: string, turnId: string) => Promise<void>; preflightExternalTask?: ExternalTaskPreflight; runTurn(threadId:string,turnId:string):unknown; nowIso():string }) {this.controls=deps.controls ?? new TaskControlService(deps)}
+  constructor(private readonly deps: { repository: TaskRunRepository; threads: ThreadService; threadStore: ThreadStore; turns: TurnService; tasks: TaskController; controls?:TaskControlService; context?: TaskContextRuntime; attachments?:AttachmentStore; approvalGate?: ApprovalGate; userInputGate?: UserInputGate; classifyIntent?: (text:string,task:TaskRun) => Promise<'supplement'|'new'|'chat'|'ambiguous'>; requiresBrowserScopeRefresh?: (task: TaskRun, turnId: string, text: string) => boolean | Promise<boolean>; waitTurn?: (threadId: string, turnId: string) => Promise<void>; preflightExternalTask?: ExternalTaskPreflight; runTurn(threadId:string,turnId:string):unknown; nowIso():string }) {this.controls=deps.controls ?? new TaskControlService(deps)}
   async command(raw: TaskCommand, options: TaskCommandDispatchOptions = {}): Promise<TaskCommandResult> {
     const command = TaskCommandSchema.parse(raw)
     const queueKey = `${command.threadId}:${command.idempotencyKey}`
@@ -419,8 +420,11 @@ export class TaskCoordinator {
       const executionThreadId = needsSideThread ? `thr_task_${suffix}` : command.threadId
       await this.validateReferences(command,origin.workspace,executionThreadId)
       if(needsSideThread && !await this.deps.threads.get(executionThreadId)) {
-        const created=await this.deps.threads.create({workspace:origin.workspace,model:command.request.model ?? origin.model,mode:origin.mode,approvalPolicy:origin.approvalPolicy,sandboxMode:origin.sandboxMode,domain:origin.domain,projectId:origin.projectId},{id:executionThreadId,title:command.request.prompt.slice(0,100)})
+        const created=await this.deps.threads.create({workspace:origin.workspace,model:command.request.model ?? origin.model,mode:origin.mode,approvalPolicy:command.request.approvalPolicy ?? origin.approvalPolicy,sandboxMode:command.request.sandboxMode ?? origin.sandboxMode,domain:origin.domain,projectId:origin.projectId},{id:executionThreadId,title:command.request.prompt.slice(0,100)})
         await this.deps.threadStore.upsert({...created,relation:'side',parentThreadId:origin.id,agentId:origin.agentId,agentRevision:origin.agentRevision,agentProfile:origin.agentProfile})
+        if (this.deps.approvalGate?.isSessionAllowAll?.(origin.id)) {
+          this.deps.approvalGate.setSessionAllowAll?.(executionThreadId, true)
+        }
       }
       if (needsSideThread && options.prepareExecutionThread) await options.prepareExecutionThread((await this.deps.threads.get(executionThreadId))!)
       const executionThread = (await this.deps.threads.get(executionThreadId))!

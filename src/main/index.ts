@@ -1163,6 +1163,11 @@ async function syncCuaDriverIntoRunningRuntime(settings: AppSettingsV1): Promise
     if (response.ok) {
       lastCuaSyncedRuntimeUrl = baseUrl
       getCuaOverlayService().setEnabled(status.enabled && status.showVisualOverlay)
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send('tool:cua-driver:status-changed', { status: diagnosed.status, runtimeSynced: true })
+        }
+      }
     } else {
       logWarn('cua-driver', 'Runtime CUA refresh returned non-OK status during ensureManagedRuntime', {
         status: response.status

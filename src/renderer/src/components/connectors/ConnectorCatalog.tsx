@@ -13,6 +13,7 @@ import { ManagedBrowserSkillConnection } from './ManagedBrowserSkillConnection'
 import { ManagedCuaDriverConnection } from './ManagedCuaDriverConnection'
 import type { ManagedBrowserSkillStatus } from '@shared/managed-browser-skill'
 import type { ManagedCuaDriverStatus } from '@shared/managed-cua-driver'
+import { cuaDriverStatusStore, useCuaDriverStatus } from '../../lib/cua-driver-status-store'
 
 type NativeConnector = 'lark' | 'dingtalk' | 'browser-skill' | 'cua-driver'
 type ConnectorState = { available?: boolean; enabled?: boolean; authState?: string; credentialState?: string; identityVerified?: boolean }
@@ -43,7 +44,7 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
   const [connections, setConnections] = useState<RuntimeConnections>({})
   const [lark, setLark] = useState<ManagedToolStatus | undefined>()
   const [browser, setBrowser] = useState<ManagedBrowserSkillStatus>()
-  const [cuaDriver, setCuaDriver] = useState<ManagedCuaDriverStatus>()
+  const { status: cuaDriver } = useCuaDriverStatus()
   const [checking, setChecking] = useState(false)
   const [readonlyEntry, setReadonlyEntry] = useState<MarketplaceCatalogPackageEntryV1 | null>(null)
   const [selected, setSelected] = useState<NativeConnector | null>(null)
@@ -83,7 +84,9 @@ export function ConnectorCatalog({ entries, query, refreshKey, target, onTargetO
     setConnections(next)
     setLark(tool.status === 'fulfilled' && tool.value.ok ? tool.value.status : undefined)
     setBrowser(browserCheck.status === 'fulfilled' ? browserCheck.value.status : undefined)
-    setCuaDriver(cuaCheck.status === 'fulfilled' && cuaCheck.value ? cuaCheck.value.status : undefined)
+    if (cuaCheck.status === 'fulfilled' && cuaCheck.value) {
+      cuaDriverStatusStore.applyResult(cuaCheck.value)
+    }
     setChecking(false)
   }, [])
 

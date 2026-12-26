@@ -153,6 +153,14 @@ export type ToolHostContext = {
    * advertisement while remaining registered on the host.
    */
   hasAttachments?: boolean
+  /**
+   * Indicates whether the current turn is relevant to desktop GUI automation
+   * (Computer Use). When explicitly `false`, `cua_*` tools (including
+   * `cua_setup_status`) are omitted from catalog advertisement so unrelated
+   * writing, coding, image-generation, or Q&A prompts never spontaneously
+   * trigger desktop takeover or CUA banners.
+   */
+  cuaTurnActive?: boolean
   approvalPolicy: ApprovalPolicy
   /** Filesystem/command sandbox selected for this turn (includes workspaceTrust clamping). Defaults at execution time for old callers. */
   sandboxMode?: SandboxMode
