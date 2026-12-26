@@ -438,6 +438,13 @@ export function Workbench(): ReactElement {
   const setInput = useCallback((value: string): void => {
     setComposerDrafts((drafts) => setWorkbenchComposerDraft(drafts, composerScope, value))
   }, [composerScope])
+  const appendInput = useCallback((prompt: string): void => {
+    setComposerDrafts((drafts) => {
+      const current = drafts[composerScope]
+      const next = current.trim() ? `${current.trim()}\n\n${prompt}` : prompt
+      return setWorkbenchComposerDraft(drafts, composerScope, next)
+    })
+  }, [composerScope])
   const [skillCatalogGeneration, setSkillCatalogGeneration] = useState(0)
   const [mode, setMode] = useState<'plan' | 'agent'>('agent')
   const [composerReasoningEffort, setComposerReasoningEffort] =
@@ -1312,6 +1319,11 @@ export function Workbench(): ReactElement {
     await handlePickAttachments([clipboardImageToFile(image)], scope)
   }
 
+  const sendWritePromptRef = useRef<(value: string) => Promise<void>>(async () => undefined)
+  const stableSendWritePrompt = useCallback((value: string): Promise<void> => {
+    return sendWritePromptRef.current(value)
+  }, [])
+
   const sendWritePrompt = async (value: string): Promise<void> => {
     if (writeSendInFlightRef.current) return
     const v = value.trim()
@@ -1392,6 +1404,7 @@ export function Workbench(): ReactElement {
       writeSendInFlightRef.current = false
     }
   }
+  sendWritePromptRef.current = sendWritePrompt
 
   const createSddAssistantThreadForDraft = async (draft: SddDraft): Promise<string | null> => {
     const normalizedWorkspace = normalizeWorkspaceRoot(draft.workspaceRoot)
@@ -2804,9 +2817,9 @@ export function Workbench(): ReactElement {
                 <WriteWorkspaceView
                   leftSidebarCollapsed={leftSidebarCollapsed}
                   onToggleLeftSidebar={toggleLeftSidebar}
-                  input={input}
                   setInput={setInput}
-                  onSubmitPrompt={sendWritePrompt}
+                  onAppendPrompt={appendInput}
+                  onSubmitPrompt={stableSendWritePrompt}
                 />
               )}
             </div>

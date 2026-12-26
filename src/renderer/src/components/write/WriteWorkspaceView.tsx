@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { SurveyDraftEditorNotice } from '../engineering/SurveyDraftEditorNotice'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -93,9 +93,12 @@ import {
   type WriteNotice
 } from './write-workspace-view-utils'
 
+const EMPTY_INLINE_DIFF_HUNKS: InlineDiffHunk[] = []
+
 type Props = {
   leftSidebarCollapsed: boolean; onToggleLeftSidebar: () => void
-  input: string; setInput: (value: string) => void
+  input?: string; setInput: (value: string) => void
+  onAppendPrompt?: (value: string) => void
   onSubmitPrompt?: (value: string) => void
 }
 
@@ -244,11 +247,12 @@ export async function hydratePreviewMermaidDiagrams(
   }
 }
 
-export function WriteWorkspaceView({
+export const WriteWorkspaceView = memo(function WriteWorkspaceView({
   leftSidebarCollapsed,
   onToggleLeftSidebar,
-  input,
+  input = '',
   setInput,
+  onAppendPrompt,
   onSubmitPrompt
 }: Props): ReactElement {
   const { t, i18n } = useTranslation('common')
@@ -617,9 +621,22 @@ export function WriteWorkspaceView({
     }
   }
 
+  const recentDocuments = useMemo(
+    () =>
+      recentlyOpenedTabs.map((item) => ({
+        path: item.path,
+        label: writeRelativeToWorkspace(workspaceRoot, item.path)
+      })),
+    [recentlyOpenedTabs, workspaceRoot]
+  )
+
   const setAssistantPrompt = (prompt: string): void => {
     setAssistantOpen(true)
-    setInput(input.trim() ? `${input.trim()}\n\n${prompt}` : prompt)
+    if (onAppendPrompt) {
+      onAppendPrompt(prompt)
+    } else {
+      setInput(input.trim() ? `${input.trim()}\n\n${prompt}` : prompt)
+    }
   }
 
   const startWritingTask = async (prompt: string, brief = '', fallbackTitle = ''): Promise<void> => {
@@ -700,7 +717,11 @@ export function WriteWorkspaceView({
       onSubmitPrompt(trimmed)
       return
     }
-    setInput(input.trim() ? `${input.trim()}\n\n${trimmed}` : trimmed)
+    if (onAppendPrompt) {
+      onAppendPrompt(trimmed)
+    } else {
+      setInput(input.trim() ? `${input.trim()}\n\n${trimmed}` : trimmed)
+    }
   }
 
   const submitInlineEdit = async (prompt: string, documentAction?: 'append' | 'replace', comment?: DocumentComment): Promise<boolean> => {
@@ -2012,7 +2033,7 @@ export function WriteWorkspaceView({
             comments={documentComments}
             activeCommentId={focusedCommentRequest?.commentId ?? null}
             onSelectComment={(commentId) => setFocusedCommentRequest({ commentId, token: Date.now() })}
-            inlineDiffHunks={pendingAiEdit?.hunks ?? []}
+            inlineDiffHunks={pendingAiEdit?.hunks ?? EMPTY_INLINE_DIFF_HUNKS}
             onAcceptDiffHunk={handleAcceptSingleDiffHunk}
             onRejectDiffHunk={handleRejectSingleDiffHunk}
             onRefineDiffHunk={handleRefineDiffHunk}
@@ -2046,10 +2067,7 @@ export function WriteWorkspaceView({
             editorPaneRef={editorPaneRef}
             previewPaneRef={previewPaneRef}
             startingTask={startingTask}
-            recentDocuments={recentlyOpenedTabs.map((item) => ({
-              path: item.path,
-              label: writeRelativeToWorkspace(workspaceRoot, item.path)
-            }))}
+            recentDocuments={recentDocuments}
             onOpenRecent={(path) => void useWriteWorkspaceStore.getState().openFile(workspaceRoot, path)}
             onAskAssistant={(prompt) => void startWritingTask(prompt || t('writeStartAskAiPrompt'), '', uiLabel('写作大纲', 'Outline'))}
             onCreateDraft={(brief) => {
@@ -2333,4 +2351,4 @@ export function WriteWorkspaceView({
       ) : null}
     </div>
   )
-}
+})
