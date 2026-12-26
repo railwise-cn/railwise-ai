@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { useChatStore } from '../../store/chat-store'
 import { MessageTimeline } from '../chat/MessageTimeline'
+import { shouldSuppressRunawayKeyRepeat, type RunawayRepeatState } from '../chat/use-composer-draft'
 import {
   forgetKnowledgeAssistantThread,
   listKnowledgeAssistantThreads,
@@ -146,6 +147,7 @@ export function KnowledgeAssistantSidebar({
   const asideRef = useRef<HTMLElement>(null)
   const dragStartRef = useRef<{ startX: number; startWidth: number } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const repeatStateRef = useRef<RunawayRepeatState>({ key: '', count: 0 })
   const historyMenuRef = useRef<HTMLDivElement>(null)
   const timelineScrollRef = useRef<HTMLDivElement>(null)
   const lastFocusNonceRef = useRef<number>(focusNonce)
@@ -359,6 +361,10 @@ export function KnowledgeAssistantSidebar({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (!event.nativeEvent.isComposing && shouldSuppressRunawayKeyRepeat(repeatStateRef.current, event)) {
+      event.preventDefault()
+      return
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
       void submitText(draft)
@@ -725,6 +731,14 @@ export function KnowledgeAssistantSidebar({
             value={draft}
             onChange={(event) => onDraftChange(event.target.value)}
             onKeyDown={handleKeyDown}
+            onKeyUp={() => {
+              repeatStateRef.current.key = ''
+              repeatStateRef.current.count = 0
+            }}
+            onBlur={() => {
+              repeatStateRef.current.key = ''
+              repeatStateRef.current.count = 0
+            }}
             placeholder={
               zh
                 ? '围绕当前资料提问（Enter 发送，Shift+Enter 换行）…'

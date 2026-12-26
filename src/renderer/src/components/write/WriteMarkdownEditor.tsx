@@ -881,9 +881,17 @@ export function WriteMarkdownEditor({
     })
   }, [value])
 
+  const hadCommentsRef = useRef(false)
+  const hadInlineDiffHunksRef = useRef(false)
+  const hadCitationSourcesRef = useRef(false)
+  const hadStandardAuditsRef = useRef(false)
+
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    const hasComments = comments.length > 0 || activeCommentId !== null
+    if (!hasComments && !hadCommentsRef.current) return
+    hadCommentsRef.current = hasComments
     const anchors = resolveTrackedCommentAnchors(view.state.doc.toString(), comments)
     view.dispatch({
       effects: [
@@ -896,8 +904,11 @@ export function WriteMarkdownEditor({
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    const hasHunks = inlineDiffHunks.length > 0
+    if (!hasHunks && !hadInlineDiffHunksRef.current) return
+    hadInlineDiffHunksRef.current = hasHunks
     view.dispatch({
-      effects: inlineDiffHunks.length > 0
+      effects: hasHunks
         ? setInlineDiffHunksEffect.of(inlineDiffHunks)
         : clearInlineDiffEffect.of(null)
     })
@@ -906,6 +917,9 @@ export function WriteMarkdownEditor({
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    const hasSources = Object.keys(citationSources).length > 0
+    if (!hasSources && !hadCitationSourcesRef.current) return
+    hadCitationSourcesRef.current = hasSources
     view.dispatch({
       effects: setCitationSourcesEffect.of(citationSources)
     })
@@ -914,6 +928,9 @@ export function WriteMarkdownEditor({
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    const hasAudits = Object.keys(standardAudits).length > 0
+    if (!hasAudits && !hadStandardAuditsRef.current) return
+    hadStandardAuditsRef.current = hasAudits
     view.dispatch({
       effects: setStandardAuditEffect.of(standardAudits)
     })

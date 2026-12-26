@@ -1668,9 +1668,13 @@ export function FloatingComposer({
   }
 
   const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
+    const composing = draft.isComposingEvent(event)
+    if (!composing && draft.shouldSuppressKeyRepeat(event)) {
+      event.preventDefault()
+      return
+    }
     const sendByEnter =
       event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey
-    const composing = draft.isComposingEvent(event)
 
     if (!composing && showSkillMentionMenu) {
       if (event.key === 'ArrowDown' && skillMentionSuggestions.length > 0) {
@@ -2374,6 +2378,7 @@ export function FloatingComposer({
             onCompositionStart={draft.onCompositionStart}
             onCompositionEnd={draft.onCompositionEnd}
             onKeyDown={handleComposerKeyDown}
+            onKeyUp={draft.onKeyUp}
           />
           {fileReferences.length > 0 ? (
             <div className="flex flex-wrap items-center gap-2 px-1">
