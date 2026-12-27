@@ -433,4 +433,93 @@ describe('composer plus actions', () => {
     expect(compactActiveThread).toHaveBeenCalledTimes(2)
     Reflect.deleteProperty(window, 'workwise')
   })
+
+  it('does not auto-enable session allowAll under the default workspace-write preset, but enables it for full-access or sticky opt-in', async () => {
+    const storage = new Map<string, string>()
+    const originalStorage = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => { storage.set(key, value) },
+        removeItem: (key: string) => { storage.delete(key) }
+      }
+    })
+    const calls: Array<{ path: string; method: string; body?: string }> = []
+    Object.defineProperty(window, 'workwise', {
+      configurable: true,
+      value: {
+        runtimeRequest: vi.fn(async (path: string, method = 'GET', body?: string) => {
+          calls.push({ path, method, body })
+          if (path.endsWith('/session-approvals') && method === 'GET') {
+            return { ok: true, status: 200, body: JSON.stringify({ allowAll: false }) }
+          }
+          if (path.endsWith('/session-approvals') && method === 'POST') {
+            return { ok: true, status: 200, body: JSON.stringify({ allowAll: true }) }
+          }
+          return { ok: true, status: 200, body: '{}' }
+        })
+      }
+    })
+    useChatStore.setState({
+      route: 'chat',
+      workspaceRoot: '/workspace',
+      activeThreadId: 'thr_approval_default',
+      threads: [{ id: 'thr_approval_default', title: 'Approval', workspace: '/workspace', updatedAt: '2026-12-27T00:00:00.000Z' } as any]
+    })
+
+    // 1. Default preset (approvalPolicy='auto', sandboxMode='workspace-write') must NOT auto-POST allowAll.
+    await act(async () => {
+      root.render(createElement(Harness, {
+        menu: 'toolbar',
+        seed: '',
+        composerProps: {
+          executionSettings: { approvalPolicy: 'auto', sandboxMode: 'workspace-write' }
+        }
+      }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(calls.filter(c => c.path.endsWith('/session-approvals') && c.method === 'POST')).toHaveLength(0)
+
+    // 2. Full-access preset (approvalPolicy='auto', sandboxMode='danger-full-access') DOES auto-POST allowAll.
+    calls.length = 0
+    await act(async () => {
+      root.render(createElement(Harness, {
+        menu: 'toolbar',
+        seed: '',
+        composerProps: {
+          executionSettings: { approvalPolicy: 'auto', sandboxMode: 'danger-full-access' }
+        }
+      }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const fullAccessPosts = calls.filter(c => c.path.endsWith('/session-approvals') && c.method === 'POST')
+    expect(fullAccessPosts).toHaveLength(1)
+    expect(JSON.parse(fullAccessPosts[0]!.body ?? '{}')).toEqual({ allowAll: true })
+
+    // 3. Explicit sticky opt-in ('on') DOES auto-POST allowAll even under default workspace-write.
+    calls.length = 0
+    storage.set('railwise:session-auto-approve-pref', 'on')
+    useChatStore.setState({ activeThreadId: 'thr_approval_sticky' })
+    await act(async () => {
+      root.render(createElement(Harness, {
+        menu: 'toolbar',
+        seed: '',
+        composerProps: {
+          executionSettings: { approvalPolicy: 'auto', sandboxMode: 'workspace-write' }
+        }
+      }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const stickyPosts = calls.filter(c => c.path.endsWith('/session-approvals') && c.method === 'POST')
+    expect(stickyPosts).toHaveLength(1)
+    expect(JSON.parse(stickyPosts[0]!.body ?? '{}')).toEqual({ allowAll: true })
+
+    if (originalStorage) Object.defineProperty(window, 'localStorage', originalStorage)
+    else Reflect.deleteProperty(window, 'localStorage')
+    Reflect.deleteProperty(window, 'workwise')
+  })
 })

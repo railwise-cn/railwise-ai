@@ -55,6 +55,15 @@ export function FloatingComposerExecutionPicker({
       approvalPolicy: spec.approvalPolicy,
       sandboxMode: spec.sandboxMode
     })
+    if (typeof window !== 'undefined') {
+      const allowAll = presetId === 'full-access'
+      try {
+        window.localStorage.setItem('railwise:session-auto-approve-pref', allowAll ? 'on' : 'off')
+      } catch { /* ignore */ }
+      window.dispatchEvent(new CustomEvent('railwise:global-auto-approve-changed', {
+        detail: { allowAll }
+      }))
+    }
     setOpen(false)
     anchorRef.current?.focus({ preventScroll: true })
   }
