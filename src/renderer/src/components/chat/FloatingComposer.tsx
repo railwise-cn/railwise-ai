@@ -49,6 +49,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CallableCapabilityChoice, CallableCapabilityReference } from '@shared/callable-capabilities'
+import { inferPermissionPreset } from '@shared/permission-presets'
 import type { ModelProviderModelGroup } from '@shared/workwise-api'
 import type { WorkspaceEntry } from '@shared/workspace-file'
 import type { AttachmentReference, ReviewTarget } from '../../agent/types'
@@ -839,6 +840,12 @@ export function FloatingComposer({
   }
   const manualAutoApproveDisabledThreadsRef = useRef<Set<string>>(new Set())
   const executionApprovalPolicy = executionSettings?.approvalPolicy
+  const executionSandboxMode = executionSettings?.sandboxMode
+  const executionFullAccessPreset = Boolean(
+    executionApprovalPolicy &&
+    executionSandboxMode &&
+    inferPermissionPreset(executionApprovalPolicy, executionSandboxMode) === 'full-access'
+  )
 
   useEffect(() => {
     let active = true
@@ -861,7 +868,7 @@ export function FloatingComposer({
         const stickyPref = readStickyAutoApprovePref()
         const shouldAutoEnable =
           !manualAutoApproveDisabledThreadsRef.current.has(activeThreadId) &&
-          (stickyPref === 'on' || (stickyPref === null && executionApprovalPolicy === 'auto'))
+          (stickyPref === 'on' || (stickyPref === null && executionFullAccessPreset))
         if (shouldAutoEnable) {
           const postRes = await window.workwise.runtimeRequest(
             `/v1/threads/${encodeURIComponent(activeThreadId)}/session-approvals`,
@@ -927,7 +934,7 @@ export function FloatingComposer({
       window.removeEventListener('railwise:global-auto-approve-changed', onGlobalChanged)
       window.removeEventListener('focus', onWindowFocus)
     }
-  }, [activeThreadId, runtimeReady, executionApprovalPolicy])
+  }, [activeThreadId, runtimeReady, executionFullAccessPreset])
   const toggleSessionAutoApprove = async (): Promise<void> => {
     if (!runtimeReady || !activeThreadId || sessionAutoApproveBusy || typeof window.workwise?.runtimeRequest !== 'function') return
     const next = !sessionAutoApprove
