@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "status": "passed",
+  "version": "0.7.3",
+  "sourceHead": "ef713b033258e3c33468bfb94e7cc0d72f89644a",
+  "platform": "win32",
+  "arch": "x64",
+  "installerSha256": "45b55434fb1f37dd21d94c8a90b411a15b9dcfc31ae7f720589c0226b01b1545",
+  "installedAsarSha256": "7ab6b0ee0585668ea9b10d3b41ca1709a0822c4c5c0967a55e9817d866a4aeb2",
+  "buildRunId": 52055612343,
+  "buildRunAttempt": 1,
+  "journeys": [
+    {
+      "id": "windows-updater-settings",
+      "method": "installed-ui",
+      "status": "passed",
+      "evidence": "frozen-windows-update.json records the exact install action and settings, workspace, conversation and release-highlight readback for the verified package.",
+      "proofFile": "frozen-windows-update.json",
+      "proofSha256": "8458af501fd53e43c439138327b5da6c708e9214cac83e05905377d2b242ec72"
+    }
+  ],
+  "execution": "hosted",
+  "provenance": {
+    "repository": "railwise-cn/railwise-ai",
+    "workflowPath": ".github/workflows/windows-install-smoke.yml",
+    "sourceHead": "ef713b033258e3c33468bfb94e7cc0d72f89644a",
+    "runId": 52057666445,
+    "runAttempt": 1
+  }
+}
