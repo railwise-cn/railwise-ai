@@ -40,6 +40,7 @@ import type { WorkspaceReferenceService } from '../../services/workspace-referen
 import type { ExternalTaskPreflight } from '../../services/external-task-capability.js'
 import type { UiActionService } from '../../services/ui-action-service.js'
 import type { EngineeringService } from '../../engineering/engineering-service.js'
+import type { EngineeringReportHost } from '../../delivery/engineering-report-host.js'
 import type { EngineeringContextService } from '../../engineering/engineering-context-service.js'
 import type { EngineeringAiOrchestrator } from '../../engineering/engineering-ai-orchestrator.js'
 import type { SurveyService } from '../../engineering/survey-service.js'
@@ -117,6 +118,7 @@ export type ServerRuntime = {
   flowService?: FlowRuntimeService
   taskScheduleService?: TaskScheduleService
   engineeringService?: EngineeringService
+  engineeringReportHost?: EngineeringReportHost
   surveyCollaborationService?: SurveyCollaborationService
   engineeringContext?: EngineeringContextService
   surveyContextMcp?: SurveyContextMcpHost

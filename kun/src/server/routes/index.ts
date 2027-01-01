@@ -25,6 +25,7 @@ import { registerSurveyAdjustmentV070Routes } from './survey-v070-adjustment.js'
 import { registerSurveyFieldCalcRoutes } from './survey-v070-field-calc.js'
 import { registerMonitoringAdvancedRoutes } from './monitoring-v070-advanced.js'
 import { registerKnowledgeRoutes } from './knowledge.js'
+import { registerEngineeringReportHostRoutes } from './engineering-report-host.js'
 import { healthJsonResponse } from './health.js'
 import {
   buildWorkspaceStatusResponse,
@@ -735,6 +736,7 @@ export function buildRouter(runtime: ServerRuntime): Router {
     return usageJsonResponse(request, runtime)
   })
   registerKnowledgeRoutes(router, runtime)
+  registerEngineeringReportHostRoutes(router, runtime)
   return router
 }
 
