@@ -20,6 +20,106 @@ export type PdfDocumentAnalysisV1 = {
   warnings: string[]
 }
 
+export type PdfRenderedPagePngV1 = {
+  page: number
+  pageCount: number
+  width: number
+  height: number
+  scale: number
+  pngBuffer: Buffer
+}
+
+const MAX_RENDERED_PAGE_PIXELS = 8_000_000
+
+export async function renderPdfPageToPng(
+  path: string,
+  pageNumber: number,
+  options: { scale?: number; signal?: AbortSignal } = {}
+): Promise<PdfRenderedPagePngV1> {
+  const signal = options.signal
+  if (signal?.aborted) throw cancelledError()
+  const safePage = Math.max(1, Math.floor(pageNumber))
+  const requestedScale = Math.max(0.75, Math.min(2.5, options.scale ?? 1.5))
+
+  let bytes: Buffer
+  try {
+    bytes = await readFile(path, { signal })
+  } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw cancelledError()
+    throw normalizePdfError(error)
+  }
+  if (signal?.aborted) throw cancelledError()
+
+  const [{ getDocument }, { createCanvas }] = await Promise.all([
+    import('pdfjs-dist/legacy/build/pdf.mjs'),
+    import('@napi-rs/canvas')
+  ])
+  const pdfAssets = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
+  if (signal?.aborted) throw cancelledError()
+
+  const loadingTask = getDocument({
+    data: new Uint8Array(bytes),
+    cMapUrl: `${join(pdfAssets, 'cmaps')}/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${join(pdfAssets, 'standard_fonts')}/`,
+    useWorkerFetch: false,
+    useSystemFonts: true,
+    useWasm: false,
+    stopAtErrors: false,
+    maxImageSize: MAX_IMAGE_PIXELS
+  })
+  const abort = (): void => { void loadingTask.destroy() }
+  signal?.addEventListener('abort', abort, { once: true })
+
+  try {
+    const document = await loadingTask.promise
+    if (signal?.aborted) throw cancelledError()
+    const targetPage = Math.min(safePage, document.numPages)
+    const page = await document.getPage(targetPage)
+    try {
+      const baseViewport = page.getViewport({ scale: 1 })
+      const rawPixels = baseViewport.width * requestedScale * baseViewport.height * requestedScale
+      const effectiveScale =
+        rawPixels > MAX_RENDERED_PAGE_PIXELS
+          ? Math.max(0.5, requestedScale * Math.sqrt(MAX_RENDERED_PAGE_PIXELS / rawPixels))
+          : requestedScale
+      const viewport = page.getViewport({ scale: effectiveScale })
+      const width = Math.max(1, Math.ceil(viewport.width))
+      const height = Math.max(1, Math.ceil(viewport.height))
+      const canvas = createCanvas(width, height)
+      const context = canvas.getContext('2d')
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, width, height)
+
+      const renderTask = page.render({
+        canvasContext: context as never,
+        viewport,
+        canvas: canvas as never
+      })
+      await renderTask.promise
+      if (signal?.aborted) throw cancelledError()
+
+      const pngBuffer = canvas.toBuffer('image/png')
+      return {
+        page: targetPage,
+        pageCount: document.numPages,
+        width,
+        height,
+        scale: Number(effectiveScale.toFixed(2)),
+        pngBuffer
+      }
+    } finally {
+      page.cleanup()
+    }
+  } catch (error) {
+    if (signal?.aborted) throw cancelledError()
+    throw normalizePdfError(error)
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    await loadingTask.destroy().catch(() => undefined)
+  }
+}
+
 export async function analyzePdfDocument(
   path: string,
   signal?: AbortSignal

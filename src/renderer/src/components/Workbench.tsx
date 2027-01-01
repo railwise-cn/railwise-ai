@@ -2642,6 +2642,7 @@ export function Workbench(): ReactElement {
         <View
           leftSidebarCollapsed={leftSidebarCollapsed}
           onToggleLeftSidebar={toggleLeftSidebar}
+          activeProjectId={workspaceRoot || undefined}
           onOpenChatThread={(threadId) => {
             openCodeMode()
             void selectThread(threadId)

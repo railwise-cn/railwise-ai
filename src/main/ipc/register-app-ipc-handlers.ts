@@ -159,6 +159,14 @@ import {
   writeInlineCompletionCancelPayloadSchema,
   writeInlineCompletionPayloadSchema,
   writeKnowledgeSearchPayloadSchema,
+  localKnowledgeListPayloadSchema,
+  localKnowledgePickImportPayloadSchema,
+  localKnowledgeImportFilesPayloadSchema,
+  localKnowledgeUpdateMetaPayloadSchema,
+  localKnowledgeDeletePayloadSchema,
+  localKnowledgeSearchPayloadSchema,
+  localKnowledgeDocChunksPayloadSchema,
+  localKnowledgePageImagePayloadSchema,
   workspaceRootSchema,
   pptMasterDeliverableVerifyPayloadSchema
 } from './app-ipc-schemas'
@@ -200,6 +208,7 @@ import {
   getPptMasterPythonEnvStatus
 } from '../services/ppt-master-python-env'
 import { probeWriteKnowledgeBaseStatus, refreshWriteKnowledgeBase, searchWriteKnowledge } from '../services/write-knowledge-service'
+import { LocalKnowledgeService } from '../services/local-knowledge-service'
 import {
   readDocumentSnapshot,
   searchWorkspaceDocuments,
@@ -392,6 +401,8 @@ type RegisterAppIpcHandlersOptions = {
   catalogCredentialService?: CatalogCredentialService
   pluginManagementService?: PluginManagementService
   mcpConfigService?: McpConfigService
+  localKnowledgeService?: LocalKnowledgeService
+  workwiseHome?: string
 }
 
 function parseIpcPayload<T>(channel: string, schema: z.ZodType<T>, payload: unknown): T {
@@ -840,7 +851,13 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     resolveSecret: async (secretKey) => (await catalogCredentialService.resolve(secretKey)) ?? null
   })
   const pluginManagementService = options.pluginManagementService ?? new PluginManagementService()
-  ;(app as typeof app & { once?: typeof app.once }).once?.('before-quit', () => mcpConfigService.dispose())
+  const localKnowledgeService = options.localKnowledgeService ?? new LocalKnowledgeService({
+    workwiseHome: options.workwiseHome
+  })
+  ;(app as typeof app & { once?: typeof app.once }).once?.('before-quit', () => {
+    mcpConfigService.dispose()
+    localKnowledgeService.close()
+  })
   let skillCatalogGeneration = 1
 
   const notifySkillsChanged = async (skillOptions?: { enable: true }): Promise<RuntimeRequestResult | void> => {
@@ -3274,6 +3291,42 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
     const settings = await store.load()
     const { query } = parseIpcPayload('write:knowledge-base:search', writeKnowledgeSearchPayloadSchema, payload)
     return searchWriteKnowledge(query, settings.write.knowledgeBase)
+  })
+  ipcMain.handle('knowledge:local:list', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:list', localKnowledgeListPayloadSchema, payload ?? {})
+    return localKnowledgeService.listDocs(req)
+  })
+  ipcMain.handle('knowledge:local:pick-import', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:pick-import', localKnowledgePickImportPayloadSchema, payload)
+    return localKnowledgeService.pickAndImport({
+      ...req,
+      ownerWindow: getMainWindow(),
+      showOpenDialog: (dialogOptions) => showOpenDialogManaged(getMainWindow(), dialogOptions)
+    })
+  })
+  ipcMain.handle('knowledge:local:import-files', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:import-files', localKnowledgeImportFilesPayloadSchema, payload)
+    return localKnowledgeService.importFiles(req)
+  })
+  ipcMain.handle('knowledge:local:update-meta', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:update-meta', localKnowledgeUpdateMetaPayloadSchema, payload)
+    return localKnowledgeService.updateDocMeta(req)
+  })
+  ipcMain.handle('knowledge:local:delete', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:delete', localKnowledgeDeletePayloadSchema, payload)
+    return localKnowledgeService.deleteDoc(req.docId, req.projectId)
+  })
+  ipcMain.handle('knowledge:local:search', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:search', localKnowledgeSearchPayloadSchema, payload)
+    return localKnowledgeService.search(req)
+  })
+  ipcMain.handle('knowledge:local:doc-chunks', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:doc-chunks', localKnowledgeDocChunksPayloadSchema, payload)
+    return localKnowledgeService.getDocChunks(req)
+  })
+  ipcMain.handle('knowledge:local:page-image', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:page-image', localKnowledgePageImagePayloadSchema, payload)
+    return localKnowledgeService.getPageImage(req)
   })
   ipcMain.handle('desktop:command', async (event, command: unknown) => {
     runDesktopCommand(

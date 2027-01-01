@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, MessageSquarePlus, ShieldCheck } from 'lucide-react'
+import type { StandardAuthorityTier } from '@shared/local-knowledge'
 
 export type StandardClauseDto = {
   id: string
@@ -143,6 +144,53 @@ export function standardBucketFor(category: string): 'geotech' | 'monitoring' | 
   return 'survey'
 }
 
+const LOCAL_AUTHORITY_PALETTES: Record<StandardAuthorityTier, BookPalette> = {
+  district: {
+    coverBg: 'linear-gradient(155deg, #7c2d3d 0%, #61212f 58%, #471622 100%)',
+    spineBg: 'linear-gradient(180deg, #521a26 0%, #3a111a 100%)',
+    accentText: '#fde2e7',
+    badgeBg: 'rgba(253, 226, 231, 0.18)',
+    borderTone: 'rgba(251, 207, 216, 0.24)',
+    patternStroke: 'rgba(253, 226, 231, 0.10)'
+  },
+  municipal: {
+    coverBg: 'linear-gradient(155deg, #3c3474 0%, #2d265a 58%, #201a42 100%)',
+    spineBg: 'linear-gradient(180deg, #26204c 0%, #191536 100%)',
+    accentText: '#e6e1ff',
+    badgeBg: 'rgba(230, 225, 255, 0.18)',
+    borderTone: 'rgba(217, 209, 255, 0.24)',
+    patternStroke: 'rgba(230, 225, 255, 0.10)'
+  },
+  provincial: {
+    coverBg: 'linear-gradient(155deg, #1d574c 0%, #15433b 58%, #0e302a 100%)',
+    spineBg: 'linear-gradient(180deg, #113831 0%, #0b2621 100%)',
+    accentText: '#d4f6ee',
+    badgeBg: 'rgba(212, 246, 238, 0.17)',
+    borderTone: 'rgba(191, 240, 228, 0.24)',
+    patternStroke: 'rgba(212, 246, 238, 0.10)'
+  },
+  national: {
+    coverBg: 'linear-gradient(155deg, #1e4169 0%, #163252 58%, #0f233b 100%)',
+    spineBg: 'linear-gradient(180deg, #122944 0%, #0b1b2e 100%)',
+    accentText: '#d9ecff',
+    badgeBg: 'rgba(217, 236, 255, 0.16)',
+    borderTone: 'rgba(196, 224, 255, 0.22)',
+    patternStroke: 'rgba(217, 236, 255, 0.10)'
+  },
+  internal: {
+    coverBg: 'linear-gradient(155deg, #4b4640 0%, #3a3631 58%, #2a2723 100%)',
+    spineBg: 'linear-gradient(180deg, #322f2b 0%, #23201d 100%)',
+    accentText: '#efe9e1',
+    badgeBg: 'rgba(239, 233, 225, 0.16)',
+    borderTone: 'rgba(229, 220, 208, 0.22)',
+    patternStroke: 'rgba(239, 233, 225, 0.10)'
+  }
+}
+
+export function paletteForAuthorityTier(tier: StandardAuthorityTier): BookPalette {
+  return LOCAL_AUTHORITY_PALETTES[tier] ?? LOCAL_AUTHORITY_PALETTES.internal
+}
+
 export function paletteForStandard(category: string): BookPalette {
   return STANDARD_PALETTES[standardBucketFor(category)]
 }
@@ -264,7 +312,7 @@ export function BookCoverCard({
 
           {/* Middle hero title */}
           <div className="my-auto py-2">
-            <h3 className="line-clamp-3 text-[13.5px] font-semibold leading-[1.42] tracking-[-0.01em] text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.22)]">
+            <h3 className="line-clamp-3 break-words [overflow-wrap:anywhere] text-[13.5px] font-semibold leading-[1.42] tracking-[-0.01em] text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.22)]">
               {title}
             </h3>
             {subtitle ? (

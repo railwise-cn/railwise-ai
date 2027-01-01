@@ -1,0 +1,12 @@
+{
+  "projectName": "某软土深基坑紧邻既有地铁保护区（合成样例）",
+  "projectRegion": "杭州",
+  "excavationDepthM": 16.5,
+  "soilProfile": "淤泥质粉质黏土（厚度 12 m）下伏粉细砂承压含水层",
+  "constructionStage": "第三道钢支撑架设前局部超挖 1.2 m",
+  "candidateStandards": [
+    "GB 50497-2019",
+    "DB33/T 1139-2017",
+    "JGJ 120-2012"
+  ]
+}

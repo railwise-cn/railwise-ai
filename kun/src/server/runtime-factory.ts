@@ -25,8 +25,9 @@ import { SurveyQualityAssessmentService } from '../engineering/survey-quality-as
 import { RUNTIME_VERSION } from '../runtime-version.js'
 import { SurveyEvidenceReader } from '../engineering/survey-evidence-reader.js'
 import { SurveyQualityScoringWorkspaceService } from '../engineering/survey-quality-scoring-workspace.js'
+import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { buildRouter } from './routes/index.js'
 import type { ServerRuntime } from './routes/server-runtime.js'
 import { startNodeHttpServer, type NodeHttpServerHandle } from './node-http-server.js'
@@ -139,6 +140,7 @@ import { buildEngineeringConversationTools } from '../adapters/tool/engineering-
 import { EngineeringAiRepository } from '../engineering/engineering-ai-repository.js'
 import { buildRailwiseToolProviders } from '../adapters/tool/railwise-tool-provider.js'
 import { buildKnowledgeToolProviders } from '../adapters/tool/knowledge-tool-provider.js'
+import { LocalKnowledgeStore } from '../knowledge/knowledge-store.js'
 import { buildLarkCliToolProvider } from '../adapters/tool/lark-cli-tool-provider.js'
 import { ManagedDingTalkRuntime } from '../services/managed-dingtalk-runtime.js'
 import { ManagedLarkRuntime } from '../services/managed-lark-runtime.js'
@@ -744,6 +746,17 @@ export async function createKunServeRuntime(
   const pptxNativeProviders = buildPptxToolProviders()
   const larkProvider = buildLarkCliToolProvider(larkRuntime.state())
   const dingtalkProvider = dwsRuntime.toolProvider()??dingtalkRuntime.toolProvider()
+  let localKnowledgeStore: LocalKnowledgeStore | null = null
+  const getLocalKnowledgeStore = (): LocalKnowledgeStore | null => {
+    const knowledgeDir = process.env.WORKWISE_KNOWLEDGE_DIR?.trim() || join(dirname(options.dataDir), 'knowledge')
+    const sqlitePath = resolve(join(knowledgeDir, 'library.sqlite'))
+    if (!existsSync(sqlitePath)) return null
+    if (!localKnowledgeStore || localKnowledgeStore.sqlitePath !== sqlitePath) {
+      localKnowledgeStore?.close()
+      localKnowledgeStore = new LocalKnowledgeStore(sqlitePath)
+    }
+    return localKnowledgeStore
+  }
   const baseToolProviders = [
     {
       id: 'builtin',
@@ -772,7 +785,7 @@ export async function createKunServeRuntime(
     browserRuntime.provider(),
     cuaDriverRuntime.provider(),
     egoRuntime.provider(),
-    ...buildKnowledgeToolProviders(),
+    ...buildKnowledgeToolProviders({ getLocalKnowledgeStore }),
     ...buildRailwiseToolProviders(engineeringService, surveyService, () => engineeringAi)
   ]
   const childRegistry = new CapabilityRegistry(baseToolProviders)
@@ -1423,6 +1436,7 @@ export async function createKunServeRuntime(
       deliveryCoordinator.shutdown()
       taskController.stopWatchdog()
       flowService.executor.checkpointActiveRuns()
+      try { localKnowledgeStore?.close(); localKnowledgeStore = null } catch { /* ignore */ }
       await turnService.awaitPendingStarts()
       dingtalkRuntime.close()
       stopContextObserver()

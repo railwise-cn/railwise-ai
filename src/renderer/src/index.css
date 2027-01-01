@@ -3,3 +3,14 @@
 @tailwind utilities;
 
 /* Design tokens: light keeps the existing OpenBridge feel; dark follows the Codex-style theme-v1 palette. */
+
+dialog.kb-lightbox-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.kb-lightbox-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(9, 13, 24, 0.8);
+  backdrop-filter: blur(2px);
+}

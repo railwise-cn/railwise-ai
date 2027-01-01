@@ -586,6 +586,7 @@ export async function startManagedRuntimeChild(
       [MCP_PATH_ENV_KEY]: resolveMcpToolPath(process.env, homeDir),
       ELECTRON_RUN_AS_NODE: '1',
       WORKWISE_RUNTIME_TOKEN: runtime.runtimeToken,
+      WORKWISE_KNOWLEDGE_DIR: join(workwiseHome, 'knowledge'),
       RAILWISE_DOCUMENT_EXPORT_URL: startedExportBridge.url,
       RAILWISE_DOCUMENT_EXPORT_TOKEN: startedExportBridge.token,
       WORKWISE_FLOW_SECRET_STORE_KEY: flowSecretStoreKey ?? '',

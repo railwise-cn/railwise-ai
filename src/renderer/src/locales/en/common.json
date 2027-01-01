@@ -2055,6 +2055,8 @@
   "pluginCatalogPackage_document-change-review_summary": "Compare baseline and candidate engineering drafts to track change provenance, conflicts, and open items.",
   "pluginCatalogPackage_meeting-action-items_name": "Meeting Minutes & Action Items",
   "pluginCatalogPackage_meeting-action-items_summary": "Extract confirmed decisions, owners, due dates, and open questions from project meeting notes.",
+  "pluginCatalogPackage_geotech-deformation-diagnosis_name": "Geotech Deformation Diagnosis",
+  "pluginCatalogPackage_geotech-deformation-diagnosis_summary": "Diagnose soft-soil pit, shield crossing, artesian heave, and slope deformation mechanisms with local geotech docs and five-tier standards.",
   "pluginCatalogPackage_ppt-master_name": "PPT Master",
   "pluginCatalogPackage_ppt-master_summary": "Create, fill, and refine editable PPTX decks through a structured presentation workflow.",
   "pluginCatalogPackage_writing-agent_name": "Writing Agent",
