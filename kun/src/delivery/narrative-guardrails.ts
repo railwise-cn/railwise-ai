@@ -159,6 +159,14 @@ function extractStandardToleranceNumbers(citedCodes: readonly string[]): number[
     for (const raw of Object.values(clause.tolerances)) {
       if (typeof raw === 'number' && Number.isFinite(raw)) {
         values.push(raw)
+      } else if (typeof raw === 'string') {
+        const matches = raw.match(/\d+(?:\.\d+)?/g)
+        if (matches) {
+          for (const m of matches) {
+            const parsed = Number(m)
+            if (Number.isFinite(parsed)) values.push(parsed)
+          }
+        }
       }
     }
   }
@@ -179,16 +187,29 @@ function fieldKeywords(field: ReportFieldProvenanceV1): string[] {
   return [...tokens]
 }
 
+function extractClauseAround(line: string, matchIndex: number): string {
+  const delimiters = /[，,;；。！？!?\n]/
+  let start = matchIndex
+  while (start > 0 && !delimiters.test(line[start - 1]!)) {
+    start -= 1
+  }
+  let end = matchIndex
+  while (end < line.length && !delimiters.test(line[end]!)) {
+    end += 1
+  }
+  return line.slice(start, end)
+}
+
 function findBestMatchingField(
   line: string,
   matchIndex: number,
+  rawMatched: string,
   unit: string,
   groundedFields: readonly ReportFieldProvenanceV1[]
 ): ReportFieldProvenanceV1 | null {
   if (groundedFields.length === 0) return null
-  const windowStart = Math.max(0, matchIndex - 32)
-  const windowEnd = Math.min(line.length, matchIndex + 32)
-  const contextText = line.slice(windowStart, windowEnd).toLowerCase()
+  const clauseText = extractClauseAround(line, matchIndex).toLowerCase()
+  const rawLower = rawMatched.toLowerCase()
   const normUnit = canonicalUnit(unit)
 
   let bestField: ReportFieldProvenanceV1 | null = null
@@ -202,7 +223,11 @@ function findBestMatchingField(
       continue
     }
     for (const kw of fieldKeywords(field)) {
-      if (kw.length >= 2 && contextText.includes(kw)) {
+      if (kw.length < 2) continue
+      // Direct symbol/alias inside the matched token itself (e.g. "kw=1.25" -> alias "kw") gets highest priority
+      if (rawLower.includes(kw)) {
+        score += 10 + Math.min(6, kw.length)
+      } else if (clauseText.includes(kw)) {
         score += Math.min(6, kw.length)
       }
     }
@@ -212,7 +237,7 @@ function findBestMatchingField(
     }
   }
 
-  // Require genuine keyword overlap in the surrounding clause window so unrelated
+  // Require genuine keyword overlap in the same clause so unrelated
   // fabricated metrics sharing the same unit (e.g. "水平位移 42.7 mm" vs "最大累计沉降")
   // are flagged as standalone UNGROUNDED_NUMBER violations rather than false field conflicts.
   if (bestField && bestScore >= 4) return bestField
@@ -365,9 +390,27 @@ function checkGuardrailsCore(
         if (seenOffsetsOnLine.has(offset)) return
         seenOffsetsOnLine.add(offset)
 
+        const normUnit = canonicalUnit(unit)
+        const isThresholdComparison =
+          /[≥≤><]/.test(rawMatched) ||
+          /(?:限值|控制值|允许值|报警值|预警值|不应小于|不应大于|不小于|不大于)/.test(
+            line.slice(Math.max(0, offset - 12), offset)
+          )
+
+        // When expressing a standard threshold/limit (e.g. "满足规范限值 Ks>=1.8"),
+        // verify against the grounded tolerance/number pool directly instead of forcing a field conflict.
+        if (isThresholdComparison) {
+          const matchedLimit = groundedPool.some((entry) => {
+            const entryUnit = canonicalUnit(entry.unit)
+            if (normUnit && entryUnit && normUnit !== entryUnit) return false
+            return numbersMatch(numericValue, entry.value, entry.toleranceAbs)
+          })
+          if (matchedLimit) return
+        }
+
         // Check if this value matches a specific associated field FIRST (so if two fields exist with
         // different values, quoting field A's value under field B's label still gets caught!).
-        const matchedField = findBestMatchingField(line, offset, unit, groundedFields)
+        const matchedField = findBestMatchingField(line, offset, rawMatched, unit, groundedFields)
         if (matchedField) {
           if (numbersMatch(numericValue, matchedField.computedValue, matchedField.toleranceAbs)) {
             return
@@ -401,7 +444,6 @@ function checkGuardrailsCore(
         }
 
         // Otherwise check against the overall grounded pool (allowing unit-compatible or dimensionless pool items)
-        const normUnit = canonicalUnit(unit)
         const matchedAny = groundedPool.some((entry) => {
           const entryUnit = canonicalUnit(entry.unit)
           if (normUnit && entryUnit && normUnit !== entryUnit) return false

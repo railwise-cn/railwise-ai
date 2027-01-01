@@ -45,7 +45,7 @@ function isPlausibleStandardCode(code: string): boolean {
 /** Fast pre-check so UI / hosts skip empty or non-regulatory text with zero overhead. */
 export function mayContainStandardCitations(text: string): boolean {
   if (!text || text.length < 4) return false
-  if (/(?:T\/CECS|CECS|GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|CJ\/T|CJ|JGJ\/T|JGJ|JTG\/T|JTG|JTS\/T|JTS|JTJ|DL\/T|DL|YD\/T|SL\/T|SL|CH\/T|CH|DB\d{2}|DG\/TJ)\s*\d/i.test(text)) {
+  if (/(?:T\/CECS|CECS|GB\/T|GB|TB\/T|TB|CJJ\/T|CJJ|CJ\/T|CJ|JGJ\/T|JGJ|JTG\/T|JTG|JTS\/T|JTS|JTJ|DL\/T|DL|YD\/T|SL\/T|SL|CH\/T|CH|DB\d{2}(?:\/T)?|DG\/TJ)\s*\d/i.test(text)) {
     return true
   }
   return /《[^《》\n]{3,48}?(?:规范|标准|规程|导则|指南|规定)/u.test(text)
