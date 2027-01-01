@@ -7,7 +7,12 @@ import {
   localKnowledgePageImagePayloadSchema,
   localKnowledgePickImportPayloadSchema,
   localKnowledgeSearchPayloadSchema,
-  localKnowledgeUpdateMetaPayloadSchema
+  localKnowledgeUpdateMetaPayloadSchema,
+  orgPackDeletePayloadSchema,
+  orgPackExportPayloadSchema,
+  orgPackImportPayloadSchema,
+  orgPackListPayloadSchema,
+  orgPackTogglePayloadSchema
 } from './app-ipc-schemas'
 
 describe('v0.7.4 local knowledge IPC schemas', () => {
@@ -95,5 +100,40 @@ describe('v0.7.4 local knowledge IPC schemas', () => {
     expect(() =>
       localKnowledgeListPayloadSchema.parse({ layer: 'local_personal', extra: true })
     ).toThrow()
+  })
+
+  it('validates Wave A M2 .rwkb org pack IPC schemas and org_pack layer filter', () => {
+    expect(localKnowledgeListPayloadSchema.parse({ layer: 'org_pack' })).toEqual({ layer: 'org_pack' })
+    expect(localKnowledgeSearchPayloadSchema.parse({ query: '承压水突涌', layer: 'org_pack' })).toMatchObject({
+      query: '承压水突涌',
+      layer: 'org_pack'
+    })
+    expect(orgPackListPayloadSchema.parse({})).toEqual({})
+    expect(orgPackImportPayloadSchema.parse({ archivePath: '/tmp/pack.rwkb', projectId: 'proj-1' })).toEqual({
+      archivePath: '/tmp/pack.rwkb',
+      projectId: 'proj-1'
+    })
+    expect(orgPackTogglePayloadSchema.parse({ packId: 'ningbo-metro-2026', enabled: false })).toEqual({
+      packId: 'ningbo-metro-2026',
+      enabled: false
+    })
+    expect(orgPackDeletePayloadSchema.parse({ packId: 'ningbo-metro-2026' })).toEqual({
+      packId: 'ningbo-metro-2026'
+    })
+    expect(
+      orgPackExportPayloadSchema.parse({
+        packId: 'ningbo-metro-2026',
+        name: '宁波轨交地保规范包',
+        version: '2026.2',
+        defaultAuthorityTier: 'municipal',
+        regionTag: '宁波市',
+        docIds: ['lk_1'],
+        outputPath: '/tmp/out.rwkb'
+      })
+    ).toMatchObject({ packId: 'ningbo-metro-2026', docIds: ['lk_1'] })
+
+    expect(() => orgPackExportPayloadSchema.parse({ packId: 'p1', name: 'n', version: '1', docIds: [], outputPath: '/tmp/a.rwkb' })).toThrow()
+    expect(() => orgPackTogglePayloadSchema.parse({ packId: 'p1', enabled: 'yes' })).toThrow()
+    expect(() => orgPackImportPayloadSchema.parse({ archivePath: '   ' })).toThrow()
   })
 })

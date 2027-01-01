@@ -1,5 +1,5 @@
 export type LocalKnowledgeFormat = 'pdf' | 'md' | 'txt' | 'docx'
-export type LocalKnowledgeLayer = 'local_personal' | 'local_project'
+export type LocalKnowledgeLayer = 'local_personal' | 'local_project' | 'org_pack'
 export type StandardAuthorityTier = 'district' | 'municipal' | 'provincial' | 'national' | 'internal'
 
 export interface LocalKnowledgeDoc {
@@ -7,6 +7,7 @@ export interface LocalKnowledgeDoc {
   sha256: string
   layer: LocalKnowledgeLayer
   projectId?: string
+  packId?: string
   title: string
   sourcePath: string
   format: LocalKnowledgeFormat
@@ -39,6 +40,7 @@ export interface LocalKnowledgeSearchHit {
   format: LocalKnowledgeFormat
   layer: LocalKnowledgeLayer
   projectId?: string
+  packId?: string
   authorityTier: StandardAuthorityTier
   authorityRank: number
   standardCode?: string
@@ -47,6 +49,10 @@ export interface LocalKnowledgeSearchHit {
   headingPath: string[]
   snippet: string
   score: number
+  retrievalMode?: 'hybrid_rrf' | 'fts_only' | 'vector_only'
+  ftsRank?: number
+  vectorRank?: number
+  cosineSimilarity?: number
   pageImageAvailable: boolean
 }
 
@@ -54,8 +60,61 @@ export interface LocalKnowledgeStats {
   totalDocs: number
   personalDocs: number
   projectDocs: number
+  orgPackDocs?: number
+  orgPackCount?: number
   totalChunks: number
+  vectorIndexedChunks?: number
   totalPages: number
+}
+
+export interface OrgKnowledgePackRecord {
+  packId: string
+  name: string
+  version: string
+  organization: string
+  description: string
+  defaultAuthorityTier: StandardAuthorityTier
+  regionTag?: string
+  enabled: boolean
+  archiveSha256: string
+  sourcePath: string
+  docCount: number
+  chunkCount: number
+  installedAt: string
+  updatedAt: string
+}
+
+export interface OrgKnowledgePackListResult {
+  packs: OrgKnowledgePackRecord[]
+  stats: LocalKnowledgeStats
+}
+
+export interface OrgKnowledgePackImportResult {
+  cancelled?: boolean
+  pack?: OrgKnowledgePackRecord
+  docs: LocalKnowledgeDoc[]
+  replaced?: boolean
+  errors: LocalKnowledgeImportError[]
+  stats: LocalKnowledgeStats
+}
+
+export interface OrgKnowledgePackExportResult {
+  ok: boolean
+  outputPath?: string
+  packId: string
+  docCount: number
+  sha256?: string
+  error?: string
+}
+
+export interface LocalKnowledgeEmbeddingStatus {
+  activeProvider: 'local_cjk_semantic' | 'onnx_local' | 'openai_compatible'
+  activeModel: string
+  dims: number
+  rrfK: number
+  indexedChunks: number
+  totalChunks: number
+  offlineReady: boolean
 }
 
 export interface LocalKnowledgeListResult {

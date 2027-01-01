@@ -509,7 +509,9 @@ export function CitationPageDrawer({
   const layerLabel =
     currentDoc.layer === 'local_project'
       ? (zh ? '项目库' : 'Project')
-      : (zh ? '个人库' : 'Personal')
+      : currentDoc.layer === 'org_pack'
+        ? (zh ? '组织规范包' : 'Org Pack')
+        : (zh ? '个人库' : 'Personal')
 
   return (
     <div

@@ -167,6 +167,11 @@ import {
   localKnowledgeSearchPayloadSchema,
   localKnowledgeDocChunksPayloadSchema,
   localKnowledgePageImagePayloadSchema,
+  orgPackListPayloadSchema,
+  orgPackImportPayloadSchema,
+  orgPackTogglePayloadSchema,
+  orgPackDeletePayloadSchema,
+  orgPackExportPayloadSchema,
   workspaceRootSchema,
   pptMasterDeliverableVerifyPayloadSchema
 } from './app-ipc-schemas'
@@ -3327,6 +3332,37 @@ export function registerAppIpcHandlers(options: RegisterAppIpcHandlersOptions): 
   ipcMain.handle('knowledge:local:page-image', async (_, payload: unknown) => {
     const req = parseIpcPayload('knowledge:local:page-image', localKnowledgePageImagePayloadSchema, payload)
     return localKnowledgeService.getPageImage(req)
+  })
+  ipcMain.handle('knowledge:local:embedding:status', async () => {
+    return localKnowledgeService.getEmbeddingStatus()
+  })
+  ipcMain.handle('knowledge:local:org-packs:list', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:org-packs:list', orgPackListPayloadSchema, payload ?? {})
+    return localKnowledgeService.listOrgPacks(req.projectId)
+  })
+  ipcMain.handle('knowledge:local:org-packs:pick-import', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:org-packs:pick-import', orgPackListPayloadSchema, payload ?? {})
+    return localKnowledgeService.pickAndImportOrgPack({
+      projectId: req.projectId,
+      ownerWindow: getMainWindow(),
+      showOpenDialog: (dialogOptions) => showOpenDialogManaged(getMainWindow(), dialogOptions)
+    })
+  })
+  ipcMain.handle('knowledge:local:org-packs:import', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:org-packs:import', orgPackImportPayloadSchema, payload)
+    return localKnowledgeService.importOrgPack(req)
+  })
+  ipcMain.handle('knowledge:local:org-packs:toggle', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:org-packs:toggle', orgPackTogglePayloadSchema, payload)
+    return localKnowledgeService.setOrgPackEnabled(req)
+  })
+  ipcMain.handle('knowledge:local:org-packs:delete', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:org-packs:delete', orgPackDeletePayloadSchema, payload)
+    return localKnowledgeService.deleteOrgPack(req.packId, req.projectId)
+  })
+  ipcMain.handle('knowledge:local:org-packs:export', async (_, payload: unknown) => {
+    const req = parseIpcPayload('knowledge:local:org-packs:export', orgPackExportPayloadSchema, payload)
+    return localKnowledgeService.exportOrgPack(req)
   })
   ipcMain.handle('desktop:command', async (event, command: unknown) => {
     runDesktopCommand(

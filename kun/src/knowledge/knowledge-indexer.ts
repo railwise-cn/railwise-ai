@@ -225,6 +225,7 @@ export interface IndexLocalDocumentInput {
   format: LocalKnowledgeFormatV1
   layer: LocalKnowledgeLayerV1
   projectId?: string
+  packId?: string
   title?: string
   authorityTier?: StandardAuthorityTierV1
   standardCode?: string
@@ -236,10 +237,12 @@ export interface IndexLocalDocumentInput {
   nowIso?: string
 }
 
-export function indexLocalDocumentIntoStore(
-  store: LocalKnowledgeStore,
+export function prepareLocalDocumentForStore(
   input: IndexLocalDocumentInput
-): { doc: LocalKnowledgeDocV1; deduplicated: boolean } {
+): {
+  doc: import('./knowledge-store.js').UpsertLocalDocInput
+  chunks: UpsertLocalChunkInput[]
+} {
   let chunks: UpsertLocalChunkInput[]
   let sampleText = ''
   let pageCount = input.pageCount ?? 0
@@ -273,11 +276,12 @@ export function indexLocalDocumentIntoStore(
     explicitRegionTag: input.regionTag
   })
 
-  return store.upsertDocument(
-    {
+  return {
+    doc: {
       sha256: input.sha256,
       layer: input.layer,
       projectId: input.projectId,
+      packId: input.packId,
       title: meta.title,
       sourcePath: input.sourcePath,
       format: input.format,
@@ -290,5 +294,13 @@ export function indexLocalDocumentIntoStore(
       nowIso: input.nowIso
     },
     chunks
-  )
+  }
+}
+
+export function indexLocalDocumentIntoStore(
+  store: LocalKnowledgeStore,
+  input: IndexLocalDocumentInput
+): { doc: LocalKnowledgeDocV1; deduplicated: boolean } {
+  const prepared = prepareLocalDocumentForStore(input)
+  return store.upsertDocument(prepared.doc, prepared.chunks)
 }
