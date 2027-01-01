@@ -739,7 +739,7 @@ function report() {
         entryRelativePath: `resources/app.asar.unpacked/src/asset/skills/${id}/SKILL.md`,
         entrySha256: 'd'.repeat(64), entryRegisteredInAsar: true
       })),
-      engineeringSkills: ['资料盘点与来源索引', '监测质检与图表', '工程文档差异审阅', '会议纪要与待办'].map(name => ({ name, installEnabled: true })),
+      engineeringSkills: ['资料盘点与来源索引', '监测质检与图表', '工程文档差异审阅', '会议纪要与待办', '岩土变形机理诊断'].map(name => ({ name, installEnabled: true })),
       connectors: ['amap-maps', 'zotero-mcp'].map(id => ({ id, detailsReady: true, catalogSourceType: 'built-in' })),
       connectionsUnchanged: true,
       cad: ['autocad-dwg-redraw', 'autocad-image-redraw'].map(id => ({
