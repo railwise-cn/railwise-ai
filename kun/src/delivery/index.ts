@@ -1,5 +1,7 @@
 export * from './document-sections.js'
 export * from './narrative-guardrails.js'
 export * from './engineering-report-host.js'
+export * from './isolated-engineering-reviewer.js'
+export * from './pre-execution-confirmation-gate.js'
 export * from './templates.js'
 export * from './verification.js'

@@ -119,5 +119,46 @@ describe('engineering-report-host HTTP routes', () => {
     }
     expect(resolvedJson.report.status).toBe('guarded')
     expect(resolvedJson.report.narrativeMarkdown).toContain('-9.6 mm')
+
+    // 5. Run isolated independent review ("编审分离") via REST
+    const reviewRes = await dispatch(
+      router,
+      authed('POST', `/v1/engineering/reports/host/${created.reportId}/isolated-review`, {
+        expectedRevision: resolvedJson.report.revision,
+        useLlm: false
+      })
+    )
+    expect(reviewRes.status).toBe(200)
+    const reviewJson = (await reviewRes.json()) as {
+      report: { status: string }
+      review: { isolatedContextVerified: boolean; disclaimer: string }
+      authorThreadHistoryIncluded: boolean
+    }
+    expect(reviewJson.authorThreadHistoryIncluded).toBe(false)
+    expect(reviewJson.review.isolatedContextVerified).toBe(true)
+    expect(reviewJson.review.disclaimer).toContain('不替代')
+    expect(reviewJson.report.status).toBe('reviewed')
+
+    // 6. Evaluate pre-execution confirmation gate via REST
+    const gateRes = await dispatch(
+      router,
+      authed('POST', '/v1/engineering/plans/confirmation-gate', {
+        planId: 'plan_rest_1',
+        planRevision: 1,
+        goal: '批量平差并导出报告',
+        batchScope: 'multi_agent_team',
+        steps: [
+          { id: 's1', title: '执行平差', tool: 'control_network', risk: 'write' },
+          { id: 's2', title: '导出报告', tool: 'report_export', risk: 'export' }
+        ]
+      })
+    )
+    expect(gateRes.status).toBe(200)
+    const gateJson = (await gateRes.json()) as {
+      gate: { impactLevel: string; requiresConfirmation: boolean; highImpactSteps: unknown[] }
+    }
+    expect(gateJson.gate.impactLevel).toBe('high')
+    expect(gateJson.gate.requiresConfirmation).toBe(true)
+    expect(gateJson.gate.highImpactSteps).toHaveLength(2)
   })
 })

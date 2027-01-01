@@ -41,6 +41,7 @@ import type { ExternalTaskPreflight } from '../../services/external-task-capabil
 import type { UiActionService } from '../../services/ui-action-service.js'
 import type { EngineeringService } from '../../engineering/engineering-service.js'
 import type { EngineeringReportHost } from '../../delivery/engineering-report-host.js'
+import type { ModelClient } from '../../ports/model-client.js'
 import type { EngineeringContextService } from '../../engineering/engineering-context-service.js'
 import type { EngineeringAiOrchestrator } from '../../engineering/engineering-ai-orchestrator.js'
 import type { SurveyService } from '../../engineering/survey-service.js'
@@ -119,6 +120,8 @@ export type ServerRuntime = {
   taskScheduleService?: TaskScheduleService
   engineeringService?: EngineeringService
   engineeringReportHost?: EngineeringReportHost
+  isolatedReviewModelClient?: ModelClient
+  isolatedReviewDefaultModel?: string
   surveyCollaborationService?: SurveyCollaborationService
   engineeringContext?: EngineeringContextService
   surveyContextMcp?: SurveyContextMcpHost

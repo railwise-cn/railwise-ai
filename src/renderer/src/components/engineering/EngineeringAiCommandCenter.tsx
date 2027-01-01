@@ -22,6 +22,7 @@ import { activeConversationControls, composerReplyQuestion, stripHallucinatedRun
 import { extractPlanMetadataFromBlock } from '../../plan/plan-tool'
 import { buildPlanBuildPrompt } from '../../plan/plan-prompts'
 import { EngineeringComposer } from './EngineeringComposer'
+import { EngineeringPlanConfirmDialog } from './EngineeringPlanConfirmDialog'
 import { composerReasoningEffortRequestValue } from '../chat/FloatingComposerModelPicker'
 import { EngineeringProjectSuggestions } from './EngineeringProjectSuggestions'
 import { surveyNetworkTypeLabel } from './engineering-task-types'
@@ -126,6 +127,7 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
   // expand the plan when they need to inspect or approve technical details.
   const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null)
   const [approvedSteps, setApprovedSteps] = useState<string[]>([])
+  const [batchConfirmOpen, setBatchConfirmOpen] = useState(false)
   const projectId = project?.id ?? ''
   const computationTab = dataset || project?.taskType === 'deformation' ? 'analysis' : 'survey'
   const computationLabel = computationTab === 'analysis' ? 'engineeringTabAnalysis' : 'engineeringTabSurvey'
@@ -968,7 +970,13 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
           <button
             type="button"
             data-testid="engineering-approve-all-and-start"
-            onClick={() => void approveAndStartPlan(true)}
+            onClick={() => {
+              if (scopedPlan.steps.some((step) => step.risk !== 'read')) {
+                setBatchConfirmOpen(true)
+              } else {
+                void approveAndStartPlan(true)
+              }
+            }}
             disabled={planBusy || busy || !connected || !engineeringThreadActive}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-accent/40 bg-accent/10 px-3 text-[12px] font-semibold text-accent hover:bg-accent/15 disabled:opacity-50"
           >
@@ -1002,5 +1010,25 @@ export function EngineeringAiCommandCenter({ workspaceRoot, runtimeReady, projec
       </div>
     ) : null}
     <div className="flex shrink-0 justify-center px-3 pb-3 pt-1.5"><EngineeringComposer workspaceRoot={workspaceRoot} projectId={projectId} ready={connected} threadId={timelineThreadId} unavailableReason={connectionMessage} replyQuestion={replyQuestion} onSurveyFiles={onSurveyFiles} /></div>
+    {scopedPlan && batchConfirmOpen ? (
+      <EngineeringPlanConfirmDialog
+        open={batchConfirmOpen}
+        goal={displayPlanGoal}
+        steps={scopedPlan.steps.map((step) => ({
+          ...step,
+          title: engineeringProfessionalStepText(surveyLegacyDiagnosticText(step.title, i18n.language), i18n.language),
+          expectedOutputs: step.expectedOutputs?.map((output) =>
+            t(`engineeringPlanOutput.${output}`, { defaultValue: engineeringProfessionalStepText(output, i18n.language) })
+          )
+        }))}
+        locale={i18n.language}
+        busy={planBusy}
+        onCancel={() => setBatchConfirmOpen(false)}
+        onConfirm={() => {
+          setBatchConfirmOpen(false)
+          void approveAndStartPlan(true)
+        }}
+      />
+    ) : null}
   </section>
 }

@@ -104,12 +104,31 @@ describe('EngineeringReportGuardrailPanel', () => {
       conflicts: [{ ...initialReport.conflicts[0]!, status: 'resolved_computed' }]
     }
 
+    const reviewedReport: EngineeringReportStateV1 = {
+      ...resolvedReport,
+      revision: 5,
+      status: 'reviewed',
+      reviewSummary: {
+        reviewId: 'rev_dom_1',
+        reviewerMode: 'isolated_ai',
+        isolatedContextVerified: true,
+        verdict: 'approved_with_disclaimer',
+        summary: '独立复核通过，无数值及规范冲突。',
+        disclaimer: MANDATORY_AI_ENGINEERING_DISCLAIMER_ZH,
+        findings: [],
+        reviewedAt: '2027-01-01T12:02:00Z'
+      }
+    }
+
     const request = vi.fn(async (path: string, method?: string) => {
       if (method === 'GET' && path.startsWith('/v1/engineering/reports/host?projectId=')) {
         return { reports: [initialReport] }
       }
       if (method === 'POST' && path.endsWith('/conflicts/cnf_2_1/resolve')) {
         return { report: resolvedReport }
+      }
+      if (method === 'POST' && path.endsWith('/isolated-review')) {
+        return { report: reviewedReport }
       }
       throw new Error(`unexpected ${method} ${path}`)
     }) as <T>(path: string, method?: string, body?: unknown) => Promise<T>
@@ -138,5 +157,14 @@ describe('EngineeringReportGuardrailPanel', () => {
     expect(onStateChanged).toHaveBeenCalledWith(expect.objectContaining({ status: 'guarded', revision: 3 }))
     expect(container.querySelector('[data-testid="report-host-status-badge"]')?.textContent).toContain('4 层硬护栏已通过')
     expect(container.querySelector('[data-testid="report-host-conflicts-list"]')).toBeNull()
+
+    // Trigger isolated independent review ("编审分离") directly from guarded state
+    const reviewBtn = container.querySelector<HTMLButtonElement>('[data-testid="report-host-isolated-review-btn"]')
+    expect(reviewBtn).not.toBeNull()
+    await act(async () => {
+      reviewBtn?.click()
+    })
+    expect(container.querySelector('[data-testid="report-host-status-badge"]')?.textContent).toContain('已独立复核')
+    expect(container.querySelector('[data-testid="report-host-review-summary"]')?.textContent).toContain('上下文物理隔离已验证')
   })
 })

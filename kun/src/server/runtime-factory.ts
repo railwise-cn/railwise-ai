@@ -792,7 +792,10 @@ export async function createKunServeRuntime(
     cuaDriverRuntime.provider(),
     egoRuntime.provider(),
     ...buildKnowledgeToolProviders({ getLocalKnowledgeStore }),
-    ...buildEngineeringReportHostToolProviders(() => engineeringReportHost),
+    ...buildEngineeringReportHostToolProviders(() => engineeringReportHost, {
+      getIsolatedModelClient: () => modelClient,
+      getDefaultModel: () => defaultModelClient.model
+    }),
     ...buildRailwiseToolProviders(engineeringService, surveyService, () => engineeringAi)
   ]
   const childRegistry = new CapabilityRegistry(baseToolProviders)
@@ -1287,6 +1290,8 @@ export async function createKunServeRuntime(
     taskScheduleService,
     engineeringService,
     engineeringReportHost,
+    isolatedReviewModelClient: modelClient,
+    isolatedReviewDefaultModel: defaultModelClient.model,
     engineeringContext,
     surveyCollaborationService,
     ...(surveyContextMcpAccess ? { surveyContextMcp: {
